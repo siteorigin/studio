@@ -1008,7 +1008,7 @@ export function SettingsModal() {
       if (server.reason === 'offline' && server.firstRun)
         return neutral(
           'Start your model server',
-          `Nothing is answering at ${hostOf(server.url)} yet. Open your model app, start its server and load a model.`,
+          `Nothing is answering at ${hostOf(server.url)} yet. Open Ollama, LM Studio, llama.cpp or MLX, choose its preset below, start its local server and load a model.`,
           <Server />
         );
       if (server.reason === 'offline')
@@ -1579,6 +1579,19 @@ export function SettingsModal() {
         keyField={keyField}
         onBlocked={setLocalBlocked}
         onStatus={onLocalStatus}
+        onOpenStudioOne={
+          editorModels?.platform
+            ? () => {
+                const target = editorModels.recommended ?? 'local-2b';
+                const el =
+                  (!editorModels.downloads ? document.getElementById('editor-preview-key') : null) ??
+                  document.querySelector<HTMLElement>(`[data-editor-model="${target}"]`) ??
+                  document.getElementById('editor-model-title');
+                el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                el?.focus({ preventScroll: true });
+              }
+            : undefined
+        }
       />
     ) : (
       hostedCard

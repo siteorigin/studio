@@ -1209,14 +1209,16 @@ export const isProviderId = (v: unknown): v is ProviderId => typeof v === 'strin
 const isRouting = (v: unknown): v is AiRouting => v === 'automatic' || v === 'fixed';
 /** The providers a key can be saved for: any other name the editor window sends is refused, never stored. */
 const KEY_PROVIDERS: readonly KeyProviderId[] = ['openai', 'anthropic', 'local'];
+const EDITOR_PREVIEW_KEY = 'editorPreview' as const;
+type StoredKeyMap = Partial<Record<ProviderId | typeof EDITOR_PREVIEW_KEY, string>>;
 export const isKeyProviderId = (v: unknown): v is KeyProviderId =>
   typeof v === 'string' && (KEY_PROVIDERS as readonly string[]).includes(v);
 
 /**
- * The saved key of each known provider: anything else in the file (another name, a value that is not a key) is left out,
+ * The saved key of each known provider (plus any saved Studio One preview key): anything else in the file is left out,
  * and a damaged file holds none. Keys that are there but locked or unreadable reject, so a save never replaces them.
  */
-async function readStoredKeys(): Promise<Partial<Record<ProviderId, string>>> {
+async function readStoredKeys(): Promise<StoredKeyMap> {
   const text = await readCredentialFile(credFile()).catch((e: unknown) =>
     Promise.reject(new Error(unreadableCredentials('Your API keys', e), { cause: e }))
   );
@@ -1226,13 +1228,31 @@ async function readStoredKeys(): Promise<Partial<Record<ProviderId, string>>> {
   } catch {
     return {};
   }
-  const keys: Partial<Record<ProviderId, string>> = {};
+  const keys: StoredKeyMap = {};
   if (!isRecord(stored)) return keys;
   for (const provider of KEY_PROVIDERS) {
     const key = Object.hasOwn(stored, provider) ? stored[provider] : undefined;
     if (typeof key === 'string' && key) keys[provider] = key;
   }
+  const preview = Object.hasOwn(stored, EDITOR_PREVIEW_KEY) ? stored[EDITOR_PREVIEW_KEY] : undefined;
+  if (typeof preview === 'string' && /^[a-f0-9]{64}$/u.test(preview)) keys[EDITOR_PREVIEW_KEY] = preview;
   return keys;
+}
+
+export async function getStoredEditorPreviewKey(): Promise<string | null> {
+  const keys = await readStoredKeys().catch(() => ({}) as StoredKeyMap);
+  return keys[EDITOR_PREVIEW_KEY] ?? null;
+}
+
+export async function setStoredEditorPreviewKey(key: string | null): Promise<void> {
+  const save = keySaves.then(async () => {
+    const keys = await readStoredKeys();
+    if (key) keys[EDITOR_PREVIEW_KEY] = key;
+    else delete keys[EDITOR_PREVIEW_KEY];
+    await writeCredentialFile(credFile(), JSON.stringify(keys));
+  });
+  keySaves = save.catch(() => undefined);
+  await save;
 }
 
 /**
@@ -1262,6 +1282,12 @@ export async function keyValues(): Promise<string[]> {
   for (const provider of Object.keys(ENV_KEYS) as ProviderId[]) {
     const env = envKey(provider);
     if (env) values.push(env);
+  }
+  const envPreview = process.env.SITEORIGIN_MODEL_DOWNLOAD_KEY?.trim();
+  if (envPreview) values.push(envPreview);
+  else if (!app.isPackaged) {
+    const filePreview = (await fs.readFile(join(app.getAppPath(), '.tmp', 'editor-preview-key'), 'utf8').catch(() => '')).trim();
+    if (/^[a-fA-F0-9]{64}$/u.test(filePreview)) values.push(filePreview);
   }
   // The SiteOrigin AI session's secrets too; reading them never starts a session.
   values.push(

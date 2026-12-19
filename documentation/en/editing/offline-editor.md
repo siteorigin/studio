@@ -17,7 +17,7 @@ The **Offline editor** runs on your computer. **SiteOrigin Studio One** is a fam
 
 ## Download a local model and start a new chat {#download}
 
-1. With AI features enabled, open **Offline editor** on the Welcome screen or go to **App settings**, then **Downloads**. Preview access is required for model downloads and updates.
+1. With AI features enabled, open **Offline editor** on the Welcome screen, or open **App settings** and choose **AI assistant** or **Downloads**. While model downloads are in preview, paste your 64-character preview key under **Offline editor** and choose **Unlock downloads**.
 2. Choose **Studio One 2B** for everyday edits, **Studio One 0.8B** if you have less memory or **Studio One 4B** if you have room for a larger model. You can install more than one size. Studio uses your computer’s total memory and the amount available now to recommend a size. If memory is low, close other apps and check again. The download size tells you how much storage the files need.
 3. Choose **Download**. You can **Pause** and **Resume** a download. Wait for Studio to check the files.
 4. Choose **Use for new chats**. In the editor, start a [new chat](help:history.versions#new-chat) and check that **Studio One** is selected. Hover over the model name to see the size. An existing chat can still use a different model.

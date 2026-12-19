@@ -266,7 +266,7 @@ export class EditorFiles {
       const offset = have - start;
       response = await this.read(sha, offset, combined);
       if (response.status === 401 || response.status === 403)
-        throw new EditorFileError('This model preview is not enabled on this computer.');
+        throw new EditorFileError('The preview key was not accepted. Check your preview key under Offline editor and try again.');
       if (response.status === 404) throw new EditorFileError('This model is not available to download yet. Try again later.');
       if (response.redirected || !response.body || (response.status !== 200 && response.status !== 206)) throw interruptedResponse();
       if (response.status === 206) {

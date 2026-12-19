@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Download, Pause, Play, RotateCw, Trash2 } from 'lucide-react';
+import { Check, CircleHelp, Download, Eye, KeyRound, Pause, Play, RotateCw, Trash2 } from 'lucide-react';
 import {
   EDITOR_MEMORY_TARGETS,
   type EditorMemoryTarget,
@@ -12,6 +12,7 @@ import {
 import { LOCAL_STUDENTS, localStudentBase, localStudentName, STUDIO_ONE, type LocalStudent } from '@shared/ai-students';
 import { api, confirmDialog, saveSettings, toast, useStore } from '../store';
 import { Disclosure, Spinner } from '../components/ui';
+import { HelpReader } from '../components/StudioHelp';
 import { Tooltip } from '../components/Tooltip';
 import { formatBytes } from '../lib/storage';
 import { useOffline } from '../lib/connection';
@@ -91,9 +92,94 @@ export function EditorModels({
   const offline = useOffline();
   const [pending, setPending] = useState<EditorModelInfo | null>(null);
   const [previews, setPreviews] = useState<Partial<Record<LocalStudent, EditorPrecision>>>({});
+  const [previewKeyDraft, setPreviewKeyDraft] = useState('');
+  const [showPreviewKey, setShowPreviewKey] = useState(false);
+  const [previewKeyBusy, setPreviewKeyBusy] = useState(false);
+  const [previewKeyError, setPreviewKeyError] = useState<string | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const previewInputRef = useRef<HTMLInputElement>(null);
+  const removeKeyBtnRef = useRef<HTMLButtonElement>(null);
+  const focusAfterKeyChange = useRef<'unlocked' | 'locked' | null>(null);
   const inChat = useStore((s) => !!s.runStatus || Object.keys(s.aiRuns ?? {}).length > 0);
   const saving = useStore((s) => s.settingsSaving > 0);
   const here = !!status && !!ai?.enabled;
+
+  const focusPreviewKey = () => {
+    const el = previewInputRef.current ?? document.getElementById('editor-preview-key');
+    if (el instanceof HTMLElement) {
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el.focus({ preventScroll: true });
+    }
+  };
+
+  const submitPreviewKey = async () => {
+    if (previewKeyBusy) return;
+    const raw = previewKeyDraft.trim();
+    if (!raw) {
+      setPreviewKeyError('Paste a 64-character preview key first.');
+      focusPreviewKey();
+      return;
+    }
+    if (!/^[a-f0-9]{64}$/iu.test(raw)) {
+      setPreviewKeyError('Enter a valid 64-character preview key (letters a to f and digits 0 to 9).');
+      focusPreviewKey();
+      return;
+    }
+    if (!api.app.setEditorPreviewKey) {
+      setPreviewKeyError('Preview key setup is not available in this build.');
+      return;
+    }
+    setPreviewKeyBusy(true);
+    setPreviewKeyError(null);
+    try {
+      const result = await api.app.setEditorPreviewKey(raw);
+      if (!result?.ok) {
+        setPreviewKeyError(result?.message ?? 'Could not save the preview key.');
+        return;
+      }
+      setPreviewKeyDraft('');
+      setShowPreviewKey(false);
+      focusAfterKeyChange.current = 'unlocked';
+      toast('Preview access unlocked. You can now download Studio One models.', 'info');
+    } catch {
+      setPreviewKeyError('Could not save the preview key. Try again.');
+    } finally {
+      setPreviewKeyBusy(false);
+    }
+  };
+
+  const removePreviewKey = async () => {
+    if (previewKeyBusy || !api.app.setEditorPreviewKey) return;
+    setPreviewKeyBusy(true);
+    setPreviewKeyError(null);
+    try {
+      const result = await api.app.setEditorPreviewKey(null);
+      if (!result?.ok) toast(result?.message ?? 'Could not remove the preview key.', 'error');
+      else {
+        focusAfterKeyChange.current = 'locked';
+        toast('Preview key removed.', 'info');
+      }
+    } catch {
+      toast('Could not remove the preview key.', 'error');
+    } finally {
+      setPreviewKeyBusy(false);
+    }
+  };
+  useEffect(() => {
+    const mode = focusAfterKeyChange.current;
+    if (!mode || !status) return;
+    if (mode === 'unlocked' && status.downloads) {
+      focusAfterKeyChange.current = null;
+      const target =
+        removeKeyBtnRef.current ??
+        list.current?.querySelector<HTMLButtonElement>('[data-editor-model] button.btn-primary:not(:disabled)') ??
+        list.current?.querySelector<HTMLButtonElement>('[data-editor-model] button:not(:disabled)');
+      target?.focus({ preventScroll: true });
+    } else if (mode === 'locked' && !status.downloads) {
+      focusAfterKeyChange.current = null;
+      previewInputRef.current?.focus({ preventScroll: true });
+    }
+  }, [status]);
   useEffect(() => {
     if (!reveal || !here) return;
     const row = list.current?.querySelector<HTMLElement>(`[data-editor-model="${reveal}"]`);
@@ -285,16 +371,39 @@ export function EditorModels({
                   </button>
                 )}
                 {!reload && (
-                  <button
-                    type="button"
-                    className={'btn btn-sm' + (recommended ? ' btn-primary' : '')}
-                    disabled={busy || locked || offline || !status.downloads}
-                    aria-label={verb + ' ' + name}
-                    onClick={() => void change(info, 'download')}
-                  >
-                    {paused ? <Play aria-hidden="true" /> : <Download aria-hidden="true" />}
-                    {verb}
-                  </button>
+                  <>
+                    {!status.downloads && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost editor-model-unlock-link"
+                        aria-label={'Enter preview key for ' + name}
+                        onClick={focusPreviewKey}
+                      >
+                        <KeyRound aria-hidden="true" />
+                        Enter key
+                      </button>
+                    )}
+                    <Tooltip
+                      state={
+                        !status.downloads
+                          ? 'Preview access is required. Enter a preview key above to unlock downloads.'
+                          : offline
+                            ? 'Connect to the internet to download this model.'
+                            : undefined
+                      }
+                    >
+                      <button
+                        type="button"
+                        className={'btn btn-sm' + (recommended ? ' btn-primary' : '')}
+                        disabled={busy || locked || offline || !status.downloads}
+                        aria-label={verb + ' ' + name}
+                        onClick={() => void change(info, 'download')}
+                      >
+                        {paused ? <Play aria-hidden="true" /> : <Download aria-hidden="true" />}
+                        {verb}
+                      </button>
+                    </Tooltip>
+                  </>
                 )}
               </>
             )}
@@ -355,10 +464,17 @@ export function EditorModels({
         ) : (
           <>
             <div className="settings-row editor-model-intro">
-              <strong>SiteOrigin {STUDIO_ONE}</strong>
+              <div className="editor-model-line">
+                <strong>SiteOrigin {STUDIO_ONE}</strong>
+                <button type="button" className="btn btn-sm btn-ghost editor-model-help" onClick={() => setGuideOpen(true)}>
+                  <CircleHelp aria-hidden="true" />
+                  Offline editor guide
+                </button>
+              </div>
               <p>
-                Download a size and choose <strong>Use for new chats</strong>. Once the model is ready, open a new chat or select{' '}
-                {STUDIO_ONE} in an existing chat to make small edits offline.
+                Built-in offline models that run on this computer with no separate server app. Download a size and choose{' '}
+                <strong>Use for new chats</strong>, then open a new chat or select {STUDIO_ONE} in an existing chat to make small edits
+                offline.
               </p>
               <p className="editor-model-memory">
                 This computer has {memoryGB(status.memory.total)} of memory, with about {memoryGB(status.memory.available)} available.{' '}
@@ -370,6 +486,92 @@ export function EditorModels({
               </p>
               {inChat && <p>Wait for the current request to finish before switching models.</p>}
             </div>
+            {!status.downloads && status.models.some((m) => m.phase !== 'ready' && m.phase !== 'installed') && (
+              <div className="settings-row editor-preview-gate" role="region" aria-labelledby="editor-preview-gate-title">
+                <div className="editor-preview-gate-head">
+                  <KeyRound aria-hidden="true" />
+                  <div>
+                    <strong id="editor-preview-gate-title">Preview access is required for downloads and updates</strong>
+                    <p>
+                      {STUDIO_ONE} downloads are currently in preview. Paste a 64-character preview key below to unlock downloads, or use
+                      free SiteOrigin AI or your own model server (such as Ollama or LM Studio) under Providers. Models already downloaded
+                      work offline without a key.
+                    </p>
+                  </div>
+                </div>
+                <div className="editor-preview-gate-form">
+                  <label className="sr-only" htmlFor="editor-preview-key">
+                    Preview access key
+                  </label>
+                  <input
+                    ref={previewInputRef}
+                    id="editor-preview-key"
+                    className="input grow mono"
+                    type={showPreviewKey ? 'text' : 'password'}
+                    spellCheck={false}
+                    autoComplete="off"
+                    placeholder="Paste your 64-character preview key"
+                    value={previewKeyDraft}
+                    aria-invalid={previewKeyError ? true : undefined}
+                    aria-describedby={previewKeyError ? 'editor-preview-key-error' : undefined}
+                    onChange={(e) => {
+                      setPreviewKeyDraft(e.currentTarget.value);
+                      if (previewKeyError) setPreviewKeyError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        void submitPreviewKey();
+                      }
+                    }}
+                  />
+                  <Tooltip label={showPreviewKey ? 'Hide key' : 'Show key'}>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-pressed={showPreviewKey}
+                      aria-label="Show preview key"
+                      onClick={() => setShowPreviewKey((v) => !v)}
+                    >
+                      <Eye aria-hidden="true" />
+                    </button>
+                  </Tooltip>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    disabled={previewKeyBusy || busy}
+                    onClick={() => void submitPreviewKey()}
+                  >
+                    {previewKeyBusy ? 'Unlocking…' : 'Unlock downloads'}
+                  </button>
+                </div>
+                {previewKeyError && (
+                  <p id="editor-preview-key-error" className="editor-model-error" role="alert">
+                    {previewKeyError}
+                  </p>
+                )}
+              </div>
+            )}
+            {status.downloads && status.previewKeySource === 'stored' && (
+              <div className="settings-row editor-preview-saved">
+                <div className="editor-model-line">
+                  <span className="editor-preview-saved-label">
+                    <KeyRound aria-hidden="true" />
+                    Preview key saved{status.previewKeyHint ? `, ending in ${status.previewKeyHint}` : ''}
+                  </span>
+                  <button
+                    ref={removeKeyBtnRef}
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    disabled={previewKeyBusy || busy}
+                    onClick={() => void removePreviewKey()}
+                  >
+                    <Trash2 aria-hidden="true" />
+                    Remove key
+                  </button>
+                </div>
+              </div>
+            )}
             <Disclosure row className="settings-advanced editor-model-options" summary="Advanced model options">
               <div className="settings-advanced-body">
                 <div className="settings-row">
@@ -500,16 +702,15 @@ export function EditorModels({
             <p className="settings-row">
               Each download includes the Apache 2.0 license and notices. Theme search and image descriptions use separate settings.
             </p>
-            {(!status.downloads || offline) && status.models.some((m) => m.phase !== 'ready' && m.phase !== 'installed') && (
+            {offline && status.downloads && status.models.some((m) => m.phase !== 'ready' && m.phase !== 'installed') && (
               <p className="settings-row" role="status">
-                {!status.downloads
-                  ? 'Preview access is required for downloads and updates. Models marked as ready or downloaded work offline.'
-                  : 'Connect to the internet to download or update a model. Models marked as ready or downloaded work offline.'}
+                Connect to the internet to download or update a model. Models marked as ready or downloaded work offline.
               </p>
             )}
           </>
         )}
       </div>
+      {guideOpen && <HelpReader start="editing.offline-editor" onClose={() => setGuideOpen(false)} />}
     </>
   );
 }

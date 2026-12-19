@@ -581,6 +581,7 @@ export const IPC = {
     oneOf('download', 'pause', 'reload', 'unload', 'remove'),
     editorPrecision
   ),
+  'app:setEditorPreviewKey': ch('app.setEditorPreviewKey', nullable(str)),
   'app:editorLocale': ch('app.editorLocale'),
   'app:gitRuntime': ch('app.gitRuntime'),
   'app:credentialProtection': ch('app.credentialProtection'),

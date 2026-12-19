@@ -451,4 +451,41 @@ describe('editor installations and the lifetime of a pinned chat', () => {
     await vi.waitFor(() => expect(device.target).toBe(small));
     await service.dispose();
   });
+  it('unlocks and locks downloads dynamically, aborting an active download when access is revoked', async () => {
+    const { service, events, files, installedBytes, row } = prepare([], false);
+    await service.sync(true, null);
+    const initial = await service.status();
+    expect(initial.downloads).toBe(false);
+    await service.act(small, 'download');
+    expect(files.install).not.toHaveBeenCalled();
+
+    const unlocked = await service.setPreviewAccess(true, 'stored', 'a1b2');
+    expect(unlocked).toMatchObject({ downloads: true, previewKeySource: 'stored', previewKeyHint: 'a1b2' });
+    expect(events.at(-1)).toMatchObject({ downloads: true, previewKeySource: 'stored', previewKeyHint: 'a1b2' });
+
+    // Start an in-flight download on `large` and verify revoking access aborts it into `paused`.
+    files.install.mockImplementationOnce(async (p, signal, progress) => {
+      installedBytes.set(p.target, 64);
+      progress(64, false);
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    });
+    await service.act(large, 'download');
+    expect((await row(large)).phase).toBe('downloading');
+
+    const beforeLockSeq = events.at(-1)!.sequence;
+    const locked = await service.setPreviewAccess(false, null);
+    expect(locked).toMatchObject({ downloads: false, previewKeySource: null });
+    expect(locked.previewKeyHint).toBeUndefined();
+    expect(locked.sequence).toBeGreaterThan(beforeLockSeq);
+    expect(events.at(-1)).toMatchObject({ downloads: false, previewKeySource: null, sequence: locked.sequence });
+    expect(await row(large)).toMatchObject({ phase: 'paused', received: 64 });
+
+    // A fresh download attempt while locked does nothing, and an environment fallback unlocks again.
+    await service.act(small, 'download');
+    expect(files.install).toHaveBeenCalledTimes(1);
+    const envUnlocked = await service.setPreviewAccess(true, 'environment');
+    expect(envUnlocked).toMatchObject({ downloads: true, previewKeySource: 'environment' });
+    expect(envUnlocked.previewKeyHint).toBeUndefined();
+    await service.dispose();
+  });
 });

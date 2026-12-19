@@ -108,6 +108,7 @@ export function useChatModel(chat: { state: ChatState }) {
     pinned,
     predictRecipient,
     loaded,
+    editorModels,
     device,
     installed,
     deviceThinking,

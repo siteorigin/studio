@@ -36,5 +36,11 @@ export default {
   'sources.label': '來自 Studio 輔助說明',
   'sources.read': '在 Studio 輔助說明中閱讀',
   'answer.blocked.busy': '此專案中有另一個匯入正在進行。待其完成後再試一次。',
-  'answer.blocked.unsaved': '你正在撰寫的項目有一項變更無法儲存。請查看旁邊的提示，然後再試一次。'
+  'answer.blocked.unsaved': '你正在撰寫的項目有一項變更無法儲存。請查看旁邊的提示，然後再試一次。',
+  'category.start': '開始建立並編輯網站',
+  'category.ai': 'AI 與離線工作',
+  'category.content': '內容、表單與商店',
+  'category.deliver': '歷史版本、共用與發佈',
+  'category.more': '更多指南',
+  'toc.label': '本指南內容'
 } satisfies Translation<typeof english>;
