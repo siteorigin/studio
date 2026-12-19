@@ -56,11 +56,15 @@ export interface EditorMemory {
   available: number;
 }
 
+export type EditorPreviewKeySource = 'stored' | 'environment' | 'file' | null;
+
 export interface EditorModelStatus {
   sequence: number;
   platform: EditorModelPlatform | null;
   /** Available even when offline. Download permission is checked only on an explicit download. */
   downloads: boolean;
+  previewKeySource?: EditorPreviewKeySource;
+  previewKeyHint?: string;
   memory: EditorMemory;
   recommended: LocalStudent | null;
   recommendedPrecision: EditorPrecision;
@@ -72,5 +76,7 @@ export interface EditorModelStatus {
   active: LocalStudent | null;
   unavailable?: string;
 }
+
+export type EditorPreviewKeyResult = { ok: true; status: EditorModelStatus } | { ok: false; message: string };
 
 export type EditorModelAction = 'download' | 'pause' | 'reload' | 'unload' | 'remove';

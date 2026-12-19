@@ -123,5 +123,14 @@ export default {
   'siteType.personal': '個人',
   'siteType.product': '產品與應用程式',
   'siteType.other': '其他',
-  'siteTypeSearch.hospitality': '餐廳、咖啡館與場地'
+  'siteTypeSearch.hospitality': '餐廳、咖啡館與場地',
+  'foot.help': 'Studio 輔助說明',
+  'designs.searchPlaceholder': { other: '搜尋 {count} 個設計…' },
+  'designs.searchLabel': '搜尋設計',
+  'designs.clearSearch': '清除設計搜尋',
+  'designs.filterTypeLabel': '依網站類型篩選',
+  'designs.allSiteTypes': '所有網站類型',
+  'designs.noMatches': '沒有符合篩選條件的設計。',
+  'designs.showAll': '顯示所有設計',
+  'designs.matchStatus': { other: '有 {count} 個設計相符。' }
 } satisfies Translation<typeof english>;

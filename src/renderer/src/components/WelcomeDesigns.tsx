@@ -21,7 +21,9 @@ import {
   type MouseEvent,
   type RefObject
 } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Search, X } from 'lucide-react';
+import { SITE_TYPES, type SiteType } from '@catalogue/content';
+import { fold } from '@catalogue/theme-catalogue';
 import { setState } from '../store';
 import { useI18n, type NamespaceText } from '../lib/i18n';
 import type { Design } from '../lib/design-gallery';
@@ -274,6 +276,8 @@ export function WelcomeDesigns({
   disabled = false,
   cols,
   reserve = false,
+  activeCategory = null,
+  totalCount,
   className = ''
 }: {
   designs: readonly Design[];
@@ -303,6 +307,10 @@ export function WelcomeDesigns({
   cols?: number;
   /** On the very first launch, keep every place until the catalogue answers: a first run's grid has its foot under it. */
   reserve?: boolean;
+  /** Category filter currently selected on Home, so matching cards display that category label consistently. */
+  activeCategory?: SiteType | null;
+  /** Unfiltered catalogue design count so localStorage never persists a filtered subset length. */
+  totalCount?: number;
   className?: string;
 }) {
   const uid = useId();
@@ -311,6 +319,7 @@ export function WelcomeDesigns({
   const grid = useRef<HTMLUListElement>(null);
   const focusedIn = useRef(false);
   const { t } = useI18n('welcome');
+  const multiTheme = useMemo(() => new Set(designs.map((d) => d.theme.id)).size > 1, [designs]);
   const picked = welcomePicks(designs, max, featured, ordered);
   // The page each card pictures where its Home would read as another design's (Studio's Work beside Business), worked
   // out over the Hot order whatever the order chosen, so a design keeps its picture as the order changes.
@@ -329,7 +338,7 @@ export function WelcomeDesigns({
   // the catalogue has been read before, exactly the places its designs will take; on the very first launch, every place
   // a first run's grid has (`reserve`), so the way to the rest under it never moves, else one row's, so a short catalogue
   // lands with nothing taken away and a long one only adds a row below.
-  const known = useKnownDesigns(designs.length, pending);
+  const known = useKnownDesigns(totalCount ?? designs.length, pending);
   const places = pending ? Math.max(0, Math.min(max, known ?? (reserve ? max : Math.min(max, 3))) - shown.length) : 0;
   const count = shown.length + places;
   return (
@@ -371,6 +380,7 @@ export function WelcomeDesigns({
         {picked.map(({ design: d, kind }, i) => {
           const isNew = markNew && fresh.has(d.key);
           const lead = leads.get(d.key);
+          const shownKind = activeCategory && d.kit.siteTypes.includes(activeCategory) ? activeCategory : kind;
           return (
             <li key={d.key}>
               <DesignCard
@@ -382,7 +392,14 @@ export function WelcomeDesigns({
                 data-design={d.key}
                 disabled={disabled}
                 aria-labelledby={`${uid}-${i}-name`}
-                aria-describedby={[isNew && `${uid}-${i}-new`, kind && `${uid}-${i}-kind`, `${uid}-preview`].filter(Boolean).join(' ')}
+                aria-describedby={[
+                  isNew && `${uid}-${i}-new`,
+                  shownKind && `${uid}-${i}-kind`,
+                  multiTheme && `${uid}-${i}-theme`,
+                  `${uid}-preview`
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
                 // Its preview opens on the page its card pictures: the one picked, or whichever its release drew instead.
                 onClick={(e) =>
                   browseDesigns(e, welcomeDesignChoice(d, leadCover(galleryCovers(d.theme, d.kit, d.kit.variation).covers, lead)?.page.key))
@@ -390,13 +407,17 @@ export function WelcomeDesigns({
               >
                 {isNew && <CoverNew id={`${uid}-${i}-new`} />}
                 <span className="design-copy">
-                  {/* The gallery's own name, then the kind of site the design is for: what a newcomer chooses by, and all
-                      the card says. Its theme and its pages are the Themes view's and the preview's to say, so the
-                      picture keeps the card. */}
+                  {/* The gallery's own name, then the kind of site the design is for and its theme when several are on show. */}
                   <DesignName name={d.kit.name} id={`${uid}-${i}-name`} newId={`${uid}-${i}-new`} />
-                  {kind && (
+                  {shownKind && (
                     <span className="welcome-design-kind" id={`${uid}-${i}-kind`}>
-                      {t(`siteType.${kind}`)}
+                      {t(`siteType.${shownKind}`)}
+                      <span className="sr-only">.</span>
+                    </span>
+                  )}
+                  {multiTheme && (
+                    <span className="welcome-design-theme" id={`${uid}-${i}-theme`}>
+                      {d.theme.name}
                       <span className="sr-only">.</span>
                     </span>
                   )}
@@ -424,5 +445,106 @@ export function WelcomeDesigns({
         {t('designs.opensPreview')}
       </span>
     </section>
+  );
+}
+
+/** Filters designs on Home by search query and category so a large catalogue (60+ designs) narrows in place. */
+export function filterWelcomeDesigns(
+  designs: readonly Design[],
+  query: string,
+  category: SiteType | null,
+  typeLabel: (id: SiteType) => string
+): Design[] {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (!words.length && !category) return [...designs];
+  const matched = designs.filter((d) => {
+    if (category && !d.kit.siteTypes.includes(category)) return false;
+    if (!words.length) return true;
+    const haystack = fold(
+      [d.kit.name, d.theme.name, d.kit.description, ...d.kit.tags, ...d.kit.siteTypes.map((id) => typeLabel(id))].join(' ')
+    );
+    return words.every((w) => haystack.includes(w));
+  });
+  if (!category) return matched;
+  // Primary category matches first so filtering by "Business and services" leads with true business kits.
+  return [...matched.filter((d) => d.kit.siteTypes[0] === category), ...matched.filter((d) => d.kit.siteTypes[0] !== category)];
+}
+
+export function WelcomeFilterBar({
+  designs,
+  query,
+  category,
+  total,
+  disabled = false,
+  searchRef,
+  onQuery,
+  onCategory
+}: {
+  designs: readonly Design[];
+  query: string;
+  category: SiteType | null;
+  total: number;
+  disabled?: boolean;
+  searchRef?: RefObject<HTMLInputElement | null>;
+  onQuery: (q: string) => void;
+  onCategory: (c: SiteType | null) => void;
+}) {
+  const { t } = useI18n('welcome');
+  const ownRef = useRef<HTMLInputElement>(null);
+  const inputRef = searchRef ?? ownRef;
+  const categories = useMemo(() => SITE_TYPES.filter((id) => designs.some((d) => d.kit.siteTypes.includes(id))), [designs]);
+  return (
+    <div className="welcome-filter-bar">
+      <div className="welcome-filter-search">
+        <Search aria-hidden="true" />
+        <input
+          ref={inputRef}
+          type="search"
+          className="input input-sm"
+          value={query}
+          disabled={disabled}
+          placeholder={t('designs.searchPlaceholder', { count: total })}
+          aria-label={t('designs.searchLabel')}
+          spellCheck={false}
+          onChange={(e) => onQuery(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && query) {
+              e.preventDefault();
+              e.stopPropagation();
+              onQuery('');
+            }
+          }}
+        />
+        {query && (
+          <button
+            type="button"
+            className="icon-btn sm welcome-filter-clear"
+            aria-label={t('designs.clearSearch')}
+            onClick={() => {
+              onQuery('');
+              inputRef.current?.focus();
+            }}
+          >
+            <X aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      {(categories.length > 1 || category !== null) && (
+        <select
+          className="select welcome-filter-select"
+          aria-label={t('designs.filterTypeLabel')}
+          disabled={disabled}
+          value={category ?? ''}
+          onChange={(e) => onCategory((e.currentTarget.value || null) as SiteType | null)}
+        >
+          <option value="">{t('designs.allSiteTypes')}</option>
+          {categories.map((id) => (
+            <option key={id} value={id}>
+              {t(`siteType.${id}`)}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
   );
 }

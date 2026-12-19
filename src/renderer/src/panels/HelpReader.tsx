@@ -125,13 +125,13 @@ function untranslated(shown: Shown | null): 'english.all' | 'english.some' | nul
   return !english ? null : english === shown.sections.length ? 'english.all' : 'english.some';
 }
 
-const close = () => setState({ modal: null });
+const defaultClose = () => setState({ modal: null });
 
 /**
  * `start`: the reference to open at; the topics when left out. `here`: where Help is open, which says where its sections
  * can take the person (#5812); none without it.
  */
-export function HelpReader({ start, here }: { start?: string; here?: HelpHere }) {
+export function HelpReader({ start, here, onClose = defaultClose }: { start?: string; here?: HelpHere; onClose?: () => void }) {
   const { t, locale } = useI18n('help');
   // What opened Help, which a place a section takes the person to gives focus back to (#5812), and Help's own dialog,
   // which that place takes the place of only while it is still the one open.
@@ -368,7 +368,7 @@ export function HelpReader({ start, here }: { start?: string; here?: HelpHere })
         )
       }
       closeLabel={t('close')}
-      onClose={close}
+      onClose={onClose}
     >
       <div className="help-body" ref={body} aria-busy={shown?.page !== page}>
         {!shown ? (
@@ -602,19 +602,41 @@ function Results({
   );
 }
 
-/**
- * Every article, and under it the sections a person can go straight to: one row each. An article's own row opens it at
- * its start, and says so beside its title, so reading a whole guide is a choice as visible as going to one answer.
- */
-function Topics({ topics, locale, onOpen }: { topics: HelpSectionSummary[][]; locale: EditorLocale; onOpen: OpenHelp }) {
+/** Logical workflow categories for Studio's built-in guides so newcomers start with first edits instead of alphabetical IDs. */
+const GUIDE_CATEGORIES: ReadonlyArray<{
+  id: 'start' | 'ai' | 'content' | 'deliver';
+  titleKey: 'category.start' | 'category.ai' | 'category.content' | 'category.deliver';
+  articles: readonly string[];
+}> = [
+  {
+    id: 'start',
+    titleKey: 'category.start',
+    articles: ['editing.first-edits', 'editing.pages', 'editing.links', 'editing.pictures', 'editing.screen-sizes']
+  },
+  {
+    id: 'ai',
+    titleKey: 'category.ai',
+    articles: ['editing.offline-editor', 'editing.page-folder']
+  },
+  {
+    id: 'content',
+    titleKey: 'category.content',
+    articles: ['editing.collections', 'editing.contact-form', 'editing.shop']
+  },
+  {
+    id: 'deliver',
+    titleKey: 'category.deliver',
+    articles: ['history.versions', 'editing.sharing', 'editing.publishing', 'importing.wordpress']
+  }
+];
+
+function TopicList({ topics, locale, onOpen }: { topics: HelpSectionSummary[][]; locale: EditorLocale; onOpen: OpenHelp }) {
   const { t } = useI18n('help');
   return (
-    <>
-      <h3 className="sr-only" data-help-heading="" tabIndex={-1}>
-        {t('topics')}
-      </h3>
-      <ul className="help-topics">
-        {topics.map((sections) => (
+    <ul className="help-topics">
+      {topics.map((sections) => {
+        const subSections = sections.filter((s) => s.anchor !== null);
+        return (
           <li key={sections[0].article}>
             <HelpLink to={sections[0].article} onOpen={onOpen} {...wordsIn(titleLocale(sections, locale), locale)}>
               <span className="help-topic-title">{sections[0].articleTitle}</span>
@@ -623,20 +645,73 @@ function Topics({ topics, locale, onOpen }: { topics: HelpSectionSummary[][]; lo
                 {t('readGuide')}
               </span>
             </HelpLink>
-            <ul>
-              {sections
-                .filter((s) => s.anchor !== null)
-                .map((s) => (
+            {subSections.length > 0 && (
+              <ul>
+                {subSections.map((s) => (
                   <li key={s.ref}>
                     <HelpLink to={s.ref} onOpen={onOpen} {...wordsIn(s.locale, locale)}>
                       {s.heading}
                     </HelpLink>
                   </li>
                 ))}
-            </ul>
+              </ul>
+            )}
           </li>
-        ))}
-      </ul>
+        );
+      })}
+    </ul>
+  );
+}
+
+/**
+ * Every article, grouped by workflow when built-in Studio guides are shown, and under each guide the sections a person
+ * can go straight to. An article's own row opens it at its start, and says so beside its title.
+ */
+function Topics({ topics, locale, onOpen }: { topics: HelpSectionSummary[][]; locale: EditorLocale; onOpen: OpenHelp }) {
+  const { t } = useI18n('help');
+  const byId = new Map(topics.map((sections) => [sections[0].article, sections]));
+  const placed = new Set<string>();
+  const groups: Array<{ id: string; title: string; items: HelpSectionSummary[][] }> = [];
+  for (const cat of GUIDE_CATEGORIES) {
+    const items: HelpSectionSummary[][] = [];
+    for (const id of cat.articles) {
+      const found = byId.get(id);
+      if (found) {
+        items.push(found);
+        placed.add(id);
+      }
+    }
+    if (items.length) groups.push({ id: cat.id, title: t(cat.titleKey), items });
+  }
+  const ungrouped = topics.filter((sections) => !placed.has(sections[0].article));
+
+  return (
+    <>
+      <h3 className="sr-only" data-help-heading="" tabIndex={-1}>
+        {t('topics')}
+      </h3>
+      {groups.length === 0 ? (
+        <TopicList topics={topics} locale={locale} onOpen={onOpen} />
+      ) : (
+        <div className="help-topic-groups">
+          {groups.map((group) => (
+            <section key={group.id} className="help-topic-group" aria-labelledby={`help-cat-${group.id}`}>
+              <h4 id={`help-cat-${group.id}`} className="help-category-title">
+                {group.title}
+              </h4>
+              <TopicList topics={group.items} locale={locale} onOpen={onOpen} />
+            </section>
+          ))}
+          {ungrouped.length > 0 && (
+            <section className="help-topic-group" aria-labelledby="help-cat-more">
+              <h4 id="help-cat-more" className="help-category-title">
+                {t('category.more')}
+              </h4>
+              <TopicList topics={ungrouped} locale={locale} onOpen={onOpen} />
+            </section>
+          )}
+        </div>
+      )}
     </>
   );
 }
@@ -666,6 +741,7 @@ function Article({
   here?: HelpHere;
   context: () => DestinationContext;
 }) {
+  const { t } = useI18n('help');
   const head = useRef<HTMLDivElement>(null);
   // Before the reader lands (a parent's layout effect runs after this one), again for another guide's title (the reader
   // may land on it before an observer would say), and whenever the title wraps anew.
@@ -683,7 +759,24 @@ function Article({
     };
   }, [sections[0].article, locale]);
   const asked = sections.findIndex((s) => s.anchor !== null && s.ref === at);
-  const section = (s: HelpSectionRead) => (
+  const namedSections = sections.filter((s) => s.anchor !== null);
+  const hasOpening = sections[0]?.anchor === null;
+  const showToc = namedSections.length >= 3 && GUIDE_CATEGORIES.some((c) => c.articles.includes(sections[0].article));
+  const toc = showToc ? (
+    <nav className="help-toc" aria-label={t('toc.label')} lang={locale} dir={editorDirection(locale)}>
+      <span className="help-toc-label">{t('toc.label')}</span>
+      <ul>
+        {namedSections.map((s) => (
+          <li key={s.ref}>
+            <HelpLink to={s.ref} onOpen={onOpen} {...wordsIn(s.locale, locale)}>
+              {s.heading}
+            </HelpLink>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  ) : null;
+  const section = (s: HelpSectionRead, index: number) => (
     <section key={s.ref} {...wordsIn(s.locale, locale)} {...(s.ref === at && s.anchor !== null ? { 'data-help-asked': '' } : {})}>
       {s.anchor !== null && (
         <h4 data-help-heading={s.ref} tabIndex={-1}>
@@ -692,6 +785,7 @@ function Article({
       )}
       <HelpMarkdown source={s.markdown} onOpen={onOpen} />
       <SectionAction section={s} locale={locale} here={here} context={context} />
+      {index === 0 && hasOpening && toc}
     </section>
   );
   return (
@@ -703,12 +797,13 @@ function Article({
           </h3>
         </div>
       </div>
+      {!hasOpening && toc}
       {asked < 0 ? (
-        sections.map(section)
+        sections.map((s, i) => section(s, i))
       ) : (
         <>
-          {sections.slice(0, asked).map(section)}
-          <div className="help-from-here">{sections.slice(asked).map(section)}</div>
+          {sections.slice(0, asked).map((s, i) => section(s, i))}
+          <div className="help-from-here">{sections.slice(asked).map((s, i) => section(s, asked + i))}</div>
         </>
       )}
     </article>

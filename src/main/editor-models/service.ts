@@ -9,7 +9,8 @@ import type {
   EditorModelAction,
   EditorModelInfo,
   EditorModelPlatform,
-  EditorModelStatus
+  EditorModelStatus,
+  EditorPreviewKeySource
 } from '@shared/editor-models';
 import type { DeviceModels } from '../on-device';
 import { editorInstallKey, editorPrecisions, editorPlan, type EditorPlan } from './catalogue';
@@ -21,6 +22,8 @@ interface Dependencies {
   platform: EditorModelPlatform | null;
   memory: () => EditorMemory;
   downloads: boolean;
+  previewKeySource?: EditorPreviewKeySource;
+  previewKeyHint?: string;
   busy: () => boolean;
   files: Pick<EditorFiles, 'inspect' | 'install' | 'remove' | 'retireOlder'>;
   device: DeviceModels;
@@ -115,6 +118,8 @@ export class EditorModelService {
       performance: this.performance,
       resolvedPerformance: this.current?.buffers ?? (basis ? this.buffers(basis, memory) : editorBuffers(this.performance, memory)),
       downloads,
+      ...(this.deps.previewKeySource !== undefined ? { previewKeySource: this.deps.previewKeySource } : {}),
+      ...(this.deps.previewKeyHint ? { previewKeyHint: this.deps.previewKeyHint } : {}),
       sequence: this.sequence,
       active: this.current?.row.target ?? null,
       activePrecision: this.current?.row.precision ?? null,
@@ -129,6 +134,21 @@ export class EditorModelService {
   }
   async status() {
     await this.initial;
+    return this.snapshot();
+  }
+  async setPreviewAccess(downloads: boolean, source: EditorPreviewKeySource = null, hint?: string) {
+    if (!downloads && this.job && (this.job.row.phase === 'downloading' || this.job.row.phase === 'verifying')) {
+      this.job.stop.abort();
+    }
+    await this.order(async () => {
+      if (!downloads && this.job && (this.job.row.phase === 'downloading' || this.job.row.phase === 'verifying')) {
+        await this.cancel();
+      }
+      this.deps.downloads = downloads;
+      this.deps.previewKeySource = source;
+      this.deps.previewKeyHint = hint;
+      this.publish();
+    });
     return this.snapshot();
   }
   private publish() {
@@ -290,6 +310,7 @@ export class EditorModelService {
       if (action === 'reload' && row !== this.selected) return;
       if (action === 'download' && (!this.deps.downloads || row.phase === 'installed')) return;
       await this.cancel();
+      if (action === 'download' && (!this.deps.downloads || row.phase === 'installed')) return;
       this.start(row, action === 'download');
     });
     return this.status();
