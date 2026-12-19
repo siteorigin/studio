@@ -1745,14 +1745,32 @@
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
       'title tools'
-      'pitch pitch'
+      'pitch filter'
       'finder finder';
     justify-items: start;
     align-items: center;
-    gap: 8px 24px;
+    gap: 8px 20px;
   }
   .welcome-hero.has-showcase .hero-copy > .welcome-designs-tools {
     grid-area: tools;
+    justify-self: end;
+  }
+  .welcome-hero.has-showcase .hero-copy > .welcome-filter-bar {
+    grid-area: filter;
+    justify-self: end;
+    align-self: center;
+  }
+  @container first-run (max-width: 720px) {
+    .welcome-hero.has-showcase .hero-copy {
+      grid-template-areas:
+        'title tools'
+        'pitch pitch'
+        'filter filter'
+        'finder finder';
+    }
+    .welcome-hero.has-showcase .hero-copy > .welcome-filter-bar {
+      justify-self: start;
+    }
   }
   .welcome-hero .hero-copy .welcome-designs-tools .btn {
     margin-top: 0;
@@ -1809,29 +1827,78 @@
   /* A plain blank site, said once and quietly under the designs: the designs are the way in. */
   /* Under a returning page's designs, a line apart from their cards as first run sets it. */
   .recent-designs + .welcome-blank {
-    margin-top: 24px;
+    margin-top: 20px;
   }
   .welcome-blank {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 2px;
-    margin: -8px 0 0;
+    gap: 8px;
+    margin: -4px 0 0;
     font-size: 13px;
     color: var(--text-2);
   }
-  /* A link in the sentence, told from it by its underline, not by colour: the accent is the one action's. */
-  .welcome-blank > .btn-ghost {
-    height: 26px;
-    padding-inline: 6px;
-    color: var(--text);
+  .welcome-blank > .btn {
+    min-height: 25px;
+    height: 25px;
+    padding-inline: 10px;
     font-size: 13px;
-    text-decoration: underline;
-    text-decoration-color: var(--border-control);
-    text-underline-offset: 3px;
   }
-  .welcome-blank > .btn-ghost:hover {
-    text-decoration-color: currentColor;
+  .welcome-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .welcome-filter-search {
+    position: relative;
+    width: 176px;
+  }
+  .welcome-filter-search > svg {
+    position: absolute;
+    inset-inline-start: 9px;
+    top: 50%;
+    width: 14px;
+    height: 14px;
+    transform: translateY(-50%);
+    color: var(--text-3);
+    pointer-events: none;
+  }
+  .welcome-filter-search .input {
+    width: 100%;
+    height: 30px;
+    padding-inline: 28px 26px;
+    font-size: 13px;
+  }
+  .welcome-filter-search .input::-webkit-search-cancel-button {
+    display: none;
+  }
+  .welcome-filter-clear {
+    position: absolute;
+    inset-inline-end: 3px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-3);
+  }
+  .welcome-filter-select {
+    height: 30px;
+    max-width: 170px;
+    padding-inline: 9px 26px;
+    font-size: 13px;
+  }
+  .welcome-filter-empty {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 18px 20px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--raised);
+    color: var(--text-2);
+    font-size: 14px;
+  }
+  .welcome-filter-empty p {
+    margin: 0;
   }
   @media (max-width: 1200px) {
     .welcome-hero.has-showcase .hero-copy > h2 {
@@ -2009,7 +2076,7 @@
     }
   }
 
-  /* What a card does, beside its name, quiet until it is pointed at or focused. */
+  /* Always visible so newcomers see at a glance that clicking a card previews it before creating anything. */
   .welcome-design .design-copy > .welcome-design-go {
     grid-column: 2;
     grid-row: 1;
@@ -2018,38 +2085,31 @@
     align-items: center;
     gap: 4px;
     font-size: 12px;
+    font-weight: 500;
     line-height: 20px;
-    color: var(--accent-text);
-    transition: opacity 120ms ease;
+    color: var(--text-2);
+    transition: color 120ms ease;
   }
   .welcome-design-go > svg {
     width: 12px;
     height: 12px;
     transition: transform 120ms ease;
   }
-  /* Shown on the card under the pointer or keyboard only, as in the gallery (DesignGallery.css, .design-go). */
   .welcome-design-go {
-    opacity: 0;
+    opacity: 1;
   }
   .welcome-design:not(:disabled):is(:hover, :focus-visible) .welcome-design-go {
-    opacity: 1;
+    color: var(--accent-text);
   }
   .welcome-design-go > svg:dir(rtl) {
     transform: scaleX(-1);
   }
-  /* The arrow arrives at the caption's edge as the cue appears, never past it. */
   @media (prefers-reduced-motion: no-preference) {
-    .welcome-design-go > svg {
-      transform: translateX(-2px);
-    }
-    .welcome-design-go > svg:dir(rtl) {
-      transform: translateX(2px) scaleX(-1);
-    }
     .welcome-design:not(:disabled):is(:hover, :focus-visible) .welcome-design-go > svg {
-      transform: none;
+      transform: translateX(2px);
     }
     .welcome-design:not(:disabled):is(:hover, :focus-visible) .welcome-design-go > svg:dir(rtl) {
-      transform: scaleX(-1);
+      transform: translateX(-2px) scaleX(-1);
     }
   }
   .welcome-design .design-name > strong {
@@ -2057,12 +2117,34 @@
     line-height: 22px;
   }
   /* The kind of site wraps rather than losing its end: "Places to eat, stay and visit" is read whole. */
+  .welcome-design .design-copy > .welcome-design-kind {
+    grid-column: 1;
+    grid-row: 2;
+  }
   .welcome-design-kind {
     min-width: 0;
     overflow-wrap: anywhere;
     font-size: 13px;
     line-height: 18px;
     color: var(--text-2);
+  }
+  .welcome-design .design-copy > .welcome-design-theme {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
+    align-self: start;
+    max-width: 96px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--text-3);
+    white-space: nowrap;
+  }
+  @container (max-width: 210px) {
+    .welcome-design .design-copy > .welcome-design-theme {
+      display: none;
+    }
   }
   /* A large monitor's cards are wide enough for their words to grow with the heading. */
   @media (min-width: 1800px) and (min-height: 1000px) {

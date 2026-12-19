@@ -178,5 +178,28 @@ export default {
   'siteType.personal': 'شخصي',
   'siteType.product': 'منتج وتطبيق',
   'siteType.other': 'أخرى',
-  'siteTypeSearch.hospitality': 'مطاعم ومقاهٍ وأماكن الفعاليات'
+  'siteTypeSearch.hospitality': 'مطاعم ومقاهٍ وأماكن الفعاليات',
+  'foot.help': 'مساعدة Studio',
+  'designs.searchPlaceholder': {
+    zero: 'البحث في التصاميم…',
+    one: 'البحث في تصميم واحد…',
+    two: 'البحث في تصميمين…',
+    few: 'البحث في {count} تصاميم…',
+    many: 'البحث في {count} تصميمًا…',
+    other: 'البحث في {count} تصميم…'
+  },
+  'designs.searchLabel': 'البحث في التصاميم',
+  'designs.clearSearch': 'مسح البحث في التصاميم',
+  'designs.filterTypeLabel': 'تصفية حسب نوع الموقع',
+  'designs.allSiteTypes': 'كل أنواع المواقع',
+  'designs.noMatches': 'لا توجد تصاميم تطابق التصفية.',
+  'designs.showAll': 'عرض كل التصاميم',
+  'designs.matchStatus': {
+    zero: 'لا يطابق أي تصميم.',
+    one: 'يطابق تصميم واحد.',
+    two: 'يطابق تصميمان.',
+    few: 'تطابق {count} تصاميم.',
+    many: 'يطابق {count} تصميمًا.',
+    other: 'يطابق {count} تصميم.'
+  }
 } satisfies Translation<typeof english>;

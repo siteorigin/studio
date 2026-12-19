@@ -20,6 +20,7 @@ import {
   ArrowRight,
   ArrowUp,
   CircleAlert,
+  CircleHelp,
   ChevronDown,
   Cpu,
   FileText,
@@ -77,6 +78,7 @@ import { welcomePicks } from './components/welcome-picks';
 import { setDesignSort } from './lib/design-gallery-sort';
 import {
   browseDesigns,
+  filterWelcomeDesigns,
   moreLabel,
   useFirstRunLayout,
   useKnownDesigns,
@@ -84,8 +86,10 @@ import {
   useTallWelcome,
   useWideWelcome,
   WelcomeDesigns,
-  WelcomeDesignsTools
+  WelcomeDesignsTools,
+  WelcomeFilterBar
 } from './components/WelcomeDesigns';
+import type { SiteType } from '@catalogue/content';
 import { loadEditor } from './lib/editor-module';
 import { peekEarlyRecents, takeEarlyRecents, type EarlyRecents } from './lib/early-recents';
 import { RecentPreviewIntent } from './lib/recent-preview-intent';
@@ -282,6 +286,19 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
   const knownDesigns = useKnownDesigns(showcase.designs.length, showcase.pending);
   const designCount = knownDesigns ?? showcase.designs.length;
   const knownThemes = useKnownThemes(showcase.designs, showcase.pending);
+  const [welcomeQuery, setWelcomeQuery] = useState('');
+  const [welcomeCategory, setWelcomeCategory] = useState<SiteType | null>(null);
+  const welcomeSearchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!showcase.pending && welcomeCategory && !showcase.designs.some((d) => d.kit.siteTypes.includes(welcomeCategory))) {
+      setWelcomeCategory(null);
+    }
+  }, [showcase.pending, showcase.designs, welcomeCategory]);
+  const filteringDesigns = welcomeQuery.trim() !== '' || welcomeCategory !== null;
+  const filteredDesigns = filterWelcomeDesigns(showcase.designs, welcomeQuery, welcomeCategory, (id) => t(`siteType.${id}`));
+  const filteredOrdered = showcase.ordered
+    ? filterWelcomeDesigns(showcase.ordered, welcomeQuery, welcomeCategory, (id) => t(`siteType.${id}`))
+    : undefined;
   const themesId = useId();
   const themesEntry = useRef<HTMLButtonElement>(null);
   // The design finder (#5339): a conversation with the AI about the site to build, which suggests designs to start from.
@@ -1556,12 +1573,18 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
             </Disclosure>
           )}
         </div>
-        {editorModels?.platform && (editorModels.downloads || editorModels.models.some((m) => m.phase !== 'available')) && (
+        {aiOn && editorModels?.platform && (
           <button
             className="welcome-action welcome-offline no-drag"
             disabled={!!opening}
             onClick={() =>
-              setState({ modal: { kind: 'settings', tab: 'ai', ...(editorNote?.target ? { editorModel: editorNote.target } : {}) } })
+              setState({
+                modal: {
+                  kind: 'settings',
+                  tab: 'ai',
+                  editorModel: editorNote?.target ?? editorModels.recommended ?? 'local-2b'
+                }
+              })
             }
           >
             <Cpu aria-hidden="true" className="ico" />
@@ -1570,12 +1593,18 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
               <span className="welcome-offline-line">
                 <span className="label">Offline editor</span> {editorNote?.badge && <span className="kbd">{editorNote.badge}</span>}
               </span>{' '}
-              {editorNote?.detail && <span className="sub">{editorNote.detail}</span>}
+              <span className="sub">
+                {editorNote?.detail ?? (editorModels.downloads ? 'Download a built-in model' : 'Built-in offline models')}
+              </span>
             </span>
           </button>
         )}
+        <button type="button" className="welcome-action no-drag" disabled={!!opening} onClick={() => setState({ modal: { kind: 'help' } })}>
+          <CircleHelp className="ico" aria-hidden="true" />
+          <span className="label">{t('foot.help')}</span>
+        </button>
         {/* Outside the part that scrolls, so Settings stays in its place however much the notices above it say. */}
-        {/* App settings, and the light and dark switch beside it: the app's own things, at the foot, out of the way. */}
+        {/* App settings and the light and dark switch beside it: the app's own things, at the foot. */}
         <footer className="welcome-foot no-drag">
           <button
             className="welcome-action"
@@ -1655,6 +1684,18 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
                   disabled={!!opening}
                 />
               )}
+              {hasShowcase && (showcase.designs.length > 6 || filteringDesigns) && (
+                <WelcomeFilterBar
+                  designs={showcase.designs}
+                  query={welcomeQuery}
+                  category={welcomeCategory}
+                  total={designCount}
+                  disabled={!!opening}
+                  searchRef={welcomeSearchRef}
+                  onQuery={setWelcomeQuery}
+                  onCategory={setWelcomeCategory}
+                />
+              )}
               {/* With designs on show the cards are the choice to make and the counted way to the rest ends them, so the
                   heading needs no button of its own. Alone, the hero starts a project, filled, with focus on it. */}
               {!hasShowcase && (
@@ -1727,28 +1768,54 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
             </div>
             {hasShowcase ? (
               <>
-                <WelcomeDesigns
-                  className="hero-designs"
-                  designs={showcase.designs}
-                  ordered={showcase.ordered}
-                  featured={showcase.featured}
-                  fresh={showcase.fresh}
-                  pending={showcase.pending}
-                  max={firstRunMax}
-                  cols={firstRunGrid.cols}
-                  reserve
-                  marks={false}
-                  disabled={!!opening}
-                />
+                <div className="sr-only" role="status">
+                  {filteringDesigns
+                    ? filteredDesigns.length === 0
+                      ? t('designs.noMatches')
+                      : t('designs.matchStatus', { count: filteredDesigns.length })
+                    : ''}
+                </div>
+                {filteringDesigns && filteredDesigns.length === 0 ? (
+                  <div className="welcome-filter-empty">
+                    <p>{t('designs.noMatches')}</p>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        setWelcomeQuery('');
+                        setWelcomeCategory(null);
+                        requestAnimationFrame(() => welcomeSearchRef.current?.focus());
+                      }}
+                    >
+                      {t('designs.showAll')}
+                    </button>
+                  </div>
+                ) : (
+                  <WelcomeDesigns
+                    className="hero-designs"
+                    designs={filteringDesigns ? filteredDesigns : showcase.designs}
+                    ordered={filteringDesigns ? filteredOrdered : showcase.ordered}
+                    featured={filteringDesigns ? undefined : showcase.featured}
+                    activeCategory={welcomeCategory}
+                    totalCount={showcase.designs.length}
+                    fresh={showcase.fresh}
+                    pending={showcase.pending}
+                    max={firstRunMax}
+                    cols={firstRunGrid.cols}
+                    reserve={!filteringDesigns}
+                    marks={false}
+                    disabled={!!opening}
+                  />
+                )}
                 {/* Where the designs end: the way to the rest of them, counted so the few above are never taken for the
-                    lot, and quietly beside it the way to a blank site. */}
+                    lot, and clearly beside it the way to a blank site. */}
                 <div className="hero-designs-foot">
                   {showcase.blank && (
                     <p className="welcome-blank">
-                      {t('hero.blankLead')}
+                      <span>{t('hero.blankLead')}</span>
                       <button
                         type="button"
-                        className="btn btn-sm btn-ghost"
+                        className="btn btn-sm"
                         data-home-return="blank"
                         disabled={!!opening}
                         onClick={(e) => browseDesigns(e, showcase.blank)}
@@ -1758,7 +1825,11 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
                     </p>
                   )}
                   {(() => {
-                    const label = moreLabel(t, knownDesigns, Math.min(firstRunMax, showcase.designs.length));
+                    const label = filteringDesigns
+                      ? designCount > filteredDesigns.length
+                        ? t('designs.browseAll', { count: designCount })
+                        : null
+                      : moreLabel(t, knownDesigns, Math.min(firstRunMax, showcase.designs.length));
                     return (
                       label && (
                         <button
@@ -1772,7 +1843,9 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
                             browseDesigns(
                               e,
                               null,
-                              welcomePicks(showcase.designs, firstRunMax, showcase.featured, showcase.ordered).map((p) => p.design.key)
+                              filteringDesigns
+                                ? undefined
+                                : welcomePicks(showcase.designs, firstRunMax, showcase.featured, showcase.ordered).map((p) => p.design.key)
                             );
                           }}
                         >
@@ -1966,10 +2039,10 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
                 {/* A blank site, said as first run says it, so starting from scratch is in sight on every Home. */}
                 {!filtering && showcase.blank && (
                   <p className="welcome-blank">
-                    {t('hero.blankLead')}
+                    <span>{t('hero.blankLead')}</span>
                     <button
                       type="button"
-                      className="btn btn-sm btn-ghost"
+                      className="btn btn-sm"
                       data-home-return="blank"
                       disabled={!!opening}
                       onClick={(e) => browseDesigns(e, showcase.blank)}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { RefreshCw, TriangleAlert } from 'lucide-react';
+import { Cpu, RefreshCw, TriangleAlert } from 'lucide-react';
 import type { AppSettings, SettingsPatch } from '@shared/api';
 import {
   checkLocalBaseURL,
@@ -173,7 +173,8 @@ export function LocalModelSettings({
   status,
   keyField,
   onBlocked,
-  onStatus
+  onStatus,
+  onOpenStudioOne
 }: {
   settings: AppSettings;
   update: (patch: SettingsPatch) => Promise<void>;
@@ -189,6 +190,8 @@ export function LocalModelSettings({
   onBlocked?: (blocked: boolean) => void;
   /** Told the server's state as the status shows it, so the dialog can say what it means for the rest of the page. */
   onStatus?: (server: LocalServerStatus | null) => void;
+  /** Scrolls to and focuses the built-in SiteOrigin Studio One offline models above Providers. */
+  onOpenStudioOne?: () => void;
 }) {
   const local = settings.ai.local;
   const model = settings.ai.models.local;
@@ -456,6 +459,17 @@ export function LocalModelSettings({
   return (
     <section className="settings-card" aria-label="Local model connection">
       {status(server)}
+      {onOpenStudioOne && server.phase === 'unreachable' && (
+        <div className="settings-row settings-row-inline">
+          <div className="settings-row-text">
+            <div className="settings-row-label">Want a built-in offline model instead?</div>
+            <div className="field-hint">SiteOrigin Studio One downloads and runs inside Studio with no separate server app to start.</div>
+          </div>
+          <button type="button" className="btn btn-sm" onClick={onOpenStudioOne}>
+            <Cpu aria-hidden="true" /> Go to Studio One
+          </button>
+        </div>
+      )}
       <StackedRow
         controlId="settings-local-url"
         label="Server address"

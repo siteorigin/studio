@@ -29,8 +29,10 @@ import {
   type StartupChatToolStep,
   type StartupChatUserMessage
 } from '@shared/startup-chat';
-import { providerLabel } from '@shared/turn-model';
-import { localServerKey } from '@shared/local';
+import { providerLabel, remoteServerHost } from '@shared/turn-model';
+import { localServerKey, localUntouched } from '@shared/local';
+import { localStudentName, STUDIO_ONE } from '@shared/ai-students';
+import { useEditorModels } from '../lib/editor-models';
 import { api, refreshProviders, setState, useStore } from '../store';
 import { useI18n } from '../lib/i18n';
 import { isImeComposing } from '../lib/ime';
@@ -144,6 +146,7 @@ export function StartupFinder({
   const listingSeq = useRef(0);
 
   const ai = settings?.ai;
+  const editorModels = useEditorModels(!!ai && ai.enabled !== false);
   const target = ai ? startupTarget(choice, ai, bundled) : null;
   const readiness = target && ai ? startupReadiness(target, providers, bundled, ai) : { kind: 'setup' as const, provider: null };
   const targetText = target ? startupTargetText(target, providers) : '';
@@ -229,16 +232,70 @@ export function StartupFinder({
   };
 
   // What the open menu reads each time it is drawn, so its rows follow the local server's answer and a choice.
-  const source = useRef({ providers, ai, listing, bundled, choice, sending });
-  source.current = { providers, ai, listing, bundled, choice, sending };
+  const source = useRef({ providers, ai, listing, bundled, choice, sending, editorModels });
+  source.current = { providers, ai, listing, bundled, choice, sending, editorModels };
   const menuItems = (): MenuItem[] => {
-    const { providers: list, ai: now, listing: local, bundled: device, choice: mine, sending: busy } = source.current;
+    const {
+      providers: list,
+      ai: now,
+      listing: local,
+      bundled: device,
+      choice: mine,
+      sending: busy,
+      editorModels: deviceStatus
+    } = source.current;
     if (!now) return [];
+    const hasDevicePlatform = !!deviceStatus?.platform;
     const rows = startupPickerRows(list, now, local, device, mine);
     const unready = new Set(rows.filter((r) => r.kind === 'setup').map((r) => r.provider));
     const server = localServerKey(now.local.baseURL);
     const items: MenuItem[] = [];
     const setup: MenuItem[] = [];
+    const readyOffline: MenuItem[] = [];
+    if (hasDevicePlatform && deviceStatus) {
+      const active = deviceStatus.active;
+      const selectedPrecision = now.editorPrecision ?? 'q6';
+      const selectedInstalled = deviceStatus.models.find(
+        (m) => m.phase === 'installed' && m.target === now.editorModel && m.precision === selectedPrecision
+      );
+      const anyInstalled = selectedInstalled ?? deviceStatus.models.find((m) => m.phase === 'installed');
+      const downloading = deviceStatus.models.find((m) => m.phase === 'downloading' || m.phase === 'verifying' || m.phase === 'loading');
+      const targetModel = active ?? anyInstalled?.target ?? downloading?.target ?? deviceStatus.recommended ?? 'local-2b';
+      if (active) {
+        const reason = `${localStudentName(active)} ready for project editing`;
+        readyOffline.push({
+          id: 's-studio-one',
+          label: `SiteOrigin ${STUDIO_ONE}`,
+          description: reason,
+          action: 'Settings',
+          ariaLabel: `SiteOrigin ${STUDIO_ONE}, ${reason}: Settings`,
+          onSelect: () => setState({ modal: { kind: 'settings', tab: 'ai', editorModel: targetModel } })
+        });
+      } else {
+        const reason = anyInstalled
+          ? `${localStudentName(anyInstalled.target)} downloaded for project editing`
+          : downloading
+            ? `Downloading ${localStudentName(downloading.target)}`
+            : 'Built-in offline model for project editing';
+        const action = selectedInstalled
+          ? 'Start'
+          : anyInstalled
+            ? 'Choose'
+            : downloading
+              ? 'View'
+              : deviceStatus.downloads
+                ? 'Download'
+                : 'Set up';
+        setup.push({
+          id: 's-studio-one',
+          label: `SiteOrigin ${STUDIO_ONE}`,
+          description: reason,
+          action,
+          ariaLabel: `SiteOrigin ${STUDIO_ONE}, ${reason}: ${action}`,
+          onSelect: () => setState({ modal: { kind: 'settings', tab: 'ai', editorModel: targetModel } })
+        });
+      }
+    }
     for (const row of rows) {
       if (row.kind === 'default')
         items.push({
@@ -263,16 +320,22 @@ export function StartupFinder({
       else if (row.kind === 'heading') {
         if (!unready.has(row.provider)) items.push({ id: `h-${row.provider}`, heading: row.label });
       } else if (row.kind === 'info') items.push({ id: `i-${row.provider}`, label: row.label, info: true });
-      else if (row.kind === 'setup')
+      else if (row.kind === 'setup') {
+        const isLocalOnMachine = row.provider === 'local' && hasDevicePlatform && !remoteServerHost(server);
+        const label = isLocalOnMachine ? 'Local model server' : row.label;
+        const reason =
+          isLocalOnMachine && localUntouched(now.local) && (row.reason === 'Not answering' || row.reason === 'Not set up')
+            ? 'Ollama, LM Studio or llama.cpp'
+            : row.reason;
         setup.push({
           id: `s-${row.provider}`,
-          label: row.label,
-          description: row.reason,
+          label,
+          description: reason,
           action: row.action,
-          ariaLabel: `${row.label}, ${row.reason}: ${row.action}`,
+          ariaLabel: `${label}, ${reason}: ${row.action}`,
           onSelect: () => openSettings(row.provider)
         });
-      else
+      } else
         items.push({
           id: `m-${row.provider}-${row.id ?? ''}`,
           label: row.label,
@@ -288,6 +351,7 @@ export function StartupFinder({
       { id: 'scope', label: 'Your pick changes this chat only.', info: true },
       ...items,
       ...(setup.length ? [{ heading: 'Needs setup' }, ...setup] : []),
+      ...(readyOffline.length ? [{ heading: 'Offline project editor' }, ...readyOffline] : []),
       { separator: true },
       { id: 'manage', label: 'Default model and providers…', icon: <Settings2 />, onSelect: () => openSettings() }
     ];

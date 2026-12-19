@@ -123,5 +123,14 @@ export default {
   'siteType.personal': '个人',
   'siteType.product': '产品与应用',
   'siteType.other': '其他',
-  'siteTypeSearch.hospitality': '餐厅、咖啡馆与场地'
+  'siteTypeSearch.hospitality': '餐厅、咖啡馆与场地',
+  'foot.help': 'Studio 帮助',
+  'designs.searchPlaceholder': { other: '搜索 {count} 个设计…' },
+  'designs.searchLabel': '搜索设计',
+  'designs.clearSearch': '清除设计搜索',
+  'designs.filterTypeLabel': '按网站类型筛选',
+  'designs.allSiteTypes': '所有网站类型',
+  'designs.noMatches': '没有符合筛选条件的设计。',
+  'designs.showAll': '显示所有设计',
+  'designs.matchStatus': { other: '有 {count} 个设计匹配。' }
 } satisfies Translation<typeof english>;
