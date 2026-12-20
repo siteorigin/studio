@@ -119,6 +119,10 @@ export default defineConfig({
   },
   renderer: {
     root: resolve('src/renderer'),
+    // The dev server's prepared packages are kept in this checkout, not in node_modules, which a worktree may link to
+    // another checkout's: one's dev server would replace the files another's is serving, and the editor there would
+    // load a second React and stop. Still under a folder named node_modules, so plugins leave them alone as packages.
+    cacheDir: resolve('.tmp/node_modules/.vite'),
     resolve: { alias: { ...alias, '@renderer': resolve('src/renderer/src') } },
     plugins: [react(), editorCspPlugin(), rendererNotices, oneByteScriptsPlugin('renderer')],
     // The editor's workers (the project worker, #4277): module workers from its own origin, their packages among the
