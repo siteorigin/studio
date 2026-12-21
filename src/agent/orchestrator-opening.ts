@@ -306,6 +306,22 @@ export async function openAttempt(attempt: RunAttempt): Promise<boolean> {
   return prepareLocalScope(attempt);
 }
 
+// Describing what to keep ("warm backgrounds") can lead the small model
+// to choose a palette mood, regenerating those very colors. Only focus a
+// single explicit brand edit. Broader requests keep the full brand tool.
+function preservedPaletteBrand(words: string) {
+  const change =
+    /\b(?:set|change|update|switch)\s+(?:the\s+)?site[- ]wide\s+brand(?:\/accent)?\s+colou?r\b(?:\s+in (?:the )?(?:theme )?palette)?\s+to\s+(?:[\p{L}-]+\s+){0,4}(#[\da-f]{6})\b/iu.exec(
+      words
+    );
+  if (!change || !/\b(?:keep(?:ing)?|preserv(?:e|ing)|retain(?:ing)?)\b[^.!?]{0,48}\b(?:backgrounds?|other colou?rs?)\b/i.test(words))
+    return;
+  const rest = words.replace(change[0], ' ');
+  if (/#|\b(?:set|change|update|switch|use|make|add|replace|regenerate|remove|redesign|accent|fonts?|typography|rename|also)\b/i.test(rest))
+    return;
+  return change[1];
+}
+
 // The compact editor can spend many turns looking for a tool its scope
 // cannot offer. Ask through the same grant as request_clarification before
 // inference. The author can keep the existing boundary or grant one page.
@@ -325,8 +341,10 @@ async function prepareLocalScope(attempt: RunAttempt) {
   const words = withoutQuotedText(gateText);
   const palette =
     !contentModeOn(session.state) &&
-    !/\b(?:never|not|don't|don’t)\s+(?:set|change|update|switch|make|use)\b/i.test(words) &&
-    /\b(?:set|change|update|switch|make|use)\b[^.!?]{0,100}\b(?:site[- ]wide|whole site|entire site|across the site)\b/i.test(words) &&
+    !/\b(?:never|not|don't|don’t)\s+(?:set|change|update|switch|make|use|regenerate)\b/i.test(words) &&
+    /\b(?:set|change|update|switch|make|use|regenerate)\b[^.!?]{0,100}\b(?:site[- ]wide|whole site|entire site|across the site)\b/i.test(
+      words
+    ) &&
     /\b(?:palette|brand|accent)\b/i.test(words) &&
     /\bcolou?rs?\b|#[\da-f]{6}\b/i.test(words);
   if (palette && (authority.kind === 'page' || authority.kind === 'site')) {
@@ -339,6 +357,9 @@ async function prepareLocalScope(attempt: RunAttempt) {
       }
     }
     attempt.requested.add('brand');
+    attempt.localBrandColor = preservedPaletteBrand(words);
+    // The narrow form has no request_tools menu. Keep preview checks available.
+    if (attempt.localBrandColor) attempt.requested.add('checks');
   }
   if (
     authority.kind === 'selection' &&

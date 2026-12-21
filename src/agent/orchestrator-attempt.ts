@@ -333,6 +333,8 @@ export class RunAttempt {
   groupAsked!: Record<ToolGroup, boolean>;
   /** The groups the model opened with request_tools in this run, with those they bring: never carried to the next request. */
   readonly requested = new Set<ToolGroup>();
+  /** One precise brand change the local editor may offer after the author grants site scope. */
+  localBrandColor?: string;
   /**
    * Those of them the pre-turn tool router opened before the first step (#5501), which count as the model's own reading
    * of the request (a write among them asks the author first), kept apart so learning mode can tell them apart.

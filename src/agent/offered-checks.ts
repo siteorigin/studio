@@ -7,6 +7,22 @@ import { offeredOperationTypes } from './tool-disclosure';
 import { decodeToolArgs } from './tool-args';
 import type { RunTools } from './run-tools';
 
+/** Enforce the single color offered in this step, including for a model that sends extra palette fields. */
+export function brandOutside(tools: readonly ToolDefinition[], rawArgs: string): string | null {
+  const fields = tools.find((t) => t.name === 'update_site_brand')?.parameters.properties as
+    { brandColor?: { enum?: string[] } } | undefined;
+  const color = fields?.brandColor?.enum?.[0];
+  if (!color) return null;
+  try {
+    const input = JSON.parse(rawArgs);
+    if (typeof input?.brandColor === 'string' && input.brandColor.toLowerCase() === color.toLowerCase() && Object.keys(input).length === 1)
+      return null;
+  } catch {
+    // Report the same single allowed value for malformed input.
+  }
+  return `Nothing was applied. Send only brandColor with the value ${color}. Keep the rest of the palette unchanged.`;
+}
+
 /** Native callers can guess a page setting that the current step has not offered. Check this step's
  * actual schema. All the usual component, field and ownership checks still run in the page builder. */
 export function pageOutside(tools: readonly ToolDefinition[], rawArgs: string): string | null {

@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createStarterState } from '@catalogue/starters';
+import { effectiveTokens } from '@engine/effective-tokens';
 import { findContent } from '@shared/find-content';
 import { DeviceModels, editorDevice, onDeviceModels, personalizeDevice } from '../../src/main/on-device';
 import { deviceCapabilities, type DeviceInput, type LoadedStudent } from '@agent/on-device';
@@ -728,6 +729,61 @@ describe('SiteOrigin Studio’s own model loader', () => {
       expect(bodies).toHaveLength(0);
       expect(session.state).toEqual(before);
     }
+  });
+
+  it.each([{ brandColor: '#153D43', paletteMood: 'warm' }, { brandColor: '#223344' }])(
+    'keeps the original backgrounds on a single brand change even when the model sends %j',
+    async (args) => {
+      const { session, send } = await offlineEditor('local-4b', false, false, true, true);
+      const before = structuredClone(session.state);
+      const { bodies, message, undo } = await send(
+        'Change the site-wide brand/accent color in the theme palette to deep teal #153D43, keeping the warm light backgrounds and readable contrast. Check Home at desktop and phone widths.',
+        { scope: 'page' },
+        [
+          { id: 'wrong', name: 'update_site_brand', args },
+          { id: 'brand', name: 'update_site_brand', args: { brandColor: '#153d43' } }
+        ],
+        'completed',
+        'Changed the brand and its related colors.',
+        (choices) => choices[0]
+      );
+      expect(message?.questions?.[0]).toMatchObject({ widen: true });
+      const tool = bodies[0].tools.find((t) => t.function.name === 'update_site_brand')!.function;
+      expect(tool.parameters).toEqual({
+        type: 'object',
+        properties: { brandColor: { type: 'string', enum: ['#153D43'] } },
+        required: ['brandColor'],
+        additionalProperties: false
+      });
+      expect(bodies[1].messages.at(-1)?.content).toContain('brandColor');
+      expect(bodies[2].tools.map((t) => t.function.name)).toContain('inspect_layout');
+      expect(bodies[2].tools.map((t) => t.function.name)).not.toContain('update_site_brand');
+      // This starter already has white on-brand text. Compare the entire
+      // palette, including the values that did not need a change.
+      const palette = (state: typeof before) => Object.fromEntries(effectiveTokens(state).map((t) => [t.id, t.value]));
+      expect(palette(session.state)).toEqual({
+        ...palette(before),
+        'color.brand': '#153d43',
+        'color.brand-strong': '#002328',
+        'color.inverse': '#001a1e',
+        'color.on-brand': '#ffffff'
+      });
+      await undo();
+      expect(session.state.tokens).toEqual(before.tokens);
+    }
+  );
+
+  it.each([
+    'Regenerate the site-wide palette in warm tones. Set the brand color to #153D43.',
+    'Change the site-wide brand color to #153D43 and accent to #e3ab22, keeping the light backgrounds.',
+    'Change the site-wide brand color to #153D43 and accent to coral, keeping the current backgrounds.',
+    'Set the site-wide brand color to #153D43, preserving the light backgrounds. Change the heading font to Georgia too.'
+  ])('leaves the full brand tool open for a broader request, %s', async (request) => {
+    const { send } = await offlineEditor('local-4b', false, false, true, true);
+    const { bodies } = await send(request, { scope: 'site' }, [], 'no-changes');
+    const tool = bodies[0].tools.find((t) => t.function.name === 'update_site_brand')!.function;
+    expect(tool.parameters).toHaveProperty('properties.paletteMood');
+    expect(tool.parameters).toHaveProperty('properties.headingFont');
   });
 
   it.each([true, false])('requires a fresh section read when parallel page and component lookups disagree, reverse %s', async (reverse) => {

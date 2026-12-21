@@ -24,6 +24,7 @@ import {
   CONTENT_MODE_DETAILS,
   MUTATING_TOOLS,
   REVISION_BOUND_TOOLS,
+  brandOutside,
   contentModeToolRefusal,
   decodedArguments,
   executeTool,
@@ -392,6 +393,7 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
 function refusedByOffer(attempt: RunAttempt, batch: CallBatch, asked: AskedCall, offered: boolean): string | null {
   const { tools } = batch;
   const { call, args } = asked;
+  if (offered && call.name === 'update_site_brand') return brandOutside(tools, args);
   // A component the update tool does not offer this run is refused, even from a model that ignored its choices.
   const outside =
     offered && call.name === 'upsert_page_with_sections'

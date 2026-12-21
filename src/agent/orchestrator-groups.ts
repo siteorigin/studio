@@ -45,6 +45,7 @@ import {
 } from './tool-groups';
 import { TOOL_ROUTER_TIMEOUT_MS, type ToolRouterInput, askToolRouter } from './tool-router';
 import {
+  ASK_TOOLS,
   REBUILD_TOOLS,
   type RunTools,
   type ToolName,
@@ -746,6 +747,16 @@ export function runTools(attempt: RunAttempt): RunTools {
     return { ...actual, freshDraft: true, tools: [] };
   const limited = focusedSelection(attempt, actual);
   if (limited) return limited;
+  if (attempt.localBrandColor && actual.mode === 'site' && !turnSteers(attempt.msg).length) {
+    const brand = actual.tools.find((t) => t.name === 'update_site_brand');
+    if (brand) {
+      const description = 'Change the brand color and its derived shades. Keep the existing light backgrounds and other colors.';
+      const parameters = requiredFields({ brandColor: { type: 'string', enum: [attempt.localBrandColor] } });
+      const tools = actual.tools.filter((t) => ASK_TOOLS.includes(t.name as ToolName));
+      if (!attempt.mutated) tools.unshift({ ...brand, description, brief: description, parameters });
+      return { ...actual, tools };
+    }
+  }
   // The guard keeps the original read receipts even when the prompt budget
   // has shortened one. Only the next local request needs this reminder.
   const last = attempt.items?.at(-1);
