@@ -74,7 +74,7 @@ json generate(const json &request, Turn &turn, llama_model *model, bool gpu, int
     const bool tool = request.contains("toolContext");
     check(request.is_object() && request.size() == (tool ? 4 : 3), "unexpected frame");
     const bool follow = tool && request.at("toolContext") == "continue";
-    check(!tool || (!gpu && (follow || request.at("toolContext") == "start")), "invalid continuation");
+    check(!tool || follow || request.at("toolContext") == "start", "invalid continuation");
     const auto id = number(request.at("id"), 0, 2147483647);
     const auto limit = number(request.at("limit"), 1, max_new);
     const auto &prompt = request.at("prompt");
@@ -131,7 +131,7 @@ json generate(const json &request, Turn &turn, llama_model *model, bool gpu, int
     } else {
         turn.context.reset();
     }
-    return json{{"id", id}, {"tokens", out}, {"stop", stop}};
+    return json{{"id", id}, {"tokens", out}, {"stop", stop}, {"cachedTokens", reuse ? n_prefix : 0}};
 }
 // Keep a GiB available for inference buffers and the desktop. If the
 // whole model won't fit, share the work with the CPU. The smallest
@@ -200,7 +200,7 @@ void serve(const std::filesystem::path &path, bool cpu, int micro_batch) {
               llama_vocab_pad(vocab) == pad,
           "wrong vocabulary");
     Turn turn{open_context(model.get(), gpu != nullptr, micro_batch), {}};
-    std::cout << json{{"ready", true}, {"context", window}, {"backend", gpu ? "vulkan" : "cpu"}}.dump()
+    std::cout << json{{"ready", true}, {"toolContext", true}, {"context", window}, {"backend", gpu ? "vulkan" : "cpu"}}.dump()
               << std::endl;
     std::string line;
     // Reject damaged or oversized input. Do not replay the last request or log its contents.

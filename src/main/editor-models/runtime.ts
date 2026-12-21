@@ -88,7 +88,7 @@ export class EditorRuntime implements LoadedEditor {
   private session?: NativeSession;
   private cpu = false;
   // Only the immediately following receipt of this locally issued call may
-  // reuse CPU state. The helper also compares the entire token prefix.
+  // reuse model state. The helper also compares the entire token prefix.
   private pendingTool?: string;
   private timer?: ReturnType<typeof setTimeout>;
   private queue = Promise.resolve();
@@ -215,7 +215,7 @@ export class EditorRuntime implements LoadedEditor {
     signal.throwIfAborted();
     const engine = await this.restart(signal);
     const generate = (session: NativeSession) =>
-      session.backend === 'cpu' && context ? session.generate(prompt, limit, signal, context) : session.generate(prompt, limit, signal);
+      session.supportsToolContext && context ? session.generate(prompt, limit, signal, context) : session.generate(prompt, limit, signal);
     let frame;
     try {
       frame = await generate(engine);
@@ -247,7 +247,7 @@ export class EditorRuntime implements LoadedEditor {
     if (typeof raw !== 'string') throw new InvalidStudentCall('');
     const reply = parseQwen35Reply(input.thinking ? raw.replace(/^\n+/u, '') : raw, input.tools, frame.stop === 'eos');
     const toolCalls = reply.calls.map((c) => ({ id: randomUUID(), name: c.name, arguments: JSON.stringify(c.arguments) }));
-    if (context && this.session?.backend === 'cpu') this.pendingTool = toolCalls.at(-1)?.id;
+    if (context && this.session?.supportsToolContext) this.pendingTool = toolCalls.at(-1)?.id;
     const usage = thought
       ? { inputTokens: prompt.length, outputTokens: thought.outputTokens, reasoningTokens: thought.reasoningTokens }
       : { inputTokens: prompt.length, outputTokens: frame.tokens.length + (frame.stop === 'eos' ? 1 : 0) };

@@ -60,7 +60,7 @@ describe('a chat that routes automatically', () => {
     expect(storedPick('two')).toStrictEqual(ROUTED_CHAT);
     for (const size of ['local-2b', 'local-0.8b', 'local-4b'] as const) {
       for (const model of [deviceChat(size), ROUTED_CHAT]) {
-        expect(deviceThinkingFor(model, size)).toBe(true);
+        expect(deviceThinkingFor(model, size)).toBe(false);
         expect(deviceThinkingFor(model, size, false)).toBe(false);
         expect(deviceThinkingFor(model, size, true)).toBe(true);
         expect(deviceThinkingFor(model, null)).toBeNull();
@@ -71,7 +71,7 @@ describe('a chat that routes automatically', () => {
     expect(deviceThinkingFor(deviceChat('local-2b'), 'local-0.8b')).toBeNull();
     vi.stubGlobal('localStorage', undefined);
     expect(deviceThinkingFor(ROUTED_CHAT, 'local-2b', false)).toBe(false);
-    expect(deviceThinkingFor(deviceChat('local-2b'), 'local-2b')).toBe(true);
+    expect(deviceThinkingFor(deviceChat('local-2b'), 'local-2b')).toBe(false);
   });
 
   it('keeps a loaded model pinned across a restart, Start fresh, and a change of server', () => {

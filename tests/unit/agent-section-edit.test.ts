@@ -17,7 +17,7 @@ import {
 } from '@agent/section-edit';
 import { starterPartMarks } from '@shared/starter-parts';
 import { fieldQuotes, quotedReplacement } from '@agent/quoted-text';
-import { itemPositionHint } from '@agent/local-items';
+import { itemPositionHint, quotedItem, listRewrite } from '@agent/local-items';
 import { newMacroMemory } from '@agent/macros';
 import { executeTool, type ToolHost } from '@agent/tools';
 import type { CanonicalItem } from '@agent/types';
@@ -1476,5 +1476,80 @@ describe('a single section from a page the local model has read', () => {
       content: { error: { code: 'STALE_REVISION' } }
     });
     expect(apply).not.toHaveBeenCalled();
+  });
+});
+
+describe('local edits to component copy', () => {
+  it('refreshes the section after a heading change and saves both plain paragraphs at the new revision', async () => {
+    const { send, history, after, node, stale } = await example(false, (state) => {
+      const media = Object.values(state.pages[state.site.homePageId].nodes).find(
+        (n): n is InstanceNode => n.kind === 'instance' && n.definitionId === 'foundation.content.media'
+      )!;
+      media.props.body = [{ type: 'p', spans: [{ text: 'Old story.' }] }];
+    });
+    const edit = await send({ action: 'set', field: 'heading', text: 'The harbour sets the pace' });
+    expect(edit.ok).toBe(true);
+    history.push({ kind: 'tool_result', name: 'edit_section', callId: 'heading', content: JSON.stringify({ ...edit.content, ok: true }) });
+    expect(latestSectionRead(history)?.revision).toBe(3);
+    const body = { action: 'set', field: 'body', text: 'We roll pasta by hand.\n\nCome for lunch.' };
+    expect(await send(body)).toMatchObject({ ok: true });
+    expect(after().props).toEqual({
+      ...node.props,
+      heading: 'The harbour sets the pace',
+      body: [
+        { type: 'p', spans: [{ text: 'We roll pasta by hand.' }] },
+        { type: 'p', spans: [{ text: 'Come for lunch.' }] }
+      ]
+    });
+    stale();
+    expect(await send(body)).toMatchObject({ ok: false });
+  });
+
+  it('refuses to flatten marked paragraphs', async () => {
+    const { send, apply } = await example(false, (state) => {
+      const media = Object.values(state.pages[state.site.homePageId].nodes).find(
+        (n): n is InstanceNode => n.kind === 'instance' && n.definitionId === 'foundation.content.media'
+      )!;
+      media.props.body = [{ type: 'p', spans: [{ text: 'Keep this.', bold: true }] }];
+    });
+    expect(await send({ action: 'set', field: 'body', text: 'Other' })).toMatchObject({ ok: false });
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('pins a quoted item to its verified row and refuses a different item or an incomplete read', async () => {
+    const { host, node, history, list, send, after } = await example();
+    const read = latestSectionRead(history)!;
+    const request =
+      'In Dinner, change only the item text “' + list[0].text + '” to “Charred sourdough”. Leave all other names and fields unchanged.';
+    read.replacement = quotedItem(host.state(), read.pageId, node.id, request, read);
+    expect(read.replacement).toEqual({ nodeId: node.id, field: 'points.text', item: 1, text: 'Charred sourdough' });
+    host.sectionRead = () => read;
+    const change = { action: 'set', field: 'points.text', text: 'Charred sourdough' };
+    expect(await send({ ...change, item: 2 })).toMatchObject({ ok: false });
+    const partial = structuredClone(read);
+    partial.props.get(node.id)!.points = list.slice(1);
+    expect(quotedItem(host.state(), read.pageId, node.id, request, partial)).toBeUndefined();
+    expect(await send({ ...change, item: 1 })).toMatchObject({ ok: true });
+    expect(after().props.points).toEqual([{ ...list[0], text: change.text }, ...list.slice(1)]);
+  });
+
+  it('requires a named complete replacement and validates every row before writing once', async () => {
+    const { host, node, history, send, apply, after, list } = await example();
+    const read = latestSectionRead(history)!;
+    const request = 'Replace only the ' + node.props.heading + ' points with: Fresh pasta; ' + list[2].text + '; Olive oil cake.';
+    const state = host.state();
+    expect(listRewrite(state, read, request.replace('Replace', 'Keep'))).toBeUndefined();
+    expect(listRewrite(state, read, 'Do not ' + request)).toBeUndefined();
+    read.listRewrite = listRewrite(state, read, request);
+    expect(read.listRewrite).toMatchObject({ field: 'points', fields: ['text'] });
+    host.sectionRead = () => read;
+    const rows = ['Fresh pasta', list[2].text, 'Olive oil cake'].map((text) => ({ text }));
+    const edit = { action: 'set', field: 'points' };
+    expect(await send({ ...edit, values: { rows: [...rows, { bad: 'extra' }] } })).toMatchObject({ ok: false });
+    expect(apply).not.toHaveBeenCalled();
+    expect(await send({ ...edit, values: { rows } })).toMatchObject({ ok: true });
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(after().props.points).toMatchObject(rows);
+    expect((after().props.points as ListItem[]).map((row) => row.id)).toEqual([list[0].id, list[2].id, list[1].id]);
   });
 });

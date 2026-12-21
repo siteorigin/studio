@@ -3,12 +3,20 @@ import { turnSteers } from '@shared/api';
 import { CONTINUE } from '@shared/chat-route';
 import { draftFromBrief, revisingDraft } from './device-answer';
 import { designStep } from './device-advice';
-import { itemPositionHint } from './local-items';
+import { itemPositionHint, listRewrite, quotedItem } from './local-items';
 import { copyOnly, requestedCopy, requestedOpening, starterRewrite } from './paragraph';
 import { quotedPassages, quotedReplacement } from './quoted-text';
 import { buttonRequest, phoneStackRequest } from './selection';
 import { projectReadWindow, repeatedProjectReads } from './read-guard';
-import { latestSectionRead, pageCopyFields, pageCopyHint, quotedField, sectionEditProperties, sharedPageHint } from './section-edit';
+import {
+  heroEdit,
+  latestSectionRead,
+  pageCopyFields,
+  pageCopyHint,
+  quotedField,
+  sectionEditProperties,
+  sharedPageHint
+} from './section-edit';
 import { plainTool } from './tool-definitions';
 import { SECTION_READ_HINT } from './device-prompt';
 import { SHARED_LINK_EDIT } from './tool-descriptions';
@@ -567,6 +575,22 @@ export function sectionRead(attempt: RunAttempt) {
       read.replacement = repair;
       return read;
     }
+    if (
+      attempt.selected?.partId &&
+      attempt.ad.onDevice &&
+      !attempt.teacher &&
+      !attempt.mutated &&
+      !read.shared &&
+      attempt.selected.owner.kind === 'page' &&
+      attempt.selected.owner.id === read.pageId
+    ) {
+      read.replacement = quotedItem(attempt.session.state, read.pageId, attempt.selected.nodeId, attempt.userMsg.text, read);
+      if (read.replacement) return read;
+    }
+    if (authority.kind === 'page' && attempt.ad.onDevice && !attempt.teacher && !attempt.mutated) {
+      read.hero = heroEdit(attempt.session.state, read.pageId, attempt.userMsg.text, read);
+      read.listRewrite = listRewrite(attempt.session.state, read, attempt.userMsg.text);
+    }
     read.copy = pageCopyFields(attempt.session.state, read, attempt.userMsg.text);
     if (authority.kind === 'page' && !read.copy && attempt.ad.onDevice && !attempt.teacher)
       read.replacement = quotedField(attempt.session.state, read, attempt.userMsg.text);
@@ -685,6 +709,16 @@ function focusedPageRead(attempt: RunAttempt, actual: RunTools, pageId: string, 
   };
 }
 
+// For a verified target the model only needs to fill in one form.
+// The executor rechecks each field against the same revision.
+function requiredFields(properties: Record<string, unknown>) {
+  return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
+}
+
+function sectionForm(description: string, properties: Record<string, unknown>): ToolDefinition {
+  return { ...plainTool('edit_section'), description, brief: description, parameters: requiredFields(properties) };
+}
+
 /** Re-chosen each turn, because the user can widen a selection run to the whole site part way through, and the model can ask for more. */
 export function runTools(attempt: RunAttempt): RunTools {
   const { constrainedJson, minimal } = attempt;
@@ -743,11 +777,66 @@ export function runTools(attempt: RunAttempt): RunTools {
     const authority = sectionEditAuthority(attempt);
     if (authority?.kind === 'site') actual.sharedLinks = true;
     const read = sectionRead(attempt);
+    if (authority && !attempt.mutated && attempt.turns <= 1 && attempt.ad.onDevice && !attempt.teacher && !turnSteers(attempt.msg).length) {
+      const { selected, userMsg, session } = attempt;
+      const item =
+        selected?.partId && selected.owner.kind === 'page' && quotedItem(session.state, selected.owner.id, selected.nodeId, userMsg.text);
+      const hero = authority.kind === 'page' && heroEdit(session.state, authority.pageId, userMsg.text);
+      const target =
+        item && selected
+          ? { pageId: selected.owner.id, nodeId: item.nodeId }
+          : hero && authority.kind === 'page'
+            ? { pageId: authority.pageId, nodeId: hero.nodeId }
+            : undefined;
+      if (target) {
+        const description = item
+          ? 'Read the selected section to locate the quoted item.'
+          : 'Read the hero to check its heading and local color controls.';
+        const properties = { pageId: { type: 'string', enum: [target.pageId] }, nodeId: { type: 'string', enum: [target.nodeId] } };
+        return {
+          ...actual,
+          tools: actual.tools
+            .filter((t) => t.name === 'read_page')
+            .map((t) => ({
+              ...t,
+              description,
+              brief: description,
+              parameters: { ...t.parameters, properties, required: Object.keys(properties) }
+            }))
+        };
+      }
+    }
     if (authority?.kind === 'page' && (!read?.replacement || read.revision !== attempt.session.revision)) {
       const first = focusedPageRead(attempt, actual, authority.pageId, !read?.wholePage || read.revision !== attempt.session.revision);
       if (first) return first;
     }
     if (read && read.revision === attempt.session.revision) {
+      if (read.hero) {
+        const { nodeId, background, color, text } = read.hero;
+        const description = 'Set the hero heading and its local background and text colors together. Keep the site palette unchanged.';
+        const exact = (value: string) => ({ type: 'string', enum: [value] });
+        const form = sectionForm(description, {
+          nodeId: exact(nodeId),
+          field: exact('heading'),
+          action: exact('set'),
+          text: exact(text),
+          values: requiredFields({ background: exact(background), color: exact(color) })
+        });
+        return { ...actual, tools: [form] };
+      }
+      if (read.listRewrite) {
+        const { nodeId, field, fields } = read.listRewrite;
+        const description =
+          'Replace this entire list in one call. Send all new rows in order in values.rows. Include every field on each row, using empty strings for unspecified details. Omit IDs.';
+        const row = requiredFields(Object.fromEntries(fields.map((k) => [k, { type: 'string' }])));
+        const form = sectionForm(description, {
+          nodeId: { type: 'string', enum: [nodeId] },
+          field: { type: 'string', enum: [field] },
+          action: { type: 'string', enum: ['set'] },
+          values: requiredFields({ rows: { type: 'array', items: row, minItems: 3, maxItems: 40 } })
+        });
+        return { ...actual, tools: [form] };
+      }
       if (read.replacement) {
         const { nodeId, field } = read.replacement;
         const label = read.replacement === attempt.buttonRepair;
@@ -758,20 +847,13 @@ export function runTools(attempt: RunAttempt): RunTools {
           nodeId: { type: 'string', enum: [nodeId] },
           action: { type: 'string', enum: ['set'] },
           field: { type: 'string', enum: [field] },
-          text: label ? { type: 'string', enum: [read.replacement.text] } : { type: 'string' }
+          ...(read.replacement.item ? { item: { type: 'integer', enum: [read.replacement.item] } } : {}),
+          text: label || read.replacement.item ? { type: 'string', enum: [read.replacement.text] } : { type: 'string' }
         };
         return {
           ...actual,
           literal: true,
-          tools: [
-            ...actual.tools.filter((t) => t.name === 'request_clarification'),
-            {
-              ...plainTool('edit_section'),
-              description,
-              brief: description,
-              parameters: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }
-            }
-          ]
+          tools: [...actual.tools.filter((t) => t.name === 'request_clarification'), sectionForm(description, properties)]
         };
       }
       // For a multi-section rewrite, present a single form for this full

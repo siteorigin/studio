@@ -49,7 +49,7 @@ Studio keeps your chosen model when the recommendation changes. Use **Free memor
 
 ## Turn off local thinking for faster replies {#thinking}
 
-**Thinking** is on by default. A downloaded model can spend extra time working out what to do before it replies. To try a faster reply, open **Model options** under your message and turn off **Thinking** before sending your request. Studio remembers your choice for all three model sizes.
+**Thinking** is off by default. To give a downloaded model extra time to work out what to do, open **Model options** under your message and turn on **Thinking** before sending your request. Studio remembers your choice for all three model sizes.
 
 If you use **Automatic**, the switch is called **Local thinking**. It applies only when Studio chooses a downloaded editor model. Automatic can still choose an online model. To keep an edit on this computer, choose the downloaded model directly and leave **Design advice** off.
 

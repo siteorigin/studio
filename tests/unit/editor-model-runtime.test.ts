@@ -22,6 +22,7 @@ const signal = () => new AbortController().signal;
 function mockNative(backend: NativeSession['backend']) {
   return {
     backend,
+    supportsToolContext: backend === 'cpu',
     ended: false,
     close: vi.fn(async () => {}),
     generate: vi.fn<NativeSession['generate']>(async () => ({ tokens: [34, 35], stop: 'eos' }))
@@ -442,9 +443,11 @@ describe('the token pipe to a verified native model', () => {
       await runtime.close();
     }
   });
-  it('continues CPU work once for the tool result the preceding turn requested', async () => {
-    const { runtime, open, cpu, decode } = setup();
-    open.mockResolvedValue(cpu);
+  it.each(['cpu', 'mlx', 'vulkan'] as const)('continues %s work once for the tool result the preceding turn requested', async (backend) => {
+    const { runtime, open, decode } = setup();
+    const engine = mockNative(backend);
+    engine.supportsToolContext = true;
+    open.mockResolvedValue(engine);
     const ask = input();
     const fn = { name: 'read_page', description: 'Read the page.', parameters: { type: 'object', properties: {} } };
     ask.tools.push({ type: 'function', function: fn });
@@ -476,7 +479,7 @@ describe('the token pipe to a verified native model', () => {
       const beforeUnload = await call();
       await runtime.unload();
       await answer(beforeUnload);
-      expect(cpu.generate.mock.calls.map((row) => row.at(3))).toEqual([
+      expect(engine.generate.mock.calls.map((row) => row.at(3))).toEqual([
         'start',
         'continue',
         'start',

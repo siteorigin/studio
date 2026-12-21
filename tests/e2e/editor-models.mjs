@@ -158,7 +158,10 @@ if (!live && !source) {
     const thinking = win.getByRole('switch', { name: 'Thinking', exact: true });
     await thinking.waitFor();
     if (target === sizes[0] && !restarted && !label) {
-      assert.equal(await thinking.getAttribute('aria-checked'), 'true');
+      assert.equal(await thinking.getAttribute('aria-checked'), 'false');
+      assert.equal(await win.evaluate(async () => (await window.builder.app.getSettings()).ai.editorThinking), false);
+      await thinking.click();
+      await eventually(async () => assert.equal(await thinking.getAttribute('aria-checked'), 'true'));
       assert.equal(await win.evaluate(async () => (await window.builder.app.getSettings()).ai.editorThinking), true);
       await thinking.click();
     }

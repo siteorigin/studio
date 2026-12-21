@@ -18,6 +18,9 @@ import { teacherFor } from './teacher';
 import { designReferenceScale } from './theme-design-reference';
 import { rebuildBrief } from './theme-rebuild';
 import type { RunAttempt } from './orchestrator-attempt';
+import { askUser } from './orchestrator-questions';
+import { quotedItem } from './local-items';
+import { withoutQuotedText } from './quoted-text';
 import { setUpAttempt } from './orchestrator-setup';
 import { endBeforeWork, finish } from './orchestrator-ending';
 import { adCaps, projectDiagnostics } from './orchestrator-project';
@@ -300,5 +303,65 @@ export async function openAttempt(attempt: RunAttempt): Promise<boolean> {
   attempt.authority = await withCodePartTexts(session, requestAuthority(userMsg.context, session.state));
   // Set up from here on in the same tick, so the request is read against the project its authority was read from.
   await setUpAttempt(attempt);
+  return prepareLocalScope(attempt);
+}
+
+// The compact editor can spend many turns looking for a tool its scope
+// cannot offer. Ask through the same grant as request_clarification before
+// inference. The author can keep the existing boundary or grant one page.
+async function prepareLocalScope(attempt: RunAttempt) {
+  const { authority, selected, current, session, gateText } = attempt;
+  if (
+    !attempt.ad.onDevice ||
+    !attempt.toolCaps.sectionEdits ||
+    attempt.teacher ||
+    attempt.delegation ||
+    attempt.ask ||
+    attempt.rebuild ||
+    attempt.run.target === 'draft' ||
+    attempt.ctl.carried
+  )
+    return true;
+  const words = withoutQuotedText(gateText);
+  const palette =
+    !contentModeOn(session.state) &&
+    !/\b(?:never|not|don't|don’t)\s+(?:set|change|update|switch|make|use)\b/i.test(words) &&
+    /\b(?:set|change|update|switch|make|use)\b[^.!?]{0,100}\b(?:site[- ]wide|whole site|entire site|across the site)\b/i.test(words) &&
+    /\b(?:palette|brand|accent)\b/i.test(words) &&
+    /\bcolou?rs?\b|#[\da-f]{6}\b/i.test(words);
+  if (palette && (authority.kind === 'page' || authority.kind === 'site')) {
+    if (authority.kind === 'page') {
+      await askUser(attempt, 'Changing the theme palette affects the whole site. Allow this change beyond the current page?', [], true);
+      if (attempt.work.aborted) return true;
+      if (attempt.authority.kind !== 'site') {
+        await finish(attempt, 'no-changes', 'The palette is unchanged. Changing it requires access to the whole site.');
+        return false;
+      }
+    }
+    attempt.requested.add('brand');
+  }
+  if (
+    authority.kind === 'selection' &&
+    authority.owner.kind === 'page' &&
+    !authority.others?.length &&
+    selected?.partId &&
+    !selected.itemId &&
+    !selected.nested &&
+    current.tools.some((t) => t.name === 'request_wider_scope') &&
+    !current.tools.some((t) => ['edit_selected_list', 'set_selected_text', 'update_selected_props'].includes(t.name)) &&
+    quotedItem(session.state, authority.owner.id, selected.nodeId, attempt.userMsg.text)
+  ) {
+    await askUser(
+      attempt,
+      'This selection styles repeated items together. Allow access to the page to change the text of one item?',
+      [],
+      true
+    );
+    if (attempt.work.aborted) return true;
+    if (attempt.authority.kind === 'selection') {
+      await finish(attempt, 'no-changes', 'No item changed. Select the individual item in Inspector to edit its text.');
+      return false;
+    }
+  }
   return true;
 }

@@ -12,7 +12,7 @@ vi.mock('node:child_process', async (importOriginal) => ({
 }));
 
 /** An in-memory pipe. No child process and no device required. */
-function pipe(backend: EditorBackend) {
+function pipe(backend: EditorBackend, toolContext?: boolean) {
   const stdin = new PassThrough(),
     stdout = new PassThrough();
   const child = Object.assign(new EventEmitter(), {
@@ -26,7 +26,7 @@ function pipe(backend: EditorBackend) {
     })
   });
   launch.mockImplementationOnce(() => {
-    queueMicrotask(() => stdout.write(JSON.stringify({ ready: true, backend, context: 24576 }) + '\n'));
+    queueMicrotask(() => stdout.write(JSON.stringify({ ready: true, backend, toolContext, context: 24576 }) + '\n'));
     return child;
   });
   const frames: Array<{ id: number; limit: number; prompt: number[] }> = [];
@@ -64,15 +64,29 @@ describe('preparing the native editor engine', () => {
     await expect(loading).rejects.toThrow('engine stopped');
     expect(child.kill).toHaveBeenCalledOnce();
   });
-  it.each(['cpu', 'mlx'] as const)('only permits verified CPU tool follow-ups on %s', async (backend) => {
-    const { frames, answer } = pipe(backend);
+  it.each([
+    ['cpu', undefined, true],
+    ['mlx', undefined, false],
+    ['mlx', true, true],
+    ['vulkan', undefined, false],
+    ['vulkan', true, true]
+  ] as const)('negotiates tool follow-ups on %s with capability %s', async (backend, capability, enabled) => {
+    const { frames, answer } = pipe(backend, capability);
     const signal = new AbortController().signal;
-    const device = await openNative('.tmp/device', editorPlan(backend === 'mlx' ? 'darwin-arm64' : 'linux-x64', 'local-2b'), false, signal);
+    const platform = backend === 'mlx' ? 'darwin-arm64' : backend === 'vulkan' ? 'win32-x64' : 'linux-x64';
+    const loading = openNative('.tmp/device', editorPlan(platform, 'local-2b'), false, signal);
+    if (backend === 'vulkan') {
+      await vi.waitFor(() => expect(frames).toHaveLength(1));
+      expect(frames[0]).not.toHaveProperty('toolContext');
+      answer(1);
+    }
+    const device = await loading;
+    expect(device.supportsToolContext).toBe(enabled);
     try {
       for (const mode of ['start', 'continue', undefined] as const) {
         const response = device.generate([1, 2], 4, signal, mode);
         const id = frames.length;
-        const context = backend === 'cpu' && mode ? { toolContext: mode } : {};
+        const context = enabled && mode ? { toolContext: mode } : {};
         answer(id);
         await response;
         expect(frames.at(-1)).toStrictEqual({ id, prompt: [1, 2], limit: 4, ...context });

@@ -11,6 +11,7 @@ export type ToolContext = 'start' | 'continue';
 export type NativeReply = { tokens: number[]; stop: 'eos' | 'limit' | 'repeat' };
 export interface NativeSession {
   backend: EditorBackend;
+  readonly supportsToolContext: boolean;
   generate(tokens: number[], limit: number, signal: AbortSignal, toolContext?: ToolContext): Promise<NativeReply>;
   close(): Promise<void>;
   readonly ended: boolean;
@@ -49,6 +50,7 @@ class NativePipe implements NativeSession {
   private readonly closed: Promise<void>;
   ended = false;
   backend!: EditorBackend;
+  supportsToolContext = false;
 
   constructor(
     dir: string,
@@ -121,6 +123,8 @@ class NativePipe implements NativeSession {
     const expected = plan.platform === 'darwin-arm64' ? ['mlx'] : plan.platform === 'win32-x64' && !this.cpu ? ['cpu', 'vulkan'] : ['cpu'];
     if (hello?.ready !== true || hello.context !== EDITOR_CONTEXT || !expected.includes(hello.backend)) throw failure();
     this.backend = hello.backend;
+    // The published CPU runner accepts this frame. GPU helpers must opt in.
+    this.supportsToolContext = this.backend === 'cpu' || hello.toolContext === true;
     // A cold Vulkan driver can spend a minute compiling shaders on the first
     // dispatch. Exercise one batch of newline tokens and two decode steps
     // while still loading. The helper destroys that context before replying.
@@ -130,7 +134,7 @@ class NativePipe implements NativeSession {
     const id = ++this.sequence;
     try {
       if (!prompt.length || limit <= 0 || limit > EDITOR_OUTPUT || prompt.length + limit > EDITOR_CONTEXT) throw failure();
-      const context = this.backend === 'cpu' && toolContext ? { toolContext } : {};
+      const context = this.supportsToolContext && toolContext ? { toolContext } : {};
       const raw = await this.exchange(signal, JSON.stringify({ id, prompt, limit, ...context }));
       return parseFrame(raw, id, limit);
     } catch {

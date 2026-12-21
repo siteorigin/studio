@@ -628,6 +628,53 @@ describe('SiteOrigin Studio’s own model loader', () => {
     return { session, id, send };
   }
 
+  it('saves the hero heading and the requested pair of section colors without changing the site palette', async () => {
+    const { session, id, send } = await offlineEditor('local-4b', false, false, true, true);
+    const before = structuredClone(session.state);
+    const nodeId = before.pages[id].rootIds[0];
+    const { bodies, undo } = await send(
+      'Set the hero background to teal #153D43 and its text to oyster #F7EEDF. Change the main heading to “First light”.',
+      { scope: 'page' },
+      [
+        { name: 'read_page', id: 'read', args: { pageId: id, nodeId } },
+        {
+          name: 'edit_section',
+          id: 'set',
+          args: { nodeId, action: 'set', field: 'heading', text: 'First light', values: { background: '#153D43', color: '#F7EEDF' } }
+        }
+      ]
+    );
+    expect(bodies[1].tools.map((t) => t.function.name)).toEqual(['edit_section']);
+    expect(session.state.tokens).toEqual(before.tokens);
+    expect(session.state.pages[id].nodes[nodeId]).toMatchObject({
+      props: { heading: 'First light' },
+      overrides: { root: { base: { background: '#153D43', color: '#F7EEDF' } } }
+    });
+    await undo();
+    expect(session.state).toEqual(before);
+  });
+
+  it.each([true, false])('asks before leaving page scope for a site-wide palette and respects approval %s', async (allow) => {
+    const { session, send } = await offlineEditor('local-4b', false, false, true, true);
+    const before = structuredClone(session.state);
+    const { bodies, message } = await send(
+      'Change the site-wide brand color in the theme palette to #153D43.',
+      { scope: 'page' },
+      [{ id: 'brand', name: 'update_site_brand', args: { brandColor: '#153D43' } }],
+      allow ? 'completed' : 'no-changes',
+      'Updated the site palette.',
+      (choices) => (allow ? choices[0] : choices.at(-1)!)
+    );
+    expect(message?.questions?.[0]).toMatchObject({ widen: true });
+    if (allow) {
+      expect(bodies[0].tools.map((t) => t.function.name)).toContain('update_site_brand');
+      expect(session.state.tokens.overrides['color.brand']).toBe('#153d43');
+    } else {
+      expect(bodies).toHaveLength(0);
+      expect(session.state).toEqual(before);
+    }
+  });
+
   it.each([true, false])('requires a fresh section read when parallel page and component lookups disagree, reverse %s', async (reverse) => {
     const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
     const before = structuredClone(session.state);

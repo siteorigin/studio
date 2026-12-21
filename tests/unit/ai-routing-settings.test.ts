@@ -53,14 +53,14 @@ describe('automatic routing settings', () => {
     await updateSettings({ ai: { editorModel: null, editorPrecision: 'q6', editorMemoryTarget: 0, editorPerformance: 'auto' } });
   });
 
-  it('keeps Thinking on unless explicitly turned off, including after switching sizes and using Automatic', async () => {
-    expect((await loadSettings()).settings.ai.editorThinking).toBe(true);
-    expect((await updateSettings({ ai: { editorThinking: false } })).ai.editorThinking).toBe(false);
+  it('defaults Thinking off and remembers opt-in across sizes and Automatic routing', async () => {
+    expect((await loadSettings()).settings.ai.editorThinking).toBe(false);
+    expect((await updateSettings({ ai: { editorThinking: true } })).ai.editorThinking).toBe(true);
     await updateSettings({ ai: { editorModel: 'local-2b', routing: 'automatic' } });
     await updateSettings({ ai: { editorThinking: 1 as never, editorModel: 'local-0.8b' } });
-    expect((await loadSettings()).settings.ai.editorThinking).toBe(false);
-    await updateSettings({ ai: { editorThinking: true, editorModel: null, routing: 'fixed' } });
     expect((await loadSettings()).settings.ai.editorThinking).toBe(true);
+    await updateSettings({ ai: { editorThinking: false, editorModel: null, routing: 'fixed' } });
+    expect((await loadSettings()).settings.ai.editorThinking).toBe(false);
   });
 
   it('saves routing and the frontier provider, and refuses anything else', async () => {

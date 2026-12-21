@@ -1,5 +1,5 @@
 // Inference only. Studio supplies the already templated tokens and owns the tool protocol.
-// Each request starts with a fresh cache, independently of any preceding project.
+
 import Foundation
 import MLX
 import MLXLLM
@@ -11,6 +11,12 @@ private struct Request: Decodable {
     let id: Int
     let prompt: [Int32]
     let limit: Int
+    enum ToolContext: String, Decodable { case start, `continue` }
+    let toolContext: ToolContext?
+}
+private struct Turn {
+    let prefix: [Int32]
+    let cache: [KVCache]
 }
 private enum EngineError: Error { case invalid }
 private func emit(_ value: [String: Any]) throws {
@@ -37,7 +43,7 @@ private enum Buffers {
         }
     }
 }
-private func generate(_ request: Request, _ model: Qwen35Model, _ buffers: Buffers) throws {
+private func generate(_ request: Request, _ model: Qwen35Model, _ buffers: Buffers, _ pending: inout Turn?) throws {
     guard (0...Int(Int32.max)).contains(request.id), !request.prompt.isEmpty,
         request.limit > 0, request.limit <= 1024,
         request.prompt.count + request.limit <= context,
@@ -45,13 +51,24 @@ private func generate(_ request: Request, _ model: Qwen35Model, _ buffers: Buffe
     else { throw EngineError.invalid }
     let settings = GenerateParameters(
         maxTokens: request.limit, temperature: 0, prefill: .init(stepSize: buffers.chunk))
+    // Qwen's recurrent layers cannot rewind. Consume a single exact continuation
+    // or release the previous state before allocating a new one.
+    if request.toolContext != .continue || !request.prompt.starts(with: pending?.prefix ?? [])
+        || request.prompt.count <= (pending?.prefix.count ?? 0) {
+        pending = nil
+    }
+    let reused = pending?.prefix.count ?? 0
+    let cache = try pending?.cache ?? model.newCache(parameters: settings)
+    pending = nil
     var iterator = try TokenIterator(
-        input: LMInput(text: .init(tokens: MLXArray(request.prompt))), model: model,
+        input: LMInput(text: .init(tokens: MLXArray(Array(request.prompt.dropFirst(reused))))), model: model, cache: cache,
         parameters: settings)
     var ids = [Int]()
     var stop = "limit"
+    var complete = false
     while let token = iterator.next() {
         if token == endOfTurn || token == endOfText {
+            complete = token == endOfTurn
             stop = "eos"
             break
         }
@@ -64,7 +81,16 @@ private func generate(_ request: Request, _ model: Qwen35Model, _ buffers: Buffe
             break
         }
     }
-    try emit(["id": request.id, "tokens": ids, "stop": stop])
+    // The pinned TokenIterator steps through the returned token before yielding
+    // it, including the end marker. Keep no separate copy of the model state.
+    if request.toolContext != nil, complete, ids.first == 248058, ids.last == 248059 {
+        let prefix = request.prompt + ids.map { Int32($0) } + [Int32(endOfTurn)]
+        let attention = cache.compactMap { $0 as? KVCacheSimple }
+        if !attention.isEmpty, attention.allSatisfy({ $0.offset == prefix.count }) {
+            pending = Turn(prefix: prefix, cache: cache)
+        }
+    }
+    try emit(["id": request.id, "tokens": ids, "stop": stop, "cachedTokens": reused])
 }
 private func run(_ folder: URL, _ buffers: Buffers) throws {
     let data = try Data(contentsOf: folder.appendingPathComponent("config.json"))
@@ -76,12 +102,13 @@ private func run(_ folder: URL, _ buffers: Buffers) throws {
                     perLayerQuantization: base.perLayerQuantization)
     try model.prepare()
     Memory.cacheLimit = buffers.cacheMiB * 1024 * 1024
-    try emit(["ready": true, "context": context, "backend": "mlx"])
+    try emit(["ready": true, "context": context, "backend": "mlx", "toolContext": true])
+    var pending: Turn?
     while let line = readLine() {
         try autoreleasepool {
             guard line.utf8.count <= 1048576 else { throw EngineError.invalid }
             let request = try decoder.decode(Request.self, from: Data(line.utf8))
-            try generate(request, model, buffers)
+            try generate(request, model, buffers, &pending)
         }
     }
 }

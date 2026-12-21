@@ -1,17 +1,20 @@
 /** A local model can change a single value or list item without sending a whole array back.
  * Its ordinal is only meaningful in the list it just saw, at that revision. */
 import { z } from 'zod';
+import { richTextToMarkdown, type RichText } from '@shared/richtext';
+import { compactNode } from './context';
 import { pagesShowing, type ShellPart } from '@shared/page-shell';
 import { pageIds, planSectionPick } from '@generator/checks';
 import type { ComponentDefinition, InstanceNode, ProjectState } from '@shared/types';
 import { propLinkPairs } from '@engine/tree';
 import { isDraftPage } from '@engine/published-state';
+import { contentModeOn } from '@pipeline/content-mode';
 import { sameValue } from '@engine/restore';
 import { libraryImage } from './asset-tools';
 import { definitionRole } from '@engine/insert-role';
 import { newId } from '@shared/ids';
 import { sectionDefinition } from './macros';
-import { quotedLabels, quotedReplacement } from './quoted-text';
+import { fieldQuotes, quotedLabels, quotedReplacement, withoutQuotedText } from './quoted-text';
 import { quotedLinkTarget, unchangedLink } from './local-buttons';
 import { newButtonCopy } from './selection-focus';
 import { maskCode } from '@shared/chat-mentions';
@@ -180,8 +183,53 @@ export interface SectionRead {
   copy?: Addresses;
   /** The whole outline with unrelated content folded for this text edit. */
   focusedCopy?: boolean;
+  /** Section-local colors explicitly paired with a heading edit. */
+  hero?: { nodeId: string; background: string; color: string; text: string };
+  /** One fully read list the author explicitly asked to replace. */
+  listRewrite?: { nodeId: string; field: string; fields: string[] };
   /** Exactly one visible field matched a literal replacement or a verified missing button label. */
-  replacement?: { nodeId: string; field: string; text: string };
+  replacement?: { nodeId: string; field: string; text: string; item?: number };
+}
+
+// A page request has no selection tools. Offer the local editor one
+// placement edit when both colors and the heading are explicit, never a
+// change to shared tokens or the component definition.
+export function heroEdit(state: ProjectState, pageId: string, request: string, read?: SectionRead): SectionRead['hero'] {
+  if (read?.shared || contentModeOn(state) || maskCode(request) !== request) return;
+  const words = withoutQuotedText(request);
+  if (!/\bhero\b/i.test(words) || /\b(?:site[- ]wide|palette|never|don't|don’t|do not)\b/i.test(words)) return;
+  const colors = words.match(/#[\da-f]{6}\b/gi);
+  if (colors?.length !== 2 || !/\bbackground\b[^#.!?]*#[\da-f]{6}\b[^#.!?]*\b(?:text|foreground)\b[^#.!?]*#[\da-f]{6}\b/i.test(words))
+    return;
+  const quotes = fieldQuotes(request);
+  if (quotes.length !== 1 || !/\b(?:heading|headline|title)\s+(?:to|with)\s*$/i.test(request.slice(0, quotes[0].start))) return;
+  const page = state.pages[pageId];
+  const heroes = page?.rootIds.filter((id) => {
+    const node = page.nodes[id];
+    return node?.kind === 'instance' && state.components[node.definitionId]?.category === 'hero';
+  });
+  if (heroes?.length !== 1) return;
+  const [nodeId] = heroes;
+  const node = page.nodes[nodeId];
+  if (
+    node.kind !== 'instance' ||
+    node.locked ||
+    typeof node.props.heading !== 'string' ||
+    (read &&
+      (read.props.get(nodeId)?.heading !== node.props.heading ||
+        (read.parallelDefinition && read.parallelDefinition !== node.definitionId)))
+  )
+    return;
+  const def = state.components[node.definitionId];
+  const root = def.parts.root?.styleControls;
+  if (
+    !root?.includes('background') ||
+    !root.includes('color') ||
+    def.properties.heading?.type !== 'string' ||
+    def.properties.heading.format
+  )
+    return;
+  return { nodeId, background: colors[0], color: colors[1], text: quotes[0].value };
 }
 
 /** A short "change X to Y" with two quoted passages. Never guess between
@@ -517,9 +565,10 @@ export function latestSectionRead(items: readonly CanonicalItem[], authorRequest
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i];
     if (item.kind === 'user') return;
-    if (item.kind !== 'tool_result' || item.name !== 'read_page') continue;
-    if (item.isError) return;
+    if (item.kind !== 'tool_result' || (item.name !== 'read_page' && item.name !== 'edit_section')) continue;
     const data = safeJson(item.content);
+    if (item.name === 'edit_section' && (item.isError || !record(data) || !data.node)) continue;
+    if (item.isError) return;
     if (
       !record(data) ||
       data.ok !== true ||
@@ -924,7 +973,13 @@ export async function editPageCopy(calls: ToolCall[], host: ToolHost): Promise<T
     const schema = node.kind === 'instance' ? state.components[node.definitionId]?.properties[field] : undefined;
     const plain = node.kind === 'text' && field === 'text';
     if (schema?.type === 'link' && calls.length === 2 && !link) link = parsed.data;
-    else if (!plain && !(schema?.type === 'string' && !schema.format) && !(field === 'paragraph' && read.paragraphs?.has(nodeId))) return;
+    else if (
+      !plain &&
+      schema?.type !== 'richtext' &&
+      !(schema?.type === 'string' && !schema.format) &&
+      !(field === 'paragraph' && read.paragraphs?.has(nodeId))
+    )
+      return;
     assignments.push(parsed.data);
   }
   if (link) {
@@ -1054,7 +1109,7 @@ async function oneSectionEdit(
       field !== match.field ||
       action !== 'set' ||
       text !== match.text ||
-      item !== undefined ||
+      item !== match.item ||
       to !== undefined ||
       values !== undefined)
   )
@@ -1151,6 +1206,84 @@ async function oneSectionEdit(
             (read.passage && schema.fields.question && schema.fields.answer ? paragraphHint(state, nodeId, true) : '')
         )
       : invalid('Choose an editable list to insert a new item.');
+  if (read.hero) {
+    const hero = read.hero;
+    if (
+      nodeId !== hero.nodeId ||
+      action !== 'set' ||
+      field !== 'heading' ||
+      text !== hero.text ||
+      item !== undefined ||
+      to !== undefined ||
+      !values ||
+      Object.keys(values).length !== 2 ||
+      values.background !== hero.background ||
+      values.color !== hero.color
+    )
+      return invalid('Send the exact heading and both requested colors together.');
+    const style = { type: 'node.setStyle' as const, owner: base.owner, nodeId, scope: 'base' as const };
+    const ops: EditOperation[] = [
+      { type: 'instance.setProp', ...base, value: text },
+      { ...style, property: 'background', value: hero.background },
+      { ...style, property: 'color', value: hero.color }
+    ];
+    // Buttons, cards and link strips can have their own painted surfaces.
+    for (const partId of ['heading', 'lead', 'eyebrow']) {
+      const controls = def.parts[partId]?.styleControls;
+      if (controls?.includes('color') && !controls.includes('background'))
+        ops.push({ ...style, partId, property: 'color', value: hero.color });
+    }
+    const result = await write(ops, host, 'Edit hero heading and colors', callId);
+    if (result.ok) Object.assign(result.content, hero);
+    return result;
+  }
+  if (read.listRewrite) {
+    const target = read.listRewrite;
+    if (
+      schema.type !== 'list' ||
+      schema.feed ||
+      Object.hasOwn(node.listSources ?? {}, prop) ||
+      nodeId !== target.nodeId ||
+      field !== target.field ||
+      action !== 'set' ||
+      item !== undefined ||
+      to !== undefined ||
+      text !== undefined ||
+      !values ||
+      Object.keys(values).length !== 1 ||
+      !Array.isArray(values.rows) ||
+      values.rows.length < 3 ||
+      values.rows.length > 40
+    )
+      return invalid('Send the whole replacement in values.rows, between 3 and 40 items.');
+    const supplied: Record<string, unknown>[] = [];
+    for (const [index, row] of values.rows.entries()) {
+      if (
+        !record(row) ||
+        Object.keys(row).length !== target.fields.length ||
+        target.fields.some((key) => !Object.hasOwn(row, key) || typeof row[key] !== 'string')
+      )
+        return invalid('Row ' + (index + 1) + ' needs exactly these text fields: ' + target.fields.join(', ') + '.');
+      supplied.push(row);
+    }
+    // Reserve IDs for existing titles before assigning the remaining slots
+    // in order. Otherwise a moved item can appear in the removal review.
+    const previous = placementItems(def, node, prop);
+    const title = schema.titleField;
+    const used = new Set<string>();
+    const matched = supplied.map((row) => {
+      if (!title || !row[title]) return;
+      const match = previous.find((old) => !used.has(old.id) && old[title] === row[title]);
+      if (match) used.add(match.id);
+      return match;
+    });
+    const remaining = previous.filter((row) => !used.has(row.id));
+    const rows = supplied.map((row, index) => {
+      const slot = matched[index] ?? remaining.shift();
+      return slot ? { ...row, id: slot.id } : row;
+    });
+    return write([{ type: 'instance.setProp', ...base, value: rows }], host, 'Replace ' + schema.label, callId);
+  }
   if (action === 'append' && schema.type === 'list' && (values !== undefined || Object.keys(schema.fields).length !== 1)) return newRow();
   if (action === 'insert') {
     if (!values || item !== undefined || text !== undefined || part !== undefined) return newRow();
@@ -1213,6 +1346,21 @@ async function oneSectionEdit(
         value: { ...original, type: 'page', target: target.id, ...(target.anchor ? { anchor: target.anchor } : {}) }
       };
     }
+  } else if (schema.type === 'richtext' && action === 'set' && text !== undefined && part === undefined && item === undefined) {
+    const original = node.props[prop] ?? schema.default;
+    // read_page shows Markdown. Do not flatten formatting, links or embedded media
+    // when a local editor replaces plain paragraphs.
+    if (
+      !Array.isArray(original) ||
+      schema.plainAs ||
+      !original.every(
+        (block) => block.type === 'p' && block.spans.every((span: object) => Object.keys(span).every((key) => key === 'text'))
+      )
+    )
+      return invalid('This field contains formatted content. Keep it intact and ask the author to edit it in Inspector.');
+    if (seen[prop] !== richTextToMarkdown(original as RichText, state.pages)) return invalid('Read the complete field first.');
+    if (seen[prop] === text) return sameText();
+    op = { type: 'instance.setProp', ...base, value: text };
   } else if (
     schema.type === 'string' &&
     !schema.format &&
@@ -1288,6 +1436,25 @@ async function oneSectionEdit(
     }
   } else return invalid('Choose a text field or an editable list. For a single field use set and omit item.');
   const result = await write([...prepare, op], host, `Edit ${schema.label}`, callId);
+  // A successful heading edit otherwise retires edit_section just before
+  // the model sends the following paragraph. Return a fresh focused read at
+  // the committed revision, never extend the lifetime of the old snapshot.
+  if (
+    result.ok &&
+    action === 'set' &&
+    item === undefined &&
+    !read.replacement &&
+    !read.parallelDefinition &&
+    Object.values(def.properties).some((s) => s.type === 'richtext') &&
+    result.content.revision === host.revision()
+  ) {
+    const current = host.state();
+    const updated = current.pages[page.id];
+    if (updated?.nodes[nodeId]?.kind === 'instance') {
+      const next = compactNode(current, updated, nodeId, 0, base.owner);
+      if (JSON.stringify(next).length <= 4000) receipt = { ...receipt, owner: base.owner, node: next };
+    }
+  }
   return result.ok
     ? { ...result, content: { ...result.content, ...receipt, pageId: page.id, route: page.route, nodeId, field, action } }
     : result;

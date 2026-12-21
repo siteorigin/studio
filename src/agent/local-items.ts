@@ -4,6 +4,7 @@
 import { maskCode } from '@shared/chat-mentions';
 import { placementItems } from '@shared/item-styles';
 import type { ListProp, ProjectState } from '@shared/types';
+import { fieldQuotes } from './quoted-text';
 import type { SectionRead } from './section-edit';
 
 const words = (s: string) =>
@@ -94,4 +95,95 @@ export function itemPositionHint(state: ProjectState, read: SectionRead, request
         hints.join(' and ') +
         '. To reorder one item use action move with item and to. move_section moves the whole section.'
     : '';
+}
+
+/** A selection such as "Item names" can style every row without granting
+ * access to any one item's copy. Only suggest a wider scope for a unique
+ * literal in this placement, and recheck the address after a fresh read. */
+export function quotedItem(state: ProjectState, pageId: string, nodeId: string, request: string, read?: SectionRead) {
+  const node = state.pages[pageId]?.nodes[nodeId];
+  if (node?.kind !== 'instance' || node.locked || request.length > 560 || maskCode(request) !== request) return;
+  const pair = fieldQuotes(request);
+  if (pair.length !== 2) return;
+  const [old, next] = pair;
+  if (
+    /\b(?:never|not|don't|don’t)\b/i.test(request.slice(0, old.start)) ||
+    !old.value ||
+    !next.value ||
+    old.value === next.value ||
+    !/\b(?:rename|(?:replace|change|set|update)\b[^.!?]{0,50}\b(?:name|title|text|label))\s*$/i.test(request.slice(0, old.start)) ||
+    !/^\s*(?:to|with)\s*$/i.test(request.slice(old.end, next.start)) ||
+    !/^[.!\s]*(?:(?:leave|keep) [^.!?]*unchanged[.!\s]*)?$/i.test(request.slice(next.end))
+  )
+    return;
+  const def = state.components[node.definitionId];
+  if (!def) return;
+  let match;
+  for (const [key, list] of Object.entries(def.properties)) {
+    if (list.type !== 'list' || list.feed || Object.hasOwn(node.listSources ?? {}, key)) continue;
+    const rows = placementItems(def, node, key);
+    const shown = read?.props.get(nodeId)?.[key];
+    for (const [index, row] of rows.entries()) {
+      for (const [cell, schema] of Object.entries(list.fields)) {
+        if (schema.type !== 'string' || schema.format || row[cell] !== old.value) continue;
+        if (
+          match ||
+          (read &&
+            (!Array.isArray(shown) ||
+              shown.length !== rows.length ||
+              rows.some((r, i) => r.id !== shown[i]?.id) ||
+              shown[index]?.[cell] !== old.value))
+        )
+          return;
+        match = { nodeId, field: key + '.' + cell, item: index + 1, text: next.value };
+      }
+    }
+  }
+  return match;
+}
+
+/** Whole-list replacement is opt-in. Require the named section, an explicit
+ * replacement with supplied rows, and the full current plain-text list.
+ * Never apply this shorthand to feeds, links, media or styled rows. */
+export function listRewrite(state: ProjectState, read: SectionRead, request: string) {
+  if (read.shared || read.wholePage || read.props.size !== 1 || maskCode(request) !== request) return;
+  const match =
+    /(?:^|[.!?]\s+)(?:please )?replace (?:only )?(?:the )?([^.!?:\n]{1,80}?) (items|rows|points|entries) with:\s*([^\n]+)/i.exec(request);
+  if (!match || !/;.*;/.test(match[3])) return;
+  const [[nodeId, props]] = read.props;
+  const page = state.pages[read.pageId];
+  const node = page?.nodes[nodeId];
+  if (
+    node?.kind !== 'instance' ||
+    node.locked ||
+    node.itemOverrides ||
+    typeof props.heading !== 'string' ||
+    !words(match[1]) ||
+    words(match[1]) !== words(props.heading) ||
+    node.props.heading !== props.heading ||
+    Object.values(page.nodes).some((other) => other !== node && other.kind === 'instance' && other.props.heading === props.heading)
+  )
+    return;
+  const def = state.components[node.definitionId];
+  const field = match[2].toLowerCase();
+  const list = def?.properties[field];
+  if (
+    list?.type !== 'list' ||
+    list.feed ||
+    Object.hasOwn(node.listSources ?? {}, field) ||
+    !Object.values(list.fields).every((s) => s.type === 'string' && !s.format)
+  )
+    return;
+  const fields = Object.keys(list.fields);
+  const rows = placementItems(def, node, field);
+  const shown = props[field];
+  if (
+    !fields.length ||
+    !rows.length ||
+    !Array.isArray(shown) ||
+    rows.length !== shown.length ||
+    rows.some((r, i) => shown[i]?.id !== r.id || fields.some((k) => typeof r[k] !== 'string' || shown[i][k] !== r[k]))
+  )
+    return;
+  return { nodeId, field, fields };
 }
