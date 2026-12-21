@@ -777,7 +777,7 @@ describe.skipIf(!browserInstalled)('Welcome leads with the theme showcase (#5151
       await expect.poll(() => cardKeys(page)).toEqual(FEATURED.slice(0, 6));
       expect(await search.inputValue()).toBe('');
       expect(await typeSelect.inputValue()).toBe('');
-      await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('Search designs');
+      await expect.poll(() => page.evaluate(`document.activeElement?.getAttribute('aria-label')`)).toBe('Search designs');
       expect(errors).toEqual([]);
     } finally {
       await close();
