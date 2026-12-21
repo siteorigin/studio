@@ -112,15 +112,19 @@ export function browsingTopics(items: readonly CanonicalItem[]): boolean {
   return false;
 }
 
-/** Trying a different nonexistent property on each call defeats an identical-call guard. */
-export function rejectedLookups(items: readonly CanonicalItem[]): boolean {
+/** The model can vary a bad field or an overlong question on every attempt.
+ * Count only complete, rejected turns with invalid arguments at one revision. */
+export function repeatedRejections(items: readonly CanonicalItem[], tools: ReadonlySet<string>): boolean {
   let rounds = 0;
   for (const reads of recentReads(items)) {
-    if (!reads.every(({ name, result }) => result.isError && (projectReads.has(name) || name === 'locate_field'))) return false;
+    if (!reads.every(({ name, result }) => result.isError && tools.has(name))) return false;
     if (++rounds === 3) return true;
   }
   return false;
 }
+
+const lookups = new Set([...projectReads, 'locate_field']);
+export const rejectedLookups = (items: readonly CanonicalItem[]) => repeatedRejections(items, lookups);
 
 /** The device sometimes keeps incrementing an offset after the last finding.
  * Wait for two redundant reads of the same tail. Keep real pagination,

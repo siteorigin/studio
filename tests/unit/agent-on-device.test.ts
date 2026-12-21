@@ -2366,6 +2366,47 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(session.state).toEqual(before);
   });
 
+  it('stops after three unusable permission questions without widening the selection or changing the site', async () => {
+    const { session, id, send } = await offlineEditor('local-4b', false, false, true, true);
+    const before = structuredClone(session.state);
+    const selection = { owner: { kind: 'page' as const, id }, nodeId: before.pages[id].rootIds[0], instancePath: [] };
+    const { bodies, message } = await send(
+      'Update this heading and the matching heading on the next page.',
+      { scope: 'selection', selectionLabel: 'Hero', selection },
+      [1, 2, 3, 4].map((n) => ({
+        id: 'ask' + n,
+        name: 'request_wider_scope',
+        args: { question: 'May I also change the heading on the other page? '.repeat(7) + n }
+      })),
+      'failed'
+    );
+    expect(bodies[0].tools.map((t) => t.function.name)).toContain('request_wider_scope');
+    expect(bodies).toHaveLength(3);
+    expect(message?.questions ?? []).toHaveLength(0);
+    expect(message?.result?.summary).toContain('ask for clarification');
+    expect(message?.result?.canUndo).toBe(false);
+    expect(session.state).toEqual(before);
+  });
+
+  it('still allows a local correction within the original selection after two invalid questions', async () => {
+    const { session, id, send } = await offlineEditor('local-4b', false, false, true, true);
+    const before = structuredClone(session.state);
+    const nodeId = before.pages[id].rootIds[0];
+    const selection = { owner: { kind: 'page' as const, id }, nodeId, instancePath: [] };
+    const text = 'See our latest work';
+    const { message, undo } = await send('Use a new heading here.', { scope: 'selection', selectionLabel: 'Hero', selection }, [
+      { id: 'ask1', name: 'request_wider_scope', args: { question: '' } },
+      { id: 'ask2', name: 'request_wider_scope', args: { question: 'A very long question. '.repeat(20) } },
+      { id: 'edit', name: 'set_selected_text', args: { field: 'heading', text } }
+    ]);
+    expect(message?.questions ?? []).toHaveLength(0);
+    const expected = structuredClone(before);
+    (expected.pages[id].nodes[nodeId] as InstanceNode).props.heading = text;
+    expect(session.state).toEqual(expected);
+    expect((await undo()).ok).toBe(true);
+    expect(session.state).toEqual(before);
+  });
+
   it('ends repeated reads even when the context budget has shortened the first receipt', async () => {
     const { session, id, send } = await offlineEditor('local-0.8b', false, false, true, true);
     const before = structuredClone(session.state);

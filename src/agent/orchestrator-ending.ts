@@ -751,16 +751,15 @@ export async function stopAtLimit(attempt: RunAttempt, what: string, error: stri
   if (attempt.keepAsked) return stopAsAsked(attempt);
   if (!changedHere(attempt)) {
     // A History step the run took is a change, which the card names (see revertAndFinish).
-    await revertAndFinish(
-      attempt,
-      'failed',
-      attempt.stepped || attempt.restored
-        ? `Stopped after ${what}.`
-        : attempt.ad.onDevice && error === 'repeated project read'
-          ? 'The assistant kept checking the same content without making any changes. Select the text or item in Layers and ask for one change.'
-          : `Stopped after ${what} without making any changes.`,
-      error
-    );
+    let summary = `Stopped after ${what} without making any changes.`;
+    if (attempt.stepped || attempt.restored) summary = `Stopped after ${what}.`;
+    else if (attempt.ad.onDevice && error === 'repeated project read')
+      summary =
+        'The assistant kept checking the same content without making any changes. Select the text or item in Layers and ask for one change.';
+    else if (error === 'invalid clarification')
+      summary =
+        'The assistant couldn’t ask for clarification. Nothing changed. Select the item you want to edit and describe one change at a time.';
+    await revertAndFinish(attempt, 'failed', summary, error);
     return;
   }
   await keepSoFar(attempt, {
