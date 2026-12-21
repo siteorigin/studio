@@ -187,6 +187,24 @@ describe.skipIf(!browserInstalled)('the redirect form', { timeout: 30_000 }, () 
       expect(await target.inputValue()).toBe(chosen);
     });
 
+  it('offers a collection’s index among the pages, kept as its address', async () => {
+    const state = applyOperations(before, [
+      { type: 'collection.create', collectionId: 'posts' },
+      { type: 'entry.create', collectionId: 'posts', entryId: 'en_news', title: 'News', publishedAt: '2026-04-02' }
+    ]).state;
+    await show(state);
+    await page.getByRole('button', { name: 'Add redirect' }).click();
+    await page.getByRole('textbox', { name: 'Old address' }).fill('/news/');
+    await page.getByRole('radio', { name: 'A page' }).check();
+    await page.getByRole('combobox', { name: 'Page' }).selectOption({ label: 'Posts (/blog/)' });
+    const address = page.getByRole('textbox', { name: 'Address', exact: true });
+    await expect.poll(() => address.inputValue()).toBe('/blog/');
+    await expect.poll(() => page.evaluate('document.activeElement?.value')).toBe('/blog/');
+    await page.getByRole('button', { name: 'Add redirect' }).last().click();
+    await expect.poll(saves).toBe(1);
+    expect(await page.evaluate('window.saves[0].batch.operations')).toMatchObject([{ type: 'redirect.add', to: '/blog/' }]);
+  });
+
   it('sends visitors to a document chosen from Assets, and reads its address when that is typed (#6465)', async () => {
     const state = applyOperations(before, [
       { type: 'asset.add', asset: FEES },

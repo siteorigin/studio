@@ -1572,7 +1572,9 @@ for (let open = 0; open < 2; open++) {
   // Eight pages are counted, not named; the sentence on the posts follows them in the same line.
   assert.match(
     (await modal.locator('.export-card').getByTestId('export-pages').innerText()).trim(),
-    new RegExp(`^The website publishes ${livePages} pages\\. It also publishes ${live} entries from Posts\\.$`),
+    new RegExp(
+      `^The website publishes ${livePages} pages\\. It also publishes ${live} entries from Posts and the Posts index at /blog/\\.$`
+    ),
     'the summary counts the published posts'
   );
   const heldPhrase = held === 1 ? '1 draft entry from Posts is' : `${held} draft entries from Posts are`;

@@ -619,7 +619,7 @@ export function FirstSteps() {
               const lead = id === 'heading' && !isDone ? headingTarget(state!) : undefined;
               const hinted = isNext || (!!lead && !!headingScope(state!, lead));
               return (
-                <li key={id}>
+                <li key={id} className={skip && !isDone && !held ? 'gs-skippable' : undefined}>
                   <button
                     type="button"
                     className={`gs-step${isDone ? ' done' : ''}${isNext ? ' next' : ''}${isRoute && routeOpen ? ' open' : ''}`}
@@ -657,8 +657,8 @@ export function FirstSteps() {
                   {/* A site whose pages are enough, a one-page site most often, can finish without another (#6819), and one
                       that gives no contact details without those (#6855). */}
                   {skip && !isDone && !held && (
-                    <button type="button" className="btn btn-ghost btn-sm gs-skip" onClick={skip.run}>
-                      {skip.label}
+                    <button type="button" className="btn btn-ghost btn-sm gs-skip" aria-label={skip.label} onClick={skip.run}>
+                      Skip
                     </button>
                   )}
                 </li>

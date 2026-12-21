@@ -39,6 +39,8 @@ import {
   type ReviewPage,
   type ReviewWidth
 } from '@shared/review-edition';
+import { archivePages } from '@shared/archives';
+import { siteEntries } from '@shared/collections';
 import { publishedState } from '@engine/published-state';
 import { draftTarget, publicationPlan, scheduledTarget, type DraftLink } from '@generator/checks';
 import { useScheduleTick } from '../lib/schedule-tick';
@@ -59,6 +61,16 @@ const STOPPED_EARLY = 'The capture was stopped before it began. No round was kep
 
 /** How a page is chosen: a published page by its address, a draft by its page's or entry's ID, so a page that changes between the two is chosen again (#1848, #2327). */
 const choiceKey = (p: ReviewChoice): string => (p.pageId ? `draft:${p.pageId}` : p.entryId ? `draft-entry:${p.entryId}` : p.route);
+
+/** What the published site has at each address: a page or an entry by its ID, or which archive it is. */
+function ownersOf(state: ProjectState): Map<string, string> {
+  const live = publishedState(state);
+  const owners = new Map<string, string>();
+  for (const a of archivePages(live)) owners.set(a.route, `archive:${JSON.stringify([a.collectionId, a.term, a.authorId, a.page])}`);
+  for (const e of siteEntries(live)) owners.set(e.route, `entry:${e.entry.id}`);
+  for (const p of Object.values(live.pages)) owners.set(p.route, `page:${p.id}`);
+  return owners;
+}
 
 /** The pages the author can choose in `state` (#1848): the published site's, and the drafts a review can show. */
 const choicesOf = (state: ProjectState): ReviewChoice[] => reviewChoices(state, publishedState(state));
@@ -81,6 +93,8 @@ interface PreparedRound {
   customWidth: string;
   round: string;
   note: string;
+  /** What each chosen address had, a page or an entry, when the round was put aside: another one there since is not the one chosen. */
+  owners: Record<string, string | undefined>;
 }
 const preparedRounds = new Map<string, PreparedRound>();
 
@@ -321,12 +335,24 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
   // Again once a scheduled entry's time comes (#5504): it is a draft here no longer, and a link to it stops nothing.
   const scheduleTick = useScheduleTick();
   const pages = useMemo(() => (state ? choicesOf(state) : []), [state, scheduleTick]);
+  const owners = useMemo(() => (state ? ownersOf(state) : new Map<string, string>()), [state, scheduleTick]);
   // Chosen by choiceKey: a draft only when the author ticks it, never by default.
-  const firstChoice = () => [pages.find((p) => p.route === '/') ?? pages.find((p) => !p.draft)].flatMap((p) => (p ? [choiceKey(p)] : []));
+  // The page open in the editor comes first, as Share's other ways start from it; then Home, then any published page.
+  const firstChoice = () => {
+    const open = state && getState().pageId ? state.pages[getState().pageId!]?.route : undefined;
+    const published = pages.filter((p) => !p.draft);
+    const first = published.find((p) => p.route === open) ?? published.find((p) => p.route === '/') ?? published[0];
+    return first ? [choiceKey(first)] : [];
+  };
   // The round being prepared is kept when the dialog closes (Escape, Close, a click outside), for this opening of the
   // project: closing it by accident never loses chosen pages or a long note.
   const [kept] = useState(() => preparedRounds.get(opening));
-  const [chosen, setChosen] = useState<string[]>(() => kept?.chosen ?? firstChoice());
+  // Each with what its address had as it was chosen: another page or entry there since is not the one chosen.
+  const [held, setHeld] = useState(
+    () => new Map((kept?.chosen.filter((k) => owners.get(k) === kept.owners[k]) ?? firstChoice()).map((k) => [k, owners.get(k)]))
+  );
+  const chosen = [...held.keys()];
+  const setChosen = (keys: string[]) => setHeld(new Map(keys.map((k) => [k, owners.get(k)])));
   const [widthsOn, setWidthsOn] = useState<number[]>(() => kept?.widthsOn ?? DEFAULT_REVIEW_WIDTHS.map((w) => w.width));
   const [customWidth, setCustomWidth] = useState(kept?.customWidth ?? '');
   // While a width is being typed, a number below the least one is on its way to a valid width, not yet wrong.
@@ -334,7 +360,14 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
   const [round, setRound] = useState(kept?.round ?? '');
   const [note, setNote] = useState(kept?.note ?? '');
   const preparedNow = useRef<PreparedRound | null>(null);
-  preparedNow.current = { chosen, widthsOn, customWidth, round, note };
+  preparedNow.current = {
+    chosen,
+    widthsOn,
+    customWidth,
+    round,
+    note,
+    owners: Object.fromEntries(held)
+  };
   useEffect(() => () => void (preparedNow.current && preparedRounds.set(opening, preparedNow.current)), [opening]);
   const [query, setQuery] = useState('');
   const [editions, setEditions] = useState<ReviewEditionManifest[] | null>(null);
@@ -373,7 +406,7 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
   };
   useEffect(() => void load(), []);
   // Pages that went away (unpublished, renamed, published from a draft) are no longer chosen.
-  const picked = chosen.filter((k) => pages.some((p) => choiceKey(p) === k));
+  const picked = chosen.filter((k) => held.get(k) === owners.get(k) && pages.some((p) => choiceKey(p) === k));
   const pickedPages = picked.flatMap((k) => pages.filter((p) => choiceKey(p) === k));
   const pickedDrafts = {
     pages: pickedPages.flatMap((p) => (p.pageId ? [p.pageId] : [])),
@@ -452,7 +485,7 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
     const linkedPage =
       draftLink &&
       pages.find((p) => (draftLink.pageId ? p.pageId === draftLink.pageId : !!draftLink.entryId && p.entryId === draftLink.entryId));
-    if (linkedPage) setChosen((c) => (c.includes(choiceKey(linkedPage)) ? c : [...c, choiceKey(linkedPage)]));
+    if (linkedPage) setChosen([...new Set([...picked, choiceKey(linkedPage)])]);
   };
   const cannot = !!hold || !!draftLink || !!widthsError || !roundWidths.length;
   const locked = !!busy;
@@ -480,7 +513,12 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
           if (stopAsked.current) return { ok: false as const, stopped: true as const, message: STOPPED_EARLY };
           // The saved edits may have taken a chosen page away, or changed whether it is a draft.
           const fresh = choicesOf(now.state);
-          const lost = pickedPages.find((c) => !fresh.some((p) => choiceKey(p) === choiceKey(c) && p.route === c.route));
+          const freshOwners = ownersOf(now.state);
+          const lost = pickedPages.find(
+            (c) =>
+              freshOwners.get(choiceKey(c)) !== held.get(choiceKey(c)) ||
+              !fresh.some((p) => choiceKey(p) === choiceKey(c) && p.route === c.route)
+          );
           if (lost)
             return {
               ok: false as const,

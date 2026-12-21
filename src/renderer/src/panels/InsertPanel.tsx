@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { isImeComposing } from '../lib/ime';
 import { Ban, Search, CornerDownRight, Check, Plus, SearchX, X, Copy } from 'lucide-react';
 import { LucideIcon } from '../components/InsertIcon';
 import type { ComponentDefinition, GraphNode, ProjectState } from '@shared/types';
@@ -1675,7 +1676,8 @@ export function InsertPanel() {
   };
   // Escape anywhere in the panel clears a search first, before the editor's own Escape (deselect) runs.
   const onPanelKey = (e: React.KeyboardEvent<HTMLElement>) => {
-    if (e.defaultPrevented) return;
+    // An Escape that ends an IME's composing is the input method's.
+    if (e.defaultPrevented || isImeComposing(e)) return;
     // While browsing, Escape first puts away the larger preview and leaves focus on its tile.
     if (e.key === 'Escape' && peek && !q) {
       e.preventDefault();

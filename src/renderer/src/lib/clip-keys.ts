@@ -41,6 +41,20 @@ export function deleteKeyIsEditors(target: Target, body: unknown, selection: unk
   return !repeat && (target === body || !!target?.closest?.(DELETE_FROM) || fromInsert(target, selection));
 }
 
+/** Where focus stays through a pointer's pick on the page: the page's own frame, the Inspector, which moves its own
+ *  (lib/inspector-focus), and the AI chat's message, which goes on being written while its target is picked. */
+const KEEPS_FOCUS = 'iframe, #dock-panel-inspect, #editor-ai textarea, [role="dialog"]';
+
+/**
+ * Whether what holds focus in the editor lets it go as the pointer picks something on the page. Edit cancels the press
+ * there, so the browser moves no focus: a toolbar button or a page's row would go on taking Enter, and keep Delete from
+ * the section just selected. Focus then rests on the body, which `deleteKeyIsEditors` takes. Never the page's own frame,
+ * which `keyboardLeavesPage` answers for.
+ */
+export function pickReleases(active: Target, body: unknown): boolean {
+  return !!active && active !== body && !active.closest?.(KEEPS_FOCUS);
+}
+
 /** Cut (#4170) removes the selection as Delete does, so it is claimed only where Delete is. */
 export function clipKeyIsEditors(chord: 'copy' | 'cut' | 'paste', target: Target, body: unknown, selection?: unknown): boolean {
   if (chord === 'paste') return !target?.closest?.(PASTE_KEPT);

@@ -321,16 +321,21 @@
     line-height: 16px;
     color: var(--text-2);
   }
-  /* Skip adding a page (#6819), under the step it skips: its words in line with the step's. */
+  /* Skip (#6819), at the end of the row it skips, so it never reads as a step of its own: quieter than the steps, and
+     named in full (Skip adding contact details) for assistive technology. */
+  .gs-skippable {
+    display: flex;
+    align-items: flex-start;
+  }
+  .gs-skippable .gs-step {
+    flex: 1;
+    min-width: 0;
+  }
   .gs-skip {
-    margin-block: 2px 4px;
-    margin-inline-start: 22px;
-    max-width: calc(100% - 22px);
-    /* Whole in the narrowest sidebar: a longer label wraps rather than being cut. */
-    height: auto;
-    min-height: 24px;
-    white-space: normal;
-    text-align: start;
+    flex: none;
+    margin-block-start: 3px;
+    font-weight: 400;
+    color: var(--text-2);
   }
   .get-started-done .gs-route {
     align-self: stretch;

@@ -324,7 +324,7 @@ describe('an Undo or Redo of a change on another page (#903)', () => {
     await landed({ ok: true, revision: 5, changed: ['siteorigin/pages/home.json', CONTACT_DOC], label: 'Delete page Contact' }, () =>
       show('opening#a', 5)
     );
-    expect(notices()).toEqual(['Undid “Delete page Contact” on Contact.']);
+    expect(notices()).toEqual(['Undid “Delete page Contact”.']);
 
     open('opening#a');
     show('opening#a', 5);

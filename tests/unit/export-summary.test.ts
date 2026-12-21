@@ -22,6 +22,7 @@ import {
   draftEntriesSentence,
   editableExtrasText,
   emptyCollectionIndexes,
+  filledCollectionIndexes,
   emptyIndexesText,
   entryCounts,
   exportedCounts,
@@ -221,6 +222,20 @@ describe('the words of the summary', () => {
       rest: ' Home and About. It also publishes 2 entries from Posts.'
     });
     expect(text.drafts).toBeNull();
+  });
+
+  it('names the indexes that list those entries, which the count of pages leaves out', () => {
+    const s = blog();
+    const live = publishedState(s);
+    const filled = filledCollectionIndexes(live);
+    expect(filled).toEqual([{ name: 'Posts', route: '/blog/' }]);
+    expect(emptyCollectionIndexes(live)).toEqual([]);
+    const plan = { published: pages('Home'), drafts: [], publishedEntries: entriesOf(s, false), draftEntries: [] };
+    expect(pagesSummaryText(plan, null, [], false, filled).published.rest).toBe(
+      ' Home. It also publishes 2 entries from Posts and the Posts index at /blog/.'
+    );
+    const two = [...filled, { name: 'News', route: '/news/' }];
+    expect(pagesSummaryText(plan, null, [], false, two).published.rest).toContain('the indexes for Posts at /blog/ and News at /news/');
   });
 
   it('puts draft pages and draft entries in one line, with the note about search engines', () => {

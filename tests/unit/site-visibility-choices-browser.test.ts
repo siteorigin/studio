@@ -18,7 +18,8 @@ import { PANEL_DEFAULTS, PANEL_LIMITS } from '../../src/renderer/src/lib/layout'
 import { controlHeights } from './control-heights';
 
 const browserInstalled = existsSync(chromium.executablePath());
-const SITE = 'http://site-visibility.test';
+// A .localhost address, which a browser holds secure: the password is hashed with Web Crypto.
+const SITE = 'http://site-visibility.localhost';
 const renderer = (path: string) => JSON.stringify(resolve('src/renderer/src', path));
 const LABELS = ['Public', 'Coming soon', 'Maintenance', 'Password protected'];
 
@@ -31,7 +32,7 @@ const ENTRY = [
   "  const [visibility, setVisibility] = useState('public');",
   "  const site = { language: 'en', pageOrder: [], visibility };",
   "  return h('div', { className: 'ss' }, h('div', { className: 'section-body' },",
-  '    h(SiteVisibilityFields, { site, onChange: (patch) => patch.visibility && setVisibility(patch.visibility) })));',
+  '    h(SiteVisibilityFields, { site, onChange: (patch) => patch.password ? new Promise((r) => (window.__savePassword = r)) : patch.visibility && setVisibility(patch.visibility) })));',
   '}',
   "flushSync(() => createRoot(document.getElementById('root')).render(h(App)));"
 ].join('\n');
@@ -225,6 +226,22 @@ describe.skipIf(!browserInstalled)('Who can see the site fits its dock', { timeo
     await page.setViewportSize({ width: PANEL_DEFAULTS.right, height: 900 });
     await page.getByRole('radio', { name: 'Password protected', exact: true }).click();
     expect(await controlHeights(page.getByTestId('site-password'))).toEqual([30, 30]);
+    expect(errors).toEqual([]);
+  });
+
+  it('holds the password as sent while it is being saved, then empties the field', async () => {
+    await page.getByRole('radio', { name: 'Password protected', exact: true }).click();
+    const field = page.getByTestId('site-password').locator('input');
+    await field.fill('harbour-lane-2026');
+    await field.press('Enter');
+    await page.waitForFunction('!!window.__savePassword');
+    expect(await field.getAttribute('readonly')).not.toBeNull();
+    await field.press('End');
+    await page.keyboard.type('x');
+    expect(await field.inputValue()).toBe('harbour-lane-2026');
+    await page.evaluate('window.__savePassword({})');
+    await expect.poll(() => field.inputValue()).toBe('');
+    expect(await field.getAttribute('readonly')).toBeNull();
     expect(errors).toEqual([]);
   });
 });

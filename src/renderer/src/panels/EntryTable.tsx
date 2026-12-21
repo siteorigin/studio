@@ -102,6 +102,8 @@ interface Editing {
   value: string;
   /** What the editor opened with: left as it was, nothing is saved. */
   initial: string;
+  /** Begun by typing over the cell: the caret goes after what was typed, where Enter and F2 choose the whole value. */
+  seeded: boolean;
   /** What the cell held as stored when its editing began (cellStored): changed meanwhile, the save is refused. */
   from: unknown;
   /** Refused as changed meanwhile: only saving again on purpose (Enter, Tab) replaces it, never a blur. */
@@ -572,6 +574,7 @@ export function EntryTable({
       entryId,
       column: c.key,
       value: seed ?? initial,
+      seeded: seed !== undefined,
       initial,
       from,
       token: ++tokens.current,
@@ -913,7 +916,7 @@ export function EntryTable({
           onFocus={(e) => {
             // A value typed over starts after what was typed; one opened with Enter is all chosen, to replace or keep.
             const el = e.currentTarget;
-            if (el.value.length === 1) el.setSelectionRange(1, 1);
+            if (ed.seeded) el.setSelectionRange(el.value.length, el.value.length);
             else el.select();
           }}
         />

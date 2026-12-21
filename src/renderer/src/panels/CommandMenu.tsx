@@ -107,6 +107,7 @@ import type { GuestRole } from '@shared/live/limits';
 import { closeProject } from '../lib/leave';
 import {
   api,
+  applyOps,
   KEYBOARD_SHORTCUTS,
   projectHistory,
   setColumnGrid,
@@ -153,6 +154,7 @@ import { runSelectionCommand, selectionRefusal, type SelectionCommand } from '..
 import { rightRailPressed } from '../lib/right-rail';
 import { activeWorkspace, entryTableTakesSidebar, sidebarBesideTable, viewChoice, workspaceFor } from '../lib/workspace';
 import { assetsExpandedShown, pageCanvasCovered } from '../lib/asset-view';
+import { componentPreviewShown } from '../lib/component-open';
 import { keepingPages } from '../lib/small-window-pages';
 import { platformKeys } from './CopyPaste';
 import { pageChoices, matchesWords, matchesNear, commandText, exactDetailFirst, isAddress } from '../lib/page-switch';
@@ -162,6 +164,8 @@ import { ltrText } from '../lib/i18n';
 import { ltrPath } from '../lib/ltr-path';
 import { pageAddress, previewPlace, readyMadeIndex } from '../lib/preview-place';
 import { selectCollectionPage } from './collection-preview';
+import { entryNounLower } from '@shared/collections';
+import { entryAddOffered, openSourceCollection } from '../lib/collection-jumps';
 import { fold, folded } from '@shared/fold';
 import { Runs } from '../components/ListText';
 import { runCanvasCommand, toggleSizeCompare } from '../lib/canvas-commands';
@@ -202,6 +206,8 @@ import { VIEWPORT_PRESETS } from '@shared/styles';
  */
 const DESIGN_COMMANDS: ReadonlySet<string> = new Set([
   'newpage',
+  'duplicate-page',
+  'delete-page',
   'newcollection',
   'newcomponent',
   'newcode',
@@ -418,7 +424,10 @@ const LOCKED_INSERTS = 3;
 const isPresetCommand = (id: string) => Object.hasOwn(VIEWPORT_PRESETS, id) || id === 'size-narrower' || id === 'size-wider';
 /** Showing a panel and previewing at a width are a click away in the window: at rest they are found by name. */
 // A platform's ways in, and each narrower import tool (#5458), are found by name: a row each would bury the rest.
-const restLeftOut = (id: string) => id.startsWith('panel:') || id.startsWith('import:') || isPresetCommand(id);
+// What acts on the page shown is in Pages and its menu, and a new entry is in its collection: found by name here too.
+const restLeftOut = (id: string) =>
+  id.startsWith('panel:') || id.startsWith('import:') || id.startsWith('new-entry:') || PAGE_COMMANDS.has(id) || isPresetCommand(id);
+const PAGE_COMMANDS: ReadonlySet<string> = new Set(['page-settings', 'duplicate-page', 'delete-page']);
 /** Collections and entries listed before a Show more row, so a large archive leaves the rest of the results in reach. */
 const CONTENT_ROWS = 8;
 /** A page row whose title and address cannot share one line without cutting the title: the address moves under it. */
@@ -493,6 +502,13 @@ function toggleSidebar() {
       if (!a || a === document.body) document.querySelector<HTMLElement>(`.rail [data-rail="${was}"]`)?.focus();
     })
   );
+}
+
+/** Duplicate a page as the Pages view does: the copy is the page then open. */
+async function duplicatePage(pageId: string, title: string) {
+  const made = await applyOps([{ type: 'page.duplicate', pageId }], `Duplicate page ${title}`);
+  const copy = made?.[0]?.pageId as string | undefined;
+  if (copy) selectPage(copy);
 }
 
 /** The text of a location, in full, as its tooltip says it. */
@@ -599,7 +615,7 @@ const SITE_DETAILS_ROWS: { field: SiteDetailsField; label: string; keywords: str
     field: 'identity',
     label: 'Who publishes the site',
     keywords:
-      'site details publisher published by organization person business logo publisher logo publisher photo search results profiles contact address telephone email hours schema',
+      'site details publisher published by organization person business logo publisher logo publisher photo search results profiles contact address telephone phone number email details hours schema',
     icon: <Building2 />
   }
 ];
@@ -618,7 +634,7 @@ const SITE_SECTIONS: {
     id: 'site-visibility',
     label: 'Site visibility',
     keywords:
-      'hide from search engines noindex unlisted staging intranet private x-robots-tag coming soon maintenance holding page under construction launch',
+      'hide from search engines noindex unlisted staging intranet private password protect protected lock x-robots-tag coming soon maintenance holding page under construction launch',
     section: 'site-visibility',
     icon: <EyeOff />
   },
@@ -782,6 +798,10 @@ export function CommandMenu() {
   const keyEdits = useStore((s) => !!s.selection && !pageCanvasCovered(s));
   // The SEO view or the post writer in the canvas's place, or Assets widened over it (#5228).
   const covered = useStore(pageCanvasCovered);
+  const workspace = useStore(activeWorkspace);
+  // A theme component previewed over the page, or Preview gone to an address that is not the page's.
+  const previewing = useStore(componentPreviewShown);
+  const elsewhere = useStore((s) => pageAddress(s) !== null);
   // Where the menu was opened from, read before it takes the focus (as useDialogFocus does).
   const [fromLayers] = useState(() => !!dialogOpener().closest('.layers-tree, .layers-picked'));
   // What the menu was opened from, for a dialog it hands over to (Client review) to return to when it closes.
@@ -790,6 +810,9 @@ export function CommandMenu() {
     if (!snap) return [];
     const st = snap.state;
     const owner = currentOwner();
+    // The page open for editing: none while anything else is in its place, so none is changed out of sight.
+    const openPage =
+      pageId && !definitionId && !template && !workspace && !covered && !previewing && !elsewhere ? st.pages[pageId] : undefined;
     const all: Cmd[] = [
       ...pageChoices(st).map((p) => ({
         id: `page:${p.id}`,
@@ -837,6 +860,53 @@ export function CommandMenu() {
         };
       }),
       { id: 'newpage', label: 'Add page…', keywords: 'new create', action: 'Add a page', group: 'Page', icon: <Plus />, run: openAddPage },
+      // The page's own actions from the Pages view, for the page open now, each naming it.
+      ...(openPage
+        ? [
+            {
+              id: 'page-settings',
+              label: 'Page settings',
+              detail: openPage.title,
+              keywords: 'rename page title address slug url draft description',
+              action: `Open the settings of ${openPage.title}`,
+              group: 'Page',
+              icon: <Settings2 />,
+              run: () => (selectPage(openPage.id, null), setState({ rightTab: 'inspect', dockOpen: true }))
+            },
+            {
+              id: 'duplicate-page',
+              label: 'Duplicate this page',
+              detail: openPage.title,
+              keywords: 'copy clone',
+              action: `Duplicate ${openPage.title}`,
+              group: 'Page',
+              icon: <CopyPlus />,
+              run: () => void duplicatePage(openPage.id, openPage.title)
+            },
+            {
+              id: 'delete-page',
+              label: 'Delete this page…',
+              detail: openPage.title,
+              keywords: 'remove',
+              action: `Delete ${openPage.title}`,
+              group: 'Page',
+              icon: <Trash2 />,
+              run: () => setState({ modal: { kind: 'delete-page', pageId: openPage.id } })
+            }
+          ]
+        : []),
+      // A new entry of each collection that takes them, its form in Content ready to type in.
+      ...Object.values(st.collections)
+        .filter((c) => entryAddOffered(useStore.getState(), c))
+        .map((c) => ({
+          id: `new-entry:${c.settings.id}`,
+          label: `New ${entryNounLower(c)} in ${c.settings.name}…`,
+          keywords: `add write create entry${c.settings.kind === 'structured' ? '' : ' blog post article news'}`,
+          action: `Name a new ${entryNounLower(c)} in Content`,
+          group: 'Project',
+          icon: <Plus />,
+          run: () => void openSourceCollection(c.settings.id, null, 'add')
+        })),
       {
         id: 'newcollection',
         label: 'New collection…',
@@ -1813,7 +1883,10 @@ export function CommandMenu() {
     slotTarget,
     pageId,
     definitionId,
+    previewing,
+    elsewhere,
     template,
+    workspace,
     editIndex,
     keyEdits,
     covered,
@@ -2049,7 +2122,6 @@ export function CommandMenu() {
   const inspecting = useStore((s) => rightRailPressed(s, 'inspect') && !focusWritingShown(s));
   // The page under the post writer or the SEO view, or behind a post's preview, is out of sight: nothing is copied from
   // it, pasted into it or inserted on it (#578, #700).
-  const workspace = useStore(activeWorkspace);
   // Assets widened over the canvas puts the page out of sight the same way (#5228).
   const assetsWide = useStore(assetsExpandedShown);
   // The page on screen: none while a workspace or Assets is in front of it, so going to the page under it is offered.
@@ -2093,6 +2165,8 @@ export function CommandMenu() {
     if (c.acts) return refusals[c.acts];
     if (c.id === 'inspector') return inspecting ? 'Already open' : undefined;
     if ((c.id === 'newpage' || c.id === 'newcollection' || c.id === 'newcode') && readOnly) return 'Read-only';
+    if (c.id.startsWith('new-entry:') && readOnly) return 'Read-only';
+    if ((c.id === 'duplicate-page' || c.id === 'delete-page') && readOnly) return 'Read-only';
     // The files an import reads are the project's own computer's (#1964); one read at a time (#3691).
     if (c.id === 'import:webflow-paste' || c.id === 'import:picture-url') return readOnly ? 'Read-only' : undefined;
     if (c.id === 'import:figma' || c.id === 'import:tokens')
@@ -2107,6 +2181,7 @@ export function CommandMenu() {
   // Below every exact answer, the disabled ones included, and above only the AI hand-offs.
   const NEAR_RANK = 4.5; // 4.75 where it cannot run now
   let nearIds = new Set<string>();
+  const typedWords = folds.split(/\s+/).filter((w) => w.length > 2);
   const rankOf = (c: Cmd) => {
     if (c.rank !== undefined) return c.rank;
     // A near miss ("stlyes") answers after everything that matched as typed, whatever else ranks it.
@@ -2117,7 +2192,11 @@ export function CommandMenu() {
     // every other command that cannot run now never outranks one that can.
     if (unavailable(c) && !c.locked) return 4;
     // A tie goes to the command that can run.
-    const own = strength(nameOf(c), folds) + (c.locked ? 0.05 : 0);
+    const match = strength(nameOf(c), folds);
+    // Found by its keywords alone, one that has a word of the search in its name still comes before one that has none
+    // ("export zip" is Export files, not Import).
+    const named = match === 3 && typedWords.length > 1 && typedWords.some((w) => strength(nameOf(c), w) < 3);
+    const own = match - (named ? 0.1 : 0) + (c.locked ? 0.05 : 0);
     if (!c.id.startsWith('page:')) return own;
     return Math.min(titleRank(c), lastRank(c));
   };
@@ -2204,7 +2283,7 @@ export function CommandMenu() {
             run: () => setAllPages(true)
           })
         ),
-        ...searched.filter((c) => c.group === 'Page' && !c.id.startsWith('page:') && !c.locked && !unavailable(c)),
+        ...searched.filter((c) => c.group === 'Page' && !c.id.startsWith('page:') && !restLeftOut(c.id) && !c.locked && !unavailable(c)),
         ...restRows(
           searched.filter((c) => c.group === 'Insert' && !c.locked && !unavailable(c)),
           REST_INSERTS,
@@ -2243,7 +2322,8 @@ export function CommandMenu() {
   // An address typed exactly (its closing slash optional) finds just that page, collection or entry. Otherwise a command named exactly, that can run now, comes first.
   // Pages never leave Pages, so "Go to Portfolio" typed in full still lists both Portfolio pages there.
   // An address as typed, accents and all, goes before one that only folds to it (/が/ before /か/).
-  const addressed = matched.filter((c) => !!typed && isAddress(c.detail, q));
+  // Only a page's, an entry's or a collection's detail is an address: the open page's commands name it by its title.
+  const addressed = matched.filter((c) => !!typed && /^(page|entry|collection):/.test(c.id) && isAddress(c.detail, q));
   const literal = addressed.filter((c) => isAddress(c.detail, q, true));
   const exact = literal.length ? literal : addressed;
   // A collection and its listing share an address. Typing the URL means the page. Searching by name offers both.

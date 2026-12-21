@@ -136,9 +136,16 @@ function EntryList<T>({
   form: (was: T | null, done: () => void) => ReactNode;
   onRemove: (e: T) => void;
 }) {
-  /** The key of the entry being edited, while one is, or `new` while one is added. */
-  const [editing, setEditing] = useState<{ key: string } | 'new' | null>(null);
-  const done = () => setEditing(null);
+  /** The keys of the entries being edited: each form stays as typed while another is opened. */
+  const [editing, setEditing] = useState<ReadonlySet<string>>(new Set());
+  const [adding, setAdding] = useState(false);
+  const edit = (key: string, on: boolean) =>
+    setEditing((now) => {
+      const next = new Set(now);
+      if (on) next.add(key);
+      else next.delete(key);
+      return next;
+    });
   return (
     <section aria-labelledby={`${id}-title`}>
       <h4 className="settings-group-title" id={`${id}-title`}>
@@ -147,9 +154,9 @@ function EntryList<T>({
       <p className="field-hint dictation-words-hint">{hint}</p>
       <ul className="settings-group dictation-words" data-testid={id}>
         {entries.map((e) =>
-          editing !== null && editing !== 'new' && editing.key === entryKey(e) ? (
+          editing.has(entryKey(e)) ? (
             <li key={entryKey(e)} className="settings-row">
-              {form(e, done)}
+              {form(e, () => edit(entryKey(e), false))}
             </li>
           ) : (
             <li key={entryKey(e)} className="settings-row dictation-word">
@@ -158,12 +165,7 @@ function EntryList<T>({
                 {detail(e)}
               </div>
               <div className="dictation-tier-actions">
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  aria-label={`Edit ${label(e)}`}
-                  onClick={() => setEditing({ key: entryKey(e) })}
-                >
+                <button type="button" className="btn btn-sm" aria-label={`Edit ${label(e)}`} onClick={() => edit(entryKey(e), true)}>
                   Edit
                 </button>
                 <button type="button" className="btn btn-sm" aria-label={`Delete ${label(e)}`} onClick={() => onRemove(e)}>
@@ -173,12 +175,12 @@ function EntryList<T>({
             </li>
           )
         )}
-        {!entries.length && editing !== 'new' && <li className="settings-row field-hint">{empty}</li>}
-        {editing === 'new' ? (
-          <li className="settings-row">{form(null, done)}</li>
+        {!entries.length && !adding && <li className="settings-row field-hint">{empty}</li>}
+        {adding ? (
+          <li className="settings-row">{form(null, () => setAdding(false))}</li>
         ) : (
           <li className="settings-row dictation-words-add">
-            <button type="button" className="btn btn-sm" onClick={() => setEditing('new')}>
+            <button type="button" className="btn btn-sm" onClick={() => setAdding(true)}>
               <Plus aria-hidden="true" /> Add {noun}
             </button>
           </li>
@@ -355,13 +357,27 @@ export function DictationWordLists({
 }) {
   const removeTerm = (gone: DictationTerm) => {
     void save((now) => ({ vocabulary: now.vocabulary.filter((t) => termKey(t) !== termKey(gone)) })).then(
-      () => toast(`“${gone.word}” was removed from your dictation vocabulary.`, 'info'),
+      () =>
+        toast(`“${gone.word}” was removed from your dictation vocabulary.`, 'info', {
+          label: 'Undo',
+          run: () =>
+            void save(
+              (now) => termProblem(now.vocabulary, gone.word, null, gone.heardAs) ?? { vocabulary: [...now.vocabulary, gone] }
+            ).catch(() => {})
+        }),
       () => {}
     );
   };
   const removeSnippet = (gone: DictationSnippet) => {
     void save((now) => ({ snippets: now.snippets.filter((x) => snippetKey(x) !== snippetKey(gone)) })).then(
-      () => toast(`The “${gone.trigger}” snippet was removed.`, 'info'),
+      () =>
+        toast(`The “${gone.trigger}” snippet was removed.`, 'info', {
+          label: 'Undo',
+          run: () =>
+            void save((now) => snippetProblem(now.snippets, gone.trigger, gone.text, null) ?? { snippets: [...now.snippets, gone] }).catch(
+              () => {}
+            )
+        }),
       () => {}
     );
   };

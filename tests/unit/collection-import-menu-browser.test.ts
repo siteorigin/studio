@@ -69,6 +69,7 @@ const ENTRY = [
   '  cancelled: () => window.cancelled,',
   '  answer: (a) => { window.answers = a; },',
   // The dialog open now: its kind, and where it was opened for.
+  '  importSite: () => flushSync(() => useStore.setState({ modal: { kind: "import", id: 900, opening: "w", target: { collectionId: null, pages: true }, opener: null } })),',
   '  modal: () => { const m = useStore.getState().modal; return m ? { kind: m.kind, target: m.target, preview: m.preview?.id, tab: m.tab } : null; },',
   // Files dropped on Import, each with the path on this computer the bridge gives it (none for one named "nowhere").
   '  drop: (names) => { const dt = new DataTransfer(); for (const n of names) dt.items.add(new File(["x"], n)); const el = document.querySelector("[data-testid=import-drop]"); for (const type of ["dragenter", "dragover", "drop"]) el.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true })); }',
@@ -262,6 +263,26 @@ describe.skipIf(!browserInstalled)('the imports each collection offers (#1917)',
       .toEqual(['reviewContentImport', 'w', { collectionId: 'notices' }, { choose: 'folder' }, READ]);
     // The chooser was closed: the dialog stays, saying nothing.
     expect(await dialog.getByTestId('import-message').count()).toBe(0);
+  });
+
+  it('offers the other collections of articles for posts, where Import is for the whole site', async () => {
+    await mount(site(), 'notices');
+    await page.evaluate('window.so.importSite()');
+    const dialog = page.getByRole('dialog', { name: 'Import', exact: true });
+    const other = dialog.getByRole('group', { name: 'Import posts somewhere else' });
+    await other.getByRole('button', { name: 'Notices', exact: true }).click();
+    // Import for that collection alone, which no longer offers another.
+    await expect.poll(async () => ((await so('modal')) as { target: unknown }).target).toEqual({ collectionId: 'notices' });
+    expect(await dialog.getByText('Into Notices').count()).toBe(1);
+    expect(await other.count()).toBe(0);
+  });
+
+  it('offers no other collection for posts where the blog is the only one', async () => {
+    const journal = createStarterState('journal', 'Kitchen notes', false);
+    await mount(journal, Object.keys(journal.collections)[0]);
+    await page.evaluate('window.so.importSite()');
+    await page.getByRole('dialog', { name: 'Import', exact: true }).waitFor();
+    expect(await page.getByRole('group', { name: 'Import posts somewhere else' }).count()).toBe(0);
   });
 
   it('opens Import for Posts from the header while there is no collection', async () => {

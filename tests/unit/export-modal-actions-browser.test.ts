@@ -100,7 +100,7 @@ const ENTRY = [
  * Git, the destination beside the hosts on Publish to web, reads its connection and its author as the dialog opens: as
  * the main process answers a project with neither, for a bridge's project calls to end with.
  */
-const NO_GIT = `: key === 'gitRemoteStatus' ? async () => ({ ok: true, remote: null })
+const NO_GIT = `: key === 'shopifyStatus' ? async () => ({ ok: true, status: { endpoints: [], demoAllowed: window.__demoAllowed ?? true } }) : key === 'gitRemoteStatus' ? async () => ({ ok: true, remote: null })
     : key === 'gitPublicationAuthor' ? async () => ({ ok: true, saved: null, suggested: {} })`;
 
 /** The preload bridge: every call answers nothing, but Git's, which answer no repository. */
@@ -1050,7 +1050,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     );
     await expect
       .poll(() => line.innerText())
-      .toBe('The website publishes 3 pages: Home, About and Contact. It also publishes 1 entry from Posts.');
+      .toBe('The website publishes 3 pages: Home, About and Contact. It also publishes 1 entry from Posts and the Posts index at /blog/.');
   });
 
   it('says what the editable project carries beyond the website, and exports published content only when asked (#2140)', async () => {
@@ -1393,6 +1393,33 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     await page.evaluate(`window.__setProject(${JSON.stringify({ ...state, site: { ...state.site, shopify: connection } })})`);
     expect(await line.innerText()).toContain('Shopify store connected since this export. Export again so visitors see its products.');
     expect(await line.getByRole('button').count()).toBe(0);
+  });
+
+  it('says a demo store holds the website back before it is exported, and leaves the editable project offered', async () => {
+    const state = createStarterState('blank', 'Test Studio', false);
+    state.site.shopify = {
+      connectionId: 'demo',
+      provider: 'shopify',
+      mode: 'mock',
+      shopDomain: 'mock.shop',
+      apiVersion: '2026-10'
+    } as never;
+    await open(1480, 920, { quiet: true, state, bridge: `window.__demoAllowed = false;${COUNT_BRIDGE}` });
+    await page.getByRole('tab', { name: 'Export files' }).click();
+    const why = page.getByTestId('export-blocked-demo');
+    await why.waitFor();
+    expect(await why.innerText()).toContain('connect your own store or allow a demo website');
+    expect(await why.getByRole('button', { name: 'Open Shopify settings' }).count()).toBe(1);
+    const cards = page.locator('.export-card');
+    expect(await cards.nth(0).getAttribute('aria-disabled')).toBe('true');
+    expect(await cards.nth(0).getAttribute('aria-describedby')).toContain('export-blocked-demo');
+    expect(await cards.nth(1).getAttribute('aria-disabled')).toBeNull();
+    // Pressed all the same, it starts nothing.
+    await cards.nth(0).click({ force: true });
+    expect(await cards.nth(0).getAttribute('class')).not.toContain('is-running');
+    // Publish to web waits for the same thing, and says it too.
+    await page.getByRole('tab', { name: 'Publish to web' }).click();
+    expect(await why.isVisible()).toBe(true);
   });
 
   it('names a collection whose source’s last sync failed on both tabs, without stopping either, until a sync succeeds (#2812)', async () => {
@@ -6584,6 +6611,29 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
       expect(await page.locator('body').innerText()).not.toContain('typed-secret-1');
     });
 
+    it('asks before a value typed for one variable goes as a development value is entered by hand for another', async () => {
+      const CONFIRM = 'Cf'.repeat(21) + 'x';
+      await open({ state: full(), setup: `${ENV} window.__devValue = { LOCAL_KEY: { warning: 'test-key', confirm: '${CONFIRM}' } };` });
+      await expect.poll(() => place('LOCAL_KEY')).toBe('local');
+      const typed = row('MISSING_A').getByLabel('Value for MISSING_A on Netlify');
+      const question = page.getByRole('dialog', { name: 'Discard the value typed for MISSING_A?' });
+      const enterAnother = async () => {
+        await row('LOCAL_KEY').getByRole('button', { name: 'Send from .env LOCAL_KEY' }).click();
+        await page.getByRole('button', { name: 'Enter a different value' }).click();
+        await question.waitFor();
+      };
+      await row('MISSING_A').getByRole('button', { name: 'Set value MISSING_A' }).click();
+      await typed.fill('typed-secret-1');
+      await enterAnother();
+      await question.getByRole('button', { name: 'Keep editing' }).click();
+      await expect.poll(() => question.count()).toBe(0);
+      expect(await typed.inputValue()).toBe('typed-secret-1');
+      await enterAnother();
+      await question.getByRole('button', { name: 'Discard value' }).click();
+      await row('LOCAL_KEY').getByLabel('Value for LOCAL_KEY on Netlify').waitFor();
+      expect(await typed.count()).toBe(0);
+    });
+
     it('asks before sending a .env value that looks like one for development, and sends it only when told to (#3203)', async () => {
       const CONFIRM = 'Cf'.repeat(21) + 'x';
       await open({ state: full(), setup: `${ENV} window.__devValue = { LOCAL_KEY: { warning: 'test-key', confirm: '${CONFIRM}' } };` });
@@ -7051,6 +7101,31 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
       await row('API_KEY').getByRole('button', { name: 'Save on your web server' }).click();
       await expect.poll(() => row('API_KEY').getAttribute('data-place')).toBe('host');
       await expect.poll(() => row('MAIL_KEY').getByTestId('publish-env-notice').count()).toBe(0);
+    });
+
+    it('asks before a value typed for one variable goes as another’s field is opened', async () => {
+      await open({
+        state: full(),
+        setup: `${APP} window.__env = [{ name: 'API_KEY', host: false, local: false }, { name: 'MAIL_KEY', host: false, local: false }];`
+      });
+      await expect.poll(() => row('API_KEY').getAttribute('data-place')).toBe('none');
+      const value = (name: string) => row(name).getByLabel(`Value for ${name} on your web server`);
+      const set = (name: string) =>
+        row(name)
+          .getByRole('button', { name: `Set value ${name}` })
+          .click();
+      await set('API_KEY');
+      // Nothing typed: the other opens at once.
+      await set('MAIL_KEY');
+      await value('MAIL_KEY').fill('mail-secret');
+      await set('API_KEY');
+      const question = page.getByRole('dialog', { name: 'Discard the value typed for MAIL_KEY?' });
+      await question.getByRole('button', { name: 'Keep editing' }).click();
+      expect(await value('MAIL_KEY').inputValue()).toBe('mail-secret');
+      await set('API_KEY');
+      await question.getByRole('button', { name: 'Discard value' }).click();
+      await value('API_KEY').waitFor();
+      expect(await value('MAIL_KEY').count()).toBe(0);
     });
 
     it('says the app’s variables are being checked while it is read again, and stops saying one set here stays set once the app is gone (#4729)', async () => {

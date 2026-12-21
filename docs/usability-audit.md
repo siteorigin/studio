@@ -4,9 +4,9 @@ Desktop editor, 12 December 2026
 
 In several workflows the editor lost track of what I was working on. I picked **People** and saw **Home** after leaving Preview. I chose a page that used a component and still saw the catalogue’s example. When I updated an API handler, the test panel still showed a success response from the previous version.
 
-This branch keeps authors on the right page, takes keyboard focus to the next field, makes tools easier to find and simplifies backup setup. I found **13 issues that remain open**. I would start with the import destination and stale API responses. Both can leave an author confident in the wrong result.
+This branch keeps authors on the right page, takes keyboard focus to the next field, makes tools easier to find and simplifies backup setup. Of the 13 issues it left open, 10 are fixed since.
 
-Jump to [changes in this branch](#what-changed), [open findings](#open-findings) or [coverage and limits](#coverage-and-limits).
+Jump to [changes in this branch](#what-changed), [later fixes](#fixed-on-22-december-2026), [open findings](#open-findings) or [coverage and limits](#coverage-and-limits).
 
 ## What changed
 
@@ -69,31 +69,28 @@ Following **Set up backups** to the destination offered [another Set up backups 
 
 [Backup settings](../src/renderer/src/panels/BackupSettings.tsx) and [version and backup checks](../tests/e2e/versions.mjs)
 
+## Fixed on 22 December 2026
+
+A second pass over the running app closed findings 1, 2, 3, 6, 8, 9, 10, 12 and 13. Finding 5 was already fixed. The numbers of the ones still open are unchanged.
+
+- **1.** Import for the whole site offers the other collections of articles before a file is read.
+- **2.** The API tester says when an answer is to an earlier request or earlier code.
+- **3.** The site name survives Back from a design chosen on Welcome.
+- **5.** The asset picker counts the selected images that are out of view.
+- **6.** Find and Replace returns to Project health, or to the Publish tab it was opened from.
+- **8.** Client review starts with the page open in the editor. A choice never moves to another page at the same address.
+- **9.** Export files names the collection indexes the website publishes.
+- **10.** Publish says that a demo store holds the website back, with the way to its settings.
+- **12.** Redirects offer collection indexes under **A page**, kept as an address.
+- **13.** Welcome keeps the folder that matched a search in view.
+
+It also stopped several forms from losing what was typed in them, and added the open page's settings, duplicate and delete to the command menu.
+
 ## Open findings
 
 Priority reflects the consequence and the available recovery in these walks. **High** means a credible risk of choosing the wrong target, relying on a stale result or facing a substantial access barrier. **Medium** means losing progress, context or confidence in the result. **Low** means a confusing detour with an easy recovery. These are proposed changes, with a way to check each one.
 
-### High
-
-#### 1. Choose where imported posts belong
-
-From File, open Import on a site with News and Case studies but no Posts collection. The import offered [Case studies][menu-Import] even when the intended destination was News. After looking for the internal ID `posts`, [the default](../src/shared/collections.ts) takes the first eligible ID alphabetically. The opening step had no destination chooser. Starting from the target collection's own options avoids this. There is still a review before applying the import.
-
-**Check** that choosing News in the global importer shows News again at review and writes only to News. Explain ineligible collections and retain the choice when going back to change the source.
-
-#### 2. Identify which request produced an API response
-
-Send GET to `/api/stock` and receive 5. Edit the handler to return 8 and save. The newer code is ready, but [200 OK and 5 remain][endpoint-old]. [Sending again returns 8][endpoint-new]. The [request panel](../src/renderer/src/panels/EndpointTools.tsx) identifies a result by method and path, which were unchanged.
-
-**Check** that editing the handler or request inputs marks the last result as belonging to an earlier request. Clear that label only when the corresponding request completes. Never resend a request automatically.
-
 ### Medium
-
-#### 3. Keep the project name when reconsidering a starter
-
-From Welcome, preview Business, start with it and [enter a site name][name-before]. Go Back, then start with Business again. [The name is blank][name-return]. The equivalent Back step inside New project preserved the name with the Studio starter. No project files had been created.
-
-**Check** that both [entry points](../src/renderer/src/components/ProjectDialogs.tsx) retain the name and compatible options through Back. Cancelling and starting a separate project should start fresh.
 
 #### 4. Give similar images distinct accessible names
 
@@ -101,41 +98,11 @@ In Review alt text, two image links each had the accessible name “Open Image o
 
 **Check** the accessibility tree for unique link and field names using the section or position on the page. Verify that each opens the corresponding image. [Alt text list](../src/renderer/src/panels/AltTextList.tsx)
 
-#### 5. Explain what happens to selected assets across filters
-
-Select Portrait 3 and search for “dining”. [The counter shows 0 of 1][asset-filter-picked]. Clearing the filter brings the selection back. Select Dining room before clearing instead, and [only Dining room remains selected][asset-cleared]. A selection disappears as a side effect of the next pick.
-
-**Check** that the [asset picker](../src/renderer/src/panels/AssetsPanel.tsx) either retains a visible count of hidden selections or explicitly clears the selection when filtering. Confirm exactly which items a batch action will affect before making changes.
-
-#### 6. Return to the publishing checklist after fixing an issue
-
-From About, open Project health and review three outstanding contact details. Use **Replace everywhere** for the sample email. [The replacement succeeded in five places][replace-result], but closing returned to About. Reopening Project health showed two remaining items.
-
-**Check** that someone arriving from [Project health](../src/renderer/src/panels/health/HealthModal.tsx) can finish a [replacement](../src/renderer/src/panels/FindReplace.tsx) and continue the refreshed checklist at the next item. Keep ordinary Find and Replace independent.
-
 #### 7. Inspect a collection page before restoring a version
 
 Save a version while editing News on a project containing Home, About, Contact, News, People and individual entries. View the saved version. [The picker opens Home with three choices][version-preview-news]. Neither index can be selected there. This finding concerns preview coverage only. It does not establish that any data is missing from the saved version.
 
 **Check** that [Saved versions](../src/renderer/src/panels/SavedVersionView.tsx) can show an index at its saved address with its saved content, even after the current project changes. Explain any unsupported page types before someone restores the version.
-
-#### 8. Start a client review on the page being reviewed
-
-Open Client review pages from the published News index. [Home is preselected][baseline-index-review], the first of nine choices. The [dialog](../src/renderer/src/panels/ClientReview.tsx) favours the root route. Manually selecting News and People at desktop and phone widths produced [four captures][review-captured]. The saved review included both routes and omitted the unchecked draft.
-
-**Check** that opening from an eligible published page initially selects it. Respect an explicit selection after that. Never preselect private or draft content.
-
-#### 9. Account for collection pages in Export files
-
-The website summary named Home, About and Contact as three pages and counted the News and People entries. It did not say whether the two index pages listed in Pages were included. A count of entries cannot answer that question.
-
-**Check** that the [export summary](../src/renderer/src/panels/ExportModal.tsx) explicitly lists published indexes or accounts for them separately. Compare the summary with the generated routes, including a collection without an index and one with drafts.
-
-#### 10. Explain the demo store restriction before export
-
-With the Shopify demo store connected, [the Node.js website export appeared ready][demo-export]. Choosing it [stopped the export][demo-checked] and explained where to change the store. No website was exported. Getting there required dismissing the dialog and finding the settings separately.
-
-**Check** that the [website card](../src/renderer/src/panels/ExportModal.tsx) names the demo store restriction and links to Shopify settings before the action. Keep the export guard and make clear which handoff options remain available.
 
 #### 11. Separate the width and padding handles on a heading
 
@@ -145,17 +112,17 @@ On a Business site at 1440 × 900, select [a single-line heading in Layers][hand
 
 ### Low
 
-#### 12. Offer indexes as redirect targets
+#### 14. Say when a pasted name is cut short
 
-In Site settings, add a redirect. **A page** offered Home, About and Contact. **An entry** offered individual entries. Neither offered News or People. Using **An address** worked for [the redirect from /our-staff/ to /people/][redirect-result].
+A site name longer than its field allows is cut without a word when it is pasted.
 
-**Check** that the [destination picker](../src/renderer/src/panels/RedirectsManager.tsx) offers eligible indexes, excludes collections without one and makes clear what happens when the destination address changes.
+**Check** that a name over the limit says so, and what was kept.
 
-#### 13. Explain a match hidden in a recent project's path
+#### 15. Tell same-named sections and image layers apart
 
-Searching for “archive” returned every project in a common parent folder containing that word. The distinguishing folder was clipped from the cards. Moving the same test projects to a neutral parent made the search behave as expected. The [filter](../src/renderer/src/lib/recent-places.ts) intentionally searches full paths and descriptions.
+Two sections with the same heading read the same in the command menu, and image layers without a name of their own read the same in Layers.
 
-**Check** that a match outside the visible text shows the matching path segment or description. Retain the ability to find a project by its parent folder.
+**Check** that each names something that sets it apart, such as its place on the page.
 
 ## Coverage and limits
 
@@ -191,25 +158,12 @@ This was a task-based inspection with no recruited participants. Tab counts desc
 [edit-layer]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/edit-layer.png
 [placement-home]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/placement-home.png
 [placement-fixed]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/placement-fixed.png
-[menu-Import]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/menu-Import.png
-[baseline-index-review]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/baseline-index-review.png
-[name-before]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/name-before.png
-[name-return]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/name-return.png
 [alt-labels]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/alt-labels.png
-[asset-filter-picked]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/asset-filter-picked.png
-[asset-cleared]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/asset-cleared.png
 [version-preview-news]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/version-preview-news.png
 [backup-setup]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/backup-setup.png
-[endpoint-old]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/endpoint-old.png
-[endpoint-new]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/endpoint-new.png
-[demo-export]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/demo-export.png
-[demo-checked]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/demo-checked.png
-[replace-result]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/replace-result.png
-[redirect-result]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/redirect-result.png
 [backups-fixed]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/backups-fixed.png
 [inserted-review-stable]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/inserted-review-stable.png
 [index-layer-real]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/index-layer-real.png
-[review-captured]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/review-captured.png
 [empty-designed]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/empty-designed.png
 [people-dark]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/people-dark.png
 [index-header-after]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/index-header-after.png

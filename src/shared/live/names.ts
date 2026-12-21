@@ -10,6 +10,9 @@ import { DISPLAY_NAME_MAX } from './limits';
  * scripts need them.
  */
 const UNSAFE_NAME_CHARS = /[\p{Cc}\p{Bidi_Control}\u115f\u1160\u200b\u2060\u2800\u3164\ufeff\uffa0]/u;
+/** `text` without the characters above, its spaces and line breaks kept: for a field that takes a paste as it comes. */
+export const withoutUnsafeChars = (text: string): string =>
+  text.replace(new RegExp(UNSAFE_NAME_CHARS.source, 'gu'), (c) => (/[\t\n\v\f\r]/.test(c) ? c : ''));
 /** A name must show something: a letter, number, symbol or punctuation mark, not joiners or marks alone. */
 const VISIBLE_NAME_CHAR = /[\p{L}\p{N}\p{S}\p{P}]/u;
 

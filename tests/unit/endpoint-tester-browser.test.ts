@@ -78,6 +78,7 @@ const BRIDGE = `
       window.__endpoints = [...window.__endpoints, endpoint];
       return { ok: true, endpoint, text: '// new\\n', hash: 'h-new' };
     },
+    saveEndpoint: async (file, text) => ({ ok: true, hash: 'h-' + file + text.length }),
     deleteEndpoint: async (file) => ((window.__endpoints = window.__endpoints.filter((e) => e.file !== file)), { ok: true, removed: [] }),
     sendEndpointRequest: async (request) => (window.__sent.push(request), { ok: true, status: 200, statusText: 'OK', ms: 1, headers: [], body: '', truncated: false }),
     stopEndpointRequest: async () => undefined,
@@ -253,6 +254,38 @@ describe.skipIf(!browserInstalled)('the API endpoint tester and Add endpoint (#3
           body: '{ "guests": 2 }'
         }
       ]);
+  });
+
+  it('says when the answer shown is to an earlier request, until it is sent again', async () => {
+    await openPanel();
+    await choose('/api/pricing-quote');
+    const send = page.getByRole('button', { name: /^Send/ });
+    const note = page.locator('.ep-earlier');
+    await send.click();
+    await page.getByText('200', { exact: false }).first().waitFor();
+    expect(await note.count()).toBe(0);
+    await path().fill('/api/pricing-quote?rooms=3');
+    expect(await note.innerText()).toMatch(/^This answer is to the request before you changed it\./);
+    await path().fill('/api/pricing-quote');
+    expect(await note.count()).toBe(0);
+    await path().fill('/api/pricing-quote?rooms=3');
+    await send.click();
+    await expect.poll(() => note.count()).toBe(0);
+  });
+
+  it('says an answer is an earlier one’s once the code is changed, though it was first opened after the request', async () => {
+    await openPanel();
+    const note = page.locator('.ep-earlier');
+    const tested = /\/api\/[a-z-]+/.exec(await path().inputValue())![0];
+    await page.getByRole('button', { name: /^Send/ }).click();
+    await page.getByText('200', { exact: false }).first().waitFor();
+    // Opening the code changes nothing.
+    await choose(tested);
+    expect(await note.count()).toBe(0);
+    await page.locator('.ep-editor .cm-content').click();
+    await page.keyboard.type('// more');
+    await page.locator('button.ep-save').click();
+    await note.waitFor();
   });
 
   it("keeps each endpoint's method, address, headers and body when switching between them", async () => {

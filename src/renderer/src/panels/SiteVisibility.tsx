@@ -139,6 +139,8 @@ function SitePasswordField({
           maxLength={PASSWORD_MAX}
           value={value}
           disabled={readOnly}
+          // While one is being saved it stays as sent: a correction typed meanwhile would go with it when the field empties.
+          readOnly={busy}
           aria-describedby={`${id}-password-note`}
           aria-invalid={error ? true : undefined}
           placeholder={isSet ? '••••••••' : ''}

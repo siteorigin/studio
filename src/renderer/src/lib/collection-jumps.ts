@@ -81,10 +81,11 @@ let requests = 0;
  */
 export function openSourceCollection(
   collectionId: string,
-  from: { section: ElementRef; item?: ElementRef },
+  /** Null for a way in that began on no section (the command menu): there is none for Back to return to. */
+  from: { section: ElementRef; item?: ElementRef } | null,
   request?: 'add' | ContentRequest['kind']
 ): Promise<boolean> {
-  const back = jumpOrigin(getState(), from);
+  const back = from && jumpOrigin(getState(), from);
   return openInContent(collectionId, undefined, () => {
     const opening = getState().snapshot?.workspaceKey;
     return {

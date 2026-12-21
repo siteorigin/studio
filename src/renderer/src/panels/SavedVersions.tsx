@@ -110,6 +110,7 @@ export function SavedVersionsPanel({
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<VersionFilter>('all');
   const searchField = useRef<HTMLInputElement>(null);
+  const clearRef = useRef<HTMLButtonElement>(null);
   const shown = filterVersions(list, query, filter);
   const filtering = query.trim() !== '' || filter !== 'all';
   // Which versions the site is as it is now, once that is known for it, and which one its publish target has (#4216).
@@ -452,7 +453,11 @@ export function SavedVersionsPanel({
   const focusRow = (id: string, which: 'rename' | 'restore' | 'pin' | 'view') =>
     requestAnimationFrame(() => {
       const control = listRef.current?.querySelector<HTMLElement>(`li[data-version="${CSS.escape(id)}"] [data-row-action="${which}"]`);
-      if (control) quietFocus(control);
+      if (control) return quietFocus(control);
+      // Left out by the filter now (unpinned under Pinned, renamed out of a search): the first version still listed, else
+      // the way to clear the filter.
+      const next = listRef.current?.querySelector<HTMLElement>('li[data-version] [data-row-action]') ?? clearRef.current;
+      if (next) quietFocus(next);
     });
 
   /** Back from a review, or a version's pages, to the list, scrolled where it was, with focus on the button that opened it. */
@@ -964,7 +969,12 @@ export function SavedVersionsPanel({
               <div className="empty-insp history-empty" role="status">
                 <Search />
                 <span>No saved versions match.</span>
-                <button type="button" className="btn btn-sm" onClick={() => (setQuery(''), setFilter('all'), searchField.current?.focus())}>
+                <button
+                  ref={clearRef}
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => (setQuery(''), setFilter('all'), searchField.current?.focus())}
+                >
                   Clear filters
                 </button>
               </div>

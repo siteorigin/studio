@@ -295,7 +295,9 @@ function SampleActions({
       {g.matches.length > 0 && (
         <button
           className="btn btn-sm"
-          onClick={() => setState({ modal: { kind: 'find', query: g.value, sample: g.key, ...(readOnly ? {} : { replace: true }) } })}
+          onClick={() =>
+            setState({ modal: { kind: 'find', query: g.value, sample: g.key, back: 'contacts', ...(readOnly ? {} : { replace: true }) } })
+          }
           {...ignoreHeldKey}
         >
           {/* A project that can't be edited now (locked, or a guest's) finds it on the pages: Find and replace replaces nothing. */}

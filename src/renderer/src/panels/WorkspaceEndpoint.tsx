@@ -102,6 +102,7 @@ export function WorkspaceEndpointTools({
           target={file}
           methods={methods}
           previewReady={previewReady}
+          version={text ?? undefined}
           heading={false}
         />
       </div>

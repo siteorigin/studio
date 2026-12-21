@@ -2316,7 +2316,7 @@ export function Editor() {
       <BackupFailureNotice />
       <RegionCapture />
       <CanvasRecording />
-      {modal?.kind === 'find' && <FindReplaceModal initial={modal.query} sample={modal.sample} replace={modal.replace} />}
+      {modal?.kind === 'find' && <FindReplaceModal initial={modal.query} sample={modal.sample} replace={modal.replace} back={modal.back} />}
       {modal?.kind === 'alt-text' && <AltTextModal missing={modal.missing} />}
       {modal?.kind === 'source' && <SourceModal definitionId={modal.definitionId} />}
       {modal?.kind === 'code-workspace' && (

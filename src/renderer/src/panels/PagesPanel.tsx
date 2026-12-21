@@ -433,6 +433,8 @@ export const PagesPanel = memo(function PagesPanel() {
   const [starter, setStarter] = useState<string>(() => (snap ? firstLayout(snap.state) : ''));
   // Whether the author chose the header menu option themselves: choosing a section then leaves it alone.
   const navChosen = useRef(false);
+  /** A choice made in the form (its layout, its place, Start as draft): the form waits, though it has no title yet. */
+  const formChosen = useRef(false);
   const [query, setQuery] = useState('');
   // The sections folded away while finding, for the query they were folded for: a new query shows every match again,
   // and the outline's own folds are left as they were.
@@ -1048,8 +1050,9 @@ export const PagesPanel = memo(function PagesPanel() {
   const picks: ReadonlySet<string> = selecting
     ? new Set([...picking!.ids].filter((id) => Object.hasOwn(st.pages, id) && id !== homeId))
     : NONE_FOLDED;
-  /** Whether a row can be picked: not Home, and not a section a find shows only for the matches inside it. */
-  const pickable = (id: string) => id !== homeId && !isFolder(id) && !indexes.has(id) && !context?.has(id);
+  /** Whether a row can be picked: not Home, and not a section a find shows only for the matches inside it, unless it is
+   *  picked already and so can be let go. */
+  const pickable = (id: string) => id !== homeId && !isFolder(id) && !indexes.has(id) && (!context?.has(id) || picks.has(id));
   /** Start Select mode, with `first` picked when it can be. */
   const startPicking = (first?: string) => {
     if (!arrange) return;
@@ -1234,6 +1237,7 @@ export const PagesPanel = memo(function PagesPanel() {
     setChosenGroup(null);
     setStartDraft(false);
     navChosen.current = false;
+    formChosen.current = false;
   };
   const cancelAdd = () => {
     if (creating) return;
@@ -2157,10 +2161,14 @@ export const PagesPanel = memo(function PagesPanel() {
             onKeyDown={(e) => {
               if (e.key === 'Escape' && !isImeComposing(e)) (e.stopPropagation(), cancelAdd());
             }}
-            // Leaving the form never creates a page by itself: an empty form just goes away, a titled one
-            // waits for Add page or Cancel.
+            onChange={(e) => {
+              const at = e.target as HTMLElement;
+              if (at.matches('select, [type="checkbox"], [type="radio"]')) formChosen.current = true;
+            }}
+            // Leaving the form never creates a page by itself: an untouched form just goes away, one with a title or
+            // a choice made in it waits for Add page or Cancel.
             onBlur={(e) => {
-              if (!title.trim() && !e.currentTarget.contains(e.relatedTarget as Node | null)) closeForm();
+              if (!title.trim() && !formChosen.current && !e.currentTarget.contains(e.relatedTarget as Node | null)) closeForm();
             }}
           >
             <div className="pages-add-heading" id="pages-add-heading">

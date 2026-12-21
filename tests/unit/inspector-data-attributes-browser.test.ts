@@ -39,7 +39,7 @@ const BRIDGE = `
   window.sent = [];
   const any = (path) => new Proxy(function () {}, {
     get: (_, key) => (key === 'then' || typeof key === 'symbol' ? undefined : any(path ? path + '.' + key : key)),
-    apply: (_, __, args) => { if (path === 'project.apply') window.sent.push(JSON.stringify(args)); return any(''); }
+    apply: (_, __, args) => { if (path === 'project.apply') { window.sent.push(JSON.stringify(args)); if (window.holdApply) return window.holdApply; } return any(''); }
   });
   window.builder = any('');
 `;
@@ -183,6 +183,20 @@ describe.skipIf(!browserInstalled)('the Data attributes of an element (#5390)', 
     await rows.getByLabel('New data attribute’s name').fill('data-heading');
     await rows.getByLabel('New data attribute’s name').press('Enter');
     await expect.poll(sent).toEqual(setTo('n_title', { 'data-heading': '' }));
+  });
+
+  it('keeps a name typed on while the first is being added', async () => {
+    const rows = await onPage('n_title');
+    await rows.getByRole('button', { name: 'Add data attribute' }).click();
+    const name = rows.getByLabel('New data attribute’s name');
+    await page.evaluate('void (window.holdApply = new Promise((r) => (window.releaseApply = r)))');
+    await name.fill('data-track');
+    await name.press('Enter');
+    await expect.poll(sent).toEqual(setTo('n_title', { 'data-track': '' }));
+    await name.fill('data-tracker');
+    await page.evaluate('window.releaseApply({ ok: true, revision: 2, results: [] })');
+    await page.waitForTimeout(100);
+    expect(await name.inputValue()).toBe('data-tracker');
   });
 
   it('adds nothing when Cancel is reached from the new name by the keyboard', async () => {

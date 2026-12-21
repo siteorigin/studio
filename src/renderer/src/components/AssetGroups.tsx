@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { FolderCheck, FolderPlus, FolderMinus, X } from 'lucide-react';
 import {
   addToGroupOps,
@@ -351,6 +351,13 @@ export function GroupTools({
   const [problem, setProblem] = useState<string | null>(null);
   // One rename at a time: a second sent before the first lands would be refused, and take the filter back with it.
   const [sending, setSending] = useState(false);
+  const renameButton = useRef<HTMLButtonElement>(null);
+  /** Put the name's field away unchanged, focus back on the button that opened it. */
+  const cancelRename = () => {
+    setRenaming(null);
+    setProblem(null);
+    requestAnimationFrame(() => renameButton.current?.focus());
+  };
   if (renaming !== null)
     return (
       <form
@@ -408,7 +415,7 @@ export function GroupTools({
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
               e.stopPropagation();
-              setRenaming(null);
+              cancelRename();
             }
           }}
         />
@@ -416,7 +423,7 @@ export function GroupTools({
           <button type="submit" className="btn btn-sm" disabled={sending || !renaming.trim()}>
             Rename
           </button>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setRenaming(null)}>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={cancelRename}>
             Cancel
           </button>
         </div>
@@ -429,7 +436,7 @@ export function GroupTools({
     );
   return (
     <div className="asset-group-actions asset-group-tools">
-      <button type="button" className="btn btn-sm btn-ghost" onClick={() => setRenaming(group.label)}>
+      <button ref={renameButton} type="button" className="btn btn-sm btn-ghost" onClick={() => setRenaming(group.label)}>
         Rename group
       </button>
       <button
@@ -441,7 +448,7 @@ export function GroupTools({
             return {
               ops,
               label: `Remove group ${group.label}`,
-              said: `Removed the group ${group.label}. Its ${imagesWord(ops.length)} stay in the library.`
+              said: `Removed the group ${group.label}. ${ops.length === 1 ? 'Its image stays' : `Its ${imagesWord(ops.length)} stay`} in the library.`
             };
           })
         }

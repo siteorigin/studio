@@ -4,7 +4,7 @@
  * one answer (generator/sitemap.ts sitemapCoverage), so a row says it is listed exactly when the file lists it.
  */
 import './SeoSitemap.css';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Eye, EyeOff, FileText, LayoutList, Newspaper, PencilLine } from 'lucide-react';
 import { sitemapCoverage, type SitemapExclusion, type SitemapRow } from '@generator/sitemap';
 import { archiveNoindex } from '@shared/archives';
@@ -168,6 +168,25 @@ export function SeoSitemap({
   const at = Math.min(page, pages - 1);
   if (at !== page) setPage(at);
   const shown = rows.slice(at * SITEMAP_PAGE_SIZE, (at + 1) * SITEMAP_PAGE_SIZE);
+  // Rows that share a name (two pages titled Offers) are told apart by their address in what their buttons are called.
+  const labels = new Map<string, number>();
+  for (const r of coverage.rows) labels.set(r.label, (labels.get(r.label) ?? 0) + 1);
+  const nameOf = (r: SitemapRow) => (labels.get(r.label)! > 1 && r.path ? `${r.label} (${r.path})` : r.label);
+  // Where focus goes once a row hidden or shown here leaves the list its button was in: the row after it, or the last.
+  const leaving = useRef<{ key: string; index: number } | null>(null);
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const was = leaving.current;
+    if (!was || shown.some((r) => r.key === was.key)) return;
+    leaving.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const trs = card.current?.querySelectorAll<HTMLElement>('tbody tr');
+    const next = trs?.length ? trs[Math.min(was.index, trs.length - 1)] : null;
+    (
+      next?.querySelector<HTMLElement>('.seo-sm-actions button:last-of-type') ??
+      card.current?.querySelector<HTMLElement>('.seo-sm-head [aria-pressed="true"], .seo-sm-head [tabindex="0"]')
+    )?.focus();
+  });
   const first = at * SITEMAP_PAGE_SIZE + 1;
   const range =
     rows.length > SITEMAP_PAGE_SIZE ? `Showing ${count(first)} to ${count(first + shown.length - 1)} of ${count(rows.length)}` : '';
@@ -216,7 +235,7 @@ export function SeoSitemap({
           )}
         </p>
       )}
-      <div className="seo-ov-card">
+      <div className="seo-ov-card" ref={card}>
         <div className="seo-ov-head seo-sm-head">
           <Segmented value={filter} options={options} onChange={choose} label="Show in the sitemap list" />
           <span className="seo-sm-range" aria-live="polite">
@@ -304,21 +323,24 @@ export function SeoSitemap({
                             <button
                               type="button"
                               className="icon-btn"
-                              aria-label={`${openWords}: ${r.label}`}
+                              aria-label={`${openWords}: ${nameOf(r)}`}
                               onClick={() => void openFromSeoView(viewSubject(r), root.current, 'overview')}
                             >
                               <PencilLine aria-hidden="true" />
                             </button>
                           </Tooltip>
                         )}
-                        {r.url && <CopyText compact text={r.url} what={`the canonical URL of ${r.label}`} />}
+                        {r.url && <CopyText compact text={r.url} what={`the canonical URL of ${nameOf(r)}`} />}
                         {toggles && (
                           <Tooltip label={toggleWords}>
                             <button
                               type="button"
                               className="icon-btn"
-                              aria-label={`${toggleWords}: ${r.label}`}
-                              onClick={() => setNoindex(state, r, !noindex)}
+                              aria-label={`${toggleWords}: ${nameOf(r)}`}
+                              onClick={() => {
+                                leaving.current = { key: r.key, index: shown.indexOf(r) };
+                                setNoindex(state, r, !noindex);
+                              }}
                             >
                               {noindex ? <Eye aria-hidden="true" /> : <EyeOff aria-hidden="true" />}
                             </button>

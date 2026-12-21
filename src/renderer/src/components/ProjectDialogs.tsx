@@ -1208,7 +1208,8 @@ export function NewProjectModal({
   onClose: () => void;
   onCreated?: () => void;
   onKeepEditing?: () => void;
-  onBack?: () => void;
+  /** Given the site's name as typed, for when naming is come back to. */
+  onBack?: (name: string) => void;
   redesign?: RedesignRequest;
   wordpress?: WordPressStart;
   website?: WebsiteStart;
@@ -1284,7 +1285,8 @@ function NewProjectForm({
   onClose: () => void;
   onCreated?: () => void;
   onKeepEditing?: () => void;
-  onBack?: () => void;
+  /** Given the site's name as typed, for when naming is come back to. */
+  onBack?: (name: string) => void;
   redesign?: RedesignRequest;
   wordpress?: WordPressStart;
   website?: WebsiteStart;
@@ -1805,7 +1807,7 @@ function NewProjectForm({
   };
   // Back from naming the site: to where a design chosen before the dialog opened was chosen, else to the design's
   // preview, on the page, device and style it was left on. Change design is the way back to the gallery.
-  const back = arrival ? (onBack ?? onClose) : () => setView('preview');
+  const back = arrival ? () => (onBack ? onBack(name) : onClose()) : () => setView('preview');
 
   const create = async () => {
     if (attempt.current) return;

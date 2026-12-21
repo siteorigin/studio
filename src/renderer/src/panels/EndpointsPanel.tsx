@@ -574,6 +574,7 @@ export function EndpointsPanel({ frame }: { frame?: (parts: EndpointParts) => Re
           route={tested.route}
           methods={tested.methods}
           previewReady={previewReady}
+          version={open && tested.file === open.file ? open.hash : undefined}
           unsaved={dirty && !pending && !!open && tested.file === open.file}
         />
       )}
