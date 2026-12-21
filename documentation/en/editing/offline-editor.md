@@ -48,6 +48,8 @@ In **Settings**, open **Advanced model options** under **Studio One, on this com
 
 With **Thinking** off, Studio can reuse the start of a request while you continue the same chat. The model compares the text and tools in order. Changing an early instruction or switching chats can mean reading everything again. Studio keeps one active cache in memory, separate from your saved chat history. Long requests use a compressed cache even if you chose high precision for the model. Changing the window size or freeing memory clears the cache and keeps your chat.
 
+For a long document, paste it once in **Ask** and continue in the same conversation. On models with the larger window, **Reading your request** shows the percentage of the input processed so far. The model may still need time to answer or carry out an edit after it finishes reading.
+
 Studio keeps your chosen model when the recommendation changes. Use **Free memory** if another app needs the space.
 
 ## Turn off local thinking for faster replies {#thinking}

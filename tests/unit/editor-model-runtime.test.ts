@@ -585,14 +585,15 @@ describe('the token pipe to a verified native model', () => {
       { role: 'system', content: 'Read only.' },
       { role: 'user', content: question + context }
     ];
-    const ids = [...Array<number>(1700).fill(1), 248046, ...Array<number>(66300).fill(2), 248046, 198, 248045, 77091, 198];
-    encode.mockReturnValueOnce(ids).mockReturnValueOnce(Array(300).fill(3));
+    const passage = [...Array<number>(1700).fill(1), 248046, ...Array<number>(66300).fill(2)];
+    const suffix = Array<number>(300).fill(3);
+    const ids = [...passage, ...suffix, 248046, 198, 248045, 77091, 198];
+    encode.mockReturnValueOnce(ids).mockReturnValueOnce(suffix);
     try {
       await collect(runtime.generate({ ...input(), messages, localChat: { opening: {}, id: 'a', ask: true } }, signal()));
       expect(encode.mock.calls.map(([s]) => (s.startsWith('<|im_start|>') ? 'prompt' : s))).toEqual(['prompt', context]);
       const hint = engine.generate.mock.calls[0][4]!;
-      expect(hint).toBeGreaterThanOrEqual(67990);
-      expect(hint).toBeLessThanOrEqual(68001);
+      expect(hint).toBe(passage.length - 1);
     } finally {
       await runtime.close();
     }

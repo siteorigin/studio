@@ -31,7 +31,7 @@ export async function headingChat(win, work) {
   const home = initial.site.homePageId;
   const hero = (state) => state.pages[home].nodes[initial.pages[home].rootIds[0]];
   const messages = () => win.evaluate(async () => (await window.builder.ai.conversations()).active.messages);
-  const send = async (text) => {
+  const send = async (text, timeout = 90000) => {
     const before = (await messages()).length;
     await win.fill('.composer textarea', text);
     await win.locator('.composer textarea').press('Enter');
@@ -40,7 +40,7 @@ export async function headingChat(win, work) {
         const rows = await messages();
         assert.ok(rows.length > before && rows.at(-1)?.result, 'Waiting for this turn to finish');
       },
-      90000,
+      timeout,
       250
     );
     const { result } = (await messages()).at(-1);

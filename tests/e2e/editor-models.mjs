@@ -309,6 +309,53 @@ if (!live && !source) {
     }
   };
 
+  // Opt in separately. Reading this passage cold can take many minutes.
+  // Exercise real replay through the composer, including the page context
+  // that is supplied on the first question and omitted from its history.
+  const checkLongContext = async () => {
+    step('read a pasted table beyond 64K and reuse it on a follow-up');
+    const { win } = session;
+    const { initial, snapshot, send, messages } = await headingChat(win, join(WORK, 'large-question'));
+    const edit = win.getByRole('button', { name: /^What your next message does: Edit/ });
+    if (await edit.count()) {
+      await edit.click();
+      await win.getByRole('menuitemradio', { name: /^Ask/ }).click();
+    }
+    await win.getByRole('button', { name: /^What your next message does: Ask/ }).waitFor();
+    const text = [
+      'I’m reviewing a draft autumn events calendar. I only need the name of the featured dish.',
+      'Featured dish: Silver Bream',
+      'Event, booking reference, seats, deposit received',
+      ...Array.from({ length: 2500 }, (_, i) => [i + 1, 2331107036 + 13 * i, (i % 5) + 2, (30 + 2 * (i % 5)).toFixed(2)].join(', ')),
+      '',
+      'What is the featured dish above the booking list? Give only its name. Do not change the site.'
+    ].join('\n');
+    const progress = win.locator('.run-strip .run-phase').filter({ hasText: /Reading your request \(\d+%\)/u });
+    const verify = async (result) => {
+      assert.equal(result.status, 'no-changes', result.summary);
+      assert.ok(result.usage?.inputTokens > 65536);
+      const turn = (await messages()).at(-1);
+      assert.equal(turn.model.onDevice, largest);
+      assert.match(turn.text, /Silver Bream/iu);
+      assert.ok(!turn.activities?.some((a) => a.tool === 'prefill'));
+      assert.deepEqual(await snapshot(), initial);
+      assert.equal(server.requests.length, 0);
+    };
+    const [first] = await Promise.all([
+      send(text, 31 * 60_000),
+      progress.waitFor({ timeout: 180000 }).then(() => screenshot('reading-long'))
+    ]);
+    await verify(first);
+    assert.equal(first.usage.cachedInputTokens ?? 0, 0);
+    const follow = await send('Repeat only the name of that dish. Do not change the site.', 31 * 60_000);
+    await verify(follow);
+    const { cachedInputTokens, inputTokens } = follow.usage;
+    console.log('Reused', cachedInputTokens, 'of', inputTokens, 'tokens on the follow-up');
+    assert.ok(cachedInputTokens > 0.95 * inputTokens);
+    await win.evaluate(() => window.builder.projects.close());
+    await win.waitForSelector('.welcome');
+  };
+
   const checkPrecisions = async () => {
     // Selecting a download preview must never change what runs in Chat.
     step('choose memory preferences without changing models');
@@ -468,6 +515,10 @@ if (!live && !source) {
       assert.ok(!find(await status(), target).inMemory);
       if (target === largest && adjustable) assert.equal((await status()).contextWindow, 262144);
       await edit(target, true);
+      if (target === largest && process.env.SITEORIGIN_TEST_LONG_CONTEXT === '1') {
+        assert.ok(adjustable, 'Supply an installation with a verified long-context helper.');
+        await checkLongContext();
+      }
       if (process.env.SITEORIGIN_TEST_MODEL_TASKS === '1') await checkOfflineTools(target);
       if (target !== sizes.at(-1)) {
         if (live) {

@@ -168,6 +168,8 @@ SITEORIGIN_TEST_MODEL_ROOT="$INSTALL" node tests/e2e/editor-models.mjs
 SITEORIGIN_TEST_MODEL_DOWNLOADS=1 node tests/e2e/editor-models.mjs
 ```
 
+For an extended helper, add `SITEORIGIN_TEST_LONG_CONTEXT=1` to run a separate read-only question on Large. It pastes a synthetic 2,500-row table through the composer, checks progress and the answer, and requires the next question to reuse over 95% of its more than 65,536 input tokens. This is a favorable case for the cache. Long local questions put the pasted text before the current page details so their replay can share that prefix. A different tool list or changed history can still require a full read. Slow devices may reach the 30-minute time limit on the first read.
+
 To exercise an upgrade, a damaged block and a complete reinstall, also set `SITEORIGIN_TEST_MODEL_RECOVERY=1` on the download test. It changes only the copies in its disposable profile and downloads the smaller model a second time. The update path verifies files against the new release, reuses matching files and removes the superseded revision after the new one passes verification.
 
 The default test suite never fetches weights. Run the tokenizer vectors with `STUDIO_TEST_TOKENIZER_JSON="$STAGE/shared/tokenizer.json" npx vitest run tests/unit/qwen35-wire.test.ts`. Use the normal unit tests for corrupt files, interrupted transfers, CPU retry, prompt rendering and selection. A successful installation test measures that path through the app. Evaluate user outcomes on separate projects and requests before promoting a model.
