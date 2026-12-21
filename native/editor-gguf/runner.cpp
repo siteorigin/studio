@@ -49,11 +49,11 @@ int number(const json &v, int low, int high) {
 // llama.cpp reserves its entire KV buffer at startup. Grow by prompt plus
 // reply, never by the user's ceiling. 4B attention needs 32 KiB/token at
 // F16, 17 KiB at Q8_0 and 9 KiB at Q4_0, independent of weight precision.
-constexpr uint32_t capacity(size_t needed) {
+constexpr uint32_t capacity(size_t needed, uint32_t resident = window) {
     for (uint32_t n : {4096, 8192, short_window, 32768, 65536, 131072})
         if (needed <= n)
             return n;
-    return window;
+    return needed <= resident ? resident : window;
 }
 static_assert(capacity(1500 + max_new) == 4096 && capacity(8193) == short_window);
 static_assert(capacity(65537) == 131072 && capacity(131073) == window);
@@ -123,13 +123,30 @@ static_assert(cache_plan(262144, 32, 512, std::nullopt).value == GGML_TYPE_Q4_0)
 // attention cache, or zero to keep the original weight placement. In the
 // 4B downloads the tied embedding is at least 497 MiB and the first three
 // recurrent blocks are at least 79 MiB each. Block four needs attention.
-constexpr int split_gpu_layers(uint32_t size, int layers, int loaded, uint64_t remaining) {
-    if (size != window || layers != 32 || loaded < 33 || remaining >= max_attention + min_workspace)
+constexpr int split_gpu_layers(uint32_t size, int layers, int loaded, uint64_t remaining, bool host_output = false) {
+    if (size <= 131072 || layers != 32 || (!host_output && loaded < 33))
         return 0;
+    const auto bytes = attention_bytes(size, layers, GGML_TYPE_Q4_0);
+    if (remaining >= bytes + (host_output ? min_host_output_workspace : min_workspace))
+        return 0;
+    const auto released = host_output ? 0 : min_large_embedding;
     for (int host = 0; host <= 3; ++host)
-        if (remaining + min_large_embedding + host * 79 * MiB >= max_attention + min_host_output_workspace)
+        if (remaining + released + host * 79 * MiB >= bytes + min_host_output_workspace)
             return 33 - host;
     return 0;
+}
+
+// If 256K would force attention onto the CPU, give material just over
+// 128K the largest allocation that can keep GPU attention on the device.
+// Pick one extra size per load so a follow-up keeps the same allocation.
+constexpr uint32_t resident_window(int layers, int loaded, uint64_t remaining, bool host_output) {
+    if (!loaded || !remaining)
+        return window;
+    for (uint32_t size = window; size > 131072; size -= 32768)
+        if (cache_plan(size, layers, 256, remaining, host_output).device ||
+            split_gpu_layers(size, layers, loaded, remaining, host_output))
+            return size;
+    return window;
 }
 
 // A full 4B GPU layout can keep its eight attention layers on a 6 GiB card
@@ -148,6 +165,22 @@ static_assert(cache_plan(window, 32, 512, 2620 * MiB, true).micro == 128);
 static_assert(cache_plan(window, 32, 256, 2516 * MiB, true).micro == 64);
 static_assert(cache_plan(window, 32, 256, 2516 * MiB, true).device);
 static_assert(!cache_plan(window, 32, 256, 2495 * MiB, true).device);
+static_assert(resident_window(32, 23, 1518 * MiB, true) == 160 * 1024);
+static_assert(resident_window(32, 99, 1843 * MiB, false) == window);
+static_assert(resident_window(32, 99, 1420 * MiB, false) == 192 * 1024);
+static_assert(resident_window(32, 99, 1580 * MiB, false) == 224 * 1024);
+static_assert(resident_window(32, 99, 700 * MiB, false) == window);
+static_assert(resident_window(24, 99, 1518 * MiB, false) == window);
+static_assert(resident_window(24, 99, 1100 * MiB, false) == 160 * 1024);
+static_assert(resident_window(24, 99, 1200 * MiB, false) == 192 * 1024);
+static_assert(resident_window(24, 99, 1300 * MiB, false) == 224 * 1024);
+static_assert(resident_window(24, 0, 0, false) == window);
+static_assert(resident_window(32, 23, 1518 * MiB, false) == window);
+static_assert(capacity(131073, 163840) == 163840 && capacity(163841, 163840) == window);
+static_assert(capacity(131072, 163840) == 131072);
+static_assert(split_gpu_layers(163840, 32, 23, 1518 * MiB, true) == 31);
+static_assert(split_gpu_layers(window, 32, 23, 1518 * MiB, true) == 0);
+static_assert(cache_plan(163840, 32, 256, 1747 * MiB, true).device);
 
 std::optional<uint64_t> gpu_budget(ggml_backend_dev_t gpu) {
     if (!gpu)
@@ -208,6 +241,7 @@ struct Turn {
     Context context;
     std::vector<llama_token> prefix;
     Checkpoint checkpoint;
+    uint32_t resident;
 
     size_t resume(const std::vector<llama_token> &tokens) const {
         const auto end = prefix.size();
@@ -242,7 +276,7 @@ json generate(const json &request, Turn &turn, const Allocate &allocate) {
     tokens.reserve(prompt.size());
     for (const auto &v : prompt)
         tokens.push_back(number(v, 0, 248069));
-    const auto size = capacity(tokens.size() + limit);
+    const auto size = capacity(tokens.size() + limit, turn.resident);
     // A new allocation or change in KV precision always starts cold.
     if (turn.context && llama_n_ctx(turn.context.get()) != size) {
         turn.context.reset();
@@ -412,19 +446,26 @@ void serve(const std::filesystem::path &path, bool cpu, int micro_batch) {
     mp.main_gpu = 0;
     const llama_model_tensor_buft_override host[] = {
         {R"(^token_embd\.weight$)", ggml_backend_cpu_buffer_type()}, {nullptr, nullptr}};
-    int split = offload.host_output ? 33 : 0;
+    const int normal = offload.host_output ? 33 : 0;
+    int split = normal;
     const auto load = [&] {
         mp.n_gpu_layers = split ? split : offload.layers;
         mp.tensor_buft_overrides = split ? host : nullptr;
         return load_model(path, mp);
     };
     Model model = load();
+    const auto layers = llama_model_n_layer(model.get());
+    const auto resident = resident_window(layers, offload.layers, gpu_budget(gpu).value_or(0), offload.host_output);
     const auto allocate = [&](uint32_t size) {
         auto budget = gpu_budget(gpu);
-        const auto layers = llama_model_n_layer(model.get());
-        const auto placement = offload.host_output || (split && size == window)
-                                   ? split
-                                   : split_gpu_layers(size, layers, offload.layers, budget.value_or(0));
+        int placement = normal;
+        if (size == resident) {
+            const auto suggested = split == normal
+                                       ? split_gpu_layers(size, layers, offload.layers, budget.value_or(0), offload.host_output)
+                                       : split;
+            if (suggested)
+                placement = suggested;
+        }
         if (placement != split) {
             // The old context is already gone. Never keep two sets of
             // weights. Return to normal placement on the next short edit.
@@ -437,7 +478,7 @@ void serve(const std::filesystem::path &path, bool cpu, int micro_batch) {
         // Offloading the host projection would copy the embedding right back.
         return open_context(model.get(), size, plan, gpu && !split);
     };
-    Turn turn{allocate(capacity(1)), {}, {}};
+    Turn turn{allocate(capacity(1)), {}, {}, resident};
     std::cout << json{{"ready", true}, {"toolContext", true}, {"chatContext", true}, {"context", window}, {"backend", gpu ? "vulkan" : "cpu"}}.dump()
               << std::endl;
     std::string line;

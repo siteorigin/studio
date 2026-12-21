@@ -18,7 +18,9 @@ The size of the prompt plus its reply allowance controls cache precision indepen
 
 If the Large model almost fits on a Vulkan GPU, the helper can keep the shared input and output weights in system memory to leave all 32 transformer blocks on the GPU. It still reserves at least 1 GiB for inference buffers and the desktop when choosing the initial placement. Smaller GPUs can share the blocks with the CPU.
 
-For long prompts Vulkan checks the remaining device budget after loading the weights. It tries smaller micro-batches, then 4-bit attention. When all the weights are on the GPU and a 256K allocation for Large is just out of reach, it can move the shared input and output weights and up to three recurrent blocks to the CPU. This leaves all eight attention layers on the GPU. It releases the old allocation before loading the new one, checks the budget again, and restores the usual placement on a smaller request. A change in placement can take a few seconds. If the cache still cannot fit on the GPU, it goes in host memory.
+For long prompts Vulkan checks the remaining device budget after loading the weights. It tries smaller micro-batches, then 4-bit attention. For Large above 128K it can move the shared word weights and up to three recurrent blocks to the CPU, leaving all eight attention layers on the GPU. It releases the old allocation before loading the new one, checks the budget again, and restores the usual placement on a smaller request. A change in placement can take a few seconds.
+
+If 256K would require attention in system memory, the helper checks whether 224K, 192K or 160K would fit on the GPU. It picks the largest of those sizes once per load. A request just above 128K can then use that allocation. Longer requests up to the chosen limit can still run using system memory, though a first read can exceed the app's time limit.
 
 CPU inference above 24K through 128K uses 8-bit keys and 16-bit values so it can use tiled matrix multiplication. It limits the size of the temporary attention scores. That costs 24.5 KiB per token for Large, more than the 4-bit layout used beyond 128K. Settings allows for the largest allocation under the chosen limit, including this intermediate window when a Windows GPU has yet to be confirmed.
 
@@ -72,7 +74,7 @@ node --import tsx scripts/models/test-context.mjs "$TOKENIZER" "$ENGINE/studio-m
 node --import tsx scripts/models/test-context.mjs "$TOKENIZER" "$ENGINE/studio-mlx" --long=256 "$WEIGHTS"
 ```
 
-Use `--long=64`, `--long=128` or `--long=256` before the helper arguments to exercise a near-full prompt, progress and a real continuation. These cold tests can take many minutes. The benchmark compares short and long menus with an unchanged prefix, a changed final row and a mismatch near the start. It prints timings only after the cached and fresh answers agree.
+Pass `--long=64`, `--long=128` or `--long=256` before the helper arguments to exercise a near-full prompt, progress, a continuation and the return to a short conversation. Use 160, 192 or 224 for the intermediate Vulkan allocations. These cold tests can take many minutes. The benchmark compares short and long menus with an unchanged prefix, a changed final row and a mismatch near the start. It prints timings only after the cached and fresh answers agree.
 
 ## Preparing a preview release
 
