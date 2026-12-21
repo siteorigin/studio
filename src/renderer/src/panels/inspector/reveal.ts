@@ -129,11 +129,14 @@ export function itemTitle(def: ComponentDefinition, value: unknown, prop: string
  * selection are heard again.
  */
 export function announce(text: string) {
+  // Words still waiting for their frame are the last selection's.
+  cancelAnimationFrame(announcing);
   const el = document.getElementById('insp-announce');
   if (!el) return;
   el.textContent = '';
-  if (text) requestAnimationFrame(() => (el.textContent = text));
+  if (text) announcing = requestAnimationFrame(() => (el.textContent = text));
 }
+let announcing = 0;
 
 /**
  * Open a section if it is closed, then bring one of its own fields (not a list item's) into view and focus it: for

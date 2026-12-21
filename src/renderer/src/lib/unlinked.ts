@@ -4,9 +4,33 @@ import type { EditOperation } from '@shared/ops';
 import { unlabelledButtonsAt, unlinkedButtonsAt, type PlacementField, type UnlabelledButton, type UnlinkedButton } from '@generator/checks';
 import { treeFor } from '@shared/model';
 
-/** Said under a button's link and on a closed list item whose button has none; "hide" only when it can be. */
-export const unlinkedNote = (b: Pick<UnlinkedButton, 'hide'>) =>
-  `No link yet, so visitors won’t see this button. Choose where it goes${b.hide ? ', or hide it' : ''}.`;
+/** Said in amber under the link of a button with none chosen yet, and on its closed list item: nothing has failed. */
+export const NO_LINK_NOTE = 'Visitors won’t see this button until it has a link.';
+
+/**
+ * What a button's link field says: a warning while none is chosen, or an error once one was and doesn't work; "hide"
+ * only when it can be.
+ */
+export const unlinkedNote = (b: Pick<UnlinkedButton, 'hide' | 'broken'>): { warning?: string; error?: string } =>
+  b.broken
+    ? { error: `This button’s link doesn’t work, so visitors won’t see it. Choose where it goes${b.hide ? ', or hide it' : ''}.` }
+    : { warning: NO_LINK_NOTE };
+
+/** The buttons with no link chosen yet, which a warning says and no problem does. */
+export const unchosen = (found: UnlinkedButton[]) => found.filter((b) => !b.broken);
+
+/** The closed Content heading's words for the buttons in it with no link chosen yet. */
+export const noLinkScope = (found: UnlinkedButton[]): string | undefined => {
+  const n = unchosen(found).length;
+  return n > 1 ? `${n} buttons with no link` : n ? 'No link' : undefined;
+};
+
+/** What is announced for them when they are selected, whether or not their fields show. `named` for a whole section. */
+export const noLinkSaid = (found: UnlinkedButton[], named = false): string | undefined => {
+  const left = unchosen(found);
+  if (left.length > 1) return `Visitors won’t see ${left.length} buttons until they have links.`;
+  return left.length ? (named ? `Visitors won’t see “${left[0].label}” until it has a link.` : NO_LINK_NOTE) : undefined;
+};
 
 /** Said under the empty label of a button whose link is set: the site leaves it out until it has words. */
 export const UNLABELLED_NOTE = 'Add a label to show this button to visitors.';

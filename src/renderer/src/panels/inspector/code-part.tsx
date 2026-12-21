@@ -34,13 +34,23 @@ import { detailPlaces } from '@engine/business-details';
 import type { FocusImage } from '../FocusEditor';
 import { resolveRef } from '@shared/model';
 import { partInInteractionGroup } from '@shared/interaction-groups';
-import { unlinkedAt, unlinkedField, unlabelledAt, unlabelledNote, hideAt, unlinkedNote, hideButtonOp } from '../../lib/unlinked';
+import {
+  hideAt,
+  hideButtonOp,
+  noLinkSaid,
+  noLinkScope,
+  unlabelledAt,
+  unlabelledNote,
+  unlinkedAt,
+  unlinkedField,
+  unlinkedNote
+} from '../../lib/unlinked';
 import { EntrySourceNote } from '../CollectionListControls';
 import { entryAt } from '../../lib/entry-source';
 import { detailNote, rowDetailPlace } from './detail-note';
 import { picturePlaces } from '../../lib/picture-places';
 import { FeedEntriesSection } from './feed-entries';
-import { CodeImportantNote, codeDefault, Header, LEVEL, Section, type Tokens } from './chrome';
+import { BrokenLink, CodeImportantNote, codeDefault, Header, LEVEL, Problems, Section, type Tokens } from './chrome';
 import { SelectionActions, useDeletePartItems } from './selection-actions';
 import {
   changes,
@@ -59,13 +69,16 @@ import {
   styleResets,
   useDevUrl
 } from './styling';
-import { focusName, openList, selectAndFocus } from './reveal';
+import { focusName, openList, revealContentField, selectAndFocus } from './reveal';
 import { SectionLayoutNote } from './layout-note';
 import { PicturePlaces } from './picture-sources';
 import { OwnerScope, PartsButton } from './scopes';
 import { HeadingFromSection, useLevelGroup } from './heading-level';
 import { headingTarget, headingWords } from '@shared/outline';
 import { nodeAlive, propAlive, readProp, rowAlive } from './edits';
+
+/** The part's Content section, where its links are. */
+const CONTENT = 'part-content';
 
 /**
  * A part of a code placement that its author marked in the code (`data-so-part`): styled for this placement through
@@ -250,15 +263,20 @@ export function CodePartInspector({
       )
     : undefined;
   // A button whose link is set here and goes nowhere: said under its link, as in the placement's Content.
-  const unlinked = linkProps.length ? unlinkedAt(state, owner, inst.id) : [];
+  const unlinked = (linkProps.length || itemFields.length ? unlinkedAt(state, owner, inst.id) : []).filter(({ link: at }) =>
+    at?.itemId === undefined
+      ? !at?.field && linkProps.some((x) => x.prop === at?.prop)
+      : at.prop === itemList && at.itemId === itemId && !!at.field && itemFields.includes(at.field)
+  );
   // A button left out only for want of its label: said under the label.
   const unlabelled = textProps.length || itemFields.length ? unlabelledAt(state, owner, inst.id) : [];
-  const unlinkedOf = (prop: string) => {
-    const found = unlinkedField(unlinked, prop);
+  const unlinkedOf = (prop: string, field?: string) => {
+    const at = field === undefined ? undefined : itemId;
+    const found = unlinkedField(unlinked, prop, at, field);
     if (!found) return {};
-    const own = hideAt(found);
+    const own = hideAt(found, at);
     return {
-      error: unlinkedNote({ hide: own?.hide }),
+      ...unlinkedNote({ hide: own?.hide, broken: found.broken }),
       action: own
         ? {
             label: 'Hide button',
@@ -351,6 +369,17 @@ export function CodePartInspector({
         />
       </Header>
       <SectionLayoutNote parent={parent} def={def} node={inst} partId={partId} />
+      <Problems said={noLinkSaid(unlinked)}>
+        {unlinked
+          .filter((b, i, all) => b.broken && all.findIndex((x) => x.link!.prop === b.link!.prop && x.link!.field === b.link!.field) === i)
+          .map(({ label, link: at }) => (
+            <BrokenLink
+              key={`${at!.prop}:${at!.field ?? ''}`}
+              label={unlinked.length > 1 ? label : undefined}
+              onGo={() => revealContentField(CONTENT, at!.field ?? at!.prop)}
+            />
+          ))}
+      </Problems>
       {fromEntry && (
         <Section title="Entry" id="part-entry" level={LEVEL}>
           <EntrySourceNote state={state} selection={selection} />
@@ -360,10 +389,11 @@ export function CodePartInspector({
       {(contentProps.length > 0 || itemFields.length > 0 || listAction || inside.length > 0 || pictures.length > 0) && (
         <Section
           {...(imageProps.length || linkProps.length || itemFields.length || listAction || inside.length || pictures.length
-            ? { title: 'Content', id: 'part-content' }
+            ? { title: 'Content', id: CONTENT }
             : { title: 'Text', id: 'part-text' })}
           level={LEVEL}
           scope={itemFields.length && !contentProps.length ? `This ${itemLabel} only` : undefined}
+          closedScope={noLinkScope(unlinked)}
         >
           {/* The placement's own fields: text kept in one (a description too long to save) is found again in its Content. */}
           <FieldHome root={`${owner.kind}:${owner.id}:${inst.id}`} alive={nodeAlive(owner, inst.id)}>
@@ -432,6 +462,7 @@ export function CodePartInspector({
                               : undefined;
                           })()}
                           placeholder={teaser?.placeholder}
+                          {...(field.type === 'link' ? unlinkedOf(itemList!, f) : {})}
                         />
                       </CountsLinks.Provider>
                     </FieldHome>

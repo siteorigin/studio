@@ -867,7 +867,7 @@ export function ListEditor({
     const look = lookOf(it);
     const caution = mismatch
       ? `${/^mailto:/i.test(mismatch.opens) ? 'Link emails' : /^tel:/i.test(mismatch.opens) ? 'Link calls' : 'Link opens'} ${mismatch.opens.replace(/^(mailto|tel):/i, '')}.`
-      : look?.caution;
+      : (notes?.fields.find((n) => n.warning)?.warning ?? look?.caution);
     const problem = refusedHere ?? notes?.fields.find((n) => n.error)?.error;
     const flag = problem ?? caution ?? incomplete;
     // What the closed row says under its name, in words: red as its field says it once open, amber for a caution.
@@ -1424,6 +1424,7 @@ export function ListEditor({
                                   }
                                   placeholder={teaser?.placeholder}
                                   error={refused?.({ itemId: it.id, field: key }) ?? note?.error}
+                                  warning={note?.warning}
                                   action={note?.action}
                                   onLive={fs.type === 'string' ? reveal.typed(key) : undefined}
                                   onRevert={fs.type === 'string' ? reveal.reverted(key) : undefined}

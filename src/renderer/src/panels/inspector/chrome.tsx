@@ -22,7 +22,7 @@ import { useStore } from '../../store';
 import { CutTip } from '../../components/CutTip';
 import { SiteDetailsNote } from '../../components/LinkedText';
 import { SITE_DETAILS_CONTROLS } from '../../lib/site-settings';
-import { Section as PanelSection } from '../../components/ui';
+import { FieldWarning, Section as PanelSection } from '../../components/ui';
 import { contentMode } from '../../lib/content-mode';
 import type { ContentLanguage } from '../../lib/content-language';
 import { isHeadingLevel, isMotionProp } from '../../lib/component-contract';
@@ -301,8 +301,9 @@ export function Scope({ tone, icon, children, aside }: { tone: Tone; icon: React
 /**
  * Setup problems that stop something working on the site, between the header and the sections, so a closed Content
  * can't hide them. The strip is always mounted, so a problem that appears while the panel is open is announced.
+ * `said` is announced with them: a warning shown at its field alone, which a closed Content leaves out.
  */
-export function Problems({ children }: { children: ReactNode }) {
+export function Problems({ children, said: warned = '' }: { children?: ReactNode; said?: string }) {
   const rows = Children.toArray(children);
   const [all, setAll] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -310,7 +311,10 @@ export function Problems({ children }: { children: ReactNode }) {
   // Said through the Inspector's lasting status line, so a problem is heard when its selection arrives, not only
   // when it appears while the panel is already open. Each selection says its problems once; leaving clears them.
   useEffect(() => {
-    const text = [...(ref.current?.querySelectorAll('.grow') ?? [])].map((el) => el.textContent ?? '').join(' ');
+    const text = [...(ref.current?.querySelectorAll('.grow') ?? [])]
+      .map((el) => el.textContent ?? '')
+      .concat(warned || [])
+      .join(' ');
     if (text !== said.current) announce((said.current = text));
   });
   useEffect(() => () => announce(''), []);
@@ -351,6 +355,52 @@ export function Problem({
       {onGo && (
         <button className="insp-mini" onClick={onGo}>
           {go}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** A button whose chosen destination doesn't work, named where a whole section is selected; `children` says who sets it. */
+export function BrokenLink({
+  label,
+  where,
+  children,
+  onGo,
+  go = 'Choose another link'
+}: {
+  label?: string;
+  where?: string;
+  children?: ReactNode;
+  onGo?: () => void;
+  go?: string;
+}) {
+  return (
+    <Problem onGo={onGo} go={go}>
+      <strong>
+        {label ? `The “${label}” button’s link${where ? ` in ${where}` : ''} doesn’t work.` : 'This button’s link doesn’t work.'}
+      </strong>{' '}
+      Visitors won’t see it.{children && <> {children}</>}
+    </Problem>
+  );
+}
+
+/**
+ * In Content, for a button with no link that has no Link field here: who sets it, its design (with the way there, when
+ * the design can be edited) or the collection entry it shows.
+ */
+export function LinkSetElsewhere({ label, fed, noun, onEdit }: { label?: string; fed?: boolean; noun: string; onEdit?: () => void }) {
+  return (
+    <div className="field">
+      <div className="field-hint">
+        <FieldWarning>
+          Visitors won’t see {label ? `“${label}”` : 'this button'} until{' '}
+          {fed ? 'its entry has a link' : `it has a link in the ${noun}’s design`}.
+        </FieldWarning>
+      </div>
+      {onEdit && !fed && (
+        <button type="button" className="btn btn-sm insp-inline-btn" onClick={onEdit}>
+          Edit everywhere…
         </button>
       )}
     </div>

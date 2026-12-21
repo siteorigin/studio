@@ -30,6 +30,9 @@ import { changedFromDesign, designOriginal } from '@engine/own-styles';
 import { instancesOf, entranceCapable } from '@engine/tree';
 import { stateActionRuns, wordsCapable } from '@engine/schema';
 import { previewedState, studioVariants } from '@shared/studio';
+import { BUTTONS, brokenLink } from '@generator/checks';
+import { resolveLink } from '@generator/resolve';
+import { NO_LINK_NOTE } from '../../lib/unlinked';
 import { styleWords, subjectWords, refTo, styleLabel, forLabel } from '../../lib/edit-label';
 import { useStore, getState, applyOps, setState, commitOps } from '../../store';
 import { layoutItems } from '../LayoutItems';
@@ -60,7 +63,7 @@ import { LivePreview } from '../InsertPanel';
 import { EntryFieldsSection } from '../EntryFields';
 import { LoopSourceControls } from '../CollectionListControls';
 import { newStyleProperty, MAX_PROPERTIES, variantStylable } from '../../lib/component-contract';
-import { elementKind, Header, LEVEL, Problem, Problems, Section, type Tokens } from './chrome';
+import { BrokenLink, elementKind, Header, LEVEL, Problems, Section, type Tokens } from './chrome';
 import {
   enclosingRepeat,
   focusImage,
@@ -333,15 +336,15 @@ export function DefinitionNodeInspector({
   // A button with words and no destination in the design: the site leaves it out of every placement, unless it changes
   // the component's UI state (a tab, a toggle) or does something else when clicked, which makes it a real button.
   const fixedLink = node.kind === 'link' && !isBinding(node.link) ? (node.link as LinkValue | null | undefined) : undefined;
-  const designUnlinked =
+  const goesNowhere =
     node.kind === 'link' &&
     !isBinding(node.link) &&
     !stateActionRuns(def, node.stateAction, node.id) &&
     !workingClickAction(node) &&
-    (node.appearance === 'primary' || node.appearance === 'secondary') &&
-    typeof node.label === 'string' &&
-    !!node.label.trim() &&
-    (!fixedLink || fixedLink.type === 'none' || !fixedLink.target);
+    BUTTONS.has(String(node.appearance)) &&
+    (isBinding(node.label) || (typeof node.label === 'string' && !!node.label.trim())) &&
+    !resolveLink(fixedLink, { state });
+  const broken = goesNowhere && brokenLink(state, fixedLink);
   const itemWord = repeated ? (def.properties[repeated] as { itemLabel?: string } | undefined)?.itemLabel?.toLowerCase() : undefined;
   const placements = uses === 1 ? '1 placement' : `${uses} placements`;
   // A look's own placements, of all of them: "Ink only, 1 of 2 placements".
@@ -443,12 +446,8 @@ export function DefinitionNodeInspector({
           }
         />
       </Header>
-      <Problems>
-        {designUnlinked && (
-          <Problem onGo={() => revealContentField('def-content', 'link')} go="Choose a link">
-            <strong>Visitors won’t see this button.</strong> It has no link in the design, so no placement shows it.
-          </Problem>
-        )}
+      <Problems said={goesNowhere && !broken ? NO_LINK_NOTE : undefined}>
+        {broken && <BrokenLink onGo={() => revealContentField('def-content', 'link')} />}
       </Problems>
       {/* A collection loop in the design, and what its elements show of each entry. */}
       {node.kind === 'repeat' && isCollectionLoop(node) && (
@@ -457,7 +456,7 @@ export function DefinitionNodeInspector({
         </Section>
       )}
       <EntryFieldsSection state={state} owner={owner} node={node} />
-      <DesignContentSection state={state} def={def} node={node} />
+      <DesignContentSection state={state} def={def} node={node} noLink={goesNowhere && !broken} />
       {/* A component placed in the design: what it is given here, the same in every placement. */}
       {node.kind === 'instance' && placedDef && <NestedInputs state={state} def={def} node={node} placedDef={placedDef} />}
       {node.kind === 'instance' && placedDef && <NestedDesign state={state} def={def} node={node} placedDef={placedDef} />}

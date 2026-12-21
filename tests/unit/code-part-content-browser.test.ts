@@ -7,7 +7,7 @@
  */
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright';
 import { build, type Rolldown } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ElementRef, ImageValue, InstanceNode, ProjectState } from '@shared/types';
@@ -191,6 +191,19 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     page.evaluate((p) => (globalThis as unknown as { store: (p: unknown) => void }).store(p), patch);
   /** The Split hero itself, selected as a whole: its own Inspector, with the Part menu in its Style. */
   const section: ElementRef = { owner, instancePath: [], nodeId: hero.id };
+  const NO_LINK = 'Visitors won’t see this button until it has a link.';
+  /** The red and blue boxes between the header and the sections. */
+  const problems = () => page.locator('.insp-problems .insp-scope').allInnerTexts();
+  /** What a control's aria-describedby reads out. */
+  const description = (control: Locator) =>
+    control.evaluate((el) => {
+      const at = el as unknown as {
+        getAttribute: (n: string) => string | null;
+        ownerDocument: { getElementById: (id: string) => { textContent: string } | null };
+      };
+      const ids = (at.getAttribute('aria-describedby') ?? '').split(' ');
+      return ids.map((id) => at.ownerDocument.getElementById(id)?.textContent ?? '').join(' ');
+    });
   /** Opens a section that starts closed. */
   const open = async (id: string) => {
     const head = page.locator(`[data-section="${id}"] .section-head`);
@@ -345,9 +358,191 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     ]).state;
     await show(part('action'), unlinked);
     const link = page.locator('[data-section="part-content"] [data-field="primaryLink"]');
-    expect(await link.innerText()).toContain('No link yet, so visitors won’t see this button.');
+    expect(await link.locator('.field-warning').innerText()).toBe(NO_LINK);
+    expect(await description(link.locator('select').first())).toBe(NO_LINK);
+    expect(await problems()).toEqual([]);
     await link.getByRole('button', { name: 'Hide button' }).click();
     expect(await sent()).toEqual([{ type: 'instance.setProp', owner, nodeId: hero.id, prop: 'primaryLabel', value: '' }]);
+  });
+
+  /** A standalone button at the top of Home, going to `link`. */
+  const withButton = (link: unknown, extra: object = {}) => {
+    const st = structuredClone(state);
+    const home = st.pages[owner.id];
+    home.nodes.n_button = { id: 'n_button', kind: 'link', label: 'Call us', appearance: 'primary', link, ...extra } as never;
+    home.rootIds.unshift('n_button');
+    return st;
+  };
+  const button: ElementRef = { owner, instancePath: [], nodeId: 'n_button' };
+  const linkField = (at: string) => page.locator(`[data-section="${at}"] [data-field="link"]`);
+  /** Every text the Inspector's status line takes from here on. */
+  const listen = () =>
+    page.evaluate(() => {
+      const g = globalThis as unknown as { said: string[]; document: { getElementById: (id: string) => { textContent: string } } };
+      g.said = [];
+      const el = g.document.getElementById('insp-announce');
+      const Observer = (globalThis as unknown as { MutationObserver: new (f: () => void) => { observe: (n: unknown, o: object) => void } })
+        .MutationObserver;
+      new Observer(() => el.textContent && g.said.push(el.textContent)).observe(el, { childList: true, subtree: true });
+    });
+  /** What it has said, once two frames have passed for anything still on its way. */
+  const said = () =>
+    page.evaluate(async () => {
+      const g = globalThis as unknown as { said: string[]; requestAnimationFrame: (f: () => void) => void };
+      for (let i = 0; i < 2; i++) await new Promise<void>((r) => g.requestAnimationFrame(r));
+      return g.said;
+    });
+
+  it('warns a new button in amber under its Link, with no box, until a link is chosen (#7032)', async () => {
+    await show(button, withButton({ type: 'none', target: '' }), 'prim-content');
+    const select = linkField('prim-content').locator('select').first();
+    expect(await problems()).toEqual([]);
+    expect(await description(select)).toBe(NO_LINK);
+    expect(await select.getAttribute('aria-invalid')).toBeNull();
+    expect(await linkField('prim-content').locator('.field-warning svg').getAttribute('aria-hidden')).toBe('true');
+    // A kind chosen with no address yet links nowhere still.
+    await select.selectOption('url');
+    expect(await description(select)).toBe(NO_LINK);
+    await show(button, withButton({ type: 'page', target: owner.id }), 'prim-content');
+    expect(await page.getByText(NO_LINK).count()).toBe(0);
+    expect(await select.getAttribute('aria-describedby')).toBeNull();
+    // A plain link shows its words with no destination, so it is asked for none.
+    await show(button, withButton({ type: 'none', target: '' }, { appearance: 'link' }), 'prim-content');
+    expect(await page.getByText(NO_LINK).count()).toBe(0);
+  });
+
+  it('says No link on a closed Content, and announces the warning once for each selection (#7032)', async () => {
+    const empty = withButton({ type: 'none', target: '' });
+    await page.evaluate(() => localStorage.setItem('section:prim-content', '0'));
+    await show(part('heading'), empty, 'part-text');
+    await listen();
+    await show(button, empty, 'prim-content');
+    expect(await title('prim-content')).toMatch(/Content\s*No link/);
+    expect(await linkField('prim-content').count()).toBe(0);
+    expect(await said()).toEqual([NO_LINK]);
+    // Opened, and drawn again after another edit: already said.
+    await open('prim-content');
+    expect(await title('prim-content')).toBe('Content');
+    await show(button, withButton({ type: 'none', target: '' }, { label: 'Ring us' }), 'prim-content');
+    expect(await said()).toEqual([NO_LINK]);
+    await show(part('heading'), empty, 'part-text');
+    expect(await said()).toEqual([NO_LINK]);
+    expect(await page.locator('#insp-announce').textContent()).toBe('');
+    await show(button, empty, 'prim-content');
+    expect(await said()).toEqual([NO_LINK, NO_LINK]);
+  });
+
+  it('keeps a deleted page or a rejected address a red problem, with the way to the link (#7032)', async () => {
+    for (const link of [
+      { type: 'page', target: 'pg_gone' },
+      { type: 'url', target: 'javascript:alert(1)' }
+    ]) {
+      await show(button, withButton(link), 'prim-content');
+      expect(await problems()).toEqual([expect.stringContaining('This button’s link doesn’t work.')]);
+      expect(await page.getByText(NO_LINK).count()).toBe(0);
+      await page.getByRole('button', { name: 'Choose another link' }).click();
+      await page.waitForFunction(
+        () =>
+          !!(
+            globalThis as unknown as { document: { activeElement: { closest: (s: string) => unknown } | null } }
+          ).document.activeElement?.closest('[data-field="link"]')
+      );
+    }
+    // A section’s own button, clicked and in the section’s Content.
+    const broken = applyOperations(state, []).state;
+    (broken.pages[owner.id].nodes[hero.id] as InstanceNode).props.primaryLink = { type: 'page', target: 'pg_gone' };
+    await show(part('action'), broken);
+    expect(await problems()).toEqual([expect.stringContaining('This button’s link doesn’t work.')]);
+    await show(section, broken, 'content');
+    expect(await problems()).toEqual([expect.stringContaining(`The “${hero.props.primaryLabel as string}” button’s link doesn’t work.`)]);
+  });
+
+  it('warns at each list item’s own link, in its row and where its button is clicked (#7032)', async () => {
+    const made = applyOperations(state, [{ type: 'node.insert', owner, parentId: null, index: 0, componentId: componentNamed('Pricing') }]);
+    const st = structuredClone(made.state);
+    const pricing = st.pages[owner.id].nodes[made.results[0].nodeId as string] as InstanceNode;
+    const plans = structuredClone(
+      (pricing.props.plans ?? (st.components[pricing.definitionId].properties.plans as { default: unknown }).default) as Array<
+        Record<string, unknown>
+      >
+    ).map((p, i) => ({
+      ...p,
+      actionLabel: `Choose ${i}`,
+      actionLink: i === 1 ? { type: 'none', target: '' } : { type: 'page', target: owner.id }
+    })) as unknown as Array<{ id: string }>;
+    pricing.props.plans = plans;
+    await show({ owner, instancePath: [], nodeId: pricing.id }, st, 'content');
+    await open('content');
+    expect(await problems()).toEqual([]);
+    const rows = page.locator('[data-section="content"] .list-editor-item');
+    const status = page.locator('[data-section="content"] .list-editor-status');
+    expect(await status.allInnerTexts()).toEqual([NO_LINK]);
+    expect(await status.getAttribute('class')).toContain('insp-check');
+    expect(await rows.nth(1).locator('.list-editor-status').count()).toBe(1);
+    // A click on a card's button picks the card, whose own fields hold its link.
+    const card = (itemId: string): ElementRef => ({
+      owner,
+      instancePath: [pricing.id],
+      nodeId: 'plan',
+      partId: 'plan',
+      itemPath: [itemId]
+    });
+    await show(card(plans[1].id), st, 'part-content');
+    const field = page.locator('[data-section="part-content"] [data-field="actionLink"]');
+    expect(await description(field.locator('select').first())).toBe(NO_LINK);
+    await show(card(plans[0].id), st, 'part-content');
+    expect(await page.getByText(NO_LINK).count()).toBe(0);
+  });
+
+  it('says in Content that a design sets a button’s link, with the way there only when the design can be edited (#7032)', async () => {
+    const st = structuredClone(state);
+    const def = {
+      id: 'offer',
+      componentId: 'project.offer',
+      name: 'Offer',
+      kind: 'managed',
+      owner: 'project',
+      version: '1.0.0',
+      category: 'Content',
+      description: '',
+      properties: { label: { type: 'string', label: 'Label', default: 'Book now' } },
+      parts: { root: { nodeId: 'root', label: 'Offer' }, action: { nodeId: 'go', label: 'Button' } },
+      tree: {
+        rootIds: ['root'],
+        nodes: {
+          root: { id: 'root', kind: 'element', tag: 'section', children: ['go'] },
+          go: { id: 'go', kind: 'link', label: { $prop: 'label' }, link: { type: 'none', target: '' }, appearance: 'primary' }
+        }
+      }
+    };
+    st.components.offer = def as never;
+    st.pages[owner.id].nodes.n_offer = { id: 'n_offer', kind: 'instance', definitionId: 'offer', props: {} } as never;
+    st.pages[owner.id].rootIds.unshift('n_offer');
+    const whole: ElementRef = { owner, instancePath: [], nodeId: 'n_offer' };
+    const clicked: ElementRef = { owner, instancePath: ['n_offer'], nodeId: 'go', partId: 'action' };
+    for (const [selection, at] of [
+      [whole, 'content'],
+      [clicked, 'part-content']
+    ] as const) {
+      await show(selection, st, at);
+      await open(at);
+      const content = page.locator(`[data-section="${at}"]`);
+      expect(await problems()).toEqual([]);
+      expect(await content.locator('.field-warning').innerText()).toMatch(
+        /^Visitors won’t see .* until it has a link in the .*’s design\.$/
+      );
+      expect(await content.getByRole('button', { name: 'Edit everywhere…' }).count()).toBe(1);
+      await show(selection, st, at, { readOnly: true });
+      expect(await content.locator('.field-warning').count()).toBe(1);
+      expect(await content.getByRole('button', { name: 'Edit everywhere…' }).count()).toBe(0);
+    }
+    // In the design itself, at the button's own Link.
+    const inDesign: ElementRef = { owner: { kind: 'component', id: 'offer' }, instancePath: [], nodeId: 'go' };
+    await store({ definitionMode: { definitionId: 'offer' } });
+    await show(inDesign, st, 'def-content');
+    expect(await description(linkField('def-content').locator('select').first())).toBe(NO_LINK);
+    expect(await problems()).toEqual([]);
+    await store({ definitionMode: null });
   });
 
   it('asks for a label under the empty field once a button has somewhere to go (#6845)', async () => {

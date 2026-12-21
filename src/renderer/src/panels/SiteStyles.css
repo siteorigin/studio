@@ -4905,17 +4905,6 @@
     gap: 4px;
     line-height: 17px;
   }
-  .vt-notes .field-warning {
-    display: flex;
-    align-items: flex-start;
-    gap: 5px;
-  }
-  .vt-notes .field-warning > svg {
-    flex: none;
-    width: 13px;
-    height: 13px;
-    margin-top: 2px;
-  }
   /* The wording an empty field uses, set a step above the notes so it reads as the other half of a comparison. */
   .vt-fallback-text {
     color: var(--text-2);

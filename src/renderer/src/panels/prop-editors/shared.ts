@@ -34,6 +34,8 @@ export interface ListItemNote {
   field: string;
   hint?: ReactNode;
   error?: string;
+  /** What is still to do (a button's link), said in amber under it and on the closed item. */
+  warning?: string;
   /** A fix for the problem, or a way to where the field's value is styled (a picture's focus point), offered under it. */
   action?: FieldAction;
 }

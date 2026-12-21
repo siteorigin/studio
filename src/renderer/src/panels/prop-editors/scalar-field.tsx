@@ -24,6 +24,7 @@ export function ScalarField({
   label,
   hint,
   error,
+  warning,
   action,
   onLive,
   onRevert,
@@ -47,6 +48,8 @@ export function ScalarField({
   label?: string;
   hint?: ReactNode;
   error?: string;
+  /** For a link: what its button has yet to do (LinkEditor's `warning`). An error of the field's own comes first. */
+  warning?: string;
   action?: FieldAction;
   onLive?: (text: string) => void;
   onRevert?: () => void;
@@ -79,7 +82,8 @@ export function ScalarField({
       {mark}
     </>
   );
-  error ??= missingNote(schema, value);
+  // An empty required link of a button is said by its warning.
+  if (!warning) error ??= missingNote(schema, value);
   // A set of choices names itself and says what it is under its own rows.
   if (schema.type === 'choices')
     return <ChoicesEditor schema={schema} value={value} onChange={onChange} read={read} label={shown} error={error} />;
@@ -146,6 +150,7 @@ export function ScalarField({
           everywhere={everywhere}
           invalid={!!error}
           describedBy={[error ? `${id}-note` : '', notedBy ?? ''].filter(Boolean).join(' ') || undefined}
+          warning={error ? undefined : warning}
           sameTab={sameTab}
           startAs={linkStart}
           detailWords={linkWords}

@@ -28,7 +28,7 @@ import type { ContentLanguage } from '../lib/content-language';
 import { ContentLanguageContext } from '../lib/content-language-context';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { createPortal, flushSync } from 'react-dom';
-import { Check, ChevronDown, ChevronRight, ChevronUp, CircleAlert, CircleCheck, Info, Pencil, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, ChevronUp, CircleAlert, CircleCheck, Info, Pencil, TriangleAlert, X } from 'lucide-react';
 import {
   aiActivity,
   api,
@@ -1336,6 +1336,16 @@ function reopenable(draftKey: string, reopen: () => void, alive?: () => boolean)
     },
     focus: reopen
   };
+}
+
+/** An amber warning inside a field's hint, its triangle on the first line. */
+export function FieldWarning({ children }: { children: ReactNode }) {
+  return (
+    <span className="field-warning marked">
+      <TriangleAlert aria-hidden />
+      <span>{children}</span>
+    </span>
+  );
 }
 
 export { openSection } from '../lib/open-section';
