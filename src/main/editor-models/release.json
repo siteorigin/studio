@@ -1,5 +1,8 @@
 {
-  "release": "qwen35-studio-4",
+  "release": "qwen35-studio-5",
+  "longContext": [
+    "darwin-arm64"
+  ],
   "block": 67108864,
   "shared": [
     {
@@ -17,8 +20,8 @@
     "darwin-arm64": [
       {
         "name": "studio-mlx",
-        "bytes": 22095760,
-        "sha256": "6c70b428b37a50535c594b5693592e0be0ea2f3d36525112174ef787880b53b2"
+        "bytes": 22112208,
+        "sha256": "86bb21f1b86775e61e7b6986b9aec48414c7fb5ab4a8e5b7fadda63d8c45be80"
       },
       {
         "name": "default.metallib",
