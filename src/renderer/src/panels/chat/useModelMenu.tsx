@@ -8,6 +8,7 @@ import { fullModelId, providerLabel, remoteServerHost, turnModelText } from '@sh
 import { SITEORIGIN_AI_MODEL } from '@shared/siteorigin-ai';
 import { localServerKey, localUntouched } from '@shared/local';
 import { modelPickerRows, type ModelPickerRow } from '../../lib/modelPicker';
+import { nothingFits, recommendedSize } from '../../lib/editor-models';
 import { deviceChat, defaultPatch, ROUTED_CHAT, sameChatModel, storePick, type ChatModel } from '../../lib/chatModel';
 import type { MenuItem } from '../../components/ui';
 import { Tooltip } from '../../components/Tooltip';
@@ -89,7 +90,7 @@ export function useModelMenu(chat: { state: ChatState; model: ChatModelState; re
     focusComposer();
   };
   /** Connect to send offers the setup's own two choices first (#6837), not only Settings, where a key is asked for. */
-  const offersSetup = settingUp && !!freeTier;
+  const offersSetup = settingUp && !!freeTier && !freeTier.comingSoon;
   const setupOffered = useRef(offersSetup);
   setupOffered.current = offersSetup;
   const setupItems = (el: HTMLElement): MenuItem[] => [
@@ -108,7 +109,8 @@ export function useModelMenu(chat: { state: ChatState; model: ChatModelState; re
         });
       }
     },
-    { label: 'Use your own key or local model', icon: <KeyRound />, onSelect: openSettings }
+    // The setup's own two choices, named and going where the setup's buttons go.
+    { label: 'Use your own API key', icon: <KeyRound />, onSelect: () => setState({ modal: { kind: 'ai-setup', step: 'key' } }) }
   ];
   const connectToSend = (el: HTMLElement, focusLast = false) => {
     if (!offersSetup) return openSetup();
@@ -183,21 +185,25 @@ export function useModelMenu(chat: { state: ChatState; model: ChatModelState; re
       );
       const anyInstalled = selectedInstalled ?? deviceStatus.models.find((m) => m.phase === 'installed');
       const downloading = deviceStatus.models.find((m) => m.phase === 'downloading' || m.phase === 'verifying' || m.phase === 'loading');
-      const target = anyInstalled?.target ?? downloading?.target ?? deviceStatus.recommended ?? 'local-2b';
+      const target =
+        anyInstalled?.target ?? downloading?.target ?? recommendedSize(deviceStatus) ?? deviceStatus.recommended ?? 'local-0.8b';
+      const noRoom = nothingFits(deviceStatus);
       const reason = anyInstalled
         ? `${localStudentName(anyInstalled.target)} downloaded`
         : downloading
           ? `Downloading ${localStudentName(downloading.target)}`
-          : 'Built-in offline model';
+          : noRoom
+            ? 'Needs more free space to download'
+            : 'Built-in offline model';
       const action = selectedInstalled
         ? 'Start'
         : anyInstalled
           ? 'Choose'
           : downloading
             ? 'View'
-            : deviceStatus.downloads
+            : deviceStatus.downloads && !noRoom
               ? 'Download'
-              : 'Set up';
+              : 'Settings';
       setup.push({
         id: 's-studio-one',
         label: `SiteOrigin ${STUDIO_ONE}`,

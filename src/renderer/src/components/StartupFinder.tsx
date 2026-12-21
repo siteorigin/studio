@@ -32,7 +32,7 @@ import {
 import { providerLabel, remoteServerHost } from '@shared/turn-model';
 import { localServerKey, localUntouched } from '@shared/local';
 import { localStudentName, STUDIO_ONE } from '@shared/ai-students';
-import { useEditorModels } from '../lib/editor-models';
+import { nothingFits, recommendedSize, useEditorModels } from '../lib/editor-models';
 import { api, refreshProviders, setState, useStore } from '../store';
 import { useI18n } from '../lib/i18n';
 import { isImeComposing } from '../lib/ime';
@@ -260,7 +260,8 @@ export function StartupFinder({
       );
       const anyInstalled = selectedInstalled ?? deviceStatus.models.find((m) => m.phase === 'installed');
       const downloading = deviceStatus.models.find((m) => m.phase === 'downloading' || m.phase === 'verifying' || m.phase === 'loading');
-      const targetModel = active ?? anyInstalled?.target ?? downloading?.target ?? deviceStatus.recommended ?? 'local-2b';
+      const targetModel =
+        active ?? anyInstalled?.target ?? downloading?.target ?? recommendedSize(deviceStatus) ?? deviceStatus.recommended ?? 'local-0.8b';
       if (active) {
         const reason = `${localStudentName(active)} ready for project editing`;
         readyOffline.push({
@@ -272,20 +273,24 @@ export function StartupFinder({
           onSelect: () => setState({ modal: { kind: 'settings', tab: 'ai', editorModel: targetModel } })
         });
       } else {
+        // Nothing downloaded and no size fits the free space: say so, rather than offer a download that can't start.
+        const noRoom = nothingFits(deviceStatus);
         const reason = anyInstalled
           ? `${localStudentName(anyInstalled.target)} downloaded for project editing`
           : downloading
             ? `Downloading ${localStudentName(downloading.target)}`
-            : 'Built-in offline model for project editing';
+            : noRoom
+              ? 'Needs more free space to download'
+              : 'Built-in offline model for project editing';
         const action = selectedInstalled
           ? 'Start'
           : anyInstalled
             ? 'Choose'
             : downloading
               ? 'View'
-              : deviceStatus.downloads
+              : deviceStatus.downloads && !noRoom
                 ? 'Download'
-                : 'Set up';
+                : 'Settings';
         setup.push({
           id: 's-studio-one',
           label: `SiteOrigin ${STUDIO_ONE}`,
@@ -461,11 +466,11 @@ export function StartupFinder({
           id={`${id}-setup`}
           // In the empty column it is the heading too; under a conversation, the buttons take the composer's place.
           title={empty ? t('finder.setupTitle') : undefined}
-          detail={empty ? t('finder.setupDetail') : undefined}
+          detail={empty ? t(ai?.editorModel ? 'finder.setupDetailLocal' : 'finder.setupDetail') : undefined}
           freeTier={freeTier}
           primary={false}
           onUseFree={useFreeTier}
-          onOwnKey={() => openSettings()}
+          onOwnKey={() => setState({ modal: { kind: 'ai-setup', step: 'key' } })}
           disabled={covered}
         />
       </div>

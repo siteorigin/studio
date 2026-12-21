@@ -58,6 +58,8 @@ export interface NotesFocusRequest {
 }
 export type Modal =
   | null
+  /** Setting AI up (AiOnboarding): offered once on first run, and opened again from Welcome's rail and a chat's setup. */
+  | { kind: 'ai-setup'; step?: 'choose' | 'offline' | 'key' }
   | {
       kind: 'settings';
       tab?: string;

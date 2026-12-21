@@ -6834,10 +6834,10 @@ export const INTERACTIONS: Interaction[] = [
       'canvas:Write with AI',
       'chat:Connect to send',
       'item:useModelMenu:Set up free SiteOrigin AI',
-      'item:useModelMenu:Use your own key or local model'
+      'item:useModelMenu:Use your own API key'
     ],
     outcome:
-      'Write with AI opens the AI panel about that page with the message box focused, before a provider is connected too; Connect to send… then offers the free tier, confirmed in the chat, or your own provider in Settings, keeps the draft, and sends nothing until Send',
+      'Write with AI opens the AI panel about that page with the message box focused, before a provider is connected too; Connect to send… then offers the free tier, confirmed in the chat, or your own API key in the AI setup, keeps the draft, and sends nothing until Send',
     scenario: 'Blank starter · none',
     proof: [
       {

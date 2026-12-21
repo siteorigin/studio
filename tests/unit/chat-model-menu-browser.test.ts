@@ -459,7 +459,7 @@ describe.skipIf(!browserInstalled)('the composer’s model menu (#954)', { timeo
     await mount([free, hosted('openai', false), hosted('anthropic', false), local(false)], 'openai');
     // Offered to everyone, it is not a provider set up: the chat leads with setting one up, the free tier first.
     await page.getByRole('heading', { name: 'Set up the AI assistant', exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Use your own key or local model', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Use your own API key', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Set up free SiteOrigin AI', exact: true }).click();
     // Confirmed in place, after what it receives: the button is described by that, then by what choosing does.
     await page.getByRole('heading', { name: 'Use free SiteOrigin AI?', exact: true }).waitFor();
@@ -529,7 +529,7 @@ describe.skipIf(!browserInstalled)('the composer’s model menu (#954)', { timeo
       await expect.poll(() => choices().count()).toBe(0);
     };
     const FREE = 'Set up free SiteOrigin AI';
-    const OWN = 'Use your own key or local model';
+    const OWN = 'Use your own API key';
 
     for (const [where, messages, place] of [
       ['an empty chat', [], '.chat-empty'],
@@ -579,10 +579,10 @@ describe.skipIf(!browserInstalled)('the composer’s model menu (#954)', { timeo
         expect(sent[3]).toEqual({ provider: 'siteorigin', model: 'siteorigin-qwen4-35b-a3b' });
       });
 
-    it('goes to Settings in one step for your own provider', async () => {
+    it('goes to the key setup in one step for your own provider', async () => {
       await write(unset);
       await pick(OWN);
-      expect(await modal()).toEqual({ kind: 'settings', tab: 'ai' });
+      expect(await modal()).toEqual({ kind: 'ai-setup', step: 'key' });
       expect(await confirmStep().count()).toBe(0);
       expect(await box().inputValue()).toBe(REQUEST);
     });
@@ -596,7 +596,7 @@ describe.skipIf(!browserInstalled)('the composer’s model menu (#954)', { timeo
       await strip.getByRole('button', { name: 'Back', exact: true }).click();
       await hasFocus(strip.getByRole('button', { name: FREE, exact: true }));
       await strip.getByRole('button', { name: OWN, exact: true }).click();
-      expect(await modal()).toEqual({ kind: 'settings', tab: 'ai' });
+      expect(await modal()).toEqual({ kind: 'ai-setup', step: 'key' });
     });
 
     it('returns to the confirm step already open, and puts it away with the conversation', async () => {
@@ -750,28 +750,28 @@ describe.skipIf(!browserInstalled)('the composer’s model menu (#954)', { timeo
       ['with none', []]
     ])('leads to the named size and comes back with its draft unsent, %s', async (_, messages) => {
       await returning(messages, status('available'));
-      await says('Studio One 2B isn’t on this computer. Download it to continue this chat.');
+      await says('Studio One Standard isn’t on this computer. Download it to continue this chat.');
       expect(await page.getByText(/Wait for it/).count()).toBe(0);
       await page.getByRole('button', { name: 'Choose another model' }).waitFor();
-      await page.getByRole('button', { name: 'Download Studio One 2B', exact: true }).click();
+      await page.getByRole('button', { name: 'Download Studio One Standard', exact: true }).click();
       expect(await modal()).toEqual({ kind: 'settings', tab: 'ai', editorModel: 'local-2b' });
       await page.evaluate('so.patch({ modal: null })');
 
       await tell(status('downloading'));
-      await says('Downloading Studio One 2B…');
+      await says('Downloading Studio One Standard…');
       await page.getByRole('button', { name: 'View progress', exact: true }).waitFor();
       await tell(status('loading'));
-      await says('Starting Studio One 2B… You can continue this chat when it’s ready.');
+      await says('Starting Studio One Standard… You can continue this chat when it’s ready.');
       // Another size being ready is not this chat's.
       await tell(status('installed', 'local-0.8b', 'ready'));
-      await page.getByRole('button', { name: 'Start Studio One 2B', exact: true }).focus();
+      await page.getByRole('button', { name: 'Start Studio One Standard', exact: true }).focus();
       expect(await box().count()).toBe(0);
 
       await tell(status('ready', 'local-2b'));
       await expect.poll(() => box().inputValue()).toBe(DRAFT);
       // The keyboard was on a button that went: it goes on in the message box.
       await expect.poll(() => box().and(page.locator(':focus')).count()).toBe(1);
-      await modelButton('Studio One 2B on this computer').waitFor();
+      await modelButton('Studio One Standard on this computer').waitFor();
       expect(await page.evaluate('so.drafted()')).toBe(DRAFT);
       for (const path of ['ai.send', 'app.setSettings', 'app.changeEditorModel']) expect(await calls(path)).toEqual([]);
     });
@@ -782,14 +782,14 @@ describe.skipIf(!browserInstalled)('the composer’s model menu (#954)', { timeo
       await returning(earlier, status('ready', 'local-2b'), small);
       const pinned = await pins();
       expect(JSON.parse(pinned as string)).toEqual({ c_m: small });
-      await page.getByRole('button', { name: 'Download Studio One 0.8B', exact: true }).click();
+      await page.getByRole('button', { name: 'Download Studio One Small', exact: true }).click();
       expect(await modal()).toEqual({ kind: 'settings', tab: 'ai', editorModel: 'local-0.8b' });
       // Downloaded in Settings, it still isn't the size they start, and then it is.
       await tell(status('ready', 'local-2b', 'installed'));
-      await says('Studio One 0.8B is downloaded but not in use. Choose Use for new chats in Settings to start it.');
+      await says('Studio One Small is downloaded but not in use. Choose Use for new chats in Settings to start it.');
       expect(await box().count()).toBe(0);
       await tell(status('installed', 'local-0.8b', 'ready'));
-      await modelButton('Studio One 0.8B on this computer').waitFor();
+      await modelButton('Studio One Small on this computer').waitFor();
       await page.evaluate('document.activeElement?.blur(); so.patch({ modal: null })');
       await expect.poll(() => box().and(page.locator(':focus')).count()).toBe(1);
       expect(await pins()).toBe(pinned);
@@ -805,8 +805,8 @@ describe.skipIf(!browserInstalled)('the composer’s model menu (#954)', { timeo
 
     it('offers no download it can’t make, and keeps the choice of another model', async () => {
       await returning(earlier, { ...status('available'), downloads: false });
-      await says('Studio One 2B needs a download, which requires preview access. Choose another model to continue this chat.');
-      expect(await page.getByRole('button', { name: /Studio One 2B|offline models/ }).count()).toBe(0);
+      await says("Studio One Standard can't be downloaded here. Choose another model to continue this chat.");
+      expect(await page.getByRole('button', { name: /Studio One Standard|offline models/ }).count()).toBe(0);
       await page.getByRole('button', { name: 'Choose another model' }).click();
       await page.getByRole('menuitemradio', { name: /^GPT B/ }).click();
       await expect.poll(() => box().inputValue()).toBe(DRAFT);

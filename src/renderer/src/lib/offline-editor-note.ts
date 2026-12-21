@@ -60,7 +60,7 @@ export function offlineEditorNote(
   const other = status.models.find((m) => m.target !== target && m.phase === 'installed');
   const beside = active ? ` ${active} is ready.` : other ? ` ${localStudentName(other.target)} is downloaded.` : '';
   const note = (badge: string, detail: string): OfflineEditorNote => ({ target, badge, detail: detail + beside });
-  // Without a connection or preview access the button is there but off, and Settings says why.
+  // Without a connection the button is there but off, and Settings says why.
   const next = (verb: string) => (canDownload ? ` Choose ${verb} in Settings.` : '');
   switch (phase) {
     case 'downloading':

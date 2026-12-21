@@ -56,16 +56,15 @@ export interface EditorMemory {
   available: number;
 }
 
-export type EditorPreviewKeySource = 'stored' | 'environment' | 'file' | null;
-
 export interface EditorModelStatus {
   sequence: number;
   platform: EditorModelPlatform | null;
-  /** Available even when offline. Download permission is checked only on an explicit download. */
+  /** Whether Studio One can be downloaded in this launch: always, on a supported computer, except in an automated
+   * launch that has not asked for real downloads. Available even when offline. */
   downloads: boolean;
-  previewKeySource?: EditorPreviewKeySource;
-  previewKeyHint?: string;
   memory: EditorMemory;
+  /** Free space where the models are saved, in bytes, when the computer says. */
+  diskAvailable?: number;
   recommended: LocalStudent | null;
   recommendedPrecision: EditorPrecision;
   performance: EditorPerformance;
@@ -76,7 +75,5 @@ export interface EditorModelStatus {
   active: LocalStudent | null;
   unavailable?: string;
 }
-
-export type EditorPreviewKeyResult = { ok: true; status: EditorModelStatus } | { ok: false; message: string };
 
 export type EditorModelAction = 'download' | 'pause' | 'reload' | 'unload' | 'remove';

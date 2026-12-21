@@ -271,65 +271,65 @@ describe.skipIf(!browserInstalled)('First-run Welcome keyboard', { timeout: 30_0
   });
   const send = (page: Page, status: EditorModelStatus) =>
     page.evaluate(`window.__status = ${JSON.stringify(status)}; window.__follow.forEach((fn) => fn(window.__status))`);
-  const focusedRow = (page: Page) => page.evaluate(`document.activeElement?.getAttribute('data-editor-model')`);
   const focusedId = (page: Page) => page.evaluate(`document.activeElement?.id`);
-  const offlineRow = (page: Page) => page.getByRole('button', { name: /^Offline editor/ });
+  const aiRow = (page: Page) => page.getByRole('button', { name: /^AI assistant/ });
+  const setupTitle = (page: Page) => page.locator('.modal-head h2').innerText();
 
-  it('says a first offline editor download still has to be chosen, and opens Settings at that size (#6979)', async () => {
-    const { page, close } = await open(true, models(1, null, size('local-2b', 'available'), size('local-0.8b', 'downloading', 420)));
+  it('follows the chosen Studio One download on the AI assistant row, and opens the setup where it stands (#6979)', async () => {
+    const { page, close } = await open(
+      true,
+      models(1, null, size('local-2b', 'available'), size('local-0.8b', 'downloading', 420)),
+      'local-0.8b'
+    );
     try {
-      const row = offlineRow(page);
+      const row = aiRow(page);
       await expect.poll(() => row.innerText()).toContain('42%');
-      expect(await row.innerText()).toContain('Downloading Studio One 0.8B.');
+      expect(await row.innerText()).toContain('Downloading Studio One');
       await send(page, models(2, null, size('local-2b', 'available'), size('local-0.8b', 'installed', 1000)));
-      await expect.poll(() => row.innerText()).toContain('choose Use for new chats');
-      expect(await row.innerText()).toContain('Downloaded');
+      await expect.poll(() => row.innerText()).toContain('Downloaded');
+      expect(await row.innerText()).toContain('Start Studio One to use it');
       expect(await row.innerText()).not.toContain('Ready');
       // Nothing on the row is a live region, so no refresh reads it out again.
       expect(await row.locator('xpath=ancestor-or-self::*[@aria-live or @role="status" or @role="alert"]').count()).toBe(0);
       expect(await row.locator('[aria-live], [role="status"], [role="alert"]').count()).toBe(0);
 
       await row.click();
-      await expect.poll(() => focusedRow(page)).toBe('local-0.8b');
-      await page.keyboard.press('Tab');
-      expect(await page.evaluate(`document.activeElement?.getAttribute('aria-label')`)).toBe('Use Studio One 0.8B for new chats');
-      // Shown once: later news of the models leaves focus where the author took it.
-      await send(page, models(3, null, size('local-2b', 'available'), size('local-0.8b', 'installed', 1000)));
-      await page.waitForTimeout(100);
-      expect(await page.evaluate(`document.activeElement?.getAttribute('aria-label')`)).toBe('Use Studio One 0.8B for new chats');
+      await expect.poll(() => setupTitle(page)).toBe('Studio One is downloaded');
+      expect(await page.getByRole('button', { name: 'Start Studio One', exact: true }).count()).toBe(1);
     } finally {
       await close();
     }
   });
 
-  it('follows a second size beside the one in use, and stays Ready once it is downloaded (#6979)', async () => {
+  it('says Ready once the chosen size runs, and opens the setup’s ready step rather than Settings (#6979)', async () => {
     const ready = size('local-2b', 'ready', 1000);
     const { page, close } = await open(true, models(1, 'local-2b', ready, size('local-0.8b', 'downloading', 100)), 'local-2b');
     try {
-      const row = offlineRow(page);
-      await expect.poll(() => row.innerText()).toContain('Downloading Studio One 0.8B. Studio One 2B is ready.');
-      expect(await row.innerText()).toContain('10%');
-      await send(page, models(2, 'local-2b', ready, size('local-0.8b', 'paused', 100)));
-      await expect.poll(() => row.innerText()).toContain('The Studio One 0.8B download is paused.');
-      expect(await row.innerText()).toContain('Paused');
-      await send(page, models(3, 'local-2b', ready, size('local-0.8b', 'installed', 1000)));
-      await expect.poll(() => row.innerText()).toContain('Studio One 2B can edit offline. Studio One 0.8B is downloaded too.');
-      expect(await row.innerText()).toContain('Ready');
+      const row = aiRow(page);
+      await expect.poll(() => row.innerText()).toContain('Ready');
+      expect(await row.innerText()).toContain('Studio One, on this computer');
+      // A second size downloading beside the one in use doesn't take the row over.
+      expect(await row.innerText()).not.toContain('%');
+      await row.click();
+      await expect.poll(() => setupTitle(page)).toBe('Studio One is ready');
+      expect(await page.getByRole('button', { name: 'Done', exact: true }).count()).toBe(1);
     } finally {
       await close();
     }
   });
 
-  it('opens a paused size whose download is off, and names no step that cannot be taken (#6979)', async () => {
+  it('opens a paused size whose download is off, and offers no step that cannot be taken (#6979)', async () => {
     const status = { ...models(1, null, size('local-2b', 'paused', 100), size('local-0.8b', 'available')), downloads: false };
-    const { page, close } = await open(true, status);
+    const { page, close } = await open(true, status, 'local-2b');
     try {
-      const row = offlineRow(page);
-      await expect.poll(() => row.innerText()).toContain('The Studio One 2B download is paused.');
-      expect(await row.innerText()).not.toContain('Choose');
+      const row = aiRow(page);
+      await expect.poll(() => row.innerText()).toContain('Paused');
+      expect(await row.innerText()).toContain('10% done');
       await row.click();
-      await expect.poll(() => focusedRow(page)).toBe('local-2b');
-      expect(await page.getByRole('button', { name: 'Resume Studio One 2B' }).isDisabled()).toBe(true);
+      await expect.poll(() => setupTitle(page)).toBe('Download paused');
+      // Downloads are off in this launch, so Resume can't be pressed, and another way is beside it.
+      expect(await page.getByRole('button', { name: 'Resume download', exact: true }).isDisabled()).toBe(true);
+      expect(await page.getByRole('button', { name: 'Choose another way', exact: true }).count()).toBe(1);
     } finally {
       await close();
     }
@@ -338,11 +338,13 @@ describe.skipIf(!browserInstalled)('First-run Welcome keyboard', { timeout: 30_0
   it('leaves focus alone when the author moves on before the sizes are read (#6979)', async () => {
     const status = models(1, null, size('local-2b', 'available'), size('local-0.8b', 'installed', 1000));
     for (const moved of ['switch', 'section'] as const) {
-      const { page, close } = await open(true, status);
+      const { page, close } = await open(true, status, 'local-0.8b');
       try {
-        await offlineRow(page).waitFor();
+        // The setup, then Settings at the size it follows, read while the author has already moved on.
+        await aiRow(page).click();
+        await page.getByRole('button', { name: 'Choose another way', exact: true }).click();
         await page.evaluate('window.__hold = true');
-        await offlineRow(page).click();
+        await page.getByRole('button', { name: 'More options', exact: true }).click();
         await expect.poll(() => focusedId(page)).toBe('settings-tab-ai');
         if (moved === 'switch') await page.locator('#settings-ai-features').focus();
         else await page.locator('#settings-tab-general').click();

@@ -593,7 +593,7 @@ describe.skipIf(!browserInstalled)('Welcome’s design finder (#5339)', { timeou
       await expect.poll(() => focused(page)).toBe('Make your first website');
       expect(await page.locator('.hero-finder').count()).toBe(0);
       // The finder is beside the hero from the start, on the ways to set a model up, and leaves the focus where it was.
-      await finder(page).getByRole('heading', { name: 'Get help from AI' }).waitFor();
+      await finder(page).getByRole('heading', { name: 'Find a design with AI' }).waitFor();
       expect(await entry(page).count()).toBe(0);
       expect(await box(page).count()).toBe(0);
       expect(await focused(page)).toBe('Make your first website');
@@ -602,12 +602,12 @@ describe.skipIf(!browserInstalled)('Welcome’s design finder (#5339)', { timeou
       await entry(page).waitFor();
       expect(await page.locator('.hero-finder').count()).toBe(0);
       await entry(page).click();
-      await finder(page).getByRole('heading', { name: 'Get help from AI' }).waitFor();
+      await finder(page).getByRole('heading', { name: 'Find a design with AI' }).waitFor();
       await expect
         .poll(() => page.evaluate(`document.activeElement?.tagName + ' ' + document.activeElement?.textContent?.trim()`))
         .toBe('H2 Ask AI');
       // Two ways to set one up, and nothing else (#6137).
-      for (const name of ['Set up free SiteOrigin AI', 'Use your own key or local model'])
+      for (const name of ['Set up free SiteOrigin AI', 'Use your own API key'])
         expect(await finder(page).getByRole('button', { name, exact: true }).count(), name).toBe(1);
       for (const name of ['Connect a provider', 'Set up a local server', 'Turn off AI features'])
         expect(await finder(page).getByRole('button', { name, exact: true }).count(), name).toBe(0);

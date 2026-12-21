@@ -63,7 +63,7 @@ import {
 } from '../lib/modelPicker';
 import { defaultChatModel, sameChatModel } from '../lib/chatModel';
 import { localStudentName, STUDIO_ONE } from '@shared/ai-students';
-import { useEditorModels } from '../lib/editor-models';
+import { recommendedSize, useEditorModels } from '../lib/editor-models';
 import { EditorModels } from './EditorModels';
 import { DialogHandoff, dialogOpener, Modal, Segmented, Spinner, SwitchRow, Tabs } from '../components/ui';
 import { DisclosureMark } from '../components/Disclosure';
@@ -1360,21 +1360,26 @@ export function SettingsModal() {
     .filter((g) => g.rows.length || unlistedDefault?.provider === g.provider.id);
   // Nothing set up yet is a first visit, not a fault: the default is named, and the next step is in the providers.
   // No model to choose at all: the menu waits for one. The free tier is always there to choose, so this is rare.
+  // Automatic routing always has SiteOrigin AI's free tier to send to, so it waits for that to open.
+  const hosted = providers.find((p) => p.id === 'siteorigin');
+  const routingOffered = !!hosted && !hosted.comingSoon;
   const noneReady = !pickerRows.length && !onDeviceDefault;
   const setUpWord = (p: ProviderId) => (p === 'local' ? `once ${nameOf(p)} is set up` : `once ${nameOf(p)} has a key`);
   const defaultName =
     unlistedDefault?.label ?? pickerRows.find((r) => sameChatModel({ provider: r.provider, id: r.id }, defaultModel))?.label;
   const defaultHint =
     firstVisit && !localDown
-      ? `New chats start with ${defaultName ?? 'this model'} ${setUpWord(defaultModel.provider)}. ${defaultModel.provider === 'local' ? 'Set it up' : 'Add one'} ${where}, choose the free SiteOrigin AI here, or set up another provider.`
+      ? `New chats start with ${defaultName ?? 'this model'} ${setUpWord(defaultModel.provider)}. ${defaultModel.provider === 'local' ? 'Set it up' : 'Add one'} ${where}, ${routingOffered ? 'choose the free SiteOrigin AI here, or set up another provider' : 'download Studio One above, or set up another provider'}.`
       : keysLocked && defaultModel.provider !== 'local' && !defaultStatus?.configured
         ? `New chats start with ${defaultName ?? 'this model'} once your saved keys can be read. The locked-keys message is under ${nameOf(defaultModel.provider)} below.`
         : defaultModel.provider === 'local' && !defaultModel.id && firstLocal
           ? `New chats start with the local server’s first model, now ${localModelName(firstLocal)}. Any chat can switch in its own model menu.`
-          : 'New chats start with this model, or choose Automatic routing to pick one for each request. Any chat can switch.';
+          : routingOffered
+            ? 'New chats start with this model, or choose Automatic routing to pick one for each request. Any chat can switch.'
+            : 'New chats start with this model. Any chat can switch.';
   // With automatic routing on (#3866), new chats route: this model waits for routing to be turned off, so nothing
   // about it stops a chat starting. Choosing one here starts new chats with it, as the composer's menu does.
-  const routingOn = settings.ai.routing === 'automatic';
+  const routingOn = routingOffered && settings.ai.routing === 'automatic';
   const routedHint =
     'Routine edits go to SiteOrigin AI or your fine-tuned local model, bigger work to the frontier model. Choosing one model turns routing off.';
   const defaultError =
@@ -1430,7 +1435,7 @@ export function SettingsModal() {
         ) : (
           <>
             {/* Automatic routing (#3866) is the first choice for new chats, as it is in a chat's own model menu. */}
-            <option value={AUTOMATIC_ROUTING}>Automatic routing</option>
+            {routingOffered && <option value={AUTOMATIC_ROUTING}>Automatic routing</option>}
             {onDeviceDefault && <option value={onDeviceDefault}>{STUDIO_ONE}</option>}
             {groups.map((g) => (
               <optgroup key={g.provider.id} label={g.provider.label}>
@@ -1518,7 +1523,9 @@ export function SettingsModal() {
    * here earns a check), and the next step in the words a chat's model menu uses for the same state: Add key or Set up
    * while it can't take a message, Edit once it can.
    */
-  const providerState = (p: (typeof providers)[number]): { text: string; problem?: boolean; action: 'Add key' | 'Set up' | 'Edit' } => {
+  const providerState = (p: (typeof providers)[number]): { text: string; problem?: boolean; action?: 'Add key' | 'Set up' | 'Edit' } => {
+    // Before it opens, SiteOrigin AI is listed so it can be found, with nothing to set up.
+    if (p.comingSoon) return { text: 'Coming soon' };
     // The free tier needs nothing set up: what it showed last, a fault only while the default needs it (#3865).
     if (p.id === 'siteorigin') {
       const said = serviceStatus(p.serviceCheck);
@@ -1566,7 +1573,12 @@ export function SettingsModal() {
     if (viewed !== p) revealProvider(p);
   };
   const providerBody = (p: ProviderId) =>
-    p === 'siteorigin' ? (
+    p === 'siteorigin' && providers.find((x) => x.id === 'siteorigin')?.comingSoon ? (
+      <p className="settings-provider-note">
+        SiteOrigin AI will be a hosted assistant with nothing to download and no key to manage. It isn&rsquo;t available yet: use Studio One
+        on this computer, or your own API key, in the meantime.
+      </p>
+    ) : p === 'siteorigin' ? (
       <SiteOriginAiSettings status={providers.find((x) => x.id === 'siteorigin')} />
     ) : p === 'local' ? (
       <LocalModelSettings
@@ -1582,12 +1594,13 @@ export function SettingsModal() {
         onOpenStudioOne={
           editorModels?.platform
             ? () => {
-                const target = editorModels.recommended ?? 'local-2b';
+                const target = recommendedSize(editorModels) ?? editorModels.recommended ?? 'local-0.8b';
                 const el =
-                  (!editorModels.downloads ? document.getElementById('editor-preview-key') : null) ??
-                  document.querySelector<HTMLElement>(`[data-editor-model="${target}"]`) ??
-                  document.getElementById('editor-model-title');
-                el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                  document.querySelector<HTMLElement>(`[data-editor-model="${target}"]`) ?? document.getElementById('editor-model-title');
+                el?.scrollIntoView({
+                  block: 'center',
+                  behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+                });
                 el?.focus({ preventScroll: true });
               }
             : undefined
@@ -1646,7 +1659,7 @@ export function SettingsModal() {
             >
               {open && (
                 <>
-                  {providerDestination}
+                  {!known?.comingSoon && providerDestination}
                   {providerBody(p.id)}
                 </>
               )}

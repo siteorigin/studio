@@ -75,7 +75,8 @@ const hasConfirm = async (within = COLUMN) => (await button('Set up free SiteOri
 
 /** Providers as main holds them now: Settings reads them again as it opens, and Escape puts it away. */
 async function refreshProviders() {
-  await button('Use your own key or local model').click();
+  // App settings, by its shortcut: the setup's own-key button now opens the key step, not Settings.
+  await win.keyboard.press('Meta+,');
   await win.locator('.modal').first().waitFor();
   await pause(800);
   await win.keyboard.press('Escape');
@@ -213,9 +214,9 @@ await button('Set up free SiteOrigin AI').click();
 await shot('quota', `${COLUMN} :text("allowance is used up")`, { themes: BOTH });
 await button('Back').click();
 
-// ---- Use your own key or local model: App settings at AI assistant ----
-await button('Use your own key or local model').click();
-await shot('settings', '.modal :text("AI assistant")', { clip: '.modal' });
+// ---- Use your own API key: the AI setup's key step ----
+await button('Use your own API key').click();
+await shot('settings', '.modal :text("Use your own API key")', { clip: '.modal' });
 await win.keyboard.press('Escape');
 await pause(400);
 

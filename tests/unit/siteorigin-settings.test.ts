@@ -36,7 +36,9 @@ describe('the free SiteOrigin AI tier in settings', () => {
     expect(first).toEqual({
       id: 'siteorigin',
       label: 'SiteOrigin AI',
-      configured: true,
+      // Not open yet: listed, coming soon, and never chosen for a chat.
+      configured: false,
+      comingSoon: true,
       source: null,
       storage: 'local-file',
       models: [expect.objectContaining({ id: SITEORIGIN_AI_MODEL.id, label: SITEORIGIN_AI_MODEL.label })],

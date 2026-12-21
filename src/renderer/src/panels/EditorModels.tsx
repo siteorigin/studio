@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, CircleHelp, Download, Eye, KeyRound, Pause, Play, RotateCw, Trash2 } from 'lucide-react';
+import { Check, CircleHelp, Download, Pause, Play, RotateCw, Trash2 } from 'lucide-react';
 import {
   EDITOR_MEMORY_TARGETS,
   type EditorMemoryTarget,
@@ -9,13 +9,14 @@ import {
   type EditorPerformance,
   type EditorPrecision
 } from '@shared/editor-models';
-import { LOCAL_STUDENTS, localStudentBase, localStudentName, STUDIO_ONE, type LocalStudent } from '@shared/ai-students';
+import { LOCAL_STUDENTS, localStudentBase, localStudentName, type LocalStudent } from '@shared/ai-students';
 import { api, confirmDialog, saveSettings, toast, useStore } from '../store';
 import { Disclosure, Spinner } from '../components/ui';
 import { HelpReader } from '../components/StudioHelp';
 import { Tooltip } from '../components/Tooltip';
-import { formatBytes } from '../lib/storage';
+import { downloadAmount, downloadPercent, downloadSize, spaceSize, timeLeft, useSecondsLeft } from '../lib/download-progress';
 import { useOffline } from '../lib/connection';
+import { recommendedSize, roomFor as hasRoom, spaceShort } from '../lib/editor-models';
 import { PRECISION, editorProfile, inProgress } from '../lib/editor-profile';
 import './EditorModels.css';
 
@@ -24,7 +25,8 @@ function memoryGB(bytes: number) {
 }
 
 const PERFORMANCE = { compact: 'Compact', balanced: 'Balanced', fast: 'Fast' } satisfies Record<Exclude<EditorPerformance, 'auto'>, string>;
-const fileSize = (bytes: number) => (bytes >= 1024 ** 3 ? memoryGB(bytes) : formatBytes(bytes));
+// Downloads are counted as the first-run setup and the computer's own storage count them.
+const fileSize = downloadSize;
 
 /** One card per size. A precision picked here previews its download without changing the model running in Chat.
  * Keep every other installation, paused download and failure beside it until the user removes it. */
@@ -44,6 +46,13 @@ function sizes(
   });
 }
 
+/** The engine in a sentence: "with MLX on Apple silicon". */
+function engineWords(info: EditorModelInfo, status: EditorModelStatus) {
+  const e = engine(info, status);
+  if (e === 'Apple silicon with MLX') return 'with MLX on Apple silicon';
+  return 'on ' + (e === 'CPU' ? 'the CPU' : e);
+}
+
 function engine(info: EditorModelInfo, status: EditorModelStatus) {
   if (info.backend === 'cpu') return 'CPU';
   if (info.backend === 'vulkan') return 'Vulkan GPU';
@@ -56,7 +65,7 @@ function describe(info: EditorModelInfo, status: EditorModelStatus, selected: bo
   switch (phase) {
     case 'downloading':
     case 'paused':
-      return formatBytes(received) + ' of ' + formatBytes(bytes) + (phase === 'paused' ? ' downloaded before pausing' : ' downloaded');
+      return downloadPercent(received, bytes) + '%, ' + downloadAmount(received, bytes);
     case 'verifying':
       return 'Checking the downloaded files…';
     case 'loading':
@@ -77,6 +86,25 @@ function describe(info: EditorModelInfo, status: EditorModelStatus, selected: bo
   }
 }
 
+/**
+ * A running download's time left, measured as the first-run setup measures it, with its quarter milestones said once
+ * each in a polite status region.
+ */
+function RowTimeLeft({ info, name }: { info: EditorModelInfo; name: string }) {
+  const left = useSecondsLeft(info.received, info.bytes, true);
+  const quarter = Math.floor(downloadPercent(info.received, info.bytes) / 25) * 25;
+  return (
+    <>
+      <small className="editor-model-time">
+        {left === 'stalled' ? 'Waiting for the connection…' : left === null ? 'Working out the time left…' : timeLeft(left)}
+      </small>
+      <span className="sr-only" role="status" aria-live="polite">
+        {quarter > 0 ? `${name}, ${quarter} percent downloaded` : ''}
+      </span>
+    </>
+  );
+}
+
 export function EditorModels({
   status,
   reveal = null,
@@ -92,94 +120,11 @@ export function EditorModels({
   const offline = useOffline();
   const [pending, setPending] = useState<EditorModelInfo | null>(null);
   const [previews, setPreviews] = useState<Partial<Record<LocalStudent, EditorPrecision>>>({});
-  const [previewKeyDraft, setPreviewKeyDraft] = useState('');
-  const [showPreviewKey, setShowPreviewKey] = useState(false);
-  const [previewKeyBusy, setPreviewKeyBusy] = useState(false);
-  const [previewKeyError, setPreviewKeyError] = useState<string | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
-  const previewInputRef = useRef<HTMLInputElement>(null);
-  const removeKeyBtnRef = useRef<HTMLButtonElement>(null);
-  const focusAfterKeyChange = useRef<'unlocked' | 'locked' | null>(null);
   const inChat = useStore((s) => !!s.runStatus || Object.keys(s.aiRuns ?? {}).length > 0);
   const saving = useStore((s) => s.settingsSaving > 0);
   const here = !!status && !!ai?.enabled;
 
-  const focusPreviewKey = () => {
-    const el = previewInputRef.current ?? document.getElementById('editor-preview-key');
-    if (el instanceof HTMLElement) {
-      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      el.focus({ preventScroll: true });
-    }
-  };
-
-  const submitPreviewKey = async () => {
-    if (previewKeyBusy) return;
-    const raw = previewKeyDraft.trim();
-    if (!raw) {
-      setPreviewKeyError('Paste a 64-character preview key first.');
-      focusPreviewKey();
-      return;
-    }
-    if (!/^[a-f0-9]{64}$/iu.test(raw)) {
-      setPreviewKeyError('Enter a valid 64-character preview key (letters a to f and digits 0 to 9).');
-      focusPreviewKey();
-      return;
-    }
-    if (!api.app.setEditorPreviewKey) {
-      setPreviewKeyError('Preview key setup is not available in this build.');
-      return;
-    }
-    setPreviewKeyBusy(true);
-    setPreviewKeyError(null);
-    try {
-      const result = await api.app.setEditorPreviewKey(raw);
-      if (!result?.ok) {
-        setPreviewKeyError(result?.message ?? 'Could not save the preview key.');
-        return;
-      }
-      setPreviewKeyDraft('');
-      setShowPreviewKey(false);
-      focusAfterKeyChange.current = 'unlocked';
-      toast('Preview access unlocked. You can now download Studio One models.', 'info');
-    } catch {
-      setPreviewKeyError('Could not save the preview key. Try again.');
-    } finally {
-      setPreviewKeyBusy(false);
-    }
-  };
-
-  const removePreviewKey = async () => {
-    if (previewKeyBusy || !api.app.setEditorPreviewKey) return;
-    setPreviewKeyBusy(true);
-    setPreviewKeyError(null);
-    try {
-      const result = await api.app.setEditorPreviewKey(null);
-      if (!result?.ok) toast(result?.message ?? 'Could not remove the preview key.', 'error');
-      else {
-        focusAfterKeyChange.current = 'locked';
-        toast('Preview key removed.', 'info');
-      }
-    } catch {
-      toast('Could not remove the preview key.', 'error');
-    } finally {
-      setPreviewKeyBusy(false);
-    }
-  };
-  useEffect(() => {
-    const mode = focusAfterKeyChange.current;
-    if (!mode || !status) return;
-    if (mode === 'unlocked' && status.downloads) {
-      focusAfterKeyChange.current = null;
-      const target =
-        removeKeyBtnRef.current ??
-        list.current?.querySelector<HTMLButtonElement>('[data-editor-model] button.btn-primary:not(:disabled)') ??
-        list.current?.querySelector<HTMLButtonElement>('[data-editor-model] button:not(:disabled)');
-      target?.focus({ preventScroll: true });
-    } else if (mode === 'locked' && !status.downloads) {
-      focusAfterKeyChange.current = null;
-      previewInputRef.current?.focus({ preventScroll: true });
-    }
-  }, [status]);
   useEffect(() => {
     if (!reveal || !here) return;
     const row = list.current?.querySelector<HTMLElement>(`[data-editor-model="${reveal}"]`);
@@ -200,7 +145,9 @@ export function EditorModels({
   const choices = cards.filter((card) => card.profiles.length > 1);
   const isPending = (info: EditorModelInfo) => pending?.target === info.target && pending.precision === info.precision;
   const isActive = (info: EditorModelInfo) => status.active === info.target && status.activePrecision === info.precision;
-  const isRecommended = (info: EditorModelInfo) => info.target === status.recommended && info.precision === status.recommendedPrecision;
+  const roomFor = (info: EditorModelInfo) => hasRoom(status, info);
+  const recommendedTarget = recommendedSize(status);
+  const isRecommended = (info: EditorModelInfo) => info.target === recommendedTarget && info.precision === status.recommendedPrecision;
   const isSelected = (info: EditorModelInfo) => info.target === ai.editorModel && info.precision === selectedPrecision;
 
   const memoryTarget = ai.editorMemoryTarget ?? status.memoryTarget;
@@ -244,6 +191,9 @@ export function EditorModels({
         }))
       )
         return;
+      // The first size downloaded here becomes the one new chats use, as the first-run setup does: nothing else to choose.
+      if (action === 'download' && !ai?.editorModel)
+        await saveSettings({ ai: { editorModel: target, editorPrecision: precision, routing: 'fixed', setupAcknowledged: true } });
       if (action === 'use') {
         await saveSettings({ ai: { editorModel: target, editorPrecision: precision, routing: 'fixed', setupAcknowledged: true } });
         setPreviews((current) => ({ ...current, [target]: precision }));
@@ -272,7 +222,15 @@ export function EditorModels({
     const verb = paused ? 'Resume' : failed ? 'Repair' : update ? 'Update' : 'Download';
     const reload = failed && info.canReload && selected;
     const size = fileSize(bytes);
-    const caption = describe(info, status, selected, chosen);
+    const noRoom = (phase === 'available' || phase === 'update' || paused || (failed && !info.canReload)) && !roomFor(info);
+    const needs = `Needs ${spaceSize(spaceShort(status, info))} more free space to ${info.received > 0 ? 'finish downloading' : 'download'}`;
+    // A partial download keeps saying how far it got, stopped or not; the space it lacks goes after it.
+    const caption = noRoom
+      ? info.received > 0
+        ? `${downloadPercent(info.received, bytes)}%, ${downloadAmount(info.received, bytes)}. ${needs}`
+        : needs
+      : describe(info, status, selected, chosen);
+    const stateId = `editor-model-${target}-${info.precision}-state`;
     return (
       <div
         key={info.precision}
@@ -285,13 +243,14 @@ export function EditorModels({
         <div className="editor-model-line">
           <div className="editor-model-title">
             {primary ? <strong>{label}</strong> : <span className="editor-model-extra">{PRECISION[info.precision]} version</span>}
-            {recommended && !chosen && <span className="editor-model-tag">Recommended</span>}
+            {recommended && !chosen && <span className="badge accent">Recommended</span>}
             {phase === 'ready' && (
-              <span className="editor-model-tag">
+              <span className="badge green">
                 <Check aria-hidden="true" />
                 Ready
               </span>
             )}
+            {paused && <span className="badge amber">Paused</span>}
           </div>
           <span className="editor-model-size">
             {size}
@@ -300,10 +259,10 @@ export function EditorModels({
         </div>
         <div className="editor-model-line">
           <div className="editor-model-copy">
-            <p id={primary ? `editor-model-${target}-state` : undefined}>{caption}</p>
+            <p id={stateId}>{caption}</p>
+            {running && <RowTimeLeft info={info} name={name} />}
             <small>
-              {primary && PRECISION[info.precision] + ' on '}
-              {engine(info, status)}. About {memoryGB(info.memoryBytes)} of memory.
+              About {memoryGB(info.memoryBytes)} of memory while it works.
               {memoryTarget > 0 && info.memoryBytes > memoryTarget * 1024 ** 3 && ' Above your memory target.'}
             </small>
           </div>
@@ -372,31 +331,13 @@ export function EditorModels({
                 )}
                 {!reload && (
                   <>
-                    {!status.downloads && (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-ghost editor-model-unlock-link"
-                        aria-label={'Enter preview key for ' + name}
-                        onClick={focusPreviewKey}
-                      >
-                        <KeyRound aria-hidden="true" />
-                        Enter key
-                      </button>
-                    )}
-                    <Tooltip
-                      state={
-                        !status.downloads
-                          ? 'Preview access is required. Enter a preview key above to unlock downloads.'
-                          : offline
-                            ? 'Connect to the internet to download this model.'
-                            : undefined
-                      }
-                    >
+                    <Tooltip state={offline ? 'Connect to the internet to download this model.' : undefined}>
                       <button
                         type="button"
                         className={'btn btn-sm' + (recommended ? ' btn-primary' : '')}
-                        disabled={busy || locked || offline || !status.downloads}
+                        disabled={busy || locked || offline || !status.downloads || noRoom}
                         aria-label={verb + ' ' + name}
+                        aria-describedby={noRoom ? stateId : undefined}
                         onClick={() => void change(info, 'download')}
                       >
                         {paused ? <Play aria-hidden="true" /> : <Download aria-hidden="true" />}
@@ -435,19 +376,19 @@ export function EditorModels({
             )}
           </div>
         </div>
-        {(running || paused || phase === 'verifying') && (
-          <progress max={bytes} value={received} aria-label={'Download progress for ' + name} />
+        {(running || paused || phase === 'verifying' || (failed && !info.canReload && received > 0)) && (
+          <progress
+            className={'meter' + (paused ? ' paused' : failed ? ' stopped' : '')}
+            max={bytes}
+            value={received}
+            aria-label={'Download progress for ' + name}
+            aria-valuetext={`${downloadPercent(received, bytes)} percent, ${downloadAmount(received, bytes)}`}
+          />
         )}
         {failed && (
           <p className="editor-model-error" role="alert">
             {info.error}
           </p>
-        )}
-        {(primary || installed) && (
-          <small>
-            {primary && 'Based on ' + localStudentBase(target) + '. '}
-            {installed && 'Version ' + info.version}
-          </small>
         )}
       </div>
     );
@@ -456,7 +397,7 @@ export function EditorModels({
   return (
     <>
       <h4 className="settings-group-title" id="editor-model-title">
-        Offline editor
+        Studio One, on this computer
       </h4>
       <div ref={list} className="settings-group editor-models" role="group" aria-labelledby="editor-model-title">
         {status.unavailable ? (
@@ -465,16 +406,15 @@ export function EditorModels({
           <>
             <div className="settings-row editor-model-intro">
               <div className="editor-model-line">
-                <strong>SiteOrigin {STUDIO_ONE}</strong>
+                <strong>SiteOrigin&rsquo;s own AI</strong>
                 <button type="button" className="btn btn-sm btn-ghost editor-model-help" onClick={() => setGuideOpen(true)}>
                   <CircleHelp aria-hidden="true" />
-                  Offline editor guide
+                  How it works
                 </button>
               </div>
               <p>
-                Built-in offline models that run on this computer with no separate server app. Download a size and choose{' '}
-                <strong>Use for new chats</strong>, then open a new chat or select {STUDIO_ONE} in an existing chat to make small edits
-                offline.
+                Free, and it runs on this computer, so it works offline and what you write stays here. The first size you download is used
+                for new chats in your projects. Finding designs on Welcome uses your own API key.
               </p>
               <p className="editor-model-memory">
                 This computer has {memoryGB(status.memory.total)} of memory, with about {memoryGB(status.memory.available)} available.{' '}
@@ -485,95 +425,26 @@ export function EditorModels({
                     : 'Memory is low. Close other apps before starting a model.'}
               </p>
               {inChat && <p>Wait for the current request to finish before switching models.</p>}
+              {status.models.some((m) => m.phase === 'downloading' || m.phase === 'verifying' || m.phase === 'loading') && (
+                <p className="editor-model-one">
+                  One download or start at a time. Pause or finish this one to start another. You can close Settings: the download carries
+                  on.
+                </p>
+              )}
             </div>
-            {!status.downloads && status.models.some((m) => m.phase !== 'ready' && m.phase !== 'installed') && (
-              <div className="settings-row editor-preview-gate" role="region" aria-labelledby="editor-preview-gate-title">
-                <div className="editor-preview-gate-head">
-                  <KeyRound aria-hidden="true" />
-                  <div>
-                    <strong id="editor-preview-gate-title">Preview access is required for downloads and updates</strong>
-                    <p>
-                      {STUDIO_ONE} downloads are currently in preview. Paste a 64-character preview key below to unlock downloads, or use
-                      free SiteOrigin AI or your own model server (such as Ollama or LM Studio) under Providers. Models already downloaded
-                      work offline without a key.
-                    </p>
-                  </div>
-                </div>
-                <div className="editor-preview-gate-form">
-                  <label className="sr-only" htmlFor="editor-preview-key">
-                    Preview access key
-                  </label>
-                  <input
-                    ref={previewInputRef}
-                    id="editor-preview-key"
-                    className="input grow mono"
-                    type={showPreviewKey ? 'text' : 'password'}
-                    spellCheck={false}
-                    autoComplete="off"
-                    placeholder="Paste your 64-character preview key"
-                    value={previewKeyDraft}
-                    aria-invalid={previewKeyError ? true : undefined}
-                    aria-describedby={previewKeyError ? 'editor-preview-key-error' : undefined}
-                    onChange={(e) => {
-                      setPreviewKeyDraft(e.currentTarget.value);
-                      if (previewKeyError) setPreviewKeyError(null);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                        e.preventDefault();
-                        void submitPreviewKey();
-                      }
-                    }}
-                  />
-                  <Tooltip label={showPreviewKey ? 'Hide key' : 'Show key'}>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      aria-pressed={showPreviewKey}
-                      aria-label="Show preview key"
-                      onClick={() => setShowPreviewKey((v) => !v)}
-                    >
-                      <Eye aria-hidden="true" />
-                    </button>
-                  </Tooltip>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    disabled={previewKeyBusy || busy}
-                    onClick={() => void submitPreviewKey()}
-                  >
-                    {previewKeyBusy ? 'Unlocking…' : 'Unlock downloads'}
-                  </button>
-                </div>
-                {previewKeyError && (
-                  <p id="editor-preview-key-error" className="editor-model-error" role="alert">
-                    {previewKeyError}
-                  </p>
-                )}
-              </div>
-            )}
-            {status.downloads && status.previewKeySource === 'stored' && (
-              <div className="settings-row editor-preview-saved">
-                <div className="editor-model-line">
-                  <span className="editor-preview-saved-label">
-                    <KeyRound aria-hidden="true" />
-                    Preview key saved{status.previewKeyHint ? `, ending in ${status.previewKeyHint}` : ''}
-                  </span>
-                  <button
-                    ref={removeKeyBtnRef}
-                    type="button"
-                    className="btn btn-sm btn-ghost"
-                    disabled={previewKeyBusy || busy}
-                    onClick={() => void removePreviewKey()}
-                  >
-                    <Trash2 aria-hidden="true" />
-                    Remove key
-                  </button>
-                </div>
-              </div>
-            )}
             <Disclosure row className="settings-advanced editor-model-options" summary="Advanced model options">
               <div className="settings-advanced-body">
+                {/* What the sizes are made of, for whoever wants it: never part of choosing one. */}
+                <div className="settings-row">
+                  <span className="settings-row-label">About the models</span>
+                  <p className="editor-model-build">
+                    Small, Standard and Large are built on{' '}
+                    {(Object.keys(LOCAL_STUDENTS) as LocalStudent[]).map(localStudentBase).join(', ')}, run{' '}
+                    {status.models[0] ? engineWords(status.models[0], status) : 'on this computer'}. Downloads are{' '}
+                    {PRECISION[selectedPrecision]} unless you choose another precision below. Release{' '}
+                    {status.models[0]?.version ?? 'unknown'}.
+                  </p>
+                </div>
                 <div className="settings-row">
                   <div className="editor-model-line">
                     <label className="settings-row-label" htmlFor="editor-memory-target">
@@ -675,10 +546,10 @@ export function EditorModels({
                 data-phase={shown.phase}
                 role="group"
                 aria-label={localStudentName(target)}
-                aria-describedby={`editor-model-${target}-state`}
+                aria-describedby={`editor-model-${target}-${shown.precision}-state`}
                 tabIndex={-1}
               >
-                {target === status.recommended && !isRecommended(shown) && !others.some(isRecommended) && (
+                {target === recommendedTarget && !isRecommended(shown) && !others.some(isRecommended) && (
                   <div className="editor-model-line">
                     <button
                       type="button"
@@ -700,7 +571,7 @@ export function EditorModels({
               </div>
             ))}
             <p className="settings-row">
-              Each download includes the Apache 2.0 license and notices. Theme search and image descriptions use separate settings.
+              Each download includes the Apache 2.0 license and notices. Image descriptions have their own setting.
             </p>
             {offline && status.downloads && status.models.some((m) => m.phase !== 'ready' && m.phase !== 'installed') && (
               <p className="settings-row" role="status">

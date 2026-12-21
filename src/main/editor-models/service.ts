@@ -9,8 +9,7 @@ import type {
   EditorModelAction,
   EditorModelInfo,
   EditorModelPlatform,
-  EditorModelStatus,
-  EditorPreviewKeySource
+  EditorModelStatus
 } from '@shared/editor-models';
 import type { DeviceModels } from '../on-device';
 import { editorInstallKey, editorPrecisions, editorPlan, type EditorPlan } from './catalogue';
@@ -21,9 +20,10 @@ import type { LoadedEditor } from './runtime';
 interface Dependencies {
   platform: EditorModelPlatform | null;
   memory: () => EditorMemory;
+  /** Free space where the models are saved, when it can be read. */
+  disk?: () => number | undefined;
+  /** Whether this launch may download: an automated one never does unless a test asks it to. */
   downloads: boolean;
-  previewKeySource?: EditorPreviewKeySource;
-  previewKeyHint?: string;
   busy: () => boolean;
   files: Pick<EditorFiles, 'inspect' | 'install' | 'remove' | 'retireOlder'>;
   device: DeviceModels;
@@ -109,17 +109,17 @@ export class EditorModelService {
         .sort((a, b) => Number(b.precision === 'q6') - Number(a.precision === 'q6'))
     )[0];
     const basis = this.selected ?? suggestion;
+    const diskAvailable = this.deps.disk?.();
     return {
       platform,
       memory,
+      ...(diskAvailable !== undefined ? { diskAvailable } : {}),
       memoryTarget: this.memoryTarget,
       recommended: suggestion?.target ?? null,
       recommendedPrecision: suggestion?.precision ?? 'q6',
       performance: this.performance,
       resolvedPerformance: this.current?.buffers ?? (basis ? this.buffers(basis, memory) : editorBuffers(this.performance, memory)),
       downloads,
-      ...(this.deps.previewKeySource !== undefined ? { previewKeySource: this.deps.previewKeySource } : {}),
-      ...(this.deps.previewKeyHint ? { previewKeyHint: this.deps.previewKeyHint } : {}),
       sequence: this.sequence,
       active: this.current?.row.target ?? null,
       activePrecision: this.current?.row.precision ?? null,
@@ -134,21 +134,6 @@ export class EditorModelService {
   }
   async status() {
     await this.initial;
-    return this.snapshot();
-  }
-  async setPreviewAccess(downloads: boolean, source: EditorPreviewKeySource = null, hint?: string) {
-    if (!downloads && this.job && (this.job.row.phase === 'downloading' || this.job.row.phase === 'verifying')) {
-      this.job.stop.abort();
-    }
-    await this.order(async () => {
-      if (!downloads && this.job && (this.job.row.phase === 'downloading' || this.job.row.phase === 'verifying')) {
-        await this.cancel();
-      }
-      this.deps.downloads = downloads;
-      this.deps.previewKeySource = source;
-      this.deps.previewKeyHint = hint;
-      this.publish();
-    });
     return this.snapshot();
   }
   private publish() {

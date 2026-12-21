@@ -2,7 +2,7 @@
  * The editor's requests about the app itself: its themes, Help, settings, dictation, native dialogs and Figma.
  */
 import { app, shell, dialog } from 'electron';
-import { editorModels, followEditorModel, setEditorPreviewKey } from '../editor-models';
+import { editorModels, followEditorModel } from '../editor-models';
 import { join } from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { perf } from '../../perf';
@@ -271,7 +271,6 @@ export function registerAppRequests() {
   handle('app:changeEditorModel', async (target, action, precision) =>
     (await editorModels((await loadSettings()).settings.ai)).act(target, action, precision)
   );
-  handle('app:setEditorPreviewKey', async (key) => setEditorPreviewKey(key, (await loadSettings()).settings.ai));
   // The language as it is on disk, never one still being written (#4565).
   handle('app:getSettings', async () => ({ ...(await loadSettings()).settings, language: committedLanguage() }));
   // Asked before Welcome's first paint, so it never waits for the theme packs.

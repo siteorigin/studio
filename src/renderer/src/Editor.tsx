@@ -1,4 +1,5 @@
 import './Editor.css';
+import { AiOnboarding } from './components/AiOnboarding';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type UIEvent } from 'react';
 import {
   EXTERNAL_SOURCE_REFUSED,
@@ -2299,6 +2300,7 @@ export function Editor() {
       </div>
       <StatusBar />
       {modal?.kind === 'settings' && <SettingsModal />}
+      {modal?.kind === 'ai-setup' && <AiOnboarding />}
       {modal?.kind === 'help' && <HelpReader start={modal.ref} here={PROJECT_HELP} />}
       {modal?.kind === 'export' && <ExportModal />}
       {modal?.kind === 'client-review' && modal.opening === opening && <ClientReviewDialog opening={modal.opening} opener={modal.opener} />}

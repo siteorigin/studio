@@ -253,7 +253,7 @@ describe.skipIf(!browserInstalled)('the provider in use, from Settings (#1855)',
     async (offlinePhase) => {
       await mount([free(), hosted('openai', true)], 'openai', undefined, undefined, { offlinePhase });
       const label = offlinePhase === 'installed' ? 'Start' : 'Reload';
-      await page.getByRole('button', { name: label + ' Studio One 2B', exact: true }).click();
+      await page.getByRole('button', { name: label + ' Studio One Standard', exact: true }).click();
       const changes = () =>
         page.evaluate('window.bridge.calls.filter(([key]) => ["app.setSettings", "app.changeEditorModel"].includes(key))');
       await expect.poll(changes).toEqual([['app.changeEditorModel', 'local-2b', 'reload', 'q6']]);
@@ -263,10 +263,10 @@ describe.skipIf(!browserInstalled)('the provider in use, from Settings (#1855)',
 
   it('opens at the offline model a chat asked for, with its action next (#6980)', async () => {
     await mount([free(), hosted('openai', false)], 'openai', undefined, undefined, { offlinePhase: 'installed', editorModel: 'local-2b' });
-    const row = page.getByRole('group', { name: 'Studio One 2B', exact: true });
+    const row = page.getByRole('group', { name: 'Studio One Standard', exact: true });
     await expect.poll(() => row.and(page.locator(':focus')).count()).toBe(1);
     await page.keyboard.press('Tab');
-    const start = page.getByRole('button', { name: 'Start Studio One 2B', exact: true });
+    const start = page.getByRole('button', { name: 'Start Studio One Standard', exact: true });
     expect(await start.and(page.locator(':focus')).count()).toBe(1);
     // Nothing starts until it is pressed.
     expect(await asked('app.changeEditorModel')).toBe(0);
@@ -275,7 +275,7 @@ describe.skipIf(!browserInstalled)('the provider in use, from Settings (#1855)',
 
   it('shows available memory and keeps Free memory disabled during a reply', async () => {
     await mount([free(), hosted('openai', true)], 'openai', undefined, undefined, { offlinePhase: 'ready' });
-    const freeMemory = page.getByRole('button', { name: 'Free memory used by Studio One 2B', exact: true });
+    const freeMemory = page.getByRole('button', { name: 'Free memory used by Studio One Standard', exact: true });
     await expect.poll(() => page.locator('.editor-model-memory').innerText()).toContain('16 GB of memory, with about 7 GB available');
     await page.evaluate('window.setReplyBusy(true)');
     expect(await freeMemory.isDisabled()).toBe(true);
@@ -292,13 +292,13 @@ describe.skipIf(!browserInstalled)('the provider in use, from Settings (#1855)',
     const rows = page.locator('[data-editor-model]');
     await expect.poll(() => rows.count()).toBe(3);
     expect((await rows.locator('.editor-model-title strong').allTextContents()).sort()).toEqual([
-      'Studio One 0.8B',
-      'Studio One 2B',
-      'Studio One 4B'
+      'Studio One Large',
+      'Studio One Small',
+      'Studio One Standard'
     ]);
     const large = page.locator('[data-editor-model="local-4b"]');
-    expect(await large.locator('.editor-model-tag').innerText()).toBe('Recommended');
-    await large.getByRole('button', { name: 'Use Studio One 4B for new chats', exact: true }).click();
+    expect(await large.locator('.editor-model-title .badge').innerText()).toBe('Recommended');
+    await large.getByRole('button', { name: 'Use Studio One Large for new chats', exact: true }).click();
     await expect.poll(() => page.evaluate('window.bridge.settings.ai.editorModel')).toBe('local-4b');
     expect(await page.evaluate('window.bridge.settings.ai.editorPrecision')).toBe('q6');
     expect(await page.evaluate('window.bridge.settings.ai.routing')).toBe('fixed');
@@ -326,13 +326,13 @@ describe.skipIf(!browserInstalled)('the provider in use, from Settings (#1855)',
     await expect.poll(() => rows.count()).toBe(3);
     expect(await Promise.all((await rows.all()).map((item) => item.getAttribute('data-precision')))).toEqual(['q6', 'q6', 'q4']);
     const large = page.locator('[data-editor-model="local-4b"]');
-    expect(await large.locator('.editor-model-tag').innerText()).toBe('Recommended');
+    expect(await large.locator('.editor-model-title .badge').innerText()).toBe('Recommended');
     expect(await large.innerText()).toContain('About 3 GB of memory');
-    const precision = page.getByLabel('Precision for Studio One 4B', { exact: true });
+    const precision = page.getByLabel('Precision for Studio One Large', { exact: true });
     expect(await precision.isVisible()).toBe(false);
     await page.locator('.editor-models summary').click();
     expect(await precision.inputValue()).toBe('q4');
-    const small = page.getByLabel('Precision for Studio One 0.8B', { exact: true });
+    const small = page.getByLabel('Precision for Studio One Small', { exact: true });
     expect(await small.inputValue()).toBe('q6');
     await small.selectOption('q4');
     expect(await page.locator('[data-editor-model="local-0.8b"]').getAttribute('data-precision')).toBe('q4');
@@ -343,10 +343,10 @@ describe.skipIf(!browserInstalled)('the provider in use, from Settings (#1855)',
     ]);
     await precision.selectOption('q8');
     expect(await large.getAttribute('data-precision')).toBe('q8');
-    expect(await large.locator('.editor-model-tag').count()).toBe(0);
+    expect(await large.locator('.editor-model-title .badge').count()).toBe(0);
     expect(await asked('app.setSettings')).toBe(0);
     expect(await asked('app.changeEditorModel')).toBe(0);
-    await large.getByRole('button', { name: /^Download Studio One 4B/ }).click();
+    await large.getByRole('button', { name: /^Download Studio One Large/ }).click();
     await expect
       .poll(() => page.evaluate('bridge.calls.filter(([k]) => k === "app.changeEditorModel")'))
       .toEqual([['app.changeEditorModel', 'local-4b', 'download', 'q8']]);
@@ -365,7 +365,7 @@ describe.skipIf(!browserInstalled)('the provider in use, from Settings (#1855)',
     });
     const row = page.locator('[data-editor-model="local-2b"]');
     await expect.poll(() => row.getAttribute('data-precision')).toBe('q8');
-    const suggestion = page.getByRole('button', { name: 'Preview the recommended 4-bit version of Studio One 2B' });
+    const suggestion = page.getByRole('button', { name: 'Preview the recommended 4-bit version of Studio One Standard' });
     expect(await suggestion.isVisible()).toBe(true);
     await suggestion.click();
     expect(await row.getAttribute('data-precision')).toBe('q4');
@@ -388,7 +388,7 @@ describe.skipIf(!browserInstalled)('the provider in use, from Settings (#1855)',
     });
     const row = page.locator('[data-editor-model="local-2b"]');
     await page.locator('.editor-models summary').click();
-    const precision = page.getByLabel('Precision for Studio One 2B', { exact: true });
+    const precision = page.getByLabel('Precision for Studio One Standard', { exact: true });
     expect(await precision.inputValue()).toBe('q8');
     await precision.selectOption('q4');
     await page.locator('.editor-models summary').click();
@@ -407,7 +407,7 @@ describe.skipIf(!browserInstalled)('the provider in use, from Settings (#1855)',
       .toEqual([['app.changeEditorModel', 'local-2b', 'download', 'q6']]);
     await row
       .locator('[data-editor-precision="q4"]')
-      .getByRole('button', { name: /^Use Studio One 2B/ })
+      .getByRole('button', { name: /^Use Studio One Standard/ })
       .click();
     await expect
       .poll(() => page.evaluate('bridge.calls.filter(([k]) => k === "app.setSettings")'))
@@ -431,11 +431,12 @@ describe.skipIf(!browserInstalled)('the provider in use, from Settings (#1855)',
     });
     await page.locator('.editor-models summary').click();
     expect(await page.getByLabel('Working memory', { exact: true }).isDisabled()).toBe(true);
-    await page.getByLabel('Precision for Studio One 4B', { exact: true }).selectOption('q8');
+    await page.getByLabel('Precision for Studio One Large', { exact: true }).selectOption('q8');
     const row = page.locator('[data-editor-model="local-4b"]');
     expect(await row.getByRole('alert').innerText()).toContain('Check your connection');
     expect(await row.getByRole('button', { name: /^Repair/ }).isDisabled()).toBe(true);
-    expect(await row.getByRole('progressbar').isVisible()).toBe(true);
+    // The 6-bit download still shows while the 8-bit one is viewed, beside the stopped 4-bit one's bar.
+    expect(await row.getByRole('progressbar', { name: /6-bit/ }).isVisible()).toBe(true);
     await row.getByRole('button', { name: /^Pause/ }).click();
     await expect
       .poll(() => page.evaluate('bridge.calls.filter(([k]) => k === "app.changeEditorModel")'))

@@ -94,13 +94,13 @@ describe('the Offline editor row on Welcome', () => {
     expect(note(none, { phase: 'installed' })).toEqual({
       target: SMALL,
       badge: 'Downloaded',
-      detail: 'To edit offline with Studio One 0.8B, choose Use for new chats in Settings.'
+      detail: 'To edit offline with Studio One Small, choose Use for new chats in Settings.'
     });
     expect(note(none, { phase: 'loading' }, { selected: SMALL })).toMatchObject({ target: SMALL, badge: 'Starting' });
     expect(note(none, { phase: 'ready' }, { selected: SMALL })).toEqual({
       target: null,
       badge: 'Ready',
-      detail: 'Studio One 0.8B can edit offline.'
+      detail: 'Studio One Small can edit offline.'
     });
   });
 
@@ -109,7 +109,7 @@ describe('the Offline editor row on Welcome', () => {
     expect(note({ phase: 'error', canReload: true }, none, { selected: BIG })).toEqual({
       target: BIG,
       badge: 'Not started',
-      detail: 'Studio One 2B could not start. Choose Reload in Settings.'
+      detail: 'Studio One Standard could not start. Choose Reload in Settings.'
     });
     expect(note({ phase: 'error', canReload: true }, none).detail).toContain('Choose Use for new chats');
   });
@@ -137,14 +137,14 @@ describe('the Offline editor row on Welcome', () => {
     for (const phase of ['downloading', 'verifying', 'paused', 'error'] as const) {
       const said = note(ready, { phase }, { selected: BIG });
       expect(said.target).toBe(SMALL);
-      expect(said.detail).toMatch(/ Studio One 2B is ready\.$/);
+      expect(said.detail).toMatch(/ Studio One Standard is ready\.$/);
     }
-    expect(note({ phase: 'paused' }, ready, { selected: SMALL }).detail).toMatch(/2B download .* Studio One 0\.8B is ready\.$/);
+    expect(note({ phase: 'paused' }, ready, { selected: SMALL }).detail).toMatch(/Standard download .* Studio One Small is ready\.$/);
     // A finished second size is a choice, never a step left undone.
     expect(note(ready, { phase: 'installed' }, { selected: BIG })).toEqual({
       target: SMALL,
       badge: 'Ready',
-      detail: 'Studio One 2B can edit offline. Studio One 0.8B is downloaded too.'
+      detail: 'Studio One Standard can edit offline. Studio One Small is downloaded too.'
     });
     expect(note(ready, { phase: 'update' }, { selected: BIG })).toMatchObject({ target: null, badge: 'Ready' });
   });
@@ -157,6 +157,6 @@ describe('the Offline editor row on Welcome', () => {
     expect(note({ phase: 'paused' }, { phase: 'error' }).target).toBe(SMALL);
     expect(note({ phase: 'installed' }, { phase: 'installed' }, { recommended: SMALL }).target).toBe(SMALL);
     expect(note({ phase: 'installed' }, { phase: 'paused' })).toMatchObject({ target: SMALL, badge: 'Paused' });
-    expect(note({ phase: 'installed' }, { phase: 'paused' }).detail).toMatch(/Studio One 2B is downloaded\.$/);
+    expect(note({ phase: 'installed' }, { phase: 'paused' }).detail).toMatch(/Studio One Standard is downloaded\.$/);
   });
 });

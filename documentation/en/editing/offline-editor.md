@@ -1,7 +1,7 @@
 ---
 id: editing.offline-editor
-title: Use the offline editor
-summary: Download a local model and make small changes to an existing site without a connection.
+title: Use Studio One on this computer
+summary: Download SiteOrigin's own AI and make small changes to a site, even without a connection.
 aliases:
   - work offline
   - on-device assistant
@@ -10,17 +10,26 @@ aliases:
   - Qwen3.5 4B
   - Qwen3.5 0.8B
   - Studio One
+  - Studio One Small
+  - Studio One Standard
+  - Studio One Large
+  - offline editor
+  - local AI
   - without Wi-Fi
 ---
 
-The **Offline editor** runs on your computer. **SiteOrigin Studio One** is a family of Qwen3.5 models fine-tuned for editing websites. Try it on a heading, a paragraph or a button. Open your project and try a change while you still have a connection so you know the project and its preview are ready.
+**Studio One** is SiteOrigin's own AI for editing your projects. It runs on your computer, so it works without a connection and what you write stays there. It's free, with no account or key. It comes in three sizes, Small, Standard and Large, each fine-tuned from a Qwen3.5 model for editing websites. Try it on a heading, a paragraph or a button.
+
+Studio One edits projects. Finding designs on Welcome's **Ask AI** column uses your own API key.
 
 ## Download a local model and start a new chat {#download}
 
-1. With AI features enabled, open **Offline editor** on the Welcome screen, or open **App settings** and choose **AI assistant** or **Downloads**. While model downloads are in preview, paste your 64-character preview key under **Offline editor** and choose **Unlock downloads**.
-2. Choose **Studio One 2B** for everyday edits, **Studio One 0.8B** if you have less memory or **Studio One 4B** if you have room for a larger model. You can install more than one size. Studio uses your computer’s total memory and the amount available now to recommend a size. If memory is low, close other apps and check again. The download size tells you how much storage the files need.
-3. Choose **Download**. You can **Pause** and **Resume** a download. Wait for Studio to check the files.
-4. Choose **Use for new chats**. In the editor, start a [new chat](help:history.versions#new-chat) and check that **Studio One** is selected. Hover over the model name to see the size. An existing chat can still use a different model.
+1. The first time you open Studio, **Set up AI** offers **Download local AI**. Choose it. To come back to it later, choose **AI assistant** at the bottom of the Welcome screen, or open **App settings** and choose **AI assistant**.
+2. Studio recommends the size that fits your computer: its memory, and the free space for the download. **Standard** suits everyday edits, **Small** older or smaller computers, and **Large** a computer with memory to spare. Choose **Choose a different size** to pick another. If memory is low, close other apps and check again.
+3. Choose **Download**. The download keeps going while you use Studio, and the **AI assistant** row on Welcome shows how far it has got. You can **Pause** and **Resume** it. If you quit Studio, it pauses and carries on from where it stopped when you resume it. Studio checks every file against the size and checksum it expects before using it.
+4. When the download is in, Studio One starts and new chats in your projects use it. In the editor, start a [new chat](help:history.versions#new-chat) and check that **Studio One** is selected. An existing chat can still use a different model.
+
+The model files come from a public download server with no account or key. Because Studio checks each file itself, a file that was changed or damaged on the way is never used.
 
 After you restart Studio, the model loads on your first request. Studio frees memory after a few minutes without a request, or sooner if memory is low. Choose **Free memory** to do this yourself. Your chosen model stays downloaded and loads again when you next use it.
 
@@ -28,7 +37,7 @@ You can use a downloaded model offline. Downloading a new theme, publishing to a
 
 ## Choose a memory target and model precision {#memory}
 
-In **Settings**, open **Advanced model options** under **Offline editor**. Leave the settings on automatic to start with Studio’s recommendation.
+In **Settings**, open **Advanced model options** under **Studio One, on this computer**. It also says which base model, precision and engine each size uses. Leave the settings on automatic to start with Studio’s recommendation.
 
 - **Memory target** guides the recommendation and automatic working memory. Choose a target in GB to leave room for other apps. The estimate covers the model and its helper. Your project and Studio need additional memory. Actual use can be higher.
 - **Model precision** sets how much space the model weights take. Try 6-bit first. Fewer bits usually save memory and disk space but can reduce accuracy. The options depend on your computer and model size. Changing this menu previews a download. Choose **Download**, then **Use for new chats** to switch. You can keep the previous version.
@@ -58,6 +67,6 @@ Review each proposed question and any project files before approving it. The fil
 
 ## Repair or remove a downloaded model {#manage}
 
-If the model will not start, try **Reload** when available. If Studio asks you to check the download, reconnect and choose **Repair**. Choose **Update** if Studio needs a newer version.
+If Studio One can't start, close other apps to free memory and choose **Try again**, or **Try a smaller size**. Trying again uses the files you already downloaded. In Settings, choose **Reload** when available. If Studio asks you to check the download, reconnect and choose **Repair**. Choose **Update** if Studio needs a newer version.
 
 To free space, use the trash button beside the model and confirm **Remove model**. Studio keeps your projects and chat history. Choose another model or download that model again to continue a chat that used it.

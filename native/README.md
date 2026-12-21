@@ -124,7 +124,7 @@ Use this structure for `versions.json`, with new release and model IDs. Each siz
 
 Set these flags from the chosen checkpoint's evaluated tool profile. In particular, `sectionInserts` needs `sectionEdits`. Use the same compact prompt for evaluation and inference. Verify the tokenizer matches all three models and the tokenizer digest in Studio. Use only the merged, text-only artifacts. Include the upstream [0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B), [2B](https://huggingface.co/Qwen/Qwen3.5-2B) and [4B](https://huggingface.co/Qwen/Qwen3.5-4B) notices, the changes to the weights, and the notices for all libraries and redistributables, including MLX, Swift Numerics, llama.cpp, JSON and LLVM OpenMP.
 
-From the repository root, with `STAGE` pointing to the folder, run these steps one at a time. Review the manifest before uploading. Publication and verification require read access to the private preview. Only the publisher needs the Wrangler account with write access to the model bucket.
+From the repository root, with `STAGE` pointing to the folder, run these steps one at a time. Review the manifest before uploading. Only the publisher needs the Wrangler account with write access to the model bucket.
 
 ```sh
 node scripts/models/release.mjs prepare "$STAGE"
@@ -133,15 +133,15 @@ node scripts/models/release.mjs verify "$STAGE"
 cp "$STAGE/release.json" src/main/editor-models/release.json
 ```
 
-The publisher checks the prepared file list on each invocation. It reuses existing content-addressed 64 MiB parts and writes the release manifest last. Use `stage "$STAGE" linux-x64` for a partial upload without publishing a manifest. Verification reads every byte through the download endpoint. R2 holds every version under `v1/releases/<id>.json` and `v1/blobs/<sha256>`. Retain the referenced parts for every version in use.
+The publisher checks the prepared file list on each invocation. It reuses existing content-addressed 64 MiB parts and writes the release manifest last. Use `stage "$STAGE" linux-x64` for a partial upload without publishing a manifest. Verification reads every byte through the public download address. R2 holds every version under `v1/releases/<id>.json` and `v1/blobs/<sha256>`. Retain the referenced parts for every version in use.
 
-The [Worker](../scripts/models/download-worker.mjs) only serves GET and HEAD requests for those paths. It supports a single open-ended byte range for resume. Keep the bucket private. Set the Worker secret `MODEL_PREVIEW_KEY` using Wrangler's secret input. The publisher and an unpackaged development checkout read a matching random 32-byte lowercase hex grant from `.tmp/editor-preview-key` with mode 0600. A preview build can use `SITEORIGIN_MODEL_DOWNLOAD_KEY`. Never add the key to a package, command argument, renderer, repository or log. Existing downloads work without it.
+The bucket is public at `https://models.siteorigin.com` (an R2 custom domain, like `themes.siteorigin.com` and `downloads.siteorigin.com`): anyone can download a release, with no account or key, and R2 serves the byte ranges Studio resumes from. Public hosting needs no trust in the host. Studio never reads the network's manifest to decide what to install: the `release.json` it ships pins every file's size and SHA-256, and each download is checked against it before it is used.
 
 ## Verifying the app
 
-Build Studio, open **Offline editor** on Welcome or in **App settings** under **AI assistant** or **Downloads**, download one size and choose **Use for new chats**. Select page text and ask for a change. Check the saved field and Undo. Existing conversations keep their model. Removing the default leaves those chats waiting until a model is chosen or installed again.
+Build Studio, choose **Download local AI** in the first-run **Set up AI** dialog (or **AI assistant** on Welcome, or **App settings** under **AI assistant**), and download one size: it becomes the model for new chats. Select page text and ask for a change. Check the saved field and Undo. Existing conversations keep their model. Removing the default leaves those chats waiting until a model is chosen or installed again.
 
-Run the real headless test in a scratch profile after `npm run build`. Choose one of the following. The first copies all three installed models. The second requires preview access, pauses and resumes real downloads, then tests an offline restart. Both require sufficient temporary disk space for two copies during setup.
+Run the real headless test in a scratch profile after `npm run build`. Choose one of the following. The first copies all three installed models. The second pauses and resumes real downloads, then tests an offline restart. Both require sufficient temporary disk space for two copies during setup.
 
 ```sh
 SITEORIGIN_TEST_MODEL_ROOT="$INSTALL" node tests/e2e/editor-models.mjs

@@ -23,6 +23,7 @@ import {
   type ServiceCheck
 } from '@shared/siteorigin-ai';
 import { createSiteOriginSession, type SiteOriginSession } from './siteorigin-session';
+import { launchMode } from './headless-desktop';
 import { PROVIDER_LABELS } from '@shared/turn-model';
 import { isLocalStudent } from '@shared/ai-students';
 import { isEditorPrecision, isEditorPerformance, isEditorMemoryTarget } from '@shared/editor-models';
@@ -105,7 +106,9 @@ const DEFAULTS: SettingsFile = {
       editorThinking: true,
       frontier: null,
       sendOnEnter: true,
-      setupAcknowledged: false,
+      // The first-run AI setup is offered until it is answered. A test's launch starts past it, so it never covers
+      // Welcome, unless the test is of the first run itself (SITEORIGIN_TEST_FIRST_RUN=1).
+      setupAcknowledged: launchMode(process.env, globalThis).automated && process.env.SITEORIGIN_TEST_FIRST_RUN !== '1',
       askToKeepChanges: false,
       // A conversation is compacted only when the author asks, until they choose a share of the window for it (#4543).
       autoCompact: null,
@@ -1209,13 +1212,12 @@ export const isProviderId = (v: unknown): v is ProviderId => typeof v === 'strin
 const isRouting = (v: unknown): v is AiRouting => v === 'automatic' || v === 'fixed';
 /** The providers a key can be saved for: any other name the editor window sends is refused, never stored. */
 const KEY_PROVIDERS: readonly KeyProviderId[] = ['openai', 'anthropic', 'local'];
-const EDITOR_PREVIEW_KEY = 'editorPreview' as const;
-type StoredKeyMap = Partial<Record<ProviderId | typeof EDITOR_PREVIEW_KEY, string>>;
+type StoredKeyMap = Partial<Record<ProviderId, string>>;
 export const isKeyProviderId = (v: unknown): v is KeyProviderId =>
   typeof v === 'string' && (KEY_PROVIDERS as readonly string[]).includes(v);
 
 /**
- * The saved key of each known provider (plus any saved Studio One preview key): anything else in the file is left out,
+ * The saved key of each known provider: anything else in the file is left out,
  * and a damaged file holds none. Keys that are there but locked or unreadable reject, so a save never replaces them.
  */
 async function readStoredKeys(): Promise<StoredKeyMap> {
@@ -1234,25 +1236,7 @@ async function readStoredKeys(): Promise<StoredKeyMap> {
     const key = Object.hasOwn(stored, provider) ? stored[provider] : undefined;
     if (typeof key === 'string' && key) keys[provider] = key;
   }
-  const preview = Object.hasOwn(stored, EDITOR_PREVIEW_KEY) ? stored[EDITOR_PREVIEW_KEY] : undefined;
-  if (typeof preview === 'string' && /^[a-f0-9]{64}$/u.test(preview)) keys[EDITOR_PREVIEW_KEY] = preview;
   return keys;
-}
-
-export async function getStoredEditorPreviewKey(): Promise<string | null> {
-  const keys = await readStoredKeys().catch(() => ({}) as StoredKeyMap);
-  return keys[EDITOR_PREVIEW_KEY] ?? null;
-}
-
-export async function setStoredEditorPreviewKey(key: string | null): Promise<void> {
-  const save = keySaves.then(async () => {
-    const keys = await readStoredKeys();
-    if (key) keys[EDITOR_PREVIEW_KEY] = key;
-    else delete keys[EDITOR_PREVIEW_KEY];
-    await writeCredentialFile(credFile(), JSON.stringify(keys));
-  });
-  keySaves = save.catch(() => undefined);
-  await save;
 }
 
 /**
@@ -1282,12 +1266,6 @@ export async function keyValues(): Promise<string[]> {
   for (const provider of Object.keys(ENV_KEYS) as ProviderId[]) {
     const env = envKey(provider);
     if (env) values.push(env);
-  }
-  const envPreview = process.env.SITEORIGIN_MODEL_DOWNLOAD_KEY?.trim();
-  if (envPreview) values.push(envPreview);
-  else if (!app.isPackaged) {
-    const filePreview = (await fs.readFile(join(app.getAppPath(), '.tmp', 'editor-preview-key'), 'utf8').catch(() => '')).trim();
-    if (/^[a-fA-F0-9]{64}$/u.test(filePreview)) values.push(filePreview);
   }
   // The SiteOrigin AI session's secrets too; reading them never starts a session.
   values.push(
@@ -1363,12 +1341,15 @@ export async function providerStatuses(): Promise<ProviderStatus[]> {
   }
   const locked = keysProblem ? { keysProblem } : {};
   const { local, models } = (await loadSettings()).settings.ai;
-  // The free tier needs no key, so saved keys that can't be read say nothing about it. It can always be chosen; what
-  // it last showed (a test, a chat request) says whether it answered.
+  // The free tier needs no key, so saved keys that can't be read say nothing about it. Until the service opens it is
+  // listed as coming soon and can't be chosen; a development build pointed at a test service offers it. Once it is
+  // offered, what it last showed (a test, a chat request) says whether it answered.
+  const comingSoon = !siteOriginOverride();
   out.push({
     id: 'siteorigin',
     label: PROVIDER_LABELS.siteorigin,
-    configured: true,
+    configured: !comingSoon,
+    ...(comingSoon ? { comingSoon: true } : {}),
     source: null,
     storage: 'local-file',
     models: PROVIDER_MODELS.siteorigin,
@@ -1434,12 +1415,17 @@ export async function localEndpoint(ai?: AppSettings['ai']): Promise<LocalEndpoi
 let siteOriginCheck: ServiceCheck | undefined;
 let session: SiteOriginSession | null = null;
 
+/** A development build's test service for the tier, if one is named: the only way it is offered before it opens. */
+function siteOriginOverride(): string | null {
+  return (!app.isPackaged && serviceOrigin(process.env.SITEORIGIN_HOSTED_AI_URL)) || null;
+}
+
 /**
  * Where the tier is served: the production origin, or in a development build `SITEORIGIN_HOSTED_AI_URL` (an https
  * origin, or http on a loopback address for a fake server), as a test or a staging service needs.
  */
 export function siteOriginOrigin(): string {
-  return (!app.isPackaged && serviceOrigin(process.env.SITEORIGIN_HOSTED_AI_URL)) || SITEORIGIN_AI_ORIGIN;
+  return siteOriginOverride() || SITEORIGIN_AI_ORIGIN;
 }
 
 /** The app's session with the tier, made the first time it is needed; it asks the service for nothing until a request. */

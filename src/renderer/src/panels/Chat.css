@@ -3856,6 +3856,32 @@
   .ai-setup-actions.stacked > .btn {
     width: 100%;
   }
+  /* SiteOrigin AI before it opens: a quiet line under the ways to start, named and marked, never a button. */
+  .ai-setup-soon {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: fit-content;
+    margin: -6px 0 0;
+    margin-inline-start: 10px;
+    padding: 2px 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 12px;
+    color: var(--text-2);
+    cursor: default;
+  }
+  .ai-setup-soon:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+    border-radius: var(--r-sm);
+  }
+  .ai-setup-soon > svg {
+    flex: none;
+    width: 14px;
+    height: 14px;
+  }
   /* Confirming, the choice fills the row and Back sits beside it, so the way out is never further than the way on. */
   .ai-setup.confirming .ai-setup-actions > .btn:first-child {
     flex: 1 1 180px;

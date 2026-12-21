@@ -3454,4 +3454,33 @@
   :is(a[href]:where(:read-only), [data-external-link]):where(:not(:disabled, [aria-disabled='true'])) {
     cursor: pointer;
   }
+  /* A download's progress (the first-run AI setup, Settings' offline models): a quiet track and the accent fill, grey
+     while paused and red once it has stopped, so the bar never says it is moving when it isn't. */
+  progress.meter {
+    appearance: none;
+    display: block;
+    width: 100%;
+    height: 6px;
+    border: none;
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--border);
+    /* The track's own edge, so an empty or barely started bar can still be found (3:1 against the card). */
+    box-shadow: inset 0 0 0 1px var(--border-control);
+  }
+  progress.meter::-webkit-progress-bar {
+    background: var(--border);
+    box-shadow: inset 0 0 0 1px var(--border-control);
+    border-radius: 6px;
+  }
+  progress.meter::-webkit-progress-value {
+    background: var(--accent);
+    border-radius: 6px;
+  }
+  progress.meter.paused::-webkit-progress-value {
+    background: var(--text-3);
+  }
+  progress.meter.stopped::-webkit-progress-value {
+    background: var(--red);
+  }
 }

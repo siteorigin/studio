@@ -56,8 +56,7 @@
   }
   .editor-model-line,
   .editor-model-title,
-  .editor-model-buttons,
-  .editor-model-tag {
+  .editor-model-buttons {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -75,18 +74,13 @@
     flex: 1 1 205px;
     min-width: 0;
   }
-  .editor-model-tag {
-    font-size: 11px;
-    font-weight: 550;
-    color: var(--accent-text);
-    background: var(--accent-soft);
-    padding: 2px 6px;
-    gap: 4px;
-    border-radius: var(--r-sm);
+  /* The time left has a line of its own, above the memory a size needs. */
+  .editor-model-time {
+    display: block;
+    font-variant-numeric: tabular-nums;
   }
-  .editor-model-tag svg {
-    width: 12px;
-    height: 12px;
+  .editor-model-build {
+    color: var(--text-3);
   }
   .editor-model-size {
     font-variant-numeric: tabular-nums;
@@ -95,78 +89,11 @@
   .editor-model-buttons {
     gap: 4px;
   }
-  .editor-models progress {
-    appearance: none;
-    display: block;
-    width: 100%;
-    height: 6px;
-    border: none;
-    border-radius: 6px;
-    overflow: hidden;
-    background: var(--border);
-  }
-  .editor-models progress::-webkit-progress-bar {
-    background: var(--border);
-  }
-  .editor-models progress::-webkit-progress-value {
-    background: var(--accent);
-    border-radius: 6px;
-  }
   .editor-models .editor-model-error {
     color: var(--red);
   }
-  .editor-model-help svg,
-  .editor-model-unlock-link svg {
+  .editor-model-help svg {
     width: 14px;
     height: 14px;
-  }
-  .editor-preview-gate {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    background: color-mix(in srgb, var(--accent-soft) 45%, var(--panel));
-  }
-  .editor-preview-gate-head {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-  }
-  .editor-preview-gate-head > svg {
-    flex: none;
-    width: 16px;
-    height: 16px;
-    margin-top: 2px;
-    color: var(--accent-text);
-  }
-  .editor-preview-gate-head > div {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
-  }
-  .editor-preview-gate-head strong {
-    font-weight: 600;
-    color: var(--text);
-  }
-  .editor-preview-gate-form {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .editor-preview-gate-form .input {
-    min-width: 200px;
-  }
-  .editor-preview-saved-label {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
-    color: var(--text-2);
-  }
-  .editor-preview-saved-label svg {
-    width: 14px;
-    height: 14px;
-    color: var(--accent-text);
   }
 }
