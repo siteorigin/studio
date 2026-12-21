@@ -13,7 +13,7 @@ import { narrowedInspection } from './layout-targets';
 import { slots } from './preview-check';
 import { citeHelp } from './help-tools';
 import { type ResultOutcome, serializeResult, stamp, toolError } from './result';
-import { savedSelection } from './selection-focus';
+import { savedButton, savedSelection } from './selection-focus';
 import { ticksOff } from './task-tools';
 import { outsideOffer } from './theme-update';
 import { editPageCopy } from './section-edit';
@@ -851,8 +851,11 @@ export async function runCalls(
     // the same steering, validation, preview and undo path as a final reply.
     const focus = attempt.current.selectionFocus;
     if (offered && done.toolCalls.length === 1 && outcome.ok && outcome.mutated && outcome.content.ok) {
+      const repair = attempt.buttonRepair;
       const receipt = literalEdit
-        ? 'Replaced the quoted text on this page.'
+        ? repair && repair.revision === attempt.callRevision
+          ? savedButton(repair.text, session.state.pages[repair.target]?.title)
+          : 'Replaced the quoted text on this page.'
         : focus && call.name === focus.name
           ? savedSelection(focus, outcome.content)
           : undefined;

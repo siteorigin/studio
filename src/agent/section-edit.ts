@@ -180,7 +180,7 @@ export interface SectionRead {
   copy?: Addresses;
   /** The whole outline with unrelated content folded for this text edit. */
   focusedCopy?: boolean;
-  /** Exactly one visible field matched the original words of a literal replacement. */
+  /** Exactly one visible field matched a literal replacement or a verified missing button label. */
   replacement?: { nodeId: string; field: string; text: string };
 }
 
@@ -888,9 +888,11 @@ export function missingButtonLabel(before: ProjectState, after: ProjectState, pa
         (node.props[text] ?? label.default) === '' &&
         record(to) &&
         to.type === 'page' &&
+        typeof to.target === 'string' &&
+        Object.hasOwn(after.pages, to.target) &&
         emptyDestination(def, old, text) === link
       )
-        missing.push({ nodeId, action: 'set', field: text, text: copy.label });
+        missing.push({ nodeId, field: text, text: copy.label, target: to.target });
     }
   }
   if (missing.length === 1) return missing[0];
@@ -1056,7 +1058,7 @@ async function oneSectionEdit(
       to !== undefined ||
       values !== undefined)
   )
-    return invalid('Use the offered field containing the original words. Set it to the exact second quoted passage.');
+    return invalid('Set only the offered field to the exact requested words.');
   if (!seen) return wrongContainer(read, field) ?? invalid('Read this section with read_page first.');
   if (read.shared) return setSharedLink(read, seen, a, host, callId);
   const state = host.state(),

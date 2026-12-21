@@ -23,7 +23,15 @@ export interface SelectedGrid {
 // tools. A second action or an instruction about the source order does.
 export function requestedStack(request: string, { layers: children, columnOrder }: SelectedGrid): SelectionFocus | undefined {
   if (request.length > 500 || maskCode(request) !== request) return;
-  const text = withoutQuotedText(request).trim();
+  // The screen size can be in the problem statement. Keep this to a
+  // description followed by one change. A second task needs the full menu.
+  const text = withoutQuotedText(request)
+    .trim()
+    .replace(
+      /^(?:the |my )?(?:phone|mobile) (?:view|layout) (?:is|looks) (?:too )?(?:cramped|narrow|squashed|squeezed|crowded)\.\s+/i,
+      'On phones, '
+    )
+    .replace(/,\s*keeping (?:the )?(?:desktop|wider) layout(?: unchanged)?(?=[.!]|$)/i, '');
   const [action, ...rest] = text
     .split(/[.!?\n]+/)
     .map((part) => part.trim())
@@ -38,7 +46,8 @@ export function requestedStack(request: string, { layers: children, columnOrder 
     ) ||
     rest.some(
       (clause) =>
-        !/^(?:keep|leave|preserve)\b/i.test(clause) ||
+        (!/^(?:keep|leave|preserve)\b/i.test(clause) &&
+          !/^(?:the )?(?:pictures|photos|images) and (?:all )?(?:the )?(?:text|captions|copy) must stay(?: unchanged)?$/i.test(clause)) ||
         /\b(?:also|then|and (?:add|change|set|move|make|delete|remove|edit|adjust|check))\b/i.test(clause)
     )
   )
@@ -115,12 +124,16 @@ function plainName(value: unknown): value is string {
   return typeof value === 'string' && /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ’'?!&()-]{0,69}$/u.test(value);
 }
 
+export function savedButton(words: string, pageTitle: unknown) {
+  const label = plainName(words) ? 'the “' + words + '” button' : 'the button';
+  const title = plainName(pageTitle) ? pageTitle : 'the selected page';
+  return 'Added ' + label + ' and linked it to ' + title + '. Check the link in Preview.';
+}
+
 export function savedSelection(focus: SelectionFocus, receipt: Record<string, unknown>) {
   if (focus.name === 'set_selected_button') {
     if (receipt.page !== focus.button.route || receipt.field !== focus.button.field) return;
-    const label = plainName(focus.button.label) ? 'the “' + focus.button.label + '” button' : 'the button';
-    const title = plainName(receipt.pageTitle) ? receipt.pageTitle : 'the selected page';
-    return 'Added ' + label + ' and linked it to ' + title + '. Check the link in Preview.';
+    return savedButton(focus.button.label, receipt.pageTitle);
   }
   const order = receipt.visualOrder;
   if (receipt.scope !== 'phone' || receipt.columns !== 1 || !Array.isArray(order)) return;

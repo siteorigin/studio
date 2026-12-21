@@ -556,6 +556,17 @@ export function sectionRead(attempt: RunAttempt) {
   const read = latestSectionRead(attempt.items ?? [], authority.kind === 'site' ? attempt.userMsg.text : undefined);
   if (!read || (authority.kind === 'page' && (read.shared || read.pageId !== authority.pageId))) return;
   if (!turnSteers(attempt.msg).length) {
+    const repair = attempt.buttonRepair;
+    if (
+      authority.kind === 'page' &&
+      repair &&
+      repair.revision === read.revision &&
+      repair.pageId === read.pageId &&
+      read.props.get(repair.nodeId)?.[repair.field] === ''
+    ) {
+      read.replacement = repair;
+      return read;
+    }
     read.copy = pageCopyFields(attempt.session.state, read, attempt.userMsg.text);
     if (authority.kind === 'page' && !read.copy && attempt.ad.onDevice && !attempt.teacher)
       read.replacement = quotedField(attempt.session.state, read, attempt.userMsg.text);
@@ -641,7 +652,12 @@ function focusedSelection(attempt: RunAttempt, actual: RunTools): RunTools | und
 // may still supply a nodeId when the tool offers only pageId. Keep its menu
 // read-only if the receipt covers just an unrelated part of the page.
 function focusedPageRead(attempt: RunAttempt, actual: RunTools, pageId: string, partial: boolean): RunTools | undefined {
-  if (turnSteers(attempt.msg).length || attempt.mutated || !actual.tools.some((t) => t.name === 'read_page')) return;
+  if (turnSteers(attempt.msg).length || !actual.tools.some((t) => t.name === 'read_page')) return;
+  // An internal request for a correction starts a new read boundary.
+  // Only offer the assignment after the model has seen the empty field.
+  const repair = attempt.buttonRepair;
+  const refresh = repair?.pageId === pageId && repair.revision === attempt.session.revision;
+  if (attempt.mutated && !refresh) return;
   const page = attempt.session.state.pages[pageId];
   if (!page) return;
   const request = attempt.userMsg.text;
@@ -651,11 +667,16 @@ function focusedPageRead(attempt: RunAttempt, actual: RunTools, pageId: string, 
     copyOnly(request) &&
     requestedOpening(request).lead &&
     requestedCopy(page, request).some((t) => t.field === 'paragraph');
-  if (!(literal && partial) && !story) return;
-  const description = literal
-    ? 'Read this page with pageId alone to find the original quoted wording. Omit nodeId.'
-    : 'Read this page once with pageId alone to find the introduction and story.';
-  const properties = { pageId: { type: 'string', enum: [pageId] } };
+  if (!refresh && !(literal && partial) && !story) return;
+  const description = refresh
+    ? 'Read this section to check the empty button label.'
+    : literal
+      ? 'Read this page with pageId alone to find the original quoted wording. Omit nodeId.'
+      : 'Read this page once with pageId alone to find the introduction and story.';
+  const properties = {
+    pageId: { type: 'string', enum: [pageId] },
+    ...(refresh ? { nodeId: { type: 'string', enum: [repair.nodeId] } } : {})
+  };
   return {
     ...actual,
     tools: actual.tools
@@ -722,19 +743,22 @@ export function runTools(attempt: RunAttempt): RunTools {
     const authority = sectionEditAuthority(attempt);
     if (authority?.kind === 'site') actual.sharedLinks = true;
     const read = sectionRead(attempt);
-    if (authority?.kind === 'page') {
+    if (authority?.kind === 'page' && (!read?.replacement || read.revision !== attempt.session.revision)) {
       const first = focusedPageRead(attempt, actual, authority.pageId, !read?.wholePage || read.revision !== attempt.session.revision);
       if (first) return first;
     }
     if (read && read.revision === attempt.session.revision) {
       if (read.replacement) {
         const { nodeId, field } = read.replacement;
-        const description = 'Set the matching field to the exact second quoted passage. Only this field contains the original wording.';
+        const label = read.replacement === attempt.buttonRepair;
+        const description = label
+          ? 'Set the empty button label to the exact words requested. Keep its page link.'
+          : 'Set the matching field to the exact second quoted passage. Only this field contains the original wording.';
         const properties = {
           nodeId: { type: 'string', enum: [nodeId] },
           action: { type: 'string', enum: ['set'] },
           field: { type: 'string', enum: [field] },
-          text: { type: 'string' }
+          text: label ? { type: 'string', enum: [read.replacement.text] } : { type: 'string' }
         };
         return {
           ...actual,

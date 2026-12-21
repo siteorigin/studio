@@ -2143,6 +2143,11 @@ describe('SiteOrigin Studio’s own model loader', () => {
     const order = ['Collage', 'Note', 'Frame', 'Day'];
     expect(before.pages[id].nodes.n_frames).toMatchObject({ children: ['n_collage', 'n_frame', 'n_note', 'n_day'] });
     expect(layout(text)).toMatchObject({ pairs: true, columnOrder: order });
+    const small = 'The mobile layout is cramped. Stack each picture with its text, keeping the desktop layout.';
+    expect(layout(small)).toMatchObject({ pairs: true, columnOrder: order });
+    expect(layout(small + ' The pictures and text must stay.')).toMatchObject({ pairs: true, columnOrder: order });
+    expect(layout(small + ' Change the colors too.')).toBeUndefined();
+    expect(layout('Change the phone layout. Stack each picture with its text and crop the photos.')).toBeUndefined();
     const shifted = structuredClone(before);
     shifted.pages[id].nodes.n_day.styles = { base: { order: -1 } };
     expect(phoneStackRequest(shifted, selection, text)).not.toHaveProperty('columnOrder');
@@ -2201,12 +2206,19 @@ describe('SiteOrigin Studio’s own model loader', () => {
           : [{ response: claim }])
       ],
       repair ? 'completed' : 'partial',
-      'The new button now has the right words.'
+      'The button label is still empty.'
     );
     expect(bodies[3].messages.at(-1)?.content).toContain('primaryLabel');
     expect(bodies[3].messages.at(-1)?.content).toContain(label);
     expect(message?.text).not.toContain(claim);
-    if (!repair) {
+    expect(bodies[3].tools.map((t) => t.function.name).sort()).toEqual(['read_page', 'request_clarification']);
+    if (repair) {
+      expect(bodies[4].tools.map((t) => t.function.name).sort()).toEqual(['edit_section', 'request_clarification']);
+      expect(bodies).toHaveLength(5);
+      expect(message?.text).toContain('“Meet the makers” button');
+      expect(message?.text).toContain('linked it to About');
+      expect(message?.text).not.toContain('still empty');
+    } else {
       expect(bodies).toHaveLength(4);
       expect(message?.result?.summary).toContain('button label is empty');
       expect(message?.result?.incomplete).toBe(true);
@@ -2214,6 +2226,34 @@ describe('SiteOrigin Studio’s own model loader', () => {
     const expected = structuredClone(before);
     Object.assign((expected.pages[id].nodes[nodeId] as InstanceNode).props, {
       primaryLabel: repair ? label : '',
+      primaryLink: { type: 'page', target: about.id }
+    });
+    expect(session.state).toEqual(expected);
+    expect((await undo()).ok).toBe(true);
+    expect(session.state).toEqual(before);
+  });
+
+  it('limits the second attempt to the requested label and leaves the saved destination alone', async () => {
+    const { session, id, send } = await offlineEditor('local-2b', false, true, true, true, { emptyButton: true });
+    const before = structuredClone(session.state);
+    const nodeId = before.pages[id].rootIds[0];
+    const about = Object.values(before.pages).find((p) => p.route === '/about/')!;
+    const read = { name: 'read_page', args: { pageId: id, nodeId } };
+    const set = (id: string, field: string, text: string) => ({ id, name: 'edit_section', args: { nodeId, action: 'set', field, text } });
+    const { bodies, undo, message } = await send('Add a “Join us” button linked to About.', { scope: 'page' }, [
+      { id: 'read', ...read },
+      set('link', 'primaryLink', about.route),
+      { response: 'It is ready.' },
+      { id: 'refresh', ...read },
+      set('wrong', 'heading', 'Join us'),
+      set('label', 'primaryLabel', 'Join us')
+    ]);
+    expect(bodies).toHaveLength(6);
+    expect(JSON.parse(bodies[5].messages.at(-1)!.content)).toMatchObject({ ok: false, revision: 1 });
+    expect(message?.text).toContain('“Join us” button');
+    const expected = structuredClone(before);
+    Object.assign((expected.pages[id].nodes[nodeId] as InstanceNode).props, {
+      primaryLabel: 'Join us',
       primaryLink: { type: 'page', target: about.id }
     });
     expect(session.state).toEqual(expected);

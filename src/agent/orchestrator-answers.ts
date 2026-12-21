@@ -326,6 +326,7 @@ async function checkChanges(attempt: RunAttempt): Promise<Round> {
       msg.text = attempt.finalText = '';
       if (!attempt.copyNudged && !attempt.declinedLocalChange && roomToFix(attempt)) {
         attempt.copyNudged = true;
+        attempt.buttonRepair = { ...button, pageId: limitedTo, revision: session.revision };
         owner.setStatus(run, 'running');
         addActivity(attempt, 'Checking the button label', 'completeness').status = 'done';
         items.push({
@@ -333,8 +334,11 @@ async function checkChanges(attempt: RunAttempt): Promise<Round> {
           text:
             'The page link was saved, but the button label is empty. Keep the destination. Read the section with read_page ' +
             JSON.stringify({ pageId: limitedTo, nodeId: button.nodeId }) +
-            ' then set the requested label with edit_section ' +
-            JSON.stringify(button)
+            ' to check the empty field ' +
+            button.field +
+            '. The requested label is ' +
+            JSON.stringify(button.text) +
+            '.'
         });
         return nextStep(attempt);
       }
