@@ -544,7 +544,8 @@ export function EditorModels({
                     <p id="editor-context-note">
                       The limit includes the request and reply. A full window uses about{' '}
                       {memoryGB(editorCacheBytes(contextModel, status.contextWindow))} of cache with {localStudentName(contextModel)}. Short
-                      edits use less. Long requests take longer to read. Changing the limit clears the cache and keeps your chat.
+                      edits use less. For long documents, the first read can take minutes. Keep Thinking off to reuse the cache on
+                      follow-ups. Changing the limit clears the cache and keeps your chat.
                     </p>
                   </div>
                 )}

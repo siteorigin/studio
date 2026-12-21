@@ -496,7 +496,10 @@ if (!live && !source) {
             assert.equal(state.contextWindow, 262144);
             assert.ok(await window.isEnabled());
             assert.equal(await window.inputValue(), '262144');
-            assert.match(await session.win.locator('#editor-context-note').innerText(), /2[.,]3 GB of cache with Studio One Large/u);
+            const note = await session.win.locator('#editor-context-note').innerText();
+            assert.match(note, /2[.,]3 GB of cache with Studio One Large/u);
+            assert.match(note, /first read can take minutes/u);
+            assert.match(note, /Thinking off/u);
           }, 120000);
           assert.equal(pin(target), before);
           await window.evaluate((el) => el.scrollIntoView({ block: 'center' }));
