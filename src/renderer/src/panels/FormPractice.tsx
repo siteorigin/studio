@@ -303,7 +303,7 @@ export function FormPractice({
         <Mail aria-hidden="true" />
         <p className="form-practice-title" id={titleId}>
           <strong>Form sends are practice in Preview.</strong>
-          {!folded && <> {sentNote}</>}
+          {(!folded || !outcome) && <> {sentNote}</>}
         </p>
         {folded && outcome && (
           <span ref={foldedLead} className="form-practice-lead" data-tone={outcome.tone} data-kind={last?.kind} aria-hidden="true">

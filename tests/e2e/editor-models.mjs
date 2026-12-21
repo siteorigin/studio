@@ -21,6 +21,7 @@ if (!live && !source) {
   const folder = join(WORK, 'userdata', 'editor-models');
   const server = await new MockOpenAIServer().start();
   const sizes = ['local-0.8b', 'local-2b', 'local-4b'];
+  const names = { 'local-0.8b': 'Studio One Small', 'local-2b': 'Studio One Standard', 'local-4b': 'Studio One Large' };
   const largest = sizes.at(-1);
   let session;
   const pin = (target) => {
@@ -57,7 +58,7 @@ if (!live && !source) {
       });
     }
     await win.waitForSelector('.welcome');
-    await win.getByRole('button', { name: /^Offline editor/ }).waitFor({ timeout: 15000 });
+    await win.getByRole('button', { name: /^AI assistant/ }).waitFor({ timeout: 15000 });
   };
   const finish = async () => {
     const { app, errors } = session;
@@ -112,10 +113,15 @@ if (!live && !source) {
   };
   const settings = async () => {
     const { win } = session;
-    await win.getByRole('button', { name: /^Offline editor/ }).click();
+    await win.locator('.welcome-foot').getByRole('button', { name: 'App settings' }).click();
+    await win.getByRole('dialog', { name: 'App settings' }).getByRole('tab', { name: 'AI assistant' }).click();
     await row(sizes[0]).waitFor();
     assert.equal(await win.locator('[data-editor-model]').count(), sizes.length);
-    assert.equal(await win.locator('.editor-model-intro > strong').innerText(), 'SiteOrigin Studio One');
+    assert.equal(await win.locator('#editor-model-title').innerText(), 'Studio One, on this computer');
+    assert.equal(await win.locator('.editor-model-intro strong').innerText(), 'SiteOrigin’s own AI');
+    await advanced();
+    const build = await win.locator('.editor-model-build').innerText();
+    await win.locator('.editor-model-options summary').click();
     const { memory } = await status();
     assert.ok(memory.total > 0 && memory.available >= 0 && memory.available <= memory.total);
     assert.match(await win.locator('.editor-model-memory').innerText(), /GB of memory.*available/u);
@@ -124,8 +130,8 @@ if (!live && !source) {
       ['local-2b', '2B'],
       ['local-4b', '4B']
     ]) {
-      assert.equal(await row(target).locator('.editor-model-title strong').innerText(), 'Studio One ' + size);
-      assert.ok((await row(target).innerText()).includes('Qwen3.5 ' + size));
+      assert.equal(await row(target).locator('.editor-model-title strong').innerText(), names[target]);
+      assert.ok(build.includes('Qwen3.5 ' + size));
       await row(target).scrollIntoViewIfNeeded();
       const layout = await row(target).evaluate((card) => {
         const box = card.getBoundingClientRect();
@@ -139,10 +145,16 @@ if (!live && !source) {
     }
     assert.match(await win.locator('.editor-models').innerText(), /Apache 2\.0/u);
   };
+  const openOptions = async (win) => {
+    const options = win.getByRole('button', { name: /^Model options/ });
+    await options.waitFor();
+    if ((await options.getAttribute('aria-expanded')) === 'false') await options.click();
+  };
   const edit = async (target, restarted, label, precision = 'q6') => {
     const { win } = session;
     const stamp = target + '-' + (label ?? (restarted ? 'restart' : 'first'));
     const { initial, hero, heading, snapshot, send, messages } = await headingChat(win, join(WORK, stamp));
+    await openOptions(win);
     const thinking = win.getByRole('switch', { name: 'Thinking', exact: true });
     await thinking.waitFor();
     if (target === sizes[0] && !restarted && !label) {
@@ -159,7 +171,7 @@ if (!live && !source) {
     const last = (await messages()).at(-1);
     assert.equal(last.model.provider, 'local');
     assert.equal(last.model.id, 'siteorigin-qwen3.5-' + target.slice(6));
-    assert.equal(last.model.label, 'Studio One ' + target.slice(6).toUpperCase());
+    assert.equal(last.model.label, names[target]);
     assert.equal(answer.canUndo, true);
     assert.equal(find(await status(), target, precision).inMemory, true);
     assert.equal((await status()).activePrecision, precision);
@@ -252,6 +264,7 @@ if (!live && !source) {
       assert.deepEqual(await snapshot(), initial);
       assert.equal(answer.usage?.reasoningTokens, undefined);
       await screenshot(target + '-ask');
+      await openOptions(win);
       const thinking = win.getByRole('switch', { name: 'Thinking', exact: true });
       await thinking.waitFor();
       assert.equal(await thinking.getAttribute('aria-checked'), 'false');
@@ -263,6 +276,7 @@ if (!live && !source) {
     step(`remember Thinking for a new offline chat, edit and undo with ${target}`);
     {
       const { initial, hero, snapshot, send, messages } = await headingChat(win, join(WORK, target + '-thinking'));
+      await openOptions(win);
       const thinking = win.getByRole('switch', { name: 'Thinking', exact: true });
       await thinking.waitFor();
       assert.equal(await thinking.getAttribute('aria-checked'), 'true');

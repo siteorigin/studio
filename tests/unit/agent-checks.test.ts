@@ -403,6 +403,22 @@ describe('the project diagnostics in the editor context (#757)', () => {
     expect(editorContext(env.adapter.requests[0])).not.toHaveProperty('diagnostics');
   });
 
+  it('identifies starter copy as examples when drafting, without treating it as a diagnostic or quoting user text as a task', async () => {
+    const env = await setup([() => finish('A short draft.'), () => finish('Done.')]);
+    const home = env.session.state.site.homePageId;
+    const samples = env.session.diagnostics().filter((d) => isSampleFinding(d) && d.owner?.id === home);
+    expect(samples.length).toBeGreaterThan(0);
+    await env.run('Rewrite the introduction and team story.', pageCtx(home, 'Home', { scope: 'page' }));
+    expect(editorContext(env.adapter.requests[0]).copySource).toContain('sample wording');
+    expect(editorContext(env.adapter.requests[0])).not.toHaveProperty('diagnostics');
+    await env.run('Where is the placeholder “Rewrite the introduction”?', pageCtx(home, 'Home', { mode: 'ask' }));
+    const current = env.adapter.requests
+      .at(-1)!
+      .items.filter((item) => item.kind === 'user')
+      .at(-1);
+    expect(editorContext({ items: [current] })).not.toHaveProperty('copySource');
+  });
+
   it('cuts a long list to its room and says how many of each it left out', async () => {
     // A small window gives the list little room, while the request still fits.
     const env = await setup([() => finish('Done.')], { capabilities: { contextWindowTokens: 40_000 } });

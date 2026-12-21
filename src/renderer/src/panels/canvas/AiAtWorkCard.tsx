@@ -11,7 +11,7 @@ import type { CanvasBars } from './useCanvasFoot';
 
 /** What the AI is doing, over the page it is doing it to. */
 export function AiAtWorkCard(canvas: { ai: AiAtWork; bars: CanvasBars }) {
-  const { runStatus, askedInView, reviewing, reading, capturing, keeping, activeRunId, asked } = canvas.ai;
+  const { runStatus, runInView, reviewing, reading, capturing, keeping, activeRunId, asked } = canvas.ai;
   const { runRef } = canvas.bars;
   const stop = (how?: StopMode) => {
     // That request, and its thread as it is now (it may end before the thread opens): the chat goes back to it, where
@@ -23,7 +23,7 @@ export function AiAtWorkCard(canvas: { ai: AiAtWork; bars: CanvasBars }) {
 
   return (
     <>
-      {runStatus && !askedInView && !(runStatus === 'awaiting-input' && reviewing) && (
+      {runStatus && !runInView && !(runStatus === 'awaiting-input' && reviewing) && (
         // What the AI is doing, as a status card of the canvas notices: the spinner while it works, its phase first, and
         // what that leaves you free to do after it. No live region of its own: the chat (from outside the dock) and the
         // toolbar's save state already say each phase, wherever focus is. It never takes focus; Stop (which undoes an

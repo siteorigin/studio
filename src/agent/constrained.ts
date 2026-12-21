@@ -41,6 +41,9 @@ export function finishHint(
     [
       'set_selected_text',
       'set_selected_style',
+      'set_selected_button',
+      'set_selected_colors',
+      'stack_selected_grid',
       'update_selected_props',
       'edit_selected_list',
       'edit_selected_table',

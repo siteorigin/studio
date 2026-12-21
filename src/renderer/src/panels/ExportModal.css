@@ -1855,8 +1855,7 @@
     font-size: 12px;
     color: var(--text-2);
   }
-  /* Carrying the sample count, the quieter line is a sentence of its own on its own line; a short "Optional." alone
-     still runs on after the lead. */
+  /* Optional suggestions follow the visitor review on their own line. */
   .publish-checks-also.is-own-line {
     display: block;
     text-wrap: pretty;

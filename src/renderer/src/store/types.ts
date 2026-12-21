@@ -365,6 +365,8 @@ export interface Toast {
   history?: true;
   /** About a choice made in the workspace in front of the author: it goes once they leave that workspace (toastHere). */
   here?: true;
+  /** A manual action blocked by the current AI edit. Retired as soon as that block changes. */
+  aiBusy?: true;
   /** Says a live session's guests left notes (lib/note-notices.ts): gone for good once retired (`guestNotesRetired`). */
   guestNotes?: true;
   /** The fields whose typed value this error refused (see toastRefusal), each with that commit's place among the

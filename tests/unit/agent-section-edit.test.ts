@@ -1,6 +1,22 @@
+import { addTeamStory } from './helpers/team-story';
 import { describe, expect, it, vi } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
-import { editSection, latestSectionRead, sectionEditProperties, sharedPageHint, EDIT_SECTION_ARGS } from '@agent/section-edit';
+import {
+  quotedField,
+  draftingView,
+  focusPageCopy,
+  editPageCopy,
+  editSection,
+  latestSectionRead,
+  sectionEditProperties,
+  sharedPageHint,
+  pageCopyHint,
+  pageCopyFields,
+  rewritePageCopy,
+  EDIT_SECTION_ARGS
+} from '@agent/section-edit';
+import { starterPartMarks } from '@shared/starter-parts';
+import { fieldQuotes, quotedReplacement } from '@agent/quoted-text';
 import { itemPositionHint } from '@agent/local-items';
 import { newMacroMemory } from '@agent/macros';
 import { executeTool, type ToolHost } from '@agent/tools';
@@ -41,6 +57,411 @@ async function example(whole = false, prepare?: (state: ProjectState) => void) {
   const send = (params: Record<string, unknown>) => editSection(EDIT_SECTION_ARGS.parse({ nodeId: node.id, ...params }), host, 'edit');
   return { apply, host, history, node, after, receipt, send, stale: () => revision++, list: node.props.points as ListItem[] };
 }
+
+describe('independent text fields from one page read', () => {
+  it('recognizes literal replacements with contractions and keeps the exact typography of quoted copy', () => {
+    const command = "Could you replace the heading 'Can we help?' on this page with 'Let's get started'?";
+    expect(quotedReplacement(command, 'Home')).toEqual({ original: 'Can we help?', text: "Let's get started" });
+    expect(quotedReplacement('Change ‘It’s time’ to ‘We’re open’.', 'Home')).toEqual({ original: 'It’s time', text: 'We’re open' });
+    expect(fieldQuotes('Set “Read the ‘Late Night’ menu” here')[0].value).toBe('Read the ‘Late Night’ menu');
+    expect(fieldQuotes("Don't change the visitor's address.")).toEqual([]);
+    expect(quotedReplacement("Should I change 'Here' to 'There'?", 'Home')).toBeUndefined();
+    expect(quotedReplacement("Set 'This' to 'That' and change 'Then' to 'When'.", 'Home')).toBeUndefined();
+    expect(quotedReplacement("On News, replace 'This' with 'That'.", 'Home')).toBeUndefined();
+  });
+
+  it('checks a quoted replacement against exactly one current text field before any write', async () => {
+    const { host, history, node, send, apply, after } = await example(true);
+    const state = host.state();
+    const read = latestSectionRead(history)!;
+    const before = node.props.heading;
+    const next = 'A table by the window';
+    const request = 'On Home, change “' + before + '” to “' + next + '”. Keep everything else.';
+    const replacement = quotedField(state, read, request);
+    expect(replacement).toEqual({ nodeId: node.id, field: 'heading', text: next });
+    expect(quotedField(state, read, request.replace('change', 'do not change'))).toBeUndefined();
+    expect(quotedField(state, read, request + ' Also edit the footer.')).toBeUndefined();
+    expect(quotedField(state, { ...read, wholePage: false }, request)).toBeUndefined();
+    expect(quotedField(state, read, request.replace('Home', 'Other'))).toBeUndefined();
+    const view = draftingView(state, history, request, true);
+    const item = view.at(-1)!;
+    if (item.kind !== 'tool_result') throw Error('Missing read');
+    expect(JSON.parse(item.content)).toMatchObject({ matchingField: { nodeId: node.id, field: 'heading', text: before } });
+    expect(latestSectionRead(history)).toEqual(read);
+    expect(draftingView(state, history, request + ' Also change the hero.', true)).toBe(history);
+    const hero = state.pages[read.pageId].rootIds[0];
+    const duplicate = new Map(read.props).set(hero, { heading: before });
+    expect(quotedField(state, { ...read, props: duplicate }, request)).toBeUndefined();
+    const hidden = structuredClone(state);
+    (hidden.pages[read.pageId].nodes[hero] as InstanceNode).props.heading = before;
+    expect(quotedField(hidden, read, request)).toBeUndefined();
+    host.sectionRead = () => ({ ...read, replacement });
+    const exact = { action: 'set', field: 'heading', text: next };
+    expect(await send({ ...exact, nodeId: hero })).toMatchObject({ ok: false });
+    expect(await send({ ...exact, field: 'lead' })).toMatchObject({ ok: false });
+    expect(await send({ ...exact, text: 'A new table' })).toMatchObject({ ok: false });
+    expect(apply).not.toHaveBeenCalled();
+    expect(await send(exact)).toMatchObject({ ok: true });
+    expect(after().props.heading).toBe(next);
+  });
+
+  function set(id: string, nodeId: string, text: string, field = 'heading') {
+    return { name: 'edit_section', id, arguments: JSON.stringify({ action: 'set', nodeId, field, text }) };
+  }
+
+  async function siblings() {
+    const editor = await example();
+    const { host, node, history, receipt } = editor;
+    const state = host.state();
+    const page = state.pages[state.site.homePageId];
+    const hero = page.rootIds[0];
+    const args = { pageId: page.id, nodeId: hero };
+    const other = await executeTool('read_page', JSON.stringify(args), host, 'hero');
+    expect(other.ok).toBe(true);
+    const reads = [
+      { name: 'read_page', id: 'hero', arguments: JSON.stringify(args) },
+      { name: 'read_page', id: 'read', arguments: JSON.stringify({ pageId: page.id, nodeId: node.id }) }
+    ];
+    const first = { kind: 'tool_result', name: 'read_page', callId: 'hero', content: JSON.stringify(other.content) } as const;
+    history.splice(0, 1, { kind: 'assistant', text: '', toolCalls: reads }, first, receipt);
+    return { ...editor, first, hero, page, calls: [set('a', hero, 'First title'), set('b', node.id, 'Second title')] };
+  }
+
+  it.each([true, false])('saves an empty button slot and real page destination together, link first %s', async (linkFirst) => {
+    const { host, apply, send } = await example(true, (state) => {
+      const page = state.pages[state.site.homePageId];
+      const hero = page.nodes[page.rootIds[0]] as InstanceNode;
+      Object.assign(hero.props, { primaryLabel: '', primaryLink: { type: 'none', target: '' } });
+    });
+    const before = structuredClone(host.state());
+    const page = before.pages[before.site.homePageId];
+    const nodeId = page.rootIds[0];
+    const about = Object.values(before.pages).find((p) => p.route === '/about/')!;
+    const label = set('label', nodeId, 'Meet the team', 'primaryLabel');
+    const link = (to: string) => set('link', nodeId, to, 'primaryLink');
+    const calls = (to: string) => (linkFirst ? [link(to), label] : [label, link(to)]);
+    expect(await send(JSON.parse(label.arguments))).toMatchObject({
+      ok: false,
+      content: { error: { message: expect.stringContaining('no destination') } }
+    });
+    for (const bad of ['', '/missing/', '/about/#part', 'https://example.net/'])
+      expect(await editPageCopy(calls(bad), host)).toMatchObject([{ ok: false }, { ok: false }]);
+    expect(apply).not.toHaveBeenCalled();
+    expect(host.state()).toEqual(before);
+    const result = await editPageCopy(calls(about.route), host);
+    expect(result).toMatchObject([
+      { ok: true, mutated: true, content: { linkedButton: true, revision: 3 } },
+      { ok: true, content: { linkedButton: true, revision: 3 } }
+    ]);
+    expect(result![linkFirst ? 0 : 1].content).toMatchObject({ target: about.id, destination: about.route, field: 'primaryLink' });
+    expect(apply).toHaveBeenCalledTimes(1);
+    const expected = structuredClone(before);
+    const hero = expected.pages[page.id].nodes[nodeId] as InstanceNode;
+    hero.props.primaryLabel = 'Meet the team';
+    hero.props.primaryLink = { type: 'page', target: about.id };
+    expect(host.state()).toEqual(expected);
+  });
+
+  it('keeps an existing or unrelated destination outside a batch of text edits', async () => {
+    const { host, apply } = await example(true);
+    const state = host.state();
+    const page = state.pages[state.site.homePageId];
+    const id = page.rootIds.at(-1)!;
+    const link = set('link', id, '/about/', 'primaryLink');
+    for (const target of [id, page.rootIds[0]]) {
+      const label = set('label', target, 'Meet the team', 'primaryLabel');
+      expect(await editPageCopy([label, link], host)).toBeUndefined();
+    }
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('joins focused sibling reads in one response, commits the exact requested properties once and rejects stale evidence', async () => {
+    const { host, apply, history, node, hero, after, page, calls } = await siblings();
+    expect([...latestSectionRead(history)!.props.keys()]).toEqual([hero, node.id]);
+    const saved = await editPageCopy(calls, host);
+    expect(saved).toMatchObject([
+      { ok: true, mutated: true, content: { nodeId: hero, field: 'heading', revision: 3 } },
+      { ok: true, content: { nodeId: node.id, field: 'heading', revision: 3 } }
+    ]);
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply.mock.calls[0][0]).toHaveLength(2);
+    expect(host.state().pages[page.id].nodes[hero]).toMatchObject({ props: { heading: 'First title' } });
+    expect(after().props).toEqual({ ...node.props, heading: 'Second title' });
+    expect(await editPageCopy(calls, host)).toBeUndefined();
+  });
+
+  it('does not join different turns, call IDs, revisions, errors or pages', async () => {
+    const { history, first, node, hero, calls, host, apply } = await siblings();
+    for (const earlier of [
+      { ...first, callId: 'other' },
+      { ...first, isError: true },
+      { ...first, content: JSON.stringify({ ...JSON.parse(first.content), revision: 1 }) },
+      { ...first, content: JSON.stringify({ ...JSON.parse(first.content), owner: { kind: 'page', id: 'elsewhere' } }) }
+    ]) {
+      history[1] = earlier;
+      expect([...latestSectionRead(history)!.props.keys()]).toEqual([node.id]);
+      expect(await editPageCopy(calls, host)).toBeUndefined();
+    }
+    history[1] = first;
+    history.splice(2, 0, { kind: 'user', text: 'Look at the second one.' });
+    expect(latestSectionRead(history)!.props.has(hero)).toBe(false);
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('refuses the entire group for a duplicated target or a field that has changed since it was read', async () => {
+    const { calls, host, node, apply, hero } = await siblings();
+    expect(await editPageCopy([calls[0], set('c', hero, 'Conflicting title')], host)).toMatchObject([{ ok: false }, { ok: false }]);
+    node.props.heading = 'An unobserved heading';
+    expect(await editPageCopy(calls, host)).toMatchObject([{ ok: false }, { ok: false }]);
+    expect(await editPageCopy([calls[0], set('x', node.id, 'Go here', 'image')], host)).toBeUndefined();
+    expect(await editPageCopy([calls[0], { ...calls[1], name: 'apply_operations' }], host)).toBeUndefined();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  async function storyPage() {
+    return example(true, addTeamStory);
+  }
+
+  it('returns observed paragraph IDs when a set names the container, without leaving half a rewrite', async () => {
+    const { node, host, history, apply, send, after } = await storyPage();
+    const read = latestSectionRead(history)!;
+    const request = 'Replace the team story. Remove the old names and quote.';
+    const hint = pageCopyHint(host.state(), read, request);
+    expect(hint).toContain('n_story field paragraph');
+    expect(hint).toContain('n_aside field text');
+    expect(hint).not.toMatch(/Lee|Uma|Get a quote|n_layout/);
+    expect(pageCopyHint(host.state(), { ...read, props: new Map() }, request)).toBe('');
+    expect(pageCopyHint(host.state(), read, 'Set the heading. Keep the team story.')).toBe('');
+    const heading = set('a', node.id, 'Finding a fit');
+    const bad = set('b', 'n_layout', 'We measure the cloth together.', 'paragraph');
+    expect(await editPageCopy([heading, bad], host)).toMatchObject([{ ok: false }, { ok: false }]);
+    expect(await send(JSON.parse(bad.arguments))).toMatchObject({
+      ok: false,
+      content: { error: { message: expect.stringContaining('n_story') } }
+    });
+    expect(apply).not.toHaveBeenCalled();
+    const saved = await editPageCopy(
+      [heading, set('b', 'n_story', 'We measure the cloth together.', 'paragraph'), set('c', 'n_aside', '', 'text')],
+      host
+    );
+    expect(saved).toMatchObject([{ ok: true }, { ok: true }, { ok: true }]);
+    expect(apply).toHaveBeenCalledOnce();
+    expect(after().props.heading).toBe('Finding a fit');
+    expect(host.state().pages[read.pageId].nodes.n_aside).toMatchObject({ text: '' });
+    expect(host.state().pages[read.pageId].nodes.n_a).toMatchObject({ text: 'We measure the cloth together.' });
+  });
+
+  it('keeps a focused rewrite tied to the visible page and revision, without nearby sample copy', async () => {
+    const { host, history, receipt, node } = await storyPage();
+    const state = host.state();
+    const read = latestSectionRead(history)!;
+    const request = 'Rewrite the headline and team story with a title and two short paragraphs. Remove the old names and quote.';
+    const result = focusPageCopy(state, read.pageId, receipt, request);
+    if (result.kind !== 'tool_result') throw Error('Expected a receipt');
+    const shown = JSON.parse(result.content);
+    expect(shown.focusedCopy).toBe(true);
+    expect(shown.sections.map((s: { id: string }) => s.id)).toEqual(state.pages[read.pageId].rootIds);
+    const focused = latestSectionRead([result])!;
+    expect(focused.revision).toBe(read.revision);
+    expect(focused.props.has(node.id)).toBe(false);
+    expect(focused.props.get('n_story')).toEqual({ paragraph: 'Lee measures for Uma' });
+    expect(focused.props.get('n_aside')).toEqual({ text: 'Get a quote.' });
+    expect(pageCopyFields(state, focused, request)).toEqual(pageCopyFields(state, read, request));
+    expect(focusPageCopy(state, 'another', receipt, request)).toBe(receipt);
+    expect(focusPageCopy(state, read.pageId, receipt, request + ' Check the layout.')).toBe(receipt);
+    expect(focusPageCopy(state, read.pageId, receipt, 'Rewrite the introduction.')).toBe(receipt);
+    const shortened = { ...receipt, content: receipt.content.replace('Lee', 'L…') };
+    expect(focusPageCopy(state, read.pageId, shortened, request)).toBe(shortened);
+  });
+
+  it('keeps the read receipt while excluding untouched sample text from a fresh draft', async () => {
+    const { host, history, receipt } = await storyPage();
+    const state = host.state();
+    const { pageId } = latestSectionRead(history)!;
+    const request = 'Rewrite the headline and team story with two short paragraphs about fitting a suit. Remove the old names and quote.';
+    state.manifest.starterParts = starterPartMarks(state);
+    const items = [focusPageCopy(state, pageId, receipt, request)];
+    const view = draftingView(state, items, request);
+    const sent = view.at(-1);
+    if (sent?.kind !== 'tool_result') throw Error('Missing read.');
+    expect(JSON.parse(sent.content)).toMatchObject({
+      owner: { kind: 'page', id: pageId },
+      starterFields: {
+        paragraph: { nodeId: 'n_story', action: 'replace' },
+        quote: { nodeId: 'n_aside', action: 'clear' }
+      }
+    });
+    expect(sent.content).not.toMatch(/Lee|Uma|Get a quote/);
+    expect(latestSectionRead(items)?.props.get('n_story')).toEqual({ paragraph: 'Lee measures for Uma' });
+    expect(latestSectionRead(view)).toBeUndefined();
+    expect(draftingView(state, items, request.replace(' about fitting a suit', ''))).toBe(items);
+    expect(draftingView(state, items, request + ' Review the layout.')).toBe(items);
+    const changed = state.pages[pageId].nodes.n_a;
+    if (changed.kind !== 'text') throw Error('Missing text.');
+    changed.text = 'Robin';
+    expect(draftingView(state, items, request)).toBe(items);
+  });
+
+  it('offers a two-paragraph draft in place of the whole sample passage only on an untouched starter', async () => {
+    const { host, history, receipt } = await storyPage();
+    const state = host.state();
+    const read = latestSectionRead(history)!;
+    const ask = 'Write us a headline and two paragraphs about tailoring a winter coat. ';
+    const replace = 'Replace the sample team names, roles and quote together.';
+    const request = ask + replace;
+    const fields = (text: string) => pageCopyFields(state, read, text);
+    expect(fields(request)?.quote?.clear).toBeUndefined();
+    state.manifest.starterParts = starterPartMarks(state);
+    expect(fields(request)).toMatchObject({
+      heading: { field: 'heading' },
+      introduction: { field: 'lead' },
+      paragraph: { removeNames: ['Lee', 'Uma'] },
+      quote: { clear: true }
+    });
+    const items = [focusPageCopy(state, read.pageId, receipt, request)];
+    const sent = draftingView(state, items, request).at(-1);
+    if (sent?.kind !== 'tool_result') throw Error('Missing read.');
+    expect(JSON.parse(sent.content).starterFields.quote.action).toBe('clear');
+    expect(sent.content).not.toMatch(/Lee|Uma|Get a quote/);
+    for (const other of [
+      'Change the team paragraph and rewrite the quote.',
+      'Replace the sample names and quote with “Measure twice.”',
+      'Replace the sample names and quote. Write a new quote.',
+      'Replace the sample names. Keep the quote.',
+      'Replace the sample names and quote. Keep the introduction.',
+      'Replace the sample names and quote. Add a button.'
+    ])
+      expect(fields(ask + other)?.quote?.clear).toBeUndefined();
+    const changed = state.pages[read.pageId].nodes.n_a;
+    if (changed.kind !== 'text') throw Error('Missing text.');
+    changed.text = 'Robin';
+    expect(fields(request)?.quote?.clear).toBeUndefined();
+  });
+
+  it('offers one complete copy change for a fresh, unambiguous read and checks every target before committing', async () => {
+    const { host, history, apply } = await storyPage();
+    const state = host.state(),
+      read = latestSectionRead(history)!;
+    const request = 'Replace the headline, introduction and team paragraph. Remove the old names and quote.';
+    const target = pageCopyFields(state, read, request);
+    expect(target).toMatchObject({
+      heading: { nodeId: state.pages[read.pageId].rootIds[0], field: 'heading' },
+      introduction: { field: 'lead' },
+      paragraph: { nodeId: 'n_story', field: 'paragraph', removeNames: ['Lee', 'Uma'] },
+      quote: { nodeId: 'n_aside', field: 'text', clear: true }
+    });
+    expect(pageCopyFields(state, read, 'Replace just the heading.')).toBeUndefined();
+    const limited = pageCopyFields(state, read, 'Rewrite the team paragraph. Remove the quote. Keep the heading and introduction.');
+    expect(Object.keys(limited!)).toEqual(['paragraph', 'quote']);
+    expect(pageCopyFields(state, { ...read, confirmRoute: true }, request)).toBeUndefined();
+    expect(pageCopyFields(state, { ...read, wholePage: false }, request)).toBeUndefined();
+    const visible = new Map(read.props);
+    const first = state.pages[read.pageId].rootIds[0];
+    visible.set(first, { ...visible.get(first), heading: 'A truncated…' });
+    expect(pageCopyFields(state, { ...read, props: visible }, request)).toBeUndefined();
+    visible.set(first, read.props.get(first)!);
+    visible.delete('n_aside');
+    expect(pageCopyFields(state, { ...read, props: visible }, request)).toBeUndefined();
+    const draft = { heading: 'Cut to fit', introduction: 'We measure you at the table.', paragraph: 'You choose the fabric.', quote: '' };
+    const write = (args = draft) => rewritePageCopy(args, host, 'edit');
+    expect(await write()).toMatchObject({ ok: false });
+    host.sectionRead = () => ({ ...read, copy: target });
+    expect(await rewritePageCopy({ heading: draft.heading, paragraph: draft.paragraph }, host, 'edit')).toMatchObject({ ok: false });
+    expect(await rewritePageCopy({ paragraph: draft.paragraph, quote: '' }, host, 'edit')).toMatchObject({ ok: false });
+    expect(await write({ ...draft, introduction: 'Work with Uma.' })).toMatchObject({ ok: false });
+    expect(await rewritePageCopy({ heading: draft.heading, quote: '' }, host, 'edit')).toMatchObject({ ok: false });
+    for (const bad of [
+      { paragraph: '  ' },
+      { quote: 'Get a quote' },
+      { paragraph: 'Lee measures you.' },
+      { paragraph: 'we measure YOU at the table!' }
+    ])
+      expect(await write({ ...draft, ...bad })).toMatchObject({ ok: false });
+    expect(apply).not.toHaveBeenCalled();
+    expect(await write()).toMatchObject({ ok: true, mutated: true });
+    expect(apply).toHaveBeenCalledOnce();
+    const page = host.state().pages[read.pageId];
+    expect(page.nodes[page.rootIds[0]]).toMatchObject({ props: { heading: draft.heading, lead: draft.introduction } });
+    expect(page.nodes.n_a).toMatchObject({ text: draft.paragraph });
+    expect(page.nodes.n_aside).toMatchObject({ text: '' });
+    expect(await write()).toMatchObject({ ok: false, content: { error: { code: 'STALE_REVISION' } } });
+    expect(apply).toHaveBeenCalledOnce();
+  });
+});
+
+describe('page edits within layouts', () => {
+  it.each([true, false])('edits the read placement inside a layout while leaving the layout in place, whole page %s', async (whole) => {
+    const { node, host, history, send, after, apply } = await example(whole, (s) => {
+      const page = s.pages[s.site.homePageId];
+      const index = page.rootIds.findIndex((id) => (page.nodes[id] as InstanceNode).definitionId === 'foundation.content.media');
+      const children = page.rootIds.splice(index, 1, 'n_container');
+      page.nodes.n_container = { id: 'n_container', kind: 'element', tag: 'section', children };
+    });
+    const state = host.state();
+    const page = state.pages[state.site.homePageId];
+    expect(latestSectionRead(history)?.props.has(node.id)).toBe(true);
+    expect(await executeTool('move_section', JSON.stringify({ nodeId: node.id, after: 'end' }), host, 'move')).toMatchObject({ ok: false });
+    expect(apply).not.toHaveBeenCalled();
+    expect(await send({ action: 'set', field: 'heading', text: 'What do you want to make?' })).toMatchObject({ ok: true, mutated: true });
+    expect(after().props).toEqual({ ...node.props, heading: 'What do you want to make?' });
+    expect(host.state().pages[page.id].nodes.n_container).toEqual(page.nodes.n_container);
+    expect(await send({ action: 'set', field: 'lead', text: 'A second edit' })).toMatchObject({
+      ok: false,
+      content: { error: { code: 'STALE_REVISION' } }
+    });
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not treat a site value that looks like a nested placement as evidence', async () => {
+    const { history, receipt, send, apply } = await example(false);
+    const value = JSON.parse(receipt.content);
+    value.node.props.attached = { kind: 'instance', id: 'n_fake', props: { heading: 'A' } };
+    history.push({ ...receipt, callId: 'next', content: JSON.stringify(value) });
+    expect(latestSectionRead(history)?.props.has('n_fake')).toBe(false);
+    expect(await send({ nodeId: 'n_fake', action: 'set', field: 'heading', text: 'B' })).toMatchObject({ ok: false });
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('clears only the words of a visible standalone line, preserving its styled parent', async () => {
+    const { apply, host, send } = await example(true, (s) => {
+      const page = s.pages[s.site.homePageId];
+      page.rootIds.push('n_line');
+      page.nodes.n_line = { id: 'n_line', kind: 'element', tag: 'section', children: ['n_saying'] };
+      page.nodes.n_saying = { id: 'n_saying', kind: 'text', tag: 'p', text: 'Measure twice.', styles: { base: { fontWeight: '700' } } };
+    });
+    const before = host.state().pages[host.state().site.homePageId].nodes;
+    expect(await send({ action: 'set', nodeId: 'n_saying', field: 'text', text: '' })).toMatchObject({ ok: true, mutated: true });
+    const after = host.state().pages[host.state().site.homePageId].nodes;
+    expect(after.n_line).toEqual(before.n_line);
+    expect(after.n_saying).toEqual({ ...before.n_saying, text: '' });
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
+  it('replaces a complete group of styled words with real paragraphs in one batch', async () => {
+    const { history, send, apply, host } = await example(true, (s) => {
+      const page = s.pages[s.site.homePageId];
+      page.rootIds.push('n_wrapper');
+      page.nodes.n_wrapper = { id: 'n_wrapper', kind: 'element', tag: 'section', children: ['n_story'] };
+      page.nodes.n_story = { id: 'n_story', kind: 'element', tag: 'p', children: ['n_person', 'n_talk', 'n_more'] };
+      page.nodes.n_person = { id: 'n_person', kind: 'text', tag: 'span', text: 'Eva', styles: { base: { fontWeight: '600' } } };
+      page.nodes.n_talk = { id: 'n_talk', kind: 'text', tag: 'span', text: ' makes the cuts.' };
+      page.nodes.n_more = { id: 'n_more', kind: 'text', tag: 'span', text: ' A second thought.' };
+    });
+    expect(latestSectionRead(history)?.paragraphs?.get('n_story')).toBe('Eva makes the cuts. A second thought.');
+    const edit = { nodeId: 'n_story', action: 'set', field: 'paragraph', text: 'We cut the fabric.\n\nYou choose the trim.' };
+    expect(await send({ ...edit, field: 'heading' })).toMatchObject({ ok: false });
+    expect(await send({ ...edit, text: ' ' })).toMatchObject({ ok: false });
+    expect(apply).not.toHaveBeenCalled();
+    expect(await send(edit)).toMatchObject({ ok: true, mutated: true });
+    const state = host.state(),
+      nodes = state.pages[state.site.homePageId].nodes;
+    expect(nodes.n_story).toMatchObject({ tag: 'div', children: ['n_talk', 'n_more'] });
+    expect(nodes.n_talk).toMatchObject({ tag: 'p', text: 'We cut the fabric.' });
+    expect(nodes.n_more).toMatchObject({ tag: 'p', text: 'You choose the trim.' });
+    expect(nodes.n_person).toBeUndefined();
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('list positions in the local editing menu', () => {
   it('uses one distinct visible row and does not quote the site in the tool instruction', async () => {

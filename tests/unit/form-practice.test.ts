@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addressPieces,
+  compactPractice,
   fillNote,
   formDestinationNote,
   formMarkedOf,
@@ -382,4 +383,13 @@ describe('the form a real test sends from, as the panel and the page say it (#68
     expect(untestedWhy({ ...FORM, service: 'netlify', live: false })).toBe('test on Netlify');
     expect(untestedWhy({ ...FORM, live: false })).toBe('not testable from the editor');
   });
+});
+
+it('keeps the unconnected notice compact on a phone and shows any delivery details in full', () => {
+  const empty = { ...FORM, live: false, service: 'none' as const, destination: '' };
+  expect(compactPractice([empty], 390)).toBe(true);
+  expect(compactPractice([empty, empty], 767)).toBe(true);
+  expect(compactPractice([empty], 768)).toBe(false);
+  expect(compactPractice([empty, FORM], 390)).toBe(false);
+  expect(compactPractice([{ ...empty, service: 'endpoint', destination: '/api/contact' }], 320)).toBe(false);
 });

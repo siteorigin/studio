@@ -1018,42 +1018,43 @@ describe('Before you publish, folded to one line (#4050)', () => {
     });
   });
 
-  it('names the sample content the pages still show, last among what is optional, without a warning’s weight', () => {
-    // The bakery's case: one form not sending and 99 sample items, with a search suggestion behind the fold. What
-    // visitors would meet leads; the sample content is counted on the quieter line, after the suggestion, as the fold
-    // lists them.
+  it('asks the author to review starter text and pictures ahead of optional checks without inflating the warning count', () => {
     const bakery = publishChecksText({ ...none, forms: 1, samples: 99, seo: 1 });
-    expect(bakery.lead).toBe('Visitors can’t send 1 form.');
-    expect(bakery.sample).toBe('99 sample items.');
+    expect(bakery.lead).toBe('Visitors can’t send 1 form. Review 99 sample items.');
+    expect(bakery.leads).toEqual(['Visitors can’t send 1 form.', 'Review 99 sample items.']);
     expect(bakery.also).toEqual(['1 search and sharing suggestion']);
-    expect(bakery.optional).toBe('Optional: 1 search and sharing suggestion and 99 sample items.');
-    expect(bakery.text).toBe('Visitors can’t send 1 form. Optional: 1 search and sharing suggestion and 99 sample items.');
+    expect(bakery.optional).toBe('Optional: 1 search and sharing suggestion.');
+    expect(bakery.text).toBe('Visitors can’t send 1 form. Review 99 sample items. Optional: 1 search and sharing suggestion.');
     expect(bakery.advisory).toBe(true);
     expect(bakery.kinds).toBe(3);
     expect(publishChecksText({ ...none, warnings: 3, samples: 99 })).toMatchObject({
-      lead: '3 warnings in Project health.',
-      sample: '99 sample items.',
-      optional: 'Optional: 99 sample items.'
+      lead: '3 warnings in Project health. Review 99 sample items.',
+      leads: ['3 warnings in Project health.', 'Review 99 sample items.'],
+      optional: ''
     });
-    // The starter's contact details lead with what they mean for visitors, and 104 sample items never outweigh them.
     expect(publishChecksText({ ...none, sampleContacts: [email, phone, address], samples: 104 })).toMatchObject({
-      lead: 'Your website still includes sample contact details.',
-      sample: '104 sample items.'
+      lead: 'Your website still includes sample contact details. Review 104 sample items.',
+      leads: ['Your website still includes sample contact details.', 'Review 104 sample items.']
     });
     expect(publishChecksText({ ...none, sampleContacts: [address] }).lead).toBe('Your website still includes a sample street address.');
-    // Without anything visitors would meet, the lead says only optional checks remain, and is not a warning.
     const samples = publishChecksText({ ...none, samples: 99, seo: 4, other: 2 });
-    expect(samples.lead).toBe('Only optional checks remain: 4 search and sharing suggestions, 2 notes and 99 sample items.');
-    expect(samples.sample).toBe('');
-    expect(samples.optional).toBe('');
+    expect(samples.lead).toBe('Review 99 sample items.');
+    expect(samples.optional).toBe('Optional: 4 search and sharing suggestions and 2 notes.');
     expect(samples.also).toEqual(['4 search and sharing suggestions', '2 notes']);
     expect(samples.advisory).toBe(false);
     expect(samples.kinds).toBe(3);
-    // Alone, it is still a kind to check: the card shows.
-    expect(publishChecksText({ ...none, samples: 1 })).toMatchObject({ lead: 'Only optional checks remain: 1 sample item.', kinds: 1 });
-    // Past four kinds, the rest are counted as kinds, in the order the fold lists them.
-    expect(publishChecksText({ ...none, publicUrl: true, notices: 1, tasks: 1, seo: 2, other: 3, samples: 5 }).lead).toBe(
-      'Only optional checks remain: no usable Public URL, 1 expired header notice, 1 open task and 3 more kinds of check.'
+    expect(publishChecksText({ ...none, samples: 1 })).toEqual({
+      lead: 'Review 1 sample item.',
+      leads: ['Review 1 sample item.'],
+      optional: '',
+      also: [],
+      unchecked: '',
+      advisory: false,
+      text: 'Review 1 sample item.',
+      kinds: 1
+    });
+    expect(publishChecksText({ ...none, publicUrl: true, notices: 1, tasks: 1, seo: 2, other: 3, samples: 5 }).text).toBe(
+      'Review 5 sample items. Optional: no usable Public URL, 1 expired header notice, 1 open task and 2 more kinds of check.'
     );
   });
 
@@ -1080,7 +1081,6 @@ describe('Before you publish, folded to one line (#4050)', () => {
       kinds: 0,
       lead: '',
       leads: [],
-      sample: '',
       optional: '',
       also: [],
       unchecked: '',
@@ -1105,12 +1105,12 @@ describe('Before you publish, folded to one line (#4050)', () => {
     // the quieter optional line nor folded into it.
     const mixed = publishChecksText({ ...none, sampleContacts: [email, phone], samples: 40, seoUnchecked: true });
     expect(mixed).toMatchObject({
-      lead: 'Your website still includes sample contact details.',
+      lead: 'Your website still includes sample contact details. Review 40 sample items.',
       unchecked: 'Search and AI readiness couldn’t be checked.',
-      sample: '40 sample items.'
+      optional: ''
     });
     expect(mixed.text).toBe(
-      'Your website still includes sample contact details. Search and AI readiness couldn’t be checked. Optional: 40 sample items.'
+      'Your website still includes sample contact details. Review 40 sample items. Search and AI readiness couldn’t be checked.'
     );
     // Alone, the failure is the lead and is not said twice.
     expect(publishChecksText({ ...none, seoUnchecked: true }).unchecked).toBe('');

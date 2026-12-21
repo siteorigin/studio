@@ -236,7 +236,7 @@ export function ChatLog(chat: {
                     <h3>
                       {recovery
                         ? recovery.busy
-                          ? 'Getting your model ready'
+                          ? 'While you wait'
                           : 'Local model unavailable'
                         : !configured
                           ? 'Choose another model'
@@ -244,15 +244,19 @@ export function ChatLog(chat: {
                             ? 'Ask how your site works'
                             : editHeading}
                     </h3>
-                    <p role={recovery ? 'status' : undefined}>
-                      {recovery?.text ??
-                        (!configured
-                          ? `${provider?.label ?? 'The provider picked for this conversation'} isn’t set up. Another provider is.`
-                          : askMode
-                            ? askOnly
-                              ? 'This project is open read-only. New questions and answers won’t be saved.'
-                              : 'The AI answers without changing anything.'
-                            : editDetail)}
+                    <p role={recovery && !recovery.busy ? 'status' : undefined}>
+                      {recovery?.busy
+                        ? askOnly
+                          ? 'Open Preview to try the links or see how the page looks on a phone.'
+                          : 'Double-click a heading to edit it, replace a sample photo in Inspect, or try your links in Preview.'
+                        : (recovery?.text ??
+                          (!configured
+                            ? `${provider?.label ?? 'The provider picked for this conversation'} isn’t set up. Another provider is.`
+                            : askMode
+                              ? askOnly
+                                ? 'This project is open read-only. New questions and answers won’t be saved.'
+                                : 'The AI answers without changing anything.'
+                              : editDetail))}
                     </p>
                     {configured && !askOnly && (
                       <button type="button" className="link-btn" onClick={() => pickMode(askMode ? 'edit' : 'ask')}>

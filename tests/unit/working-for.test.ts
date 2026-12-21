@@ -5,8 +5,9 @@ import { describe, expect, it, vi } from 'vitest';
 
 // The renderer's modules, loaded by a path the Node project's type check does not follow.
 const load = (path: string) => import(/* @vite-ignore */ path);
-const { workingText, everySecond, WorkingFor } = (await load('../../src/renderer/src/components/WorkingFor')) as {
+const { workingText, elapsedText, everySecond, WorkingFor } = (await load('../../src/renderer/src/components/WorkingFor')) as {
   workingText: (ms: number) => string | null;
+  elapsedText: (ms: number) => string | null;
   everySecond: (tick: () => void) => () => void;
   WorkingFor: (props: { since: number | undefined }) => ReactElement | null;
 };
@@ -33,6 +34,16 @@ describe('how long an AI request has been working (#6942)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('keeps the active conversation clock moving between steps without a time estimate', () => {
+    expect(elapsedText(9999)).toBeNull();
+    expect(elapsedText(10_001)).toBe('Working for 10s');
+    expect(elapsedText(53_500)).toBe('Working for 53s');
+    expect(elapsedText(54_000)).toBe('Working for 54s');
+    expect(elapsedText(60_800)).toBe('Working for 1m 00s');
+    expect(elapsedText(162_000)).toBe('Working for 2m 42s');
+    expect(elapsedText(Number.NaN)).toBeNull();
   });
 
   it('is shown as soon as it is mounted, outside any live region, and not while nothing is counted', () => {

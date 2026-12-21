@@ -434,9 +434,8 @@ function SampleReviewRow({ id }: { id: string }) {
           <span id={id} className="gs-step-title">
             Review sample content
           </span>
-          {/* Optional, and how many is Project health's to say: a count here reads as the next assignment (#6748). */}
-          <span id={`${id}-hint`} className="gs-samples-optional">
-            Optional
+          <span id={`${id}-hint`} className="gs-samples-hint">
+            Replace sample text and photos before publishing.
           </span>
         </span>
         <ChevronRight className="gs-step-go" aria-hidden="true" />

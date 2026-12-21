@@ -28,6 +28,7 @@ import { useConversationMoves } from './chat/useConversationMoves';
 import { useTurnActions } from './chat/useTurnActions';
 import { useComposerActions } from './chat/useComposerActions';
 import { ChatHead } from './chat/ChatHead';
+import { DeviceProgress } from './chat/DeviceProgress';
 import { ChatLog } from './chat/ChatLog';
 import { ChatNotices } from './chat/ChatNotices';
 import { QuestionCard } from './chat/QuestionCard';
@@ -121,6 +122,7 @@ export function Chat() {
     // Marked while a question waits (its card below), so the stylesheet need not ask with `:has()` at every change.
     <div className={`chat${asking ? ' asking' : ''}${setupStrip ? ' setting-up' : ''}`} ref={chatRoot}>
       <ChatHead snap={snap} state={state} model={model} run={run} recipient={recipient} tree={tree} moves={moves} composer={composer} />
+      {!requestsUnavailable && <DeviceProgress model={model} />}
       <ChatLog
         snap={snap}
         state={state}
@@ -190,7 +192,7 @@ export function Chat() {
         <div className="chat-connect">
           {recovery ? (
             <>
-              <span role="status">{recovery.text}</span>
+              {!recovery.busy && <span role="status">{recovery.text}</span>}
               <RecoveryActions className="chat-connect-actions" small recovery={recovery} state={state} onOpen={openSetup}>
                 {connectedModelButton(!recovery.action, true)}
               </RecoveryActions>

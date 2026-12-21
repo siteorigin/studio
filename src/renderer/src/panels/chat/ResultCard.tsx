@@ -300,6 +300,26 @@ export function ResultCard({
       <div className="result-summary">
         <Md text={resultText} />
       </div>
+      {!reverted && r.visualOrder && (
+        <p className="result-standing">
+          Layout order changes how items look. Check the order in Layers for keyboard and screen reader users.
+        </p>
+      )}
+      {(r.status === 'failed' || r.status === 'no-changes') &&
+        !r.ask &&
+        !r.changes.length &&
+        typeof r.replacementDraft === 'string' &&
+        r.replacementDraft.length > 0 &&
+        r.replacementDraft.length <= 2000 && (
+          <div className="result-draft">
+            <div className="result-label">
+              Draft for review
+              <CopyText text={r.replacementDraft} what="draft" />
+            </div>
+            <p dir="auto">{r.replacementDraft}</p>
+            <span className="result-standing">This text wasn’t saved to the site.</span>
+          </div>
+        )}
       {compare && (
         <button type="button" className="link-btn" onClick={compare}>
           Compare these variations

@@ -49,6 +49,7 @@ const store = (await load('../../src/renderer/src/store')) as {
   setState: (p: Partial<ChatState>) => void;
   shownRun: (s: ChatState) => { runId: string; status: RunStatus; mode: 'edit' | 'ask' } | null;
   questionShownInChat: (s: ChatState) => boolean;
+  runShownInChat: (s: ChatState & { mode: 'preview' | 'edit' }) => boolean;
   detachedRun: () => Partial<ChatState>;
   showConversation: (fallback: Conversation, opening: string, current: () => boolean) => Promise<void>;
   openThread: (pick: Promise<Conversation>, opening: string) => Promise<boolean>;
@@ -858,6 +859,14 @@ describe('a reloaded window shows the conversation by its ID, with the request r
     expect(view({ aiOpen: true, runStatus: 'running' })).toBe(false);
     // The status can land before the question's message: the notice stays until the card exists.
     expect(view({ aiOpen: true, conversation: { ...asking, messages: [] } as Conversation })).toBe(false);
+    const running = { ...store.getState(), aiOpen: true, runStatus: 'running' as const, mode: 'preview' as const };
+    expect(store.runShownInChat(running)).toBe(true);
+    expect(store.runShownInChat({ ...running, mode: 'edit' })).toBe(false);
+    expect(store.runShownInChat({ ...running, aiOpen: false })).toBe(false);
+    expect(store.runShownInChat({ ...running, runConversationId: 'c_other' })).toBe(false);
+    expect(
+      store.runShownInChat({ ...running, runStatus: 'awaiting-input', conversation: { ...asking, messages: [] } as Conversation })
+    ).toBe(false);
     // The composer answers it again.
     const s = store.getState();
     expect(waitingQuestion(s.conversation, s.activeRunId, s.runStatus)).toMatchObject({

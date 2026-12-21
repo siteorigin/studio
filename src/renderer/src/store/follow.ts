@@ -23,6 +23,20 @@ useStore.subscribe((s, prev) => {
   setState({ toasts: s.toasts.filter((t) => !t.here) });
 });
 
+// A blocked gesture says why the author cannot edit right now. Remove the whole message, including Stop, when
+// the block changes. An Ask can start immediately afterwards and allows editing. Held drafts have their own UI.
+useStore.subscribe((s, prev) => {
+  if (
+    s.snapshot?.aiBusy &&
+    s.snapshot.aiRunId === prev.snapshot?.aiRunId &&
+    s.snapshot.workspaceKey === prev.snapshot?.workspaceKey &&
+    s.runKeeping === prev.runKeeping &&
+    (s.settings?.ai?.enabled === false) === (prev.settings?.ai?.enabled === false)
+  )
+    return;
+  if (s.toasts.some((t) => t.aiBusy)) setState({ toasts: s.toasts.filter((t) => !t.aiBusy) });
+});
+
 // A conversation is read once it shows (#4546), and what was unread in one project is nothing to the next; nor is how its
 // requests ended (#5402), though an end heard before any project shows (a window reloaded on one) is that project's.
 useStore.subscribe((s, prev) => {

@@ -853,6 +853,25 @@ describe('Undo the AI’s changes and apply my edit', () => {
     expect(session.state.pages[about].seo).toMatchObject({ title: 'Second', description: 'About us' });
   });
 
+  it('retires the blocked-edit notice when manual editing resumes and leaves other errors alone', async () => {
+    const g = gate();
+    const { about, send, orch, session } = await setup([g.turn]);
+    await send('Think about it');
+    const other = { text: 'Check your form', kind: 'error' };
+    store.setState({ snapshot: snapshot(), toasts: [other] });
+    for (let n = 0; n < 2; n++) {
+      expect(await store.applyOps([{ type: 'page.remove', pageId: about }], 'Delete page About')).toBeNull();
+    }
+    expect(store.getState().toasts).toEqual([
+      other,
+      expect.objectContaining({ action: expect.objectContaining({ label: 'Stop and undo' }) })
+    ]);
+    g.release();
+    await until(() => !orch.busy, 'the request to end');
+    expect(store.getState().toasts).toEqual([other]);
+    expect(session.state.pages[about]).toBeDefined();
+  });
+
   it('refuses a gesture as before: only typed field edits are held', async () => {
     const g = gate();
     const { about, send } = await setup([g.turn]);
@@ -873,6 +892,7 @@ describe('Undo the AI’s changes and apply my edit', () => {
     expect(store.getState().toasts.at(-1)?.action?.label).toBe('Stop and undo');
     // Stopped already, its changes being checked and kept (#6943): nothing here undoes them.
     store.setState({ runKeeping: true });
+    expect(store.getState().toasts.some((t) => t.action?.label === 'Stop and undo')).toBe(false);
     expect(await store.applyOps([{ type: 'page.remove', pageId: about }], 'Delete page About')).toBeNull();
     expect(store.getState().toasts.at(-1)).toMatchObject({
       text: 'The AI is stopping and its changes are being checked. Edit again in a moment.'

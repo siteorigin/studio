@@ -1,7 +1,7 @@
 /** The questions a run asks the author: the model's own, and the app's before a change only the author may allow. */
 import { FORM_ROUTING_PROPS } from '@engine/form-destinations';
 import { type FormRoutingGrant, type FormRoutingReview, formRoutingPrompt, formRoutingQuestion } from '@engine/form-routing';
-import { type ChatImageRef, type FormRoutingPrompt, type RunStatus, TYPED_YES } from '@shared/api';
+import { type ChatImageRef, type ChatQuestion, type FormRoutingPrompt, type RunStatus, TYPED_YES } from '@shared/api';
 import { maskMentions } from '@shared/chat-mentions';
 import { newId } from '@shared/ids';
 import { withoutNoteFeedback } from '@shared/live/notes';
@@ -28,7 +28,7 @@ export function askUser(
   images?: ChatImageRef[],
   resume: RunStatus = 'running',
   routing?: FormRoutingPrompt,
-  own?: { detail?: string; preview?: string },
+  own?: { detail?: string; preview?: string; proposedCopy?: ChatQuestion['proposedCopy'] },
   descriptions?: (string | null)[]
 ) {
   const { run, msg, work, session, ask, webPages, requestText, ctx, indent, requestItem, owner } = attempt;
@@ -100,6 +100,7 @@ export function askUser(
       ...(!widen && images?.length ? { images } : {}),
       ...(!widen && routing ? { formRouting: routing } : {}),
       ...(!widen && own ? { own: true } : {}),
+      ...(!widen && own?.proposedCopy ? { proposedCopy: own.proposedCopy } : {}),
       ...(!widen && own?.detail ? { detail: own.detail } : {})
     });
     run.learn?.({ type: 'question', question: msg.questions.at(-1) });

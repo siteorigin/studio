@@ -1737,6 +1737,8 @@ export function StyleControls({
       lines.push({
         text: `${shows.from === 'shorthand' ? `${shortName} has` : underFrom === 'From All sizes' ? 'All sizes has' : underFrom === 'From Default' ? 'Default has' : shows.from === 'size' ? `${SCOPE_LABEL[preview]} has` : `${inheritedFrom.charAt(0).toUpperCase()}${inheritedFrom.slice(1)} has`} ${whole(under)}`
       });
+    if (p.id === 'order' && (value !== undefined || under !== undefined || exceptions.length))
+      lines.push({ text: 'Order only changes the layout. Check Layers for keyboard and screen reader order.' });
     // An outline draws nothing without a line style. The theme's keyboard focus ring brings its own.
     if (
       (p.id === 'outlineWidth' || p.id === 'outlineOffset' || p.id === 'outlineColor') &&
@@ -3901,7 +3903,12 @@ function Control({
             {tokOpts.length > 0 && (
               <optgroup label="Site styles">
                 {tokOpts.map((t) => (
-                  <option key={t.id} value={`token:${t.id}`}>
+                  <option
+                    key={t.id}
+                    value={`token:${t.id}`}
+                    className={def.kind === 'color' ? 'style-color-option' : undefined}
+                    style={def.kind === 'color' ? ({ '--option-color': linkedColor(tokens, { token: t.id }) } as CSSProperties) : undefined}
+                  >
                     {tokenText(def, tokens, t.id)}
                   </option>
                 ))}

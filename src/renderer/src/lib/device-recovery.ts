@@ -33,7 +33,7 @@ export function deviceRecovery(
     text,
     action: label ? { label, at: target } : null
   });
-  const wait = (text: string): DeviceRecovery => ({ target, busy: true, text, action: { label: 'View progress', at: target } });
+  const wait = (text: string, label = 'Model settings'): DeviceRecovery => ({ target, busy: true, text, action: { label, at: target } });
   if (!status) return say(`${name} isn’t available right now.`);
   if (!status.platform) return say(`${name} can’t run on this computer. Choose another model to continue this chat.`);
   const info = editorProfile(status, target, selected, selectedPrecision);
@@ -43,7 +43,7 @@ export function deviceRecovery(
   const then = starts ? '' : ' When it finishes, choose Use for new chats in Settings to start it.';
   switch (info.phase) {
     case 'downloading':
-      return wait(`Downloading ${name}…${then}`);
+      return wait(`Downloading ${name}…${then}`, 'Manage download');
     case 'verifying':
       return wait(`Checking the download of ${name}…${then}`);
     // Ready is told just before the model is attached.

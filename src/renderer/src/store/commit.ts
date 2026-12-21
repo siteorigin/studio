@@ -30,6 +30,7 @@ import {
   copyTextAction,
   saidElsewhere,
   toastHere,
+  toastAiBusy,
   toast,
   refusedEditText,
   refusesValue,
@@ -569,9 +570,9 @@ function refuseWhileAiBusy(
     : keeping
       ? 'The AI is stopping and its changes are being checked. Edit again in a moment.'
       : 'The AI is making changes. To edit manually, stop it and undo them, or wait for it to finish.';
-  // The notice outlives the request, so its stop is offered only for a request it can name, never a later one.
+  // Bind Stop to this edit even if the action runs just as another request starts.
   const stops = off || keeping ? undefined : getState().snapshot?.aiRunId;
-  toast(message, 'error', stops ? { label: 'Stop and undo', stops, run: () => void stopAiRun(stops) } : undefined);
+  toastAiBusy(message, stops ? { label: 'Stop and undo', stops, run: () => void stopAiRun(stops) } : undefined);
   return message;
 }
 /** The rename renamePage is committing, during its call to commitOps, which hands it to the typed edit it makes. */

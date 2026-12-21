@@ -14,7 +14,7 @@ import { api, confirmDialog, saveSettings, toast, useStore } from '../store';
 import { Disclosure, Spinner } from '../components/ui';
 import { HelpReader } from '../components/StudioHelp';
 import { Tooltip } from '../components/Tooltip';
-import { downloadAmount, downloadPercent, downloadSize, spaceSize, timeLeft, useSecondsLeft } from '../lib/download-progress';
+import { downloadAmount, downloadPercent, downloadSize, spaceSize, timeLeft, useReadyTime, useSecondsLeft } from '../lib/download-progress';
 import { useOffline } from '../lib/connection';
 import { recommendedSize, roomFor as hasRoom, spaceShort } from '../lib/editor-models';
 import { PRECISION, editorProfile, inProgress } from '../lib/editor-profile';
@@ -91,12 +91,15 @@ function describe(info: EditorModelInfo, status: EditorModelStatus, selected: bo
  * each in a polite status region.
  */
 function RowTimeLeft({ info, name }: { info: EditorModelInfo; name: string }) {
-  const left = useSecondsLeft(info.received, info.bytes, true);
+  const left = useSecondsLeft(info.transfer);
+  const readyTime = useReadyTime(info.estimatedReadyAt);
   const quarter = Math.floor(downloadPercent(info.received, info.bytes) / 25) * 25;
   return (
     <>
       <small className="editor-model-time">
-        {left === 'stalled' ? 'Waiting for the connection…' : left === null ? 'Working out the time left…' : timeLeft(left)}
+        {left === 'stalled'
+          ? 'Waiting for the connection…'
+          : (readyTime ?? (left === null ? 'Working out the time left…' : timeLeft(left)))}
       </small>
       <span className="sr-only" role="status" aria-live="polite">
         {quarter > 0 ? `${name}, ${quarter} percent downloaded` : ''}

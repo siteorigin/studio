@@ -53,6 +53,14 @@ Right-click the row and choose **Hide on phone only**. Check the desktop view to
 Choosing **All sizes** leaves the phone change in place. To undo just that change, choose **Phone** again
 and use **Reset** beside **Text size**.
 
+## Check reading order when stacking images and captions on a phone {#reading-order}
+
+**Layout** → **Order** changes the visual order of items in a grid or row. A phone override leaves the source order in **Layers** unchanged. Screen readers and keyboard focus can still follow that original order.
+
+1. In **Layers**, expand the parent and check the sequence of its children. For a comparison, put each image immediately before the text describing it.
+2. To change the source order, use **Move up** or **Move down** on a child layer where available. A move affects every screen size. Check for existing **Order** overrides as well.
+3. Check phone and desktop layouts in **Preview**. Tab through interactive items. Use a screen reader to check the sequence of images and descriptions too.
+
 ## Check for layout problems {#check}
 
 Open **Project health** from the command menu. Under **Responsive layout**, choose the page and select

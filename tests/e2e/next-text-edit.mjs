@@ -118,7 +118,9 @@ step('the heading ended with Done: the same, in another new site');
 const second = await headingThenLead('Harbour Lane Studio', () =>
   win.locator('.ov-chip.editing').getByRole('button', { name: /Done/ }).click()
 );
-await win.locator('.ov-chip').getByRole('button', { name: 'Edit text', exact: true }).click();
+const editWords = win.locator('.ov-chip').getByRole('button', { name: 'Edit text', exact: true });
+assert.equal(await editWords.innerText(), 'Edit text', 'the text action is named on the canvas');
+await editWords.click();
 await eventually(async () => assert.notEqual(await second.lead.getAttribute('contenteditable'), null, 'the pencil edits it too'));
 await win.keyboard.press('Escape');
 await eventually(async () => assert.equal(await second.lead.getAttribute('contenteditable'), null));

@@ -3,7 +3,8 @@
  * and revision its tools work from, the problems the project had before it, its activity lines and its tool results.
  */
 import { type Diagnostic, diagnosticKey, stopsExportOnly } from '@pipeline/validate';
-import type { ChatActivity, ChatChange } from '@shared/api';
+import { turnSteers, type ChatActivity, type ChatChange } from '@shared/api';
+import { focusPageCopy } from './section-edit';
 import { newId } from '@shared/ids';
 import type { ToolErrorCode } from '@shared/ops';
 import type { ProjectState } from '@shared/types';
@@ -217,7 +218,12 @@ export function resultItem(attempt: RunAttempt, call: ToolCall, outcome: ResultO
     attempt.triedSiteWrite = true;
     attempt.editRefused = outcome.ok ? attempt.editRefused && !outcome.mutated : true;
   }
-  if (MUTATING_TOOLS.has(call.name as never) && !outcome.ok) attempt.writeRefused = true;
+  if (MUTATING_TOOLS.has(call.name as never) && !outcome.ok) {
+    attempt.writeRefused = true;
+    const error = outcome.content.ok ? undefined : outcome.content.error;
+    if ((call.name !== 'edit_section' && call.name !== 'rewrite_page_copy') || error?.code !== 'INVALID_ARGUMENT' || !error.recoverable)
+      attempt.blockNativeRetry = true;
+  }
   // A change after the History step (#2012): one refused and never made leaves the request partly done. A second
   // step, refused, is not one of them.
   if (attempt.stepped && MUTATING_TOOLS.has(call.name as never) && !OFF_SITE_WRITES.has(call.name) && call.name !== 'step_history')
@@ -226,7 +232,7 @@ export function resultItem(attempt: RunAttempt, call: ToolCall, outcome: ResultO
 }
 
 function resultItemOf(attempt: RunAttempt, call: ToolCall, outcome: ResultOutcome): CanonicalItem {
-  return {
+  const item: CanonicalItem = {
     kind: 'tool_result',
     callId: call.id,
     name: call.name,
@@ -235,6 +241,19 @@ function resultItemOf(attempt: RunAttempt, call: ToolCall, outcome: ResultOutcom
     // A picture goes only to a model that can see it (#3273), beside the result's text.
     ...(outcome.ok && outcome.image && attempt.capabilities.vision ? { image: outcome.image } : {})
   };
+  if (
+    call.name === 'read_page' &&
+    outcome.ok &&
+    attempt.toolCaps.sectionEdits &&
+    !attempt.ask &&
+    !attempt.delegation &&
+    !attempt.rebuild &&
+    attempt.run.target !== 'draft' &&
+    attempt.authority.kind === 'page' &&
+    !turnSteers(attempt.msg).length
+  )
+    return focusPageCopy(attempt.session.state, attempt.authority.pageId, item, attempt.userMsg.text);
+  return item;
 }
 
 /**

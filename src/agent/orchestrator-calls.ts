@@ -7,12 +7,17 @@ import type { ProjectState } from '@shared/types';
 import { activityLabel } from './activity-label';
 import { codeWriterOutside } from './code-writer';
 import { pageCreatesIn, upsertCreatesIn } from './completeness';
+import { replacementDraft, retryEdit } from './device-recovery';
+import { appearanceAdvice } from './device-answer';
 import { narrowedInspection } from './layout-targets';
 import { slots } from './preview-check';
 import { citeHelp } from './help-tools';
 import { type ResultOutcome, serializeResult, stamp, toolError } from './result';
+import { savedButton, savedSelection } from './selection-focus';
 import { ticksOff } from './task-tools';
 import { outsideOffer } from './theme-update';
+import { editPageCopy } from './section-edit';
+import { copyOnly, remainingCopy } from './paragraph';
 import { sectionRead } from './orchestrator-groups';
 import { groupHint, offeredGroups } from './tool-groups';
 import {
@@ -53,6 +58,7 @@ import {
   REPEATED_READ,
   RERUN_READS,
   assignmentKeyFor,
+  settledPageMoves,
   retryKeyFor,
   draftKeyFor,
   repairsDraft,
@@ -73,7 +79,17 @@ import {
   repeatedFailureSummary
 } from './orchestrator-shared';
 import { isLocalStudent } from '@shared/ai-students';
-import { finishNavigation, projectReadWindow, repeatedProjectReads, repeatsProjectReadCycle, repeatsValidationTail } from './read-guard';
+import {
+  browsingTopics,
+  finishNavigation,
+  projectReadWindow,
+  rejectedLookups,
+  repeatedChecks,
+  repeatedProjectReads,
+  repeatedRejections,
+  repeatsProjectReadCycle,
+  repeatsValidationTail
+} from './read-guard';
 import type { ModelReply } from './orchestrator-stream';
 import type { FittedStep } from './orchestrator-window';
 
@@ -446,7 +462,9 @@ function recordOutcome(attempt: RunAttempt, batch: CallBatch, ran: RanCall): Pro
   // Record a landed edit before honouring Stop, so the stopped result reports the rollback truthfully. A call that failed
   // part way may have left some (fonts added ahead of a refused batch), which are kept or undone with the rest.
   if (outcome.mutated) {
-    attempt.assignment = assignmentKey ? { key: assignmentKey, revision: readRevision(attempt) } : undefined;
+    const moves = call.name === 'apply_operations' && outcome.ops?.some((op) => op.type === 'node.move');
+    const settled = !moves || (outcome.ok && settledPageMoves(readState(attempt), outcome.ops ?? []));
+    attempt.assignment = assignmentKey && settled ? { key: assignmentKey, revision: readRevision(attempt) } : undefined;
     // Whatever comes later in this turn was planned against the revision this just moved.
     batch.mutationTried = true;
     if (call.name === 'step_history') batch.steppedNow = true;
@@ -533,6 +551,18 @@ function recordOutcome(attempt: RunAttempt, batch: CallBatch, ran: RanCall): Pro
     Array.isArray((outcome.content as { authorEdits?: unknown }).authorEdits)
   )
     batch.authorEdited = true;
+  if (
+    offered &&
+    mutating &&
+    attempt.ad.onDevice &&
+    !attempt.delegation &&
+    !attempt.teacher &&
+    !attempt.declinedLocalChange &&
+    (outcome.mutated || (!outcome.content.ok && ['INVALID_ARGUMENT', 'VALIDATION_FAILED'].includes(outcome.content.error.code)))
+  ) {
+    const draft = replacementDraft(call.name, args);
+    if (draft) attempt.replacementDraft = draft;
+  }
   const key = `${call.name}:${args}`;
   if (outcome.ok) {
     failures.delete(key);
@@ -591,8 +621,9 @@ function recordOutcome(attempt: RunAttempt, batch: CallBatch, ran: RanCall): Pro
       return revertAndFinish(
         attempt,
         'failed',
-        stalled && n < LIMITS.repeatedFailures
-          ? 'The offline editor couldn’t apply the change after three attempts. Select the part you want to change and try one edit at a time.'
+        attempt.ad.onDevice && !attempt.teacher
+          ? (stalled && n < LIMITS.repeatedFailures ? 'Stopped after three attempts. ' : '') +
+              retryEdit(call.name, outcome.content.ok ? undefined : outcome.content.error.code, args)
           : repeatedFailureSummary(activity.detail),
         activity.detail,
         undefined,
@@ -634,7 +665,12 @@ function recordOutcome(attempt: RunAttempt, batch: CallBatch, ran: RanCall): Pro
 }
 
 /** Run the calls of one response, in order, then enter the next step, unless the attempt ended with one of them. */
-export async function runCalls(attempt: RunAttempt, step: FittedStep, done: ModelReply): Promise<Round> {
+export async function runCalls(
+  attempt: RunAttempt,
+  step: FittedStep,
+  done: ModelReply,
+  conclude: (text: string) => Promise<Round>
+): Promise<Round> {
   const { tools } = step;
   const { signal, session, ask, perf, startDefinition, items, host } = attempt;
   if (attempt.answerOnly && !tools.length) {
@@ -700,6 +736,7 @@ export async function runCalls(attempt: RunAttempt, step: FittedStep, done: Mode
     );
     // Only tools offered for this run can be called.
     const offered = tools.some((t) => t.name === call.name);
+    const literalEdit = offered && call.name === 'edit_section' && done.toolCalls.length === 1 && attempt.current.literal;
     const outside = refusedByOffer(attempt, batch, asked, offered);
     // Content mode (#2407) refuses a design tool by name, offered earlier or not, so the model can tell the user why.
     const protectedDesign = contentModeToolRefusal(session.state, call.name);
@@ -725,45 +762,67 @@ export async function runCalls(attempt: RunAttempt, step: FittedStep, done: Mode
     }
     // Only a read whose result the model has seen counts: the same new read sent twice in one response is no loop.
     if (repeat && repeat.turn < attempt.turns) batch.repeatedNow++;
-    const reached: ResultOutcome = repeat
-      ? stamp(
-          {
-            ok: false,
-            content: {
-              error: {
-                code: 'INVALID_ARGUMENT',
-                // An edit is told to go on with what is left of it, not to stop at an answer (#5810).
-                message: attempt.ask ? REPEATED_READ : REPEATED_HELP_READ,
-                recoverable: true,
-                author: 'Already read: the same step was asked for again.'
+    // One reply, one write. Keep each native call and its own receipt in the transcript.
+    // All members must use the same offered tool. The host validates and commits the combined operations once.
+    const together =
+      index === 0 &&
+      attempt.ad.onDevice &&
+      !attempt.teacher &&
+      !attempt.delegation &&
+      !ask &&
+      offered &&
+      !outside &&
+      !protectedDesign &&
+      call.name === 'edit_section' &&
+      attempt.toolCalls + done.toolCalls.length - 1 <= LIMITS.toolCalls
+        ? await editPageCopy(done.toolCalls, host)
+        : undefined;
+    if (together) {
+      asked.assignmentKey = null;
+      attempt.toolCalls += together.length - 1;
+      activity.label = together[0].ok && together[0].content.linkedButton ? 'Adding a linked button' : 'Editing page text';
+    }
+    const reached: ResultOutcome = together
+      ? stamp(together[0], readRevision(attempt))
+      : repeat
+        ? stamp(
+            {
+              ok: false,
+              content: {
+                error: {
+                  code: 'INVALID_ARGUMENT',
+                  // An edit is told to go on with what is left of it, not to stop at an answer (#5810).
+                  message: attempt.ask ? REPEATED_READ : REPEATED_HELP_READ,
+                  recoverable: true,
+                  author: 'Already read: the same step was asked for again.'
+                }
               }
-            }
-          },
-          readRevision(attempt)
-        )
-      : rerun
-        ? rerun
-        : protectedDesign
-          ? stamp(
-              toolError('SCOPE_MISMATCH', protectedDesign, {
-                recoverable: false,
-                details: CONTENT_MODE_DETAILS,
-                author: 'The site’s design is protected in Content mode, so this was not made.'
-              }),
-              readRevision(attempt)
-            )
-          : !offered
-            ? // A question is never offered a change, so none can be made in it; elsewhere one may be offered once the scope widens.
-              stamp(
-                toolError('INVALID_ARGUMENT', `Unknown tool "${call.name}".${groupHint(tools, call.name)}`, {
-                  recoverable: !(ask && mutating),
-                  author: unofferedStep(ask, mutating)
+            },
+            readRevision(attempt)
+          )
+        : rerun
+          ? rerun
+          : protectedDesign
+            ? stamp(
+                toolError('SCOPE_MISMATCH', protectedDesign, {
+                  recoverable: false,
+                  details: CONTENT_MODE_DETAILS,
+                  author: 'The site’s design is protected in Content mode, so this was not made.'
                 }),
                 readRevision(attempt)
               )
-            : outside
-              ? stamp(toolError('SCOPE_MISMATCH', outside), readRevision(attempt))
-              : await (startReads(attempt, batch, index), batch.started.get(call) ?? runCall(attempt, call));
+            : !offered
+              ? // A question is never offered a change, so none can be made in it; elsewhere one may be offered once the scope widens.
+                stamp(
+                  toolError('INVALID_ARGUMENT', `Unknown tool "${call.name}".${groupHint(tools, call.name)}`, {
+                    recoverable: !(ask && mutating),
+                    author: unofferedStep(ask, mutating)
+                  }),
+                  readRevision(attempt)
+                )
+              : outside
+                ? stamp(toolError('SCOPE_MISMATCH', outside), readRevision(attempt))
+                : await (startReads(attempt, batch, index), batch.started.get(call) ?? runCall(attempt, call));
     // A question reads the site as it was asked about: a page deleted since then cannot be opened, and the model
     // is told so rather than told it is open (#1357).
     const outcome: ResultOutcome =
@@ -787,31 +846,127 @@ export async function runCalls(attempt: RunAttempt, step: FittedStep, done: Mode
       await ended;
       return 'ended';
     }
+    // The entire request is one checked action. A second generation just to
+    // restate a saved value can fail and roll the edit back. Finish through
+    // the same steering, validation, preview and undo path as a final reply.
+    const focus = attempt.current.selectionFocus;
+    if (offered && done.toolCalls.length === 1 && outcome.ok && outcome.mutated && outcome.content.ok) {
+      const repair = attempt.buttonRepair;
+      const receipt = literalEdit
+        ? repair && repair.revision === attempt.callRevision
+          ? savedButton(repair.text, session.state.pages[repair.target]?.title)
+          : 'Replaced the quoted text on this page.'
+        : focus && call.name === focus.name
+          ? savedSelection(focus, outcome.content)
+          : undefined;
+      if (receipt) {
+        endTurn();
+        return conclude(receipt);
+      }
+    }
+    if (
+      offered &&
+      call.name === 'rewrite_page_copy' &&
+      done.toolCalls.length === 1 &&
+      outcome.ok &&
+      outcome.mutated &&
+      outcome.content.ok &&
+      Array.isArray(outcome.content.fields) &&
+      attempt.authority.kind === 'page' &&
+      attempt.ad.onDevice &&
+      !attempt.teacher &&
+      !attempt.delegation &&
+      copyOnly(attempt.userMsg.text)
+    ) {
+      const before = attempt.startState.pages[attempt.authority.pageId];
+      const after = session.state.pages[attempt.authority.pageId];
+      if (before && after && !remainingCopy(before, after, attempt.userMsg.text).length) {
+        const fields = outcome.content.fields;
+        const changes = [
+          fields.includes('heading') && 'the heading',
+          fields.includes('introduction') && 'the introduction',
+          'the story'
+        ].filter(Boolean);
+        const quote = fields.includes('quote')
+          ? outcome.content.clearedQuote
+            ? ' Removed the separate quote.'
+            : ' Rewrote the quote.'
+          : '';
+        endTurn();
+        return conclude(
+          'Rewrote ' + changes.join(', ').replace(/, ([^,]+)$/, ' and $1') + '.' + quote + ' Check the wording and facts before publishing.'
+        );
+      }
+    }
+    if (together) {
+      for (const [i, part] of together.entries()) {
+        if (!i) continue;
+        const member = done.toolCalls[i];
+        const receipt = stamp(part, readRevision(attempt));
+        learnResult(attempt, member, receipt);
+        items.push(resultItem(attempt, member, receipt));
+      }
+      break;
+    }
   }
   endTurn();
   // Compare the actual arguments and receipt, including revision. A new section, offset,
   // user turn or successful change breaks the streak.
   const guardReads =
     attempt.ad.onDevice || isLocalStudent(attempt.teacher) || (attempt.teacher === 'siteorigin' && attempt.run.teacherRunbook);
-  const reads = !ask && guardReads ? projectReadWindow(items, attempt.recentReadResults) : undefined;
-  if (reads && repeatedProjectReads(reads) >= 4) {
+  const localQuestion = ask && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation;
+  const placement =
+    localQuestion &&
+    attempt.selection?.appearance &&
+    /\b(?:only|section|selected|placement|tone|part|appearance)\b/i.test(attempt.userMsg.text) &&
+    !/\b(?:links?|where|each (?:token|swatch)|contrast|hex|values?|compare)\b/i.test(attempt.userMsg.text)
+      ? (attempt.ctx?.selection ?? undefined)
+      : undefined;
+  const reads = localQuestion || (!ask && guardReads) ? projectReadWindow(items, attempt.recentReadResults) : undefined;
+  // Unusable questions never reach the author, so waiting for their reply
+  // cannot break this loop. Preserve any checked work and the current scope.
+  if (!ask && reads && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && repeatedRejections(reads, QUESTION_TOOLS)) {
+    await stopAtLimit(attempt, 'three failed attempts to ask for clarification', 'invalid clarification');
+    return 'ended';
+  }
+  const checkedAgain = reads && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && repeatedChecks(reads);
+  if (!ask && checkedAgain) {
+    if (!attempt.mutated) {
+      await stopAtLimit(attempt, 'repeating the same checks', 'repeated project read');
+      return 'ended';
+    }
+    attempt.answerOnly = {
+      kind: 'user',
+      text: 'You repeated the same checks. Finish now. Report only confirmed changes, any unfinished work and checks the author must review. Do not call another tool.'
+    };
+    items.push(attempt.answerOnly);
+    return nextStep(attempt);
+  }
+  if (!ask && reads && repeatedProjectReads(reads) >= 4) {
     await stopAtLimit(attempt, 'four identical project reads', 'repeated project read');
     return 'ended';
   }
-  if (reads && repeatsProjectReadCycle(reads)) {
+  if (!ask && reads && repeatsProjectReadCycle(reads)) {
     await stopAtLimit(attempt, 'repeating the same sequence of project checks', 'repeated project read');
     return 'ended';
   }
   if (
-    ask &&
-    attempt.ad.onDevice &&
-    !attempt.teacher &&
-    !attempt.delegation &&
-    (finishNavigation(items, attempt.helpSources.length > 0) || repeatsValidationTail(items))
+    localQuestion &&
+    reads &&
+    (checkedAgain ||
+      rejectedLookups(reads) ||
+      browsingTopics(reads) ||
+      repeatedProjectReads(reads) >= 3 ||
+      repeatsProjectReadCycle(reads) ||
+      finishNavigation(items, attempt.helpSources.length > 0, placement) ||
+      repeatsValidationTail(items))
   ) {
+    const controls = placement && appearanceAdvice(attempt.selection?.appearance);
     attempt.answerOnly = {
       kind: 'user',
-      text: 'Answer the question now in the author’s language, using the results above. Say what you could not verify. Do not call another tool.'
+      text:
+        'Answer the question now in the author’s language, using the results above. Say what you could not verify. Do not call another tool.' +
+        (controls ? ' These controls are available in the current selection. ' + controls : '')
     };
     items.push(attempt.answerOnly);
     return nextStep(attempt);

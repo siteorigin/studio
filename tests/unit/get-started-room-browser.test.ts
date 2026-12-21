@@ -1108,8 +1108,8 @@ describe.skipIf(!browserInstalled)('Get started beside the Pages list (#1316)', 
         const count = await page.locator('.get-started-count').textContent();
         const steps = await page.locator('.get-started-list li').count();
         await send(page, found);
-        // Optional, and no count: how many is Project health's to say, so it never reads as the next assignment (#6748).
-        expect(await page.locator('.gs-samples .gs-samples-optional').textContent()).toBe('Optional');
+        // Keep the pre-publish reminder separate from the numbered steps. Project health owns the count.
+        expect(await page.locator('.gs-samples .gs-samples-hint').textContent()).toBe('Replace sample text and photos before publishing.');
         // No step: the count, the steps and the one suggested are as they were.
         expect(await page.locator('.get-started-count').textContent()).toBe(count);
         expect(await page.locator('.get-started-list li').count()).toBe(steps);
@@ -1118,7 +1118,7 @@ describe.skipIf(!browserInstalled)('Get started beside the Pages list (#1316)', 
         apart(room);
         expect(room.steps.scroll).toBeLessThanOrEqual(room.steps.client);
         await send(page, found.slice(0, 1));
-        expect(await page.locator('.gs-samples .gs-samples-optional').textContent()).toBe('Optional');
+        expect(await page.locator('.gs-samples .gs-samples-hint').textContent()).toBe('Replace sample text and photos before publishing.');
         await send(page, found, { readOnly: { reason: 'Another copy has it open.' } });
         expect(await review(page).count()).toBe(0);
         // Their checks turned off in this project: Project health lists none, so there is no way to them.

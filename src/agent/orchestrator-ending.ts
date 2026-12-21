@@ -252,6 +252,8 @@ export async function finish(
   // A turn its model never answered (stopped before a reply, refused, never delivered) still says which model it
   // was for, and that it went unanswered: that model may not have its messages, so the next one still warns.
   if (!run.reached && msg.model) msg.model.unanswered = true;
+  // Copying or replaying a partial reply must not revive a claim the saved project disproved.
+  if (!ask && extra.incomplete && msg.text) msg.text = summary;
   msg.result = {
     status,
     summary,
@@ -274,6 +276,12 @@ export async function finish(
       ? { directions: attempt.directions }
       : {}),
     ...(extra.repair ? { repair: extra.repair } : {}),
+    ...(extra.replacementDraft ? { replacementDraft: extra.replacementDraft } : {}),
+    ...((status === 'completed' || status === 'partial') &&
+    extra.changes?.length &&
+    attempt.executedOps.some((op) => op.type === 'node.setStyle' && op.property === 'order')
+      ? { visualOrder: true as const }
+      : {}),
     ...(extra.resend ? { resend: true } : {}),
     ...(extra.needs ? { needs: extra.needs } : {}),
     ...(sourceDrafts.length ? { sourceDrafts } : {}),
@@ -680,6 +688,9 @@ export async function revertAndFinish(
           ? undefined
           : repair
     ),
+    ...(status === 'failed' && (!attempt.mutated || r.restored) && !attempt.declinedLocalChange && attempt.replacementDraft
+      ? { replacementDraft: attempt.replacementDraft }
+      : {}),
     ...(lost.length ? { checks: lost } : {})
   });
 }
@@ -740,12 +751,15 @@ export async function stopAtLimit(attempt: RunAttempt, what: string, error: stri
   if (attempt.keepAsked) return stopAsAsked(attempt);
   if (!changedHere(attempt)) {
     // A History step the run took is a change, which the card names (see revertAndFinish).
-    await revertAndFinish(
-      attempt,
-      'failed',
-      attempt.stepped || attempt.restored ? `Stopped after ${what}.` : `Stopped after ${what} without making any changes.`,
-      error
-    );
+    let summary = `Stopped after ${what} without making any changes.`;
+    if (attempt.stepped || attempt.restored) summary = `Stopped after ${what}.`;
+    else if (attempt.ad.onDevice && error === 'repeated project read')
+      summary =
+        'The assistant kept checking the same content without making any changes. Select the text or item in Layers and ask for one change.';
+    else if (error === 'invalid clarification')
+      summary =
+        'The assistant couldn’t ask for clarification. Nothing changed. Select the item you want to edit and describe one change at a time.';
+    await revertAndFinish(attempt, 'failed', summary, error);
     return;
   }
   await keepSoFar(attempt, {

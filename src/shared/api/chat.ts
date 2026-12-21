@@ -186,8 +186,11 @@ export interface ChatContext {
   rebuild?: { definitionId: string; name: string; placement?: { owner: OwnerRef; nodeId: string } };
 }
 
-/** What the AI can point an author to while answering a question: a site setting, a colour, a page's setting, an entry's field, or a placement's content field. */
-export type LocatedDestination = Extract<EditorDestination, { kind: 'site' | 'colors' | 'pageSeo' | 'entry' | 'prop' }>;
+/** Only the ordinary all-sizes colors of a page placement can be linked
+ * as style controls. Interactive states and individual items are separate. */
+export type LocatedDestination =
+  | Extract<EditorDestination, { kind: 'site' | 'colors' | 'pageSeo' | 'entry' | 'prop' }>
+  | { kind: 'style'; owner: { kind: 'page'; id: string }; nodeId: string; partId?: string; prop: 'background' | 'color' };
 
 /** A place in the editor the AI located while answering a question, opened from the answer with its own button. */
 export interface FieldLocation {
@@ -437,6 +440,10 @@ export interface ChatMessage {
      * API key (`key`). Either way the same request can be sent again once it is.
      */
     repair?: 'settings' | 'key' | 'billing';
+    /** Plain words offered for review after a local edit failed. These were not saved in the site. */
+    replacementDraft?: string;
+    /** The edit used CSS order. Reading order follows the document itself. */
+    visualOrder?: true;
     /**
      * The request was fine but the provider could not take it (#3974): it could not be reached, was overloaded or was
      * rate limiting. Like `repair`, the same request can be sent again unchanged (Try again), once it is back. Dropped,
@@ -555,6 +562,8 @@ export interface ChatQuestion {
    * send. Shown, never sent anywhere.
    */
   detail?: string;
+  /** Actual text from a proposed paragraph replacement, alongside the layers it would remove. Plain text only. */
+  proposedCopy?: { label: string; text: string }[];
 }
 
 /**

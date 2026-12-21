@@ -154,6 +154,7 @@ export {
   editRunStatus,
   shownRun,
   questionShownInChat,
+  runShownInChat,
   noteUnread,
   projectRuns,
   variationsKey,

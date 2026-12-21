@@ -17,7 +17,7 @@ import { noteDescription } from './alt-text';
 import { type CodeWriterAnswer, askCodeWriter, codeWriterName } from './code-writer';
 import { type ConsultAnswer, type ConsultFile, CONSULT_TIMEOUT_MS, MAX_CONSULTS, askConsultant, consultText } from './frontier-consult';
 import { adviceRefusal } from './device-advice';
-import { quotedLabels } from './local-buttons';
+import { quotedLabels } from './quoted-text';
 import { definitionTarget } from './definition';
 import { describedBy } from './describe-tool';
 import { asksForThisPage } from './editor-nav';
@@ -324,6 +324,7 @@ function scopeHost(attempt: RunAttempt) {
   return {
     // Stays valid for the rest of a turn in which the user widens the scope.
     selection: () => selected,
+    selectionFocus: () => attempt.current.selectionFocus,
     sectionRead: () => sectionRead(attempt),
     deviceSections:
       attempt.toolCaps.sectionEdits && !ask && !delegation && attempt.run.target !== 'draft'

@@ -1,4 +1,4 @@
-import { questionShownInChat, useStore } from '../../store';
+import { runShownInChat, useStore } from '../../store';
 import { useRoutingReviewShown } from '../../components/FormRoutingHost';
 import { aiChatOffered } from '../../lib/remote-session';
 
@@ -20,13 +20,13 @@ export function useAiAtWork() {
   // The question waits in the thread that asked it: Answer in chat goes back to that thread, whichever the chat shows
   // (#1125). A request whose project closed mid-run belongs to no thread here.
   const asked = useStore((s) => s.runStatus === 'awaiting-input' && !!s.runConversationId);
-  // The chat already shows that question, so the notice would only repeat it over the page.
-  const askedInView = useStore(questionShownInChat);
+  // Keep the canvas notice when the conversation and its controls are out of view.
+  const runInView = useStore(runShownInChat) && writesWithAi;
   // While the form-routing review is the dialog on screen, it is where the question is answered (#1322): the canvas's
   // own prompt to answer in chat steps back, and comes back if the dialog is taken away with the question still open.
   const reviewing = useRoutingReviewShown();
 
-  return { runStatus, writesWithAi, turnOpen, reading, capturing, keeping, activeRunId, asked, askedInView, reviewing };
+  return { runStatus, writesWithAi, turnOpen, reading, capturing, keeping, activeRunId, asked, runInView, reviewing };
 }
 
 export type AiAtWork = ReturnType<typeof useAiAtWork>;

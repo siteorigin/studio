@@ -925,6 +925,33 @@ describe.skipIf(!browserInstalled)('chat messages render only when they change (
     expect(await page.evaluate<string>('so.draft()')).toBe('A');
   });
 
+  it('shows elapsed seconds and explains the gap between a failed step and the next one', async () => {
+    await page.evaluate(`
+      so.patch({ aiRuns: { run_live: { workingSince: Date.now() - 53000 } } });
+      const chat = so.conv();
+      const last = chat.messages.at(-1);
+      const failed = { id: 'step_a', label: 'Checking a section', status: 'error' };
+      so.show({ ...chat, messages: [...chat.messages.slice(0, -1), { ...last, activities: [failed] }] });
+    `);
+    const status = page.locator('.run-strip .run-phase');
+    expect(await status.innerText()).toContain('Still working after a failed step');
+    const timer = status.getByRole('timer');
+    expect(await timer.innerText()).toMatch(/^Working for 5\ds$/);
+    const first = await timer.innerText();
+    const before = await renders();
+    await expect.poll(() => timer.innerText(), { timeout: 3500, interval: 100 }).not.toEqual(first);
+    expect(await renders()).toBe(before);
+    await page.evaluate(`
+      const chat = so.conv();
+      const last = chat.messages.at(-1);
+      const next = { id: 'step_b', label: 'Reading a page', status: 'running' };
+      so.show({ ...chat, messages: [...chat.messages.slice(0, -1), { ...last, activities: [...last.activities, next] }] });
+      so.patch({ aiRuns: { run_live: {} } });
+    `);
+    expect(await status.innerText()).toBe('Reading a page');
+    expect(await timer.count()).toBe(0);
+  });
+
   it('shows another thread’s request as running elsewhere, stopped and answered by going back to its thread (#1124, #1125)', async () => {
     expect(await page.locator('.run-strip').getAttribute('data-run-id')).toBe('run_live');
     // In its own thread it is stopped by its ID: a request that ended meanwhile is not followed by another being stopped.
@@ -2564,6 +2591,43 @@ describe.skipIf(!browserInstalled)('chat messages render only when they change (
     expect(await page.evaluate("so.calls('ai.send')")).toEqual([]);
   });
 
+  it('shows the whole proposed story as plain text alongside the real removal list before approval', async () => {
+    await loadChatStyles();
+    await page.setViewportSize({ width: 280, height: 660 });
+    const sample = 'A long proposed paragraph including <b>markup</b> and ' + 'W'.repeat(140);
+    const question = {
+      text: 'Replace the text and remove 2 layers?',
+      own: true,
+      proposedCopy: [
+        { label: 'Paragraph', text: sample },
+        { label: 'Separate text', text: '' }
+      ],
+      detail: 'About, Name\nAbout, Role',
+      choices: ['Keep original text', 'Replace text']
+    };
+    await page.evaluate(`so.askWith(${JSON.stringify(question)})`);
+    const card = page.locator('.question-card');
+    await card.waitFor();
+    expect(await card.locator('.question-copy p').textContent()).toBe(sample);
+    expect(await card.locator('.question-copy b').count()).toBe(0);
+    expect(await card.locator('.question-copy em').textContent()).toBe('This text will be cleared.');
+    expect(await card.locator('.question-detail').isVisible()).toBe(false);
+    await card.locator('summary').press('Enter');
+    expect(await card.locator('.question-detail').isVisible()).toBe(true);
+    expect(await card.locator('.question-detail').textContent()).toBe(question.detail);
+    expect(
+      await page.evaluate<boolean>(`(() => {
+      const card = document.querySelector('.question-card');
+      return card.scrollWidth <= card.clientWidth;
+    })()`)
+    ).toBe(true);
+    const keep = card.getByRole('button', { name: 'Keep original text', exact: true });
+    await keep.focus();
+    await keep.press('Enter');
+    await page.waitForFunction("so.calls('ai.answer').length === 1");
+    expect(await page.evaluate("so.calls('ai.answer')")).toEqual([['run_live', 'q1', 'Keep original text']]);
+  });
+
   it('shows a described choice as its label over a muted line, and answers with the label in one click or key (#2537)', async () => {
     const question = {
       text: 'How should the case studies be set up?',
@@ -2630,6 +2694,34 @@ describe.skipIf(!browserInstalled)('chat messages render only when they change (
     await retry.click();
     await expect.poll(() => page.evaluate('so.draft()')).toBe('And the last one?');
     expect(await page.evaluate("so.calls('ai.send')")).toEqual([]);
+  });
+
+  it('keeps a failed replacement separate from the site and composer, with a plain copy action', async () => {
+    const text = '**Next steps**\n\n[Meet us](https://example.com/)';
+    await page.evaluate("so.ended('failed')");
+    await page.evaluate("so.setDraft('c_r', 'My next request')");
+    await page.evaluate(
+      `so.result({ status: 'failed', ask: false, summary: 'The project was restored.', replacementDraft: ${JSON.stringify(text)} })`
+    );
+    const card = page.locator('[data-message-id="m_live"] .result-card');
+    const draft = card.locator('.result-draft');
+    expect(await draft.locator('p').textContent()).toBe(text);
+    expect(await draft.locator('a, strong').count()).toBe(0);
+    expect(await draft.innerText()).toContain('wasn’t saved to the site');
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: async (value: string) => Object.assign(globalThis, { copiedDraft: value }) },
+        configurable: true
+      });
+    });
+    await draft.getByRole('button', { name: 'Copy draft' }).click();
+    expect(await page.evaluate('window.copiedDraft')).toBe(text);
+    expect(await page.evaluate('so.draft()')).toBe('My next request');
+    expect(await page.evaluate("so.calls('ai.send')")).toEqual([]);
+    for (const result of [{ status: 'failed', ask: true }, { status: 'cancelled' }, { status: 'completed' }, { status: 'conflicted' }]) {
+      await page.evaluate(`so.result({ ask: false, summary: 'Ended.', replacementDraft: 'Unexpected', ...${JSON.stringify(result)} })`);
+      expect(await draft.count()).toBe(0);
+    }
   });
 
   it('offers the billing page, not a rewrite of the request, when the account has no credit (#3388)', async () => {

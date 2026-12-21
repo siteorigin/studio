@@ -1958,11 +1958,9 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     const lead = checks.locator('#publish-checks-line .publish-checks-lead');
     const mark = checks.locator('.publish-checks-mark');
     // Folded, the line leads with the warnings, with a warning's mark in amber, and names the sample content after them.
-    await expect.poll(() => lead.innerText()).toBe('3 warnings in Project health.');
+    await expect.poll(() => lead.innerText()).toBe('3 warnings in Project health.\nReview 1 sample item.');
     expect(await toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(await page.getByTestId('publish-checks-optional').innerText()).toMatch(
-      /^These checks don’t prevent \w+\. Optional: .*1 sample item\.$/
-    );
+    expect(await page.getByTestId('publish-checks-optional').innerText()).toMatch(/^These checks don’t prevent \w+\. Optional: 1 note\.$/);
     expect(await checks.getAttribute('class')).toContain('is-advisory');
     expect(await mark.getAttribute('class')).toContain('lucide-triangle-alert');
     expect(await ink('.publish-checks-mark')).toBe(await amber());
@@ -1978,6 +1976,15 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     expect(await health.locator('.export-health-mark').count()).toBe(0);
     await due.getByRole('button', { name: 'Review warnings' }).click();
     await expect.poll(() => page.evaluate(`window.__modal`)).toEqual({ kind: 'health', section: 'warnings' });
+    // Sample copy stays in the visitor review, including when it's the only finding.
+    await send(diagnostics.slice(4));
+    await expect.poll(() => lead.innerText()).toBe('Review 1 sample item.');
+    expect(await mark.count()).toBe(0);
+    expect(await checks.getByTestId('publish-checks-optional-list').count()).toBe(0);
+    const samples = checks.locator('.export-visitors').getByTestId('export-sample-summary');
+    expect(await samples.innerText()).toMatch(/^1 sample item to replace or keep\.\s*Review sample content$/);
+    await samples.getByRole('button', { name: 'Review sample content' }).click();
+    await expect.poll(() => page.evaluate('window.__modal')).toEqual({ kind: 'health', section: 'samples' });
     // Notes alone carry no mark, and open Project health at its summary, as before.
     await send(diagnostics.slice(3, 4));
     await expect.poll(() => due.count()).toBe(0);
@@ -1991,7 +1998,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     // health at its summary; after an export the result calls them problems and warnings, as the status bar and Project
     // health do.
     await send([...diagnostics, { severity: 'error', code: 'LINK_SECTION_MISSING', message: 'Home: a link goes to a removed section.' }]);
-    await expect.poll(() => lead.innerText()).toBe('1 problem and 3 warnings in Project health.');
+    await expect.poll(() => lead.innerText()).toBe('1 problem and 3 warnings in Project health.\nReview 1 sample item.');
     expect(await due.innerText()).toMatch(/^1 problem and 3 warnings in Project health\.\s*Review problems$/);
     await due.getByRole('button', { name: 'Review problems' }).click();
     await expect.poll(() => page.evaluate(`window.__modal`)).toEqual({ kind: 'health' });

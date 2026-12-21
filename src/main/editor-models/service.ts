@@ -16,6 +16,7 @@ import { editorInstallKey, editorPrecisions, editorPlan, type EditorPlan } from 
 import { EditorFileError, fileFailure, type EditorFiles } from './files';
 import { editorBuffers, editorWorkingMemory, recommendEditor } from './memory';
 import type { LoadedEditor } from './runtime';
+import { downloadRate } from './download-rate';
 
 interface Dependencies {
   platform: EditorModelPlatform | null;
@@ -307,6 +308,7 @@ export class EditorModelService {
     const job: Job = { row, stop, done: Promise.resolve() };
     this.job = job;
     row.phase = download ? 'downloading' : 'loading';
+    if (download) row.transfer = { lastByteAt: Date.now() };
     delete row.error;
     delete row.canReload;
     this.publish();
@@ -318,6 +320,8 @@ export class EditorModelService {
         }
       })
       .finally(() => {
+        delete row.transfer;
+        delete row.estimatedReadyAt;
         if (this.job === job) this.job = undefined;
         this.publish();
       });
@@ -334,17 +338,37 @@ export class EditorModelService {
   private async run(plan: EditorPlan, row: EditorModelInfo, download: boolean, signal: AbortSignal, mode: 'restore' | 'activate') {
     if (download) {
       let last = 0;
-      await this.deps.files.install(plan, signal, (received, verifying) => {
+      const sample = downloadRate(plan.bytes);
+      let checkingBegan: number | undefined;
+      // Installation checks the staged files, then the runtime checks the
+      // installed files on activation. Allow a short start for the helper and
+      // tokenizer. The UI rounds to minutes and expires a missed estimate.
+      const launchMs = 2000;
+      await this.deps.files.install(plan, signal, (received, verifying, checkMs) => {
         if (signal.aborted) return;
         row.received = received;
         row.phase = verifying ? 'verifying' : 'downloading';
-        if (verifying || Date.now() - last >= 175) {
+        const now = Date.now();
+        if (verifying || now < last || now - last >= 175) {
+          if (verifying) {
+            checkingBegan = now;
+            delete row.transfer;
+          } else row.transfer = sample(received, now);
+          const transferMs = verifying ? 0 : row.transfer?.secondsLeft === undefined ? undefined : row.transfer.secondsLeft * 1000;
+          if (this.selected === row && this.enabled && checkMs !== undefined && transferMs !== undefined)
+            row.estimatedReadyAt = now + transferMs + 2 * checkMs + launchMs;
+          else delete row.estimatedReadyAt;
           this.publish();
-          last = Date.now();
+          last = now;
         }
       });
       row.phase = 'installed';
+      delete row.transfer;
       row.received = plan.bytes;
+      if (checkingBegan !== undefined && this.selected === row && this.enabled) {
+        const now = Date.now();
+        row.estimatedReadyAt = now + Math.max(0, now - checkingBegan) + launchMs;
+      }
     }
     if (this.selected !== row || !this.enabled) return;
     signal.throwIfAborted();

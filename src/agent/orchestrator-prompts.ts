@@ -432,6 +432,23 @@ export const repairsDraft = (name: string, args: string): boolean => {
   }
 };
 
+// A later move within the same batch can change an earlier move's
+// position. Replaying all the moves can then legitimately produce a
+// different order. Only remember a batch where every move is now a no-op.
+export function settledPageMoves(state: ProjectState, operations: readonly EditOperation[]) {
+  return (
+    operations.length > 0 &&
+    operations.every((op) => {
+      if (op.type !== 'node.move' || op.owner.kind !== 'page' || op.slot !== undefined) return false;
+      const page = state.pages[op.owner.id];
+      if (!page) return false;
+      const parent = op.parentId ? page.nodes[op.parentId] : undefined;
+      const items = !op.parentId ? page.rootIds : parent?.kind === 'element' ? parent.children : undefined;
+      return items?.[op.index] === op.nodeId;
+    })
+  );
+}
+
 /** A confirmed assignment or page upsert can be acknowledged twice at the same revision. Inserts can add two items. */
 export function assignmentKeyFor(name: string, args: string, revision: number): string | null {
   if (
@@ -440,6 +457,9 @@ export function assignmentKeyFor(name: string, args: string, revision: number): 
       'apply_operations',
       'set_selected_text',
       'set_selected_style',
+      'set_selected_button',
+      'set_selected_colors',
+      'stack_selected_grid',
       'update_selected_props',
       'style_selected_element',
       'edit_selected_list',
@@ -459,7 +479,11 @@ export function assignmentKeyFor(name: string, args: string, revision: number): 
       // A stale revision must still fail. Preserve scope and never collapse inserts, lists or mixed batches.
       const { expectedRevision, ...rest } = parsed;
       const ops = rest.operations;
-      if (expectedRevision !== revision || !Array.isArray(ops) || ops.length !== 1) return null;
+      if (expectedRevision !== revision || !Array.isArray(ops) || !ops.length) return null;
+      // A move has absolute positions. Only remember this candidate
+      // after all its destinations have been checked in the saved page.
+      if (ops.every((op) => op?.type === 'node.move')) return name + ':' + sortedJson(rest);
+      if (ops.length !== 1) return null;
       const op = ops[0];
       if (
         op?.type !== 'instance.setProp' ||
@@ -622,6 +646,9 @@ const ARABIC_DESTINATION = /(?:^|[\s:،])(?:ال)?(?:زر|رابط)\s+(?:[^؟.!\
 const ARABIC_NOT_A_CHANGE = /(?:^|[\s:،])(?:هل|لم|لا|لن|لو|إذا|عندما|كان|يمكن|قد|ما زال|من قبل|بالفعل|سابقًا|سابقاً)(?=\s|[.!؟،]|$)/u;
 const NEW_POSITION =
   /\b(?:now (?:sits?|comes?|appears?)|(?:is|are) now) (?:directly |immediately |just )?(?:before|after|above|below|beneath|under|first|last|at the (?:start|end|top|bottom))\b/i;
+// A local model can describe a requested replacement as the new state without an edit verb.
+const NEW_WORDING =
+  /\b(?:heading|headline|title|text|copy|line|wording|sentence|label|caption|paragraph|introduction|intro|description|field|subheading|alt|it)\s+(?:now (?:reads?|says?|shows?|contains?|uses?|matches?)|(?:is|are) now (?:in place|set to|shown|displayed)|(?:now )?(?:reads?|says?)\s+as requested|(?:is|are) now\s*[:.!]?\s*$)|\b(?:new|requested|revised|replacement|updated) (?:text|copy|wording|sentence|heading|paragraph) (?:is|are) (?:now )?in place\b/i;
 
 /**
  * Whether an edit request's reply says the site was changed (#2762): "I split the opening paragraph", "Updated the
@@ -656,8 +683,7 @@ export function claimsEdit(text: string, localEditContext = false): boolean {
       .flatMap((s) => s.split(/;\s*|,\s*(?=(?:but|and|then|so)\s)|\s+بدل(?:اً|ًا|ا)?\s+من\s+/u))
       .some((s) => {
         if (
-          localEditContext &&
-          (NEW_POSITION.test(s) || NEW_DESTINATION.test(s)) &&
+          (NEW_WORDING.test(s) || (localEditContext && (NEW_POSITION.test(s) || NEW_DESTINATION.test(s)))) &&
           !NOT_A_CLAIM.test(s) &&
           !NOT_THIS_TIME.test(s.replace(/\bbelow\b/gi, '')) &&
           !/\b(?:as (?:it did |it was )?before|still|unchanged)\b/i.test(s)
@@ -1377,6 +1403,11 @@ function minimalSplit(
             : [])
         ]
       : [advice, ...(offered('search_builder_help') ? [HELP_EDIT] : [])]),
+    ...(!ask && offered('rewrite_page_copy')
+      ? [
+          'Use rewrite_page_copy once. Preserve any exact words the author supplies. When drafting, write for the visitor using just the facts the author gave. The old text identifies fields to replace.'
+        ]
+      : []),
     ...(!ask && projectHasLocks(state)
       ? ['Content marked locked: true, and everything in it, cannot be changed: leave it, and say the author can unlock it in the editor.']
       : []),
@@ -1698,6 +1729,7 @@ function progressivePrompt(state: ProjectState, run: RunTools, destination: stri
     ops.has('page.update') && 'Read the page before editing its metadata. Keep routes and navigation intact unless asked.',
     ops.has('site.update') &&
       'Site settings affect every page. The shared header and footer keep their existing instances.' + shellLanguageGuidance(state),
+    has('rewrite_page_copy') && 'For an opening and a separate story use rewrite_page_copy once. Send the requested fields together.',
     has('edit_section') && 'Prefer edit_section for one text field or list item in the section you read. Count positions from 1.',
     has('move_section') &&
       'For a change of order use move_section now with the existing section ID and after. Rebuilding sections can lose content. Read the page again to check the order.',

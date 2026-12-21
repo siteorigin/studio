@@ -97,6 +97,7 @@ const LIVE_TOOLS = new Set<string>([
   'inspect_website',
   'inspect_variation',
   'edit_section',
+  'rewrite_page_copy',
   'add_section',
   'move_section',
   'upsert_page_with_sections',

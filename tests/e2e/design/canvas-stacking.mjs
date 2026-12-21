@@ -152,13 +152,20 @@ async function shot(state, check, { themes = BOTH, area = 'canvas', keepFocus = 
   await win.emulateMedia({ colorScheme: 'light' });
 }
 
-/** A run status, sent to the renderer exactly as the main process sends it. */
+const editor = await app.browserWindow(win);
+const aiRail = win.locator('.rail-right [data-rail="ai"]');
+async function showChat(open) {
+  if (((await aiRail.getAttribute('aria-pressed')) === 'true') !== open) await aiRail.click();
+  await win.locator('.chat').waitFor({ state: open ? 'visible' : 'hidden', timeout: 8000 });
+}
+
 /** Each run its own ID, as main gives it: a run that ended never runs again. */
 let runs = 0;
 async function emit(status, mode = 'edit') {
+  if (status === 'running') await emit('preparing', mode);
   // Filed in the conversation the chat shows, so its question is answered there.
   const conversationId = await win.evaluate(() => window.builder.ai.conversations().then((c) => c.active.id));
-  await app.evaluate(({ BrowserWindow }, ev) => BrowserWindow.getAllWindows()[0].webContents.send('ai:event', ev), {
+  await editor.evaluate((window, ev) => window.webContents.send('ai:event', ev), {
     runId: `r_${mode}_${runs}`,
     conversationId,
     kind: 'status',
@@ -256,7 +263,12 @@ await endRun();
 // ---- Preview: the bar alone, then with the AI and a problem, then a notice over the stack ----
 await toPreview();
 await shot('preview-pill', PILL);
+await showChat(true);
 await emit('running');
+await win.locator('.chat').getByRole('button', { name: 'Stop and undo' }).first().waitFor({ timeout: 8000 });
+await shot('preview-run-chat', [PILL, '.chat'], { count: { [RUN]: 0 }, themes: LIGHT, area: 'window' });
+await showChat(false);
+await win.locator(RUN).waitFor({ timeout: 8000 });
 await problem();
 await shot('preview-run-problem', [PILL, RUN, ISSUE]);
 await clearProblem();
@@ -279,6 +291,11 @@ if ((await frame.locator('form').count()) === 0) {
 }
 await toPreview();
 await win.locator(PRACTICE).waitFor({ timeout: 30000 });
+// Use a real visitor navigation. A short route like /contact/ may fit at
+// every supported width when the chat is closed.
+const fragment = 'visit-the-studio-and-arrange-a-consultation-for-your-room';
+await (await content()).evaluate((id) => (location.hash = id), fragment);
+await win.locator(`${PILL} .pill-address`).filter({ hasText: 'room' }).waitFor({ timeout: 8000 });
 await emit('running');
 await problem();
 await shot('preview-all-four', [PILL, RUN, ISSUE, PRACTICE]);
@@ -311,7 +328,8 @@ await win.evaluate(() => document.activeElement?.blur());
 await win.setViewportSize({ width: 1180, height: 640 });
 await pause(900);
 await win.getByRole('button', { name: /^Zoom:/ }).click();
-await win.locator('[role^="menuitem"]', { hasText: /^100%$/ }).click();
+await win.getByRole('menuitemradio', { name: /^100%/ }).click();
+await win.getByRole('button', { name: /^Zoom: 100%/ }).waitFor({ timeout: 8000 });
 await pause(1200);
 await win.locator('.canvas-scroll').evaluate((el) => el.scrollTo(el.scrollWidth, el.scrollHeight));
 await pause(500);

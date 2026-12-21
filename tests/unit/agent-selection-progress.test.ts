@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assignmentKeyFor } from '@agent/orchestrator-prompts';
+import { assignmentKeyFor, settledPageMoves } from '@agent/orchestrator-prompts';
 import type { ProjectState } from '@shared/types';
 import type { CanonicalModelRequest } from '@agent/types';
 import { call, calls, finish, setup, useTempDirs } from './helpers/agent-harness';
@@ -55,6 +55,29 @@ describe('Progress after editing the selection', () => {
     expect(lastResult(env.adapter.requests[2])).toMatchObject({ ok: true, revision: 1, alreadyApplied: true });
     expect(env.session.revision).toBe(1);
     expect(result).toMatchObject({ status: 'completed', canUndo: true });
+  });
+
+  it('acknowledges identical settled page moves without incrementing the revision or moving again', async () => {
+    const move = (id: string) => [call(id, 'apply_operations', { expectedRevision: env.session.revision, operations: ops })];
+    const env: Awaited<ReturnType<typeof setup>> = await setup([
+      () => move('move'),
+      () => move('repeat'),
+      () => finish('Reordered the two sections.')
+    ]);
+    const state = structuredClone(env.session.state);
+    const page = state.pages[state.site.homePageId];
+    const owner = { kind: 'page' as const, id: page.id };
+    const ops = [page.rootIds[2], page.rootIds[1]].map((nodeId, index) => ({ type: 'node.move' as const, owner, nodeId, index }));
+    expect(settledPageMoves(state, ops)).toBe(false);
+    const { result, runId } = await env.run('Move the third section to the top and put the second one next.');
+    expect(lastResult(env.adapter.requests[2])).toMatchObject({ ok: true, revision: 1, alreadyApplied: true });
+    expect(result).toMatchObject({ status: 'completed', canUndo: true });
+    expect(env.session.revision).toBe(1);
+    expect(settledPageMoves(env.session.state, ops)).toBe(true);
+    expect(settledPageMoves(env.session.state, [ops[0], { ...ops[1], index: 0 }])).toBe(false);
+    expect(settledPageMoves(env.session.state, [{ ...ops[0], slot: 'body' }])).toBe(false);
+    expect(await env.orch.undoTurn(runId)).toEqual({ ok: true });
+    expect(env.session.state).toEqual(state);
   });
 
   it('keeps stale revisions, inserts, structured values and changed scope out of the repeat shortcut', () => {

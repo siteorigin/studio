@@ -820,20 +820,15 @@ export interface PublishChecks {
 }
 
 /**
- * The folded summary of what to check before publishing: a lead sentence for what visitors would meet (#4050): the
- * project's own problems and warnings and what keeps visitors from reaching the author; else the sample content the
- * pages still show; else the first thing listed. The rest is counted on a quieter line. `sample` is the sample content
- * when something else leads: said on that quieter line, so a long count of sample items never outweighs the fact that
- * visitors would reach nobody. `kinds` is how many kinds there are; `text` is all of it, for a reader that takes one
- * line. `advisory` is whether the lead carries a warning's weight: sample content alone does not, as the status bar sets
- * it apart from its warnings.
+ * Review what visitors would encounter first. Sample copy and pictures belong in that review even when
+ * there are no warnings. They never contribute to the warning mark or block publication.
+ * `kinds` counts kinds of finding, `text` gives the complete summary in reading order.
  */
 export function publishChecksText(c: PublishChecks): {
   kinds: number;
   lead: string;
   /** The lead's sentences, one for each kind of thing visitors would meet, for a reader that sets each on its line. */
   leads: string[];
-  sample: string;
   optional: string;
   also: string[];
   unchecked: string;
@@ -866,38 +861,31 @@ export function publishChecksText(c: PublishChecks): {
     c.seo ? `${c.seo} search and sharing suggestion${c.seo === 1 ? '' : 's'}` : '',
     c.other ? count(c.other, 'note') : ''
   ].filter(Boolean);
-  // The sample content is counted with the rest of what is optional, last, as the fold lists it.
   const sample = c.samples ? count(c.samples, 'sample item') : '';
-  const named = [...due, ...reach];
   const sentence = (t: string) => `${t[0].toUpperCase()}${t.slice(1)}.`;
   // What visitors would meet leads, a sentence for each kind, then the project's own problems and warnings, said as
   // where they are listed (#5946): the dialog lists the first itself, and Project health the second.
-  const heads = [...reach, ...(due.length ? [`${joinAnd(due)} in Project health`] : [])];
-  const also = rest;
+  const heads = [...reach, ...(due.length ? [`${joinAnd(due)} in Project health`] : []), ...(sample ? [`Review ${sample}`] : [])];
   // What is optional, in the order the fold lists it, every kind counted while the line stays short.
-  const optionals = [...also, sample].filter(Boolean);
-  const optionalList =
-    optionals.length > 4 ? `${optionals.slice(0, 3).join(', ')} and ${optionals.length - 3} more kinds of check` : joinAnd(optionals);
+  const optionalList = rest.length > 4 ? `${rest.slice(0, 3).join(', ')} and ${rest.length - 3} more kinds of check` : joinAnd(rest);
   // A search and AI audit that failed leads only when nothing else does: the line then says so rather than giving the
   // all-clear. Behind anything else it is still said, as `unchecked`, a sentence of its own after the lead: it was not a
   // choice, so it is never folded into the optional count.
   const lead = heads.length
     ? heads.map(sentence).join(' ')
-    : optionals.length
+    : rest.length
       ? `${c.blocked ? 'Optional' : 'Only optional checks remain'}: ${optionalList}.`
       : c.seoUnchecked
         ? SEO_UNCHECKED
         : '';
-  const unchecked = (heads.length || optionals.length) && c.seoUnchecked ? SEO_UNCHECKED : '';
-  const quiet = heads.length && sample ? sentence(sample) : '';
-  const optional = heads.length && optionals.length ? `Optional: ${optionalList}.` : '';
+  const unchecked = (heads.length || rest.length) && c.seoUnchecked ? SEO_UNCHECKED : '';
+  const optional = heads.length && rest.length ? `Optional: ${optionalList}.` : '';
   return {
-    kinds: named.length + (sample ? 1 : 0) + rest.length + (c.seoUnchecked ? 1 : 0),
+    kinds: due.length + reach.length + (sample ? 1 : 0) + rest.length + (c.seoUnchecked ? 1 : 0),
     lead,
     leads: heads.length ? heads.map(sentence) : lead ? [lead] : [],
-    sample: quiet,
     optional,
-    also,
+    also: rest,
     unchecked,
     text: [lead, unchecked, optional].filter(Boolean).join(' '),
     advisory: due.length + reach.length > 0

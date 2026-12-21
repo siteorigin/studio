@@ -2332,12 +2332,15 @@ const PART_HOSTS = new Set(['RegularElement', 'SvelteElement', 'Component', 'Sve
  * other attributes and their children (Link), or their value (RichText). The rest may show it anywhere, or not at all.
  */
 const IN_PLACE = /^(?:\.\.|#lib\/siteorigin)\/runtime\/(?:Link|RichText)\.svelte$/;
+const RUNTIME_IMAGE = /^(?:\.\.|#lib\/siteorigin)\/runtime\/Image\.svelte$/;
 const RUNTIME_UTIL = /^(?:\.\.|#lib\/siteorigin)\/runtime\/util\.js$/;
 
 /** What a part's code shows of its text (codePartTexts): the marked paths, and the properties whose presence also decides what shows outside it. */
 export interface CodePartText {
   paths: string[];
-  /** Properties a change may not empty or fill: whether they have text decides an `{#if}` outside the part. */
+  /** Pictures passed directly to the runtime inside this part. Only their alternative text may change. */
+  imageAlts?: string[];
+  /** Properties a change may not empty or fill: their presence affects markup outside the part. */
   keep: string[];
   /** The lists the part is shown once per item of: their fields are one item's, so only a selection of one item reaches them. */
   perItem: string[];
@@ -2597,7 +2600,7 @@ function nestedParts(ast: Node, source: string): Map<string, string[]> {
  * code marks it nowhere else, and the markup outside the part reads neither its property (under any name the code
  * takes it by, a `$` store included), a list item's field of it, nor anything the script or a `{@const}` works out
  * from it. Whether it is there at all (`has(label)`, and what is worked out only from that, a `hasActions`) may decide
- * an `{#if}` anywhere, so long as a change keeps it there or not (`keep`); a plain test of it may decide an `{#if}`
+ * a condition or attribute anywhere, so long as a change keeps it there or not (`keep`); a plain test of it may decide an `{#if}`
  * that shows only the part; and a list may be read where it is repeated over, its items read by the `{#each}`'s own
  * names. A list's field counts only on the item its marker is shown for, and only in a part that list is not read in
  * any other way.
@@ -2626,7 +2629,7 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
   };
   const locals = propsLocals(ast);
   const hook = locals.get(CODE_TEXT_HOOK)?.local;
-  if (!hook) return withParts({});
+  if (!hook && !source.includes('/runtime/Image.svelte')) return withParts({});
   /** Every name the code takes a property by, `$props()` destructured more than once or under two names included. */
   const propOf = new Map<string, string>();
   /** What each name the code works out reads (see `derived`), starting with a property's default given in `$props()`. */
@@ -2659,6 +2662,7 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
   const script = (ast.instance as { content?: { body?: Node[] } } | null)?.content?.body ?? [];
   // SiteOrigin Studio's own components, and its `has`, by the names the script imports them under.
   const inPlace = new Set<string>();
+  const pictures = new Set<string>();
   let has: string | null = null;
   for (const st of script) {
     if (st.type !== 'ImportDeclaration') continue;
@@ -2666,6 +2670,7 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
     for (const sp of (st.specifiers as Node[]) ?? []) {
       const local = String((sp.local as Node)?.name ?? '');
       if (sp.type === 'ImportDefaultSpecifier' && IN_PLACE.test(from)) inPlace.add(local);
+      if (sp.type === 'ImportDefaultSpecifier' && RUNTIME_IMAGE.test(from)) pictures.add(local);
       if (
         sp.type === 'ImportSpecifier' &&
         RUNTIME_UTIL.test(from) &&
@@ -2683,6 +2688,7 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
     });
   if (has !== null && bound.has(has)) has = null;
   for (const name of inPlace) if (bound.has(name)) inPlace.delete(name);
+  for (const name of pictures) if (bound.has(name)) pictures.delete(name);
   /** Whether an identifier is the one value `has()` is asked about. */
   const presence = (n: Node, parent: Node | undefined) =>
     !!has &&
@@ -2890,7 +2896,7 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
     // `style:color` with no value reads `color`.
     if (n.type === 'StyleDirective' && n.value === true) readName(String(n.name), n, parent, around);
     if (n.type === 'Attribute' && attrName(n, parent) === CODE_TEXT_ATTR) {
-      const path = markedTextPath(n, hook);
+      const path = hook && markedTextPath(n, hook);
       if (path) markers.push({ ...path, around });
       return;
     }
@@ -2904,7 +2910,7 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
   const opaque = (a: Node) =>
     a.type === 'SnippetBlock' ||
     ((a.type === 'Component' || a.type === 'SvelteComponent' || a.type === 'SvelteSelf') &&
-      !(a.type === 'Component' && inPlace.has(String(a.name))));
+      !(a.type === 'Component' && (inPlace.has(String(a.name)) || pictures.has(String(a.name)))));
   const inside = (part: string, around: Node[]) =>
     !around.some(opaque) && (hosts.get(part) ?? []).some(({ node }) => around.includes(node));
   const out: Record<string, Omit<CodePartText, 'parts'>> = {};
@@ -2948,7 +2954,9 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
         if (prop !== r.prop) continue;
         if (field === undefined) {
           if (r.field !== undefined || within || (r.field === undefined && guardsPart(r))) continue;
-          if (r.presence && tested(r)) keep.add(prop);
+          // A form can point aria-labelledby at its heading when present, and give its introduction
+          // a column when it has copy. Keeping the same has() result preserves those attributes too.
+          if (r.presence && (tested(r) || r.around.some((a) => a.type === 'Attribute'))) keep.add(prop);
           else outside.add(p);
           continue;
         }
@@ -2976,7 +2984,31 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
         )
       )
     );
-    out[part] = { paths: shown, keep: [...keep].filter((p) => shown.includes(p)).sort(), perItem: [...perItem].sort() };
+    // Only a runtime picture with its property passed intact. A copy with a computed alt, a
+    // spread or another use outside this part could show different words or change a second picture.
+    const images = new Set<string>();
+    for (const r of reads) {
+      if (!r.direct || r.field !== undefined || !inside(part, r.around)) continue;
+      const [tag, attr, expr] = r.around.slice(-3);
+      if (
+        tag?.type === 'Component' &&
+        pictures.has(String(tag.name)) &&
+        attr?.type === 'Attribute' &&
+        attrName(attr, tag) === 'image' &&
+        expr?.type === 'ExpressionTag' &&
+        expr.expression === r.node &&
+        !Array.isArray(attr.value) &&
+        !(tag.attributes as Node[]).some((a) => a.type === 'SpreadAttribute')
+      )
+        images.add(r.prop);
+    }
+    for (const r of reads) if (!r.presence && !inside(part, r.around)) images.delete(r.prop);
+    out[part] = {
+      paths: shown,
+      keep: [...keep].filter((p) => shown.includes(p)).sort(),
+      perItem: [...perItem].sort(),
+      ...(images.size ? { imageAlts: [...images].sort() } : {})
+    };
   }
   return withParts(out);
 }

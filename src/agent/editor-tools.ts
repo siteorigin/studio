@@ -5,10 +5,12 @@ import type { z } from 'zod';
 import type { ProjectState } from '@shared/types';
 import type { EditorOpening, EditorView, LocatedDestination } from '@shared/api';
 import { findCollectionToOpen, findComponentToOpen, findEntryToOpen, findLayoutToOpen, findSectionToOpen } from './editor-nav';
-import { pageIdFor } from './context';
+import { pageIdFor, singlePalette } from './context';
+import { pageSharing } from '@shared/sharing';
+import { effectiveTokens } from '@engine/effective-tokens';
 import { displayName } from '@engine/tree';
 import { contentModeOn } from '@pipeline/content-mode';
-import { locate } from '@engine/locate';
+import { locate, stylePlacement } from '@engine/locate';
 import { importBlogName } from '@shared/collections';
 import { importOffer } from '@pipeline/content-import';
 import { applyFailure, toolError, type ResultOutcome, type ToolOutcome } from './result';
@@ -360,8 +362,42 @@ export function locateField(
 ): ToolOutcome | ResultOutcome {
   // A page is named by its ID or its route, as the other page tools take it.
   const destination = (
-    target.kind === 'pageSeo' ? { ...target, pageId: pageIdFor(state, target.pageId) ?? target.pageId } : target
+    target.kind === 'pageSeo'
+      ? { ...target, pageId: pageIdFor(state, target.pageId) ?? target.pageId }
+      : target.kind === 'style'
+        ? { ...target, partId: target.partId ?? 'root' }
+        : { ...target }
   ) as LocatedDestination;
+  if (destination.kind === 'colors' && destination.token) {
+    const colors = effectiveTokens(state, destination.scheme).filter((t) => t.group === 'color');
+    if (!colors.some((t) => t.id === destination.token)) {
+      const matches = colors.filter((t) => t.label === destination.token);
+      if (matches.length === 1) destination.token = matches[0].id;
+    }
+  }
+  if (destination.kind === 'style') {
+    const { parts } = stylePlacement(state, destination) ?? {};
+    if (parts && destination.partId && !Object.hasOwn(parts, destination.partId)) {
+      // Some providers return the label they just read. Use only a unique,
+      // exact match and save the real ID so the chat link survives renaming.
+      const matches = Object.entries(parts).filter(([, p]) => p.label === destination.partId);
+      if (matches.length === 1) destination.partId = matches[0][0];
+    }
+    // Asking about a section's text color is valid even if each part has its
+    // own control. Give the actual choices without inventing a section link.
+    if (parts && destination.partId === 'root' && destination.prop === 'color' && !parts.root?.styleControls?.includes('color')) {
+      const choices = Object.entries(parts).filter(([, p]) => p.styleControls?.includes('color'));
+      if (choices.length)
+        return {
+          ok: true,
+          content: {
+            revision: host.revision(),
+            textColorParts: Object.fromEntries(choices.map(([id, part]) => [id, part.label])),
+            note: 'This section has no single Text color control. Select each listed part in turn, then All sizes, Appearance, Text color. To link a particular control use its partId.'
+          }
+        };
+    }
+  }
   if (target.kind === 'prop' && target.owner.kind === 'shell' && target.owner.id !== 'header' && target.owner.id !== 'footer')
     return toolError(
       'INVALID_ARGUMENT',
@@ -370,6 +406,10 @@ export function locateField(
   const found = locate(state, destination);
   if (!found.ok) return toolError('INVALID_ARGUMENT', [found.message, found.hint].filter(Boolean).join(' '));
   const path = found.path.join(' → ');
+  const metadata =
+    destination.kind === 'pageSeo' && (destination.field === 'description' || destination.field === 'title')
+      ? pageSharing(state, state.pages[destination.pageId])
+      : undefined;
   return {
     ok: true,
     location: { destination, path: found.path },
@@ -377,6 +417,14 @@ export function locateField(
       revision: host.revision(),
       path,
       value: found.value,
+      ...(destination.kind === 'colors' ? singlePalette(state) : {}),
+      ...(metadata && destination.kind === 'pageSeo' && !found.value
+        ? {
+            defaultValue: destination.field === 'description' ? metadata.description : metadata.title,
+            source: destination.field === 'description' ? 'site description' : 'default page title',
+            explanation: 'The page override is empty. The site uses defaultValue in the page metadata.'
+          }
+        : {}),
       // A choice is stored by its value; the Inspector shows its label.
       ...(found.shown !== undefined ? { shownAs: found.shown } : {}),
       // What the field does, which its label alone can mislead about (a notice's end date takes nothing down).

@@ -7,7 +7,8 @@ import { maskCode } from '@shared/chat-mentions';
 import { describeLink } from '@shared/find-content';
 import { named } from './completeness';
 import { mentionedItems } from './local-items';
-import { quotedLabels, quotedPassages, similarHeadingElsewhere } from './local-buttons';
+import { quotedLabels, quotedPassages } from './quoted-text';
+import { similarHeadingElsewhere } from './local-buttons';
 import { paragraphHint } from './section-edit';
 import { richTextToPlain, toRichText } from '@shared/richtext';
 import { isLocalStudent } from '@shared/ai-students';
@@ -465,6 +466,31 @@ function reviewQuestion({
   return ['Change where these links go?', 'Keep the links', 'Change the links'] as const;
 }
 
+// Show the actual text being substituted when several styled spans become
+// one paragraph. Only describe this known batch shape, never treat arbitrary
+// component settings or code as copy. The full removal list still follows.
+function proposedCopy(before: ProjectState, operations: EditOperation[]) {
+  const fields: { label: string; text: string }[] = [];
+  let replacedSpan = false;
+  for (const op of operations) {
+    if (op.type === 'node.remove' || op.type === 'node.rename') {
+      const node = treeFor(before, op.owner)?.nodes[op.nodeId];
+      if (node?.kind !== 'text' || node.tag !== 'span') return;
+      continue;
+    }
+    if (op.type === 'node.setContent') {
+      if (op.field === 'tag') continue;
+      const node = treeFor(before, op.owner)?.nodes[op.nodeId];
+      if (node?.kind !== 'text' || op.field !== 'text' || typeof op.value !== 'string') return;
+      if (node.tag === 'span') replacedSpan = true;
+      fields.push({ label: node.tag === 'span' ? 'Paragraph' : 'Separate text', text: op.value });
+    } else if (op.type === 'instance.setProp' && (op.prop === 'heading' || op.prop === 'lead') && typeof op.value === 'string') {
+      fields.push({ label: op.prop === 'heading' ? 'Heading' : 'Introduction', text: op.value });
+    } else return;
+  }
+  return replacedSpan ? fields : undefined;
+}
+
 export async function approveLocalChanges(attempt: RunAttempt, operations: EditOperation[], revision: number) {
   if (!attempt.ad.onDevice && !isLocalStudent(attempt.teacher)) return null;
   const { session, run } = attempt;
@@ -551,7 +577,14 @@ export async function approveLocalChanges(attempt: RunAttempt, operations: EditO
   if (attempt.delegation) return refused(attempt, 'SCOPE_MISMATCH', 'These changes need the project owner.', false);
   if (lines.length > 12)
     return refused(attempt, 'INVALID_ARGUMENT', 'Propose at most 12 items at a time so the author can review each one.', true);
-  const [question, keep, allow] = reviewQuestion(review);
+  const draft = removals.length && lines.length === removals.length ? proposedCopy(session.state, operations) : undefined;
+  const [question, keep, allow] = draft
+    ? [
+        removals.length === 1 ? 'Replace the text and remove one layer?' : 'Replace the text and remove ' + removals.length + ' layers?',
+        'Keep original text',
+        'Replace text'
+      ]
+    : reviewQuestion(review);
   if (operations.length > 1) lines.push('This is part of a batch of ' + operations.length + ' changes.');
   const answer = await askUser(
     attempt,
@@ -561,7 +594,7 @@ export async function approveLocalChanges(attempt: RunAttempt, operations: EditO
     undefined,
     run.status === 'awaiting-input' ? 'running' : run.status,
     undefined,
-    { detail: lines.join('\n') }
+    { detail: lines.join('\n'), proposedCopy: draft }
   );
   if (attempt.work.aborted) return refused(attempt, 'CANCELLED', 'Canceled', false);
   if (answer !== allow) {

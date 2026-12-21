@@ -3,7 +3,7 @@
  * beside it, marked as not saved, and Escape discards it. A length with no site sizes is its value field, with no menu
  * to go through first, and Max width's menu lists page widths, not spacing sizes (#4070). The editor's bridge is faked.
  */
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import { build, type Rolldown } from 'vite';
@@ -34,7 +34,7 @@ const ENTRY = [
   '    setStyles((s) => { const base = { ...(s.base ?? {}) }; if (value === null) delete base[prop]; else base[prop] = value; return { base }; });',
   '  };',
   "  if (window.__view === 'custom') return h(CustomTokens, { state, onEditText: () => {} });",
-  "  return h(StyleControls, { styles, inherited: window.__inherited, allowed: ['maxWidth', 'minHeight', 'paddingBlock'], tokens: window.__theme.tokens, onSet });",
+  "  return h(StyleControls, { styles, orderedChild: location.search === '?ordered', inherited: window.__inherited, allowed: ['maxWidth', 'minHeight', 'paddingBlock', 'background', 'color'], tokens: window.__theme.tokens, onSet });",
   '}',
   "createRoot(document.getElementById('root')).render(h(Host));"
 ].join('\n');
@@ -148,6 +148,39 @@ describe.skipIf(!browserInstalled)('A custom style length (#4100)', { timeout: 6
     const options = await page.getByLabel(name, { exact: true }).locator('optgroup[label="Site styles"] option').all();
     return Promise.all(options.map((o) => o.getAttribute('value')));
   };
+
+  it('shows the resolved palette beside the names before an author commits a color', async () => {
+    for (const file of ['styles/tokens.css', 'styles/reset.css', 'styles/primitives.css', 'panels/StyleControls.css'])
+      await page.addStyleTag({ content: readFileSync(resolve('src/renderer/src', file), 'utf8') });
+    const background = page.locator('select.style-pick[aria-label="Background"]');
+    await background.click();
+    const menu = background.locator('optgroup[label="Site styles"] option.style-color-option');
+    expect(await menu.count()).toBeGreaterThan(2);
+    const colors = await page.evaluate<string[]>(
+      `Array.from(document.querySelectorAll('select.style-pick[aria-label="Background"] .style-color-option'), o=>getComputedStyle(o,'::before').backgroundColor)`
+    );
+    expect(new Set(colors).size).toBeGreaterThan(2);
+    expect(colors).not.toContain('rgba(0, 0, 0, 0)');
+    await page.keyboard.press('Escape');
+    expect(await sets()).toEqual([]);
+    expect(await page.locator('select[aria-label="Max width"] .style-color-option').count()).toBe(0);
+    const token = await menu.nth(1).getAttribute('value');
+    await background.selectOption(token!);
+    expect(await sets()).toEqual([['background', { token: token!.slice(6) }]]);
+  });
+
+  it('describes the scope of visual Order while it is set', async () => {
+    await page.goto(SITE + '/?ordered');
+    const row = page.locator('[data-prop="order"]');
+    const field = row.locator('input').first();
+    await field.fill('2', { timeout: 4000 });
+    await field.press('Enter');
+    await expect.poll(() => sets()).toEqual([['order', 2]]);
+    await expect.poll(() => row.innerText()).toContain('Check Layers for keyboard and screen reader order.');
+    const id = await field.getAttribute('aria-describedby');
+    expect(id).toBeTruthy();
+    expect(await page.locator('[id="' + id + '"]').innerText()).toContain('Order only changes the layout');
+  });
 
   it('offers Max width the page widths, and padding the spacing sizes as before', async () => {
     expect(await choices('Max width')).toEqual(['token:container.reading', 'token:container.content']);

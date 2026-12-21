@@ -3,6 +3,7 @@ import type { EscalationReason } from '@shared/ai-routing';
 import { isLocalStudent } from '@shared/ai-students';
 import { turnModelText } from '@shared/turn-model';
 import { attachedFileChars } from './attached-files';
+import { draftingView } from './section-edit';
 import { PICTURE_REFUSED, collapseOldestPart, dropPictures } from './budget';
 import { type CallContext, recordedStream } from './learning';
 import { teacherRefusal } from './teacher';
@@ -97,11 +98,19 @@ export async function streamStep(
       let turnText = '';
       let err: Extract<ModelEvent, { type: 'error' }> | null = null;
       // Reasoning models spend part of the output budget thinking, so the adapter's full budget is used.
+      let view = items;
+      if (ad.onDevice && !teacher) {
+        const edit = sentTools.some((t) => t.name === 'rewrite_page_copy' || (t.name === 'edit_section' && attempt.current.literal));
+        const revise = attempt.reviseOption;
+        if (edit) view = draftingView(readState(attempt), items, attempt.userMsg.text, attempt.current.literal);
+        else if (revise && !sentTools.length && items.at(-1) === attempt.answerOnly)
+          view = items.map((item) => (item === revise.previous ? { ...revise.previous, text: revise.option } : item));
+      }
       const request: CanonicalModelRequest = {
         model: ad.model,
         system: sentSystem,
         stableSystem: taught?.system.stable ?? stableSystem,
-        items,
+        items: view,
         tools: sentTools,
         stableTools,
         maxOutputTokens: budget.maxOutputTokens
@@ -338,7 +347,8 @@ export function judgeFailure(attempt: RunAttempt, step: SentStep, failed: ModelF
     failed.malformed &&
     !attempt.deviceReplyRetried &&
     !attempt.declinedLocalChange &&
-    !attempt.writeRefused &&
+    !attempt.declinedWrite &&
+    !attempt.blockNativeRetry &&
     sentTools.length &&
     roomToFix(attempt)
   ) {
@@ -346,7 +356,9 @@ export function judgeFailure(attempt: RunAttempt, step: SentStep, failed: ModelF
     const groups = offeredGroups(sentTools.find((t) => t.name === 'request_tools'));
     // A new instruction ends the read grant. Only a fresh read can make these
     // section tools available again, even though the revision did not change.
-    const names = sentTools.map((t) => t.name).filter((name) => !['edit_section', 'add_section', 'move_section'].includes(name));
+    const names = sentTools
+      .map((t) => t.name)
+      .filter((name) => !['edit_section', 'rewrite_page_copy', 'add_section', 'move_section'].includes(name));
     const advice = [
       'The last tool call was invalid. Nothing from that response ran.',
       'Use one listed tool with its exact arguments, or explain the limitation.',
@@ -383,7 +395,11 @@ export function judgeFailure(attempt: RunAttempt, step: SentStep, failed: ModelF
   const said =
     failed.code === 'auth' && !free
       ? 'The AI provider rejected the API key. Update it in Settings.'
-      : `The AI request failed: ${failed.message}`;
+      : ad.onDevice && failed.malformed
+        ? attempt.ask
+          ? 'The assistant couldn’t finish looking that up. Select the item on the page and ask about one setting at a time.'
+          : 'The assistant sent an incomplete or invalid edit. Select one item and ask for just that change, or use Inspector to change it yourself.'
+        : `The AI request failed: ${failed.message}`;
   // A lower tier that stopped answering, answered with nothing usable, could not fit the request, or whose service
   // could not take it, hands it on (#3866).
   const escalate: EscalationReason | undefined = failed.stalled

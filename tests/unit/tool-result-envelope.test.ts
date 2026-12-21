@@ -155,6 +155,16 @@ function project(): { state: ProjectState; note: string; design: string } {
   s.themeLock.components[HEADER].hash = definitionHash(header);
   const home = s.pages[s.site.homePageId];
   const table = makeInstance(s.components[installComponent(s, 'data.table')]);
+  home.nodes.n_layout = {
+    id: 'n_layout',
+    kind: 'element',
+    tag: 'div',
+    children: ['n_third', 'n_fourth'],
+    styles: { base: { layout: 'grid', gridTemplate: '1fr 1fr' } }
+  };
+  home.nodes.n_third = { id: 'n_third', kind: 'text', tag: 'p', text: 'Third', name: 'Third' };
+  home.nodes.n_fourth = { id: 'n_fourth', kind: 'text', tag: 'p', text: 'Fourth', name: 'Fourth' };
+  home.rootIds.push('n_layout');
   home.nodes[table.id] = table;
   home.rootIds.push(table.id);
   const design = projectDesign(s, {
@@ -232,7 +242,7 @@ function project(): { state: ProjectState; note: string; design: string } {
 }
 
 /** Where a tool is offered: the whole site, a question, a selection on Home, a component's design edited everywhere, or the blog's entry layout. */
-type Where = 'site' | 'ask' | 'hero' | 'grid' | 'table' | 'design' | 'layout';
+type Where = 'stack' | 'site' | 'ask' | 'hero' | 'grid' | 'table' | 'design' | 'layout';
 
 /** The project's IDs a case's calls name: a design branch's conversation too, once `prepare` has made one. */
 type CaseIds = { note: string; design: string; variation?: string };
@@ -802,6 +812,30 @@ const CASES = {
     fail: (s) => ({ nodeId: rootAt(s, 0), action: 'set', field: 'heading', text: 'Needs a fresh read' }),
     code: 'STALE_REVISION'
   },
+  rewrite_page_copy: {
+    where: 'site',
+    ok: () => ({ heading: 'Alterations at the cutting table' }),
+    fail: () => ({ heading: 'Needs a fresh read' }),
+    code: 'STALE_REVISION'
+  },
+  set_selected_button: {
+    where: 'hero',
+    ok: () => ({ field: 'primaryLabel', label: 'Start here', page: '/' }),
+    fail: () => ({ field: 'primaryLabel', label: 'Start here', page: '/missing/' }),
+    code: 'VALIDATION_FAILED'
+  },
+  set_selected_colors: {
+    where: 'stack',
+    ok: () => ({ background: '#fffddd', color: '#226688' }),
+    fail: () => ({ background: '#fffddd', color: 'neither' }),
+    code: 'VALIDATION_FAILED'
+  },
+  stack_selected_grid: {
+    where: 'stack',
+    ok: () => ({ scope: 'phone', order: ['Fourth', 'Third'] }),
+    fail: () => ({ scope: 'phone', order: ['Fourth', 'Fourth'] }),
+    code: 'VALIDATION_FAILED'
+  },
   set_selected_style: {
     where: 'hero',
     ok: () => ({ partId: 'heading', property: 'color', value: '#226688' }),
@@ -1307,7 +1341,7 @@ const measured = (step: ComponentPreviewStep): ComponentPreviewResult =>
 
 /** The selection each place stands for, as the editor sends it. */
 function selectionAt(s: ProjectState, where: Where): ElementRef | null {
-  const at = where === 'hero' ? 0 : where === 'grid' ? 2 : where === 'table' ? -1 : null;
+  const at = where === 'stack' ? -2 : where === 'hero' ? 0 : where === 'grid' ? 2 : where === 'table' ? -1 : null;
   return at === null ? null : { owner: onHome(s), instancePath: [], nodeId: rootAt(s, at) };
 }
 
@@ -1792,12 +1826,17 @@ describe('one result envelope for every tool (#744)', () => {
     expect([session.revision, session.activeRun]).toEqual([0, null]);
     await c.seed?.(session);
     const host = hostFor(session, c.where, ids.design);
-    if (name === 'edit_section' || name === 'add_section' || name === 'move_section') {
+    if (name === 'edit_section' || name === 'rewrite_page_copy' || name === 'add_section' || name === 'move_section') {
       const page = home(session.state);
       const args = name === 'edit_section' ? { pageId: page.id, nodeId: page.rootIds[0] } : { pageId: page.id };
       const result = await executeTool('read_page', JSON.stringify(args), host, 'read');
-      host.sectionRead = () =>
-        latestSectionRead([{ kind: 'tool_result', name: 'read_page', callId: 'read', content: JSON.stringify(result.content) }]);
+      host.sectionRead = () => {
+        const read = latestSectionRead([
+          { kind: 'tool_result', name: 'read_page', callId: 'read', content: JSON.stringify(result.content) }
+        ]);
+        if (read && name === 'rewrite_page_copy') read.copy = { heading: { nodeId: page.rootIds[0], field: 'heading' } };
+        return read;
+      };
     }
     const before = session.revision;
     const ok = await executeTool(name, JSON.stringify(c.ok(session.state, session.revision, ids)), host, 'call_ok');
@@ -1861,7 +1900,15 @@ describe('one result envelope for every tool (#744)', () => {
     ];
     const caps: Partial<ModelCapabilities> = c.routed
       ? HOSTED_CAPS
-      : name === 'set_selected_text' || name === 'set_selected_style' || name === 'read_builder_help' || name === 'search_builder_help'
+      : [
+            'set_selected_text',
+            'set_selected_style',
+            'set_selected_colors',
+            'set_selected_button',
+            'stack_selected_grid',
+            'read_builder_help',
+            'search_builder_help'
+          ].includes(name)
         ? { toolSelection: 'compact' }
         : c.where === 'design' || c.small
           ? { contextWindowTokens: 48_000, maxOutputTokens: 4000 }
