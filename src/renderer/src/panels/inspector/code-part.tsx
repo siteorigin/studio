@@ -39,6 +39,7 @@ import {
   hideButtonOp,
   noLinkSaid,
   noLinkScope,
+  unchosen,
   unlabelledAt,
   unlabelledNote,
   unlinkedAt,
@@ -50,7 +51,7 @@ import { entryAt } from '../../lib/entry-source';
 import { detailNote, rowDetailPlace } from './detail-note';
 import { picturePlaces } from '../../lib/picture-places';
 import { FeedEntriesSection } from './feed-entries';
-import { BrokenLink, CodeImportantNote, codeDefault, Header, LEVEL, Problems, Section, type Tokens } from './chrome';
+import { BrokenLink, CodeImportantNote, codeDefault, Header, LEVEL, LinkSetElsewhere, Problems, Section, type Tokens } from './chrome';
 import { SelectionActions, useDeletePartItems } from './selection-actions';
 import {
   changes,
@@ -268,6 +269,14 @@ export function CodePartInspector({
       ? !at?.field && linkProps.some((x) => x.prop === at?.prop)
       : at.prop === itemList && at.itemId === itemId && !!at.field && itemFields.includes(at.field)
   );
+  // The selected card's entry, when it gives the card's button no link that works: said with the entry, where it is set.
+  const cardFields = fromEntry ? codePartItemFields(def, partId) : [];
+  const rowFields = fromEntry ? (def.properties[repeated!] as ListProp).fields : {};
+  const cardHasLink = !!fromEntry && (!cardFields.length || cardFields.some((f) => rowFields[f]?.type === 'link'));
+  const card = (selection.itemPath ?? []).join(',');
+  const fromEntryUnlinked = cardHasLink
+    ? unlinkedAt(state, owner, inst.id).filter((b) => b.fed && (b.itemPath ?? []).join(',') === card)
+    : [];
   // A button left out only for want of its label: said under the label.
   const unlabelled = textProps.length || itemFields.length ? unlabelledAt(state, owner, inst.id) : [];
   const unlinkedOf = (prop: string, field?: string) => {
@@ -369,7 +378,8 @@ export function CodePartInspector({
         />
       </Header>
       <SectionLayoutNote parent={parent} def={def} node={inst} partId={partId} />
-      <Problems said={noLinkSaid(unlinked)}>
+      <Problems said={noLinkSaid([...unlinked, ...fromEntryUnlinked])}>
+        {fromEntryUnlinked.some((b) => b.broken) && <BrokenLink>Its link comes from the entry it shows.</BrokenLink>}
         {unlinked
           .filter((b, i, all) => b.broken && all.findIndex((x) => x.link!.prop === b.link!.prop && x.link!.field === b.link!.field) === i)
           .map(({ label, link: at }) => (
@@ -381,8 +391,11 @@ export function CodePartInspector({
           ))}
       </Problems>
       {fromEntry && (
-        <Section title="Entry" id="part-entry" level={LEVEL}>
+        <Section title="Entry" id="part-entry" level={LEVEL} closedScope={noLinkScope(fromEntryUnlinked)}>
           <EntrySourceNote state={state} selection={selection} />
+          {unchosen(fromEntryUnlinked).length > 0 && (
+            <LinkSetElsewhere labels={unchosen(fromEntryUnlinked).map((b) => b.label)} by="entry" noun={noun} />
+          )}
         </Section>
       )}
       <FeedEntriesSection state={state} selection={selection} styled={allowed !== null} />

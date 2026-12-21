@@ -704,11 +704,13 @@ export function PartInspector({
         // A structural part (a container) has nothing to write in, so it opens on Style. Fixed words or pictures say where they are set.
         <Section title="Content" id="part-content" level={LEVEL} closedScope={noLinkScope(said)}>
           {elsewhereNote}
-          <p className="muted insp-note">
-            {everywhere
-              ? `This is fixed in the ${def.name} design. To change it, click Done editing, then edit ${def.name} everywhere.`
-              : `This is fixed in the ${noun}’s design. To change it, select ${parentName} and choose Edit everywhere, or Make unique for just this placement.`}
-          </p>
+          {!linkHidden && (
+            <p className="muted insp-note">
+              {everywhere
+                ? `This is fixed in the ${def.name} design. To change it, click Done editing, then edit ${def.name} everywhere.`
+                : `This is fixed in the ${noun}’s design. To change it, select ${parentName} and choose Edit everywhere, or Make unique for just this placement.`}
+            </p>
+          )}
         </Section>
       )}
       {part && !nested && def.kind === 'managed' && (

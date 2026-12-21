@@ -625,7 +625,7 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
       type: 'list',
       label: 'Rows',
       itemLabel: 'Row',
-      fields: { one: LINK, two: LINK },
+      fields: { one: { ...LINK, required: true }, two: LINK },
       default: [{ id: 'r1', one: NONE, two: NONE }]
     };
     const st = withOffer(
@@ -639,6 +639,8 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     );
     await show({ owner, instancePath: [], nodeId: 'n_offer' }, st, 'content');
     await open('content');
+    // The closed row says it once, for a required link too: nothing has failed.
+    expect(await page.locator('[data-section="content"] .list-editor-status').allInnerTexts()).toEqual([NO_LINK]);
     await page.locator('[data-section="content"] .list-editor-head button').first().click();
     expect(await page.locator('[data-section="content"] .insp-link .field-warning').allInnerTexts()).toEqual([NO_LINK, NO_LINK]);
   });
@@ -646,10 +648,9 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
   it('says in Content that a button has no link while a rule hides its Link field (#7032)', async () => {
     const properties = {
       shown: { type: 'boolean', label: 'Linked', default: false },
-      label: TEXT,
       to: { ...LINK, rules: [{ effect: 'show', when: { prop: 'shown', equals: true } }] }
     };
-    const st = withOffer(properties, [{ id: 'go', label: { $prop: 'label' }, link: { $prop: 'to' } }]);
+    const st = withOffer(properties, [{ id: 'go', label: 'Book now', link: { $prop: 'to' } }]);
     for (const [selection, at, name] of [
       [{ owner, instancePath: [], nodeId: 'n_offer' }, 'content', '“Book now”'],
       [{ owner, instancePath: ['n_offer'], nodeId: 'go', partId: 'action' }, 'part-content', 'this button']
@@ -658,9 +659,59 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
       await open(at);
       const content = page.locator(`[data-section="${at}"]`);
       expect(await content.locator('.insp-link').count()).toBe(0);
+      expect(await content.getByText('fixed in the').count()).toBe(0);
       expect(await content.locator('.field-warning').allInnerTexts()).toEqual([`Visitors won’t see ${name} until it has a link.`]);
       expect(await content.getByRole('button', { name: 'Edit everywhere…' }).count()).toBe(0);
     }
+  });
+
+  it('says with a connected card’s entry that the entry gives its button no link (#7032)', async () => {
+    const made = applyOperations(state, [
+      { type: 'node.insert', owner, parentId: null, index: 0, componentId: componentNamed('Pricing') },
+      {
+        type: 'collection.create',
+        collectionId: 'places',
+        kind: 'structured',
+        singularName: 'Place',
+        hasBody: false,
+        pages: { detail: false, archive: false },
+        fields: { website: { type: 'link', label: 'Website' } }
+      },
+      { type: 'entry.create', collectionId: 'places', entryId: 'en_mill', title: 'The Mill', draft: false, values: {} },
+      {
+        type: 'entry.create',
+        collectionId: 'places',
+        entryId: 'en_kiln',
+        title: 'The Kiln',
+        draft: false,
+        values: { website: { type: 'url', target: 'https://example.com' } }
+      }
+    ]);
+    const st = structuredClone(made.state);
+    const nodeId = made.results[0].nodeId as string;
+    (st.pages[owner.id].nodes[nodeId] as InstanceNode).listSources = {
+      plans: { query: { collectionId: 'places' }, fields: { name: 'title', actionLabel: 'title', actionLink: 'field.website' } }
+    };
+    const of = (partId: string, entryId: string): ElementRef => ({
+      owner,
+      instancePath: [nodeId],
+      nodeId: partId,
+      partId,
+      itemPath: [entryId]
+    });
+    const warnings = () => page.locator('.field-warning').allInnerTexts();
+    await show(of('plan', 'en_mill'), st, 'part-entry');
+    await open('part-entry');
+    expect(await warnings()).toEqual(['Visitors won’t see “The Mill” until the entry it shows gives it a link.']);
+    // Another card, and a part of this one that shows no button, have nothing to say.
+    await show(of('plan', 'en_kiln'), st, 'part-entry');
+    expect(await warnings()).toEqual([]);
+    await show(of('price', 'en_mill'), st, 'part-entry');
+    expect(await warnings()).toEqual([]);
+    // The whole section says it once in Content.
+    await show({ owner, instancePath: [], nodeId }, st, 'content');
+    await open('content');
+    expect(await warnings()).toEqual(['Visitors won’t see “The Mill” until the entry it shows gives it a link.']);
   });
 
   it('warns under the choice of what a layout’s button links to (#7032)', async () => {
