@@ -14,9 +14,37 @@ private struct Request: Decodable {
     enum ToolContext: String, Decodable { case start, `continue` }
     let toolContext: ToolContext?
 }
+// Attention can drop a suffix, but Gated DeltaNet cannot. Keep one earlier
+// set of recurrent states. Both positions share the same attention buffers.
+private struct Checkpoint {
+    let count: Int
+    let layers: [KVCache]
+
+    func restore(from end: Int) -> Bool {
+        for layer in layers where !(layer is MambaCache) {
+            guard layer.offset == end, layer.trim(end - count) == end - count,
+                layer.offset == count else { return false }
+        }
+        return true
+    }
+}
+
 private struct Turn {
     let prefix: [Int32]
     let cache: [KVCache]
+    let checkpoint: Checkpoint?
+
+    func resume(_ prompt: [Int32]) -> (Int, [KVCache])? {
+        if prompt.count > prefix.count && prompt.starts(with: prefix) {
+            return (prefix.count, cache)
+        }
+        if let checkpoint, prompt.count > checkpoint.count,
+            prompt.starts(with: prefix.prefix(checkpoint.count)),
+            checkpoint.restore(from: prefix.count) {
+            return (checkpoint.count, checkpoint.layers)
+        }
+        return nil
+    }
 }
 private enum EngineError: Error { case invalid }
 private func emit(_ value: [String: Any]) throws {
@@ -51,18 +79,32 @@ private func generate(_ request: Request, _ model: Qwen35Model, _ buffers: Buffe
     else { throw EngineError.invalid }
     let settings = GenerateParameters(
         maxTokens: request.limit, temperature: 0, prefill: .init(stepSize: buffers.chunk))
-    // Qwen's recurrent layers cannot rewind. Consume a single exact continuation
-    // or release the previous state before allocating a new one.
-    if request.toolContext != .continue || !request.prompt.starts(with: pending?.prefix ?? [])
-        || request.prompt.count <= (pending?.prefix.count ?? 0) {
-        pending = nil
-    }
-    let reused = pending?.prefix.count ?? 0
-    let cache = try pending?.cache ?? model.newCache(parameters: settings)
+    let resume = request.toolContext == .continue ? pending?.resume(request.prompt) : nil
     pending = nil
+    let reused = resume?.0 ?? 0
+    let cache = try resume?.1 ?? model.newCache(parameters: settings)
+    var text = LMInput.Text(tokens: MLXArray(Array(request.prompt.dropFirst(reused))))
+    var checkpoint: Checkpoint?
+    // Use the same chunk boundaries as Qwen35Model.prepare. Save the last
+    // boundary before the final instruction and re-evaluate any changed tail.
+    if request.toolContext != nil, text.tokens.size > buffers.chunk, request.prompt.count >= 1024 {
+        let stride = settings.prefill.chunkLength(forChunking: text.tokens.size - 1)!
+        let processed = try settings.prefill.forEachChunk(total: text.tokens.size) { range in
+            _ = model(text[.newAxis, range], cache: cache, state: nil)
+            asyncEval(cache)
+            let position = reused + range.upperBound
+            let left = request.prompt.count - position
+            if position >= 768 && left >= 128 && left < 128 + stride {
+                checkpoint = Checkpoint(count: position, layers: cache.map {
+                    $0 is MambaCache ? $0.copy() : $0
+                })
+            }
+        }
+        eval(cache)
+        text = text[processed...]
+    }
     var iterator = try TokenIterator(
-        input: LMInput(text: .init(tokens: MLXArray(Array(request.prompt.dropFirst(reused))))), model: model, cache: cache,
-        parameters: settings)
+        input: LMInput(text: text), model: model, cache: cache, parameters: settings)
     var ids = [Int]()
     var stop = "limit"
     var complete = false
@@ -82,12 +124,12 @@ private func generate(_ request: Request, _ model: Qwen35Model, _ buffers: Buffe
         }
     }
     // The pinned TokenIterator steps through the returned token before yielding
-    // it, including the end marker. Keep no separate copy of the model state.
+    // it, including the end marker. Verify the live position before retaining it.
     if request.toolContext != nil, complete, ids.first == 248058, ids.last == 248059 {
         let prefix = request.prompt + ids.map { Int32($0) } + [Int32(endOfTurn)]
         let attention = cache.compactMap { $0 as? KVCacheSimple }
         if !attention.isEmpty, attention.allSatisfy({ $0.offset == prefix.count }) {
-            pending = Turn(prefix: prefix, cache: cache)
+            pending = Turn(prefix: prefix, cache: cache, checkpoint: checkpoint)
         }
     }
     try emit(["id": request.id, "tokens": ids, "stop": stop, "cachedTokens": reused])

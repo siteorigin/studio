@@ -64,11 +64,45 @@ bool looping(const std::vector<llama_token> &tokens) {
     return tokens.size() >= 384 && tokens.size() % 128 == 0 && std::equal(end - 128, end, end - 256) &&
            std::equal(end - 128, end, end - 384);
 }
-// A single direct tool call can be followed immediately by its receipt.
-// Keep only this exact prefix, in RAM, until the next frame or shutdown.
+// Save one earlier set of recurrent states. llama.cpp's hybrid partial
+// state omits all attention data, which can be trimmed in place on restore.
+struct Checkpoint {
+    size_t count = 0;
+    std::vector<uint8_t> state;
+    static constexpr auto flags = LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY;
+
+    void save(llama_context *ctx, size_t position) {
+        const auto bytes = llama_state_seq_get_size_ext(ctx, 0, flags);
+        if (!bytes || bytes > (64u << 20))
+            return;
+        state.resize(bytes);
+        if (llama_state_seq_get_data_ext(ctx, state.data(), bytes, 0, flags) == bytes)
+            count = position;
+    }
+    bool restore(llama_context *ctx) const {
+        return llama_state_seq_set_data_ext(ctx, state.data(), state.size(), 0, flags) == state.size() &&
+               llama_memory_seq_rm(llama_get_memory(ctx), 0, static_cast<llama_pos>(count), -1) &&
+               llama_memory_seq_pos_max(llama_get_memory(ctx), 0) == static_cast<llama_pos>(count - 1);
+    }
+};
+
 struct Turn {
     Context context;
     std::vector<llama_token> prefix;
+    Checkpoint checkpoint;
+
+    size_t resume(const std::vector<llama_token> &tokens) const {
+        const auto end = prefix.size();
+        if (!end || llama_memory_seq_pos_max(llama_get_memory(context.get()), 0) != static_cast<llama_pos>(end - 1))
+            return 0;
+        if (tokens.size() > end && tokens[end] == eos && std::equal(prefix.begin(), prefix.end(), tokens.begin()))
+            return end;
+        const auto n = checkpoint.count;
+        if (n && tokens.size() > n && std::equal(prefix.begin(), prefix.begin() + n, tokens.begin()) &&
+            checkpoint.restore(context.get()))
+            return n;
+        return 0;
+    }
 };
 json generate(const json &request, Turn &turn, llama_model *model, bool gpu, int micro_batch, int vocabulary) {
     const bool tool = request.contains("toolContext");
@@ -83,23 +117,20 @@ json generate(const json &request, Turn &turn, llama_model *model, bool gpu, int
     tokens.reserve(prompt.size());
     for (const auto &v : prompt)
         tokens.push_back(number(v, 0, 248069));
-    // A changed tool list, prompt, or even one different token requires a
-    // fresh recurrent state. No approximate matching or rewinding.
-    auto &prefix = turn.prefix;
-    const auto n_prefix = prefix.size();
-    const bool reuse = n_prefix && follow && tokens.size() > n_prefix && tokens[n_prefix] == eos &&
-                       std::equal(prefix.begin(), prefix.end(), tokens.begin()) &&
-                       llama_memory_seq_pos_max(llama_get_memory(turn.context.get()), 0) ==
-                           static_cast<llama_pos>(n_prefix - 1);
-    if (n_prefix && !reuse)
+    const size_t reused = follow ? turn.resume(tokens) : 0;
+    if (!turn.prefix.empty() && !reused)
         turn.context.reset();
-    prefix.clear();
+    turn.prefix.clear();
+    turn.checkpoint = {};
     if (!turn.context)
         turn.context = open_context(model, gpu, micro_batch);
     auto ctx = turn.context.get();
-    for (size_t i = reuse ? n_prefix : 0; i < tokens.size(); i += batch) {
+    for (size_t i = reused; i < tokens.size(); i += batch) {
         auto n = static_cast<int>(std::min<size_t>(batch, tokens.size() - i));
         check(llama_decode(ctx, llama_batch_get_one(tokens.data() + i, n)) == 0, "prompt evaluation failed");
+        const auto left = tokens.size() - i - n;
+        if (tool && i + n >= 1024 && left >= 128 && left < 128 + batch)
+            turn.checkpoint.save(ctx, i + n);
     }
     std::vector<llama_token> out;
     out.reserve(limit);
@@ -127,11 +158,12 @@ json generate(const json &request, Turn &turn, llama_model *model, bool gpu, int
     }
     if (tool && complete && !out.empty() && out.front() == tool_start && out.back() == tool_end) {
         tokens.insert(tokens.end(), out.begin(), out.end());
-        prefix = std::move(tokens);
+        turn.prefix = std::move(tokens);
     } else {
+        turn.checkpoint = {};
         turn.context.reset();
     }
-    return json{{"id", id}, {"tokens", out}, {"stop", stop}, {"cachedTokens", reuse ? n_prefix : 0}};
+    return json{{"id", id}, {"tokens", out}, {"stop", stop}, {"cachedTokens", reused}};
 }
 // Keep a GiB available for inference buffers and the desktop. If the
 // whole model won't fit, share the work with the CPU. The smallest
@@ -199,7 +231,7 @@ void serve(const std::filesystem::path &path, bool cpu, int micro_batch) {
     check(vocab && llama_vocab_n_tokens(vocab) == 248320 && llama_vocab_eos(vocab) == eos &&
               llama_vocab_pad(vocab) == pad,
           "wrong vocabulary");
-    Turn turn{open_context(model.get(), gpu != nullptr, micro_batch), {}};
+    Turn turn{open_context(model.get(), gpu != nullptr, micro_batch), {}, {}};
     std::cout << json{{"ready", true}, {"toolContext", true}, {"context", window}, {"backend", gpu ? "vulkan" : "cpu"}}.dump()
               << std::endl;
     std::string line;
