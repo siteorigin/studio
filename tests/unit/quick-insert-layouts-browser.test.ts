@@ -244,6 +244,35 @@ describe.skipIf(!browserInstalled)('the quick insert list’s column layouts (#5
       expect(await ring('.qi-item[aria-selected="true"]')).toMatchObject({ width: '1px', style: 'solid', color: accent });
     });
 
+  // A tile shows no name, so its blocks are the only way to tell the layouts apart; Insert's named cards are softer (#7036).
+  for (const appearance of ['light', 'dark'] as const)
+    it(`draws every block of the unnamed tiles at 3:1 or more on its ground (${appearance})`, async () => {
+      await open({ appearance });
+      const ratios = await onAll<number[]>(
+        '.qi-tile[aria-selected="false"] .layout-sketch:not(.empty) > i:not(.pinned)',
+        `(els) => {
+          const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+          const luminance = (colour) => {
+            paint.fillStyle = colour;
+            paint.fillRect(0, 0, 1, 1);
+            const [r, g, b] = [...paint.getImageData(0, 0, 1, 1).data].map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          };
+          return els.flatMap((el) => {
+            const ground = luminance(getComputedStyle(el.parentElement).backgroundColor);
+            const s = getComputedStyle(el);
+            return [s.backgroundColor, s.boxShadow.replace(/ 0px 0px 0px 1px inset$/, '')].map((c) => {
+              const [hi, lo] = [luminance(c), ground].sort((a, b) => b - a);
+              return (hi + 0.05) / (lo + 0.05);
+            });
+          });
+        }`
+      );
+      // Both of each mark's colours, its fill and its edge, on every tile but the highlighted first.
+      expect(ratios).toHaveLength(64);
+      expect(Math.min(...ratios)).toBeGreaterThanOrEqual(3);
+    });
+
   it('moves along the grid’s rows with Left and Right, by its rows with Up and Down, and out to the basic elements', async () => {
     await open();
     await press('ArrowRight', 'ArrowRight');

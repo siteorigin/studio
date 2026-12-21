@@ -101,6 +101,18 @@
     border-radius: var(--r-md) var(--r-md) 0 0;
     box-shadow: 0 1px 0 var(--border);
   }
+  /* The name beside the picture says which layout it is, so the plain blocks are drawn quieter than a sketch that stands
+     alone: about 2.2:1 on the ground in both modes, where 3:1 made ten cards of dark blocks the loudest thing in the
+     panel. The pinned block and the empty Grid keep the firm ink, and under the pointer or the keyboard, refused, or in
+     forced colours, every block is drawn as in any other sketch. */
+  @media (forced-colors: none) {
+    .insert-tile.layout:not(:hover, :focus-visible) > .layout-sketch:not(.off) {
+      --sketch-plain: color-mix(in srgb, var(--text-3) 55%, var(--panel-2));
+    }
+    :root[data-appearance='dark'] .insert-tile.layout:not(:hover, :focus-visible) > .layout-sketch:not(.off) {
+      --sketch-plain: color-mix(in srgb, var(--text-3) 40%, var(--panel-2));
+    }
+  }
   .insert-tile.layout {
     container: layout-card / inline-size;
   }
@@ -1442,7 +1454,8 @@
   /* Column layout sketches (LayoutSketch): a layout's columns at desktop width, wherever a layout is offered (Insert's
      Column layouts and its search, the canvas's + popover), each host setting only its size. The ground is the section
      sketches'. Every mark is structural (the whole picture), so each holds 3:1 on it, as a section sketch's headings and
-     buttons do: --text-3 at 78% in light and 62% in dark. A host's highlighted layout takes the accent's ink
+     buttons do: --text-3 at 78% in light and 62% in dark. Only Insert's cards, each named in text beside its picture,
+     draw their plain blocks softer (--sketch-plain, set there). A host's highlighted layout takes the accent's ink
      (--sketch-lit). A refused one is drawn, not faded (tokens.css): its marks are outlines in the unavailable ink
      (--sketch-off, 3:1), so its shape still reads where it can be dragged and it never looks like one on offer. A mark
      drawn on a tint of the ink rather than on the ground (the pinned block and its pin, the empty Grid's edges) takes
@@ -1464,12 +1477,13 @@
   :where(:root[data-appearance='dark']) .layout-sketch {
     --sketch-ink: color-mix(in srgb, var(--text-3) 62%, var(--panel-2));
   }
-  /* Each mark is filled (--sketch-fill: the ink, or nothing when the sketch is off) inside a 1px edge of the ink. */
+  /* Each mark is filled (--sketch-fill: nothing when the sketch is off) inside a 1px edge, both in the ink or in the
+     softer gray a host gives its plain blocks (--sketch-plain). */
   .layout-sketch i {
     min-width: 0;
     border-radius: 2px;
-    background: var(--sketch-fill, var(--sketch-ink));
-    box-shadow: inset 0 0 0 1px var(--sketch-ink);
+    background: var(--sketch-fill, var(--sketch-plain, var(--sketch-ink)));
+    box-shadow: inset 0 0 0 1px var(--sketch-plain, var(--sketch-ink));
   }
   .layout-sketch.off {
     --sketch-ink: var(--sketch-off);
