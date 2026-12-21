@@ -560,5 +560,101 @@ describe.skipIf(!browserInstalled)('components from every installed theme in Ins
         expect(panelRight - tile).toBe(14 + gutter);
       }
     );
+
+    // The cards' plain blocks are a softer gray than the ink of a sketch with no name beside it, which the + popover
+    // keeps (quick-insert-layouts-browser.test.ts).
+    it.each([
+      ['light', 320, 55, 78],
+      ['dark', 320, 40, 62],
+      ['light', 200, 55, 78]
+    ] as const)(
+      'draws the plain blocks of the column layout cards in the softer gray, in %s in a %ipx sidebar (#7036)',
+      async (appearance, sidebar, soft, firm) => {
+        await width(sidebar);
+        await inPage<void>(`document.documentElement.dataset.appearance = '${appearance}'`);
+        await show();
+        await elementsTab();
+        const card = '#dock-panel-insert .insert-tile.layout';
+        await expect.poll(() => page.locator(card).count()).toBe(10);
+        await expect.poll(narrow).toBe(sidebar === 200 ? 1 : 0);
+
+        const colour = (css: string) =>
+          inPage<string>(
+            `(() => { const p = document.createElement('i'); p.style.cssText = 'forced-color-adjust: none; color: ${css}'; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; })()`
+          );
+        const text = (share: number) => `color-mix(in srgb, var(--text-3) ${share}%, var(--panel-2))`;
+        const ink = await colour(text(firm));
+        const quiet = await colour(text(soft));
+        const strong = await colour(`color-mix(in srgb, ${text(firm)} 70%, var(--text))`);
+        const lit = await colour('color-mix(in srgb, var(--accent) 80%, var(--panel-2))');
+        const off = await colour('var(--disabled-ink)');
+        /** Every colour the marks `selector` finds are filled and edged with. */
+        const paint = (selector: string) =>
+          inPage<{ count: number; fills: string[]; edges: string[] }>(
+            `(() => {
+              const marks = [...document.querySelectorAll(${JSON.stringify(selector)})].map((el) => getComputedStyle(el));
+              return {
+                count: marks.length,
+                fills: [...new Set(marks.map((m) => m.backgroundColor))],
+                edges: [...new Set(marks.map((m) => m.boxShadow.replace(/ 0px 0px 0px 1px inset$/, '')))]
+              };
+            })()`
+          );
+        const both = (count: number, c: string) => ({ count, fills: [c], edges: [c] });
+        const plain = `${card} > .layout-sketch:not(.empty) > i:not(.pinned)`;
+        const at = (id: string) => `${card}[data-key="e:${id}"]`;
+
+        // Ten cards' plain blocks, Row's three items and the twelve ticks, edge and fill alike.
+        expect(await paint(plain)).toEqual(both(34, quiet));
+        expect(await paint(`${at('row')} i`)).toEqual(both(3, quiet));
+        expect(await paint(`${at('grid-12')} i.track`)).toEqual(both(12, quiet));
+        // The pinned block and the empty Grid's places keep the firm ink.
+        const pinned = `${at('sidebar-4-8')} i.pinned`;
+        expect((await paint(pinned)).edges).toEqual([strong]);
+        expect(await inPage<string>(`getComputedStyle(document.querySelector('${pinned}')).backgroundImage`)).toContain(strong);
+        expect(
+          await inPage<string[]>(
+            `[...new Set([...document.querySelectorAll('${at('grid')} i')].map((i) => getComputedStyle(i).outlineColor))]`
+          )
+        ).toEqual([strong]);
+
+        // Under the pointer, then the keyboard, a card takes the accent's ink, and gives it back.
+        await page.locator(at('columns-2')).hover();
+        await expect.poll(() => paint(`${at('columns-2')} i`)).toEqual(both(2, lit));
+        await page.mouse.move(890, 990);
+        await expect.poll(() => paint(`${at('columns-2')} i`)).toEqual(both(2, quiet));
+        await panel().locator('.insert-search input').focus();
+        await page.keyboard.press('ArrowDown');
+        await expect.poll(() => inPage<boolean>(`document.activeElement.matches('${at('columns-2')}:focus-visible')`)).toBe(true);
+        expect(await paint(`${at('columns-2')} i`)).toEqual(both(2, lit));
+        await inPage<void>('document.activeElement.blur()');
+
+        // Refused, as the panel draws it: an outline in the unavailable ink, with nothing inside, under the pointer too.
+        await inPage<void>(
+          `(() => { const c = document.querySelector('${at('columns-3')}'); c.dataset.refused = ''; c.querySelector('.layout-sketch').classList.add('off'); })()`
+        );
+        const refused = { count: 3, fills: ['rgba(0, 0, 0, 0)'], edges: [off] };
+        expect(await paint(`${at('columns-3')} i`)).toEqual(refused);
+        await page.locator(at('columns-3')).hover({ force: true });
+        expect(await paint(`${at('columns-3')} i`)).toEqual(refused);
+        await page.mouse.move(890, 990);
+
+        // Forced colours draw the marks in the system's text colour.
+        await page.emulateMedia({ forcedColors: 'active' });
+        expect(await paint(`${at('row')} i`)).toEqual(both(3, await colour('CanvasText')));
+        await page.emulateMedia({ forcedColors: 'none' });
+
+        // Search's small sketches keep the ink, and the highlighted result the accent's.
+        await panel().locator('.insert-search input').fill('columns');
+        const result = '#dock-panel-insert .insert-result';
+        const sketch = '.layout-sketch:not(.empty) > i:not(.pinned)';
+        await expect.poll(() => page.locator(`${result} .layout-sketch`).count()).toBeGreaterThan(1);
+        const rest = await paint(`${result}:not(.active) ${sketch}`);
+        expect(rest.count).toBeGreaterThan(0);
+        expect(rest).toEqual(both(rest.count, ink));
+        const active = await paint(`${result}.active ${sketch}`);
+        expect(active).toEqual(both(2, lit));
+      }
+    );
   });
 });
