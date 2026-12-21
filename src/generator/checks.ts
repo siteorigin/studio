@@ -1761,7 +1761,8 @@ export function unlinkedButtons(state: ProjectState, tree: NodeTree): UnlinkedBu
       // placement's field alone, never mistaken for a node of the same ID in a design around it.
       if (def && state.components[def.id] === def) found.defNodeId = n.id;
       if (scope.placement && scope.path?.length) found.itemPath = scope.path;
-      const to = placementField(n.link, scope);
+      // A connected list's rows are its entries': the placement's own list has no field to set.
+      const to = fromRow(n.link, scope) ? undefined : placementField(n.link, scope);
       if (to && fieldSchema(state, tree, reportId, to)?.type === 'link') found.link = to;
       else if (fromRow(n.link, scope)) found.fed = true;
       // Clearing the label hides the button only when the label is also its condition, is text that may be

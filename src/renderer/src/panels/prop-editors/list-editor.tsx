@@ -849,7 +849,7 @@ export function ListEditor({
     const untitled = !thumb && !ownTitle(effectiveItem(state, schema, it));
     // Fields the component requires that this item leaves empty: the closed row says it is incomplete.
     const empty = Object.entries(schema.fields).filter(
-      ([k, f]) => !hiddenFields?.(it).includes(k) && missingNote(f, Object.hasOwn(it, k) ? it[k] : f.default)
+      ([k, f]) => !hiddenFields?.(it).includes(k) && !noteOf(k)?.warning && missingNote(f, Object.hasOwn(it, k) ? it[k] : f.default)
     );
     const required = empty.length
       ? `${listWords(empty.map(([, f]) => f.label))} ${empty.length === 1 ? 'is' : 'are'} required.`

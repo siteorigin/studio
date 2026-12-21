@@ -922,6 +922,11 @@ export function InstanceInspector({
   };
   // Buttons whose link this placement cannot set (it comes from the design or a component inside it).
   const fixedUnlinked = unlinked.filter((b) => !b.link);
+  // Those with no link yet and no Link field here, by who sets it: each kind is said once in Content.
+  const elsewhere = { design: [] as string[], entry: [] as string[], hidden: [] as string[] };
+  for (const b of unchosen(unlinked))
+    if (!b.link) elsewhere[b.fed ? 'entry' : 'design'].push(b.label);
+    else if (hidden.includes(b.link.prop)) elsewhere.hidden.push(b.label);
   const editDesign = def.kind === 'managed' && !designLocked ? editEverywhere : undefined;
   // A video (the section or the compact block) says whether its address is a video visitors can play, where it loads
   // from, and when it needs a title. A map says whether its settings name a place it can show, and an embed whether
@@ -1130,7 +1135,11 @@ export function InstanceInspector({
                 key={`own-${i}`}
                 label={b.label}
                 where={where}
-                onGo={() => (at.itemId && at.field ? revealListField(at.prop, at.itemId, at.field) : goToField(at.prop, at.field))}
+                onGo={
+                  hidden.includes(at.prop)
+                    ? undefined
+                    : () => (at.itemId && at.field ? revealListField(at.prop, at.itemId, at.field) : goToField(at.prop, at.field))
+                }
               />
             );
           })}
@@ -1138,7 +1147,7 @@ export function InstanceInspector({
           .filter((b) => b.broken)
           .map((b, i) => (
             <BrokenLink key={`design-${i}`} label={b.label} onGo={b.fed ? undefined : editDesign} go="Edit everywhere…">
-              {b.fed ? 'Its link is set in its entry.' : `Its link is set in the ${noun}’s design.`}
+              {b.fed ? 'Its link comes from the entry it shows.' : `Its link is set in the ${noun}’s design.`}
             </BrokenLink>
           ))}
       </Problems>
@@ -1146,9 +1155,9 @@ export function InstanceInspector({
       {selection.itemPath?.length ? <EntryNoteSection state={state} selection={selection} /> : null}
       <EntryFieldsSection state={state} owner={owner} node={node} />
       <Section title="Content" id="content" level={LEVEL} remember={fields.length > 0} closedScope={noLinkScope(unlinked)}>
-        {unchosen(fixedUnlinked).map((b, i) => (
-          <LinkSetElsewhere key={i} label={b.label} fed={b.fed} noun={noun} onEdit={editDesign} />
-        ))}
+        {(['design', 'entry', 'hidden'] as const).map(
+          (by) => elsewhere[by].length > 0 && <LinkSetElsewhere key={by} labels={elsewhere[by]} by={by} noun={noun} onEdit={editDesign} />
+        )}
         {/* How far Edit everywhere reaches is worked out only when the note shows: it walks every place the design is used. */}
         {fields.length === 0 &&
           (() => {

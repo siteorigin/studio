@@ -319,9 +319,12 @@ export function PartInspector({
     kind === 'link' && unlinked?.link ? { ...unlinkedNote(unlinked), action: hideAction } : {};
   // Its link has no field here: the design sets it, or the entry its card shows.
   const setElsewhere = unlinked && !unlinked.link && !everywhere;
+  const linkHidden = !!unlinked?.link && ruleHidden.has(unlinked.link.prop);
   const editEverywhere =
     def.kind === 'managed' && !designLocked ? () => setState({ modal: { kind: 'edit-definition', ref: parent } }) : undefined;
-  const elsewhereNote = setElsewhere && !unlinked.broken && <LinkSetElsewhere fed={unlinked.fed} noun={noun} onEdit={editEverywhere} />;
+  const elsewhereNote = (setElsewhere || linkHidden) && !unlinked!.broken && (
+    <LinkSetElsewhere by={linkHidden ? 'hidden' : unlinked!.fed ? 'entry' : 'design'} noun={noun} onEdit={editEverywhere} />
+  );
   const said = unlinked && (unlinked.link || setElsewhere) ? [unlinked] : [];
   // The field that sets the flagged button's link, for the problem row's way to it.
   const linkBinding = bindings.find((b) => b.kind === 'link');
@@ -421,10 +424,18 @@ export function PartInspector({
       {/* A part of the placement itself, not of a component inside it or of a design edited everywhere. */}
       {!everywhere && !nested && partId && <SectionLayoutNote parent={parent} def={def} node={inst} partId={partId} />}
       <Problems said={noLinkSaid(said)}>
-        {unlinked?.broken && unlinked.link && linkSlot && <BrokenLink onGo={() => revealContentField('part-content', linkSlot)} />}
+        {unlinked?.broken && unlinked.link && (
+          <BrokenLink
+            onGo={
+              linkSlot && !linkHidden
+                ? () => revealContentField('part-content', linkSlot, unlinked.link!.itemId === undefined ? unlinked.link!.field : undefined)
+                : undefined
+            }
+          />
+        )}
         {unlinked?.broken && setElsewhere && (
           <BrokenLink onGo={unlinked.fed ? undefined : editEverywhere} go="Edit everywhere…">
-            {unlinked.fed ? 'Its link is set in its entry.' : `Its link is set in the ${noun}’s design.`}
+            {unlinked.fed ? 'Its link comes from the entry it shows.' : `Its link is set in the ${noun}’s design.`}
           </BrokenLink>
         )}
       </Problems>

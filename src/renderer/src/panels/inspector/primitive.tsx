@@ -127,9 +127,11 @@ export function PrimitiveInspector({
       node.appearDelay !== undefined);
   // A button that goes nowhere is left out of the site: say so under its link, or above the sections when the link chosen
   // doesn't work, and offer to remove it.
-  const found = node.kind === 'link' ? unlinkedAt(state, owner, node.id).filter((b) => !b.defNodeId) : [];
+  // One whose link shows a field of each entry goes where the entry says.
+  const found = node.kind === 'link' && !isBinding(node.link) ? unlinkedAt(state, owner, node.id).filter((b) => !b.defNodeId) : [];
   const unlinked = found.length > 0;
   const broken = found.some((b) => b.broken);
+  const linkWarning = unlinked && !broken ? NO_LINK_NOTE : undefined;
   // A button with an anchor may be where another link goes: removing it would take that target away.
   const removable = !!t && owner.kind !== 'shell' && !node.anchor;
   // With other layers selected with it, Copy style stays this one's, and Paste style goes onto all of them (#2306).
@@ -290,7 +292,7 @@ export function PrimitiveInspector({
           label={kind.name}
           kindId={`${node.id}-link-kind`}
           words={isBinding(node.label) ? undefined : String(node.label ?? '')}
-          warning={unlinked && !broken ? NO_LINK_NOTE : undefined}
+          warning={linkWarning}
         />
       </div>
     ) : null;
@@ -392,7 +394,7 @@ export function PrimitiveInspector({
             )}
             {!node.clickAction &&
               (inline ? (
-                <EntrySource state={state} owner={owner} node={node} field="link" label="Link" fallback={null}>
+                <EntrySource state={state} owner={owner} node={node} field="link" label="Link" warning={linkWarning} fallback={null}>
                   {buttonLink}
                 </EntrySource>
               ) : (

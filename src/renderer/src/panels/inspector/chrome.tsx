@@ -29,7 +29,7 @@ import { isHeadingLevel, isMotionProp } from '../../lib/component-contract';
 import { announce } from './reveal';
 import { holderName } from '@shared/live/lock-target';
 import type { LockHolder } from '@shared/live/element-locks';
-import { displacedFocus, takeOverElement } from '../../lib/element-lock';
+import { displacedFocus, heldBy, takeOverElement } from '../../lib/element-lock';
 
 /**
  * The Inspector's sections that change only the site's design (its styles, a design's choices, columns, a page's
@@ -307,15 +307,19 @@ export function Problems({ children, said: warned = '' }: { children?: ReactNode
   const rows = Children.toArray(children);
   const [all, setAll] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const said = useRef<string | null>(null);
+  const said = useRef({ problems: '', warned: false });
+  const held = useStore(heldBy);
   // Said through the Inspector's lasting status line, so a problem is heard when its selection arrives, not only
-  // when it appears while the panel is already open. Each selection says its problems once; leaving clears them.
+  // when it appears while the panel is already open. Each selection says its problems once, and its warning once until
+  // that is put right, however its words change; leaving clears them. Someone else's hold on it (EditLockNotice) is
+  // what is said while it lasts, as nothing can be put right here then.
   useEffect(() => {
-    const text = [...(ref.current?.querySelectorAll('.grow') ?? [])]
-      .map((el) => el.textContent ?? '')
-      .concat(warned || [])
-      .join(' ');
-    if (text !== said.current) announce((said.current = text));
+    if (held) return;
+    const problems = [...(ref.current?.querySelectorAll('.grow') ?? [])].map((el) => el.textContent ?? '').join(' ');
+    const last = said.current;
+    if (problems === last.problems && !!warned === last.warned) return;
+    said.current = { problems, warned: !!warned };
+    announce([problems !== last.problems && problems, !last.warned && warned].filter(Boolean).join(' '));
   });
   useEffect(() => () => announce(''), []);
   // Many broken list items would push Content out of view: the first stays, the rest are one click away.
@@ -386,19 +390,35 @@ export function BrokenLink({
 }
 
 /**
- * In Content, for a button with no link that has no Link field here: who sets it, its design (with the way there, when
- * the design can be edited) or the collection entry it shows.
+ * In Content, for buttons with no link that have no Link field here, in one note: their `design` sets it (with the way
+ * there, when it can be edited), the collection `entry` they show does, or a rule of the component keeps the field out
+ * (`hidden`). `labels` names them where a whole section is selected.
  */
-export function LinkSetElsewhere({ label, fed, noun, onEdit }: { label?: string; fed?: boolean; noun: string; onEdit?: () => void }) {
+export function LinkSetElsewhere({
+  labels,
+  by,
+  noun,
+  onEdit
+}: {
+  labels?: string[];
+  by: 'design' | 'entry' | 'hidden';
+  noun: string;
+  onEdit?: () => void;
+}) {
+  const many = labels && labels.length > 1;
+  const until = {
+    design: many ? `they have links in the ${noun}’s design` : `it has a link in the ${noun}’s design`,
+    entry: many ? 'the entries they show give them links' : 'the entry it shows gives it a link',
+    hidden: many ? 'they have links' : 'it has a link'
+  }[by];
   return (
     <div className="field">
       <div className="field-hint">
         <FieldWarning>
-          Visitors won’t see {label ? `“${label}”` : 'this button'} until{' '}
-          {fed ? 'its entry has a link' : `it has a link in the ${noun}’s design`}.
+          Visitors won’t see {many ? `${labels.length} buttons` : labels?.length ? `“${labels[0]}”` : 'this button'} until {until}.
         </FieldWarning>
       </div>
-      {onEdit && !fed && (
+      {onEdit && by === 'design' && (
         <button type="button" className="btn btn-sm insp-inline-btn" onClick={onEdit}>
           Edit everywhere…
         </button>

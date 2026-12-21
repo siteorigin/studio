@@ -14,6 +14,7 @@ import type { ElementRef, ImageValue, InstanceNode, ProjectState } from '@shared
 import { getTheme, listThemes } from '@catalogue/index';
 import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
+import { lockKey } from '@shared/live/lock-target';
 
 const browserInstalled = existsSync(chromium.executablePath());
 const SITE = 'http://code-part-content.test';
@@ -402,6 +403,12 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     expect(await linkField('prim-content').locator('.field-warning svg').getAttribute('aria-hidden')).toBe('true');
     // A kind chosen with no address yet links nowhere still.
     await select.selectOption('url');
+    expect(await select.inputValue()).toBe('url');
+    expect(
+      await linkField('prim-content')
+        .getByLabel(/web address$/)
+        .count()
+    ).toBe(1);
     expect(await description(select)).toBe(NO_LINK);
     await show(button, withButton({ type: 'page', target: owner.id }), 'prim-content');
     expect(await page.getByText(NO_LINK).count()).toBe(0);
@@ -430,6 +437,51 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     expect(await page.locator('#insp-announce').textContent()).toBe('');
     await show(button, empty, 'prim-content');
     expect(await said()).toEqual([NO_LINK, NO_LINK]);
+    // Linked while it is still selected, there is nothing left to hear.
+    await show(button, withButton({ type: 'page', target: owner.id }), 'prim-content');
+    await said();
+    expect(await page.locator('#insp-announce').textContent()).toBe('');
+    // Nothing selected, in the same frame as the warning was on its way: it is not said of the page.
+    await page.evaluate(
+      ([st, sel]) => {
+        const g = globalThis as unknown as { show: (a: unknown, b: unknown) => void };
+        g.show(st, { selection: sel });
+        g.show(st, { selection: null });
+      },
+      [empty, button] as const
+    );
+    expect(await said()).toEqual([NO_LINK, NO_LINK]);
+    expect(await page.locator('#insp-announce').textContent()).toBe('');
+  });
+
+  it('says a whole section’s warning at its fields, and once however its button is renamed (#7032)', async () => {
+    const st = (label: string) =>
+      applyOperations(state, [
+        { type: 'instance.setProp', owner, nodeId: hero.id, prop: 'primaryLink', value: { type: 'none', target: '' } },
+        { type: 'instance.setProp', owner, nodeId: hero.id, prop: 'primaryLabel', value: label }
+      ]).state;
+    await show(part('heading'), state, 'part-text');
+    await listen();
+    await show(section, st('Book a visit'), 'content');
+    await open('content');
+    expect(await description(page.locator('[data-section="content"] [data-field="primaryLink"] select').first())).toBe(NO_LINK);
+    expect(await problems()).toEqual([]);
+    await show(section, st('Visit us'), 'content');
+    expect(await said()).toEqual(['Visitors won’t see “Book a visit” until it has a link.']);
+    await page.locator('[data-section="content"] .section-head').click();
+    expect(await title('content')).toMatch(/Content\s*No link/);
+    await open('content');
+  });
+
+  it('leaves who is editing the element as what is said, over a warning no one here can act on (#7032)', async () => {
+    const st = withButton({ type: 'none', target: '' });
+    await show(part('heading'), st, 'part-text');
+    await listen();
+    const view = { claimId: 'c', ref: button, own: false, holder: { kind: 'host' }, version: 1 };
+    await store({ elementLock: { key: lockKey(button), view } });
+    await show(button, st, 'prim-content');
+    expect(await said()).toEqual([expect.stringContaining('is editing this')]);
+    await store({ elementLock: null });
   });
 
   it('keeps a deleted page or a rejected address a red problem, with the way to the link (#7032)', async () => {
@@ -449,7 +501,7 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
       );
     }
     // A section’s own button, clicked and in the section’s Content.
-    const broken = applyOperations(state, []).state;
+    const broken = structuredClone(state);
     (broken.pages[owner.id].nodes[hero.id] as InstanceNode).props.primaryLink = { type: 'page', target: 'pg_gone' };
     await show(part('action'), broken);
     expect(await problems()).toEqual([expect.stringContaining('This button’s link doesn’t work.')]);
@@ -479,6 +531,11 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     expect(await status.allInnerTexts()).toEqual([NO_LINK]);
     expect(await status.getAttribute('class')).toContain('insp-check');
     expect(await rows.nth(1).locator('.list-editor-status').count()).toBe(1);
+    const row = rows.nth(1);
+    await row.locator('.list-editor-head button').first().click();
+    const rowLink = row.locator('.insp-link select').first();
+    expect(await description(rowLink)).toContain(NO_LINK);
+    expect(await rowLink.getAttribute('aria-invalid')).toBeNull();
     // A click on a card's button picks the card, whose own fields hold its link.
     const card = (itemId: string): ElementRef => ({
       owner,
@@ -494,9 +551,16 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     expect(await page.getByText(NO_LINK).count()).toBe(0);
   });
 
-  it('says in Content that a design sets a button’s link, with the way there only when the design can be edited (#7032)', async () => {
+  /** A component of the project's own at the top of Home: `buttons` in its design, reading `properties`. */
+  const withOffer = (
+    properties: object,
+    buttons: Array<{ id: string; label: unknown; link: unknown }>,
+    props: object = {},
+    list?: string
+  ) => {
     const st = structuredClone(state);
-    const def = {
+    const ids = buttons.map((b) => b.id);
+    st.components.offer = {
       id: 'offer',
       componentId: 'project.offer',
       name: 'Offer',
@@ -505,19 +569,138 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
       version: '1.0.0',
       category: 'Content',
       description: '',
-      properties: { label: { type: 'string', label: 'Label', default: 'Book now' } },
+      properties,
       parts: { root: { nodeId: 'root', label: 'Offer' }, action: { nodeId: 'go', label: 'Button' } },
       tree: {
         rootIds: ['root'],
         nodes: {
-          root: { id: 'root', kind: 'element', tag: 'section', children: ['go'] },
-          go: { id: 'go', kind: 'link', label: { $prop: 'label' }, link: { type: 'none', target: '' }, appearance: 'primary' }
+          root: { id: 'root', kind: 'element', tag: 'section', children: list ? ['rows'] : ids },
+          ...(list ? { rows: { id: 'rows', kind: 'repeat', list: { $prop: list }, children: ids } } : {}),
+          ...Object.fromEntries(buttons.map((b) => [b.id, { ...b, kind: 'link', appearance: 'primary' }]))
         }
       }
-    };
-    st.components.offer = def as never;
-    st.pages[owner.id].nodes.n_offer = { id: 'n_offer', kind: 'instance', definitionId: 'offer', props: {} } as never;
+    } as never;
+    st.pages[owner.id].nodes.n_offer = { id: 'n_offer', kind: 'instance', definitionId: 'offer', props } as never;
     st.pages[owner.id].rootIds.unshift('n_offer');
+    return st;
+  };
+  const NONE = { type: 'none', target: '' };
+  const LINK = { type: 'link', label: 'Link', default: NONE };
+  const TEXT = { type: 'string', label: 'Label', default: 'Book now' };
+
+  it('warns at the field of an object that holds the link, and leads there when it is broken (#7032)', async () => {
+    const cta = (link: object) => ({
+      cta: {
+        type: 'object',
+        label: 'Offer',
+        fields: { label: TEXT, to: LINK, more: LINK },
+        default: { label: 'Book now', to: link, more: NONE }
+      }
+    });
+    const buttons = [{ id: 'go', label: { $prop: 'cta', field: 'label' }, link: { $prop: 'cta', field: 'to' } }];
+    for (const [selection, at] of [
+      [{ owner, instancePath: [], nodeId: 'n_offer' }, 'content'],
+      [{ owner, instancePath: ['n_offer'], nodeId: 'go', partId: 'action' }, 'part-content']
+    ] as Array<[ElementRef, string]>) {
+      await show(selection, withOffer(cta(NONE), buttons), at);
+      await open(at);
+      const field = (name: string) => page.locator(`[data-section="${at}"] [data-object-field="${name}"] select`).first();
+      expect(await description(field('to'))).toBe(NO_LINK);
+      expect(await description(field('more'))).toBe('');
+      expect(await page.locator('.field-error').count()).toBe(0);
+      await show(selection, withOffer(cta({ type: 'page', target: 'pg_gone' }), buttons), at);
+      expect(await page.getByText(NO_LINK).count()).toBe(0);
+      await page.getByRole('button', { name: 'Choose another link' }).click();
+      await page.waitForFunction(
+        () =>
+          !!(
+            globalThis as unknown as { document: { activeElement: { closest: (s: string) => unknown } | null } }
+          ).document.activeElement?.closest('[data-object-field="to"]')
+      );
+    }
+  });
+
+  it('warns at every empty link of one list item (#7032)', async () => {
+    const rows = {
+      type: 'list',
+      label: 'Rows',
+      itemLabel: 'Row',
+      fields: { one: LINK, two: LINK },
+      default: [{ id: 'r1', one: NONE, two: NONE }]
+    };
+    const st = withOffer(
+      { rows },
+      [
+        { id: 'go', label: 'One', link: { $item: 'one' } },
+        { id: 'also', label: 'Two', link: { $item: 'two' } }
+      ],
+      {},
+      'rows'
+    );
+    await show({ owner, instancePath: [], nodeId: 'n_offer' }, st, 'content');
+    await open('content');
+    await page.locator('[data-section="content"] .list-editor-head button').first().click();
+    expect(await page.locator('[data-section="content"] .insp-link .field-warning').allInnerTexts()).toEqual([NO_LINK, NO_LINK]);
+  });
+
+  it('says in Content that a button has no link while a rule hides its Link field (#7032)', async () => {
+    const properties = {
+      shown: { type: 'boolean', label: 'Linked', default: false },
+      label: TEXT,
+      to: { ...LINK, rules: [{ effect: 'show', when: { prop: 'shown', equals: true } }] }
+    };
+    const st = withOffer(properties, [{ id: 'go', label: { $prop: 'label' }, link: { $prop: 'to' } }]);
+    for (const [selection, at, name] of [
+      [{ owner, instancePath: [], nodeId: 'n_offer' }, 'content', '“Book now”'],
+      [{ owner, instancePath: ['n_offer'], nodeId: 'go', partId: 'action' }, 'part-content', 'this button']
+    ] as Array<[ElementRef, string, string]>) {
+      await show(selection, st, at);
+      await open(at);
+      const content = page.locator(`[data-section="${at}"]`);
+      expect(await content.locator('.insp-link').count()).toBe(0);
+      expect(await content.locator('.field-warning').allInnerTexts()).toEqual([`Visitors won’t see ${name} until it has a link.`]);
+      expect(await content.getByRole('button', { name: 'Edit everywhere…' }).count()).toBe(0);
+    }
+  });
+
+  it('warns under the choice of what a layout’s button links to (#7032)', async () => {
+    const st = applyOperations(state, [
+      {
+        type: 'collection.create',
+        collectionId: 'places',
+        kind: 'structured',
+        singularName: 'Place',
+        hasBody: false,
+        pages: { detail: true, archive: false },
+        route: '/places/',
+        fields: { website: { type: 'link', label: 'Website' } }
+      },
+      { type: 'entry.create', collectionId: 'places', entryId: 'en_mill', title: 'The Mill', draft: false, values: {} }
+    ]).state;
+    const layout = { kind: 'template' as const, id: 'places' };
+    const place = (link: unknown) => {
+      const s = structuredClone(st);
+      const t = s.collections.places.settings.template!;
+      t.nodes.n_button = { id: 'n_button', kind: 'link', label: 'Visit', appearance: 'primary', link } as never;
+      t.rootIds.push('n_button');
+      return s;
+    };
+    const at: ElementRef = { owner: layout, instancePath: [], nodeId: 'n_button' };
+    await show(at, place(NONE), 'prim-content');
+    const choice = page.getByTestId('entry-field-link');
+    expect(await description(choice)).toBe(NO_LINK);
+    await choice.selectOption('here');
+    expect(await page.getByText(NO_LINK).count()).toBe(2); // the field's, and the status line's
+    expect(await description(page.locator('.insp-link select').first())).toBe(NO_LINK);
+    await show(at, place({ $entry: 'field.website' }), 'prim-content');
+    expect(await page.locator('.field-warning').count()).toBe(0);
+    expect(await problems()).toEqual([]);
+  });
+
+  it('says in Content that a design sets a button’s link, with the way there only when the design can be edited (#7032)', async () => {
+    const st = withOffer({ label: { type: 'string', label: 'Label', default: 'Book now' } }, [
+      { id: 'go', label: { $prop: 'label' }, link: { type: 'none', target: '' } }
+    ]);
     const whole: ElementRef = { owner, instancePath: [], nodeId: 'n_offer' };
     const clicked: ElementRef = { owner, instancePath: ['n_offer'], nodeId: 'go', partId: 'action' };
     for (const [selection, at] of [

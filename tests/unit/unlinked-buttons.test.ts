@@ -641,12 +641,44 @@ describe('finding buttons without a destination', () => {
     expect(broken(pricing.id)).toEqual([false, true, false]);
   });
 
+  /** The Business starter with a Places collection of its own pages, one place in it with no website. */
+  const withPlaces = (s: ProjectState) =>
+    applyOperations(s, [
+      {
+        type: 'collection.create',
+        collectionId: 'places',
+        kind: 'structured',
+        singularName: 'Place',
+        hasBody: false,
+        pages: { detail: true, archive: false },
+        route: '/places/',
+        fields: { website: { type: 'link', label: 'Website' } }
+      },
+      { type: 'entry.create', collectionId: 'places', entryId: 'en_mill', title: 'The Mill', draft: false, values: {} }
+    ]).state;
+
   it('finds no button in a layout whose section takes its link from each entry', () => {
-    const { s, hero } = withHero();
-    hero.props.secondaryLink = { type: 'none', target: '' };
-    expect(unlinkedButtons(s, home(s)).filter((b) => b.nodeId === hero.id)).toHaveLength(1);
-    hero.props.secondaryLink = { $entry: 'field.website' };
-    expect(unlinkedButtons(s, home(s)).filter((b) => b.nodeId === hero.id)).toEqual([]);
+    const { s: made, hero } = withHero();
+    const s = withPlaces(made);
+    const layout = s.collections.places.settings.template!;
+    const placed = structuredClone(hero);
+    layout.nodes[placed.id] = placed;
+    layout.rootIds.push(placed.id);
+    placed.props.secondaryLink = { type: 'none', target: '' };
+    expect(unlinkedButtons(s, layout).filter((b) => b.nodeId === placed.id)).toHaveLength(1);
+    placed.props.secondaryLink = { $entry: 'field.website' };
+    expect(unlinkedButtons(s, layout).filter((b) => b.nodeId === placed.id)).toEqual([]);
+  });
+
+  it('says a connected list’s button gets its link from the entry, not from a field of the placement', () => {
+    const { s: made, pricing } = withPricing(true);
+    const s = withPlaces(made);
+    const connected = home(s).nodes[pricing.id] as InstanceNode;
+    connected.listSources = {
+      plans: { query: { collectionId: 'places' }, fields: { actionLabel: 'title', actionLink: 'field.website' } }
+    };
+    const found = unlinkedAt(s, { kind: 'page', id: s.site.homePageId }, connected.id);
+    expect(found.map((b) => [b.label, b.link, b.fed])).toEqual([['The Mill', undefined, true]]);
   });
 
   it('counts the buttons with no link for the closed heading and the announcement, and no broken one', () => {
