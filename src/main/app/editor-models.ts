@@ -53,10 +53,18 @@ async function create() {
 
 export async function editorModels(ai: AppSettings['ai']) {
   // A status read or a Cancel must not queue the previous preference while a new size starts.
-  return (service ??= create().then(async (device) => {
-    await device.sync(ai.enabled, ai.editorModel ?? null, 'restore', ai.editorPrecision, ai.editorPerformance, ai.editorMemoryTarget);
-    return device;
-  }));
+  if (!service) {
+    const starting = create().then(async (device) => {
+      await device.sync(ai.enabled, ai.editorModel ?? null, 'restore', ai.editorPrecision, ai.editorPerformance, ai.editorMemoryTarget);
+      return device;
+    });
+    service = starting;
+    // A start that fails is forgotten, so the next read (Set up AI opened again) tries again rather than failing the same way.
+    starting.catch(() => {
+      if (service === starting) service = undefined;
+    });
+  }
+  return service;
 }
 
 export async function followEditorModel(ai: AppSettings['ai']) {

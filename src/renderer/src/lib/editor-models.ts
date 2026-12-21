@@ -14,13 +14,15 @@ export function roomFor(status: EditorModelStatus, info: EditorModelInfo): boole
  * The size Studio recommends, wherever it is recommended (the first-run setup, its size picker, Settings, and where
  * either opens): the largest at or below the main process's memory recommendation whose download fits the free space.
  * Null when memory allows none, or no size fits: nothing is recommended that can't be downloaded and run.
+ * Space is what is left to download, so a size already downloaded, or partly, needs only the rest.
  */
 export function recommendedSize(status: EditorModelStatus): LocalStudent | null {
   if (!status.recommended) return null;
   const order = Object.keys(LOCAL_STUDENTS) as LocalStudent[];
   for (let i = order.indexOf(status.recommended); i >= 0; i--) {
     const row = status.models.find((m) => m.target === order[i] && m.precision === status.recommendedPrecision);
-    if (row && roomFor(status, row)) return order[i];
+    // A size that couldn't start is never recommended again until it does.
+    if (row && row.phase !== 'error' && roomFor(status, row)) return order[i];
   }
   return null;
 }

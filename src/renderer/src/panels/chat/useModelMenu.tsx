@@ -8,6 +8,7 @@ import { fullModelId, providerLabel, remoteServerHost, turnModelText } from '@sh
 import { SITEORIGIN_AI_MODEL } from '@shared/siteorigin-ai';
 import { localServerKey, localUntouched } from '@shared/local';
 import { modelPickerRows, type ModelPickerRow } from '../../lib/modelPicker';
+import { recommendedSize } from '../../lib/editor-models';
 import { deviceChat, defaultPatch, ROUTED_CHAT, sameChatModel, storePick, type ChatModel } from '../../lib/chatModel';
 import type { MenuItem } from '../../components/ui';
 import { Tooltip } from '../../components/Tooltip';
@@ -183,7 +184,8 @@ export function useModelMenu(chat: { state: ChatState; model: ChatModelState; re
       );
       const anyInstalled = selectedInstalled ?? deviceStatus.models.find((m) => m.phase === 'installed');
       const downloading = deviceStatus.models.find((m) => m.phase === 'downloading' || m.phase === 'verifying' || m.phase === 'loading');
-      const target = anyInstalled?.target ?? downloading?.target ?? deviceStatus.recommended ?? 'local-2b';
+      const target =
+        anyInstalled?.target ?? downloading?.target ?? recommendedSize(deviceStatus) ?? deviceStatus.recommended ?? 'local-0.8b';
       const reason = anyInstalled
         ? `${localStudentName(anyInstalled.target)} downloaded`
         : downloading

@@ -223,8 +223,14 @@ export function EditorModels({
     const reload = failed && info.canReload && selected;
     const size = fileSize(bytes);
     const noRoom = (phase === 'available' || phase === 'update' || paused || (failed && !info.canReload)) && !roomFor(info);
+    const needs = `Needs ${downloadSize(Math.max(0, bytes - info.received) * 1.05 - (status.diskAvailable ?? 0))} more free space to ${
+      info.received > 0 ? 'finish downloading' : 'download'
+    }`;
+    // A partial download keeps saying how far it got; the space it lacks goes after it.
     const caption = noRoom
-      ? `Needs ${downloadSize(Math.max(0, bytes - info.received) * 1.05 - (status.diskAvailable ?? 0))} more free space to download`
+      ? info.received > 0
+        ? `${describe(info, status, selected, chosen)}. ${needs}`
+        : needs
       : describe(info, status, selected, chosen);
     return (
       <div

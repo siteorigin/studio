@@ -430,6 +430,15 @@ const STATES = {
     await shot(w, 'settings-offline', { check: '.editor-models', crop: '.modal' });
     return w;
   },
+  /** Paused partway, then the disk filled up: Resume waits for room, and says how much. */
+  async 'setup-paused-full'(theme) {
+    const w = await open(theme);
+    if (!(await toOffline(w))) return (w.context.close(), 'no first-run AI choice in this version');
+    await downloadTo(w, 0.36);
+    await emit(w.page, status(9, { 'local-2b': row('local-2b', 'paused', 0.36 * SIZES['local-2b']) }, { diskAvailable: 0.3 * GB }));
+    await shot(w, 'setup-paused-full', { check: '.ai-onboarding [data-action="resume"][disabled]', crop: '.modal' });
+    return w;
+  },
   /** First run on a computer with 0.4 GB free: no size fits, so Studio One can't be offered and says what it needs. */
   async 'setup-nospace'(theme) {
     const w = await open(theme, { models: status(1, {}, { diskAvailable: 0.4 * GB }) });

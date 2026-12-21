@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, Check, ChevronRight, CircleAlert, Cloud, Cpu, Eye, EyeOff, KeyRound, Pause, Play, Sparkles } from 'lucide-react';
 import type { EditorModelInfo, EditorModelStatus, EditorPrecision } from '@shared/editor-models';
-import { localStudentSize, type LocalStudent } from '@shared/ai-students';
+import { localStudentName, localStudentSize, type LocalStudent } from '@shared/ai-students';
 import { keyDoubt } from '@shared/local';
 import { api, saveSettings, setProviders, setState, useStore } from '../store';
 import { recommendedSize, roomFor, useEditorModels } from '../lib/editor-models';
@@ -195,7 +195,7 @@ export function AiOnboarding() {
   let title = 'Set up AI';
   let content: ReactNode;
   if (step === 'offline' && platform) {
-    title = resizing ? 'Choose a smaller size' : TITLE[view];
+    title = resizing ? `Try ${localStudentName(resizing)}` : TITLE[view];
     content = (
       <OfflineStep
         status={known}
@@ -217,6 +217,7 @@ export function AiOnboarding() {
       <KeyStep
         connected={connected}
         keepsStudioOne={keepsNow}
+        hasStudioOne={!!followed}
         onChecking={setChecking}
         onConnected={setConnected}
         onBack={() => setStep('choose')}
@@ -238,7 +239,7 @@ export function AiOnboarding() {
                 <Cpu />
               </span>
               <h3 id="ai-option-offline-title">Studio One, on this computer</h3>
-              {recommendedSize(known) && <span className="badge accent">Recommended</span>}
+              {recommendedSize(known) && !pending && view !== 'ready' && <span className="badge accent">Recommended</span>}
             </div>
             <p id="ai-option-offline-detail">
               SiteOrigin&rsquo;s own AI for editing your projects, downloaded once. It&rsquo;s free, works offline, and what you write stays
@@ -252,7 +253,9 @@ export function AiOnboarding() {
                     Ready
                   </span>
                 ) : pending && info ? (
-                  <span className="badge accent">{TITLE[view]}</span>
+                  <span className={`badge ${view === 'failed' || view === 'stopped' ? 'red' : view === 'paused' ? 'amber' : 'accent'}`}>
+                    {TITLE[view]}
+                  </span>
                 ) : recommended ? (
                   <>
                     <span>{downloadSize(recommended.bytes)} download</span>
@@ -261,7 +264,11 @@ export function AiOnboarding() {
                 ) : null}
               </p>
               <button type="button" className="btn btn-primary" data-option="offline" data-autofocus onClick={() => setStep('offline')}>
-                {view === 'ready' ? 'View Studio One' : pending ? 'View download' : 'Download local AI'}
+                {view === 'ready' || view === 'failed' || view === 'downloaded' || view === 'starting'
+                  ? 'View Studio One'
+                  : pending
+                    ? 'View download'
+                    : 'Download local AI'}
                 <ArrowRight aria-hidden="true" />
               </button>
             </div>
@@ -278,9 +285,13 @@ export function AiOnboarding() {
             <p>
               {!platform
                 ? (known.unavailable ?? 'Studio One can’t run on this computer.')
-                : `There isn’t enough free space for Studio One. Even the Small size needs ${downloadSize(
-                    (rowOf(known, 'local-0.8b', known.recommendedPrecision ?? 'q6')?.bytes ?? 0) * 1.05
-                  )}. Free up some space and open this again, or use your own API key.`}
+                : (() => {
+                    const small = rowOf(known, 'local-0.8b', known.recommendedPrecision ?? 'q6');
+                    const lacks = small ? Math.max(0, small.bytes - small.received) * 1.05 - (known.diskAvailable ?? 0) : 0;
+                    return `There isn’t enough free space for Studio One. Even the Small size needs ${downloadSize(
+                      lacks
+                    )} more. Free up some space and open this again, or use your own API key.`;
+                  })()}
             </p>
           </section>
         )}
@@ -394,6 +405,8 @@ function OfflineStep({
   const pick = resizing ?? chosenPick;
   const choosing = !!resizing;
   const smaller = followed ? ORDER.slice(0, ORDER.indexOf(followed.target)).reverse()[0] : undefined;
+  const smallerRow = smaller && followed ? rowOf(status, smaller, followed.precision) : undefined;
+  const smallerHave = smallerRow?.phase === 'installed' || smallerRow?.phase === 'ready';
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [said, setSaid] = useState('');
@@ -441,6 +454,12 @@ function OfflineStep({
         throw e;
       }
     }, 'Studio couldn’t start the download. Check your connection and try again.');
+  // A size already downloaded is chosen and started, with nothing to download.
+  const use = (target: LocalStudent, at: EditorPrecision) =>
+    run(
+      () => saveSettings({ ai: { editorModel: target, editorPrecision: at, routing: 'fixed', setupAcknowledged: true } }),
+      'Studio couldn’t switch to that size. Try again.'
+    );
   const change = (action: 'download' | 'pause' | 'reload') =>
     followed &&
     run(
@@ -506,6 +525,12 @@ function OfflineStep({
     const shownBytes = done ? followed.bytes : followed.received;
     const shownPercent = done ? 100 : percent;
     const needsNetwork = (view === 'paused' || view === 'stopped') && offline;
+    // Resuming needs room for what is left, as a first download does.
+    const lacks =
+      (view === 'paused' || view === 'stopped') && !roomFor(status, followed)
+        ? Math.max(0, followed.bytes - followed.received) * 1.05 - (status.diskAvailable ?? 0)
+        : 0;
+    const roomId = `${offlineId}-room`;
     return (
       <div className="ai-onboarding-step" data-step="progress">
         {status_}
@@ -521,7 +546,7 @@ function OfflineStep({
             aria-label="Studio One download"
             aria-valuetext={`${shownPercent} percent, ${downloadAmount(shownBytes, followed.bytes)}`}
           />
-          {!stopped && (
+          {view !== 'stopped' && (
             <p className="ai-download-time">
               {view === 'downloading' ? (
                 secondsLeft === 'stalled' ? (
@@ -548,18 +573,23 @@ function OfflineStep({
             <CircleAlert aria-hidden="true" />
             <p>
               {view === 'failed'
-                ? `It most often needs more free memory: close other apps, then try again. Trying again uses the files you already downloaded.${
-                    smaller ? ' A smaller size needs a separate download.' : ''
+                ? `Close other apps to free up memory, then try again. Studio uses the files you already downloaded.${
+                    smaller && !smallerHave ? ' A smaller size is a separate download.' : ''
                   }`
-                : `${followed.error ?? 'The download stopped.'} Trying again carries on from where it stopped when the part already downloaded is still good.`}
+                : `${followed.error ?? 'The download stopped.'} Try again, and Studio reuses what it can of the download and fetches the rest.`}
             </p>
           </div>
-        ) : (
+        ) : lacks > 0 ? null : (
           <p className="ai-onboarding-note">{NOTE[view]}</p>
         )}
         {needsNetwork && (
           <p id={offlineId} className="ai-onboarding-note warn">
             Connect to the internet to carry on with the download.
+          </p>
+        )}
+        {lacks > 0 && (
+          <p id={roomId} className="ai-onboarding-note warn">
+            Free up {downloadSize(lacks)} to carry on. What&rsquo;s downloaded so far is kept.
           </p>
         )}
         {problemLine}
@@ -580,8 +610,8 @@ function OfflineStep({
               type="button"
               className="btn btn-primary"
               data-action="resume"
-              disabled={busy || offline}
-              aria-describedby={needsNetwork ? offlineId : undefined}
+              disabled={busy || offline || lacks > 0}
+              aria-describedby={needsNetwork ? offlineId : lacks > 0 ? roomId : undefined}
               onClick={() => void change('download')}
             >
               <Play aria-hidden="true" />
@@ -614,19 +644,35 @@ function OfflineStep({
   if (!info) return null;
   const suits = fit(status, info);
   const sizes = ORDER.filter((t) => rowOf(status, t, at) && (!choosing || !followed || ORDER.indexOf(t) < ORDER.indexOf(followed.target)));
-  const short = status.diskAvailable !== undefined ? info.bytes * 1.05 - status.diskAvailable : 0;
+  const left = Math.max(0, info.bytes - info.received);
+  const have = info.phase === 'installed' || info.phase === 'ready';
+  const short = status.diskAvailable !== undefined ? left * 1.05 - status.diskAvailable : 0;
   const spaceId = `${offlineId}-space`;
   return (
     <div className="ai-onboarding-step" data-step="confirm">
-      <p className="ai-onboarding-lede">
-        Studio One is SiteOrigin&rsquo;s own AI model for editing your projects. It runs on this computer, so it works without an internet
-        connection and what you write stays here. It&rsquo;s free, with no account or key.
-      </p>
+      {choosing && followed ? (
+        <p className="ai-onboarding-lede">
+          {localStudentSize(pick)} uses less memory than {localStudentSize(followed.target)}, so it&rsquo;s more likely to start on this
+          computer.{' '}
+          {have
+            ? 'It’s already downloaded.'
+            : `It’s a separate download; ${localStudentSize(followed.target)} stays downloaded until you remove it in Settings.`}
+        </p>
+      ) : (
+        <p className="ai-onboarding-lede">
+          Studio One is SiteOrigin&rsquo;s own AI model for editing your projects. It runs on this computer, so it works without an internet
+          connection and what you write stays here. It&rsquo;s free, with no account or key.
+        </p>
+      )}
       <dl className="ai-facts">
         <div>
           <dt>Download</dt>
           <dd>
-            {downloadSize(info.bytes)}
+            {have
+              ? 'Already downloaded'
+              : info.received > 0
+                ? `${downloadSize(left)} left of ${downloadSize(info.bytes)}`
+                : downloadSize(info.bytes)}
             <span className="ai-facts-quiet">, {localStudentSize(pick)} size</span>
           </dd>
         </div>
@@ -698,7 +744,7 @@ function OfflineStep({
         </Disclosure>
       )}
       {problemLine}
-      {offline && (
+      {offline && !have && (
         <p id={offlineId} className="ai-onboarding-note warn">
           Connect to the internet to download Studio One.
         </p>
@@ -713,11 +759,11 @@ function OfflineStep({
           className="btn btn-primary"
           data-action="download"
           data-autofocus
-          disabled={busy || offline || !suits.spaceFits || !status.downloads}
-          aria-describedby={offline ? offlineId : !suits.spaceFits ? spaceId : undefined}
-          onClick={() => void download(pick, info.precision).then((ok) => ok && onResize(null))}
+          disabled={busy || (!have && (offline || !suits.spaceFits || !status.downloads))}
+          aria-describedby={have ? undefined : offline ? offlineId : !suits.spaceFits ? spaceId : undefined}
+          onClick={() => void (have ? use(pick, info.precision) : download(pick, info.precision)).then((ok) => ok && onResize(null))}
         >
-          Download {downloadSize(info.bytes)}
+          {have ? `Use ${localStudentSize(pick)}` : info.received > 0 ? 'Resume download' : `Download ${downloadSize(info.bytes)}`}
         </button>
       </div>
     </div>
@@ -728,6 +774,7 @@ function OfflineStep({
 function KeyStep({
   connected,
   keepsStudioOne,
+  hasStudioOne,
   onChecking,
   onConnected,
   onBack,
@@ -736,6 +783,8 @@ function KeyStep({
   connected: { provider: KeyProvider; keptStudioOne: boolean } | null;
   /** Whether Studio One works, or is on its way, right now: a key then adds a provider beside it and changes neither. */
   keepsStudioOne: () => boolean;
+  /** Whether a Studio One size is chosen, so the step can say beforehand what connecting does to it. */
+  hasStudioOne: boolean;
   /** Whether a key is being checked, so the dialog waits for the answer before it can close. */
   onChecking: (checking: boolean) => void;
   onConnected: (done: { provider: KeyProvider; keptStudioOne: boolean }) => void;
@@ -888,7 +937,13 @@ function KeyStep({
         <button type="button" className="link-btn ai-key-get" onClick={() => void api.app.openExternal(KEY_URL[provider])}>
           Get an API key from {name}
         </button>
-        <p className="ai-onboarding-note">Connect checks the key by sending {name} one short message.</p>
+        <p className="ai-onboarding-note">
+          Connect checks the key by sending {name} one short message.
+          {hasStudioOne &&
+            (keepsStudioOne()
+              ? ' Project chats keep using Studio One.'
+              : ` New project chats will use ${name}; your Studio One download is kept.`)}
+        </p>
       </div>
       <div className="ai-onboarding-actions">
         <button type="button" className="btn" disabled={busy} onClick={onBack}>
