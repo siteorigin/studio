@@ -12,7 +12,7 @@ vi.mock('node:child_process', async (importOriginal) => ({
 }));
 
 /** An in-memory pipe. No child process and no device required. */
-function pipe(backend: EditorBackend, toolContext?: boolean, context = 24576) {
+function pipe(backend: EditorBackend, toolContext?: boolean, context: unknown = 24576, chatContext?: boolean) {
   const stdin = new PassThrough(),
     stdout = new PassThrough();
   const child = Object.assign(new EventEmitter(), {
@@ -26,7 +26,7 @@ function pipe(backend: EditorBackend, toolContext?: boolean, context = 24576) {
     })
   });
   launch.mockImplementationOnce(() => {
-    queueMicrotask(() => stdout.write(JSON.stringify({ ready: true, backend, toolContext, context }) + '\n'));
+    queueMicrotask(() => stdout.write(JSON.stringify({ ready: true, backend, toolContext, context, chatContext }) + '\n'));
     return child;
   });
   const frames: Array<{ id: number; limit: number; prompt: number[] }> = [];
@@ -39,7 +39,7 @@ describe('preparing the native editor engine', () => {
     const plan = editorPlan('darwin-arm64', 'local-4b', 'q4', 'balanced', 131072);
     const signal = new AbortController().signal;
     for (const limit of [24576, 400000, '262144']) {
-      const old = pipe('mlx', true, limit as number);
+      const old = pipe('mlx', true, limit);
       await expect(openNative('.tmp/device', plan, false, signal)).rejects.toThrow('engine stopped');
       expect(old.child.kill).toHaveBeenCalledOnce();
     }
@@ -94,6 +94,26 @@ describe('preparing the native editor engine', () => {
     const reply = engine.generate(Array(30000).fill(1), 128, signal, 'start');
     child.stdout.write('{"id":1,"processed":2000}\n' + JSON.stringify(frame) + '\n');
     await expect(reply).rejects.toThrow('engine stopped');
+  });
+
+  it.each([true, false])('negotiates active chat checkpoints independently of immediate tool receipts (%s)', async (chatContext) => {
+    const { frames, answer } = pipe('mlx', true, 262144, chatContext);
+    const signal = new AbortController().signal;
+    const engine = await openNative('.tmp/device', editorPlan('darwin-arm64', 'local-4b'), false, signal);
+    try {
+      const pending = engine.generate([1, 2, 3], 4, signal, 'start', 2);
+      answer(1);
+      await pending;
+      expect(frames[0]).toEqual({
+        id: 1,
+        prompt: [1, 2, 3],
+        limit: 4,
+        toolContext: 'start',
+        ...(chatContext ? { chatCheckpoint: 2 } : {})
+      });
+    } finally {
+      await engine.close();
+    }
   });
 
   it('waits for the GPU before reporting ready, then starts a separate context for the first chat', async () => {

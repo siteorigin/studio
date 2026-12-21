@@ -34,6 +34,7 @@ export interface DevicePrompt {
   image?: ModelImage;
 }
 export interface DeviceInput extends DevicePrompt {
+  localChat?: CanonicalModelRequest['localChat'];
   maxOutputTokens: number;
 }
 export interface LoadedStudent {
@@ -145,7 +146,11 @@ export function deviceAdapter(
           }
           maxOutputTokens = Math.min(maxOutputTokens, room);
         }
-        for await (const event of model.generate({ ...prompt, maxOutputTokens }, stop)) {
+        const cache =
+          purpose === 'assistant' && model.editorPrompt === 'brief' && request.localChat && !request.once
+            ? { localChat: request.localChat }
+            : {};
+        for await (const event of model.generate({ ...prompt, maxOutputTokens, ...cache }, stop)) {
           if (stop.aborted) break;
           if (event.type === 'done') {
             // A cutoff can leave a complete edit followed by half a second call. Retry the whole turn.

@@ -13,12 +13,19 @@ private struct Request: Decodable {
     let limit: Int
     enum ToolContext: String, Decodable { case start, `continue` }
     let toolContext: ToolContext?
+    let chatCheckpoint: Int?
 }
 // Attention can drop a suffix, but Gated DeltaNet cannot. Keep one earlier
 // set of recurrent states. Both positions share the same attention buffers.
 private struct Checkpoint {
     let count: Int
     let layers: [KVCache]
+
+    // MambaCache is mutable. A resumed branch must not write its newer
+    // state back into the checkpoint if the next request rewinds again.
+    static func copyRecurrent(_ layers: [KVCache]) -> [KVCache] {
+        layers.map { $0 is MambaCache ? $0.copy() : $0 }
+    }
 
     func restore(from end: Int) -> Bool {
         for layer in layers where !(layer is MambaCache) {
@@ -42,7 +49,7 @@ private struct Turn {
         if let checkpoint, prompt.count > checkpoint.count,
             prompt.starts(with: prefix.prefix(checkpoint.count)),
             checkpoint.restore(from: prefix.count) {
-            return (checkpoint.count, checkpoint.layers)
+            return (checkpoint.count, Checkpoint.copyRecurrent(checkpoint.layers))
         }
         return nil
     }
@@ -83,6 +90,8 @@ private func generate(_ request: Request, _ model: Qwen35Model, _ buffers: Buffe
     guard (0...Int(Int32.max)).contains(request.id), !request.prompt.isEmpty,
         request.limit > 0, request.limit <= 1024,
         request.prompt.count + request.limit <= context,
+        request.chatCheckpoint == nil || (request.toolContext != nil &&
+            (0...request.prompt.count).contains(request.chatCheckpoint ?? -1)),
         request.prompt.allSatisfy({ (0...248069).contains($0) })
     else { throw EngineError.invalid }
     // Quantize only attention, independently of the downloaded weights.
@@ -109,21 +118,24 @@ private func generate(_ request: Request, _ model: Qwen35Model, _ buffers: Buffe
     // Use the same chunk boundaries as Qwen35Model.prepare. Save the last
     // boundary before the final instruction and re-evaluate any changed tail.
     if request.toolContext != nil || size > shortWindow, text.tokens.size > chunk, request.prompt.count >= 1024 {
+        // Prefer the stable tool block on short chats. A suggested
+        // position only affects where to save, never whether to resume.
+        let tail = request.prompt.count - 128
+        let anchor = request.chatCheckpoint ?? 0
+        let target = anchor >= 1024 && request.prompt.count <= shortWindow ? min(tail, anchor) : tail
         let stride = settings.prefill.chunkLength(forChunking: text.tokens.size - 1)!
         let processed = try settings.prefill.forEachChunk(total: text.tokens.size) { range in
             _ = model(text[.newAxis, range], cache: cache, state: nil)
             asyncEval(cache)
             let position = reused + range.upperBound
-            let left = request.prompt.count - position
+            let left = target - position
             if size > shortWindow && position - reported >= 2048 {
                 eval(cache)
                 do { try emit(["id": request.id, "processed": position]) } catch { exit(1) }
                 reported = position
             }
-            if request.toolContext != nil && position >= 768 && left >= 128 && left < 128 + stride {
-                checkpoint = Checkpoint(count: position, layers: cache.map {
-                    $0 is MambaCache ? $0.copy() : $0
-                })
+            if request.toolContext != nil && position >= 768 && left >= 0 && left < stride {
+                checkpoint = Checkpoint(count: position, layers: Checkpoint.copyRecurrent(cache))
             }
         }
         eval(cache)
@@ -154,7 +166,9 @@ private func generate(_ request: Request, _ model: Qwen35Model, _ buffers: Buffe
     }
     // The pinned TokenIterator steps through the returned token before yielding
     // it, including the end marker. Verify the live position before retaining it.
-    if request.toolContext != nil, complete, ids.first == 248058, ids.last == 248059 {
+    let call = ids.first == 248058 && ids.last == 248059
+    if request.toolContext != nil, complete, !ids.isEmpty,
+        call || (request.chatCheckpoint != nil && checkpoint != nil) {
         let prefix = request.prompt + ids.map { Int32($0) } + [Int32(endOfTurn)]
         let attention = cache.filter { !($0 is MambaCache) }
         if !attention.isEmpty, attention.allSatisfy({ $0.offset == prefix.count }) {
@@ -177,7 +191,7 @@ private func run(_ folder: URL, _ buffers: Buffers) throws {
                     perLayerQuantization: base.perLayerQuantization)
     try model.prepare()
     Memory.cacheLimit = buffers.cacheMiB * 1024 * 1024
-    try emit(["ready": true, "context": context, "backend": "mlx", "toolContext": true])
+    try emit(["ready": true, "context": context, "backend": "mlx", "toolContext": true, "chatContext": true])
     var pending: Turn?
     while let line = readLine() {
         try autoreleasepool {

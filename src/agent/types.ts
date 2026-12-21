@@ -82,6 +82,8 @@ export type CanonicalItem =
   | { kind: 'tool_result'; callId: string; name: string; content: string; isError?: boolean; image?: ToolImage };
 
 export interface CanonicalModelRequest {
+  /** In-process identity for the local editor alone. Never recorded or sent to a provider. */
+  localChat?: { opening: object; id: string };
   /** Request the hosted Welcome adapter. Never part of the prompt, including on the final tool-free turn. */
   themeFinder?: true;
   model: string;

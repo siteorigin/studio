@@ -401,6 +401,7 @@ if (!live && !source) {
     await screenshot('welcome');
     await settings();
     await screenshot('settings');
+    const adjustable = (await status()).contextWindow !== undefined;
     for (const target of sizes) {
       const phase = find(await status(), target).phase;
       if (live && phase !== 'installed') {
@@ -417,6 +418,28 @@ if (!live && !source) {
       await action(target, 'Use');
       await ready(target, 'ready');
       await screenshot('ready-' + target);
+      if (target === largest) {
+        await advanced();
+        const window = session.win.getByLabel('Context window', { exact: true });
+        assert.equal(await window.count(), Number(adjustable));
+        if (adjustable) {
+          step('choose a larger context without changing the download');
+          assert.equal(await window.inputValue(), '0');
+          const before = pin(target);
+          await window.selectOption('262144');
+          await eventually(async () => {
+            const state = await status();
+            assert.equal(state.active, target);
+            assert.equal(state.contextWindow, 262144);
+            assert.ok(await window.isEnabled());
+            assert.equal(await window.inputValue(), '262144');
+          }, 120000);
+          assert.equal(pin(target), before);
+          await window.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+          await screenshot('context-window');
+        }
+        await session.win.locator('.editor-model-options summary').click();
+      }
       step('free memory without changing the selected size ' + target);
       await action(target, 'Free memory');
       await eventually(async () => {
@@ -434,6 +457,7 @@ if (!live && !source) {
       await open(false);
       await ready(target, 'ready');
       assert.ok(!find(await status(), target).inMemory);
+      if (target === largest && adjustable) assert.equal((await status()).contextWindow, 262144);
       await edit(target, true);
       if (process.env.SITEORIGIN_TEST_MODEL_TASKS === '1') await checkOfflineTools(target);
       if (target !== sizes.at(-1)) {

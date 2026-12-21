@@ -132,13 +132,18 @@ export async function streamStep(
       // A teacher's request its target could not take is refused as the target's adapter refuses it.
       const refused = teacher ? teacherRefusal(teacher, request) : null;
       if (!refused) attempt.sentOrder = tools.map((t) => t.name);
+      // Keep local cache ownership and editing mode off recorded requests.
+      const outgoing: CanonicalModelRequest = {
+        ...request,
+        ...(attempt.constrainedJson && !attempt.ask ? { edits: true } : {}),
+        ...(ad.onDevice && !teacher ? { localChat: { opening: run.transcript.opening, id: run.conversationId } } : {})
+      };
       const send = (note?: (n: AdapterNote) => void): AsyncIterable<ModelEvent> =>
         refused
           ? (async function* () {
               yield refused;
             })()
-          : // An edit's request says so to the adapter alone (#5810): the recorded request stays as it was.
-            ad.adapter.streamTurn(attempt.constrainedJson && !attempt.ask ? { ...request, edits: true } : request, turn.signal, note);
+          : ad.adapter.streamTurn(outgoing, turn.signal, note);
       for await (const ev of run.learn ? recordedStream(run.learn, learnCall, request, send, taught?.note) : send()) {
         // Anything but an error is the model answering, so it has this turn's request.
         if (ev.type !== 'error') {

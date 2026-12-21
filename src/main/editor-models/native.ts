@@ -13,7 +13,7 @@ export interface NativeSession {
   backend: EditorBackend;
   readonly supportsToolContext: boolean;
   readonly supportsChatContext?: boolean;
-  generate(tokens: number[], limit: number, signal: AbortSignal, toolContext?: ToolContext): Promise<NativeReply>;
+  generate(tokens: number[], limit: number, signal: AbortSignal, toolContext?: ToolContext, chatCheckpoint?: number): Promise<NativeReply>;
   close(): Promise<void>;
   readonly ended: boolean;
 }
@@ -172,13 +172,19 @@ class NativePipe implements NativeSession {
     // while still loading. The helper destroys that context before replying.
     if (this.backend === 'vulkan') await this.generate(Array<number>(512).fill(198), 2, signal);
   }
-  async generate(prompt: number[], limit: number, signal: AbortSignal, toolContext?: ToolContext) {
+  async generate(prompt: number[], limit: number, signal: AbortSignal, toolContext?: ToolContext, chatCheckpoint?: number) {
     const id = ++this.sequence;
     try {
       if (!prompt.length || limit <= 0 || limit > EDITOR_OUTPUT || prompt.length + limit > this.windowTokens) throw failure();
-      const context = this.supportsToolContext && toolContext ? { toolContext } : {};
+      const context =
+        this.supportsToolContext && toolContext
+          ? {
+              toolContext,
+              ...(this.supportsChatContext && chatCheckpoint !== undefined ? { chatCheckpoint } : {})
+            }
+          : {};
       const raw = await this.exchange(signal, JSON.stringify({ id, prompt, limit, ...context }), prompt.length + limit);
-      const follow = context.toolContext === 'continue';
+      const follow = this.supportsToolContext && toolContext === 'continue';
       return parseFrame(raw, id, limit, follow ? prompt.length - 1 : 0);
     } catch {
       await this.close();

@@ -23,6 +23,7 @@ function mockNative(backend: NativeSession['backend']) {
   return {
     backend,
     supportsToolContext: backend === 'cpu',
+    supportsChatContext: false,
     ended: false,
     close: vi.fn(async () => {}),
     generate: vi.fn<NativeSession['generate']>(async () => ({ tokens: [34, 35], stop: 'eos' }))
@@ -503,6 +504,89 @@ describe('the token pipe to a verified native model', () => {
         'start',
         'start'
       ]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it.each(['cpu', 'mlx', 'vulkan'] as const)(
+    'isolates the active %s chat across openings, switches, invalid turns and unload',
+    async (backend) => {
+      const { runtime, open, decode } = setup(30_000);
+      const engine = mockNative(backend);
+      engine.supportsToolContext = true;
+      engine.supportsChatContext = true;
+      open.mockResolvedValue(engine);
+      const a = { opening: {}, id: 'first' };
+      const b = { ...a, id: 'second' };
+      const c = { ...b, opening: {} };
+      const send = (localChat: DeviceInput['localChat']) => collect(runtime.generate({ ...input(), localChat }, signal()));
+      try {
+        await send(a);
+        engine.generate.mockResolvedValueOnce({ tokens: [34], stop: 'eos', cachedTokens: 2 });
+        expect((await send({ ...a })).at(-1)).toMatchObject({ type: 'done', usage: { cachedInputTokens: 2, inputTokens: 3 } });
+        await send(b);
+        await send(c);
+        await send(a);
+        await send(undefined);
+        await send(a);
+        decode.mockReturnValueOnce('<tool_call>broken');
+        await expect(send(a)).rejects.toBeInstanceOf(InvalidStudentCall);
+        await send(a);
+        await runtime.unload();
+        await send(a);
+        expect(engine.generate.mock.calls.map((r) => r[3])).toEqual([
+          'start',
+          'continue',
+          'start',
+          'start',
+          'start',
+          undefined,
+          'start',
+          'continue',
+          'start',
+          'start'
+        ]);
+        expect(engine.generate.mock.calls[1]).toEqual([[1, 2, 3], 1024, expect.any(AbortSignal), 'continue', 0]);
+      } finally {
+        await runtime.close();
+      }
+    }
+  );
+
+  it('sends a checkpoint position alone and requires the pending tool receipt even inside a chat', async () => {
+    const { runtime, open, decode, encode } = setup(30_000);
+    const engine = mockNative('mlx');
+    engine.supportsToolContext = true;
+    engine.supportsChatContext = true;
+    open.mockResolvedValue(engine);
+    const localChat = { opening: {}, id: 'private' };
+    const ask: DeviceInput = { ...input(), localChat };
+    const fn = { name: 'read_page', description: 'Read the page.', parameters: { type: 'object', properties: {} } };
+    ask.tools.push({ type: 'function', function: fn }, { type: 'function', function: { ...fn, name: 'request_tools' } });
+    encode.mockImplementation((s) => Array(s.includes('request_tools') ? 3000 : 1500).fill(1));
+    decode.mockReturnValueOnce('<tool_call>\n<function=read_page>\n</function>\n</tool_call>');
+    try {
+      const first = (await collect(runtime.generate(ask, signal()))).at(-1);
+      if (first?.type !== 'done' || !first.toolCalls.length) throw new Error('expected a tool');
+      const id = first.toolCalls[0].id;
+      const result: DeviceInput = {
+        ...ask,
+        messages: [
+          ...ask.messages,
+          { role: 'assistant', content: '', tool_calls: [{ id, type: 'function', function: { name: fn.name, arguments: {} } }] },
+          { role: 'tool', name: fn.name, tool_call_id: 'other', content: 'Ready' }
+        ]
+      };
+      await collect(runtime.generate(result, signal()));
+      await collect(runtime.generate(ask, signal()));
+      expect(engine.generate.mock.calls.map((r) => r.slice(3))).toEqual([
+        ['start', 1500],
+        ['start', 1500],
+        ['continue', 1500]
+      ]);
+      expect(encode.mock.calls[0][0].startsWith(encode.mock.calls[1][0])).toBe(true);
+      expect(encode.mock.calls[1][0]).not.toContain('request_tools');
     } finally {
       await runtime.close();
     }

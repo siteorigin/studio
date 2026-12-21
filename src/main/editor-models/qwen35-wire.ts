@@ -63,6 +63,10 @@ function argumentText(x: unknown) {
   return typeof x === 'string' ? x : toJson(x);
 }
 
+export function renderToolPrefix(tools: WireTool[]) {
+  return TOOL_START + tools.map((tool) => '\n' + toJson(tool)).join('');
+}
+
 export function renderQwen35Prompt({ messages, tools, image, thinking }: DevicePrompt): string {
   assert(!image && messages.length);
   const system = messages[0].role === 'system' ? trim(messages[0].content) : undefined;
@@ -74,8 +78,7 @@ export function renderQwen35Prompt({ messages, tools, image, thinking }: DeviceP
   assert(lastUser >= 0);
   const out: string[] = [];
   if (tools.length) {
-    out.push(TOOL_START);
-    for (const tool of tools) out.push('\n', toJson(tool));
+    out.push(renderToolPrefix(tools));
     out.push('\n</tools>', TOOL_END);
     if (system) out.push('\n\n', system);
     out.push(END);

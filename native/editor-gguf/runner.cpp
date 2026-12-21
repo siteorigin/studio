@@ -134,13 +134,19 @@ struct Turn {
 };
 json generate(const json &request, Turn &turn, llama_model *model, ggml_backend_dev_t gpu, int micro_batch, int vocabulary) {
     const bool tool = request.contains("toolContext");
-    check(request.is_object() && request.size() == (tool ? 4 : 3), "unexpected frame");
+    const bool chat = tool && request.contains("chatCheckpoint");
+    check(request.is_object() && request.size() == (chat ? 5 : tool ? 4 : 3), "unexpected frame");
     const bool follow = tool && request.at("toolContext") == "continue";
     check(!tool || follow || request.at("toolContext") == "start", "invalid continuation");
     const auto id = number(request.at("id"), 0, 2147483647);
     const auto limit = number(request.at("limit"), 1, max_new);
     const auto &prompt = request.at("prompt");
     check(prompt.is_array() && !prompt.empty() && prompt.size() + limit <= window, "prompt exceeds context");
+    // The app can suggest the end of the stable tool definitions in an
+    // active chat. A suggested boundary is never evidence of a prefix match.
+    const size_t anchor = chat ? number(request.at("chatCheckpoint"), 0, int(prompt.size())) : 0;
+    const size_t tail = prompt.size() > 128 ? prompt.size() - 128 : 0;
+    const size_t target = anchor >= 1024 && prompt.size() <= short_window ? std::min(tail, anchor) : tail;
     std::vector<llama_token> tokens;
     tokens.reserve(prompt.size());
     for (const auto &v : prompt)
@@ -167,10 +173,12 @@ json generate(const json &request, Turn &turn, llama_model *model, ggml_backend_
     for (size_t i = reused; i < tokens.size(); i += batch) {
         auto n = static_cast<int>(std::min<size_t>(batch, tokens.size() - i));
         check(llama_decode(ctx, llama_batch_get_one(tokens.data() + i, n)) == 0, "prompt evaluation failed");
-        if (size > short_window && ((i - reused) / batch) % 4 == 3)
+        // A CPU batch near the end of a very long prompt can take tens
+        // of seconds. Report each completed batch to the stall watchdog.
+        if (size > short_window)
             progress(i + n);
-        const auto left = tokens.size() - i - n;
-        if (tool && i + n >= 1024 && left >= 128 && left < 128 + batch)
+        const auto point = i + n;
+        if (tool && point >= 1024 && point <= target && target - point < batch)
             turn.checkpoint.save(ctx, i + n);
     }
     std::vector<llama_token> out;
@@ -199,7 +207,8 @@ json generate(const json &request, Turn &turn, llama_model *model, ggml_backend_
         if (i + 1 < limit)
             check(llama_decode(ctx, llama_batch_get_one(&candidate, 1)) == 0, "generation failed");
     }
-    if (tool && complete && !out.empty() && out.front() == tool_start && out.back() == tool_end) {
+    const bool call = !out.empty() && out.front() == tool_start && out.back() == tool_end;
+    if (tool && complete && !out.empty() && (call || (chat && turn.checkpoint.count))) {
         tokens.insert(tokens.end(), out.begin(), out.end());
         turn.prefix = std::move(tokens);
     } else {
@@ -275,7 +284,7 @@ void serve(const std::filesystem::path &path, bool cpu, int micro_batch) {
               llama_vocab_pad(vocab) == pad,
           "wrong vocabulary");
     Turn turn{open_context(model.get(), gpu, micro_batch, capacity(1)), {}, {}};
-    std::cout << json{{"ready", true}, {"toolContext", true}, {"context", window}, {"backend", gpu ? "vulkan" : "cpu"}}.dump()
+    std::cout << json{{"ready", true}, {"toolContext", true}, {"chatContext", true}, {"context", window}, {"backend", gpu ? "vulkan" : "cpu"}}.dump()
               << std::endl;
     std::string line;
     // Reject damaged or oversized input. Do not replay the last request or log its contents.

@@ -10,7 +10,11 @@ Studio recommends 4B with at least 24 GiB of total memory and 8 GiB available. T
 
 After a restart, the selected model stays on standby until the first request. **Free memory** releases it without removing its files or changing the selected size. Studio also releases an idle model after three minutes in Balanced or Fast, after one minute in Compact, or after 15 seconds when less than 2 GiB was available at the end of a request.
 
-**Advanced model options** lets the author set a target for model memory. The target guides recommendations and the automatic buffer choice. It does not reserve memory, enforce a process limit or switch the active model. The estimate includes the weights and an allowance for runtime memory. In Automatic, a smaller buffer also takes effect below 11 GiB total or 4 GiB available. Each native engine keeps the 24,576-token context. The Compact, Balanced and Fast presets process prompts in chunks of 128, 256 or 2,048 tokens on Metal, or micro-batches of 128, 256 or 512 tokens for GGUF. A manual buffer choice overrides Automatic.
+**Advanced model options** lets the author set a target for model memory. The target guides recommendations and the automatic choices for buffers and context. It does not reserve memory, enforce a process limit or switch the active model. The estimate includes the weights and an allowance for runtime memory. In Automatic, a smaller buffer also takes effect below 11 GiB total or 4 GiB available. The Compact, Balanced and Fast presets process prompts in chunks of up to 128, 256 or 2,048 tokens on Metal, or micro-batches of 128, 256 or 512 tokens for GGUF. A manual buffer choice overrides Automatic.
+
+The extended helpers support a **Context window** of 24K, 64K, 128K or 256K tokens, including the reply. Automatic uses 128K at 24 GiB total and 8 GiB available, 64K at 11 GiB total and 4 GiB available, and 24K otherwise. A lower memory target caps the available amount for this choice. The choice is resolved on activation. A platform without a verified extended helper stays at 24K.
+
+The size of the prompt plus its reply allowance controls cache precision independently of weight precision. Up to 24,576 tokens the attention cache uses 16 bits. Up to 131,072 it uses 8 bits, then 4 bits through 262,144. For Large that is 32, 17 and 9 KiB per token respectively including quantization scales. Small and Standard use three eighths of these sizes. Allow extra memory for recurrent layers, the checkpoint, model weights and temporary buffers. MLX grows with the input and bounds the attention workspace by shortening prefill chunks. GGUF grows through 4K, 8K, 24K, 32K, 64K, 128K and 256K allocations. It can keep a long cache in host memory when a discrete GPU lacks room. Crossing a precision or GGUF allocation boundary starts a fresh evaluation.
 
 Use the selected text or style tools for a first test. Confirm the target on the canvas and try Undo. Then try a change on the whole page, for example moving one existing section. A successful model load does not prove a correct edit. Check the saved document as well as the answer. Local section and list item removals can leave an edit waiting for the author's confirmation.
 
@@ -47,16 +51,22 @@ Both helpers use the same GGUF files (Q6_K by default) and the same [llama.cpp b
 * On x64 Windows, also save the matching [Vulkan archive](https://github.com/ggml-org/llama.cpp/releases/download/b11429/llama-b11429-bin-win-vulkan-x64.zip) as `win-vk.zip`. Run [build-windows.ps1](editor-gguf/build-windows.ps1) in an x64 Visual Studio developer shell and use `editor-build/engine`. Test both automatic GPU selection and `--cpu`. Vulkan prefers the discrete GPU with the most available memory and leaves a 1 GiB allowance for buffers and the desktop. If the weights exceed the remaining budget, it can put some layers on the GPU and keep the rest on the CPU. If the budget covers less than half the weights, Studio uses the CPU. A driver failure can retry the same inference once on CPU before any reply reaches Studio.
 * On x64 Linux, run [build-linux.sh](editor-gguf/build-linux.sh) with Bash, CMake, GNU tools and a C++17 compiler. Use `engine/`. Build against the oldest supported glibc and libstdc++ and check each shared object with `readelf --version-info`. The preview targets a glibc 2.34 baseline. Test on a clean machine without any llama.cpp installation. This release uses CPU inference.
 
-Each helper announces the backend and 24,576-token window, reads one JSON line with an integer request ID, prompt token IDs and a generation limit up to 1,024, and returns the same ID, output tokens and a stop reason. A stopped or malformed generation cannot yield an edit. The application releases idle model memory.
+Each helper announces the backend and maximum context. It reads one JSON line with an integer request ID, prompt token IDs and a generation limit up to 1,024, then returns the same ID, output tokens and a stop reason. A stopped or malformed generation cannot yield an edit. Above 24K, strictly increasing `processed` counts refresh the three-minute stall deadline. They carry no output and cannot extend the run's overall time limit. Stop still terminates the helper.
 
-A direct tool call can leave its context in memory for the immediately following result. Studio sends `toolContext` as `start` or `continue`, allowing continuation only for a matching tool call ID. CPU supports this protocol. MLX and Vulkan advertise `toolContext: true` at startup. The helper checks every token of the previous prompt and call, the end marker and its current position. MLX has already processed the end marker when it yields it. GGUF processes it with the new input. Each reports the number of input tokens skipped as `cachedTokens`. A changed tool menu, different token, new request, Thinking or a request without tools starts fresh. Pending tool state shortens the idle timeout to at most 15 seconds. No cache is written to disk.
+A direct tool call can leave its context in memory for the immediately following result. Studio sends `toolContext` as `start` or `continue`, allowing continuation only for a matching tool call ID. CPU supports this protocol. MLX and Vulkan advertise `toolContext: true` at startup. For a full match the helper checks every token of the previous prompt and call, the end marker and its current position. MLX has already processed the end marker when it yields it. GGUF processes it with the new input. Each reports the number of input tokens skipped as `cachedTokens`.
+
+Helpers advertising `chatContext: true` can also continue after a complete answer in the same open project and conversation. Only the app sees that identity. The optional `chatCheckpoint` number suggests where to keep one earlier copy of the recurrent states, usually just before a tool menu can grow. The checkpoint shares the attention cache with the current position. For a partial hit the helper checks every token up to that boundary, restores the recurrent states and discards the attention suffix. No match, a different chat, Thinking, cancellation or unloading starts fresh. One resident sequence replaces the previous one. A pending tool result shortens the idle timeout to at most 15 seconds. No cache is written to disk.
 
 Before publishing a helper, test it with the staged tokenizer and weights from the repository root. Use absolute paths. On Windows, run the GGUF command with the Windows executable both with and without `--cpu`, checking the reported backend. The test compares a cached reply with a fresh one, then changes one input token and checks for a miss.
 
 ```sh
 node --import tsx scripts/models/test-context.mjs "$TOKENIZER" "$ENGINE/studio-mlx" "$WEIGHTS"
 node --import tsx scripts/models/test-context.mjs "$TOKENIZER" "$ENGINE/studio-gguf" "$WEIGHTS/model.gguf" --cpu
+node --import tsx scripts/models/test-context.mjs "$TOKENIZER" "$ENGINE/studio-mlx" --benchmark "$WEIGHTS"
+node --import tsx scripts/models/test-context.mjs "$TOKENIZER" "$ENGINE/studio-mlx" --long=256 "$WEIGHTS"
 ```
+
+Use `--long=64`, `--long=128` or `--long=256` before the helper arguments to exercise a near-full prompt, progress and a real continuation. These cold tests can take many minutes. The benchmark compares short and long menus with an unchanged prefix, a changed final row and a mismatch near the start. It prints timings only after the cached and fresh answers agree.
 
 ## Preparing a preview release
 
@@ -77,11 +87,12 @@ local-2b-q5/          model.gguf (optional GGUF)
 local-2b-q8/          config.json, model.safetensors, model.gguf (optional)
 ```
 
-Use this structure for `versions.json`, with new release and model IDs. Each size needs the standard q6 files for both engines. List additional precision options only where the files have passed verification. Suffix the directory with the precision for those options. Studio checks and stores each download separately. The buffer setting never creates another copy.
+Use this structure for `versions.json`, with new release and model IDs. List only platforms verified with the new 262,144-token protocol under `longContext`. Each size needs the standard q6 files for both engines. List additional precision options only where the files have passed verification. Suffix the directory with the precision for those options. Studio checks and stores each download separately. Changing buffers or the window size never creates another copy.
 
 ```json
 {
   "release": "qwen35-studio-example",
+  "longContext": ["darwin-arm64", "win32-x64", "linux-x64"],
   "local-0.8b": {
     "version": "small-example",
     "sectionEdits": true,

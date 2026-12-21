@@ -43,7 +43,10 @@ In **Settings**, open **Advanced model options** under **Studio One, on this com
 
 - **Memory target** guides the recommendation and automatic working memory. Choose a target in GB to leave room for other apps. The estimate covers the model and its helper. Your project and Studio need additional memory. Actual use can be higher.
 - **Model precision** sets how much space the model weights take. Try 6-bit first. Fewer bits usually save memory and disk space but can reduce accuracy. The options depend on your computer and model size. Changing this menu previews a download. Choose **Download**, then **Use for new chats** to switch. You can keep the previous version.
+- **Context window** sets how much the model can read and write in one step, including instructions, chat history, tool results and the reply. On supported engines, **Automatic** chooses 24K, 64K or 128K tokens based on available memory and your target. Choose up to 256K for a long document. A large limit leaves room for more material without filling that space on every edit. Reading a large document for the first time can take minutes.
 - **Working memory** controls how much of a request Studio processes at once. **Compact** uses smaller chunks and frees idle memory sooner. **Balanced** works well for most projects. **Fast** uses larger chunks and may speed up long requests when memory is available. A manual choice takes priority over your target. Changing the working buffers restarts a loaded model without downloading it again.
+
+With **Thinking** off, Studio can reuse the start of a request while you continue the same chat. The model compares the text and tools in order. Changing an early instruction or switching chats can mean reading everything again. Studio keeps one active cache in memory, separate from your saved chat history. Long requests use a compressed cache even if you chose high precision for the model. Changing the window size or freeing memory clears the cache and keeps your chat.
 
 Studio keeps your chosen model when the recommendation changes. Use **Free memory** if another app needs the space.
 
