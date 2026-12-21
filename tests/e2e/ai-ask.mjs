@@ -31,6 +31,15 @@ try {
   const log = () => win.locator('.chat-log');
   const posts = () => server.requests.filter((r) => r.method === 'POST');
   const snapshot = () => win.evaluate(() => window.builder.project.snapshot());
+  // A read-only answer is visible before its design snapshot is recorded for chat forks.
+  // Compare the full, settled history on either side of opening an Inspector link.
+  const savedAnswer = (previous) =>
+    eventually(async () => {
+      const current = await snapshot();
+      assert.ok(current.history.turnStates, 'the answer has a saved design state');
+      assert.notEqual(current.history.turnStates, previous, 'the new answer is in the chat');
+      return current;
+    });
   const apply = (operations) =>
     win.evaluate((ops) => window.builder.project.apply({ operations: ops }, { label: 'Author edit' }), operations);
   const HOURS = 'Tuesday to Saturday, 10am – 4pm';
@@ -182,7 +191,8 @@ try {
   step('Open in inspector opens Contact, selects Contact details, opens Content and Hours, and focuses Value');
   // Content starts collapsed, as the author may have left it, so opening it is part of what is checked.
   await win.evaluate(() => localStorage.setItem('section:content', '0'));
-  const before = await snapshot();
+  const before = await savedAnswer();
+  assert.deepEqual(before.history.entries, snap.history.entries, 'recording the answer adds no undo step');
   await log().getByRole('button', { name: 'Open in inspector' }).click();
   await eventually(async () => assert.match(await win.locator('.toolbar .toolbar-page').innerText(), /Contact/));
   await win.locator('#dock-panel-inspect .insp-name h3', { hasText: 'Contact details' }).waitFor();
@@ -241,8 +251,7 @@ try {
   await message().fill('Where do I change the home section background and its heading color on their own?');
   await message().press('Enter');
   await eventually(async () => assert.equal(await log().getByText('Answered, site unchanged').count(), 2));
-  const beforeLinks = await snapshot();
-  assert.notEqual(beforeLinks.history.turnStates, fromContact.history.turnStates, 'the second answer is in the chat');
+  const beforeLinks = await savedAnswer(fromContact.history.turnStates);
   assert.deepEqual(beforeLinks.history.entries, fromContact.history.entries, 'the answer added no undo step');
   await win.locator('.chat').screenshot({ path: join(SHOTS, 'ai-ask-appearance.png') });
   for (const [prop, label] of [
