@@ -3,13 +3,13 @@ import { type FormRoutingGrant, formRoutingReview } from '@engine/form-routing';
 import { guestEditProblem } from '@engine/guest-edits';
 import { contentModeRefusal } from '@pipeline/content-mode';
 import { developerModeCheck } from '@pipeline/developer-mode';
-import type { ChatMessage } from '@shared/api';
+import { type ChatMessage, turnSteers } from '@shared/api';
 import { maskCode } from '@shared/chat-mentions';
 import { checkEditBatch } from '@shared/live/capabilities';
 import { withoutNoteFeedback } from '@shared/live/notes';
 import type { EditOperation, ToolError } from '@shared/ops';
 import type { ProjectState } from '@shared/types';
-import { asksDecorative, newlyDecorative } from './alt-text';
+import { asksDecorative, captionInsteadOfAlt, newlyDecorative } from './alt-text';
 import { assetUseLoss } from './asset-removal';
 import { misplacedDestination, misplacedButton, misplacedHeading, misplacedListEntry } from './local-buttons';
 import { approveLocalChanges } from './local-review';
@@ -260,6 +260,19 @@ export async function applyChange(
       `${own} This call asked to change only ${authorityLabel(asked!.authority)}. Nothing in this batch was applied: send it with a scope that covers what it changes.`,
       true,
       'This would change more than the assistant set out to change, so nothing was changed.'
+    );
+  if (
+    !attempt.delegation &&
+    session.revision === expectedRevision &&
+    !turnSteers(attempt.msg).length &&
+    !attempt.msg.questions?.length &&
+    captionInsteadOfAlt(maskCode(attempt.userMsg.text), operations)
+  )
+    return refused(
+      attempt,
+      'INVALID_ARGUMENT',
+      'That would display the requested alt text as a caption. Nothing changed. Edit the image’s alt field, keeping the asset and its caption. For example, use image.alt when offered.',
+      true
     );
   if (
     attempt.toolCaps.sectionEdits &&

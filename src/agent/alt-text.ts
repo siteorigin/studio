@@ -2,6 +2,33 @@ import type { Diagnostic } from '@pipeline/validate';
 import type { OwnerRef, ProjectState } from '@shared/types';
 import { treeFor } from '@shared/model';
 
+import type { EditOperation } from '@shared/ops';
+import { fieldQuotes } from './quoted-text';
+
+/** A literal alt assignment is not a visible caption, even when the model
+ * submits the exact words. Reject the wrong destination before applying
+ * anything. Never redirect an edit to an image the author didn't choose. */
+export function captionInsteadOfAlt(request: string, operations: EditOperation[]) {
+  if (!/\balt(?:ernative)?[ -]text\b/i.test(request)) return false;
+  const quoted = fieldQuotes(request);
+  if (quoted.length !== 1 || !quoted[0].value) return false;
+  const { start, end, value } = quoted[0];
+  const prefix = request.slice(0, start).trim();
+  const rest = request.slice(end).trim();
+  // Keep deliberate caption edits and multi-field instructions available.
+  if (
+    /\b(?:caption|both|also|never|not|don['’]t)\b/i.test(prefix) ||
+    /\b(?:also|both|and (?:add|set|write|use|copy|repeat)|as (?:a |the )?caption)\b/i.test(rest)
+  )
+    return false;
+  if (
+    !/\b(?:change|set|update|replace|edit)\b[^.!?;]*\balt(?:ernative)?[ -]text\b[^.!?;]*\b(?:to|with)$/i.test(prefix) &&
+    !(/\buse$/i.test(prefix) && /^as (?:the )?alt(?:ernative)?[ -]text\b/i.test(rest))
+  )
+    return false;
+  return operations.some((op) => op.type === 'instance.setProp' && /caption$/i.test(op.field ?? op.prop) && op.value === value);
+}
+
 /**
  * Pictures a run leaves without alt text (#3967). The model cannot see a picture, so one the author picked by sight
  * whose library entry suggests no alt text is placed blank unless the author is asked what it shows. The validator's

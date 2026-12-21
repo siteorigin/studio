@@ -3,51 +3,123 @@ import type { CanonicalItem } from './types';
 
 const projectReads = new Set(['read_component', 'read_layout', 'read_project', 'read_page', 'inspect_element']);
 
-/** A small local model can keep reopening the same panel or looking up controls long after
- * reading Help. Count entire replies, so several locations requested together count once.
- * A new instruction, an error, an intervening lookup or a new revision breaks the sequence. */
-export function finishNavigation(items: readonly CanonicalItem[], readHelp: boolean): boolean {
+const checkTools = new Set(['validate_project', 'inspect_layout']);
+
+interface ReadReceipt {
+  revision: number;
+  ok: boolean;
+  error?: { code: string };
+  topic?: string;
+  appearance?: unknown;
+  opened?: { view: string };
+}
+
+/** Most recent complete replies, at one revision, ending at the first break.
+ * A bad field name can loop indefinitely. A transient error still gets a retry. */
+function* recentReads(items: readonly CanonicalItem[]) {
   let revision: number | undefined;
-  let repeatedView = true;
-  let opened: string | undefined;
-  let i = items.length;
-  for (let round = 1; round <= 5; round++) {
-    const end = i;
+  for (let end = items.length; end > 0;) {
+    let i = end;
     while (i && items[i - 1].kind === 'tool_result') i--;
-    if (!i || end === i) return false;
-    const previous = i - 1;
-    const turn = items[previous];
-    if (turn.kind !== 'assistant' || turn.toolCalls.length !== end - i) return false;
+    const index = i - 1;
+    const turn = items[index];
+    if (end === i || turn?.kind !== 'assistant' || turn.toolCalls.length !== end - i) return;
+    const reads = [];
     for (const call of turn.toolCalls) {
       const result = items[i++];
-      if (
-        result.kind !== 'tool_result' ||
-        result.isError ||
-        result.name !== call.name ||
-        result.callId !== call.id ||
-        (call.name !== 'open_in_editor' && call.name !== 'locate_field')
-      )
-        return false;
+      if (result.kind !== 'tool_result' || result.name !== call.name || result.callId !== call.id) return;
       try {
-        const receipt = JSON.parse(result.content);
-        if (receipt?.ok !== true || !Number.isSafeInteger(receipt.revision) || (revision !== undefined && receipt.revision !== revision))
-          return false;
+        const receipt: ReadReceipt = JSON.parse(result.content);
+        if (result.isError ? receipt?.ok !== false || receipt.error?.code !== 'INVALID_ARGUMENT' : receipt?.ok !== true) return;
+        if (!Number.isSafeInteger(receipt.revision) || (revision !== undefined && revision !== receipt.revision)) return;
         revision = receipt.revision;
-        if (turn.toolCalls.length !== 1 || call.name !== 'open_in_editor' || !receipt.opened?.view) repeatedView = false;
-        else {
-          const key = canonicalJson(receipt.opened);
-          if (opened !== undefined && opened !== key) repeatedView = false;
-          opened = key;
-        }
+        const args = JSON.parse(call.arguments || '{}');
+        if (!args || typeof args !== 'object' || Array.isArray(args)) return;
+        reads.push({ name: call.name, args, result, receipt });
       } catch {
-        return false;
+        return;
       }
     }
-    if (round === 3 && repeatedView) return true;
-    if (!readHelp && !repeatedView) return false;
-    i = previous;
+    yield reads;
+    end = index;
   }
-  return readHelp;
+}
+
+/** A small local model can keep reopening the same panel or looking up controls
+ * long after reading Help. Count entire replies, so a batch counts as one turn. */
+export function finishNavigation(
+  items: readonly CanonicalItem[],
+  readHelp: boolean,
+  appearance?: { owner: unknown; nodeId: string }
+): boolean {
+  let repeatedView = true;
+  let opened: string | undefined;
+  let placementOnly = !!appearance;
+  let locatedStyle = false;
+  let sawControls = readHelp;
+  let rounds = 0;
+  for (const reads of recentReads(items)) {
+    rounds++;
+    for (const { name, args, result, receipt } of reads) {
+      if (name === 'read_builder_help' && placementOnly) {
+        if (result.isError || receipt.topic !== 'themes_and_styles' || args.topic !== receipt.topic) return false;
+        sawControls = true;
+        repeatedView = false;
+        continue;
+      }
+      if (name !== 'open_in_editor' && name !== 'locate_field' && name !== 'inspect_element') return false;
+      if (appearance && placementOnly) {
+        const target = args.target;
+        if (!result.isError && name === 'locate_field' && target?.kind === 'style') locatedStyle = true;
+        placementOnly =
+          (name === 'inspect_element' &&
+            args.nodeId === appearance.nodeId &&
+            canonicalJson(args.owner) === canonicalJson(appearance.owner) &&
+            (result.isError || !!receipt.appearance)) ||
+          (name === 'locate_field' &&
+            (target?.kind === 'colors' ||
+              ((target?.kind === 'style' || target?.kind === 'prop') &&
+                target.nodeId === appearance.nodeId &&
+                canonicalJson(target.owner) === canonicalJson(appearance.owner))));
+      }
+      if (result.isError || reads.length !== 1 || name !== 'open_in_editor' || !receipt.opened?.view) repeatedView = false;
+      else {
+        const key = canonicalJson(receipt.opened);
+        if (opened !== undefined && opened !== key) repeatedView = false;
+        opened = key;
+      }
+    }
+    if (placementOnly && locatedStyle && (sawControls || rounds === 2)) return true;
+    if (rounds === 3 && (repeatedView || placementOnly)) return true;
+    if (rounds === (readHelp ? 5 : 8)) return true;
+  }
+  return false;
+}
+
+/** Topic answers are complete. Visiting the built-in topics one by one is
+ * different from paging through one Help article or searching for another. */
+export function browsingTopics(items: readonly CanonicalItem[]): boolean {
+  let rounds = 0;
+  for (const reads of recentReads(items)) {
+    if (
+      !reads.every(
+        ({ name, args, receipt }) => name === 'read_builder_help' && receipt.ok && !!receipt.topic && args.topic === receipt.topic
+      )
+    )
+      return false;
+    if (++rounds === 4) return true;
+  }
+  return false;
+}
+
+/** Trying a different nonexistent property on each call defeats an identical-call guard. */
+export function rejectedLookups(items: readonly CanonicalItem[]): boolean {
+  let rounds = 0;
+  for (const reads of recentReads(items)) {
+    if (!reads.every(({ name, result }) => result.isError && (projectReads.has(name) || name === 'locate_field'))) return false;
+    if (++rounds === 3) return true;
+  }
+  return false;
 }
 
 /** The device sometimes keeps incrementing an offset after the last finding.
@@ -93,50 +165,50 @@ export function repeatsValidationTail(items: readonly CanonicalItem[]): boolean 
   return true;
 }
 
+function repeatsBatches(items: readonly CanonicalItem[], checksOnly: boolean) {
+  const recent: string[] = [];
+  for (const reads of recentReads(items)) {
+    const batch = [];
+    for (const { name, args, result } of reads) {
+      if (checksOnly ? !checkTools.has(name) || result.isError : !(checkTools.has(name) || projectReads.has(name))) return false;
+      batch.push([name, canonicalJson(args), result.content]);
+    }
+    recent.push(JSON.stringify(batch));
+    if (recent.length % 3 !== 0) continue;
+    const width = recent.length / 3;
+    if (width > 1 || checksOnly) {
+      const same = recent.every((r, k) => r === recent[k % width]);
+      if (checksOnly || same || width === 3) return same;
+    }
+  }
+  return false;
+}
+
+/** Three identical check replies including arguments, results and revision. */
+export const repeatedChecks = (items: readonly CanonicalItem[]) => repeatsBatches(items, true);
+
 /** Context budgeting replaces older results in place with a short summary.
  * The loop guard needs the original receipts for at most three passes of
- * three single reads. Match by object identity, never a model's call ID.
+ * three single reads, or two shorter batches. Match by object identity, never a model's call ID.
  * The actual conversation, including each summary, stays untouched. */
 export function projectReadWindow(items: readonly CanonicalItem[], originals: Map<CanonicalItem, string>): CanonicalItem[] {
   const recent = items.slice(-18);
   const contents = recent.map((item) => originals.get(item));
   originals.clear();
   return recent.map((item, i) => {
-    if (item.kind !== 'tool_result' || !projectReads.has(item.name)) return item;
+    if (item.kind !== 'tool_result' || !(projectReads.has(item.name) || checkTools.has(item.name))) return item;
     const content = contents[i] ?? item.content;
     originals.set(item, content);
     return content === item.content ? item : { ...item, content };
   });
 }
 
-/** A lookup can alternate with a rejected call indefinitely. Require three
- * identical passes over two or three single-call turns. Any write, new result,
- * changed revision, transient failure or intervening message breaks the cycle. */
-export function repeatsProjectReadCycle(items: readonly CanonicalItem[]): boolean {
-  if (items.length < 12) return false;
-  const recent: { key: string; content: string }[] = [];
-  let revision: number | undefined;
-  for (let i = items.length - 1; i > 0 && recent.length < 9; i -= 2) {
-    const read = items[i],
-      turn = items[i - 1];
-    if (read.kind !== 'tool_result' || !projectReads.has(read.name) || turn.kind !== 'assistant' || turn.toolCalls.length !== 1) break;
-    const [call] = turn.toolCalls;
-    if (call.id !== read.callId || call.name !== read.name) break;
-    try {
-      const data = JSON.parse(read.content);
-      if (!Number.isSafeInteger(data?.revision) || (revision !== undefined && data.revision !== revision)) break;
-      if (read.isError ? data.ok !== false || data.error?.code !== 'INVALID_ARGUMENT' : data.ok !== true) break;
-      revision = data.revision;
-      recent.push({ key: call.name + ':' + canonicalJson(JSON.parse(call.arguments || '{}')), content: read.content });
-    } catch {
-      break;
-    }
-    if (recent.length !== 6 && recent.length !== 9) continue;
-    const width = recent.length / 3;
-    if (recent.every((r, k) => r.key === recent[k % width].key && r.content === recent[k % width].content)) return true;
-  }
-  return false;
-}
+/**
+ * A batch of element reads can alternate with another inspection or check
+ * indefinitely. Require three identical passes over two or three turns with
+ * matching arguments, receipts and revision. Reject incomplete batches.
+ */
+export const repeatsProjectReadCycle = (items: readonly CanonicalItem[]) => repeatsBatches(items, false);
 
 /** Count consecutive single reads of the same project data or the same invalid arguments.
  * Only a deterministic rejection at the same revision counts. Never stop on a transient error. */
