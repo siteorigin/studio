@@ -171,6 +171,23 @@
     font-variant-numeric: tabular-nums;
     letter-spacing: 0;
   }
+  /* The AI assistant row's status keeps its own ground under the row's hover and press washes, so its ink holds 4.5:1
+     whatever the row is doing. */
+  .welcome-side .welcome-offline .badge:is(.accent, .green, .amber, .red) {
+    background-color: var(--panel-2);
+  }
+  .welcome-side .welcome-offline .badge.accent {
+    background-image: linear-gradient(var(--accent-soft), var(--accent-soft));
+  }
+  .welcome-side .welcome-offline .badge.green {
+    background-image: linear-gradient(var(--green-soft), var(--green-soft));
+  }
+  .welcome-side .welcome-offline .badge.amber {
+    background-image: linear-gradient(var(--amber-soft), var(--amber-soft));
+  }
+  .welcome-side .welcome-offline .badge.red {
+    background-image: linear-gradient(var(--red-soft), var(--red-soft));
+  }
   .welcome-side .welcome-offline .sub {
     font-size: 12px;
     font-weight: 400;

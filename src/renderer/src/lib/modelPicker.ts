@@ -65,8 +65,9 @@ export function modelPickerRows(
   device?: 'available' | 'selected'
 ): ModelPickerRow[] {
   const rows: ModelPickerRow[] = [];
-  // Automatic first, while the free tier that routing always has is offered (#3866).
-  if (providers.some((p) => p.id === 'siteorigin'))
+  // Automatic first, while the free tier that routing always has is offered (#3866). SiteOrigin AI before it opens is
+  // left out of the menu altogether, with Automatic: the setup and Settings say it is coming.
+  if (providers.some((p) => p.id === 'siteorigin' && !p.comingSoon))
     rows.push({ kind: 'routing', label: 'Automatic', description: routingDescription(providers, ai, !!device), checked: routed });
   // A list from a server other than the saved one (the address changed since it was asked) is not offered: a model
   // chosen from it would be kept for that other server, and the next message would not go to it.
@@ -77,7 +78,7 @@ export function modelPickerRows(
       : listing;
   for (const id of ORDER) {
     const status = providers.find((p) => p.id === id);
-    if (!status) continue;
+    if (!status || status.comingSoon) continue;
     // A local provider whose server is on another machine is named as that server, not as a local model.
     const label =
       id === 'local' && remoteServerHost(savedServer)

@@ -32,7 +32,7 @@ import {
 import { providerLabel, remoteServerHost } from '@shared/turn-model';
 import { localServerKey, localUntouched } from '@shared/local';
 import { localStudentName, STUDIO_ONE } from '@shared/ai-students';
-import { useEditorModels } from '../lib/editor-models';
+import { recommendedSize, useEditorModels } from '../lib/editor-models';
 import { api, refreshProviders, setState, useStore } from '../store';
 import { useI18n } from '../lib/i18n';
 import { isImeComposing } from '../lib/ime';
@@ -260,7 +260,7 @@ export function StartupFinder({
       );
       const anyInstalled = selectedInstalled ?? deviceStatus.models.find((m) => m.phase === 'installed');
       const downloading = deviceStatus.models.find((m) => m.phase === 'downloading' || m.phase === 'verifying' || m.phase === 'loading');
-      const targetModel = active ?? anyInstalled?.target ?? downloading?.target ?? deviceStatus.recommended ?? 'local-2b';
+      const targetModel = active ?? anyInstalled?.target ?? downloading?.target ?? recommendedSize(deviceStatus) ?? deviceStatus.recommended ?? 'local-0.8b';
       if (active) {
         const reason = `${localStudentName(active)} ready for project editing`;
         readyOffline.push({
@@ -461,11 +461,11 @@ export function StartupFinder({
           id={`${id}-setup`}
           // In the empty column it is the heading too; under a conversation, the buttons take the composer's place.
           title={empty ? t('finder.setupTitle') : undefined}
-          detail={empty ? t('finder.setupDetail') : undefined}
+          detail={empty ? t(ai?.editorModel ? 'finder.setupDetailLocal' : 'finder.setupDetail') : undefined}
           freeTier={freeTier}
           primary={false}
           onUseFree={useFreeTier}
-          onOwnKey={() => openSettings()}
+          onOwnKey={() => setState({ modal: { kind: 'ai-setup', step: 'key' } })}
           disabled={covered}
         />
       </div>

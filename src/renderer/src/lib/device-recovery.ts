@@ -73,7 +73,7 @@ export function deviceRecovery(
       ...say(
         status.downloads
           ? `${name} needs a download. Connect to the internet to get it, or choose another model.`
-          : `${name} needs a download, which requires preview access. Choose another model to continue this chat.`
+          : `${name} can't be downloaded here. Choose another model to continue this chat.`
       ),
       action: other ? { label: MANAGE } : null
     };

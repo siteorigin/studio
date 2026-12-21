@@ -1,6 +1,6 @@
 /** BuilderApi's namespaces that work with no project open. Part of `@shared/api`. */
 import type { LocalStudent } from '../../ai-students';
-import type { EditorModelAction, EditorModelStatus, EditorPrecision, EditorPreviewKeyResult } from '../../editor-models';
+import type { EditorModelAction, EditorModelStatus, EditorPrecision } from '../../editor-models';
 import type { DeepLinkAnswer, DeepLinkOutcome } from '../../deep-link';
 import type { DictationStart, DictationStartOptions, DictationStatus, DictationTier } from '../../dictation';
 import type { AppDownload, DownloadResult, SavedFont, SavedPreviews } from '../../downloads';
@@ -125,7 +125,6 @@ export type BuilderAppApi = {
   /** The verified editor packages on this computer, independent of any open project. */
   editorModels(): Promise<EditorModelStatus>;
   changeEditorModel(target: LocalStudent, action: EditorModelAction, precision: EditorPrecision): Promise<EditorModelStatus>;
-  setEditorPreviewKey(key: string | null): Promise<EditorPreviewKeyResult>;
   setSettings(patch: SettingsPatch): Promise<AppSettings>;
   /**
    * The locale the editor reads in now (#4565): the language Settings keeps, with `system` resolved from this computer's

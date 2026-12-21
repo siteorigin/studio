@@ -1,6 +1,6 @@
 import { Fragment, useLayoutEffect } from 'react';
 import { ArrowDown, CircleAlert, FileText, GitBranch, Globe, KeyRound, MousePointerClick, Settings2 } from 'lucide-react';
-import { setChatDraft, useStore } from '../../store';
+import { setChatDraft, setState, useStore } from '../../store';
 import { CompactionMarker } from './ContextMeter';
 import { openDesignVariations } from '../../lib/actions';
 import { reviewEntryId } from '../../lib/result';
@@ -198,14 +198,16 @@ export function ChatLog(chat: {
                 title="Set up the AI assistant"
                 detail={
                   askOnly
-                    ? 'This project is open read-only. Ask how it works, with free SiteOrigin AI or your own model.'
-                    : 'Ask how your site works or describe a change, with free SiteOrigin AI or your own model.'
+                    ? 'This project is open read-only. Ask how it works, with your own API key.'
+                    : chat.model.offlineAvailable
+                      ? 'Ask how your site works or describe a change, with Studio One on this computer or your own API key.'
+                      : 'Ask how your site works or describe a change, with your own API key.'
                 }
                 freeTier={freeTier}
                 primary
                 onUseFree={useFreeTier}
-                onOwnKey={openSettings}
-                onOffline={chat.model.offlineAvailable && !askOnly ? openSettings : undefined}
+                onOwnKey={() => setState({ modal: { kind: 'ai-setup', step: 'key' } })}
+                onOffline={chat.model.offlineAvailable && !askOnly ? () => setState({ modal: { kind: 'ai-setup', step: 'offline' } }) : undefined}
                 resetKey={conversation?.id}
                 after={
                   hasDraft &&

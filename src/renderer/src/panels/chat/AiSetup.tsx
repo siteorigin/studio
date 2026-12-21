@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
-import { CircleAlert, Cpu, KeyRound, Sparkles } from 'lucide-react';
+import { CircleAlert, Cloud, Cpu, KeyRound, Sparkles } from 'lucide-react';
 import type { ProviderStatus } from '@shared/api';
 import { SITEORIGIN_AI_DISCLOSURE } from '@shared/siteorigin-ai';
 import { isImeComposing } from '../../lib/ime';
@@ -78,7 +78,10 @@ export function AiSetup({
   };
   const filled = (on: boolean) => (on ? 'btn btn-primary' : 'btn');
 
-  if (confirming && freeTier) {
+  // SiteOrigin AI before it opens: shown, so it can be found, and said to be coming, never offered.
+  const live = freeTier && !freeTier.comingSoon ? freeTier : undefined;
+  if (confirming && live) {
+    const freeTier = live;
     // What the service showed last (a used-up allowance, say) is said before the button that would meet it again, and
     // the button stays: the service may answer by now. Unfilled then, so it no longer reads as the easy way on.
     const problem = freeTier.serviceCheck?.ok === false ? freeTier.serviceCheck.message : null;
@@ -151,23 +154,37 @@ export function AiSetup({
         </div>
       )}
       <div className="ai-setup-actions stacked">
-        {freeTier && (
-          <button ref={opener} type="button" className={filled(primary)} disabled={disabled} onClick={() => open(null)}>
+        {onOffline && (
+          <button type="button" className={filled(primary)} disabled={disabled} onClick={onOffline}>
+            <Cpu aria-hidden="true" />
+            <span>Download Studio One, free</span>
+          </button>
+        )}
+        {live && (
+          <button ref={opener} type="button" className={filled(primary && !onOffline)} disabled={disabled} onClick={() => open(null)}>
             <Sparkles aria-hidden="true" />
             <span>Set up free SiteOrigin AI</span>
           </button>
         )}
-        <button type="button" className={filled(primary && !freeTier)} disabled={disabled} onClick={onOwnKey}>
+        <button type="button" className={filled(primary && !onOffline && !live)} disabled={disabled} onClick={onOwnKey}>
           <KeyRound aria-hidden="true" />
-          <span>{freeTier ? 'Use your own key or local model' : 'Connect a provider'}</span>
+          <span>Use your own API key</span>
         </button>
-        {onOffline && (
-          <button type="button" className={filled(false)} disabled={disabled} onClick={onOffline}>
-            <Cpu aria-hidden="true" />
-            <span>Set up offline editing</span>
-          </button>
-        )}
       </div>
+      {/* SiteOrigin AI before it opens: found among the ways to start, focusable and said to be coming, never chosen. */}
+      {freeTier?.comingSoon && (
+        <button
+          type="button"
+          className="ai-setup-soon"
+          aria-disabled="true"
+          aria-label="SiteOrigin AI, coming soon. It isn’t available yet."
+          onClick={(e) => e.preventDefault()}
+        >
+          <Cloud aria-hidden="true" />
+          <span>SiteOrigin AI</span>
+          <span className="badge">Coming soon</span>
+        </button>
+      )}
       {after}
     </div>
   );

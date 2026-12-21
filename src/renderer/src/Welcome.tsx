@@ -14,7 +14,10 @@ import {
 } from 'react';
 import { useOffline } from './lib/connection';
 import { useEditorModels } from './lib/editor-models';
-import { offlineEditorNote } from './lib/offline-editor-note';
+import { offlineEditorNote, type OfflineEditorNote } from './lib/offline-editor-note';
+import { AiOnboarding } from './components/AiOnboarding';
+import { downloadPercent } from './lib/download-progress';
+import type { EditorModelStatus } from '@shared/editor-models';
 import { flushSync } from 'react-dom';
 import {
   ArrowRight,
@@ -42,7 +45,16 @@ import {
   Wrench,
   X
 } from 'lucide-react';
-import type { DifferentProject, RecentProject, SiteDiscovery, TrustRequest, WebsiteStart, WordPressStart } from '@shared/api';
+import type {
+  AppSettings,
+  DifferentProject,
+  ProviderStatus,
+  RecentProject,
+  SiteDiscovery,
+  TrustRequest,
+  WebsiteStart,
+  WordPressStart
+} from '@shared/api';
 import type { ChosenDesign } from './lib/design-gallery-state';
 import {
   api,
@@ -241,6 +253,62 @@ function fitPath(path: string, others: string[], budget: number, width: number, 
   return best;
 }
 
+
+/** Offered on its own once per run of the app: a window reloaded or reopened doesn't ask again before the answer is saved. */
+let offeredAiSetup = false;
+
+/** What Welcome's AI assistant row says: whether AI is set up, and how, or the download on its way. */
+function welcomeAiRow(
+  settings: AppSettings | null,
+  providers: ProviderStatus[],
+  models: EditorModelStatus | null,
+  note: OfflineEditorNote | null
+): { setup: boolean; badge?: string; tone: string; detail: string } {
+  const chosen = settings?.ai.editorModel ?? null;
+  const precision = settings?.ai.editorPrecision ?? models?.recommendedPrecision ?? 'q6';
+  const row = chosen
+    ? (models?.models.find((m) => m.target === chosen && m.precision === precision) ?? models?.models.find((m) => m.target === chosen))
+    : undefined;
+  const running = !!row && models?.active === row.target && models.activePrecision === row.precision;
+  if (chosen && row && !running && row.phase !== 'ready') {
+    // Studio One chosen and on its way, or waiting on the author: where it stands, in the setup's words.
+    const percent = downloadPercent(row.received, row.bytes);
+    switch (row.phase) {
+      case 'downloading':
+        return { setup: true, badge: `${percent}%`, tone: 'accent', detail: 'Downloading Studio One' };
+      case 'paused':
+        return { setup: true, badge: 'Paused', tone: 'amber', detail: `Studio One download, ${percent}% done` };
+      case 'verifying':
+        return { setup: true, badge: 'Checking', tone: 'accent', detail: 'Checking the Studio One download' };
+      case 'loading':
+        return { setup: true, badge: 'Starting', tone: 'accent', detail: 'Studio One is starting' };
+      case 'installed':
+        return { setup: true, badge: 'Downloaded', tone: 'accent', detail: 'Start Studio One to use it' };
+      case 'error':
+        return row.canReload
+          ? { setup: true, badge: 'Couldn’t start', tone: 'red', detail: 'Your Studio One download is saved' }
+          : { setup: true, badge: 'Stopped', tone: 'red', detail: 'The Studio One download stopped' };
+      default:
+        return { setup: true, tone: '', detail: note?.detail ?? 'Download Studio One to use it' };
+    }
+  }
+  // Ready: the setup's own ready step, with the first edit to try, rather than the download controls in Settings.
+  if (chosen && row) return { setup: true, badge: 'Ready', tone: 'green', detail: 'Studio One, on this computer' };
+  // The provider new chats use: ready once it can take a message, as Settings judges it, and otherwise a problem to fix
+  // there rather than a setup to start again.
+  const current = providers.find((p) => p.id === settings?.ai.provider);
+  // A saved key that can't be read is a repair in Settings, not a setup to start again.
+  if (current?.keysProblem && !current.comingSoon)
+    return { setup: false, badge: 'Check', tone: 'red', detail: `${current.label}’s key can’t be read` };
+  if (current?.configured && !current.comingSoon) {
+    const failed = current.id === 'local' ? current.check?.ok === false : !!current.keysProblem || current.keyCheck?.ok === false;
+    const unknown = current.id === 'local' && !current.check;
+    if (failed) return { setup: false, badge: 'Check', tone: 'red', detail: `${current.label} needs attention` };
+    if (!unknown) return { setup: false, tone: '', detail: `Using ${current.label}` };
+  }
+  return { setup: true, tone: '', detail: 'Set up AI to write and edit with you' };
+}
+
 /** A project's folder on one line, shortened at whole folders to fit the width the line has. */
 function FolderLine({ path, others, budget }: { path: string; others: string[]; budget: number }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -313,6 +381,15 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
     editorModels && settings
       ? offlineEditorNote(editorModels, settings.ai.editorModel ?? null, editorModels.downloads && !offline, settings.ai.editorPrecision)
       : null;
+  const aiRow = welcomeAiRow(settings, providers, editorModels, editorNote);
+  // First run: setting AI up is offered once, before anything else is asked. Set up later, or closed, it isn't offered
+  // again on its own; Welcome's AI assistant row opens it.
+  const modalNow = useStore((s) => s.modal);
+  useEffect(() => {
+    if (!settings || !aiOn || settings.ai.setupAcknowledged || offeredAiSetup || modalNow || covered) return;
+    offeredAiSetup = true;
+    setState({ modal: { kind: 'ai-setup' } });
+  }, [settings, aiOn, modalNow, covered]);
   // A project an answer of the finder was asked to open (#6720), opened as its card is: set beside `open` below.
   // `current`: whether what asked for it still stands (its conversation not cleared), checked once main has answered.
   // `chosen`: the author's own click on a project the finder found, which no answer's open arriving after it overrides.
@@ -1573,29 +1650,26 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
             </Disclosure>
           )}
         </div>
-        {aiOn && editorModels?.platform && (
+        {aiOn && settings && (
           <button
             className="welcome-action welcome-offline no-drag"
             disabled={!!opening}
             onClick={() =>
               setState({
-                modal: {
-                  kind: 'settings',
-                  tab: 'ai',
-                  editorModel: editorNote?.target ?? editorModels.recommended ?? 'local-2b'
-                }
+                // Not set up, or Studio One on its way: the setup, where it stands. Set up: Settings, at what is in use.
+                modal: aiRow.setup
+                  ? { kind: 'ai-setup', ...(settings.ai.editorModel ? { step: 'offline' as const } : {}) }
+                  : { kind: 'settings', tab: 'ai', ...(settings.ai.editorModel ? { editorModel: settings.ai.editorModel } : {}) }
               })
             }
           >
-            <Cpu aria-hidden="true" className="ico" />
+            <Sparkles aria-hidden="true" className="ico" />
             {/* No live region: the name of the row says it, and progress would be read out at every step. */}
             <span className="welcome-offline-text">
               <span className="welcome-offline-line">
-                <span className="label">Offline editor</span> {editorNote?.badge && <span className="kbd">{editorNote.badge}</span>}
+                <span className="label">AI assistant</span> {aiRow.badge && <span className={`badge ${aiRow.tone}`}>{aiRow.badge}</span>}
               </span>{' '}
-              <span className="sub">
-                {editorNote?.detail ?? (editorModels.downloads ? 'Download a built-in model' : 'Built-in offline models')}
-              </span>
+              <span className="sub">{aiRow.detail}</span>
             </span>
           </button>
         )}
@@ -2172,6 +2246,7 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
         />
       )}
       {modal?.kind === 'settings' && !covered && <SettingsModal />}
+      {modal?.kind === 'ai-setup' && !covered && <AiOnboarding />}
       {modal?.kind === 'help' && !covered && <HelpReader start={modal.ref} here={helpHere} />}
     </div>
   );

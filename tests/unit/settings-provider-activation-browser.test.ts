@@ -297,7 +297,7 @@ describe.skipIf(!browserInstalled)('the provider in use, from Settings (#1855)',
       'Studio One 4B'
     ]);
     const large = page.locator('[data-editor-model="local-4b"]');
-    expect(await large.locator('.editor-model-tag').innerText()).toBe('Recommended');
+    expect(await large.locator('.editor-model-title .badge').innerText()).toBe('Recommended');
     await large.getByRole('button', { name: 'Use Studio One 4B for new chats', exact: true }).click();
     await expect.poll(() => page.evaluate('window.bridge.settings.ai.editorModel')).toBe('local-4b');
     expect(await page.evaluate('window.bridge.settings.ai.editorPrecision')).toBe('q6');
@@ -326,7 +326,7 @@ describe.skipIf(!browserInstalled)('the provider in use, from Settings (#1855)',
     await expect.poll(() => rows.count()).toBe(3);
     expect(await Promise.all((await rows.all()).map((item) => item.getAttribute('data-precision')))).toEqual(['q6', 'q6', 'q4']);
     const large = page.locator('[data-editor-model="local-4b"]');
-    expect(await large.locator('.editor-model-tag').innerText()).toBe('Recommended');
+    expect(await large.locator('.editor-model-title .badge').innerText()).toBe('Recommended');
     expect(await large.innerText()).toContain('About 3 GB of memory');
     const precision = page.getByLabel('Precision for Studio One 4B', { exact: true });
     expect(await precision.isVisible()).toBe(false);
@@ -343,7 +343,7 @@ describe.skipIf(!browserInstalled)('the provider in use, from Settings (#1855)',
     ]);
     await precision.selectOption('q8');
     expect(await large.getAttribute('data-precision')).toBe('q8');
-    expect(await large.locator('.editor-model-tag').count()).toBe(0);
+    expect(await large.locator('.editor-model-title .badge').count()).toBe(0);
     expect(await asked('app.setSettings')).toBe(0);
     expect(await asked('app.changeEditorModel')).toBe(0);
     await large.getByRole('button', { name: /^Download Studio One 4B/ }).click();

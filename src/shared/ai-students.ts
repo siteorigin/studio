@@ -22,6 +22,9 @@ export const STUDENT_PROFILE = { toolCalling: 'native', prompt: 'minimal', toolS
 
 /** Product names follow the base generation. Keep the IDs above stable for saved chats and provider requests. */
 export const STUDIO_ONE = 'Studio One';
-const LOCAL_SIZE = { 'local-0.8b': '0.8B', 'local-2b': '2B', 'local-4b': '4B' } as const satisfies Record<LocalStudent, string>;
+/** The sizes in plain words: a person picks how big, not how many parameters. The counts stay in the base model's name. */
+const LOCAL_SIZE = { 'local-0.8b': 'Small', 'local-2b': 'Standard', 'local-4b': 'Large' } as const satisfies Record<LocalStudent, string>;
+const LOCAL_PARAMETERS = { 'local-0.8b': '0.8B', 'local-2b': '2B', 'local-4b': '4B' } as const satisfies Record<LocalStudent, string>;
+export const localStudentSize = (target: LocalStudent) => LOCAL_SIZE[target];
 export const localStudentName = (target: LocalStudent) => STUDIO_ONE + ' ' + LOCAL_SIZE[target];
-export const localStudentBase = (target: LocalStudent) => 'Qwen3.5 ' + LOCAL_SIZE[target];
+export const localStudentBase = (target: LocalStudent) => 'Qwen3.5 ' + LOCAL_PARAMETERS[target];

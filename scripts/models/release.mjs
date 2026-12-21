@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const bucket = 'siteorigin-studio-models';
-const origin = 'https://siteorigin-studio-models.siteorigin.workers.dev';
+const origin = 'https://models.siteorigin.com';
 const block = 64 * 1024 * 1024;
 const [action, directory, ...groups] = process.argv.slice(2);
 if (!['prepare', 'stage', 'publish', 'verify'].includes(action) || !directory || (action === 'stage') !== Boolean(groups.length)) {
@@ -137,14 +137,11 @@ if (action === 'prepare') {
 }
 
 async function transfer() {
-  const key = (await readFile('.tmp/editor-preview-key', 'utf8')).trim();
-  if (!/^[a-f0-9]{64}$/u.test(key)) throw new Error('Invalid preview key.');
   const scratch = await mkdtemp('.tmp/publish-model-');
   const run = promisify(execFile);
   async function send(path, digest, bytes, makeFile) {
     const existing = await fetch(origin + '/' + path, {
       method: action !== 'verify' && !makeFile.manifest ? 'HEAD' : 'GET',
-      headers: { Authorization: 'Bearer ' + key },
       redirect: 'error',
       signal: AbortSignal.timeout(180000)
     });

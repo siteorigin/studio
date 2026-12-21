@@ -4,7 +4,8 @@ import { EDITOR_PRECISIONS, type EditorModelPlatform, type EditorPrecision, type
 import { QWEN35_TOKENIZER_SHA256 } from './qwen35-tokenizer';
 import release from './release.json';
 
-export const MODEL_ORIGIN = 'https://siteorigin-studio-models.siteorigin.workers.dev';
+/** The public R2 bucket the releases are served from. Every file is checked against `release.json`, so the host is not trusted. */
+export const MODEL_ORIGIN = 'https://models.siteorigin.com';
 
 export interface Artifact {
   name: string;

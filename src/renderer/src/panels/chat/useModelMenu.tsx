@@ -89,7 +89,7 @@ export function useModelMenu(chat: { state: ChatState; model: ChatModelState; re
     focusComposer();
   };
   /** Connect to send offers the setup's own two choices first (#6837), not only Settings, where a key is asked for. */
-  const offersSetup = settingUp && !!freeTier;
+  const offersSetup = settingUp && !!freeTier && !freeTier.comingSoon;
   const setupOffered = useRef(offersSetup);
   setupOffered.current = offersSetup;
   const setupItems = (el: HTMLElement): MenuItem[] => [

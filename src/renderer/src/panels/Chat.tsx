@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
 import { KeyRound } from 'lucide-react';
+import { setState } from '../store';
 import { TurnForkContext } from './chat/TurnFork';
 import { TurnDirectionsContext } from './chat/DesignDirections';
 import { ChatGuideDialog } from './chat/ChatGuide';
@@ -213,7 +214,8 @@ export function Chat() {
                 freeTier={freeTier}
                 primary
                 onUseFree={useFreeTier}
-                onOwnKey={openSettings}
+                onOwnKey={() => setState({ modal: { kind: 'ai-setup', step: 'key' } })}
+                onOffline={model.offlineAvailable && !askOnly ? () => setState({ modal: { kind: 'ai-setup', step: 'offline' } }) : undefined}
                 resetKey={conversation?.id}
               />
             </>

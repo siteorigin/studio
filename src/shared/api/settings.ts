@@ -346,6 +346,11 @@ export interface ProviderStatus {
    * chosen, not that it has answered.
    */
   serviceCheck?: ServiceCheck;
+  /**
+   * SiteOrigin AI only: the hosted service isn't open yet. It is shown as Coming soon wherever AI is set up, and can't be
+   * chosen, routed to or tested; `configured` is false.
+   */
+  comingSoon?: boolean;
   /** Shown wherever the provider can be chosen: what it receives, and what it keeps (SiteOrigin AI). */
   disclosure?: string;
   /**

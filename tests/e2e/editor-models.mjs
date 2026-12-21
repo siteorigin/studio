@@ -40,8 +40,7 @@ if (!live && !source) {
     session = await launchDevice(WORK, {
       SITEORIGIN_HOSTED_AI_URL: new URL(server.baseURL).origin,
       SITEORIGIN_HEADLESS: '1',
-      SITEORIGIN_TEST_MODEL_DOWNLOADS: download ? '1' : '0',
-      ...(!download ? { SITEORIGIN_MODEL_DOWNLOAD_KEY: 'disabled' } : {})
+      SITEORIGIN_TEST_MODEL_DOWNLOADS: download ? '1' : '0'
     });
     const { app, win } = session;
     if (!download) {
