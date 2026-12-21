@@ -4,11 +4,12 @@ import { chmod, copyFile, lstat, mkdir, open, readdir, rename, rm, statfs, trunc
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { editorInstallKey, type Artifact, type EditorPlan } from './catalogue';
+import { verificationRate } from './download-rate';
 
 /** Every network read is one content-addressed part. The caller supplies Chromium's
  * fetch and the preview credential. File paths and credentials stay in main. */
 export type PartReader = (sha256: string, offset: number, signal: AbortSignal) => Promise<Response>;
-export type ReportDownload = (received: number, verifying: boolean) => void;
+export type ReportDownload = (received: number, verifying: boolean, checkMs?: number) => void;
 export class EditorFileError extends Error {}
 
 const damaged = () => new EditorFileError('Some model files have changed. Download again to repair them.');
@@ -186,11 +187,17 @@ export class EditorFiles {
     }
     const space = await statfs(stage);
     if (space.blocks > 0 && space.bavail * space.bsize < plan.bytes - received) throw full();
+    const sample = verificationRate(plan.bytes);
+    let checkMs: number | undefined;
+    const progress = (verifying: boolean) => {
+      if (checkMs === undefined) report(received, verifying);
+      else report(received, verifying, checkMs);
+    };
     const change = (delta: number) => {
       received += delta;
-      report(received, false);
+      progress(false);
     };
-    report(received, false);
+    progress(false);
     for (const file of plan.files) {
       const path = join(stage, file.name);
       let stored = await lengthOf(path);
@@ -203,7 +210,11 @@ export class EditorFiles {
         for (;;) {
           signal.throwIfAborted();
           if (have >= start + bytes) {
-            if ((await digest(path, start, bytes, signal)) === sha) break;
+            const began = performance.now();
+            if ((await digest(path, start, bytes, signal)) === sha) {
+              checkMs = sample(bytes, performance.now() - began) ?? checkMs;
+              break;
+            }
             // Rewrite only this block, leaving later data in place for its own
             // digest check. An interrupted repair remains in staging.
             if (++repairs > 1) throw damaged();
@@ -229,7 +240,7 @@ export class EditorFiles {
         }
       }
     }
-    report(plan.bytes, true);
+    progress(true);
     await this.verify(plan, signal, true);
     await chmod(join(stage, plan.executable), 0o700);
     signal.throwIfAborted();

@@ -6,10 +6,37 @@ import { DeviceModels } from '../../src/main/on-device';
 import { editorInstallKey, type EditorPlan } from '../../src/main/editor-models/catalogue';
 import { EditorFileError, type ReportDownload } from '../../src/main/editor-models/files';
 import { EditorModelService } from '../../src/main/editor-models/service';
+import { downloadRate, verificationRate } from '../../src/main/editor-models/download-rate';
 import type { LoadedEditor } from '../../src/main/editor-models/runtime';
 
 const small = 'local-0.8b',
   large = 'local-2b';
+
+it('weighs the time to check a file by bytes, ignoring tiny files and unreliable timings', () => {
+  const mb = 1024 * 1024;
+  const sample = verificationRate(300 * mb);
+  expect(sample(1600, 8)).toBeUndefined();
+  expect(sample(10 * mb, 0)).toBeUndefined();
+  expect(sample(10 * mb, 100)).toBe(3000);
+  expect(sample(512, 100)).toBeUndefined();
+  expect(sample(20 * mb, 50)).toBe(1500);
+});
+
+it('times only new bytes, smooths short bursts, and restarts after a stall or a rejected range', () => {
+  const sample = downloadRate(1000);
+  expect(sample(400, 0)).toEqual({ lastByteAt: 0 });
+  expect(sample(500, 1000)).toEqual({ lastByteAt: 1000 });
+  expect(sample(600, 4000)).toEqual({ lastByteAt: 4000, secondsLeft: 8 });
+  expect(sample(600, 6000)).toEqual({ lastByteAt: 4000, secondsLeft: 8 });
+  sample(650, 14000);
+  sample(700, 24000);
+  expect(sample(750, 34000)).toEqual({ lastByteAt: 34000, secondsLeft: 50 });
+  expect(sample(800, 50000)).toEqual({ lastByteAt: 50000 });
+  expect(sample(900, 55000)).toEqual({ lastByteAt: 55000, secondsLeft: 5 });
+  expect(sample(0, 56000)).toEqual({ lastByteAt: 56000 });
+  expect(sample(10, 52000)).toEqual({ lastByteAt: 52000 });
+});
+
 function prepare(installed: LocalStudent[] = [], downloads = true, update?: LocalStudent, busy = () => false) {
   const key = (p: EditorPlan) => editorInstallKey(p.target, p.precision);
   const saved = new Set<string>(installed);
@@ -68,6 +95,34 @@ function prepare(installed: LocalStudent[] = [], downloads = true, update?: Loca
 }
 
 describe('editor installations and the lifetime of a pinned chat', () => {
+  it.each([true, false])('estimates time to chat only for an activating download (selected %s)', async (selected) => {
+    const { service, files, row, events } = prepare();
+    const at = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      files.install.mockImplementationOnce(async (plan, _signal, report) => {
+        report(0, false);
+        at.mockReturnValue(5000);
+        report(plan.bytes / 2, false, 800);
+        at.mockReturnValue(9000);
+        report(plan.bytes, true, 1000);
+        at.mockReturnValue(10200);
+        return plan.pin;
+      });
+      await service.sync(true, selected ? small : large);
+      await service.act(small, 'download');
+      await vi.waitFor(async () => expect((await row(small)).phase).toBe(selected ? 'ready' : 'installed'));
+      const history = events.flatMap((status) => status.models.filter((m) => m.target === small && m.precision === 'q6'));
+      const active = history.find((m) => m.transfer?.secondsLeft === 4);
+      expect(active?.received).toBe((await row(small)).bytes / 2);
+      expect(active?.estimatedReadyAt).toBe(selected ? 12600 : undefined);
+      expect(history.find((m) => m.phase === 'verifying')?.estimatedReadyAt).toBe(selected ? 13000 : undefined);
+      expect(history.find((m) => m.phase === 'loading')?.estimatedReadyAt).toBe(selected ? 13400 : undefined);
+      expect((await row(small)).estimatedReadyAt).toBeUndefined();
+    } finally {
+      at.mockRestore();
+      await service.dispose();
+    }
+  });
   it('offers the largest model separately without evicting the one in use when the recommendation changes', async () => {
     const { service, device, memory, create, files, row } = prepare([small, large, 'local-4b']);
     memory.mockReturnValue({ total: 32 * 1024 ** 3, available: 12 * 1024 ** 3 });
@@ -424,9 +479,10 @@ describe('editor installations and the lifetime of a pinned chat', () => {
     });
     await service.sync(true, small);
     await service.act(small, 'download');
-    expect(await row(small)).toMatchObject({ phase: 'downloading', received: 27 });
+    expect(await row(small)).toMatchObject({ phase: 'downloading', received: 27, transfer: { lastByteAt: expect.any(Number) } });
     await service.act(small, 'pause');
     expect(await row(small)).toMatchObject({ phase: 'paused', received: 27 });
+    expect((await row(small))?.transfer).toBeUndefined();
     await service.act(small, 'download');
     await vi.waitFor(() => expect(device.target).toBe(small));
     await service.act(small, 'remove');

@@ -48,6 +48,7 @@ const row = (target, phase = 'available', received = 0) => ({
   version: 'qwen35-studio-4',
   bytes: SIZES[target],
   received,
+  ...(phase === 'downloading' ? { transfer: { lastByteAt: Date.now(), secondsLeft: (SIZES[target] - received) / 12e6 } } : {}),
   phase
 });
 /** The offline models' status on an Apple silicon Mac with 16 GB, nothing downloaded. */

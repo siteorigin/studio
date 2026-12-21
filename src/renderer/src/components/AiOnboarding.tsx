@@ -6,7 +6,7 @@ import { keyDoubt } from '@shared/local';
 import { api, saveSettings, setProviders, setState, useStore } from '../store';
 import { recommendedSize, roomFor, spaceShort, useEditorModels } from '../lib/editor-models';
 import { useOffline } from '../lib/connection';
-import { downloadAmount, downloadPercent, downloadSize, spaceSize, timeLeft, useSecondsLeft } from '../lib/download-progress';
+import { downloadAmount, downloadPercent, downloadSize, spaceSize, timeLeft, useReadyTime, useSecondsLeft } from '../lib/download-progress';
 import { Disclosure } from './Disclosure';
 import { Modal, Spinner } from './ui';
 import './AiOnboarding.css';
@@ -427,7 +427,8 @@ function OfflineStep({
   const [said, setSaid] = useState('');
   const offlineId = useId();
   const running = view === 'downloading';
-  const secondsLeft = useSecondsLeft(followed?.received ?? 0, followed?.bytes ?? 0, running);
+  const secondsLeft = useSecondsLeft(running ? followed?.transfer : undefined);
+  const readyTime = useReadyTime(running ? followed?.estimatedReadyAt : undefined);
   const percent = followed ? downloadPercent(followed.received, followed.bytes) : 0;
 
   // Progress milestones, said once each in the status region, a quarter at a time. A change of phase moves focus to the
@@ -567,6 +568,8 @@ function OfflineStep({
               {view === 'downloading' ? (
                 secondsLeft === 'stalled' ? (
                   'Waiting for the connection…'
+                ) : readyTime ? (
+                  readyTime
                 ) : secondsLeft === null ? (
                   'Working out the time left…'
                 ) : (

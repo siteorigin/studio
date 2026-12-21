@@ -40,6 +40,10 @@ export interface EditorModelInfo {
   version: string;
   bytes: number;
   received: number;
+  /** Measured by the installer so opening a new view keeps the same estimate and stall time. */
+  transfer?: { lastByteAt: number; secondsLeft?: number };
+  /** Projected attachment time for a download that will also start the model. */
+  estimatedReadyAt?: number;
   phase: EditorModelPhase;
   /** Last successfully tested engine for this installation in the current app session. */
   backend?: EditorBackend;
@@ -49,6 +53,8 @@ export interface EditorModelInfo {
   canReload?: boolean;
   error?: string;
 }
+
+export const DOWNLOAD_STALL_MS = 15_000;
 
 export interface EditorMemory {
   /** Physical or process limit, and currently available memory, in bytes. */

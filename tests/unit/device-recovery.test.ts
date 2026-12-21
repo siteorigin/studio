@@ -67,7 +67,10 @@ describe('a chat’s missing offline model', () => {
   });
 
   it.each(['downloading', 'verifying', 'loading', 'ready'] as const)('only has to wait while %s', (phase) => {
-    expect(about(phase)).toMatchObject({ busy: true, action: { label: 'View progress', at } });
+    expect(about(phase)).toMatchObject({
+      busy: true,
+      action: { label: phase === 'downloading' ? 'Manage download' : 'Model settings', at }
+    });
     expect(about(phase, { offline: true, downloads: false }).busy).toBe(true);
   });
 

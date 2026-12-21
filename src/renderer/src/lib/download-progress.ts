@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { DOWNLOAD_STALL_MS, type EditorModelInfo } from '@shared/editor-models';
 
 /**
  * How a large download reads wherever it shows (the first-run AI setup, Settings' offline models): one size format for
@@ -43,58 +44,46 @@ export function downloadAmount(received: number, bytes: number): string {
 }
 
 /** The time left, in words: "About 3 minutes left". Rounded, so it doesn't flicker as the speed wobbles. */
-export function timeLeft(seconds: number): string {
-  if (seconds < 50) return 'Less than a minute left';
+function duration(seconds: number): string {
+  if (seconds < 50) return 'Less than a minute';
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return minutes === 1 ? 'About a minute left' : `About ${minutes} minutes left`;
+  if (minutes < 60) return minutes === 1 ? 'About a minute' : `About ${minutes} minutes`;
   // Rounded to five minutes past the hour, carried into the next hour rather than reading "1 hour 60 minutes".
   const fives = Math.round(minutes / 5) * 5;
   const hours = Math.floor(fives / 60);
   const rest = fives - hours * 60;
   const h = hours === 1 ? '1 hour' : `${hours} hours`;
-  return rest ? `About ${h} ${rest} minutes left` : `About ${h} left`;
+  return rest ? `About ${h} ${rest} minutes` : `About ${h}`;
 }
 
-/** How long a running download may go without a byte before it reads as waiting on the connection. */
-const STALLED_MS = 15_000;
+export function timeLeft(seconds: number): string {
+  return duration(seconds) + ' left';
+}
 
-/**
- * The seconds left on a download that is running, from the bytes received over the last half minute or so. Null while
- * there is too little to go on (the first few seconds, or a resume), so nothing is guessed; `stalled` once nothing has
- * arrived for a while, so an old estimate never stands in for a dropped connection.
- */
-export function useSecondsLeft(received: number, bytes: number, running: boolean): number | null | 'stalled' {
-  const samples = useRef<Array<{ at: number; received: number }>>([]);
-  const [left, setLeft] = useState<number | null>(null);
-  const [stalled, setStalled] = useState(false);
-  // Checked on a clock, since a stall is the absence of the events that would otherwise say so.
+/** Only the selected model starts automatically. If a check or startup takes
+ * longer than expected, leave the phase in view until Studio confirms readiness. */
+export function useReadyTime(at?: number): string | undefined {
+  const [, tick] = useState(0);
+  const remaining = at === undefined ? 0 : at - Date.now();
   useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => {
-      const last = samples.current[samples.current.length - 1];
-      setStalled(!!last && performance.now() - last.at > STALLED_MS);
-    }, 2_000);
-    return () => clearInterval(timer);
-  }, [running]);
+    if (remaining <= 0) return;
+    const timer = window.setTimeout(() => tick((v) => v + 1), Math.min(remaining, 5000));
+    return () => window.clearTimeout(timer);
+  }, [remaining]);
+  return remaining > 0 ? duration(remaining / 1000) + ' until you can chat' : undefined;
+}
+
+// The installer measures speed even while no panel is open. Only a stalled connection
+// needs a timer here, since no further byte event will tell the reader it has stalled.
+export function useSecondsLeft(transfer: EditorModelInfo['transfer']): number | null | 'stalled' {
+  const [expired, setExpired] = useState<number>();
+  const at = transfer?.lastByteAt;
   useEffect(() => {
-    setStalled(false);
-    if (!running) {
-      samples.current = [];
-      setLeft(null);
-      return;
-    }
-    const now = performance.now();
-    const list = samples.current;
-    // A download that starts over, or a different one, is measured afresh.
-    if (list.length && received < list[list.length - 1].received) list.length = 0;
-    list.push({ at: now, received });
-    while (list.length > 2 && now - list[0].at > 30_000) list.shift();
-    const first = list[0];
-    const span = (now - first.at) / 1000;
-    const got = received - first.received;
-    if (span < 3 || got <= 0) return;
-    const rate = got / span;
-    setLeft(Math.max(0, (bytes - received) / rate));
-  }, [received, bytes, running]);
-  return !running ? null : stalled ? 'stalled' : left;
+    if (at === undefined) return;
+    const timeout = window.setTimeout(() => setExpired(at), Math.max(0, at + DOWNLOAD_STALL_MS - Date.now()));
+    return () => window.clearTimeout(timeout);
+  }, [at]);
+  if (!transfer) return null;
+  if (expired === at) return 'stalled';
+  return transfer.secondsLeft ?? null;
 }

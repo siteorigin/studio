@@ -489,6 +489,12 @@ describe.skipIf(!browserInstalled)('the composer’s model menu (#954)', { timeo
     expect((await calls('ai.send'))[0][3]).toEqual({ provider: 'siteorigin', model: 'siteorigin-qwen4-35b-a3b' });
   });
 
+  async function stylePanel() {
+    for (const file of ['styles/tokens.css', 'styles/reset.css', 'styles/primitives.css', 'panels/Chat.css'])
+      await page.addStyleTag({ content: readFileSync(resolve('src/renderer/src', file), 'utf8') });
+    await page.addStyleTag({ content: 'body { margin: 0 } #root { width: 320px; height: 600px }' });
+  }
+
   describe('Connect to send… on a draft written before AI is set up (#6837)', () => {
     const free: ProviderStatus = {
       id: 'siteorigin',
@@ -661,9 +667,7 @@ describe.skipIf(!browserInstalled)('the composer’s model menu (#954)', { timeo
         [{ ...free, serviceCheck: { ok: false, cause: 'quota', message: 'Used up for now.' } }, hosted('openai', false)],
         earlier
       );
-      for (const file of ['styles/tokens.css', 'styles/reset.css', 'styles/primitives.css', 'panels/Chat.css'])
-        await page.addStyleTag({ content: readFileSync(resolve('src/renderer/src', file), 'utf8') });
-      await page.addStyleTag({ content: 'body { margin: 0 } #root { width: 320px; height: 600px }' });
+      await stylePanel();
       await box().fill(`${REQUEST}\n`.repeat(8));
       await pick(FREE);
       await hasFocus(confirmStep());
@@ -745,6 +749,76 @@ describe.skipIf(!browserInstalled)('the composer’s model menu (#954)', { timeo
     const box = () => page.locator('.composer textarea');
     const says = (text: string) => page.getByText(text, { exact: true }).waitFor();
 
+    it('keeps download progress and time in the sidebar through verification, startup and attachment', async () => {
+      const downloading = (received: number, lastByteAt = Date.now(), secondsLeft?: number) => {
+        const s = status('downloading');
+        Object.assign(s.models[0], { bytes: 3_500_000_000, received, transfer: { lastByteAt, secondsLeft } });
+        return s;
+      };
+      await returning(earlier, downloading(0));
+      await stylePanel();
+      await says('Estimating download time…');
+      await tell(downloading(820_000_000, Date.now(), 270));
+      await says('820 MB of 3.5 GB');
+      await says('23%');
+      await says('About 5 minutes left to download.');
+      const estimate = downloading(820_000_000, Date.now(), 270);
+      Object.assign(estimate.models[0], { estimatedReadyAt: Date.now() + 360_000 });
+      await tell(estimate);
+      await says('About 6 minutes until you can chat.');
+      const bar = page.getByRole('progressbar', { name: 'Download progress for Studio One Standard' });
+      expect(await bar.getAttribute('value')).toBe('820000000');
+      expect(await page.locator('.chat-log').getByRole('progressbar').count()).toBe(0);
+      await tell(downloading(820_000_000, Date.now() - 16_000, 270));
+      await says('Waiting for the connection…');
+      await tell(downloading(3_500_000_000));
+      await says('Studio still needs to check the files and start the model.');
+      const verifying = status('verifying');
+      Object.assign(verifying.models[0], { estimatedReadyAt: Date.now() + 25_000 });
+      await tell(verifying);
+      await says('100% downloaded. Studio checks the files before the model can start.');
+      await says('Less than a minute until you can chat.');
+      expect(await bar.count()).toBe(0);
+      await tell(status('loading'));
+      await says('Starting Studio One Standard… You can continue this chat when it’s ready.');
+      expect(await page.getByText(/until you can chat/).count()).toBe(0);
+      expect(await page.getByText('Studio One Standard is ready.').count()).toBe(0);
+      await tell(status('ready', 'local-2b'));
+      await says('Studio One Standard is ready.');
+      await expect.poll(() => box().inputValue()).toBe(DRAFT);
+      expect(await calls('ai.send')).toEqual([]);
+    });
+
+    it('gives a short draft several lines and keeps local model controls together without changing the draft', async () => {
+      await returning(earlier, status('ready', 'local-2b'));
+      await stylePanel();
+      await expect.poll(() => box().inputValue()).toBe(DRAFT);
+      const options = page.getByRole('button', { name: /^Model options/ });
+      await options.waitFor();
+      const thinking = page.getByRole('switch', { name: 'Thinking', exact: true });
+      expect(await thinking.count()).toBe(0);
+      expect((await box().boundingBox())!.height).toBeGreaterThanOrEqual(78);
+      for (const width of [280, 300, 360, 480]) {
+        await page.evaluate(`document.getElementById('root').style.width = '${width}px'`);
+        const row = page.locator('.composer-model-row');
+        const name = row.locator('.composer-model .label');
+        const files = page.getByRole('button', { name: 'Attach files', exact: true });
+        expect((await name.boundingBox())!.width).toBeGreaterThanOrEqual(40);
+        expect((await files.boundingBox())!.y).toBeGreaterThan((await options.boundingBox())!.y);
+        for (const area of [row, page.locator('.composer-foot')]) {
+          const clipped = await area.evaluate('el => el.scrollWidth > el.clientWidth');
+          expect(clipped, 'composer controls at ' + width).toBe(false);
+        }
+      }
+      await options.focus();
+      await options.press('Space');
+      await thinking.waitFor();
+      await options.click();
+      expect(await thinking.count()).toBe(0);
+      expect(await box().inputValue()).toBe(DRAFT);
+      expect(await calls('ai.send')).toEqual([]);
+    });
+
     it.each([
       ['with messages', earlier],
       ['with none', []]
@@ -759,7 +833,9 @@ describe.skipIf(!browserInstalled)('the composer’s model menu (#954)', { timeo
 
       await tell(status('downloading'));
       await says('Downloading Studio One Standard…');
-      await page.getByRole('button', { name: 'View progress', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Manage download', exact: true }).click();
+      expect(await modal()).toEqual({ kind: 'settings', tab: 'ai', editorModel: 'local-2b' });
+      await page.evaluate('so.patch({ modal: null })');
       await tell(status('loading'));
       await says('Starting Studio One Standard… You can continue this chat when it’s ready.');
       // Another size being ready is not this chat's.

@@ -25,9 +25,11 @@ Studio One edits projects. Finding designs on Welcome's **Ask AI** column uses y
 ## Download a local model and start a new chat {#download}
 
 1. The first time you open Studio, **Set up AI** offers **Download local AI**. Choose it. To come back to it later, choose **AI assistant** at the bottom of the Welcome screen, or open **App settings** and choose **AI assistant**.
-2. Studio recommends the size that fits your computer: its memory, and the free space for the download. **Standard** suits everyday edits, **Small** older or smaller computers, and **Large** a computer with memory to spare. Choose **Choose a different size** to pick another. If memory is low, close other apps and check again.
+2. Studio recommends a size based on your computer’s memory and the free space for the download. **Standard** suits everyday edits, **Small** older or smaller computers, and **Large** a computer with memory to spare. Choose **Choose a different size** to pick another. If memory is low, close other apps and check again.
 3. Choose **Download**. The download keeps going while you use Studio, and the **AI assistant** row on Welcome shows how far it has got. You can **Pause** and **Resume** it. If you quit Studio, it pauses and carries on from where it stopped when you resume it. Studio checks every file against the size and checksum it expects before using it.
-4. When the download is in, Studio One starts and new chats in your projects use it. In the editor, start a [new chat](help:history.versions#new-chat) and check that **Studio One** is selected. An existing chat can still use a different model.
+4. In a project, the conversation panel shows the amount downloaded, percentage and estimated download time. When the selected model will start automatically, Studio uses the download speed and file checks to estimate how long until you can chat. At 100%, Studio still needs to check the files and start the model. Wait for the ready message before sending your draft. In the editor, start a [new chat](help:history.versions#new-chat) and check that **Studio One** is selected. An existing chat can still use a different model.
+
+Choose **Use for new chats** to switch to another downloaded size. **Studio One Small** uses Qwen3.5 0.8B, **Studio One Standard** uses Qwen3.5 2B and **Studio One Large** uses Qwen3.5 4B.
 
 The model files come from a public download server with no account or key. Because Studio checks each file itself, a file that was changed or damaged on the way is never used.
 
@@ -47,7 +49,7 @@ Studio keeps your chosen model when the recommendation changes. Use **Free memor
 
 ## Turn off local thinking for faster replies {#thinking}
 
-**Thinking** is on by default. A downloaded model can spend extra time working out what to do before it replies. To try a faster reply, turn off **Thinking** in the chat box before sending your request. Studio remembers your choice for all three model sizes.
+**Thinking** is on by default. A downloaded model can spend extra time working out what to do before it replies. To try a faster reply, open **Model options** under your message and turn off **Thinking** before sending your request. Studio remembers your choice for all three model sizes.
 
 If you use **Automatic**, the switch is called **Local thinking**. It applies only when Studio chooses a downloaded editor model. Automatic can still choose an online model. To keep an edit on this computer, choose the downloaded model directly and leave **Design advice** off.
 
@@ -59,7 +61,7 @@ Check the page and the list of changes after each request. If the assistant chan
 
 ## Keep edits offline or review OpenAI design advice {#advice}
 
-Leave **Design advice** set to **Off** to keep a local edit on this computer. The local editor can run without an OpenAI key. In **Ask** mode it answers questions without requesting design advice.
+Under your message, open **Model options** and leave **Design advice** set to **Off** to keep a local edit on this computer. The local editor can run without an OpenAI key. In **Ask** mode it answers questions without requesting design advice.
 
 For a complex design, you can let the editor ask GPT-6.3 Astra for advice if you have a connection and a saved OpenAI key. **Low** allows one question for the edit. **High** allows up to three. The editor may need fewer or none.
 

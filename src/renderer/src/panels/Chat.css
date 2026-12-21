@@ -81,6 +81,53 @@
   .ai-column:has(.chat-log[data-scrolled]) :is(.chat-head, .remote-chat-head) {
     border-bottom-color: var(--border);
   }
+  .chat-device-progress {
+    flex: none;
+    display: grid;
+    gap: 4px;
+    padding: 10px 16px 12px;
+    border-bottom: 1px solid var(--border);
+    color: var(--text-2);
+    font-size: 12px;
+    line-height: 17px;
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+  }
+  .chat-device-phase,
+  .chat-device-amount,
+  .chat-device-progress.ready {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+  }
+  .chat-device-phase {
+    align-items: flex-start;
+    color: var(--text);
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .chat-device-progress svg {
+    flex: none;
+    width: 15px;
+    height: 15px;
+    margin-top: 1px;
+    color: var(--accent-text);
+  }
+  .chat-device-progress .meter {
+    margin: 4px 0 2px;
+  }
+  .chat-device-amount {
+    justify-content: space-between;
+    font-variant-numeric: tabular-nums;
+  }
+  .chat-device-progress strong {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .chat-device-progress.ready,
+  .chat-device-progress.ready svg {
+    color: var(--green);
+  }
   .chat-title {
     flex: 1;
     min-width: 0;
@@ -1303,6 +1350,25 @@
     color: var(--text);
     overflow-wrap: anywhere;
   }
+  .result-draft {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 10px 10px;
+  }
+  .result-draft .result-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .result-draft p {
+    margin: 4px 0 8px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
   .result-standing {
     margin: 0;
     font-size: 12px;
@@ -2146,6 +2212,38 @@
   .question-text + .question-scope {
     margin-top: -4px;
   }
+  .question-copy {
+    flex: none;
+    display: grid;
+    gap: 10px;
+    font-size: 13px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .question-copy span {
+    display: block;
+    color: var(--text-2);
+    font-size: 12px;
+  }
+  .question-copy p {
+    margin: 0;
+    white-space: pre-wrap;
+    user-select: text;
+  }
+  .question-copy summary {
+    color: var(--text-2);
+    padding-block: 3px;
+  }
+  .question-copy summary:hover {
+    color: var(--text);
+  }
+  .question-copy .question-detail {
+    margin-top: 6px;
+    max-height: none;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
   /* What the app asks the author to allow (#1974): the code or request exactly as written, scrolled within the card. */
   /* Code asked about keeps its own capped, focusable scroller, as a code block does, so the answers stay near. */
   .question-detail {
@@ -2613,11 +2711,11 @@
   .composer textarea {
     display: block;
     width: 100%;
-    min-height: 48px;
+    min-height: clamp(78px, 12vh, 108px);
     max-height: 240px;
     overflow-y: auto;
     overscroll-behavior-y: contain;
-    padding: 4px 12px 4px;
+    padding: 8px 12px;
     border: 0;
     background: transparent;
     resize: none;
@@ -2635,11 +2733,11 @@
   .composer-field textarea {
     position: relative;
   }
-  /* The unused second line of an empty message. Keep the placeholder and the middle of the box clickable. */
+  /* Shortcuts sit at the foot of an empty message. Keep the placeholder and the middle of the box clickable. */
   .composer-shortcuts {
     position: absolute;
     inset-inline-start: 7px;
-    bottom: 0;
+    bottom: 4px;
     display: flex;
     gap: 5px;
   }
@@ -2669,7 +2767,7 @@
   }
   .composer-marks > div {
     box-sizing: border-box;
-    padding: 4px 12px 4px;
+    padding: 8px 12px;
     font-size: 14px;
     line-height: 1.45;
     white-space: pre-wrap;
@@ -2722,6 +2820,56 @@
     }
     .composer-interim {
       color: GrayText;
+    }
+  }
+  .composer-options {
+    border-block-start: 1px solid var(--border);
+    cursor: default;
+  }
+  .composer-model-row {
+    display: flex;
+    align-items: center;
+    padding: 4px 6px 2px;
+    gap: 2px;
+  }
+  .composer-options-trigger {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+    margin-inline-start: auto;
+    white-space: nowrap;
+    border: 0;
+    background: transparent;
+    border-radius: var(--r-sm);
+    padding: 5px 6px;
+    color: var(--text-2);
+    font-size: 12px;
+  }
+  .composer-options-trigger:is(:hover, :focus-visible, [aria-expanded='true']) {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .composer-options-trigger svg {
+    width: 14px;
+    height: 14px;
+    flex: none;
+  }
+  .composer-options-trigger span {
+    margin-inline-start: auto;
+    color: var(--text-3);
+  }
+  .composer-options-trigger[aria-expanded='true'] svg:last-child {
+    transform: rotate(180deg);
+  }
+  @container composer (width < 376px) {
+    .composer-options-trigger span {
+      display: none;
+    }
+  }
+  @container composer (width < 235px) {
+    .composer-options-trigger svg:first-child {
+      display: none;
     }
   }
   .composer-thinking,

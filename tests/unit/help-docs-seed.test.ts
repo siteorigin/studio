@@ -45,6 +45,15 @@ describe('the shipped Help source', () => {
     for (const s of sections) expect(s.article).not.toBe('topic.example');
   });
 
+  it('finds the difference between reading and visual order, local colors, and sample review', () => {
+    const help = compileHelp(corpus);
+    const first = (text: string) => searchHelp(help, { text, locale: 'en' })[0]?.ref;
+    expect(first('screen reader reading order')).toBe('editing.screen-sizes#reading-order');
+    expect(first('section background Tone color')).toBe('editing.first-edits#section-colors');
+    expect(first('review sample content before publishing')).toBe('editing.publishing#sample-content');
+    expect(section('editing.publishing#sample-content').text).toContain('header and footer');
+  });
+
   it('finds the offline editor, its download controls and the separate online advice choice', () => {
     const help = compileHelp(corpus);
     const first = (text: string) => searchHelp(help, { text, locale: 'en' })[0]?.ref;
@@ -63,9 +72,11 @@ describe('the shipped Help source', () => {
     expect(first('OpenAI design advice')).toBe('editing.offline-editor#advice');
     const downloads = section('editing.offline-editor#download').text;
     expect(downloads).toContain('Use for new chats');
-    expect(downloads).toContain('Studio One 2B');
-    expect(downloads).toContain('Studio One 4B');
-    expect(downloads).toContain('Studio One 0.8B');
+    expect(downloads).toContain('Studio One Standard uses Qwen3.5 2B');
+    expect(downloads).toContain('Studio One Large uses Qwen3.5 4B');
+    expect(downloads).toContain('Studio One Small uses Qwen3.5 0.8B');
+    expect(downloads).toContain('estimated download time');
+    expect(downloads).toContain('how long until you can chat');
     expect(downloads).toContain('Resume');
     expect(first('offline model memory target and precision')).toBe('editing.offline-editor#memory');
     const controls = section('editing.offline-editor#memory').text;
@@ -85,7 +96,7 @@ describe('the shipped Help source', () => {
     expect(section('editing.offline-editor#retry').text).toContain('Undo all');
     expect(first('turn off local thinking')).toBe('editing.offline-editor#thinking');
     const thinking = section('editing.offline-editor#thinking').text;
-    for (const phrase of ['on by default', 'all three model sizes', 'Automatic', 'Local thinking', 'Design advice'])
+    for (const phrase of ['on by default', 'Model options', 'all three model sizes', 'Automatic', 'Local thinking', 'Design advice'])
       expect(thinking).toContain(phrase);
   });
 
