@@ -702,7 +702,7 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     const warnings = () => page.locator('.field-warning').allInnerTexts();
     await show(of('plan', 'en_mill'), st, 'part-entry');
     await open('part-entry');
-    expect(await warnings()).toEqual(['Visitors won’t see “The Mill” until the entry it shows gives it a link.']);
+    expect(await warnings()).toEqual(['Visitors won’t see “The Mill” until its collection gives it a link.']);
     // Another card, and a part of this one that shows no button, have nothing to say.
     await show(of('plan', 'en_kiln'), st, 'part-entry');
     expect(await warnings()).toEqual([]);
@@ -711,7 +711,7 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     // The whole section says it once in Content.
     await show({ owner, instancePath: [], nodeId }, st, 'content');
     await open('content');
-    expect(await warnings()).toEqual(['Visitors won’t see “The Mill” until the entry it shows gives it a link.']);
+    expect(await warnings()).toEqual(['Visitors won’t see “The Mill” until its collection gives it a link.']);
   });
 
   it('warns under the choice of what a layout’s button links to (#7032)', async () => {

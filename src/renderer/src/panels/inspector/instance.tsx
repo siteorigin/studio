@@ -1147,7 +1147,7 @@ export function InstanceInspector({
           .filter((b) => b.broken)
           .map((b, i) => (
             <BrokenLink key={`design-${i}`} label={b.label} onGo={b.fed ? undefined : editDesign} go="Edit everywhere…">
-              {b.fed ? 'Its link comes from the entry it shows.' : `Its link is set in the ${noun}’s design.`}
+              {b.fed ? 'Its link comes from its collection.' : `Its link is set in the ${noun}’s design.`}
             </BrokenLink>
           ))}
       </Problems>

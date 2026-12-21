@@ -379,7 +379,7 @@ export function CodePartInspector({
       </Header>
       <SectionLayoutNote parent={parent} def={def} node={inst} partId={partId} />
       <Problems said={noLinkSaid([...unlinked, ...fromEntryUnlinked])}>
-        {fromEntryUnlinked.some((b) => b.broken) && <BrokenLink>Its link comes from the entry it shows.</BrokenLink>}
+        {fromEntryUnlinked.some((b) => b.broken) && <BrokenLink>Its link comes from its collection.</BrokenLink>}
         {unlinked
           .filter((b, i, all) => b.broken && all.findIndex((x) => x.link!.prop === b.link!.prop && x.link!.field === b.link!.field) === i)
           .map(({ label, link: at }) => (

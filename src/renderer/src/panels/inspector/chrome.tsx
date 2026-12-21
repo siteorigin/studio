@@ -391,7 +391,7 @@ export function BrokenLink({
 
 /**
  * In Content, for buttons with no link that have no Link field here, in one note: their `design` sets it (with the way
- * there, when it can be edited), the collection `entry` they show does, or a rule of the component keeps the field out
+ * there, when it can be edited), the collection they show does (`entry`: the entry's own field, or which field the list takes it from), or a rule of the component keeps the field out
  * (`hidden`). `labels` names them where a whole section is selected.
  */
 export function LinkSetElsewhere({
@@ -408,7 +408,7 @@ export function LinkSetElsewhere({
   const many = labels && labels.length > 1;
   const until = {
     design: many ? `they have links in the ${noun}’s design` : `it has a link in the ${noun}’s design`,
-    entry: many ? 'the entries they show give them links' : 'the entry it shows gives it a link',
+    entry: many ? 'their collection gives them links' : 'its collection gives it a link',
     hidden: many ? 'they have links' : 'it has a link'
   }[by];
   return (

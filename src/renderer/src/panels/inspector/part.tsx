@@ -435,7 +435,7 @@ export function PartInspector({
         )}
         {unlinked?.broken && setElsewhere && (
           <BrokenLink onGo={unlinked.fed ? undefined : editEverywhere} go="Edit everywhere…">
-            {unlinked.fed ? 'Its link comes from the entry it shows.' : `Its link is set in the ${noun}’s design.`}
+            {unlinked.fed ? 'Its link comes from its collection.' : `Its link is set in the ${noun}’s design.`}
           </BrokenLink>
         )}
       </Problems>
