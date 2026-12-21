@@ -487,7 +487,9 @@ if (!live && !source) {
           const options = await window.locator('option').allTextContents();
           assert.match(options[0], /^Automatic \((24|64|128)K\)$/u);
           assert.equal(options.length, 5);
-          assert.match(options[4], /^256K tokens \(2[.,]3 GB\)$/u);
+          const cpuBudget = (s) => s.platform === 'win32-x64' && find(s, target).backend !== 'vulkan';
+          if (cpuBudget(await status())) assert.match(options[4], /^256K tokens \(3[.,]2 GB\)$/u);
+          else assert.match(options[4], /^256K tokens \(2[.,]3 GB\)$/u);
           const before = pin(target);
           await window.selectOption('262144');
           await eventually(async () => {
@@ -497,7 +499,8 @@ if (!live && !source) {
             assert.ok(await window.isEnabled());
             assert.equal(await window.inputValue(), '262144');
             const note = await session.win.locator('#editor-context-note').innerText();
-            assert.match(note, /2[.,]3 GB of cache with Studio One Large/u);
+            if (cpuBudget(state)) assert.match(note, /3[.,]2 GB of cache with Studio One Large/u);
+            else assert.match(note, /2[.,]3 GB of cache with Studio One Large/u);
             assert.match(note, /first read can take minutes/u);
             assert.match(note, /Thinking off/u);
           }, 120000);

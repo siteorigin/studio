@@ -103,7 +103,8 @@ export class EditorModelService {
     target = this.memoryTarget,
     window = this.window(memory)
   ) {
-    return editorBuffers(performance, memory, target, editorWorkingMemory(this.deps.platform!, row.target, row.bytes, 'balanced', window));
+    const balanced = editorWorkingMemory(this.deps.platform!, row.target, row.bytes, 'balanced', window, row.backend);
+    return editorBuffers(performance, memory, target, balanced);
   }
   private snapshot(): EditorModelStatus {
     const { platform, downloads } = this.deps;
@@ -119,7 +120,8 @@ export class EditorModelService {
           item.target,
           item.bytes,
           buffers,
-          this.current?.row === item ? contextWindow : this.window(memory)
+          this.current?.row === item ? contextWindow : this.window(memory),
+          item.backend
         )
       };
     });

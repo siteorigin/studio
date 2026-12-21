@@ -5,6 +5,7 @@ import {
   EDITOR_MEMORY_TARGETS,
   editorCacheBytes,
   type EditorContext,
+  type EditorWindow,
   type EditorMemoryTarget,
   type EditorModelAction,
   type EditorModelInfo,
@@ -154,6 +155,8 @@ export function EditorModels({
   const roomFor = (info: EditorModelInfo) => hasRoom(status, info);
   const recommendedTarget = recommendedSize(status);
   const contextModel = status.active ?? ai.editorModel ?? recommendedTarget ?? 'local-4b';
+  const backend = status.models.find(isActive)?.backend;
+  const cacheSize = (window: EditorWindow) => memoryGB(editorCacheBytes(contextModel, window, status.platform ?? undefined, backend));
   const isRecommended = (info: EditorModelInfo) => info.target === recommendedTarget && info.precision === status.recommendedPrecision;
   const isSelected = (info: EditorModelInfo) => info.target === ai.editorModel && info.precision === selectedPrecision;
 
@@ -533,7 +536,7 @@ export function EditorModels({
                         {EDITOR_CONTEXTS.map((value) => (
                           <option key={value} value={value}>
                             {value
-                              ? value / 1024 + 'K tokens (' + memoryGB(editorCacheBytes(contextModel, value)) + ')'
+                              ? value / 1024 + 'K tokens (' + cacheSize(value) + ')'
                               : ai.editorContext
                                 ? 'Automatic'
                                 : 'Automatic (' + status.contextWindow! / 1024 + 'K)'}
@@ -542,10 +545,9 @@ export function EditorModels({
                       </select>
                     </div>
                     <p id="editor-context-note">
-                      The limit includes the request and reply. A full window uses about{' '}
-                      {memoryGB(editorCacheBytes(contextModel, status.contextWindow))} of cache with {localStudentName(contextModel)}. Short
-                      edits use less. For long documents, the first read can take minutes. Keep Thinking off to reuse the cache on
-                      follow-ups. Changing the limit clears the cache and keeps your chat.
+                      The limit includes the request and reply. Allow about {cacheSize(status.contextWindow)} of cache with{' '}
+                      {localStudentName(contextModel)}. Short edits use less. For long documents, the first read can take minutes. Keep
+                      Thinking off to reuse the cache on follow-ups. Changing the limit clears the cache and keeps your chat.
                     </p>
                   </div>
                 )}

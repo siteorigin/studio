@@ -1,6 +1,13 @@
 import { totalmem } from 'node:os';
 import { EDITOR_CONTEXT, editorCacheBytes, type EditorContext, type EditorWindow } from '@shared/editor-models';
-import type { EditorMemory, EditorModelPlatform, EditorBuffers, EditorPerformance, EditorMemoryTarget } from '@shared/editor-models';
+import type {
+  EditorBackend,
+  EditorMemory,
+  EditorModelPlatform,
+  EditorBuffers,
+  EditorPerformance,
+  EditorMemoryTarget
+} from '@shared/editor-models';
 import type { LocalStudent } from '@shared/ai-students';
 
 const GiB = 1024 ** 3;
@@ -58,12 +65,13 @@ export function editorWorkingMemory(
   target: LocalStudent,
   bytes: number,
   buffers: EditorBuffers,
-  window: EditorWindow = EDITOR_CONTEXT
+  window: EditorWindow = EDITOR_CONTEXT,
+  backend?: EditorBackend
 ) {
   const costs = headroom[target][platform === 'darwin-arm64' ? 'mlx' : 'gguf'];
   const extra = costs[buffers === 'compact' ? 0 : buffers === 'balanced' ? 1 : 2];
   // The ordinary estimate already includes 24K at 16 bits.
-  const extended = editorCacheBytes(target, window) - editorCacheBytes(target, EDITOR_CONTEXT);
+  const extended = editorCacheBytes(target, window, platform, backend) - editorCacheBytes(target, EDITOR_CONTEXT);
   return (Math.ceil(((bytes + extended) / GiB + extra) * 4) * GiB) / 4;
 }
 

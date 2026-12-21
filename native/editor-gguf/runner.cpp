@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -55,30 +56,72 @@ constexpr uint32_t capacity(size_t needed) {
 static_assert(capacity(1500 + max_new) == 4096 && capacity(8193) == short_window);
 static_assert(capacity(65537) == 131072 && capacity(131073) == window);
 
-// On a discrete GPU the weights may fit while the longer KV history
-// does not. Keep the layers already loaded and put KV on the host then.
-bool fits_device(ggml_backend_dev_t gpu, llama_model *model, uint32_t size) {
-    if (!gpu || size <= short_window)
-        return gpu != nullptr;
-    size_t available = 0, total = 0;
-    ggml_backend_dev_memory(gpu, &available, &total);
-    const uint64_t per_token = (size <= 131072 ? 17ull : 9ull) * 1024;
-    const auto cache = per_token * size * (llama_model_n_layer(model) == 32 ? 8 : 3) / 8;
-    return available >= cache + (1024ull << 20);
+constexpr uint64_t MiB = 1ull << 20;
+struct CachePlan {
+    ggml_type key, value;
+    bool device;
+    int micro;
+};
+
+// Vulkan reports the remaining application budget after the driver has
+// accounted for the desktop. Allow for the graph, recurrent state and
+// work buffers. Try a smaller batch before reducing precision.
+constexpr CachePlan cache_plan(uint32_t size, int layers, int micro, std::optional<uint64_t> available) {
+    if (size <= short_window)
+        return {GGML_TYPE_F16, GGML_TYPE_F16, available.has_value(), micro};
+    const auto normal = size <= 131072 ? GGML_TYPE_Q8_0 : GGML_TYPE_Q4_0;
+    if (!available && normal == GGML_TYPE_Q8_0) {
+        // On CPU a quantized value forces the slow, non-tiled attention
+        // kernel. Use matrix multiplication and bound the score workspace.
+        return {normal, GGML_TYPE_F16, false, std::min(micro, int(16777216 / size))};
+    }
+    if (available) {
+        for (auto type : {GGML_TYPE_Q8_0, GGML_TYPE_Q4_0}) {
+            if (size > 131072 && type == GGML_TYPE_Q8_0)
+                continue;
+            const auto bytes = (type == GGML_TYPE_Q8_0 ? 17ull : 9ull) * 1024 * size * (layers == 32 ? 8 : 3) / 8;
+            for (int chunk : {512, 256, 128}) {
+                const auto scratch = (chunk == 512 ? 1024 : chunk == 256 ? 640 : 512) * MiB;
+                if (chunk <= micro && *available >= bytes + scratch)
+                    return {type, type, true, chunk};
+            }
+        }
+    }
+    // Keep the GPU layers even when the full history must live on the host.
+    return {normal, normal, false, micro};
 }
+
+// Free device budget after loading the 4B Q6 weights on a 6 GiB GPU.
+static_assert(cache_plan(65536, 32, 256, 1843 * MiB).device);
+static_assert(cache_plan(65536, 32, 256, 1843 * MiB).key == GGML_TYPE_Q8_0);
+static_assert(cache_plan(131072, 32, 256, 1843 * MiB).device);
+static_assert(cache_plan(131072, 32, 256, 1843 * MiB).key == GGML_TYPE_Q4_0);
+static_assert(cache_plan(131072, 32, 256, 4096 * MiB).key == GGML_TYPE_Q8_0);
+static_assert(cache_plan(131072, 24, 256, 1843 * MiB).key == GGML_TYPE_Q8_0);
+static_assert(!cache_plan(262144, 32, 256, 1843 * MiB).device);
+static_assert(cache_plan(65536, 32, 256, std::nullopt).value == GGML_TYPE_F16);
+static_assert(cache_plan(131072, 32, 512, std::nullopt).micro == 128);
+static_assert(cache_plan(262144, 32, 512, std::nullopt).value == GGML_TYPE_Q4_0);
+
 Context open_context(llama_model *m, ggml_backend_dev_t gpu, int micro_batch, uint32_t size) {
+    std::optional<uint64_t> budget;
+    if (gpu) {
+        size_t available = 0, total = 0;
+        ggml_backend_dev_memory(gpu, &available, &total);
+        budget = available <= total ? available : 0;
+    }
+    const auto plan = cache_plan(size, llama_model_n_layer(m), micro_batch, budget);
     auto opts = llama_context_default_params();
     opts.n_ctx = size;
-    if (size > short_window) {
-        opts.type_k = opts.type_v = size <= 131072 ? GGML_TYPE_Q8_0 : GGML_TYPE_Q4_0;
-        // llama.cpp requires flash attention for a quantized value cache.
-        opts.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
-    }
+    opts.type_k = plan.key;
+    opts.type_v = plan.value;
+    if (size > short_window)
+        opts.flash_attn_type = plan.value == GGML_TYPE_F16 ? LLAMA_FLASH_ATTN_TYPE_DISABLED : LLAMA_FLASH_ATTN_TYPE_ENABLED;
     opts.n_batch = batch;
-    opts.n_ubatch = micro_batch;
+    opts.n_ubatch = plan.micro;
     opts.n_seq_max = 1;
     opts.n_threads = opts.n_threads_batch = threads;
-    opts.offload_kqv = fits_device(gpu, m, size);
+    opts.offload_kqv = plan.device;
     opts.op_offload = gpu != nullptr;
     Context ctx(llama_init_from_model(m, opts), llama_free);
     check(ctx && llama_n_ctx(ctx.get()) == size, "context initialization failed");
@@ -253,7 +296,7 @@ Offload choose_gpu(const std::filesystem::path &path) {
             continue;
         size_t available = 0, total = 0;
         ggml_backend_dev_memory(device, &available, &total);
-        const int layers = gpu_layers(bytes, available);
+        const int layers = gpu_layers(bytes, available <= total ? available : 0);
         if (layers && available > maximum) {
             best = {device, layers};
             maximum = available;
