@@ -89,6 +89,10 @@ describe('the selection chip', () => {
     const group = { grip: false, step: 0, lock: false, reveal: true, inspect: true, moves: 3 };
     expect(chipLeast({ ...group, scope: 61.4 })).toBe(chipLeast(group) + 6 + 62);
     expect(chipLeast({ ...group, scope: 0 })).toBe(chipLeast(group));
+    expect(chipLeast({ ...group, inspect: true, editText: true })).toBe(chipLeast({ ...group, inspect: true }) + 25);
+    expect(chipLeast({ ...group, reveal: false, inspect: false, editText: true })).toBe(
+      chipLeast({ ...group, reveal: false, inspect: true })
+    );
   });
 
   it('measures what the name keeps beside it in its compact form, and shortens a part in every card to it', () => {

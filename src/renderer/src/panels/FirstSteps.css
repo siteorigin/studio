@@ -259,23 +259,14 @@
     padding-top: 4px;
     border-top: 1px solid var(--border);
   }
-  /* One line: the title, and "Optional" after it in the quietest type, wrapping under it only when the sidebar is too
-     narrow for both. */
+  /* A reminder alongside the checklist. The separate review in Project health keeps its own count. */
   .gs-samples .gs-step {
-    min-height: 28px;
     padding-block: 5px;
   }
-  .gs-samples-text {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: baseline;
-    column-gap: 6px;
-    row-gap: 0;
-  }
-  .gs-samples-optional {
+  .gs-samples-hint {
     font-size: 12px;
-    line-height: 18px;
-    color: var(--text-3);
+    line-height: 1.4;
+    color: var(--text-2);
   }
   .gs-samples-icon {
     flex: none;
@@ -284,7 +275,7 @@
     width: 16px;
     height: 16px;
     margin-top: 1px;
-    color: var(--text-3);
+    color: var(--accent-text);
   }
   .gs-samples-icon svg {
     width: 14px;

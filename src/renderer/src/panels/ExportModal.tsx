@@ -1149,19 +1149,11 @@ function FailedSyncs({
   );
 }
 
-/** Whether Project health has anything optional to count: suggestions, notes, sample content, or an audit it couldn't do. */
-const healthOptional = (n: HealthNotes) => n.seo + n.other + n.samples > 0 || !!n.seoUnchecked;
+/** Starter content belongs with what visitors would see, ahead of optional suggestions. */
+const healthOptional = (n: HealthNotes) => n.seo + n.other > 0 || !!n.seoUnchecked;
 
-/**
- * Everything else Project health lists, as counted lines with the way there, in two parts (#5946). `due`: the project's
- * own problems and warnings (#4050), with a warning's mark, said as being in Project health, beside what visitors would
- * meet. `optional`: the search and sharing findings and the project's other notes, then the sample content the website
- * still shows, in the words Project health and the status bar count it in, leading to its own list. Each is dealt with
- * in Project health, and none of them stops the export. With nothing to count, there is no line.
- */
-function HealthSummary({ notes, part, disabled }: { notes: HealthNotes; part: 'due' | 'optional'; disabled: boolean }) {
+function HealthSummary({ notes, part, disabled }: { notes: HealthNotes; part: 'due' | 'samples' | 'optional'; disabled: boolean }) {
   const lineId = useId();
-  const sampleId = useId();
   if (part === 'due') {
     const due = healthNotesText({ problems: notes.problems, warnings: notes.warnings, seo: 0, other: 0 });
     if (!due) return null;
@@ -1184,45 +1176,44 @@ function HealthSummary({ notes, part, disabled }: { notes: HealthNotes; part: 'd
       </p>
     );
   }
+  if (part === 'samples') {
+    const samples = sampleItemsText(notes.samples);
+    if (!samples) return null;
+    return (
+      <p className="export-health" data-testid="export-sample-summary">
+        <span id={lineId}>{samples}</span>
+        <button
+          type="button"
+          className="link-btn export-health-go"
+          disabled={disabled}
+          aria-describedby={lineId}
+          onClick={() => setState({ modal: { kind: 'health', section: 'samples' } })}
+        >
+          Review sample content
+          <ChevronRight size={13} aria-hidden />
+        </button>
+      </p>
+    );
+  }
   // A search and AI audit that failed is said after the counts, so a count of the rest never reads as all of it.
   const text = [healthNotesText({ problems: 0, warnings: 0, seo: notes.seo, other: notes.other }), notes.seoUnchecked ? SEO_UNCHECKED : '']
     .filter(Boolean)
     .join(' ');
-  const samples = sampleItemsText(notes.samples);
-  if (!text && !samples) return null;
+  if (!text) return null;
   return (
-    <>
-      {text && (
-        <p className="export-health" data-testid="export-health-summary">
-          <span id={lineId}>{text}</span>
-          <button
-            type="button"
-            className="link-btn export-health-go"
-            disabled={disabled}
-            aria-describedby={lineId}
-            onClick={() => setState({ modal: notes.seo || notes.seoUnchecked ? { kind: 'health', section: 'seo' } : { kind: 'health' } })}
-          >
-            Review in Project health
-            <ChevronRight size={13} aria-hidden />
-          </button>
-        </p>
-      )}
-      {samples && (
-        <p className="export-health" data-testid="export-sample-summary">
-          <span id={sampleId}>{samples}</span>
-          <button
-            type="button"
-            className="link-btn export-health-go"
-            disabled={disabled}
-            aria-describedby={sampleId}
-            onClick={() => setState({ modal: { kind: 'health', section: 'samples' } })}
-          >
-            Review sample content
-            <ChevronRight size={13} aria-hidden />
-          </button>
-        </p>
-      )}
-    </>
+    <p className="export-health" data-testid="export-health-summary">
+      <span id={lineId}>{text}</span>
+      <button
+        type="button"
+        className="link-btn export-health-go"
+        disabled={disabled}
+        aria-describedby={lineId}
+        onClick={() => setState({ modal: notes.seo || notes.seoUnchecked ? { kind: 'health', section: 'seo' } : { kind: 'health' } })}
+      >
+        Review in Project health
+        <ChevronRight size={13} aria-hidden />
+      </button>
+    </p>
   );
 }
 
@@ -3748,12 +3739,14 @@ export function ExportModal() {
                 {/* Behind what visitors would meet, a quieter line of its own: that none of it stops the website going
                     out, then what is optional, named, so a long count of suggestions never reads as work standing
                     between the author and Publish. */}
-                {checks.advisory && (!stopped || checks.optional) && (
+                {((checks.advisory && !stopped) || checks.optional) && (
                   <>
                     {' '}
                     <span className="publish-checks-also is-own-line" data-testid="publish-checks-optional">
                       {[
-                        !stopped && (tab === 'files' ? 'These checks don’t prevent exporting.' : 'These checks don’t prevent publishing.'),
+                        checks.advisory &&
+                          !stopped &&
+                          (tab === 'files' ? 'These checks don’t prevent exporting.' : 'These checks don’t prevent publishing.'),
                         checks.optional
                       ]
                         .filter(Boolean)
@@ -3824,6 +3817,7 @@ export function ExportModal() {
                   flat
                 />
                 {health && <HealthSummary notes={health} part="due" disabled={locked} />}
+                {health && <HealthSummary notes={health} part="samples" disabled={locked} />}
               </VisitorReview>
             )}
             {(noticeNotes.length > 0 ||

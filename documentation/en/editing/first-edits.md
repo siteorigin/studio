@@ -12,7 +12,7 @@ You can change a page by hand: click it on the canvas, then use the toolbar that
 
 ## Edit page content {#edit-text}
 
-To **edit the text** on a page, double-click the words and type. You can keep or cancel the change.
+To **edit the text** on a page, double-click the words and type. You can also select the words and choose **Edit text** on the toolbar above the page. If the first click selects the whole section, click the words again. In a narrow window, look for the pencil.
 
 - **Keep the change:** choose **Done** or click somewhere else. Cmd+Enter (Ctrl+Enter on Windows and Linux) works too, and so does Enter in unformatted text.
 - **Cancel:** press Escape while the caret is in the text. The old words come back.
@@ -21,6 +21,16 @@ You can also click the words to select them and type in the **Inspector**, the p
 
 To take back a change you already kept, choose **Undo** (Cmd+Z, or Ctrl+Z).
 If the words will not open for typing, they may [come from an entry](help:editing.first-edits#named-entry).
+
+## Change the background and text colors of one section {#section-colors}
+
+Select the section and choose **Inspect**. In the style controls, choose **All sizes** unless you want a change at just one width.
+
+- If the section offers **Tone**, try its presets. The colors depend on the theme and palette.
+- For a specific color, open **Appearance** and choose **Background**. Each site color has a swatch. Choose **Custom value** for your own color.
+- Check **Text color** too. In a component such as a price list, the heading, names, prices, descriptions and links can have separate color controls. Check each against the new background in **Preview**.
+
+Choosing a site color for this section links it to that color. Editing the color itself in **Site styles** changes every place that uses it.
 
 ## Change prices or update pricing on a page {#prices}
 

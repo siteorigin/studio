@@ -14,6 +14,12 @@ Ordinary saves update your project on this computer. Open **Publish** and choose
 
 Use **Export files** to [upload website files yourself](help:editing.publishing#website). To let another person continue editing in Studio, choose **Editable project** and [send the ZIP](help:editing.publishing#handoff).
 
+## Review sample content before publishing {#sample-content}
+
+Choose **Review sample content** in **Get started**, or open **Project health**. Replace example text, photos and contact details throughout the site, including the header and footer. Keep only items you want visitors to see.
+
+Use **Preview** to follow the buttons and check their destinations. If you have a contact form, check that you’ve connected a form service. Preview sends are practice.
+
 ## Publish your website online with free hosting and a web address {#first-publish}
 
 You do not need to buy a domain or hosting first. With a free hosting plan that suits your website, you can publish for free at a web address from the host.

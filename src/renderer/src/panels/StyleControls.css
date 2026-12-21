@@ -915,6 +915,17 @@
     outline: 2px solid var(--focus);
     outline-offset: -2px;
   }
+  /* Retain native option names, pointer preview, keyboard navigation and the current checkmark. */
+  .style-select.style-pick option.style-color-option::before {
+    content: '';
+    flex: none;
+    width: 14px;
+    height: 14px;
+    background-color: var(--option-color);
+    border-radius: var(--r-xs);
+    box-shadow: inset 0 0 0 1px var(--border-control);
+    forced-color-adjust: none;
+  }
   .style-select.style-pick option:checked {
     font-weight: 600;
   }

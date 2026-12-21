@@ -435,7 +435,7 @@ export function SelectionChip({
     current.current = 0;
   }, [key]);
   /** Too narrow for everything (a phone frame, many actions), the selection's name is the last thing to give way.
-   *  First Edit with AI and Edit text, which More actions also offers, step out and the labelled buttons keep only their
+   *  First Edit with AI, which More actions also offers, steps out and the labelled buttons keep only their
    *  icon; if the name is still cut, the parent link goes too (Escape still selects the parent); and if it is cut even
    *  then, Move and Duplicate step out into More actions, which offers them too, so the name and the ways back to the
    *  selection (Show, Inspect) keep the room. */
@@ -458,7 +458,9 @@ export function SelectionChip({
       !!text && !!box && text.scrollWidth > text.clientWidth + 1 && box.clientWidth < parseFloat(getComputedStyle(box).maxWidth) - 1;
     const label = ref.current?.querySelector<HTMLElement>('.name .label');
     const link = ref.current?.querySelector<HTMLElement>('.name .of.link');
-    if (compact < 2 && (cut(label) || (compact < 1 && cut(link?.querySelector<HTMLElement>('.ellipsis'), link)))) setCompact(compact + 1);
+    if (quiet && onEditText && !stepped && cut(label)) setCompact(1);
+    else if (compact < 2 && (cut(label) || (compact < 1 && cut(link?.querySelector<HTMLElement>('.ellipsis'), link))))
+      setCompact(compact + 1);
     else if (compact === 2 && cut(label) && ref.current?.querySelector('[data-folds]')) setCompact(3);
     // Roving tab stop: exactly one button is in the Tab order, the last one used. A control that keeps focus while
     // the selection changes under it (Previous or Next item) keeps the Tab stop, wherever the chip's controls now are.
@@ -541,6 +543,7 @@ export function SelectionChip({
       lock: !!lock || lockedOnly,
       reveal: !!onReveal,
       inspect: inspectorHidden,
+      editText: !!onEditText,
       moves: folds ? 0 : (canReorder ? 2 : 0) + (canEdit ? 1 : 0),
       scope: scopeLeast
     });
@@ -732,7 +735,7 @@ export function SelectionChip({
           </span>
         </Tooltip>
       )}
-      {(askHere || (!compact && onEditText) || onReveal || inspectorHidden) && <span className="chip-sep" aria-hidden="true" />}
+      {(askHere || onEditText || onReveal || inspectorHidden) && <span className="chip-sep" aria-hidden="true" />}
       {askHere && (
         <Tooltip label="Edit with AI…" shortcut="askAi">
           <button className="icon-btn" aria-label="Edit with AI…" onClick={() => askAiAbout(selection, true)}>
@@ -740,10 +743,11 @@ export function SelectionChip({
           </button>
         </Tooltip>
       )}
-      {onEditText && !compact && (
-        <Tooltip label="Edit text" state="Double-clicking it works too">
-          <button className="icon-btn" aria-label="Edit text" onClick={onEditText}>
+      {onEditText && (
+        <Tooltip label={stepped ? 'Edit text' : undefined} state="Double-clicking it works too">
+          <button className={`chip-text${stepped ? ' icon-only' : ''}`} aria-label="Edit text" onClick={onEditText}>
             <Pencil />
+            {!stepped && 'Edit text'}
           </button>
         </Tooltip>
       )}
