@@ -57,7 +57,7 @@ const ENTRY = [
   'window.insert = (host, id, off, width) => {',
   "  const el = document.createElement('div');",
   "  el.className = 'offered insert-grid layouts' + (host === 'list' ? ' list' : '');",
-  "  el.style.cssText = 'display: block; width: ' + width + 'px';",
+  "  el.style.cssText = 'display: block; padding: 0; width: ' + width + 'px';",
   '  document.body.append(el);',
   '  const sketch = h(LayoutSketch, { spec: basicSpec(BASICS.find((b) => b.id === id)), off });',
   "  const props = { 'data-layout': id, 'data-refused': off || undefined };",
@@ -271,17 +271,19 @@ describe.skipIf(!browserInstalled)('the quick insert list’s column layouts (#5
       isOnePlace(await drawn(sketch('row')), 'refused in the + popover', '1px', true);
 
       // A card's picture is as tall as its width makes it, up to a limit: one below it, one at it.
-      for (const [host, width, edge] of [
-        ['card', 90, '2px'],
-        ['card', 130, '2px'],
-        ['list', 150, '2px'],
-        ['result', 150, '1px']
+      for (const [host, width, edge, tall] of [
+        ['card', 90, '2px', 45],
+        ['card', 160, '2px', 64],
+        ['list', 150, '2px', 36],
+        ['result', 150, '1px', 36]
       ] as const)
         for (const off of [false, true]) {
           const where = `${off ? 'refused, ' : ''}${host} ${width}px wide`;
           await page.evaluate(`document.querySelectorAll('.offered').forEach((el) => el.remove())`);
           await page.evaluate(`insert('${host}', 'row', ${off}, ${width}); insert('${host}', 'grid', ${off}, ${width})`);
           const at = '[data-layout="row"] .layout-sketch';
+          // Within a pixel: in forced colours a card draws its own border, which narrows its picture.
+          expect(Math.abs((await box(at)).height - tall), where).toBeLessThanOrEqual(1);
           const offered = await drawn(at);
           isOnePlace(offered, where, off ? '1px' : edge, off);
           expect(offered.look, where).toEqual((await drawn('[data-layout="grid"] .layout-sketch')).look);
