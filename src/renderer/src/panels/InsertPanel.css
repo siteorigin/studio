@@ -1458,7 +1458,7 @@
      draw their plain blocks softer (--sketch-plain, set there). A host's highlighted layout takes the accent's ink
      (--sketch-lit). A refused one is drawn, not faded (tokens.css): its marks are outlines in the unavailable ink
      (--sketch-off, 3:1), so its shape still reads where it can be dragged and it never looks like one on offer. A mark
-     drawn on a tint of the ink rather than on the ground (the pinned block and its pin, the empty Grid's edges) takes
+     drawn on a tint of the ink rather than on the ground (the pinned block and its pin, an empty layout's edges) takes
      the firmer ink, --sketch-firm, so it keeps 3:1 there too. */
   .layout-sketch {
     --sketch-ink: color-mix(in srgb, var(--text-3) 78%, var(--panel-2));
@@ -1521,9 +1521,9 @@
   .layout-sketch.off i.pinned svg {
     fill: var(--sketch-firm);
   }
-  /* A plain Grid goes in with no cells: its places are open, dashed areas waiting for content, as an empty section's
-     sketch draws its own, each with a quiet tint inside and a firm dashed edge (2px on a card). Refused, they lose the
-     tint and thin to a 1px edge in the unavailable ink, as every refused sketch is outline alone. */
+  /* A plain Grid or a Row goes in with nothing in it: its places are open, dashed areas waiting for content, as an
+     empty section's sketch draws its own, each with a quiet tint inside and a firm dashed edge (2px on a card). Refused,
+     they lose the tint and thin to a 1px edge in the unavailable ink, as every refused sketch is outline alone. */
   .layout-sketch.empty i {
     background: color-mix(in srgb, var(--sketch-ink) 16%, transparent);
     box-shadow: none;
@@ -1543,13 +1543,13 @@
   .layout-sketch i.track {
     border-radius: 1px;
   }
-  /* A Row: items side by side at the start, each as wide as its content. */
+  /* A Row goes in empty too: one open place across its full width, half as tall as the picture. */
   .layout-sketch.row {
     display: flex;
     align-items: center;
   }
   .layout-sketch.row i {
-    flex: none;
+    flex: 1;
     height: 50%;
   }
   /* Forced colours flatten the sketch's ground and drop its edge: its marks take the text colour on the window's,

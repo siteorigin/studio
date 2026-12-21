@@ -24,14 +24,11 @@ const PIN = (
 export function LayoutSketch({ spec, off = false }: { spec: InsertSpec; off?: boolean }) {
   const shape = layoutShape(spec);
   if (!shape) return null;
-  // A Row's items are as wide as their content, packed at the start with the rest of the row empty, so it never reads
-  // as columns that fill it.
+  // A Row goes in empty: one open place across it, drawn as the plain Grid's are, so it never reads as a column.
   if (shape.kind === 'row')
     return (
-      <span className={`layout-sketch row${off ? ' off' : ''}`} aria-hidden="true">
-        <i style={{ width: '26%' }} />
-        <i style={{ width: '16%' }} />
-        <i style={{ width: '21%' }} />
+      <span className={`layout-sketch row empty${off ? ' off' : ''}`} aria-hidden="true">
+        <i />
       </span>
     );
   // One row of cells takes a track each, as wide as its share, so the gaps fall only between cells: on twelve tracks the

@@ -37,6 +37,7 @@ const ENTRY = [
   "import { createRoot } from 'react-dom/client';",
   "import { flushSync } from 'react-dom';",
   `import { QuickInsert } from ${src('renderer/src/panels/QuickInsert')};`,
+  `import { LayoutSketch } from ${src('renderer/src/panels/LayoutSketch')};`,
   `import { BASICS, COLUMN_LAYOUTS, basicHay, basicSpec, searchedAs } from ${src('shared/insert-search')};`,
   'window.so = { closed: [], chosen: [] };',
   'window.mount = ({ layouts = 10, elements = true, refuse = null } = {}) => {',
@@ -51,6 +52,13 @@ const ENTRY = [
   '    onChoose: (it) => { window.so.chosen.push(it.key); if (refuse) { refused = refuse; render(); } },',
   '    onClose: (back) => { window.so.closed.push(back); root.unmount(); } })));',
   '  render();',
+  '};',
+  // A layout's card, as Insert's Column layouts draw it.
+  'window.card = (id, off) => {',
+  "  const el = document.createElement('div');",
+  "  el.style.width = '130px';",
+  '  document.body.append(el);',
+  "  flushSync(() => createRoot(el).render(h('div', { className: 'insert-tile layout', 'data-refused': off || undefined }, h(LayoutSketch, { spec: basicSpec(BASICS.find((b) => b.id === id)), off }))));",
   '};'
 ].join('\n');
 
@@ -168,7 +176,7 @@ describe.skipIf(!browserInstalled)('the quick insert list’s column layouts (#5
       '.qi-tile',
       `(els) => els.map((el) => [...el.querySelectorAll('.layout-sketch > i:not(.track)')].map((i) => Math.round(i.getBoundingClientRect().width * 10) / 10))`
     );
-    expect(cells.map((c) => c.length)).toEqual([2, 3, 4, 2, 2, 2, 1, 4, 3, 4]);
+    expect(cells.map((c) => c.length)).toEqual([2, 3, 4, 2, 2, 2, 1, 4, 1, 4]);
     expect(cells[3][0]).toBeLessThan(cells[3][1]);
     expect(cells[4][0]).toBeGreaterThan(cells[4][1]);
     expect(cells[3][0]).toBeCloseTo(cells[4][1], 0);
@@ -184,6 +192,57 @@ describe.skipIf(!browserInstalled)('the quick insert list’s column layouts (#5
     expect(await highlighted()).toBe('2 columns');
     expect(await lit()).toBe('2 columns');
   });
+
+  for (const appearance of ['light', 'dark'] as const)
+    it(`draws a Row as one open, dashed place across the sketch, as the empty Grid's are (${appearance})`, async () => {
+      type Drawn = { cells: number; left: number; right: number; middle: number; tall: number; look: string[] };
+      // How far the sketch's marks sit from its inner box (0 when they span it), how tall they are in it, and their look.
+      const drawn = (selector: string) =>
+        on<Drawn>(
+          selector,
+          `(el) => {
+            const cells = [...el.querySelectorAll('i')];
+            const s = getComputedStyle(el);
+            const r = el.getBoundingClientRect();
+            const a = cells[0].getBoundingClientRect();
+            const b = cells.at(-1).getBoundingClientRect();
+            const c = getComputedStyle(cells[0]);
+            const inner = r.height - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom);
+            return {
+              cells: cells.length,
+              left: a.left - r.left - parseFloat(s.paddingLeft),
+              right: r.right - parseFloat(s.paddingRight) - b.right,
+              middle: (a.top + a.bottom - r.top - r.bottom) / 2,
+              tall: a.height / inner,
+              look: [c.outlineStyle, c.outlineWidth, c.outlineColor, c.backgroundColor, c.boxShadow]
+            };
+          }`
+        );
+      const isOnePlace = (row: Drawn, where: string) => {
+        expect(row.cells, where).toBe(1);
+        for (const off of [row.left, row.right, row.middle]) expect(off, where).toBeCloseTo(0, 1);
+        expect(row.tall, where).toBeCloseTo(0.5, 1);
+        expect(row.look[0], where).toBe('dashed');
+      };
+      const tile = (id: string) => `.qi-tile:nth-child(${BASICS.filter((b) => b.layout).findIndex((b) => b.id === id) + 1}) .layout-sketch`;
+
+      await open({ appearance });
+      const row = await drawn(tile('row'));
+      isOnePlace(row, 'the + popover');
+      expect(row.look).toEqual((await drawn(tile('grid'))).look);
+
+      for (const off of [false, true]) {
+        await page.evaluate(`document.querySelectorAll('.insert-tile').forEach((el) => el.parentElement.remove())`);
+        await page.evaluate(`card('row', ${off}); card('grid', ${off})`);
+        const card = await drawn('.insert-tile .layout-sketch.row');
+        isOnePlace(card, off ? 'a refused card' : 'a card');
+        expect(card.look).toEqual((await drawn('.insert-tile .layout-sketch:not(.row)')).look);
+        expect(card.look[1]).toBe(off ? '1px' : '2px');
+      }
+
+      await search().fill('row');
+      isOnePlace(await drawn('.qi-mini .layout-sketch.row'), 'search');
+    });
 
   it('spaces each icon from its name, and lines the heading, the icons, the field’s glyph and its words up with the rows', async () => {
     await open();
