@@ -53,12 +53,15 @@ const ENTRY = [
   '    onClose: (back) => { window.so.closed.push(back); root.unmount(); } })));',
   '  render();',
   '};',
-  // A layout's card, as Insert's Column layouts draw it.
-  'window.card = (id, off, width) => {',
+  // A layout where Insert offers it: a card, a row of its narrow list, or a search result, as InsertPanel marks each up.
+  'window.insert = (host, id, off, width) => {',
   "  const el = document.createElement('div');",
-  "  el.style.width = width + 'px';",
+  "  el.className = 'offered insert-grid layouts' + (host === 'list' ? ' list' : '');",
+  "  el.style.cssText = 'display: block; width: ' + width + 'px';",
   '  document.body.append(el);',
-  "  flushSync(() => createRoot(el).render(h('div', { className: 'insert-tile layout', 'data-layout': id, 'data-refused': off || undefined }, h(LayoutSketch, { spec: basicSpec(BASICS.find((b) => b.id === id)), off }))));",
+  '  const sketch = h(LayoutSketch, { spec: basicSpec(BASICS.find((b) => b.id === id)), off });',
+  "  const props = { 'data-layout': id, 'data-refused': off || undefined };",
+  "  flushSync(() => createRoot(el).render(host === 'result' ? h('div', { className: 'insert-result', ...props }, h('span', { className: 'insert-thumb layout' }, sketch)) : h('div', { className: 'insert-tile basic layout', ...props }, sketch)));",
   '};'
 ].join('\n');
 
@@ -193,10 +196,16 @@ describe.skipIf(!browserInstalled)('the quick insert list’s column layouts (#5
     expect(await lit()).toBe('2 columns');
   });
 
-  for (const appearance of ['light', 'dark'] as const)
-    it(`draws a Row as one open, dashed place across the sketch, as the empty Grid's are (${appearance})`, async () => {
-      type Drawn = { cells: number; left: number; right: number; middle: number; tall: number; look: string[] };
-      // How far the sketch's marks sit from its inner box (0 when they span it), how tall they are in it, and their look.
+  for (const [mode, appearance, dir, forced] of [
+    ['light', 'light', 'ltr', false],
+    ['dark', 'dark', 'ltr', false],
+    ['right to left', 'light', 'rtl', false],
+    ['forced colours', 'light', 'ltr', true]
+  ] as const)
+    it(`draws a Row as one open, dashed place across the sketch, as the empty Grid's are (${mode})`, async () => {
+      type Drawn = { cells: number; left: number; right: number; middle: number; tall: number; look: string[]; lit: string };
+      // How far the sketch's marks sit from its inner box (0 when they span it), how tall they are in it, their look, and
+      // the edge's colour in a highlighted sketch.
       const drawn = (selector: string) =>
         on<Drawn>(
           selector,
@@ -207,53 +216,86 @@ describe.skipIf(!browserInstalled)('the quick insert list’s column layouts (#5
             const a = cells[0].getBoundingClientRect();
             const b = cells.at(-1).getBoundingClientRect();
             const c = getComputedStyle(cells[0]);
-            const inner = r.height - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom);
+            const inset = (side) => parseFloat(s['padding' + side]) + parseFloat(s['border' + side + 'Width']);
+            const top = r.top + inset('Top');
+            const bottom = r.bottom - inset('Bottom');
+            const probe = document.createElement('b');
+            probe.style.cssText = 'position: absolute; forced-color-adjust: none; color: color-mix(in srgb, var(--sketch-lit) 70%, var(--text))';
+            el.append(probe);
+            const lit = ${forced} ? '' : getComputedStyle(probe).color;
+            probe.remove();
             return {
               cells: cells.length,
-              left: a.left - r.left - parseFloat(s.paddingLeft),
-              right: r.right - parseFloat(s.paddingRight) - b.right,
-              middle: (a.top + a.bottom - r.top - r.bottom) / 2,
-              tall: a.height / inner,
-              look: [c.outlineStyle, c.outlineWidth, c.outlineColor, c.backgroundColor, c.boxShadow]
+              left: Math.min(a.left, b.left) - r.left - inset('Left'),
+              right: r.right - inset('Right') - Math.max(a.right, b.right),
+              middle: (a.top + a.bottom - top - bottom) / 2,
+              tall: a.height / (bottom - top),
+              look: [c.outlineStyle, c.outlineWidth, c.outlineOffset, c.outlineColor, c.backgroundColor, c.boxShadow],
+              lit
             };
           }`
         );
-      // One place, open: dashed, with no solid edge, and with no tint inside when it is refused. A small sketch's 1.5px
-      // edge computes to 1px here, as the browser floors it to whole pixels.
+      // One place, open: dashed inside its own box, with no solid edge, and a light tint inside, or none when it is refused.
+      // A small sketch's 1.5px edge computes to 1px here, as the browser floors it to whole pixels.
       const isOnePlace = (row: Drawn, where: string, edge: string, off = false) => {
         expect(row.cells, where).toBe(1);
         for (const gap of [row.left, row.right, row.middle]) expect(gap, where).toBeCloseTo(0, 1);
         expect(row.tall, where).toBeCloseTo(0.5, 1);
-        const [style, width, , fill, shadow] = row.look;
+        const [style, width, offset, , fill, shadow] = row.look;
         expect([style, width, shadow], where).toEqual(['dashed', edge, 'none']);
-        expect(fill === 'rgba(0, 0, 0, 0)', where).toBe(off);
+        expect(parseFloat(offset), where).toBeLessThan(0);
+        const tint = fill === 'rgba(0, 0, 0, 0)' ? 0 : Number(/\/ ([\d.]+)\)$/.exec(fill)?.[1] ?? 1);
+        if (off) expect(tint, where).toBe(0);
+        else expect(tint, where).toBeCloseTo(0.16, 2);
       };
-      const option = (id: string) => `[role="option"][data-key="e:${id}"] .layout-sketch`;
+      const option = (id: string) => `[role="option"][data-key="e:${id}"]`;
+      const sketch = (id: string) => `${option(id)} .layout-sketch`;
+      const isLit = (row: Drawn, where: string) => {
+        if (!forced) expect(row.look[3], where).toBe(row.lit);
+      };
+      const start = () => open({ appearance, dir, refuse: 'Not here.' });
+      const refuse = async () => {
+        await page.locator(option('row')).click();
+        await page.locator(`${option('row')}[aria-disabled="true"]`).waitFor();
+      };
+      if (forced) await page.emulateMedia({ forcedColors: 'active' });
 
-      await open({ appearance, refuse: 'Not here.' });
-      const row = await drawn(option('row'));
+      await start();
+      const row = await drawn(sketch('row'));
       isOnePlace(row, 'the + popover', '1px');
-      expect(row.look).toEqual((await drawn(option('grid'))).look);
-      await page.locator('[role="option"][data-key="e:row"]').click();
-      await page.locator('[role="option"][data-key="e:row"][aria-disabled="true"]').waitFor();
-      isOnePlace(await drawn(option('row')), 'refused in the + popover', '1px', true);
+      expect(row.look).toEqual((await drawn(sketch('grid'))).look);
+      if (!forced) expect(row.look[3]).not.toBe(row.lit);
+      await page.locator(option('row')).hover();
+      isLit(await drawn(sketch('row')), 'highlighted in the + popover');
+      await refuse();
+      isOnePlace(await drawn(sketch('row')), 'refused in the + popover', '1px', true);
 
       // A card's picture is as tall as its width makes it, up to a limit: one below it, one at it.
-      for (const width of [90, 130])
+      for (const [host, width, edge] of [
+        ['card', 90, '2px'],
+        ['card', 130, '2px'],
+        ['list', 150, '2px'],
+        ['result', 150, '1px']
+      ] as const)
         for (const off of [false, true]) {
-          await page.evaluate(`document.querySelectorAll('.insert-tile').forEach((el) => el.parentElement.remove())`);
-          await page.evaluate(`card('row', ${off}, ${width}); card('grid', ${off}, ${width})`);
-          const card = await drawn('[data-layout="row"] .layout-sketch');
-          isOnePlace(card, `a ${off ? 'refused ' : ''}card ${width}px wide`, off ? '1px' : '2px', off);
-          expect(card.look).toEqual((await drawn('[data-layout="grid"] .layout-sketch')).look);
+          const where = `${off ? 'refused, ' : ''}${host} ${width}px wide`;
+          await page.evaluate(`document.querySelectorAll('.offered').forEach((el) => el.remove())`);
+          await page.evaluate(`insert('${host}', 'row', ${off}, ${width}); insert('${host}', 'grid', ${off}, ${width})`);
+          const at = '[data-layout="row"] .layout-sketch';
+          const offered = await drawn(at);
+          isOnePlace(offered, where, off ? '1px' : edge, off);
+          expect(offered.look, where).toEqual((await drawn('[data-layout="grid"] .layout-sketch')).look);
+          if (off) continue;
+          if (host === 'result') await page.evaluate(`document.querySelector('[data-layout="row"]').classList.add('active')`);
+          else await page.locator('[data-layout="row"]').hover();
+          isLit(await drawn(at), `highlighted, ${where}`);
         }
 
-      await open({ appearance, refuse: 'Not here.' });
+      await start();
       await search().fill('row');
-      isOnePlace(await drawn(option('row')), 'search', '1px');
-      await page.locator('[role="option"][data-key="e:row"]').click();
-      await page.locator('[role="option"][data-key="e:row"][aria-disabled="true"]').waitFor();
-      isOnePlace(await drawn(option('row')), 'refused in search', '1px', true);
+      isOnePlace(await drawn(sketch('row')), 'search', '1px');
+      await refuse();
+      isOnePlace(await drawn(sketch('row')), 'refused in search', '1px', true);
     });
 
   it('spaces each icon from its name, and lines the heading, the icons, the field’s glyph and its words up with the rows', async () => {
