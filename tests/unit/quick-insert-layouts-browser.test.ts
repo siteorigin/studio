@@ -54,11 +54,11 @@ const ENTRY = [
   '  render();',
   '};',
   // A layout's card, as Insert's Column layouts draw it.
-  'window.card = (id, off) => {',
+  'window.card = (id, off, width) => {',
   "  const el = document.createElement('div');",
-  "  el.style.width = '130px';",
+  "  el.style.width = width + 'px';",
   '  document.body.append(el);',
-  "  flushSync(() => createRoot(el).render(h('div', { className: 'insert-tile layout', 'data-refused': off || undefined }, h(LayoutSketch, { spec: basicSpec(BASICS.find((b) => b.id === id)), off }))));",
+  "  flushSync(() => createRoot(el).render(h('div', { className: 'insert-tile layout', 'data-layout': id, 'data-refused': off || undefined }, h(LayoutSketch, { spec: basicSpec(BASICS.find((b) => b.id === id)), off }))));",
   '};'
 ].join('\n');
 
@@ -218,30 +218,42 @@ describe.skipIf(!browserInstalled)('the quick insert list’s column layouts (#5
             };
           }`
         );
-      const isOnePlace = (row: Drawn, where: string) => {
+      // One place, open: dashed, with no solid edge, and with no tint inside when it is refused. A small sketch's 1.5px
+      // edge computes to 1px here, as the browser floors it to whole pixels.
+      const isOnePlace = (row: Drawn, where: string, edge: string, off = false) => {
         expect(row.cells, where).toBe(1);
-        for (const off of [row.left, row.right, row.middle]) expect(off, where).toBeCloseTo(0, 1);
+        for (const gap of [row.left, row.right, row.middle]) expect(gap, where).toBeCloseTo(0, 1);
         expect(row.tall, where).toBeCloseTo(0.5, 1);
-        expect(row.look[0], where).toBe('dashed');
+        const [style, width, , fill, shadow] = row.look;
+        expect([style, width, shadow], where).toEqual(['dashed', edge, 'none']);
+        expect(fill === 'rgba(0, 0, 0, 0)', where).toBe(off);
       };
-      const tile = (id: string) => `.qi-tile:nth-child(${BASICS.filter((b) => b.layout).findIndex((b) => b.id === id) + 1}) .layout-sketch`;
+      const option = (id: string) => `[role="option"][data-key="e:${id}"] .layout-sketch`;
 
-      await open({ appearance });
-      const row = await drawn(tile('row'));
-      isOnePlace(row, 'the + popover');
-      expect(row.look).toEqual((await drawn(tile('grid'))).look);
+      await open({ appearance, refuse: 'Not here.' });
+      const row = await drawn(option('row'));
+      isOnePlace(row, 'the + popover', '1px');
+      expect(row.look).toEqual((await drawn(option('grid'))).look);
+      await page.locator('[role="option"][data-key="e:row"]').click();
+      await page.locator('[role="option"][data-key="e:row"][aria-disabled="true"]').waitFor();
+      isOnePlace(await drawn(option('row')), 'refused in the + popover', '1px', true);
 
-      for (const off of [false, true]) {
-        await page.evaluate(`document.querySelectorAll('.insert-tile').forEach((el) => el.parentElement.remove())`);
-        await page.evaluate(`card('row', ${off}); card('grid', ${off})`);
-        const card = await drawn('.insert-tile .layout-sketch.row');
-        isOnePlace(card, off ? 'a refused card' : 'a card');
-        expect(card.look).toEqual((await drawn('.insert-tile .layout-sketch:not(.row)')).look);
-        expect(card.look[1]).toBe(off ? '1px' : '2px');
-      }
+      // A card's picture is as tall as its width makes it, up to a limit: one below it, one at it.
+      for (const width of [90, 130])
+        for (const off of [false, true]) {
+          await page.evaluate(`document.querySelectorAll('.insert-tile').forEach((el) => el.parentElement.remove())`);
+          await page.evaluate(`card('row', ${off}, ${width}); card('grid', ${off}, ${width})`);
+          const card = await drawn('[data-layout="row"] .layout-sketch');
+          isOnePlace(card, `a ${off ? 'refused ' : ''}card ${width}px wide`, off ? '1px' : '2px', off);
+          expect(card.look).toEqual((await drawn('[data-layout="grid"] .layout-sketch')).look);
+        }
 
+      await open({ appearance, refuse: 'Not here.' });
       await search().fill('row');
-      isOnePlace(await drawn('.qi-mini .layout-sketch.row'), 'search');
+      isOnePlace(await drawn(option('row')), 'search', '1px');
+      await page.locator('[role="option"][data-key="e:row"]').click();
+      await page.locator('[role="option"][data-key="e:row"][aria-disabled="true"]').waitFor();
+      isOnePlace(await drawn(option('row')), 'refused in search', '1px', true);
     });
 
   it('spaces each icon from its name, and lines the heading, the icons, the field’s glyph and its words up with the rows', async () => {
