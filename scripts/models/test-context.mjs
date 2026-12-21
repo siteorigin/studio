@@ -13,7 +13,8 @@ const [file, engine, ...args] = process.argv.slice(2);
 const benchmark = args[0] === '--benchmark';
 if (benchmark) args.shift();
 const long = args[0]?.startsWith('--long=') ? Number(args.shift().slice(7)) : undefined;
-if (long !== undefined) assert.ok(!benchmark && [64, 128, 256].includes(long), 'Expected --long=64, --long=128 or --long=256');
+if (long !== undefined)
+  assert.ok(!benchmark && [64, 128, 160, 192, 224, 256].includes(long), 'Expected --long with a 64, 128, 160, 192, 224 or 256K allocation');
 const tokenizer = Qwen35Tokenizer.fromJSON(readFileSync(file, 'utf8'));
 const tools = [
   {
@@ -105,6 +106,7 @@ async function measure(rows) {
 async function chat() {
   const messages = fixture(80);
   const first = await run(prompt(messages), 'start', 1100);
+  assert.equal(first.cached, 0);
   const { calls } = parseQwen35Reply(tokenizer.decode(first.tokens), tools, true);
   assert.deepEqual(calls, [{ name: 'read_page', arguments: { pageId: 'home' } }]);
   messages.push(
@@ -180,6 +182,9 @@ try {
   if (long) {
     assert.equal(hello.context, 262144);
     samples.push(await large(long * 1024));
+    // The big allocation and any different weight placement must give
+    // way to an independent short conversation using this same process.
+    samples.push({ chat: await chat() });
   } else
     for (const rows of benchmark ? [80, 500] : [80]) {
       if (benchmark) await measure(rows);
