@@ -142,11 +142,11 @@ json generate(const json &request, Turn &turn, llama_model *model, ggml_backend_
     const auto limit = number(request.at("limit"), 1, max_new);
     const auto &prompt = request.at("prompt");
     check(prompt.is_array() && !prompt.empty() && prompt.size() + limit <= window, "prompt exceeds context");
-    // The app can suggest the end of the stable tool definitions in an
-    // active chat. A suggested boundary is never evidence of a prefix match.
+    // The app can suggest the end of stable tools or prior messages.
+    // A suggested boundary is never evidence of a prefix match.
     const size_t anchor = chat ? number(request.at("chatCheckpoint"), 0, int(prompt.size())) : 0;
     const size_t tail = prompt.size() > 128 ? prompt.size() - 128 : 0;
-    const size_t target = anchor >= 1024 && prompt.size() <= short_window ? std::min(tail, anchor) : tail;
+    const size_t target = anchor >= 1024 ? std::min(tail, anchor) : tail;
     std::vector<llama_token> tokens;
     tokens.reserve(prompt.size());
     for (const auto &v : prompt)

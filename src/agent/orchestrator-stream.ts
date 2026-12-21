@@ -136,7 +136,7 @@ export async function streamStep(
       const outgoing: CanonicalModelRequest = {
         ...request,
         ...(attempt.constrainedJson && !attempt.ask ? { edits: true } : {}),
-        ...(ad.onDevice && !teacher ? { localChat: { opening: run.transcript.opening, id: run.conversationId } } : {})
+        ...(ad.onDevice && !teacher ? { localChat: { opening: run.transcript.opening, id: run.conversationId, ask: attempt.ask } } : {})
       };
       const send = (note?: (n: AdapterNote) => void): AsyncIterable<ModelEvent> =>
         refused

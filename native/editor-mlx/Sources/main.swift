@@ -118,11 +118,11 @@ private func generate(_ request: Request, _ model: Qwen35Model, _ buffers: Buffe
     // Use the same chunk boundaries as Qwen35Model.prepare. Save the last
     // boundary before the final instruction and re-evaluate any changed tail.
     if request.toolContext != nil || size > shortWindow, text.tokens.size > chunk, request.prompt.count >= 1024 {
-        // Prefer the stable tool block on short chats. A suggested
-        // position only affects where to save, never whether to resume.
+        // The app can identify a stable tool block or completed chat.
+        // Its hint only affects where to save, never whether to resume.
         let tail = request.prompt.count - 128
         let anchor = request.chatCheckpoint ?? 0
-        let target = anchor >= 1024 && request.prompt.count <= shortWindow ? min(tail, anchor) : tail
+        let target = anchor >= 1024 ? min(tail, anchor) : tail
         let stride = settings.prefill.chunkLength(forChunking: text.tokens.size - 1)!
         let processed = try settings.prefill.forEachChunk(total: text.tokens.size) { range in
             _ = model(text[.newAxis, range], cache: cache, state: nil)

@@ -554,6 +554,25 @@ describe('the token pipe to a verified native model', () => {
     }
   );
 
+  it.each([1600, 65_000])('keeps completed chat history ahead of changing editor context at %i tokens', async (n) => {
+    const { runtime, open, encode } = setup(30_000, { ...plan, windowTokens: 131072 });
+    const engine = mockNative('mlx');
+    engine.supportsToolContext = engine.supportsChatContext = true;
+    open.mockResolvedValue(engine);
+    const ask: DeviceInput = { ...input(), localChat: { opening: {}, id: 'a', ask: true } };
+    ask.tools.push({ type: 'function', function: { name: 'read_page', description: 'Read a page.', parameters: {} } });
+    ask.messages.unshift({ role: 'system', content: 'Read only.' });
+    const ids = [...Array<number>(n - 1).fill(1), 248046, ...Array<number>(2000).fill(2), 248046, 198, 248045, 77091, 198];
+    encode.mockReturnValue(ids);
+    try {
+      await collect(runtime.generate(ask, signal()));
+      expect(engine.generate.mock.calls[0].slice(3)).toEqual(['start', n]);
+      expect(encode).toHaveBeenCalledTimes(1);
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it('sends a checkpoint position alone and requires the pending tool receipt even inside a chat', async () => {
     const { runtime, open, decode, encode } = setup(30_000);
     const engine = mockNative('mlx');

@@ -218,12 +218,17 @@ export class EditorRuntime implements LoadedEditor {
     const generate = async (session: NativeSession) => {
       if (!session.supportsToolContext || !context || !input) return session.generate(prompt, limit, signal);
       if (session.supportsChatContext && input.localChat) {
-        // wireOrder keeps existing tools ahead of newly opened ones and
-        // puts request_tools last. Even a live schema can be identical
-        // across requests. Only suggest a boundary, then native compares
-        // every token. On long prompts prefer a checkpoint near the tail.
-        let checkpoint = 0;
-        if (prompt.length >= 1024 && prompt.length <= EDITOR_CONTEXT && input.tools.length) {
+        // On a question or a follow-up, keep the system and prior chat.
+        // The final user message includes this request's editor context,
+        // which changes even when its instructions and tools don't. The
+        // previous end marker is only a hint. Native checks every token.
+        const user = input.messages.at(-1)?.role === 'user';
+        const history = user && (input.localChat.ask || context === 'continue' || input.messages.length > 2 || !input.tools.length);
+        const end = history ? prompt.lastIndexOf(QWEN35_EOS) : -1;
+        let checkpoint = end > 0 ? prompt.lastIndexOf(QWEN35_EOS, end - 1) + 1 : 0;
+        // For short edits, wireOrder keeps existing tools ahead of newly
+        // opened ones, with the shrinking request_tools menu at the end.
+        if (checkpoint < 1024 && prompt.length >= 1024 && prompt.length <= EDITOR_CONTEXT && input.tools.length) {
           const menu = input.tools.at(-1)?.function.name === 'request_tools' ? input.tools.slice(0, -1) : input.tools;
           const ids = await this.tokens(signal, { encode: renderToolPrefix(menu) });
           if (Array.isArray(ids) && ids.length < prompt.length) checkpoint = ids.length;
