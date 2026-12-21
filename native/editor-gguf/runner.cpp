@@ -25,6 +25,7 @@ namespace {
 using json = nlohmann::json;
 constexpr int window = 262144, short_window = 24576, max_new = 1024, batch = 512;
 const int threads = static_cast<int>(std::clamp(std::thread::hardware_concurrency() / 2, 1u, 6u));
+constexpr int vocabulary = 248320;
 constexpr llama_token eos = 248046, pad = 248044, tool_start = 248058, tool_end = 248059;
 using Model = std::unique_ptr<llama_model, decltype(&llama_model_free)>;
 using Context = std::unique_ptr<llama_context, decltype(&llama_free)>;
@@ -64,10 +65,19 @@ struct CachePlan {
     int micro;
 };
 
+constexpr uint64_t attention_bytes(uint32_t size, int layers, ggml_type type) {
+    const auto per_token = (type == GGML_TYPE_Q8_0 ? 17ull : 9ull) * 1024;
+    return per_token * size * (layers == 32 ? 8 : 3) / 8;
+}
+constexpr auto max_attention = attention_bytes(window, 32, GGML_TYPE_Q4_0);
+constexpr auto min_workspace = 512 * MiB, min_host_output_workspace = 192 * MiB;
+static_assert(max_attention == 2304 * MiB);
+
 // Vulkan reports the remaining application budget after the driver has
 // accounted for the desktop. Allow for the graph, recurrent state and
 // work buffers. Try a smaller batch before reducing precision.
-constexpr CachePlan cache_plan(uint32_t size, int layers, int micro, std::optional<uint64_t> available) {
+constexpr CachePlan cache_plan(uint32_t size, int layers, int micro, std::optional<uint64_t> available,
+                               bool host_output = false) {
     if (size <= short_window)
         return {GGML_TYPE_F16, GGML_TYPE_F16, available.has_value(), micro};
     const auto normal = size <= 131072 ? GGML_TYPE_Q8_0 : GGML_TYPE_Q4_0;
@@ -80,12 +90,16 @@ constexpr CachePlan cache_plan(uint32_t size, int layers, int micro, std::option
         for (auto type : {GGML_TYPE_Q8_0, GGML_TYPE_Q4_0}) {
             if (size > 131072 && type == GGML_TYPE_Q8_0)
                 continue;
-            const auto bytes = (type == GGML_TYPE_Q8_0 ? 17ull : 9ull) * 1024 * size * (layers == 32 ? 8 : 3) / 8;
+            const auto bytes = attention_bytes(size, layers, type);
             for (int chunk : {512, 256, 128}) {
-                const auto scratch = (chunk == 512 ? 1024 : chunk == 256 ? 640 : 512) * MiB;
+                const auto scratch = chunk == 512 ? 1024 * MiB : chunk == 256 ? 640 * MiB : min_workspace;
                 if (chunk <= micro && *available >= bytes + scratch)
                     return {type, type, true, chunk};
             }
+            // With output on the host there is no large word projection
+            // in the device graph. Allow for its smaller workspace.
+            if (host_output && *available >= bytes + min_host_output_workspace)
+                return {type, type, true, *available >= bytes + 256 * MiB ? 128 : 64};
         }
     }
     // Keep the GPU layers even when the full history must live on the host.
@@ -104,14 +118,45 @@ static_assert(cache_plan(65536, 32, 256, std::nullopt).value == GGML_TYPE_F16);
 static_assert(cache_plan(131072, 32, 512, std::nullopt).micro == 128);
 static_assert(cache_plan(262144, 32, 512, std::nullopt).value == GGML_TYPE_Q4_0);
 
-Context open_context(llama_model *m, ggml_backend_dev_t gpu, int micro_batch, uint32_t size) {
-    std::optional<uint64_t> budget;
-    if (gpu) {
-        size_t available = 0, total = 0;
-        ggml_backend_dev_memory(gpu, &available, &total);
-        budget = available <= total ? available : 0;
-    }
-    const auto plan = cache_plan(size, llama_model_n_layer(m), micro_batch, budget);
+// Number of layers to keep on the device when reserving the largest
+// attention cache, or zero to keep the original weight placement. In the
+// 4B downloads the tied embedding is at least 497 MiB and the first three
+// recurrent blocks are at least 79 MiB each. Block four needs attention.
+constexpr int split_gpu_layers(uint32_t size, int layers, int loaded, uint64_t remaining) {
+    if (size != window || layers != 32 || loaded < 33 || remaining >= max_attention + min_workspace)
+        return 0;
+    for (int host = 0; host <= 3; ++host)
+        if (remaining + (497 + host * 79) * MiB >= max_attention + min_host_output_workspace)
+            return 33 - host;
+    return 0;
+}
+
+// A full 4B GPU layout can keep its eight attention layers on a 6 GiB card
+// even if room must be made for a 256K cache. Leave short prompts alone.
+static_assert(split_gpu_layers(131072, 32, 99, 1843 * MiB) == 0);
+static_assert(split_gpu_layers(window, 24, 99, 1843 * MiB) == 0);
+static_assert(split_gpu_layers(window, 32, 23, 1843 * MiB) == 0);
+static_assert(split_gpu_layers(window, 32, 99, 1843 * MiB) == 31);
+static_assert(split_gpu_layers(window, 32, 99, 1800 * MiB) == 30);
+static_assert(split_gpu_layers(window, 32, 99, 2200 * MiB) == 33);
+static_assert(split_gpu_layers(window, 32, 99, 3072 * MiB) == 0);
+static_assert(split_gpu_layers(window, 32, 99, 1024 * MiB) == 0);
+static_assert(cache_plan(window, 32, 256, 2620 * MiB, true).device);
+static_assert(!cache_plan(window, 32, 256, 2400 * MiB, true).device);
+static_assert(cache_plan(window, 32, 512, 2620 * MiB, true).micro == 128);
+static_assert(cache_plan(window, 32, 256, 2516 * MiB, true).micro == 64);
+static_assert(cache_plan(window, 32, 256, 2516 * MiB, true).device);
+static_assert(!cache_plan(window, 32, 256, 2495 * MiB, true).device);
+
+std::optional<uint64_t> gpu_budget(ggml_backend_dev_t gpu) {
+    if (!gpu)
+        return std::nullopt;
+    size_t available = 0, total = 0;
+    ggml_backend_dev_memory(gpu, &available, &total);
+    return available <= total ? available : 0;
+}
+
+Context open_context(llama_model *m, uint32_t size, CachePlan plan, bool offload_ops) {
     auto opts = llama_context_default_params();
     opts.n_ctx = size;
     opts.type_k = plan.key;
@@ -123,7 +168,7 @@ Context open_context(llama_model *m, ggml_backend_dev_t gpu, int micro_batch, ui
     opts.n_seq_max = 1;
     opts.n_threads = opts.n_threads_batch = threads;
     opts.offload_kqv = plan.device;
-    opts.op_offload = gpu != nullptr;
+    opts.op_offload = offload_ops;
     Context ctx(llama_init_from_model(m, opts), llama_free);
     check(ctx && llama_n_ctx(ctx.get()) == size, "context initialization failed");
     llama_set_n_threads(ctx.get(), threads, threads);
@@ -176,7 +221,8 @@ struct Turn {
         return 0;
     }
 };
-json generate(const json &request, Turn &turn, llama_model *model, ggml_backend_dev_t gpu, int micro_batch, int vocabulary) {
+template <typename Allocate>
+json generate(const json &request, Turn &turn, const Allocate &allocate) {
     const bool tool = request.contains("toolContext");
     const bool chat = tool && request.contains("chatCheckpoint");
     check(request.is_object() && request.size() == (chat ? 5 : tool ? 4 : 3), "unexpected frame");
@@ -208,7 +254,7 @@ json generate(const json &request, Turn &turn, llama_model *model, ggml_backend_
     if (!reused)
         turn.checkpoint = {};
     if (!turn.context)
-        turn.context = open_context(model, gpu, micro_batch, size);
+        turn.context = allocate(size);
     auto ctx = turn.context.get();
     // On a CPU even a prompt below 24K can take several minutes.
     // Leave fast requests quiet and only report completed work.
@@ -303,9 +349,8 @@ Offload choose_gpu(const std::filesystem::path &path) {
         auto device = ggml_backend_dev_get(i);
         if (ggml_backend_dev_type(device) != GGML_BACKEND_DEVICE_TYPE_GPU)
             continue;
-        size_t available = 0, total = 0;
-        ggml_backend_dev_memory(device, &available, &total);
-        const int layers = gpu_layers(bytes, available <= total ? available : 0);
+        const auto available = gpu_budget(device).value_or(0);
+        const int layers = gpu_layers(bytes, available);
         if (layers && available > maximum) {
             best = {device, layers};
             maximum = available;
@@ -313,15 +358,7 @@ Offload choose_gpu(const std::filesystem::path &path) {
     }
     return best;
 }
-void serve(const std::filesystem::path &path, bool cpu, int micro_batch) {
-    const auto offload = cpu ? Offload{} : choose_gpu(path);
-    auto gpu = offload.device;
-    ggml_backend_dev_t devices[] = {gpu, nullptr};
-    auto mp = llama_model_default_params();
-    mp.n_gpu_layers = offload.layers;
-    mp.devices = devices;
-    mp.split_mode = LLAMA_SPLIT_MODE_NONE;
-    mp.main_gpu = 0;
+Model load_model(const std::filesystem::path &path, llama_model_params mp) {
     Model model(llama_model_load_from_file(path.u8string().c_str(), mp), llama_model_free);
     check(model != nullptr, "model load failed");
     const auto *vocab = llama_model_get_vocab(model.get());
@@ -332,18 +369,61 @@ void serve(const std::filesystem::path &path, bool cpu, int micro_batch) {
               supported_shape(llama_model_n_layer(model.get()), llama_model_n_embd(model.get())) &&
               llama_model_n_ctx_train(model.get()) >= window,
           "wrong architecture");
-    check(vocab && llama_vocab_n_tokens(vocab) == 248320 && llama_vocab_eos(vocab) == eos &&
+    check(vocab && llama_vocab_n_tokens(vocab) == vocabulary && llama_vocab_eos(vocab) == eos &&
               llama_vocab_pad(vocab) == pad,
           "wrong vocabulary");
-    Turn turn{open_context(model.get(), gpu, micro_batch, capacity(1)), {}, {}};
+    return model;
+}
+
+void serve(const std::filesystem::path &path, bool cpu, int micro_batch) {
+#ifdef _WIN32
+    // A change in placement can reopen the model. Keep the verified file
+    // read-only and deny replacement for the entire lifetime of the helper.
+    auto file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                            FILE_ATTRIBUTE_NORMAL, nullptr);
+    check(file != INVALID_HANDLE_VALUE, "model unavailable");
+    std::unique_ptr<void, decltype(&CloseHandle)> lock(file, CloseHandle);
+#endif
+    const auto offload = cpu ? Offload{} : choose_gpu(path);
+    auto gpu = offload.device;
+    ggml_backend_dev_t devices[] = {gpu, nullptr};
+    auto mp = llama_model_default_params();
+    mp.n_gpu_layers = offload.layers;
+    mp.devices = devices;
+    mp.split_mode = LLAMA_SPLIT_MODE_NONE;
+    mp.main_gpu = 0;
+    const llama_model_tensor_buft_override host[] = {
+        {R"(^token_embd\.weight$)", ggml_backend_cpu_buffer_type()}, {nullptr, nullptr}};
+    Model model = load_model(path, mp);
+    int split = 0;
+    const auto allocate = [&](uint32_t size) {
+        auto budget = gpu_budget(gpu);
+        const auto layers = llama_model_n_layer(model.get());
+        const auto placement = split && size == window
+                                   ? split
+                                   : split_gpu_layers(size, layers, offload.layers, budget.value_or(0));
+        if (placement != split) {
+            // The old context is already gone. Never keep two sets of
+            // weights. Return to normal placement on the next short edit.
+            model.reset();
+            split = placement;
+            mp.n_gpu_layers = split ? split : offload.layers;
+            mp.tensor_buft_overrides = split ? host : nullptr;
+            model = load_model(path, mp);
+            budget = gpu_budget(gpu);
+        }
+        const auto plan = cache_plan(size, llama_model_n_layer(model.get()), micro_batch, budget, split != 0);
+        // Offloading the host projection would copy the embedding right back.
+        return open_context(model.get(), size, plan, gpu && !split);
+    };
+    Turn turn{allocate(capacity(1)), {}, {}};
     std::cout << json{{"ready", true}, {"toolContext", true}, {"chatContext", true}, {"context", window}, {"backend", gpu ? "vulkan" : "cpu"}}.dump()
               << std::endl;
     std::string line;
     // Reject damaged or oversized input. Do not replay the last request or log its contents.
     while (std::getline(std::cin, line)) {
         check(!line.empty() && line.size() <= 2 * 1024 * 1024, "invalid frame");
-        auto reply = generate(json::parse(line), turn, model.get(), gpu, micro_batch,
-                              llama_vocab_n_tokens(vocab));
+        auto reply = generate(json::parse(line), turn, allocate);
         std::cout << reply.dump() << std::endl;
         check(std::cout.good(), "pipe closed");
     }
