@@ -83,6 +83,9 @@ describe('the shipped Help source', () => {
     for (const term of [
       'Advanced model options',
       'Memory target',
+      'Context window',
+      '256K',
+      'Windows and Linux downloads have a fixed 24K window',
       'Working memory',
       'Model precision',
       'Compact',
@@ -91,12 +94,22 @@ describe('the shipped Help source', () => {
       '6-bit'
     ])
       expect(controls).toContain(term);
+    const cache = section('editing.offline-editor#context').text;
+    for (const phrase of ['Apple silicon', 'Reading your request', 'one active cache', '2.2 GB at 128K', '2.3 GB at 256K'])
+      expect(cache).toContain(phrase);
     const advice = section('editing.offline-editor#advice').text;
     for (const term of ['Off', 'OpenAI', 'files', 'question', 'Low', 'High']) expect(advice).toContain(term);
     expect(section('editing.offline-editor#retry').text).toContain('Undo all');
     expect(first('turn off local thinking')).toBe('editing.offline-editor#thinking');
     const thinking = section('editing.offline-editor#thinking').text;
-    for (const phrase of ['on by default', 'Model options', 'all three model sizes', 'Automatic', 'Local thinking', 'Design advice'])
+    for (const phrase of [
+      'Thinking is off by default',
+      'Model options',
+      'all three model sizes',
+      'Automatic',
+      'Local thinking',
+      'Design advice'
+    ])
       expect(thinking).toContain(phrase);
   });
 
