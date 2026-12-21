@@ -78,20 +78,21 @@ const TWO_PARAGRAPHS = /\b(?:two|2)\s+(?:(?:short|brief|new|distinct)\s+)*paragr
 export function requestedOpening(request: string) {
   request = instruction(request);
   const objects = editObjects(request).filter(([, verb]) => /^(?:replace|rewrite|change)$/i.test(verb));
-  const heading = objects.some(([, , text]) => /\b(?:headline|heading|h1|title)\b/i.test(text));
-  const lead = objects.some(([, , text]) =>
-    /\b(?:introduction|intro|lead|opening paragraph|supporting text)\b/i.test(
-      text.replace(/\b(?:team|staff) (?:intro(?:duction)?|lead)\b/gi, '')
-    )
+  // "Write a heading" also asks for new words. Only accept a direct
+  // object at the start of a request, never "write about the heading".
+  const opening = request.match(
+    /^\s*(?:(?:could|can|would) you )?(?:please )?write (?:us |me )?(?:(?:the|an?|our) (?:(?:short|brief|new|opening|about) )*)?(headline|heading|h1|title|introduction|intro|lead|supporting text)\b/i
   );
+  const subjects = objects.map(([, , text]) => text.replace(/\b(?:team|staff) (?:intro(?:duction)?|lead)\b/gi, ''));
+  if (opening) subjects.push(opening[1]);
+  const preserve = request.match(/\b(?:keep|leave|preserve|except|without|avoid|don['’]t|not|never)\b[^.!?;\n]*/gi) ?? [];
+  const wants = (field: RegExp) => subjects.some((text) => field.test(text)) && !preserve.some((text) => field.test(text));
+  const heading = wants(/\b(?:headline|heading|h1|title)\b/i);
+  const intro = /\b(?:introduction|intro|lead|opening paragraph|supporting text)\b/i;
+  const lead = wants(intro);
   // A paired rewrite of the opening and story can use one paragraph in each.
   // An explicit request to keep the lead takes priority.
-  const pair =
-    heading &&
-    TWO_PARAGRAPHS.test(request) &&
-    !/\b(?:keep|leave|preserve|except|without|avoid|don['’]t|not|never)\b[^.!?;\n]*\b(?:intro(?:duction)?|lead|opening paragraph|supporting text)\b/i.test(
-      request
-    );
+  const pair = heading && TWO_PARAGRAPHS.test(request) && !preserve.some((text) => intro.test(text));
   return { heading, lead: lead || pair };
 }
 
@@ -127,7 +128,7 @@ export function requestedCopy(page: NodeTree, request: string): RequestedCopy[] 
   );
   const clears = (clause: RegExpMatchArray | undefined) => clause && /^(?:remove|drop|delete|take out|clear)$/i.test(clause[1]);
   const clear = clears(quote);
-  const removeNames = clauses.some((match) => clears(match) && /\bnames\b/i.test(match[2]));
+  const removeNames = clauses.some((match) => clears(match) && /\bnames\b/i.test(match[2])) || replaceSamplePassage(request);
   if (!names && !quote) return [];
 
   const groups: RequestedCopy[] = [];
@@ -175,6 +176,20 @@ export function requestedCopy(page: NodeTree, request: string): RequestedCopy[] 
   const named = lines.filter((t) => /\bquote\b/i.test(page.nodes[t.nodeId].name ?? '') || request.includes(t.original));
   const possible = named.length ? named : lines.filter((t) => group && t.section === group.section && t.original.length <= 160);
   return [...(group ? [group] : []), ...(possible.length === 1 ? possible : [])];
+}
+
+/** A request for two paragraphs replacing the sample names and quote
+ * together. A separately requested quote or any supplied wording needs
+ * its own decision. An actual starter check is still required. */
+export function replaceSamplePassage(request: string) {
+  if (request !== instruction(request) || !TWO_PARAGRAPHS.test(request) || request.match(/\bquote\b/gi)?.length !== 1) return false;
+  return request
+    .split(/[.!?;\n]/)
+    .some((clause) =>
+      /^\s*(?:please )?replace (?:the )?(?:starter|sample|placeholder|example) (?:team |staff )?names(?:,? (?:and )?roles)?,? and (?:the )?(?:pull )?quote(?: together| as part of (?:it|this|the rewrite))?\s*$/i.test(
+        clause
+      )
+    );
 }
 
 /** A fresh subject supplied for an untouched starter can stand on its own.

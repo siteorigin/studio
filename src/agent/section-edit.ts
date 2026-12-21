@@ -25,6 +25,7 @@ import {
   includesName,
   inlineParagraph,
   replaceInlineParagraph,
+  replaceSamplePassage,
   requestedCopy,
   requestedOpening,
   sameWords,
@@ -248,6 +249,11 @@ export function pageCopyFields(state: ProjectState, read: SectionRead, request: 
     if (read.props.get(nodeId)?.[field] !== original) return;
     fields[field === 'paragraph' ? 'paragraph' : 'quote'] = { nodeId, field, clear, removeNames };
   }
+  // Fold a separate sample line into a two-paragraph replacement only
+  // for a verified, untouched starter. The author reviews the full draft
+  // and the cleared line before the paragraph's layers can be removed.
+  if (fields.quote && fields.heading && fields.introduction && replaceSamplePassage(request) && starterRewrite(state, read.pageId, request))
+    fields.quote.clear = true;
   if (fields.paragraph && (fields.quote || fields.heading || fields.introduction)) return fields;
 }
 

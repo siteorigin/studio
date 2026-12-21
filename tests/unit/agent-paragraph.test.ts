@@ -79,6 +79,20 @@ describe('a whole paragraph of styled words', () => {
     expect(requestedOpening('Rewrite the team introduction.')).toEqual({ heading: false, lead: false });
   });
 
+  it('recognizes a direct request to write the opening, keeping preserved fields and quoted examples out', () => {
+    const pair = { heading: true, lead: true };
+    const neither = { heading: false, lead: false };
+    expect(requestedOpening('Could you write us a short About headline and two brief paragraphs?')).toEqual(pair);
+    expect(requestedOpening('Please write a new heading and two short paragraphs.')).toEqual(pair);
+    expect(requestedOpening('Write a title and two paragraphs. Leave the introduction alone.')).toEqual({ heading: true, lead: false });
+    expect(requestedOpening('Write a title and two paragraphs. Keep the existing title.')).toEqual(neither);
+    expect(requestedOpening('Write the introduction. Leave the heading alone.')).toEqual({ heading: false, lead: true });
+    expect(requestedOpening('Write a caption about the headline and two paragraphs.')).toEqual(neither);
+    expect(requestedOpening('Write about headline writing in two paragraphs.')).toEqual(neither);
+    expect(requestedOpening('Do not write a new headline. Rewrite only the team story in two paragraphs.')).toEqual(neither);
+    expect(requestedOpening('Change the team paragraph to “Write a headline and two paragraphs.”')).toEqual(neither);
+  });
+
   it('keeps the menu open on mixed requests and disregards quoted instructions', () => {
     const rewrite = 'Rewrite the introduction and team story with two brief paragraphs.';
     expect(copyOnly(rewrite)).toBe(true);

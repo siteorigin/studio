@@ -302,6 +302,42 @@ describe('independent text fields from one page read', () => {
     expect(draftingView(state, items, request)).toBe(items);
   });
 
+  it('offers a two-paragraph draft in place of the whole sample passage only on an untouched starter', async () => {
+    const { host, history, receipt } = await storyPage();
+    const state = host.state();
+    const read = latestSectionRead(history)!;
+    const ask = 'Write us a headline and two paragraphs about tailoring a winter coat. ';
+    const replace = 'Replace the sample team names, roles and quote together.';
+    const request = ask + replace;
+    const fields = (text: string) => pageCopyFields(state, read, text);
+    expect(fields(request)?.quote?.clear).toBeUndefined();
+    state.manifest.starterParts = starterPartMarks(state);
+    expect(fields(request)).toMatchObject({
+      heading: { field: 'heading' },
+      introduction: { field: 'lead' },
+      paragraph: { removeNames: ['Lee', 'Uma'] },
+      quote: { clear: true }
+    });
+    const items = [focusPageCopy(state, read.pageId, receipt, request)];
+    const sent = draftingView(state, items, request).at(-1);
+    if (sent?.kind !== 'tool_result') throw Error('Missing read.');
+    expect(JSON.parse(sent.content).starterFields.quote.action).toBe('clear');
+    expect(sent.content).not.toMatch(/Lee|Uma|Get a quote/);
+    for (const other of [
+      'Change the team paragraph and rewrite the quote.',
+      'Replace the sample names and quote with “Measure twice.”',
+      'Replace the sample names and quote. Write a new quote.',
+      'Replace the sample names. Keep the quote.',
+      'Replace the sample names and quote. Keep the introduction.',
+      'Replace the sample names and quote. Add a button.'
+    ])
+      expect(fields(ask + other)?.quote?.clear).toBeUndefined();
+    const changed = state.pages[read.pageId].nodes.n_a;
+    if (changed.kind !== 'text') throw Error('Missing text.');
+    changed.text = 'Robin';
+    expect(fields(request)?.quote?.clear).toBeUndefined();
+  });
+
   it('offers one complete copy change for a fresh, unambiguous read and checks every target before committing', async () => {
     const { host, history, apply } = await storyPage();
     const state = host.state(),
