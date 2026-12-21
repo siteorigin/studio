@@ -191,6 +191,10 @@ if (!live && !source) {
       const before = (await messages()).length;
       await win.fill('.composer textarea', 'Make this heading red.');
       await win.locator('.composer textarea').press('Enter');
+      if (target === largest) {
+        await win.locator('.run-strip .run-phase').filter({ hasText: 'Working on your edit' }).waitFor({ timeout: 15000 });
+        await screenshot('local-edit-running');
+      }
       await win.locator('button.run-stop').click({ timeout: 15000 });
       await eventually(async () => {
         const list = await messages();

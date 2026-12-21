@@ -13,7 +13,14 @@ export interface NativeSession {
   backend: EditorBackend;
   readonly supportsToolContext: boolean;
   readonly supportsChatContext?: boolean;
-  generate(tokens: number[], limit: number, signal: AbortSignal, toolContext?: ToolContext, chatCheckpoint?: number): Promise<NativeReply>;
+  generate(
+    tokens: number[],
+    limit: number,
+    signal: AbortSignal,
+    toolContext?: ToolContext,
+    chatCheckpoint?: number,
+    onInputProgress?: (percent: number) => void
+  ): Promise<NativeReply>;
   close(): Promise<void>;
   readonly ended: boolean;
 }
@@ -114,7 +121,7 @@ class NativePipe implements NativeSession {
     this.fail();
     await this.closed;
   }
-  private async exchange(signal: AbortSignal, request?: string, size = 0) {
+  private async exchange(signal: AbortSignal, request?: string, size = 0, onProgress?: (count: number) => void) {
     if (this.ended || this.pending) throw failure();
     signal.throwIfAborted();
     const abort = () => this.fail();
@@ -142,6 +149,7 @@ class NativePipe implements NativeSession {
               throw failure();
             previous = count;
             timeout.refresh();
+            onProgress?.(count);
             return true;
           };
         }
@@ -172,7 +180,14 @@ class NativePipe implements NativeSession {
     // while still loading. The helper destroys that context before replying.
     if (this.backend === 'vulkan') await this.generate(Array<number>(512).fill(198), 2, signal);
   }
-  async generate(prompt: number[], limit: number, signal: AbortSignal, toolContext?: ToolContext, chatCheckpoint?: number) {
+  async generate(
+    prompt: number[],
+    limit: number,
+    signal: AbortSignal,
+    toolContext?: ToolContext,
+    chatCheckpoint?: number,
+    onInputProgress?: (percent: number) => void
+  ) {
     const id = ++this.sequence;
     try {
       if (!prompt.length || limit <= 0 || limit > EDITOR_OUTPUT || prompt.length + limit > this.windowTokens) throw failure();
@@ -183,7 +198,11 @@ class NativePipe implements NativeSession {
               ...(this.supportsChatContext && chatCheckpoint !== undefined ? { chatCheckpoint } : {})
             }
           : {};
-      const raw = await this.exchange(signal, JSON.stringify({ id, prompt, limit, ...context }), prompt.length + limit);
+      // A hit advances the input position too. Decode heartbeats must
+      // never count as input or expose the length of a private thought.
+      const raw = await this.exchange(signal, JSON.stringify({ id, prompt, limit, ...context }), prompt.length + limit, (count) =>
+        onInputProgress?.(Math.min(100, Math.floor((count * 100) / prompt.length)))
+      );
       const follow = this.supportsToolContext && toolContext === 'continue';
       return parseFrame(raw, id, limit, follow ? prompt.length - 1 : 0);
     } catch {

@@ -120,6 +120,26 @@ describe('the token pipe to a verified native model', () => {
       detach();
     }
   });
+  it('reports long reads only to the originating request, including when Vulkan retries on CPU', async () => {
+    const { runtime, gpu, cpu, encode } = setup(500, editorPlan('win32-x64', 'local-2b', 'q6', 'balanced', 131072));
+    const onInputProgress = vi.fn();
+    try {
+      encode.mockReturnValueOnce(Array(70000).fill(3));
+      gpu.generate.mockImplementationOnce(async (...args) => {
+        args[5]?.(20);
+        throw new Error('Vulkan failed');
+      });
+      cpu.generate.mockImplementation(async (...args) => {
+        args[5]?.(40);
+        return { tokens: [34, 35], stop: 'eos' };
+      });
+      await collect(runtime.generate({ ...input(), onInputProgress }, signal()));
+      await collect(runtime.generate(input(), signal()));
+      expect(onInputProgress.mock.calls).toEqual([[20], [40]]);
+    } finally {
+      await runtime.close();
+    }
+  });
   it('counts the full long prompt and keeps forced thought closure and the answer inside the selected window', async () => {
     const { runtime, gpu, encode } = setup(500, editorPlan('win32-x64', 'local-2b', 'q6', 'balanced', 131072));
     try {

@@ -1,6 +1,7 @@
 /** SiteOrigin Studio's loaded Qwen3.5 weights. A loader supplies one native generation function. This path
  * never opens the optional compatible-server provider or infers readiness from a model filename. */
 import { isLocalStudent, STUDENT_PROFILE, studentModel, type LocalStudent } from '@shared/ai-students';
+import { EDITOR_CONTEXT } from '@shared/editor-models';
 import { MIN_OUTPUT_TOKENS } from './budget';
 import { briefDevicePrompt } from './device-prompt';
 import { InvalidStudentCall, studentCalls, wireMessages, wireTools, type WireMessage, type WireTool } from './student-wire';
@@ -35,6 +36,7 @@ export interface DevicePrompt {
 }
 export interface DeviceInput extends DevicePrompt {
   localChat?: CanonicalModelRequest['localChat'];
+  onInputProgress?: (percent: number) => void;
   maxOutputTokens: number;
 }
 export interface LoadedStudent {
@@ -86,7 +88,7 @@ export function deviceAdapter(
   return {
     capabilities: () => ({ ...caps }),
     contextHelp: () => 'Shorten your message or choose a model with more room from the chat menu.',
-    async *streamTurn(request: CanonicalModelRequest, signal: AbortSignal): AsyncIterable<ModelEvent> {
+    async *streamTurn(request, signal, _note, onInputProgress): AsyncIterable<ModelEvent> {
       if (signal.aborted) return;
       if (lifetime.aborted || request.model !== studentModel(target)) {
         yield { type: 'error', code: 'unreachable', message: UNAVAILABLE };
@@ -128,6 +130,7 @@ export function deviceAdapter(
         const shaped = model.editorPrompt === 'brief' ? briefDevicePrompt(native) : native;
         const prompt: DevicePrompt = purpose === 'thinking' ? { ...shaped, thinking: true } : shaped;
         let maxOutputTokens = Math.min(caps.maxOutputTokens, request.maxOutputTokens);
+        let progress: Pick<DeviceInput, 'onInputProgress'> | undefined;
         if (model.countInputTokens) {
           const promptTokens = await model.countInputTokens(prompt, stop);
           stop.throwIfAborted();
@@ -145,12 +148,13 @@ export function deviceAdapter(
             return;
           }
           maxOutputTokens = Math.min(maxOutputTokens, room);
+          if (onInputProgress && promptTokens + maxOutputTokens > EDITOR_CONTEXT) progress = { onInputProgress };
         }
         const cache =
           purpose === 'assistant' && model.editorPrompt === 'brief' && request.localChat && !request.once
             ? { localChat: request.localChat }
             : {};
-        for await (const event of model.generate({ ...prompt, maxOutputTokens, ...cache }, stop)) {
+        for await (const event of model.generate({ ...prompt, maxOutputTokens, ...cache, ...progress }, stop)) {
           if (stop.aborted) break;
           if (event.type === 'done') {
             // A cutoff can leave a complete edit followed by half a second call. Retry the whole turn.

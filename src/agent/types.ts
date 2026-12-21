@@ -173,8 +173,14 @@ export type AdapterNote =
 
 export interface AgentModelAdapter {
   capabilities(): ModelCapabilities;
-  /** `note`: told of resends and of open teacher reasoning for the recorder alone. */
-  streamTurn(request: CanonicalModelRequest, signal: AbortSignal, note?: (n: AdapterNote) => void): AsyncIterable<ModelEvent>;
+  /** `note` receives resends and open teacher reasoning for the recorder alone.
+   * `onInputProgress` is transient local feedback, kept out of recorded requests and replies. */
+  streamTurn(
+    request: CanonicalModelRequest,
+    signal: AbortSignal,
+    note?: (n: AdapterNote) => void,
+    onInputProgress?: (percent: number) => void
+  ): AsyncIterable<ModelEvent>;
   /** How the author gives the model a context of at least `tokens` tokens, when the adapter knows its server. */
   contextHelp?(tokens: number): string;
 }

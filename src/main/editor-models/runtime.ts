@@ -216,7 +216,11 @@ export class EditorRuntime implements LoadedEditor {
     signal.throwIfAborted();
     const engine = await this.restart(signal);
     const generate = async (session: NativeSession) => {
-      if (!session.supportsToolContext || !context || !input) return session.generate(prompt, limit, signal);
+      const send = (...options: [ToolContext?, number?]) =>
+        input?.onInputProgress
+          ? session.generate(prompt, limit, signal, options[0], options[1], input.onInputProgress)
+          : session.generate(prompt, limit, signal, ...options);
+      if (!session.supportsToolContext || !context || !input) return send();
       if (session.supportsChatContext && input.localChat) {
         // On a question or a follow-up, keep the system and prior chat.
         // The final user message includes this request's editor context,
@@ -233,9 +237,9 @@ export class EditorRuntime implements LoadedEditor {
           const ids = await this.tokens(signal, { encode: renderToolPrefix(menu) });
           if (Array.isArray(ids) && ids.length < prompt.length) checkpoint = ids.length;
         }
-        return session.generate(prompt, limit, signal, context, checkpoint);
+        return send(context, checkpoint);
       }
-      return input.tools.length ? session.generate(prompt, limit, signal, context) : session.generate(prompt, limit, signal);
+      return input.tools.length ? send(context) : send();
     };
     let frame;
     try {

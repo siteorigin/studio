@@ -79,6 +79,26 @@ describe('preparing the native editor engine', () => {
     }
   });
 
+  it('reports the fraction of the input already read without counting generation toward it', async () => {
+    const { child, answer } = pipe('mlx', true, 262144, true);
+    const signal = new AbortController().signal;
+    const engine = await openNative('.tmp/device', editorPlan('darwin-arm64', 'local-4b', 'q6', 'balanced', 131072), false, signal);
+    const progress = vi.fn();
+    try {
+      const pending = engine.generate(Array(100000).fill(1), 512, signal, 'start', 0, progress);
+      child.stdout.write('{"id":1,"processed":20000}\n{"id":1,"processed":99999}\n{"id":1,"processed":100016}\n');
+      answer(1);
+      await pending;
+      expect(progress.mock.calls).toEqual([[20], [99], [100]]);
+      const short = engine.generate([1, 2], 512, signal, 'start', 0, progress);
+      answer(2);
+      await short;
+      expect(progress).toHaveBeenCalledTimes(3);
+    } finally {
+      await engine.close();
+    }
+  });
+
   it.each([
     { id: 1, processed: 2000 },
     { id: 1, processed: 1999 },
@@ -91,9 +111,11 @@ describe('preparing the native editor engine', () => {
     const { child } = pipe('mlx', true, 262144);
     const signal = new AbortController().signal;
     const engine = await openNative('.tmp/device', editorPlan('darwin-arm64', 'local-4b', 'q6', 'balanced', 262144), false, signal);
-    const reply = engine.generate(Array(30000).fill(1), 128, signal, 'start');
+    const progress = vi.fn();
+    const reply = engine.generate(Array(30000).fill(1), 128, signal, 'start', undefined, progress);
     child.stdout.write('{"id":1,"processed":2000}\n' + JSON.stringify(frame) + '\n');
     await expect(reply).rejects.toThrow('engine stopped');
+    expect(progress.mock.calls).toEqual([[6]]);
   });
 
   it.each([true, false])('negotiates active chat checkpoints independently of immediate tool receipts (%s)', async (chatContext) => {

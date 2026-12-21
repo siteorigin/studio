@@ -548,7 +548,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
     const send = async (
       text: string,
       context: Partial<ChatContext>,
-      calls: Array<ScriptedCall | ScriptedCall[] | { response: string } | { malformed: true } | { cutOff: true }>,
+      calls: Array<ScriptedCall | ScriptedCall[] | { response: string; progress?: number[] } | { malformed: true } | { cutOff: true }>,
       status: 'completed' | 'no-changes' | 'failed' | 'partial' = 'completed',
       finalText: string = reply.text,
       answer?: (choices: string[], detail?: string) => string
@@ -559,15 +559,19 @@ describe('SiteOrigin Studio’s own model loader', () => {
         pageEvidence,
         sectionEdits,
         sectionInserts,
-        windowTokens: student === 'local-0.8b' ? 12_288 : 16_384,
+        ...(calls.some((c) => 'response' in c && c.progress)
+          ? { windowTokens: 131_072, countInputTokens: () => 70_000 }
+          : { windowTokens: student === 'local-0.8b' ? 12_288 : 16_384 }),
         async *generate(body) {
           const action = calls[bodies.length];
           bodies.push(body);
           if (action && 'malformed' in action)
             yield { type: 'error', code: 'invalid_request', malformed: true, message: 'Never replay this raw failure.' };
           else if (action && 'cutOff' in action) yield { ...reply, stopReason: 'max_tokens', text: 'A cut-off response', toolCalls: [] };
-          else if (action && 'response' in action) yield { ...reply, text: action.response, toolCalls: [] };
-          else if (action)
+          else if (action && 'response' in action) {
+            for (const percent of action.progress ?? []) body.onInputProgress?.(percent);
+            yield { ...reply, text: action.response, toolCalls: [] };
+          } else if (action)
             yield {
               type: 'done',
               stopReason: 'tool_use',
@@ -623,10 +627,27 @@ describe('SiteOrigin Studio’s own model loader', () => {
         message: { result: { status }, model: { provider: 'local', id: studentModel(student), tier: 'local' } }
       });
       expect(describer).not.toHaveBeenCalled();
-      return { bodies, undo: () => orch.undoTurn(sent.runId!), message: turn?.kind === 'message' ? turn.message : undefined };
+      return { bodies, events, undo: () => orch.undoTurn(sent.runId!), message: turn?.kind === 'message' ? turn.message : undefined };
     };
     return { session, id, send };
   }
+
+  it('shows long input progress while waiting, with no extra step in the transcript', async () => {
+    const { send } = await offlineEditor('local-4b');
+    const { events, message } = await send(
+      'Suggest a short name for a studio.',
+      { mode: 'ask', scope: undefined },
+      [{ response: 'Sunlit Studio', progress: [21, 21, 95, 100, 100] }],
+      'no-changes'
+    );
+    const display = events.flatMap((ev) =>
+      ev.kind === 'message' ? (ev.message?.activities?.filter((a) => a.tool === 'prefill') ?? []) : []
+    );
+    expect(display.map((a) => a.label)).toEqual(['Reading your request (21%)', 'Reading your request (95%)', 'Preparing a response']);
+    expect(new Set(display.map((a) => a.id)).size).toBe(1);
+    expect(message?.activities?.some((a) => a.tool === 'prefill')).toBeFalsy();
+    expect(message?.text).toBe('Sunlit Studio');
+  });
 
   it('reads the fixed hero before inference and saves its heading and colors without changing the site palette', async () => {
     const { session, id, send } = await offlineEditor('local-4b', false, false, true, true);
