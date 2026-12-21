@@ -157,7 +157,20 @@ async function large(window) {
   const warm = await run(next, 'continue', 0);
   assert.ok(warm.cached >= initial.length);
   assert.match(tokenizer.decode(warm.tokens), /From tide to table, made by hand/);
-  return { first: metric(first), warm: metric(warm) };
+  // A different result for the same tool must replace the old suffix.
+  // Exercise both quantized attention and recurrent rewind, then rewind
+  // again to make sure neither result contaminated the saved position.
+  messages.at(-1).content = 'Heading: Supper on the harbour';
+  const changed = prompt(messages);
+  const common = next.findIndex((token, i) => token !== changed[i]);
+  assert.ok(common >= initial.length && changed.length + 96 <= window);
+  const updated = await run(changed, 'continue', 0);
+  assert.ok(updated.cached >= initial.length - 2048 && updated.cached <= common);
+  assert.match(tokenizer.decode(updated.tokens), /Supper on the harbour/);
+  const restored = await run(next, 'continue', 0);
+  assert.ok(restored.cached >= initial.length - 2048 && restored.cached <= common);
+  assert.deepEqual(restored.tokens, warm.tokens);
+  return { first: metric(first), warm: metric(warm), updated: metric(updated), restored: metric(restored) };
 }
 
 try {
