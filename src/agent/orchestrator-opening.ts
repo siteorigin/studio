@@ -84,6 +84,7 @@ async function withCodePartTexts(session: RunSession, authority: Authority): Pro
       texts: {
         sourceHash: sourceHash(source),
         paths: own?.paths ?? [],
+        imageAlts: own?.imageAlts ?? [],
         keep: own?.keep ?? [],
         perItem: own?.perItem ?? [],
         parts: own?.parts ?? []

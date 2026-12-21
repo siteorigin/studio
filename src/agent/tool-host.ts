@@ -23,6 +23,7 @@ import type { EndpointToolHost } from './endpoint-tools';
 import type { ShopifyToolHost } from './shopify-tools';
 import type { SourceToolHost } from './source-tools';
 import type { SelectionTarget } from './selection';
+import type { SelectionFocus } from './selection-focus';
 import type { SectionRead } from './section-edit';
 import type { DefinitionTarget } from './definition';
 import type { VersionToolHost } from './version-tools';
@@ -183,6 +184,7 @@ export interface ToolHost extends DescribeToolHost, VariationToolHost, CodeWrite
   readonly deviceSections?: { canMove: boolean; sharedLinks?: boolean };
   /** The element a selection-scoped run is working on. */
   selection?(): SelectionTarget | null;
+  selectionFocus?(): SelectionFocus | undefined;
   /** The component design a run started limited to (see definition.ts), for its definition tools. */
   definitionTarget?(): DefinitionTarget | null;
   /** Whether the run is still limited to its selection: the user has not let it change more. */

@@ -313,6 +313,7 @@ const LABELS: { [K in ToolName]: (args: Args, ctx: LabelContext) => string } = {
   list_notes: () => 'Reading the pinned notes',
   pin_note: () => 'Pinning a note',
   resolve_notes: () => 'Resolving pinned notes',
+  rewrite_page_copy: () => 'Rewriting page text',
   edit_section: () => 'Editing a section',
   add_section: () => 'Adding a section',
   move_section: () => 'Moving a section',
@@ -477,6 +478,9 @@ const LABELS: { [K in ToolName]: (args: Args, ctx: LabelContext) => string } = {
     const what = n === 1 ? 'the latest change' : `the latest ${n} changes`;
     return a.direction === 'redo' ? `Redoing ${what.replace('latest', 'latest undone')}` : `Undoing ${what}`;
   },
+  set_selected_button: () => 'Linking a button',
+  stack_selected_grid: () => 'Stacking the selected grid',
+  set_selected_colors: () => 'Changing the section colors',
   set_selected_style: () => 'Styling the selection',
   set_selected_text: () => 'Changing the selected text',
   update_selected_props: () => 'Updating the selection',

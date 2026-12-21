@@ -1,4 +1,5 @@
 import { axesOf, selectedVariants } from '@shared/variants';
+import { contentModeOn } from '@shared/content-mode';
 import { collectionIndexAt, publishedEntryAt } from '@shared/inspect-target';
 import { collectionEntryType } from '@shared/entry-structured-data';
 import { storedBrowse } from '@shared/collection-browse';
@@ -40,7 +41,9 @@ import { isDraftPage } from '@engine/published-state';
 import { publishedState } from '@engine/published-state';
 import { effectiveTokens } from '@engine/effective-tokens';
 import { staticHtmlReason, staticHtmlVerdict } from '@generator/static-pages';
-import { hasDarkPalette } from '@shared/color-scheme';
+import { hasDarkPalette, resolvedCss } from '@shared/color-scheme';
+import { parseColor } from '@shared/color';
+import { relativeLuminance } from '@shared/contrast';
 import { familyUses, projectFontFamilies } from '@shared/fonts';
 import { catalogueEntries, findTheme, getTheme, siteTheme, type OnTheme } from '@catalogue/index';
 import { hasCollections } from '@shared/entry-feed';
@@ -93,7 +96,7 @@ import { normalizeRoute } from '@shared/routes';
 import { seoText, siteNoindex } from '@shared/seo';
 import { holdingMode, holdingNoindex, holdingText, passwordProtected, sitePassword } from '@shared/site-visibility';
 import { themeUpdateNote, themeUpdatesSummary } from './theme-update';
-import { codePartReach, type CodePartTexts } from './scope';
+import { codePartReach, hasEditableAlt, type CodePartTexts } from './scope';
 import { selectionScrollMotionPlace } from './selection';
 import type { Diagnostic } from '@pipeline/validate';
 import { directDependencies } from '@engine/definitions';
@@ -1937,6 +1940,114 @@ export function catalogueIndex(theme: string | OnTheme) {
   });
 }
 
+/** The internal name of the only scheme says nothing about the brightness of its colors. */
+export function singlePalette(state: ProjectState) {
+  if (hasDarkPalette(state.tokens)) return {};
+  const tokens = effectiveTokens(state);
+  const background = resolvedCss(tokens, 'color.background');
+  const text = resolvedCss(tokens, 'color.text');
+  const bg = background && parseColor(background);
+  const fg = text && parseColor(text);
+  const contrast = fg && bg && fg.a === 1 && bg.a === 1 ? relativeLuminance(fg) - relativeLuminance(bg) : 0;
+  return {
+    palette: {
+      mode: 'single',
+      background,
+      text,
+      ...(contrast ? { appearance: contrast > 0 ? 'Lighter text on a darker background' : 'Darker text on a lighter background' } : {}),
+      note: 'This is the only palette. Describe its actual colors. A section can override them.'
+    }
+  };
+}
+
+/** Keep a question about the palette out of the placement and site-settings
+ * lookups. Use actual token IDs and labels, including a renamed Primary text. */
+export function paletteLookup(state: ProjectState, request: string) {
+  if (
+    contentModeOn(state) ||
+    !/\b(?:(?:site(?:-wide)?|brand|theme|shared|global) colou?rs?|site styles|primary text|colou?rs? (?:on|across|for) (?:the |my )?(?:whole|entire) site)\b/i.test(
+      request
+    )
+  )
+    return;
+  const tokens = effectiveTokens(state).filter((t) => t.group === 'color');
+  const target = { kind: 'colors', scheme: 'light' };
+  const dual = hasDarkPalette(state.tokens);
+  // A shared color can have the same label as an Inspector control. Offer
+  // a complete destination only for a unique label in one known palette.
+  const words = (s: string) =>
+    s
+      .normalize('NFC')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
+  const query = ' ' + words(request) + ' ';
+  const matches = tokens.filter(({ label }) => {
+    const term = words(label);
+    return term.includes(' ') && query.includes(' ' + term + ' ');
+  });
+  const named = matches.length === 1 && !dual ? matches[0] : undefined;
+  return {
+    ...singlePalette(state),
+    note:
+      'Edit shared colors in Site styles, Colors. Changing a color affects every use. A section can have its own override. Use locate_field with the palette target for a link.' +
+      (named
+        ? ' For the named color, call locate_field with namedTarget. Give the exact path it returns.'
+        : ' For an individual color also supply its token ID.'),
+    target,
+    ...(named ? { namedTarget: { ...target, token: named.id } } : {}),
+    ...(dual ? { otherTarget: { ...target, scheme: 'dark' } } : {}),
+    tokens: Object.fromEntries(tokens.slice(0, 24).map(({ id, label }) => [id, label])),
+    ...(tokens.length > 24 ? { more: true } : {})
+  };
+}
+
+/** Current Inspector controls, separate from content fields and from computed CSS. */
+export function placementAppearance(state: ProjectState, node: InstanceNode) {
+  const def = state.components[node.definitionId];
+  const active = selectedVariants(def, node.variants);
+  const variants = Object.fromEntries(
+    axesOf(def).map(([id, axis]) => [
+      id,
+      {
+        label: axis.label,
+        selected: active[id],
+        choices: Object.fromEntries(Object.entries(axis.options).map(([value, option]) => [value, option.label]))
+      }
+    ])
+  );
+  const parts = Object.values(def.parts);
+  const labels = (control: string) => parts.filter((p) => p.styleControls?.some((c) => c === control)).map((p) => p.label);
+  const overrides = Object.entries(def.parts).flatMap(([key, part]) => {
+    const { background, color } = node.overrides?.[key]?.base ?? {};
+    return background === undefined && color === undefined ? [] : [{ part: part.label, background, color }];
+  });
+  return {
+    variants,
+    ...singlePalette(state),
+    editable: !contentModeOn(state) && !node.locked,
+    sectionTextColor: !!def.parts.root?.styleControls?.includes('color'),
+    backgroundParts: labels('background'),
+    textColorParts: labels('color'),
+    partIds: Object.fromEntries(
+      Object.entries(def.parts)
+        .filter(([, part]) => part.styleControls?.some((key) => key === 'color' || key === 'background'))
+        .map(([key, part]) => [key, part.label])
+    ),
+    allSizesColorOverrides: overrides,
+    note: [
+      ...(variants.tone ? ['Tone is a preset for this placement. Its colors depend on the theme and palette.'] : []),
+      contentModeOn(state) || node.locked
+        ? 'Design controls are protected in this selection.'
+        : 'Choose Inspect, All sizes, Appearance. Background and Text color on the listed parts work with Developer mode off.',
+      ...(labels('color').length && !def.parts.root?.styleControls?.includes('color')
+        ? ['There is no single Text color for the whole section. Choose each text part separately.']
+        : []),
+      'A Custom value affects this placement. Site styles change every use of a shared color. These are saved controls, not computed styles.'
+    ].join(' ')
+  };
+}
+
 /**
  * The site's tokens as the assistant reads them. On a site with a dark palette, each colour also says its value
  * there (`darkValue`) and whether that is its own (`darkOverridden`) or its light value shown again.
@@ -2044,6 +2155,23 @@ export function readField(
     const props = def?.properties ?? {};
     const top = Object.hasOwn(props, ref.prop) ? props[ref.prop] : undefined;
     if (!top) {
+      // The author may have named an Inspector choice, part or color control.
+      // Describe only controls the placement really offers. Never shadow a content
+      // field or present a control as a writable property.
+      if (def && ref.itemId === undefined && ref.field === undefined && ref.offset === undefined) {
+        const axes = axesOf(def);
+        const preset =
+          axes.length &&
+          (ref.prop === 'variants' || axes.some(([id, axis]) => id === ref.prop || axis.prop === ref.prop || axis.label === ref.prop));
+        const control = ref.prop === 'Background' ? 'background' : ref.prop === 'Text color' ? 'color' : ref.prop;
+        const part = Object.entries(def.parts).some(
+          ([id, p]) =>
+            ((control === 'color' || control === 'background') && p.styleControls?.includes(control)) ||
+            ((id === ref.prop || p.label === ref.prop) && (p.styleControls?.includes('background') || p.styleControls?.includes('color')))
+        );
+        if (preset || part)
+          return { ok: true, content: { owner: ref.owner, nodeId: node.id, appearance: placementAppearance(state, node) } };
+      }
       const [list, field, ...extra] = ref.prop.split('.');
       const schema = Object.hasOwn(props, list) ? props[list] : undefined;
       if (!extra.length && field && schema?.type === 'list' && Object.hasOwn(schema.fields, field))
@@ -2133,7 +2261,7 @@ export function readField(
 export function describeSelection(
   state: ProjectState,
   ref: ElementRef | null,
-  opts: { operations?: boolean; texts?: CodePartTexts; textFields?: Record<string, string> } = {}
+  opts: { operations?: boolean; texts?: CodePartTexts; textFields?: Record<string, string>; appearance?: boolean } = {}
 ): Record<string, unknown> | null {
   if (!ref) return null;
   const tree: NodeTree | undefined =
@@ -2188,6 +2316,9 @@ export function describeSelection(
       owner: ref.owner,
       nodeId: ref.nodeId,
       node,
+      ...(opts.appearance && selected?.kind === 'instance' && state.components[selected.definitionId]
+        ? { appearance: placementAppearance(state, selected) }
+        : {}),
       ...(variables ? { variables } : {}),
       ...motion,
       ...insideLocked,
@@ -2249,6 +2380,9 @@ export function describeSelection(
   const codeTexts = codeReach
     ? [
         ...(selectedItem !== undefined && codeReach.repeated ? [] : codeReach.props),
+        ...[...(codeReach.imageAlts ?? [])]
+          .filter((k) => inst?.kind === 'instance' && hasEditableAlt(inst.props[k] ?? def?.properties[k]?.default))
+          .map((key) => key + '.alt'),
         ...[...codeReach.itemFields].flatMap(([list, fields]) => [...fields].map((f) => `${list}.${f}`))
       ]
     : [];

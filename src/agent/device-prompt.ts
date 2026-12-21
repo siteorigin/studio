@@ -74,7 +74,7 @@ const descriptions = new Map<string, string>([
   ['open_page', 'Navigate only when asked. No edits.'],
   ['read_project', 'List pages and project settings.'],
   ['read_page', 'Read a page or section with IDs and props.'],
-  ['locate_field', 'Find an editable field and read its value.'],
+  ['locate_field', 'Find a control and link it. Use kind colors for shared colors, style for a selected part.'],
   ['search_components', 'Find available components.'],
   ['read_component', 'Read fields and supported variants.'],
   ['request_clarification', 'Ask one question and wait. Offer choices when needed.'],

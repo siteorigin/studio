@@ -3,6 +3,7 @@ import { createStarterState } from '@catalogue/starters';
 import { executeTool, type ToolHost } from '@agent/tools';
 import { VIEWPORT_PRESETS } from '@shared/styles';
 import { imageAssignments } from '@agent/page-evidence';
+import { describeSelection, paletteLookup } from '@agent/context';
 
 function fixture() {
   const state = createStarterState('business', 'Test', false);
@@ -46,6 +47,95 @@ describe('page evidence for on-device Ask', () => {
     expect(await lookup(false)).toMatchObject({ value: 'en', note: expect.stringContaining('Give the author this path exactly') });
   });
 
+  it('shows the default search description alongside an empty override and keeps the link on the page field', async () => {
+    const { home, state, host } = fixture();
+    home.seo = {};
+    state.site.description = 'Furniture restoration in Bath.';
+    const target = { kind: 'pageSeo', pageId: home.id, field: 'description' };
+    const locate = async () => executeTool('locate_field', JSON.stringify({ target }), host, 'locate');
+    expect(await locate()).toMatchObject({
+      ok: true,
+      location: { destination: target },
+      content: { value: '', defaultValue: state.site.description, source: 'site description' }
+    });
+    home.seo.description = 'Hand-carved chairs';
+    const current = await locate();
+    expect(current.content).toMatchObject({ value: home.seo.description });
+    expect(current.content).not.toHaveProperty('defaultValue');
+  });
+
+  it('reports actual single palette colors without promising a light background', async () => {
+    const { state, host } = fixture();
+    state.tokens.overrides['color.background'] = '#123123';
+    state.tokens.overrides['color.text'] = '#fffef6';
+    const target = { kind: 'colors', scheme: 'light' };
+    const content = (await executeTool('locate_field', JSON.stringify({ target }), host, 'locate')).content;
+    expect(content).toMatchObject({ path: 'Site styles → Colors', palette: { mode: 'single', background: '#123123' } });
+    expect(content).toMatchObject({ palette: { appearance: 'Lighter text on a darker background' } });
+    const keyword = 'Where do I edit my brand colours? Link to Primary text.';
+    const hint = paletteLookup(state, keyword);
+    expect(hint).toMatchObject({ target, tokens: { 'color.text': 'Primary text' } });
+    expect(hint?.namedTarget).toEqual({ ...target, token: 'color.text' });
+    expect(paletteLookup(state, 'Site styles, PRIMARY TEXT and muted text')?.namedTarget).toBeUndefined();
+    expect(paletteLookup(state, 'Site styles and primary textiles')?.namedTarget).toBeUndefined();
+    expect(hint).not.toHaveProperty('otherTarget');
+    expect(paletteLookup(state, 'Change just the footer.')).toBeUndefined();
+    const byLabel = await executeTool('locate_field', JSON.stringify({ target: { ...target, token: 'Primary text' } }), host, 'link');
+    expect(byLabel).toMatchObject({
+      ok: true,
+      location: { destination: { ...target, token: 'color.text' } },
+      content: { path: 'Site styles → Colors → Primary text', value: '#fffef6' }
+    });
+    const dark = await executeTool('locate_field', JSON.stringify({ target: { ...target, scheme: 'dark' } }), host, 'dark');
+    expect(dark).toMatchObject({ ok: false, content: { error: { message: expect.stringContaining('no separate dark palette') } } });
+    state.manifest.editingMode = 'content';
+    expect(paletteLookup(state, keyword)).toBeUndefined();
+  });
+
+  it('explains a placement preset using its current Inspector choices and its individual color controls', async () => {
+    const { state, home, host } = fixture();
+    const placement = Object.values(home.nodes).find((n) => n.kind === 'instance' && state.components[n.definitionId].variantAxes?.tone)!;
+    if (placement.kind !== 'instance') throw Error('Expected a placement');
+    const tone = state.components[placement.definitionId].variantAxes!.tone;
+    const id = Object.keys(tone.options).find((k) => k !== tone.default)!;
+    placement.variants = { tone: id };
+    const inspect = async (prop?: string, field?: string) =>
+      executeTool(
+        'inspect_element',
+        JSON.stringify({ owner: { kind: 'page', id: home.id }, nodeId: placement.id, prop, field }),
+        host,
+        'read'
+      );
+    const root = state.components[placement.definitionId].parts.root;
+    expect(root.styleControls).toContain('background');
+    placement.overrides = { root: { base: { background: '#fffaee' }, phone: { background: '#000000' } } };
+    const selected = { owner: { kind: 'page' as const, id: home.id }, instancePath: [], nodeId: placement.id };
+    expect(describeSelection(state, selected)).not.toHaveProperty('appearance');
+    expect(describeSelection(state, selected, { appearance: true })).toMatchObject({
+      appearance: { variants: { tone: { selected: id } }, backgroundParts: expect.arrayContaining([root.label]) }
+    });
+    for (const key of [undefined, 'tone', tone.prop, tone.label, 'variants', 'background', root.label, 'Text color']) {
+      const result = await inspect(key);
+      expect(result).toMatchObject({
+        ok: true,
+        content: {
+          appearance: {
+            variants: { tone: { selected: id, label: tone.label } },
+            textColorParts: expect.any(Array),
+            allSizesColorOverrides: [{ part: root.label, background: '#fffaee' }]
+          }
+        }
+      });
+    }
+    expect(await inspect('absent')).toMatchObject({ ok: false });
+    expect(await inspect('tone', 'heading')).toMatchObject({ ok: false });
+    expect(await inspect('background', 'title')).toMatchObject({ ok: false });
+    state.components[placement.definitionId].properties.background = { type: 'string', label: 'Background', default: 'About us' };
+    const field = await inspect('background');
+    expect(field.ok).toBe(true);
+    expect(field.content).not.toHaveProperty('appearance');
+  });
+
   it('distinguishes a page title in the Inspector from a heading in the page body', async () => {
     const { home, host } = fixture();
     const args = JSON.stringify({ target: { kind: 'pageSeo', pageId: home.id, field: 'pageTitle' } });
@@ -55,6 +145,57 @@ describe('page evidence for on-device Ask', () => {
       note: expect.stringMatching(/page title.*read_page.*heading/i)
     });
     expect(await locate(false)).toMatchObject({ value: 'Home', note: expect.stringContaining('Give the author this path exactly') });
+  });
+
+  it('links the exact part in Appearance without treating a token, preset or content field as its override', async () => {
+    const { state, home, host } = fixture();
+    const placement = Object.values(home.nodes).find(
+      (n) =>
+        n.kind === 'instance' &&
+        state.components[n.definitionId].parts.root?.styleControls?.includes('background') &&
+        state.components[n.definitionId].parts.heading?.styleControls?.includes('color')
+    );
+    if (placement?.kind !== 'instance') throw Error('Missing a placement with color controls');
+    const target = { kind: 'style', owner: { kind: 'page', id: home.id }, nodeId: placement.id, prop: 'background' };
+    const link = (values = {}) => executeTool('locate_field', JSON.stringify({ target: { ...target, ...values } }), host, 'link');
+    const first = await link();
+    expect(first).toMatchObject({
+      ok: true,
+      location: { destination: target },
+      content: { value: null, path: expect.stringContaining('Appearance → Background') }
+    });
+    placement.overrides = { heading: { base: { color: '#323232' }, phone: { color: '#eeeeee' } } };
+    const part = { prop: 'color', partId: 'heading' };
+    expect(await link(part)).toMatchObject({
+      ok: true,
+      location: { destination: { ...target, ...part } },
+      content: { value: '#323232', path: expect.stringContaining('Heading → All sizes → Appearance → Text color') }
+    });
+    const parts = state.components[placement.definitionId].parts;
+    expect(await link({ partId: parts.root.label })).toMatchObject({ ok: true, location: { destination: { partId: 'root' } } });
+    expect(await link({ partId: parts.heading.label, prop: 'color' })).toMatchObject({ ok: true, location: { destination: part } });
+    parts.root.styleControls = parts.root.styleControls!.filter((c) => c !== 'color');
+    const group = await link({ prop: 'color' });
+    expect(group).toMatchObject({
+      ok: true,
+      content: { textColorParts: { heading: parts.heading.label }, note: expect.stringContaining('no single') }
+    });
+    expect(group).not.toHaveProperty('location');
+    parts.other = { ...parts.heading };
+    expect(await link({ partId: parts.heading.label, prop: 'color' })).toMatchObject({ ok: false });
+    expect(await link(part)).toMatchObject({ ok: true, location: { destination: part } });
+    placement.locked = true;
+    expect(await link(part)).toMatchObject({ ok: false });
+    delete placement.locked;
+    state.manifest.editingMode = 'content';
+    expect(await link(part)).toMatchObject({ ok: false });
+    delete state.manifest.editingMode;
+    expect(await link({ partId: 'inexistent' })).toMatchObject({ ok: false });
+    expect(await link({ prop: 'heading' })).toMatchObject({ ok: false });
+    expect(await link({ ...part, scope: 'phone' })).toMatchObject({ ok: false });
+    expect(await link({ owner: { kind: 'component', id: placement.definitionId } })).toMatchObject({ ok: false });
+    delete home.nodes[placement.id];
+    expect(await link(part)).toMatchObject({ ok: false });
   });
 
   it('identifies the first and last body sections and ties one measured h1 to the actual field', async () => {

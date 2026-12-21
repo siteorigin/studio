@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
+import { addTeamStory } from './helpers/team-story';
 import {
   similarHeadingElsewhere,
   misplacedDestination,
@@ -9,6 +10,7 @@ import {
   withSectionCues
 } from '@agent/local-buttons';
 import type { EditOperation } from '@shared/ops';
+import { starterPartMarks } from '@shared/starter-parts';
 import type { InstanceNode } from '@shared/types';
 
 describe('quoted button names in local editing', () => {
@@ -251,6 +253,33 @@ describe('quoted button names in local editing', () => {
     expect(misplacedHeading(state, named, [change])).toBeUndefined();
     section.props.image = second.props.image = { assetId: id, alt: 'Fishing boats' };
     expect(misplacedHeading(state, named, [change])).toBeUndefined();
+  });
+
+  it('leaves photo descriptions out of a story rewrite while keeping them available for a mixed edit', () => {
+    const { state, shown } = photos();
+    addTeamStory(state);
+    const all = { ...shown, sections: [...shown.sections, { id: 'n_layout' }] };
+    const rewrite = 'Rewrite the heading and team story with two brief paragraphs. Keep the photos.';
+    const cues = withSectionCues(state, all, rewrite, 2048);
+    expect(cues.sections).toContainEqual(expect.objectContaining({ textToCheck: [{ nodeId: 'n_story', field: 'paragraph' }] }));
+    expect(JSON.stringify(cues)).not.toMatch(/Lake at dusk|Lee measures for Uma/);
+    const mixed = withSectionCues(state, all, rewrite + ' Check the photo descriptions too.', 2048);
+    expect(JSON.stringify(mixed)).toContain('Lake at dusk');
+    expect(JSON.stringify(mixed)).toContain('Lee measures for Uma');
+  });
+
+  it('does not seed a fresh draft with an untouched neighboring sample heading', () => {
+    const { state, glance, first, last } = fixture();
+    addTeamStory(state);
+    state.manifest.starterParts = starterPartMarks(state);
+    const all = { ...glance, sections: [{ id: first, text: 'At the window' }, { id: last, text: 'Beginnings' }, { id: 'n_layout' }] };
+    const request = 'Rewrite the heading and team story with two paragraphs about our tailoring studio. Remove their names.';
+    const cues = () => JSON.stringify(withSectionCues(state, all, request, 2048));
+    expect(cues()).not.toMatch(/At the window|Beginnings/);
+    state.pages[glance.id].nodes[last].name = 'New section title';
+    expect(cues()).toContain('Beginnings');
+    state.pages[glance.id].nodes[first].name = 'New title';
+    expect(cues()).toContain('At the window');
   });
 
   it('distinguishes placed photos in the current view from their local alt text without exposing the media library', () => {

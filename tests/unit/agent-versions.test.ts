@@ -1134,11 +1134,21 @@ describe('an edit request whose reply claims a change it never made (#2762)', ()
     expect(claimsEdit(claim, true)).toBe(true);
     expect(claimsEdit('The footer is now above the map.', true)).toBe(true);
     expect(claimsEdit('The opening paragraph now comes after the heading.', true)).toBe(true);
+    expect(claimsEdit('The form heading now reads “Start here”.', true)).toBe(true);
+    expect(claimsEdit('The form heading now reads “Start here”.')).toBe(true);
+    expect(claimsEdit('The supporting text is now "Let’s talk".', true)).toBe(true);
+    expect(claimsEdit('The new wording is in place.', true)).toBe(true);
+    expect(claimsEdit('The image’s alt text now says “A green door”.', true)).toBe(true);
     expect(claimsEdit(claim, false)).toBe(false);
     for (const text of [
       'Is the FAQ now above the second group?',
       'The link now goes to Work, as before.',
       'Does the button now open Contact?',
+      'The heading now reads “Home”, as before.',
+      'The intro now contains a date that was already there.',
+      'Does the caption now read the way you want?',
+      'The headline is now visible on the phone.',
+      'The opening line could now read “Welcome”.',
       'هل الزر يشير الآن إلى صفحة الحجز؟',
       'الزر يشير الآن إلى صفحة الحجز كما كان من قبل.',
       'إذا كان الزر يشير الآن إلى صفحة الحجز، فيمكنك تركه.',

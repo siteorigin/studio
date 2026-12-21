@@ -91,6 +91,7 @@ describe('requests that create pages over several steps (#88)', () => {
     const first = await run('Add a Reader requests page');
     expect(first.result).toMatchObject({ unfinished: [{ title: 'Reader requests', route: '/reader-requests/' }] });
     expect(JSON.stringify(events)).toContain('Adding Reader requests page');
+    expect(events.findLast((e) => e.kind === 'message' && e.message?.result)?.message?.text).toBe(first.result?.summary);
   });
 
   it('never calls a request Completed while a page it skipped is missing, and finishes it, link and checks included, on Continue', async () => {
@@ -98,7 +99,7 @@ describe('requests that create pages over several steps (#88)', () => {
     let skipped = {} as { error: { code: string; message: string } };
     let nudge = '';
     let carried = '';
-    const { session, run, adapter } = await setup(
+    const { session, run, adapter, events } = await setup(
       [
         // Staff picks is built; the change that creates Reader requests comes second in the same response.
         () => [
@@ -162,6 +163,7 @@ describe('requests that create pages over several steps (#88)', () => {
     expect(first.result?.summary).toContain('not finished');
     expect(first.result?.summary).toContain('Reader requests (/reader-requests/) was not created');
     expect(first.result?.summary).not.toContain('Both pages are ready');
+    expect(events.findLast((e) => e.kind === 'message' && e.message?.result)?.message?.text).toBe(first.result?.summary);
     expect(first.result?.checks).toContainEqual({
       status: 'issue',
       text: 'The page Reader requests (/reader-requests/) was not created.',

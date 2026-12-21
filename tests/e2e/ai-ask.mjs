@@ -216,6 +216,56 @@ try {
     'the AI column stays open; nothing moves'
   );
 
+  step('Appearance links open the section background and the heading text color on Home, without an edit');
+  const fromContact = await snapshot();
+  const home = fromContact.state.pages[fromContact.state.site.homePageId];
+  const placement = home.rootIds
+    .map((key) => home.nodes[key])
+    .find((n) => {
+      const def = fromContact.state.components[n.definitionId];
+      return def?.parts.root?.styleControls?.includes('background') && def.parts.heading?.styleControls?.includes('color');
+    });
+  assert(placement, 'a section with a background and a separate heading color');
+  const style = { kind: 'style', owner: { kind: 'page', id: home.id }, nodeId: placement.id };
+  server.script(
+    envelopeReply('locate_field', { target: { ...style, prop: 'background' } }, 'Finding the section background'),
+    envelopeReply('locate_field', { target: { ...style, partId: 'heading', prop: 'color' } }, 'Finding the text color'),
+    envelopeReply('finish', { message: 'Use the section background and the heading’s own text color in Appearance.' })
+  );
+  const ai = win.locator('.rail-right [data-rail="ai"]');
+  const ask = win.getByRole('button', { name: /^What your next message does: Edit/ });
+  if (await ask.isVisible()) {
+    await ask.click();
+    await win.getByRole('menuitemradio', { name: /^Ask/ }).click();
+  }
+  await message().fill('Where do I change the home section background and its heading color on their own?');
+  await message().press('Enter');
+  await eventually(async () => assert.equal(await log().getByText('Answered, site unchanged').count(), 2));
+  const beforeLinks = await snapshot();
+  assert.notEqual(beforeLinks.history.turnStates, fromContact.history.turnStates, 'the second answer is in the chat');
+  assert.deepEqual(beforeLinks.history.entries, fromContact.history.entries, 'the answer added no undo step');
+  await win.locator('.chat').screenshot({ path: join(SHOTS, 'ai-ask-appearance.png') });
+  for (const [prop, label] of [
+    ['background', 'Background'],
+    ['color', 'Text color']
+  ]) {
+    if ((await ai.getAttribute('aria-pressed')) !== 'true') await ai.click();
+    const link = log()
+      .locator('.location-link')
+      .filter({ hasText: 'Appearance → ' + label });
+    await link.click();
+    await eventually(async () => {
+      assert.match(await win.locator('.toolbar .toolbar-page').innerText(), /Home/);
+      assert.equal(await win.evaluate(() => document.activeElement?.closest('.style-row')?.dataset.prop), prop);
+    });
+    const scope = win.getByRole('radiogroup', { name: 'Edit styles for' }).first();
+    assert.equal(await scope.getByRole('radio', { name: 'All sizes', exact: true }).getAttribute('aria-checked'), 'true');
+    await win.locator('#dock-panel-inspect').screenshot({ path: join(SHOTS, 'ai-ask-' + prop + '.png') });
+  }
+  const afterLinks = await snapshot();
+  assert.equal(afterLinks.revision, fromContact.revision);
+  assert.deepEqual(afterLinks.history, beforeLinks.history);
+  assert.deepEqual(afterLinks.state, fromContact.state);
   assert.deepEqual(errors, [], 'no page errors');
   passed = true;
   console.log('\nai-ask: all checks passed');

@@ -1,10 +1,14 @@
 /** The tools an attempt offers the model: which groups its request opens, and the tools those bring (#2342, #3863). */
+import { turnSteers } from '@shared/api';
 import { CONTINUE } from '@shared/chat-route';
+import { draftFromBrief, revisingDraft } from './device-answer';
 import { designStep } from './device-advice';
 import { itemPositionHint } from './local-items';
-import { quotedPassages } from './local-buttons';
+import { copyOnly, requestedCopy, requestedOpening, starterRewrite } from './paragraph';
+import { quotedPassages, quotedReplacement } from './quoted-text';
+import { buttonRequest, phoneStackRequest } from './selection';
 import { projectReadWindow, repeatedProjectReads } from './read-guard';
-import { latestSectionRead, sectionEditProperties, sharedPageHint } from './section-edit';
+import { latestSectionRead, pageCopyFields, pageCopyHint, quotedField, sectionEditProperties, sharedPageHint } from './section-edit';
 import { plainTool } from './tool-definitions';
 import { SECTION_READ_HINT } from './device-prompt';
 import { SHARED_LINK_EDIT } from './tool-descriptions';
@@ -551,6 +555,11 @@ export function sectionRead(attempt: RunAttempt) {
   if (!authority) return;
   const read = latestSectionRead(attempt.items ?? [], authority.kind === 'site' ? attempt.userMsg.text : undefined);
   if (!read || (authority.kind === 'page' && (read.shared || read.pageId !== authority.pageId))) return;
+  if (!turnSteers(attempt.msg).length) {
+    read.copy = pageCopyFields(attempt.session.state, read, attempt.userMsg.text);
+    if (authority.kind === 'page' && !read.copy && attempt.ad.onDevice && !attempt.teacher)
+      read.replacement = quotedField(attempt.session.state, read, attempt.userMsg.text);
+  }
   if (read.wholePage && attempt.toolCaps.sectionInserts && quotedPassages(attempt.userMsg.text).some((text) => text.length >= 32))
     read.passage = true;
   return read;
@@ -574,11 +583,114 @@ function discoveryOnly(attempt: RunAttempt) {
   return false;
 }
 
+function focusedSelection(attempt: RunAttempt, actual: RunTools): RunTools | undefined {
+  if (
+    !attempt.ad?.onDevice ||
+    attempt.teacher ||
+    attempt.ask ||
+    attempt.delegation ||
+    attempt.rebuild ||
+    attempt.run.target === 'draft' ||
+    attempt.authority.kind !== 'selection' ||
+    attempt.authority.others?.length ||
+    !attempt.selected ||
+    turnSteers(attempt.msg).length ||
+    attempt.mutated
+  )
+    return;
+  const state = attempt.session.state;
+  const request = attempt.userMsg.text;
+  const button = actual.tools.some((t) => t.name === 'set_selected_button') && buttonRequest(state, attempt.selected, request);
+  const focus = button
+    ? { name: 'set_selected_button' as const, button }
+    : actual.tools.some((t) => t.name === 'stack_selected_grid') && phoneStackRequest(state, attempt.selected, request);
+  if (!focus) return;
+  const action = actual.tools.find((t) => t.name === focus.name)!;
+  const properties = {
+    ...(action.parameters.properties as Record<string, unknown>),
+    ...(focus.name === 'set_selected_button'
+      ? {
+          field: { type: 'string', enum: [focus.button.field] },
+          page: { type: 'string', enum: [focus.button.route] }
+        }
+      : { scope: { type: 'string', enum: ['phone'] } })
+  };
+  const description =
+    focus.name === 'stack_selected_grid'
+      ? 'The grid and all its items are inside the selection. Save the phone layout in one call with scope phone. ' +
+        (focus.sequence || focus.columnOrder
+          ? 'Use the order in selection.phoneLayout.'
+          : focus.pairs
+            ? 'List each image followed by its description.'
+            : 'List each item once in the requested visual order.') +
+        ' Other widths and the order in Layers stay unchanged.'
+      : action.description;
+  return {
+    ...actual,
+    selectionFocus: focus,
+    tools: [
+      { ...action, description, brief: description, parameters: { ...action.parameters, properties } },
+      ...(focus.name === 'set_selected_button'
+        ? actual.tools.filter((t) => t.name === 'request_clarification' || t.name === 'request_wider_scope')
+        : [])
+    ]
+  };
+}
+
+// Whole-page edits need a read that includes the target. An older device
+// may still supply a nodeId when the tool offers only pageId. Keep its menu
+// read-only if the receipt covers just an unrelated part of the page.
+function focusedPageRead(attempt: RunAttempt, actual: RunTools, pageId: string, partial: boolean): RunTools | undefined {
+  if (turnSteers(attempt.msg).length || attempt.mutated || !actual.tools.some((t) => t.name === 'read_page')) return;
+  const page = attempt.session.state.pages[pageId];
+  if (!page) return;
+  const request = attempt.userMsg.text;
+  const literal = attempt.ad?.onDevice && !attempt.teacher && quotedReplacement(request, page.title);
+  const story =
+    attempt.turns === 1 &&
+    copyOnly(request) &&
+    requestedOpening(request).lead &&
+    requestedCopy(page, request).some((t) => t.field === 'paragraph');
+  if (!(literal && partial) && !story) return;
+  const description = literal
+    ? 'Read this page with pageId alone to find the original quoted wording. Omit nodeId.'
+    : 'Read this page once with pageId alone to find the introduction and story.';
+  const properties = { pageId: { type: 'string', enum: [pageId] } };
+  return {
+    ...actual,
+    tools: actual.tools
+      .filter((t) => t.name === 'read_page' || t.name === 'request_clarification')
+      .map((t) => (t.name === 'read_page' ? { ...t, description, brief: description, parameters: { ...t.parameters, properties } } : t))
+  };
+}
+
 /** Re-chosen each turn, because the user can widen a selection run to the whole site part way through, and the model can ask for more. */
 export function runTools(attempt: RunAttempt): RunTools {
   const { constrainedJson, minimal } = attempt;
 
   const actual = buildTools(attempt, (g) => groupOpen(attempt, g));
+  // The first menu is assembled before writeRequest populates attempt.ctx.
+  const context = attempt.userMsg.context;
+  if (
+    attempt.ask &&
+    attempt.ad?.onDevice &&
+    !attempt.teacher &&
+    !attempt.delegation &&
+    !attempt.selected &&
+    context?.pageId &&
+    !context.post &&
+    !context.mentions?.length &&
+    !attempt.userMsg.images?.length &&
+    attempt.run.target !== 'draft' &&
+    !turnSteers(attempt.msg).length &&
+    attempt.turns <= 1 &&
+    actual.tools.some((t) => t.name === 'read_page') &&
+    (draftFromBrief(attempt.startState, context.pageId, attempt.userMsg.text) ||
+      revisingDraft(attempt.userMsg.text, attempt.earlier.slice(attempt.replayFrom).findLast((m) => m?.role === 'user')?.text))
+  )
+    return { ...actual, freshDraft: true, tools: [] };
+  const limited = focusedSelection(attempt, actual);
+  if (limited) return limited;
   // The guard keeps the original read receipts even when the prompt budget
   // has shortened one. Only the next local request needs this reminder.
   const last = attempt.items?.at(-1);
@@ -607,10 +719,82 @@ export function runTools(attempt: RunAttempt): RunTools {
     return { ...kept, tools: actual.tools.filter((t) => REBUILD_TOOLS.includes(t.name as ToolName)), rebuild: attempt.rebuild };
   }
   if ((actual.mode === 'site' || actual.mode === 'page') && actual.tools.some((t) => t.name === 'upsert_page_with_sections')) {
-    if (sectionEditAuthority(attempt)?.kind === 'site') actual.sharedLinks = true;
+    const authority = sectionEditAuthority(attempt);
+    if (authority?.kind === 'site') actual.sharedLinks = true;
     const read = sectionRead(attempt);
+    if (authority?.kind === 'page') {
+      const first = focusedPageRead(attempt, actual, authority.pageId, !read?.wholePage || read.revision !== attempt.session.revision);
+      if (first) return first;
+    }
     if (read && read.revision === attempt.session.revision) {
-      if (read.props.size) {
+      if (read.replacement) {
+        const { nodeId, field } = read.replacement;
+        const description = 'Set the matching field to the exact second quoted passage. Only this field contains the original wording.';
+        const properties = {
+          nodeId: { type: 'string', enum: [nodeId] },
+          action: { type: 'string', enum: ['set'] },
+          field: { type: 'string', enum: [field] },
+          text: { type: 'string' }
+        };
+        return {
+          ...actual,
+          literal: true,
+          tools: [
+            ...actual.tools.filter((t) => t.name === 'request_clarification'),
+            {
+              ...plainTool('edit_section'),
+              description,
+              brief: description,
+              parameters: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }
+            }
+          ]
+        };
+      }
+      // For a multi-section rewrite, present a single form for this full
+      // page read. An individual section read still opens the regular editor.
+      if (read.copy) {
+        const rewrite = plainTool('rewrite_page_copy');
+        const offered = rewrite.parameters.properties as Record<string, unknown>;
+        const required = Object.keys(read.copy);
+        const properties = Object.fromEntries(required.map((key) => [key, offered[key]]));
+        const clear = read.copy.quote?.clear;
+        if (read.focusedCopy && read.copy.introduction && starterRewrite(attempt.session.state, read.pageId, attempt.userMsg.text)) {
+          if (properties.heading)
+            properties.heading = { ...(properties.heading as object), description: 'Short title naming the service.' };
+          properties.introduction = {
+            ...(properties.introduction as object),
+            description: 'Say what you do and for whom. Use only the facts supplied in the request.'
+          };
+          properties.paragraph = {
+            ...(properties.paragraph as object),
+            description: 'With few facts, make this a single question to the reader ending in a question mark.'
+          };
+        }
+        if (clear) properties.quote = { type: 'string', enum: [''] };
+        const description =
+          rewrite.description +
+          ' Send ' +
+          required.join(', ') +
+          ' in one call.' +
+          (read.copy.introduction
+            ? ' For example, put the service in the heading. In introduction, say what you do with the visitor. With few facts, use paragraph to ask what they would like to try.'
+            : ' In paragraph, replace the named story.') +
+          (clear ? ' Include quote: "" to clear the separate quote.' : '') +
+          (read.focusedCopy ? '' : ' Read an individual section for other changes.');
+        actual.tools = [
+          ...actual.tools,
+          { ...rewrite, description, brief: description, parameters: { ...rewrite.parameters, properties, required } }
+        ];
+        if (read.focusedCopy) {
+          // This read covered the entire, text-only request. Keep the form
+          // together instead of inviting a second read that loses half the
+          // targets. Any steer or revision change restores the regular menu.
+          return {
+            ...actual,
+            tools: actual.tools.filter((t) => t.name === 'rewrite_page_copy' || t.name === 'request_clarification')
+          };
+        }
+      } else if (read.props.size) {
         const tool = plainTool('edit_section');
         const properties = tool.parameters.properties as Record<string, unknown>;
         const parameters = {
@@ -626,10 +810,21 @@ export function runTools(attempt: RunAttempt): RunTools {
           : '';
         const names = read.shared ? sharedPageHint : itemPositionHint;
         const paragraph = read.passage ? ' Use add_section for a paragraph after a section. An insert here adds a list item.' : '';
-        const hint = sectionHint + names(attempt.session.state, read, attempt.userMsg.text) + paragraph;
+        const grouped = read.paragraphs?.size
+          ? ' To replace a paragraph made of styled spans, set field "paragraph" on its parent ' +
+            [...read.paragraphs.keys()].slice(0, 8).join(', ') +
+            '. Supply new words distinct from the introduction. Separate paragraphs with a blank line.'
+          : '';
+        const page = attempt.session.state.pages[read.pageId];
+        const plain =
+          !read.shared && [...read.props.keys()].some((key) => page?.nodes[key]?.kind === 'text')
+            ? ' On a plain text layer set field "text". To clear just the words, set text to "". For multiple text fields from this read, send one set call per field together.'
+            : '';
+        const copy = pageCopyHint(attempt.session.state, read, attempt.userMsg.text);
+        const hint = (copy || grouped + plain) + sectionHint + names(attempt.session.state, read, attempt.userMsg.text) + paragraph;
         actual.tools = [...actual.tools, { ...tool, description: full + hint, ...(brief ? { brief: brief + hint } : {}), parameters }];
       }
-      if (attempt.toolCaps.sectionInserts && read.wholePage) {
+      if (attempt.toolCaps.sectionInserts && read.wholePage && !read.focusedCopy) {
         const insert = plainTool('add_section');
         if (read.passage) {
           const hint = ' For one paragraph, put the entire quote in body. Leave heading and eyebrow empty unless requested.';
@@ -637,7 +832,9 @@ export function runTools(attempt: RunAttempt): RunTools {
           if (insert.brief) insert.brief += hint;
         }
         const fields = { ...(insert.parameters.properties as Record<string, unknown>) };
-        const after = { type: 'string', enum: ['start', 'end', ...read.props.keys()] };
+        // Only top-level page sections can be insertion points or moved as a section.
+        const roots = attempt.session.state.pages[read.pageId]?.rootIds.filter((id) => read.props.has(id)) ?? [];
+        const after = { type: 'string', enum: ['start', 'end', ...roots] };
         // "start" and "end" alone cannot distinguish a reference from the destination.
         // Keep a single page as simple as before. A move already names a specific node.
         if (!read.confirmRoute) delete fields.route;
@@ -649,9 +846,9 @@ export function runTools(attempt: RunAttempt): RunTools {
           parameters.required = [...(insert.parameters.required as string[]), 'route'];
         }
         actual.tools = [...actual.tools, { ...insert, parameters }];
-        if (read.props.size > 1) {
+        if (roots.length > 1) {
           const move = plainTool('move_section');
-          const nodeId = { type: 'string', enum: [...read.props.keys()] };
+          const nodeId = { type: 'string', enum: roots };
           actual.tools.push({ ...move, parameters: { ...move.parameters, properties: { nodeId, after } } });
         }
       }

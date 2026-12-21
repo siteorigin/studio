@@ -1,7 +1,10 @@
 /** A button is often described by the words on it. The section title alone can
  * send a small model to a different button, especially when both are banners. */
 import type { EditOperation } from '@shared/ops';
+import { isUntouchedStarterPart } from '@shared/starter-parts';
 import type { InstanceNode, ProjectState } from '@shared/types';
+import { quotedLabels, quotes } from './quoted-text';
+import { copyOnly, requestedCopy, starterRewrite } from './paragraph';
 import { libraryImage } from './asset-tools';
 
 // The local editor cannot see the canvas. The description on the placement
@@ -37,27 +40,6 @@ function buttons(state: ProjectState, pageId: string) {
   });
 }
 
-// Button and section labels are short. A quoted passage the author
-// wants kept together can span a much longer sentence.
-function quotePattern(limit: number) {
-  const pairs = ['""', '“”', '„“', '«»', '「」'];
-  return new RegExp(pairs.map(([open, close]) => `${open}[^${close}\\n]{1,${limit}}${close}`).join('|'), 'gu');
-}
-const labelPattern = quotePattern(160);
-const passagePattern = quotePattern(2048);
-
-export function quotedPassages(text: string) {
-  return [...text.matchAll(passagePattern)].map((m) => m[0].slice(1, -1).trim()).filter(Boolean);
-}
-
-function quotes(text: string) {
-  return [...text.matchAll(labelPattern)].map((m) => ({
-    value: m[0].slice(1, -1).trim(),
-    start: m.index,
-    end: m.index + m[0].length
-  }));
-}
-
 /** A quoted section after an explicit direction is stronger than a quoted
  * control label. Check it against the chosen destination, never use the
  * words in an instruction to the model. */
@@ -72,14 +54,6 @@ export function quotedLinkTarget(text: string) {
     );
   });
   return matches.length === 1 ? matches[0].value : undefined;
-}
-
-export function quotedLabels(text: string) {
-  return new Set(
-    quotes(text)
-      .map((q) => q.value)
-      .filter(Boolean)
-  );
 }
 
 function photos(state: ProjectState, n: InstanceNode) {
@@ -136,7 +110,12 @@ export function withSectionCues(state: ProjectState, glance: Record<string, unkn
     return repeated || names.has(eyebrow) ? { ...section, eyebrow } : section;
   });
   if (labelled.some((s, i) => s !== current[i]) && fits({ ...glance, sections: labelled })) current = labelled;
-  if (PHOTO_REQUEST.test(text)) {
+  const copy = requestedCopy(page, text);
+  // "Keep the photos" in a rewrite doesn't ask for image descriptions.
+  // Repeating them here can turn alt text into the new introduction. The
+  // current, complete text follows in read_page, once, with its own IDs.
+  const rewrite = copy.length && copyOnly(text);
+  if (!rewrite && PHOTO_REQUEST.test(text)) {
     const pictured = current.map((section, i) => {
       const n = nodes[i];
       if (n?.kind !== 'instance') return section;
@@ -145,6 +124,31 @@ export function withSectionCues(state: ProjectState, glance: Record<string, unkn
     });
     // Prefer a complete comparison. Showing only the first photo biases the model towards it.
     if (pictured.some((s, i) => s !== current[i]) && fits({ ...glance, sections: pictured })) current = pictured;
+  }
+  if (copy.length) {
+    const starter = starterRewrite(state, page.id, text, copy);
+    const targets = current.map((original) => {
+      const section =
+        starter &&
+        typeof original.id === 'string' &&
+        (starter.has(original.id) || isUntouchedStarterPart(state, { kind: 'section', pageId: page.id, nodeId: original.id }))
+          ? { id: original.id, starter: true }
+          : original;
+      const fields = copy.filter((t) => t.section === section.id);
+      return fields.length
+        ? {
+            ...section,
+            textToCheck: fields.map(({ nodeId, field, original, clear }) => ({
+              nodeId,
+              field,
+              ...(!rewrite ? { text: original.slice(0, 180) } : {}),
+              ...(clear ? { check: 'If this is the requested line to remove, set text to "".' } : {})
+            })),
+            hint: 'The opening and the story are separate. Call read_page with pageId alone to see both. Then use rewrite_page_copy if offered. Write distinct paragraphs using only the author’s facts.'
+          }
+        : section;
+    });
+    if (fits({ ...glance, sections: targets })) current = targets;
   }
   return current === sections ? glance : { ...glance, sections: current };
 }

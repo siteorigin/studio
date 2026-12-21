@@ -71,7 +71,7 @@ import {
   type UPSERT_ENTRY_ARGS
 } from './collection-tools';
 import { runManagedComponent } from './managed-component';
-import { addSection, editSection, moveSection } from './section-edit';
+import { addSection, editSection, moveSection, rewritePageCopy } from './section-edit';
 import { runSelectionTool, type SELECTION_ARGS } from './selection';
 import { runDefinitionTool, type DefinitionToolName } from './definition';
 import { builderHelp } from './builder-help';
@@ -328,6 +328,8 @@ async function runTool(
       return moveSection(args as z.infer<(typeof TOOL_ARGS)['move_section']>, host, callId);
     case 'add_section':
       return addSection(args as z.infer<(typeof TOOL_ARGS)['add_section']>, host, callId);
+    case 'rewrite_page_copy':
+      return rewritePageCopy(args as z.infer<(typeof TOOL_ARGS)['rewrite_page_copy']>, host, callId);
     case 'edit_section':
       return editSection(args as z.infer<(typeof TOOL_ARGS)['edit_section']>, host, callId);
     case 'upsert_page_with_sections':
@@ -415,6 +417,9 @@ async function runTool(
     case 'update_theme_release':
       return runUpdateThemeRelease(args as z.infer<typeof UPDATE_THEME_RELEASE_ARGS>, host, callId);
     case 'set_selected_style':
+    case 'set_selected_button':
+    case 'set_selected_colors':
+    case 'stack_selected_grid':
     case 'set_selected_text':
     case 'update_selected_props':
     case 'edit_selected_list':

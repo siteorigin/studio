@@ -24,6 +24,7 @@ import { isLanguageCode } from '@shared/languages';
 import type { VisitorTextKey } from '@shared/visitor-text';
 import {
   placementProps,
+  placementAppearance,
   inheritedProps,
   catalogueIndex,
   compactNode,
@@ -703,6 +704,7 @@ export function inspectElement(
     };
     if (n.kind === 'instance' && state.components[n.definitionId]) {
       out.component = componentDetail(state.components[n.definitionId]);
+      if (host.pageEvidence) out.appearance = placementAppearance(state, n);
       // What a newer theme version adds, and whether this project can take it.
       const update = themeUpdateNote(state, state.components[n.definitionId]);
       if (update) out.themeUpdate = update;

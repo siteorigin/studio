@@ -604,6 +604,8 @@ export class RunAttempt {
   readonly failedChanges = new Map<string, Array<{ step: ChatActivity; reach: Authority | null; read: string }>>();
   /** Failed local writes since the last applied change or author response, including retries with new arguments. */
   deviceWriteFailures = 0;
+  /** Offered only as plain text on an unsuccessful local edit once rollback is confirmed. */
+  replacementDraft?: string;
   // Small models sometimes send the successful edit again as their answer, with a fresh call ID each time.
   // Keep the first change and give them a chance to finish or do other work, without another save or activity.
   assignment: { key: string; revision: number; reminded?: number; unchanged?: boolean; recovery?: CanonicalItem } | undefined;
@@ -619,6 +621,11 @@ export class RunAttempt {
   repeatNudged = false;
   /** Only the reply immediately following this local directions reminder is text only. */
   answerOnly?: CanonicalItem;
+  /** A clear word-count miss, repeat or unsupported visual claim gets one answer-only correction. */
+  answerCorrected = false;
+  /** One option the model already chose for a headline revision. */
+  reviseOption?: { previous: Extract<CanonicalItem, { kind: 'assistant' }>; option: string; number: number };
+  copyNudged = false;
   /** How often each design change Content mode refused (#2407) was asked for, by the same key as failures. */
   readonly designRefusals = new Map<string, number>();
   /** The run's tokens, and each model turn's as the provider reported them (#977). */
@@ -650,6 +657,9 @@ export class RunAttempt {
   rebuildNudged = false;
   /** Whether the run had any change refused, to the site or off it, such as its notes (#2762). */
   writeRefused = false;
+  /** A wrong field on a section can be read again. Other refused writes must
+   * not gain a fresh attempt from a later malformed native reply. */
+  blockNativeRetry = false;
 
   // ---- what its tools keep between calls
 

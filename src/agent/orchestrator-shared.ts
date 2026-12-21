@@ -111,12 +111,16 @@ const SAYS_WHAT_LANDED = new Set<ToolErrorCode>(['STALE_REVISION', 'CANCELLED', 
  */
 export const IMPLICIT_TARGET = new Set([
   'set_selected_style',
+  'set_selected_button',
+  'set_selected_colors',
+  'stack_selected_grid',
   'set_selected_text',
   'update_selected_props',
   'edit_selected_list',
   'edit_selected_table',
   'style_selected_element',
   'edit_section',
+  'rewrite_page_copy',
   'add_section',
   'move_section'
 ]);
@@ -124,12 +128,16 @@ export const IMPLICIT_TARGET = new Set([
 export const ALL_OR_NOTHING = new Set([
   'apply_operations',
   'set_selected_style',
+  'set_selected_button',
+  'set_selected_colors',
+  'stack_selected_grid',
   'set_selected_text',
   'update_selected_props',
   'edit_selected_list',
   'edit_selected_table',
   'style_selected_element',
   'edit_section',
+  'rewrite_page_copy',
   'add_section',
   'move_section',
   'upsert_page_with_sections'
@@ -394,7 +402,9 @@ export interface RunSession {
   /** The project the active run's checkpoint holds: where it started, with what the author saved during it (#2838). */
   runStartState?(): ProjectState | null;
   /** The text each part of a code component's code shows, by part (main/codecheck.ts codePartTexts); null when it cannot be read. */
-  codePartTexts?(source: string): Promise<Record<string, { paths: string[]; keep: string[]; perItem: string[]; parts: string[] }> | null>;
+  codePartTexts?(
+    source: string
+  ): Promise<Record<string, { paths: string[]; imageAlts?: string[]; keep: string[]; perItem: string[]; parts: string[] }> | null>;
   /** `collectionWrite`: the post tool's grant for this one batch, never the model's (see shared/collection-grant). */
   /**
    * `formRouting`: the grant `grantFormRouting` gave, once the user allowed a batch that changes where a form sends

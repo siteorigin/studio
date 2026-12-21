@@ -18,12 +18,14 @@ import { collectionToolSchemas, UPSERT_PINNED_ENTRY_BRIEF, UPSERT_PINNED_ENTRY_D
 import { runsOnNode } from '@shared/deploy-target';
 import {
   partOperations,
+  selectedContainer,
   selectionHasList,
   selectionTakesBackground,
   selectionTools,
   selectionTakesScrollMotion,
   type SelectionTarget
 } from './selection';
+import type { SelectionFocus } from './selection-focus';
 import { definitionAbridged, definitionTools, type DefinitionTarget } from './definition';
 import type { ToolGroup } from './tool-groups';
 import { READ_HELP, SEARCH_HELP } from './help-tools';
@@ -100,6 +102,12 @@ export type ToolMode = 'selection' | 'page' | 'site' | 'definition' | 'source' |
 
 export interface RunTools {
   tools: ToolDefinition[];
+  /** One complete, narrowly requested change to the selection. */
+  selectionFocus?: SelectionFocus;
+  /** A first draft solely from the author’s facts about this page. */
+  freshDraft?: boolean;
+  /** Only one verified quoted replacement is available on this page. */
+  literal?: true;
   /** The full editor in on-demand groups. Operations use the same tool name in several groups. */
   progressive?: boolean;
   /**
@@ -219,11 +227,18 @@ export function toolsForRun(
   const lookup = base.mode === 'ask' && opts.openGroup && looksUp(opts.capabilities);
   const compactPage = !!opts.openGroup && opts.capabilities.toolSelection === 'compact' && (base.mode === 'page' || base.mode === 'site');
   const compactComponent = base.task === 'component' && usesComponentMenu(opts);
+  const compactContainer =
+    base.mode === 'selection' &&
+    opts.capabilities.toolSelection === 'compact' &&
+    opts.openGroup &&
+    opts.selection &&
+    selectedContainer(opts.state, opts.selection);
   const initial =
     progressive(opts) ||
     lookup ||
     compactPage ||
     compactComponent ||
+    compactContainer ||
     (base.mode === 'definition' && opts.capabilities.toolSelection === 'compact' && opts.openGroup && !opts.definitionTarget?.part)
       ? discloseTools(base, {
           open: (group) =>
@@ -796,6 +811,9 @@ function runTools(opts: {
     const micro = selectionTools(state, selection, {
       compact: compactStyles,
       simpleText: capabilities.toolSelection === 'compact',
+      // The full menu has room for paired actions too. A short, constrained
+      // schema without the compact profile keeps its existing property editor.
+      quickEdits: !focused,
       selectionFields: opts.selectionFields
     });
     // A part of a placement never changes its component; a small model's selection tools change the selected placement alone.
@@ -811,6 +829,16 @@ function runTools(opts: {
         mode: 'general',
         focused: false
       };
+    // Layout containers have children. Keep all their structural operations and project reads
+    // available on demand, with the same short style and copy tools as an individual element.
+    if (selectedContainer(state, selection)) {
+      const compact = capabilities.toolSelection === 'compact';
+      return {
+        tools: [...micro, ...mine(false), ...general, ...content, ...lists],
+        mode: compact ? 'selection' : 'general',
+        focused: compact && focused
+      };
+    }
     // An image can only be chosen by its asset ID, so a selection with one (a background image included), or a request that attached images, can
     // also look them up and ask the user to choose between them by sight.
     const assets =

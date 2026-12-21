@@ -7,6 +7,7 @@ import { FILTER_KINDS, MAX_FILTER_LAYERS } from '@shared/filters';
 import { MAX_TRANSFORM_LAYERS, TRANSFORM_KINDS } from '@shared/transforms';
 import { MAX_TEXT_SHADOWS } from '@shared/text-shadows';
 import { variantOptions } from '@shared/variants';
+import { inlineParagraph, replaceInlineParagraph } from './paragraph';
 import { z } from 'zod';
 import {
   DIVIDER_ICON,
@@ -22,6 +23,7 @@ import {
   type ComponentDefinition,
   type ElementRef,
   type GraphNode,
+  type ImageValue,
   type NodeTree,
   type OwnerRef,
   type ProjectState,
@@ -50,6 +52,9 @@ import {
   CONTAINER_SCOPE_HELP,
   STATE_STYLE_WORDS,
   STYLE_PROPS,
+  STYLE_PROP_MAP,
+  parseGridTemplate,
+  isColorText,
   isStateStyleProp,
   placementStyleControls,
   stateStyleError
@@ -64,9 +69,10 @@ import {
 } from '@shared/hover-presets';
 import { hoverPresetTarget } from '@engine/hover-presets';
 import { isVariableStyleKey, offeredVariables, partVariable, variableStep } from '@shared/part-variables';
+import { isDraftPage } from '@engine/published-state';
 import { photoVariants } from '@generator/photo-tone';
 import type { PartVariable } from '@shared/types';
-import { codeTakesOverrides, getTree } from '@engine/tree';
+import { codeTakesOverrides, getTree, propLinkPairs, subtreeIds } from '@engine/tree';
 import { lockedAt } from '@engine/locks';
 import { scrollMotionPlace, type ScrollMotionPlace } from '@shared/scroll-motion';
 import { TABLE_ACTIONS, TABLE_LIMITS, type TableAction } from '@engine/table';
@@ -81,10 +87,11 @@ import type { ToolDefinition } from './types';
 import type { ToolHost, ToolOutcome } from './tools';
 import { answered, applyFailure, toolError } from './result';
 import { placementItems, repeatedPartList } from '@shared/item-styles';
-import { codePartReach, partReach, type CodePartTexts, type PartReach } from './scope';
+import { codePartReach, hasEditableAlt, partReach, type CodePartTexts, type PartReach } from './scope';
 import { enclosingGroup, partInInteractionGroup } from '@shared/interaction-groups';
 import { isCarouselTrack } from '@engine/card-links';
 import { PLACEMENT_ARGS, placementBrief, placementFields, placementFieldsSchema, placementOps } from './placement-fields';
+import { requestedButton, requestedStack, type SelectedGrid } from './selection-focus';
 
 type ContentField = Extract<EditOperation, { type: 'node.setContent' }>['field'];
 
@@ -122,7 +129,7 @@ export function dataAttributesArg(
   return r.map;
 }
 
-// Single, base-size assignments for small models. The full responsive and state controls stay in advanced_styles.
+// Single assignments for small models. The full set of properties and states stays in advanced_styles.
 const SIMPLE_STYLES = [
   'color',
   'fontSize',
@@ -143,8 +150,19 @@ const SIMPLE_STYLE_HELP =
   'Change appearance, such as color or font size. Use a CSS color name or a length including its unit. For other styles or a specific screen size, request advanced_styles.';
 
 export const SELECTION_ARGS = {
-  set_selected_style: z.object({ property: z.enum(SIMPLE_STYLES), value: z.string().min(1), partId: z.string().optional() }).strict(),
+  set_selected_style: z
+    .object({
+      property: z.enum([...SIMPLE_STYLES, 'gridTemplate', 'order']),
+      value: z.string().min(1),
+      partId: z.string().optional(),
+      child: z.string().optional(),
+      scope: z.enum(RESPONSIVE_SCOPES).optional()
+    })
+    .strict(),
   set_selected_text: z.object({ field: z.string(), text: z.string() }).strict(),
+  set_selected_button: z.object({ field: z.string(), label: z.string().trim().min(1), page: z.string().min(1) }).strict(),
+  set_selected_colors: z.object({ background: z.string().min(1), color: z.string().min(1) }).strict(),
+  stack_selected_grid: z.object({ scope: z.enum(RESPONSIVE_SCOPES), order: z.array(z.string()).min(2).max(12) }).strict(),
   update_selected_props: z.object({
     props: z.record(z.string(), z.unknown()).optional(),
     variant: z.string().optional(),
@@ -322,7 +340,14 @@ const COMPACT_STYLE_BRIEF =
   'scope styles one screen size, base all; state, that state only. Prefer tokens such as {"token":"space.lg"}; a color token with "alpha":0.7 paints at 70%. objectPosition is a focal point "X% Y%" (such as "50% 20%"). A grid child takes columnStart, columnSpan, rowSpan.' +
   ADVANCED_STYLES_NUDGE;
 
+const QUICK_EDITS = {
+  set_selected_button: 'Add or edit a button. Save its label and the destination page route together.',
+  set_selected_colors: 'Change the background and text color together for the whole selection at all sizes. Give two CSS colors.',
+  stack_selected_grid: 'Stack this grid in one column at this size. List every child once in visual order. Source order stays unchanged.'
+};
+
 export const SELECTION_DESCRIPTIONS: Record<keyof typeof SELECTION_ARGS, string> = {
+  ...QUICK_EDITS,
   set_selected_style: SIMPLE_STYLE_HELP,
   set_selected_text: 'Replace the words in one field. Send the new words only. Keep exact wording when supplied.',
   update_selected_props: 'Change the content of the selected element. Send only the properties that change.',
@@ -335,6 +360,7 @@ export const SELECTION_DESCRIPTIONS: Record<keyof typeof SELECTION_ARGS, string>
 
 /** The same rules for a grammar-constrained local model, which reads every byte before it answers. */
 export const SELECTION_BRIEFS: Record<keyof typeof SELECTION_ARGS, string> = {
+  ...QUICK_EDITS,
   set_selected_style: SIMPLE_STYLE_HELP,
   set_selected_text: 'Write new copy for a rewrite. Keep exact wording when supplied.',
   update_selected_props: 'Send only the properties that change.',
@@ -464,6 +490,140 @@ function resolve(state: ProjectState, target: SelectionTarget): Resolved | null 
   return { tree, node, properties: nodeFields(node) };
 }
 
+/** Offer a layer by name only when there is exactly one such descendant. Re-resolve on each call. */
+function namedLayers(r: Resolved) {
+  const layers = new Map<string, string>();
+  if (r.node.kind !== 'element') return layers;
+  const seen = new Set<string>();
+  for (const id of subtreeIds(r.tree, r.node.id)) {
+    const node = r.tree.nodes[id];
+    const name = node?.name?.trim();
+    if (!name || name.length > 80) continue;
+    if (seen.has(name)) layers.delete(name);
+    else if (node !== r.node && layers.size < 24) layers.set(name, id);
+    seen.add(name);
+  }
+  return layers;
+}
+
+// A one-column override is only unambiguous for a single grid of uniquely named,
+// auto-placed children. Leave custom tracks, spans and nested grids to the full tools.
+function simpleGrid(r: Resolved) {
+  if (r.node.kind !== 'element') return;
+  const grids = subtreeIds(r.tree, r.node.id)
+    .map((id) => r.tree.nodes[id])
+    .filter((n) => n?.kind === 'element' && n.styles?.base?.layout === 'grid');
+  const grid = grids[0];
+  if (grids.length !== 1 || grid.kind !== 'element' || grid.children.length < 2 || grid.children.length > 12) return;
+  if (
+    grid.locked ||
+    Object.values(grid.styles ?? {}).some(
+      (s) =>
+        s.gridTemplateAreas ||
+        s.gridTemplateRows ||
+        (s.gridAutoFlow && s.gridAutoFlow !== 'row') ||
+        (s.layout && s.layout !== 'grid') ||
+        s.customCss
+    )
+  )
+    return;
+  const children = new Map<string, string>();
+  for (const id of grid.children) {
+    const child = r.tree.nodes[id];
+    const name = child?.name?.trim();
+    if (!name || name.length > 80 || children.has(name) || child.locked) return;
+    // Accepting a layer ID as well as its label must not make another
+    // child's name ambiguous. Leave that grid to the full editor.
+    if (name !== id && grid.children.includes(name)) return;
+    if (
+      Object.values(child.styles ?? {}).some((styles) =>
+        ['columnStart', 'columnSpan', 'rowSpan', 'gridArea', 'customCss'].some((key) => Object.hasOwn(styles, key))
+      )
+    )
+      return;
+    children.set(name, id);
+  }
+  return { id: grid.id, children };
+}
+
+// Apply the foreground only to exposed text parts. Buttons with their own
+// background keep their foreground too. A selected part never gains wider reach.
+function colorTargets(r: Resolved, target: SelectionTarget) {
+  if (target.itemId !== undefined || selectedPartReach(r, target)) return;
+  if (r.node.kind === 'element') return [];
+  if (r.node.kind !== 'instance' || !r.def || !r.def.parts.root?.styleControls?.includes('background')) return;
+  const parts = Object.entries(r.def.parts)
+    .filter(([key, p]) => p.styleControls?.includes('color') && (key === 'root' || !p.styleControls.includes('background')))
+    .map(([key]) => key);
+  if (parts.length && parts.length <= 24) return parts;
+}
+
+export function selectedContainer(state: ProjectState, target: SelectionTarget) {
+  return !target.nested && target.owner.kind !== 'component' && resolve(state, target)?.node.kind === 'element';
+}
+
+/** Only a whole button, or a label whose one destination the selection also owns. */
+function buttonFields(r: Resolved, reach: PartReach | null) {
+  if (r.node.kind === 'link' && !isBinding(r.node.link)) return [{ text: 'label', link: 'link' }];
+  if (!r.def || reach?.repeated) return [];
+  return propLinkPairs(r.def).filter(({ text, link }) => !reach || (reach.props.has(text) && reach.props.has(link)));
+}
+
+/** The order in the document, distinct from the visual ordering chosen
+ * for any one width. Never infer what a screen reader announced. */
+export function selectedGridLayers(state: ProjectState, target: SelectionTarget): SelectedGrid | undefined {
+  const r = resolve(state, target);
+  const grid = r && simpleGrid(r);
+  if (!grid || !r || target.partId || target.nested || target.itemId !== undefined) return;
+  const layers = [...grid.children].map(([name, id]) => ({ name, kind: r.tree.nodes[id].kind }));
+  // Infer a pairing only from two complete rows in one known grid. Any
+  // hidden, reordered or positioned child makes that inference unsafe.
+  const base = r.tree.nodes[grid.id].styles?.base;
+  const tracks = typeof base?.gridTemplate === 'string' ? parseGridTemplate(base.gridTemplate) : undefined;
+  const columns = tracks === undefined ? Number(base?.columns) : typeof tracks === 'string' ? 0 : tracks.fr.length;
+  if (
+    columns >= 2 &&
+    columns * 2 === layers.length &&
+    layers.every(({ kind }, i) => kind === (i < columns ? 'image' : 'text')) &&
+    [...grid.children.values()].every((id) => {
+      const child = r.tree.nodes[id];
+      return !child.styles?.base?.order && !child.styles?.base?.hidden && !child.styles?.base?.position;
+    })
+  )
+    return { layers, columnOrder: layers.slice(0, columns).flatMap(({ name }, i) => [name, layers[i + columns].name]) };
+  return { layers };
+}
+
+export function phoneStackRequest(state: ProjectState, target: SelectionTarget, request: string) {
+  const grid = selectedGridLayers(state, target);
+  if (grid) return requestedStack(request, grid);
+}
+
+/** Adding a single, explicitly labelled page button is one operation. Only
+ * focus the menu for an empty placement and an unambiguous existing page.
+ * Leave combined changes and destination choices to the full editor. */
+export function buttonRequest(state: ProjectState, target: SelectionTarget, request: string) {
+  if (target.owner.kind !== 'page' || target.partId || target.nested || target.itemId !== undefined || request.length > 400) return;
+  const buttonEdit = requestedButton(request);
+  if (!buttonEdit) return;
+  const { label, requested } = buttonEdit;
+  const pages = Object.values(state.pages).filter(
+    (p) => !isDraftPage(state, p) && (p.route === requested || p.title.toLowerCase() === requested)
+  );
+  if (pages.length !== 1) return;
+  const r = resolve(state, target);
+  if (!r || r.node.kind !== 'instance' || r.node.locked) return;
+  const node = r.node;
+  const fields = textFields(r, target, null);
+  const free = buttonFields(r, null).filter(({ text, link }) => {
+    const content = node.props[text] ?? r.properties[text]?.default;
+    const to = node.props[link] ?? r.properties[link]?.default;
+    return fields.has(text) && content === '' && !!to && typeof to === 'object' && 'type' in to && to.type === 'none';
+  });
+  const button = free.length === 1 ? free[0] : free.find((f) => f.text === 'primaryLabel');
+  if (button) return { field: button.text, label, route: pages[0].route };
+}
+
 /**
  * Whether the selected element is a placement showing a list of its own items (team members, services, projects) or
  * one already shown from a collection (#2536): a request widened from one may move those items into a collection.
@@ -504,7 +664,7 @@ export function partOperations(state: ProjectState, target: SelectionTarget): Re
   const oneItem = target.itemId !== undefined && reach.repeated;
   if (reach.slots.size && !oneItem) return undefined;
   const types = new Set<EditOperation['type']>(['node.setStyle', 'node.resetStyles', 'node.setHoverPreset']);
-  if (reach.itemFields.size) types.add('instance.setProp');
+  if (reach.itemFields.size || reach.imageAlts?.size) types.add('instance.setProp');
   if (!oneItem) {
     for (const key of reach.props) {
       const field = r.properties[key];
@@ -527,9 +687,32 @@ export function partOperations(state: ProjectState, target: SelectionTarget): Re
  * the same part reach for both the schema and dispatch. A date, a binding and an entry in a feed are never copy.
  */
 function textFields(r: Resolved, target: SelectionTarget, reach: PartReach | null) {
-  const fields = new Map<string, { prop: string; itemField?: string; value: string }>();
+  const fields = new Map<
+    string,
+    { prop: string; itemField?: string; image?: ImageValue; block?: number; inline?: ReturnType<typeof inlineParagraph>; value: string }
+  >();
   const node = r.node;
+  const inline = inlineParagraph(r.tree, r.node);
+  if (inline) fields.set('paragraph', { prop: 'text', value: inline.value, inline });
+  // A plain replacement of a rich text node would discard the rest of its blocks. Give each
+  // single-run paragraph its own field. Mixed spans, links and lists keep the full editor.
+  if (node.kind === 'text' && node.rich && Array.isArray(node.text)) {
+    let paragraph = 0;
+    node.text.forEach((block, index) => {
+      if (block.type !== 'p') return;
+      paragraph++;
+      if (block.spans.length !== 1 || block.spans[0].link) return;
+      fields.set(`paragraph${paragraph}`, { prop: 'text', block: index, value: block.spans[0].text });
+    });
+  }
   for (const [prop, schema] of Object.entries(r.properties)) {
+    if (
+      schema.type === 'image' &&
+      (!reach || reach.imageAlts?.has(prop) || (reach.props.has(prop) && !(target.itemId && reach.repeated)))
+    ) {
+      const image = node.kind === 'instance' ? (node.props[prop] ?? schema.default) : node.kind === 'image' ? node.image : undefined;
+      if (hasEditableAlt(image)) fields.set(`${prop}.alt`, { prop, image, value: image.alt });
+    }
     if (schema.type === 'string' && !schema.format) {
       if (reach && (!reach.props.has(prop) || (target.itemId !== undefined && reach.repeated))) continue;
       const value =
@@ -841,12 +1024,15 @@ export function selectionTools(
    * `compact`: a small model's style tool, with the core properties and plain values alone until the run opens
    * advanced_styles (#5306), which keeps its window for the request.
    */
-  opts: { widened?: boolean; compact?: boolean; simpleText?: boolean; selectionFields?: boolean } = {}
+  opts: { widened?: boolean; compact?: boolean; simpleText?: boolean; selectionFields?: boolean; quickEdits?: boolean } = {}
 ): ToolDefinition[] | null {
   if (!target || target.nested || target.owner.kind === 'component') return null;
   const r = resolve(state, target);
-  // A layout element takes the general tools, as before it could be an interaction group: its content is its children.
-  if (!r || r.node.kind === 'element' || !Object.keys(r.properties).length) return null;
+  // Both menus can make a paired edit. A compact menu also uses single-field
+  // assignments for ordinary copy. Keep the full menu's ordinary properties.
+  const quick = opts.simpleText || opts.quickEdits;
+  const layout = r?.node.kind === 'element' && quick;
+  if (!r || (!layout && (r.node.kind === 'element' || !Object.keys(r.properties).length))) return null;
   const tools: ToolDefinition[] = [];
   // A selected part offers only what it shows; its placement's variants change the whole section.
   // Widened, the run may change the whole placement: every part and property is offered again.
@@ -856,7 +1042,8 @@ export function selectionTools(
   const connected = r.node.kind === 'instance' ? r.node.listSources : undefined;
   const manual = (prop: string) => !Object.hasOwn(connected ?? {}, prop);
   const shown = Object.fromEntries(Object.entries(r.properties).filter(([k]) => manual(k) && (!reach || placementWide(k))));
-  const text = opts.simpleText ? textFields(r, target, reach) : null;
+  const fields = quick || reach?.imageAlts?.size ? textFields(r, target, reach) : null;
+  const text = !fields || opts.simpleText ? fields : new Map([...fields].filter(([, f]) => f.image || f.inline || f.block !== undefined));
   if (text?.size) {
     tools.push({
       name: 'set_selected_text',
@@ -864,13 +1051,36 @@ export function selectionTools(
       brief: SELECTION_BRIEFS.set_selected_text,
       parameters: {
         type: 'object',
-        properties: { field: { type: 'string', enum: [...text.keys()] }, text: { type: 'string' } },
+        properties: {
+          field: { type: 'string', enum: [...text.keys()] },
+          text: { type: 'string' }
+        },
         required: ['field', 'text'],
         additionalProperties: false
       }
     });
   }
-  const more = !text?.size || opts.selectionFields;
+  if (quick && fields?.size) {
+    const buttons = buttonFields(r, reach).filter((b) => fields.has(b.text));
+    const pages = Object.values(state.pages).filter((page) => !isDraftPage(state, page));
+    if (buttons.length && pages.length)
+      tools.push({
+        name: 'set_selected_button',
+        description: QUICK_EDITS.set_selected_button,
+        brief: QUICK_EDITS.set_selected_button,
+        parameters: {
+          type: 'object',
+          properties: {
+            field: { type: 'string', enum: buttons.map((b) => b.text) },
+            label: { type: 'string', minLength: 1 },
+            page: { type: 'string', ...(pages.length <= 24 ? { enum: pages.map((p) => p.route) } : {}) }
+          },
+          required: ['field', 'label', 'page'],
+          additionalProperties: false
+        }
+      });
+  }
+  const more = opts.selectionFields || (!layout && (!opts.simpleText || !text?.size || [...text.values()].every((f) => f.image)));
   const variants = r.def && !reach ? [...new Set(variantOptions(r.def).map((o) => o.id))] : [];
   const byAxis = r.def && !reach ? variantsJsonSchema(r.def, true) : null;
   // The anchor, entrance and form tool are the whole placement's (or element's), so a selected part never offers them.
@@ -990,24 +1200,69 @@ export function selectionTools(
       additionalProperties: false
     }
   };
-  if (opts.compact && text?.size) {
-    // One selected part needs no ID. On a whole placement a user can still ask for one part by name.
+  if (layout || (quick && fields?.size)) {
+    if (colorTargets(r, target))
+      tools.push({
+        name: 'set_selected_colors',
+        description: QUICK_EDITS.set_selected_colors,
+        brief: QUICK_EDITS.set_selected_colors,
+        parameters: {
+          type: 'object',
+          properties: { background: { type: 'string' }, color: { type: 'string' } },
+          required: ['background', 'color'],
+          additionalProperties: false
+        }
+      });
+    const grid = layout && simpleGrid(r);
+    if (grid)
+      tools.push({
+        name: 'stack_selected_grid',
+        description: QUICK_EDITS.stack_selected_grid,
+        brief: QUICK_EDITS.stack_selected_grid,
+        parameters: {
+          type: 'object',
+          properties: {
+            scope: { type: 'string', enum: [...RESPONSIVE_SCOPES] },
+            order: {
+              type: 'array',
+              items: { type: 'string', enum: [...grid.children.keys()] },
+              minItems: grid.children.size,
+              maxItems: grid.children.size
+            }
+          },
+          required: ['scope', 'order'],
+          additionalProperties: false
+        }
+      });
+  }
+  // A larger menu already has apply_operations for this container.
+  if (layout && !opts.simpleText) return tools;
+  if (layout || (opts.compact && text?.size)) {
+    const layers = layout ? [...namedLayers(r).keys()] : [];
     tools.push({
       name: 'set_selected_style',
-      description: SIMPLE_STYLE_HELP,
-      brief: SIMPLE_STYLE_HELP,
+      description: layout ? 'One property. Omit child for the selection. Use scope phone for phones only.' : SIMPLE_STYLE_HELP,
+      brief: layout ? 'One property. Omit child for the selection. Use scope phone for phones only.' : SIMPLE_STYLE_HELP,
       parameters: {
         type: 'object',
         properties: {
           ...(!reach && parts.length ? { partId: { type: 'string', enum: parts } } : {}),
-          property: { type: 'string', enum: [...SIMPLE_STYLES] },
+          ...(layers.length ? { child: { type: 'string', enum: layers, description: 'Omit for the selected container itself.' } } : {}),
+          ...(layout
+            ? { scope: { type: 'string', enum: [...RESPONSIVE_SCOPES], description: 'Default base. Use phone for phones only.' } }
+            : {}),
+          property: {
+            type: 'string',
+            enum: layout ? [...SIMPLE_STYLES, 'gridTemplate', 'order'] : [...SIMPLE_STYLES],
+            ...(layout ? { description: 'gridTemplate 1fr stacks a grid. order is visual only, lower numbers first.' } : {})
+          },
           value: { type: 'string', minLength: 1 }
         },
         required: ['property', 'value'],
         additionalProperties: false
       }
     });
-    return [...tools, wider];
+    if (opts.compact) return [...tools, wider];
   }
   // Parts shown once per list item, which can be styled for one item alone.
   const perItem = r.def ? parts.filter((p) => repeatedPartList(r.def!, p)) : [];
@@ -1178,16 +1433,116 @@ export async function runSelectionTool(
   const { owner, nodeId } = target;
   const note = 'Nothing was applied.';
 
+  if (name === 'stack_selected_grid') {
+    const { scope, order: supplied } = args as z.infer<typeof SELECTION_ARGS.stack_selected_grid>;
+    const grid = simpleGrid(r);
+    // A model can copy a child ID from the selection alongside layer names.
+    // Require an exact, unique match within this grid for every reference.
+    const children = grid ? [...grid.children] : [];
+    const order = supplied.flatMap((key) => {
+      const found = children.filter(([name, id]) => key === name || key === id);
+      return found.length === 1 ? [found[0][0]] : [];
+    });
+    if (!grid || order.length !== supplied.length || order.length !== children.length || new Set(order).size !== order.length)
+      return fieldError([{ field: 'order', message: 'List each child of this grid exactly once in visual order.' }], note);
+    const focus = host.selectionFocus?.();
+    if (focus?.name === name) {
+      if (scope !== 'phone') return fieldError([{ field: 'scope', message: 'Only the phone layout was requested.' }], note);
+      if (focus.sequence && order.some((key, i) => key !== focus.sequence?.[i]))
+        return fieldError([{ field: 'order', message: 'Use the sequence of layers the author specified.' }], note);
+      if (
+        !focus.sequence &&
+        focus.pairs &&
+        order.some((key, i) => r.tree.nodes[grid.children.get(key)!].kind !== (i % 2 === 0 ? 'image' : 'text'))
+      )
+        return fieldError([{ field: 'order', message: 'Put each image immediately before its description.' }], note);
+      const pairs = focus.columnOrder;
+      if (pairs && order.some((key, i) => i % 2 === 0 && order[i + 1] !== pairs[pairs.indexOf(key) + 1]))
+        return fieldError(
+          [{ field: 'order', message: 'Keep each image with the text from its own column. Use selection.phoneLayout.order.' }],
+          note
+        );
+    }
+    const ops: EditOperation[] = [{ type: 'node.setStyle', owner, nodeId: grid.id, scope, property: 'gridTemplate', value: '1fr' }];
+    // Twelve children fit in the editor’s -10 to 10 range. Start
+    // at zero or below when the last position would otherwise exceed it.
+    const first = Math.min(1, (STYLE_PROP_MAP.order.max ?? order.length) + 1 - order.length);
+    for (const [i, key] of order.entries())
+      ops.push({ type: 'node.setStyle', owner, nodeId: grid.children.get(key)!, scope, property: 'order', value: first + i });
+    const result = await applySelected(ops, host, 'Stack grid', callId);
+    if (result.ok)
+      Object.assign(result.content, {
+        scope,
+        columns: 1,
+        visualOrder: order,
+        sourceOrder: [...grid.children.keys()],
+        note: 'Saved the single-column layout and visual order together. The order in Layers is unchanged.'
+      });
+    return result;
+  }
+
+  if (name === 'set_selected_colors') {
+    const { background, color } = args as z.infer<typeof SELECTION_ARGS.set_selected_colors>;
+    if (!isColorText(background) || !isColorText(color))
+      return fieldError([{ field: 'color', message: 'Supply two CSS colors, for example #ffffff and #111111.' }], note);
+    const parts = colorTargets(r, target);
+    if (!parts) return fieldError([{ field: 'color', message: 'Choose one text part on this selection.' }], note);
+    const base = { type: 'node.setStyle' as const, owner, nodeId, scope: 'base' as const };
+    const ops: EditOperation[] = [{ ...base, property: 'background', value: background }];
+    if (!parts.length) ops.push({ ...base, property: 'color', value: color });
+    for (const partId of parts) ops.push({ ...base, partId, property: 'color', value: color });
+    const result = await applySelected(ops, host, 'Change section colors', callId);
+    if (result.ok) Object.assign(result.content, { scope: 'base', background, color, ...(parts.length ? { textParts: parts } : {}) });
+    return result;
+  }
+
+  if (name === 'set_selected_button') {
+    const { field, label, page } = args as z.infer<typeof SELECTION_ARGS.set_selected_button>;
+    const focus = host.selectionFocus?.();
+    const requested = focus?.name === name ? focus.button : undefined;
+    if (requested && (field !== requested.field || label !== requested.label || page !== requested.route))
+      return fieldError([{ field: 'label', message: 'Use the exact quoted label, the offered field and the offered page route.' }], note);
+    const reach = selectedPartReach(r, target);
+    const button = buttonFields(r, reach).find((b) => b.text === field);
+    if (!button || !textFields(r, target, reach).has(field))
+      return fieldError([{ field: 'field', message: 'Choose a button label on this selection.' }], note);
+    const pages = Object.values(state.pages).filter(
+      (p) => !isDraftPage(state, p) && (p.route === page || p.title === page || p.id === page)
+    );
+    if (pages.length !== 1)
+      return fieldError([{ field: 'page', message: 'Choose the route of one existing page that visitors can open.' }], note);
+    const result = await runSelectionTool(
+      'update_selected_props',
+      {
+        props: { [field]: label, [button.link]: { type: 'page', target: pages[0].id } }
+      },
+      host,
+      callId
+    );
+    if (result.ok && result.mutated)
+      Object.assign(result.content, { field, link: button.link, page: pages[0].route, pageTitle: pages[0].title });
+    return result;
+  }
+
   if (name === 'set_selected_style') {
-    const { property, value, partId } = args as z.infer<typeof SELECTION_ARGS.set_selected_style>;
+    const { property, value, partId, child: layer, scope = 'base' } = args as z.infer<typeof SELECTION_ARGS.set_selected_style>;
+    if (r.node.kind !== 'element' && (layer !== undefined || scope !== 'base' || property === 'order' || property === 'gridTemplate'))
+      return fieldError([{ field: 'property', message: 'For responsive or layout styles here, request advanced_styles.' }], note);
+    const styled = (property === 'opacity' || property === 'order') && Number.isFinite(Number(value)) ? Number(value) : value;
+    if (layer !== undefined) {
+      const child = namedLayers(r).get(layer);
+      if (!child || partId !== undefined)
+        return fieldError([{ field: 'child', message: 'Choose one named layer in this selection, without partId.' }], note);
+      return applySelected([{ type: 'node.setStyle', owner, nodeId: child, scope, property, value: styled }], host, 'Style layer', callId);
+    }
     if (partId && selectedPartReach(r, target) && partId !== target.partId)
       return fieldError([{ field: 'partId', message: 'omit partId to style the selected part' }], note);
     return runSelectionTool(
       'style_selected_element',
       {
         partId,
-        scope: 'base',
-        styles: [{ property, value: property === 'opacity' && Number.isFinite(Number(value)) ? Number(value) : value }]
+        scope,
+        styles: [{ property, value: styled }]
       },
       host,
       callId
@@ -1196,13 +1551,34 @@ export async function runSelectionTool(
 
   if (name === 'set_selected_text') {
     const { field, text } = args as z.infer<typeof SELECTION_ARGS.set_selected_text>;
-    const fields = textFields(r, target, selectedPartReach(r, target));
+    const reach = selectedPartReach(r, target);
+    const fields = textFields(r, target, reach);
     const match = fields.get(field);
     if (!match)
       return fieldError(
         [{ field: 'field', message: `choose a text field on this selection: ${[...fields.keys()].join(', ') || 'none'}` }],
         note
       );
+    const button = buttonFields(r, reach).find((b) => b.text === field);
+    if (button && text.trim() && !match.value.trim()) {
+      const link =
+        r.node.kind === 'instance'
+          ? (r.node.props[button.link] ?? r.properties[button.link].default)
+          : r.node.kind === 'link'
+            ? r.node.link
+            : null;
+      if (!link || (typeof link === 'object' && 'type' in link && link.type === 'none'))
+        return fieldError(
+          [
+            {
+              field: 'page',
+              message:
+                'A button without a destination is hidden on the website. Use set_selected_button with field, label and page set to the requested route, or use selection_fields for other links.'
+            }
+          ],
+          note
+        );
+    }
     if (match.value === text)
       return {
         ok: true,
@@ -1211,6 +1587,40 @@ export async function runSelectionTool(
           note: 'This field already has those words. If asked for a rewrite, send different text. Otherwise say no change was needed.'
         }
       };
+    if (match.inline) {
+      const ops = replaceInlineParagraph(owner, match.inline, text);
+      if (!ops)
+        return fieldError(
+          [{ field: 'text', message: 'Supply the replacement paragraph. Use separate paragraphs only if the author asks.' }],
+          note
+        );
+      return applySelected(ops, host, 'Replace paragraph', callId);
+    }
+    if (match.block !== undefined && r.node.kind === 'text' && Array.isArray(r.node.text)) {
+      if (/\n\s*\n/.test(text))
+        return fieldError(
+          [{ field: 'text', message: 'Send just the replacement paragraph. Use selection_fields to edit the whole text.' }],
+          note
+        );
+      const value = structuredClone(r.node.text);
+      const block = value[match.block];
+      if (block.type !== 'p') return noSelection();
+      block.spans[0].text = text;
+      return applySelected([{ type: 'node.setContent', owner, nodeId, field: 'text', value }], host, 'Edit paragraph', callId);
+    }
+    if (match.image) {
+      const value = { ...match.image, alt: text };
+      return applySelected(
+        [
+          r.node.kind === 'instance'
+            ? { type: 'instance.setProp', owner, nodeId, prop: match.prop, value }
+            : { type: 'node.setContent', owner, nodeId, field: 'image', value }
+        ],
+        host,
+        'Edit alt text',
+        callId
+      );
+    }
     return match.itemField
       ? runSelectionTool(
           'edit_selected_list',
