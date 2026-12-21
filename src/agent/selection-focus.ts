@@ -64,7 +64,9 @@ export function requestedStack(request: string, { layers: children, columnOrder 
   return { name: 'stack_selected_grid', pairs, ...(sequence ? { sequence } : pairs && columnOrder ? { columnOrder } : {}) };
 }
 
-export function requestedButton(request: string) {
+/** A single quoted label in an explicit request for a new button. */
+export function newButtonCopy(request: string) {
+  if (request.length > 500 || maskCode(request) !== request) return;
   const pair = fieldQuotes(request);
   if (pair.length !== 1 || !pair[0].value) return;
   const { start, end, value: label } = pair[0];
@@ -77,6 +79,13 @@ export function requestedButton(request: string) {
     if (!/^button\b/i.test(rest)) return;
     rest = rest.slice('button'.length).trim();
   }
+  return { label, rest };
+}
+
+export function requestedButton(request: string) {
+  const copy = newButtonCopy(request);
+  if (!copy) return;
+  const { label, rest } = copy;
   // A trailing preservation instruction is fine. A second action (even
   // one after "Keep…") needs the rest of the editor's menu.
   const [action, keep, extra] = rest.split(/\. /);

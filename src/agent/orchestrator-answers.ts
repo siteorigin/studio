@@ -10,7 +10,7 @@ import { withoutBriefAsks } from './brief-tools';
 import { completenessNudge, findStubPages } from './completeness';
 import { noteChangeLabels } from './note-tools';
 import { describeOps } from './report';
-import { latestSectionRead } from './section-edit';
+import { latestSectionRead, missingButtonLabel } from './section-edit';
 import { reusabilityNudge } from './reusability';
 import { emptyShopifyIssue, emptyShopifyNudge } from './shopify-tools';
 import { withoutTaskAsks } from './task-tools';
@@ -320,7 +320,27 @@ async function checkChanges(attempt: RunAttempt): Promise<Round> {
   if (limitedTo && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && attempt.toolCaps.sectionEdits && !attempt.rebuild) {
     const before = attempt.startState.pages[limitedTo];
     const page = session.state.pages[limitedTo];
-    const pending = before && page && !turnSteers(msg).length ? remainingCopy(before, page, pageRequest) : [];
+    const unsteered = !turnSteers(msg).length;
+    const button = unsteered && missingButtonLabel(attempt.startState, session.state, limitedTo, pageRequest);
+    if (button) {
+      msg.text = attempt.finalText = '';
+      if (!attempt.copyNudged && !attempt.declinedLocalChange && roomToFix(attempt)) {
+        attempt.copyNudged = true;
+        owner.setStatus(run, 'running');
+        addActivity(attempt, 'Checking the button label', 'completeness').status = 'done';
+        items.push({
+          kind: 'user',
+          text:
+            'The page link was saved, but the button label is empty. Keep the destination. Read the section with read_page ' +
+            JSON.stringify({ pageId: limitedTo, nodeId: button.nodeId }) +
+            ' then set the requested label with edit_section ' +
+            JSON.stringify(button)
+        });
+        return nextStep(attempt);
+      }
+      unfinished.push('The link is saved but the button label is empty. Add the label in Inspector and check the button in Preview.');
+    }
+    const pending = before && page && unsteered ? remainingCopy(before, page, pageRequest) : [];
     if (pending.length && !attempt.copyNudged && !attempt.declinedLocalChange && roomToFix(attempt)) {
       attempt.copyNudged = true;
       msg.text = attempt.finalText = '';

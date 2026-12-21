@@ -549,7 +549,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
       text: string,
       context: Partial<ChatContext>,
       calls: Array<ScriptedCall | ScriptedCall[] | { response: string } | { malformed: true } | { cutOff: true }>,
-      status: 'completed' | 'no-changes' | 'failed' = 'completed',
+      status: 'completed' | 'no-changes' | 'failed' | 'partial' = 'completed',
       finalText: string = reply.text,
       answer?: (choices: string[], detail?: string) => string
     ) => {
@@ -2089,6 +2089,31 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(session.revision).toBe(0);
   });
 
+  it('shows the actual child names and column pairs when a stack attempt used a parent name', async () => {
+    const { session, id, send } = await offlineEditor('local-2b', false, true, true, true, { grid: true });
+    const before = structuredClone(session.state);
+    const selection = { owner: { kind: 'page' as const, id }, nodeId: 'n_frames', instancePath: [] };
+    const { bodies, undo } = await send(
+      'My phone view is cramped. Stack each picture with its text.',
+      {
+        scope: 'selection',
+        selection,
+        selectionLabel: 'Pairs'
+      },
+      [
+        { id: 'parent', name: 'stack_selected_grid', args: { scope: 'phone', order: ['Pairs', 'Note', 'Day'] } },
+        { id: 'corrected', name: 'stack_selected_grid', args: { scope: 'phone', order: ['Collage', 'Note', 'Frame', 'Day'] } }
+      ]
+    );
+    const receipt = JSON.parse(bodies[1].messages.at(-1)!.content);
+    expect(receipt.error.message).toContain('["Collage","Note","Frame","Day"]');
+    expect(receipt.revision).toBe(0);
+    expect(session.revision).toBe(1);
+    expect(session.state.pages[id].nodes.n_day.styles?.phone?.order).toBe(4);
+    expect((await undo()).ok).toBe(true);
+    expect(session.state).toEqual(before);
+  });
+
   it('keeps captions with their own images, including when the model alternates the wrong pairs', async () => {
     const { session, id, send } = await offlineEditor('local-2b', false, true, true, true, { grid: true });
     const before = structuredClone(session.state);
@@ -2151,6 +2176,64 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(session.state).toEqual(expected);
     expect(await undo()).toEqual({ ok: true });
     expect(session.state).toEqual(before);
+  });
+
+  it.each([true, false])('checks a newly linked page button still has its requested words, repaired %s', async (repair) => {
+    const { session, id, send } = await offlineEditor('local-2b', false, true, true, true, { emptyButton: true });
+    const before = structuredClone(session.state);
+    const nodeId = before.pages[id].rootIds[0];
+    const about = Object.values(before.pages).find((p) => p.route === '/about/')!;
+    const read = { name: 'read_page', args: { pageId: id, nodeId } };
+    const label = 'Meet the makers';
+    const claim = 'Added the button and its label.';
+    const { bodies, undo, message } = await send(
+      'Please put a “Meet the makers” button below the introduction. Link it to About.',
+      { scope: 'page' },
+      [
+        { id: 'read', ...read },
+        { id: 'link', name: 'edit_section', args: { nodeId, action: 'set', field: 'primaryLink', text: about.route } },
+        { response: claim },
+        ...(repair
+          ? [
+              { id: 'refresh', ...read },
+              { id: 'label', name: 'edit_section', args: { nodeId, action: 'set', field: 'primaryLabel', text: label } }
+            ]
+          : [{ response: claim }])
+      ],
+      repair ? 'completed' : 'partial',
+      'The new button now has the right words.'
+    );
+    expect(bodies[3].messages.at(-1)?.content).toContain('primaryLabel');
+    expect(bodies[3].messages.at(-1)?.content).toContain(label);
+    expect(message?.text).not.toContain(claim);
+    if (!repair) {
+      expect(bodies).toHaveLength(4);
+      expect(message?.result?.summary).toContain('button label is empty');
+      expect(message?.result?.incomplete).toBe(true);
+    }
+    const expected = structuredClone(before);
+    Object.assign((expected.pages[id].nodes[nodeId] as InstanceNode).props, {
+      primaryLabel: repair ? label : '',
+      primaryLink: { type: 'page', target: about.id }
+    });
+    expect(session.state).toEqual(expected);
+    expect((await undo()).ok).toBe(true);
+    expect(session.state).toEqual(before);
+  });
+
+  it('leaves the label alone when the author only asked to set a destination on an empty page button', async () => {
+    const { session, id, send } = await offlineEditor('local-2b', false, true, true, true, { emptyButton: true });
+    const expected = structuredClone(session.state);
+    const nodeId = expected.pages[id].rootIds[0];
+    const about = Object.values(expected.pages).find((p) => p.route === '/about/')!;
+    const { bodies } = await send('Set just the button link to “About”. Leave the label empty for now.', { scope: 'page' }, [
+      { id: 'read', name: 'read_page', args: { pageId: id, nodeId } },
+      { id: 'link', name: 'edit_section', args: { nodeId, action: 'set', field: 'primaryLink', text: about.route } },
+      { response: 'Set just the destination.' }
+    ]);
+    expect(bodies).toHaveLength(3);
+    (expected.pages[id].nodes[nodeId] as InstanceNode).props.primaryLink = { type: 'page', target: about.id };
+    expect(session.state).toEqual(expected);
   });
 
   it('finishes a new linked button together without changing nearby text or accepting a different label', async () => {

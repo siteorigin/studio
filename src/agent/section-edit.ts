@@ -13,6 +13,7 @@ import { newId } from '@shared/ids';
 import { sectionDefinition } from './macros';
 import { quotedLabels, quotedReplacement } from './quoted-text';
 import { quotedLinkTarget, unchangedLink } from './local-buttons';
+import { newButtonCopy } from './selection-focus';
 import { maskCode } from '@shared/chat-mentions';
 import { named as pageNamed } from './completeness';
 import type { EditOperation } from '@shared/ops';
@@ -855,6 +856,38 @@ function emptyDestination(def: ComponentDefinition, node: InstanceNode, label: s
   if (!pair || def.properties[pair.link]?.type !== 'link') return;
   const value = node.props[pair.link] ?? def.properties[pair.link].default;
   if (record(value) && value.type === 'none') return pair.link;
+}
+
+/** A page edit may have set just the destination of a previously empty
+ * button. Only point to a label when the design binds it to that one link.
+ * A link-only request or a pre-existing empty button is not an omission. */
+export function missingButtonLabel(before: ProjectState, after: ProjectState, pageId: string, request: string) {
+  const copy = newButtonCopy(request);
+  const page = after.pages[pageId];
+  if (!copy || !page || !before.pages[pageId]) return;
+  const missing = [];
+  for (const nodeId of page.rootIds) {
+    const old = before.pages[pageId].nodes[nodeId];
+    const node = page.nodes[nodeId];
+    if (old?.kind !== 'instance' || node?.kind !== 'instance' || old.definitionId !== node.definitionId) continue;
+    const def = after.components[node.definitionId];
+    if (!def || node.locked) continue;
+    for (const { text, link } of propLinkPairs(def)) {
+      const label = def.properties[text];
+      const to = node.props[link];
+      if (
+        label.type === 'string' &&
+        !label.format &&
+        (old.props[text] ?? label.default) === '' &&
+        (node.props[text] ?? label.default) === '' &&
+        record(to) &&
+        to.type === 'page' &&
+        emptyDestination(def, old, text) === link
+      )
+        missing.push({ nodeId, action: 'set', field: text, text: copy.label });
+    }
+  }
+  if (missing.length === 1) return missing[0];
 }
 
 /** Collect independent text fields from one revision, or exactly the label

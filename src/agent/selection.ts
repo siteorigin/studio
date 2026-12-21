@@ -1443,8 +1443,15 @@ export async function runSelectionTool(
       const found = children.filter(([name, id]) => key === name || key === id);
       return found.length === 1 ? [found[0][0]] : [];
     });
-    if (!grid || order.length !== supplied.length || order.length !== children.length || new Set(order).size !== order.length)
-      return fieldError([{ field: 'order', message: 'List each child of this grid exactly once in visual order.' }], note);
+    if (!grid || order.length !== supplied.length || order.length !== children.length || new Set(order).size !== order.length) {
+      const pairs = selectedGridLayers(state, target)?.columnOrder;
+      const hint = pairs
+        ? ' To keep each image with its text, use order ' + JSON.stringify(pairs) + '.'
+        : grid
+          ? ' The child names in source order are ' + JSON.stringify([...grid.children.keys()]) + '.'
+          : '';
+      return fieldError([{ field: 'order', message: 'List each child of this grid exactly once in visual order.' + hint }], note);
+    }
     const focus = host.selectionFocus?.();
     if (focus?.name === name) {
       if (scope !== 'phone') return fieldError([{ field: 'scope', message: 'Only the phone layout was requested.' }], note);
