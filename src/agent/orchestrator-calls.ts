@@ -110,7 +110,7 @@ const STALE_OPENING: Partial<Record<EditorOpening['kind'], string>> = {
 
 /** One response's calls, as they are worked through. */
 interface CallBatch {
-  done: ModelReply;
+  done: Pick<ModelReply, 'toolCalls'>;
   /** The tools the step offered, in the order they were sent. */
   tools: ToolDefinition[];
   mutationTried: boolean;
@@ -668,7 +668,7 @@ function recordOutcome(attempt: RunAttempt, batch: CallBatch, ran: RanCall): Pro
 export async function runCalls(
   attempt: RunAttempt,
   step: FittedStep,
-  done: ModelReply,
+  done: CallBatch['done'],
   conclude: (text: string) => Promise<Round>
 ): Promise<Round> {
   const { tools } = step;

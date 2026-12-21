@@ -628,7 +628,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
     return { session, id, send };
   }
 
-  it('saves the hero heading and the requested pair of section colors without changing the site palette', async () => {
+  it('reads the fixed hero before inference and saves its heading and colors without changing the site palette', async () => {
     const { session, id, send } = await offlineEditor('local-4b', false, false, true, true);
     const before = structuredClone(session.state);
     const nodeId = before.pages[id].rootIds[0];
@@ -636,7 +636,6 @@ describe('SiteOrigin Studio’s own model loader', () => {
       'Set the hero background to teal #153D43 and its text to oyster #F7EEDF. Change the main heading to “First light”.',
       { scope: 'page' },
       [
-        { name: 'read_page', id: 'read', args: { pageId: id, nodeId } },
         {
           name: 'edit_section',
           id: 'set',
@@ -644,7 +643,17 @@ describe('SiteOrigin Studio’s own model loader', () => {
         }
       ]
     );
-    expect(bodies[1].tools.map((t) => t.function.name)).toEqual(['edit_section']);
+    expect(bodies[0].messages.at(-2)).toMatchObject({
+      role: 'assistant',
+      tool_calls: [{ function: { name: 'read_page', arguments: { pageId: id, nodeId } } }]
+    });
+    expect(bodies[0].messages.at(-1)).toMatchObject({ role: 'tool', name: 'read_page' });
+    expect(bodies[0].tools.map((t) => t.function.name)).toEqual(['edit_section']);
+    // The model edits and then reports the result. The later menu may
+    // offer a read for verification, but no generation requests that read.
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1].messages.at(-1)).toMatchObject({ role: 'tool', name: 'edit_section', tool_call_id: 'set' });
+    expect(bodies[1].messages.filter((m) => m.role === 'tool').map((m) => m.name)).toEqual(['read_page', 'edit_section']);
     expect(session.state.tokens).toEqual(before.tokens);
     expect(session.state.pages[id].nodes[nodeId]).toMatchObject({
       props: { heading: 'First light' },

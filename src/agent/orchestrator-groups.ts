@@ -795,6 +795,7 @@ export function runTools(attempt: RunAttempt): RunTools {
         const properties = { pageId: { type: 'string', enum: [target.pageId] }, nodeId: { type: 'string', enum: [target.nodeId] } };
         return {
           ...actual,
+          initialSectionRead: target,
           tools: actual.tools
             .filter((t) => t.name === 'read_page')
             .map((t) => ({
