@@ -71,6 +71,7 @@ constexpr uint64_t attention_bytes(uint32_t size, int layers, ggml_type type) {
 }
 constexpr auto max_attention = attention_bytes(window, 32, GGML_TYPE_Q4_0);
 constexpr auto min_workspace = 512 * MiB, min_host_output_workspace = 192 * MiB;
+constexpr auto min_large_embedding = 497 * MiB;
 static_assert(max_attention == 2304 * MiB);
 
 // Vulkan reports the remaining application budget after the driver has
@@ -126,7 +127,7 @@ constexpr int split_gpu_layers(uint32_t size, int layers, int loaded, uint64_t r
     if (size != window || layers != 32 || loaded < 33 || remaining >= max_attention + min_workspace)
         return 0;
     for (int host = 0; host <= 3; ++host)
-        if (remaining + (497 + host * 79) * MiB >= max_attention + min_host_output_workspace)
+        if (remaining + min_large_embedding + host * 79 * MiB >= max_attention + min_host_output_workspace)
             return 33 - host;
     return 0;
 }
@@ -337,9 +338,27 @@ static_assert(gpu_layers(3464055232ull, 5403312128ull) == 99);
 static_assert(gpu_layers(4482402752ull, 3072ull << 20) == 0);
 static_assert(gpu_layers(4482402752ull, 512ull << 20) == 0);
 
+// Only the Large downloads exceed 2 GiB. When just the tied word weights
+// don't fit, put them on the host instead of moving attention blocks and
+// their caches to the CPU. Keep the same 1 GiB reserve in both checks.
+constexpr bool initial_host_output(uint64_t bytes, uint64_t available) {
+    return bytes > 2048 * MiB && gpu_layers(bytes, available) != 99 &&
+           gpu_layers(bytes - min_large_embedding, available) == 99;
+}
+static_assert(initial_host_output(4482402752ull, 5403312128ull));
+static_assert(!initial_host_output(4482402752ull, 5632 * MiB));
+static_assert(!initial_host_output(4482402752ull, 4608 * MiB));
+static_assert(!initial_host_output(3464055232ull, 5403312128ull));
+static_assert(!initial_host_output(2012012096ull, 2650 * MiB));
+static_assert(!initial_host_output(4482402752ull, 0));
+static_assert(cache_plan(131072, 32, 256, 1518 * MiB, true).device);
+static_assert(cache_plan(131072, 32, 256, 1518 * MiB, true).key == GGML_TYPE_Q4_0);
+static_assert(!cache_plan(131072, 32, 256, 1518 * MiB).device);
+
 struct Offload {
     ggml_backend_dev_t device = nullptr;
     int layers = 0;
+    bool host_output = false;
 };
 Offload choose_gpu(const std::filesystem::path &path) {
     const auto bytes = std::filesystem::file_size(path);
@@ -352,7 +371,7 @@ Offload choose_gpu(const std::filesystem::path &path) {
         const auto available = gpu_budget(device).value_or(0);
         const int layers = gpu_layers(bytes, available);
         if (layers && available > maximum) {
-            best = {device, layers};
+            best = {device, layers, initial_host_output(bytes, available)};
             maximum = available;
         }
     }
@@ -388,18 +407,22 @@ void serve(const std::filesystem::path &path, bool cpu, int micro_batch) {
     auto gpu = offload.device;
     ggml_backend_dev_t devices[] = {gpu, nullptr};
     auto mp = llama_model_default_params();
-    mp.n_gpu_layers = offload.layers;
     mp.devices = devices;
     mp.split_mode = LLAMA_SPLIT_MODE_NONE;
     mp.main_gpu = 0;
     const llama_model_tensor_buft_override host[] = {
         {R"(^token_embd\.weight$)", ggml_backend_cpu_buffer_type()}, {nullptr, nullptr}};
-    Model model = load_model(path, mp);
-    int split = 0;
+    int split = offload.host_output ? 33 : 0;
+    const auto load = [&] {
+        mp.n_gpu_layers = split ? split : offload.layers;
+        mp.tensor_buft_overrides = split ? host : nullptr;
+        return load_model(path, mp);
+    };
+    Model model = load();
     const auto allocate = [&](uint32_t size) {
         auto budget = gpu_budget(gpu);
         const auto layers = llama_model_n_layer(model.get());
-        const auto placement = split && size == window
+        const auto placement = offload.host_output || (split && size == window)
                                    ? split
                                    : split_gpu_layers(size, layers, offload.layers, budget.value_or(0));
         if (placement != split) {
@@ -407,9 +430,7 @@ void serve(const std::filesystem::path &path, bool cpu, int micro_batch) {
             // weights. Return to normal placement on the next short edit.
             model.reset();
             split = placement;
-            mp.n_gpu_layers = split ? split : offload.layers;
-            mp.tensor_buft_overrides = split ? host : nullptr;
-            model = load_model(path, mp);
+            model = load();
             budget = gpu_budget(gpu);
         }
         const auto plan = cache_plan(size, llama_model_n_layer(model.get()), micro_batch, budget, split != 0);
