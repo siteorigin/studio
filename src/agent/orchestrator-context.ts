@@ -9,6 +9,7 @@ import { maskCode, maskMentions, messageMentions, withoutCode } from '@shared/ch
 import { POSTS_COLLECTION_ID, entryNoun, entryNounLower, postEntryNoun } from '@shared/collections';
 import { runsOnNode } from '@shared/deploy-target';
 import { summaryText } from '@shared/earlier-summary';
+import { EDITOR_CONTEXT } from '@shared/editor-models';
 import { withoutTurnedOff } from '@shared/health-rules';
 import { withoutNoteFeedback } from '@shared/live/notes';
 import { STARTUP_BRIEF_NOTE } from '@shared/startup-brief';
@@ -30,7 +31,7 @@ import {
 } from './context';
 import { conversationDigests, conversationMentions } from './conversation-digest';
 import { attachedComponentNow } from './copied-component';
-import { editorRequest } from './editor-message';
+import { editorRequest, LONG_QUESTION_CHARS } from './editor-message';
 import { blueprintSection, exampleSection, retrieveBlueprints, retrieveExamples } from './examples';
 import { withSectionCues } from './local-buttons';
 import { CONVERSATION_MENTION_NOTE, mentionedNow } from './mentions';
@@ -577,7 +578,16 @@ export function requestMessage(attempt: RunAttempt) {
     attempt.slotDetails ? undefined : withoutSlotInfo,
     indent
   );
-  return editorRequest(userMsg.text, context, direct(attempt) || attempt.toolCaps.toolSelection === 'compact');
+  // History replays the author's text alone. Put a large pasted question
+  // first so a follow-up can reuse it without carrying stale page details.
+  // Keep the last-word cue for edits and short questions.
+  const longQuestion =
+    ask &&
+    attempt.ad?.onDevice &&
+    !attempt.teacher &&
+    attempt.toolCaps.contextWindowTokens > EDITOR_CONTEXT &&
+    userMsg.text.length >= LONG_QUESTION_CHARS;
+  return editorRequest(userMsg.text, context, !longQuestion && (direct(attempt) || attempt.toolCaps.toolSelection === 'compact'));
 }
 
 /** A message the author sent into the run (#4540), as the model hears it, with the items it names as they are now. */

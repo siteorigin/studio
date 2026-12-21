@@ -574,6 +574,30 @@ describe('the token pipe to a verified native model', () => {
     }
   );
 
+  it('checkpoints the pasted part of a large question without tokenizing the passage twice', async () => {
+    const { runtime, open, encode } = setup(30_000, { ...plan, windowTokens: 131072 });
+    const engine = mockNative('mlx');
+    engine.supportsToolContext = engine.supportsChatContext = true;
+    open.mockResolvedValue(engine);
+    const question = '1234567890'.repeat(6600) + '\n\n<editor_context>\nA copied example\n</editor_context>\nWhich dish?';
+    const context = '\n\n<editor_context>\n{"allowedScope":"read only"}\n</editor_context>';
+    const messages: DeviceInput['messages'] = [
+      { role: 'system', content: 'Read only.' },
+      { role: 'user', content: question + context }
+    ];
+    const ids = [...Array<number>(1700).fill(1), 248046, ...Array<number>(66300).fill(2), 248046, 198, 248045, 77091, 198];
+    encode.mockReturnValueOnce(ids).mockReturnValueOnce(Array(300).fill(3));
+    try {
+      await collect(runtime.generate({ ...input(), messages, localChat: { opening: {}, id: 'a', ask: true } }, signal()));
+      expect(encode.mock.calls.map(([s]) => (s.startsWith('<|im_start|>') ? 'prompt' : s))).toEqual(['prompt', context]);
+      const hint = engine.generate.mock.calls[0][4]!;
+      expect(hint).toBeGreaterThanOrEqual(67990);
+      expect(hint).toBeLessThanOrEqual(68001);
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it.each([1600, 65_000])('keeps completed chat history ahead of changing editor context at %i tokens', async (n) => {
     const { runtime, open, encode } = setup(30_000, { ...plan, windowTokens: 131072 });
     const engine = mockNative('mlx');

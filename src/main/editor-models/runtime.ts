@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { trailingEditorContext } from '@agent/editor-message';
 import type { DeviceInput, DevicePrompt, LoadedStudent } from '@agent/on-device';
 import type { ModelEvent } from '@agent/types';
 import { InvalidStudentCall } from '@agent/student-wire';
@@ -226,10 +227,19 @@ export class EditorRuntime implements LoadedEditor {
         // The final user message includes this request's editor context,
         // which changes even when its instructions and tools don't. The
         // previous end marker is only a hint. Native checks every token.
-        const user = input.messages.at(-1)?.role === 'user';
-        const history = user && (input.localChat.ask || context === 'continue' || input.messages.length > 2 || !input.tools.length);
+        const last = input.messages.at(-1);
+        const history =
+          last?.role === 'user' && (input.localChat.ask || context === 'continue' || input.messages.length > 2 || !input.tools.length);
         const end = history ? prompt.lastIndexOf(QWEN35_EOS) : -1;
         let checkpoint = end > 0 ? prompt.lastIndexOf(QWEN35_EOS, end - 1) + 1 : 0;
+        // A long pasted question is already in replay order. Count only
+        // its volatile suffix. A token at the join can merge, so stop just
+        // short and let the helper check the actual prefix on the next call.
+        const suffix = input.localChat.ask && last?.role === 'user' ? trailingEditorContext(last.content) : undefined;
+        if (suffix && end > 0) {
+          const ids = await this.tokens(signal, { encode: suffix });
+          if (Array.isArray(ids)) checkpoint = Math.max(checkpoint, end - ids.length - 1);
+        }
         // For short edits, wireOrder keeps existing tools ahead of newly
         // opened ones, with the shrinking request_tools menu at the end.
         if (checkpoint < 1024 && prompt.length >= 1024 && prompt.length <= EDITOR_CONTEXT && input.tools.length) {

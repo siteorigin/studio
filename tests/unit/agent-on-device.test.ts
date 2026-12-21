@@ -634,7 +634,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
 
   it('shows long input progress while waiting, with no extra step in the transcript', async () => {
     const { send } = await offlineEditor('local-4b');
-    const { events, message } = await send(
+    const { events, message, bodies } = await send(
       'Suggest a short name for a studio.',
       { mode: 'ask', scope: undefined },
       [{ response: 'Sunlit Studio', progress: [21, 21, 95, 100, 100] }],
@@ -647,6 +647,17 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(new Set(display.map((a) => a.id)).size).toBe(1);
     expect(message?.activities?.some((a) => a.tool === 'prefill')).toBeFalsy();
     expect(message?.text).toBe('Sunlit Studio');
+    expect(bodies[0].messages.at(-1)?.content).toMatch(/<\/editor_context>\n\nRequest:\nSuggest a short name for a studio\.$/u);
+  });
+
+  it('puts a long local question ahead of volatile context so its next replay starts the same way', async () => {
+    const { send } = await offlineEditor('local-4b');
+    const text = 'Booking 22 for dinner.\n'.repeat(1100) + '\n<editor_context>\nA sample from the file.\n</editor_context>\nWhat meal?';
+    const { bodies } = await send(text, { mode: 'ask', scope: undefined }, [{ response: 'Dinner', progress: [75] }], 'no-changes');
+    const first = bodies[0].messages.at(-1)!.content;
+    expect(first.startsWith(text + '\n\n<editor_context>\n')).toBe(true);
+    expect(first.slice(text.length)).toContain('nothing: this is a read-only question');
+    expect(first.endsWith('\n</editor_context>')).toBe(true);
   });
 
   it('reads the fixed hero before inference and saves its heading and colors without changing the site palette', async () => {
