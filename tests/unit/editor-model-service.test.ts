@@ -37,7 +37,7 @@ it('times only new bytes, smooths short bursts, and restarts after a stall or a 
   expect(sample(10, 52000)).toEqual({ lastByteAt: 52000 });
 });
 
-function prepare(installed: LocalStudent[] = [], downloads = true, update?: LocalStudent, busy = () => false) {
+function prepare(installed: LocalStudent[] = [], downloads = true, update?: LocalStudent, busy = () => false, longContext = false) {
   const key = (p: EditorPlan) => editorInstallKey(p.target, p.precision);
   const saved = new Set<string>(installed);
   const device = new DeviceModels();
@@ -67,7 +67,7 @@ function prepare(installed: LocalStudent[] = [], downloads = true, update?: Loca
   const close = vi.fn(async () => {});
   const create = vi.fn((p: EditorPlan, update: (v: 'cpu' | undefined) => void, _unavailable: (error: unknown) => void): LoadedEditor => ({
     target: p.target,
-    windowTokens: 16384,
+    windowTokens: p.windowTokens,
     close,
     generate: vi.fn(),
     async load(signal, mode) {
@@ -81,6 +81,7 @@ function prepare(installed: LocalStudent[] = [], downloads = true, update?: Loca
   }));
   const service = new EditorModelService({
     platform: 'linux-x64',
+    longContext,
     downloads,
     memory,
     busy,
@@ -247,6 +248,43 @@ describe('editor installations and the lifetime of a pinned chat', () => {
     expect((await row(small)).inMemory).toBeFalsy();
     expect(files.install).not.toHaveBeenCalled();
     await service.dispose();
+  });
+
+  it('resolves context once per activation and rolls back an unsuccessful change without downloading weights', async () => {
+    let busy = false;
+    const { service, device, files, create, memory, load } = prepare([large], true, undefined, () => busy, true);
+    try {
+      await service.sync(true, large);
+      await vi.waitFor(() => expect(device.windowTokens()).toBe(65536));
+      memory.mockReturnValue({ total: 32 * 1024 ** 3, available: 12 * 1024 ** 3 });
+      expect((await service.status()).contextWindow).toBe(65536);
+      busy = true;
+      await expect(service.switchSize(large, 'q6', 'auto', 0, 131072)).rejects.toThrow('Wait');
+      busy = false;
+      expect(await service.switchSize(large, 'q6', 'auto', 0, 131072)).toBe(true);
+      await service.sync(true, large, 'activate', 'q6', 'auto', 0, 131072);
+      expect(device.windowTokens()).toBe(131072);
+      load.mockRejectedValueOnce(new Error('failed load'));
+      expect(await service.switchSize(large, 'q6', 'auto', 0, 262144)).toBe(false);
+      await vi.waitFor(() => expect(device.windowTokens()).toBe(131072));
+      expect((await service.status()).contextWindow).toBe(131072);
+      expect(create.mock.calls.map(([plan]) => plan.windowTokens)).toEqual([65536, 131072, 262144, 131072]);
+      expect(new Set(create.mock.calls.map(([plan]) => plan.pin)).size).toBe(1);
+      expect(files.install).not.toHaveBeenCalled();
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('keeps fixed-window releases at 24K even if a larger window is saved', async () => {
+    const { service, device } = prepare([small]);
+    try {
+      await service.sync(true, small, 'restore', 'q6', 'auto', 0, 262144);
+      await vi.waitFor(() => expect(device.windowTokens()).toBe(24576));
+      expect((await service.status()).contextWindow).toBeUndefined();
+    } finally {
+      await service.dispose();
+    }
   });
 
   it('respects a memory target for advice without switching a model or restarting unchanged buffers', async () => {

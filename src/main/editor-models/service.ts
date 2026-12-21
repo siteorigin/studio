@@ -1,5 +1,7 @@
 import type { LocalStudent } from '@shared/ai-students';
 import type {
+  EditorContext,
+  EditorWindow,
   EditorMemory,
   EditorMemoryTarget,
   EditorBuffers,
@@ -11,15 +13,17 @@ import type {
   EditorModelPlatform,
   EditorModelStatus
 } from '@shared/editor-models';
+import { EDITOR_CONTEXT } from '@shared/editor-models';
 import type { DeviceModels } from '../on-device';
 import { editorInstallKey, editorPrecisions, editorPlan, type EditorPlan } from './catalogue';
 import { EditorFileError, fileFailure, type EditorFiles } from './files';
-import { editorBuffers, editorWorkingMemory, recommendEditor } from './memory';
+import { editorBuffers, editorWindow, editorWorkingMemory, recommendEditor } from './memory';
 import type { LoadedEditor } from './runtime';
 import { downloadRate } from './download-rate';
 
 interface Dependencies {
   platform: EditorModelPlatform | null;
+  longContext: boolean;
   memory: () => EditorMemory;
   /** Free space where the models are saved, when it can be read. */
   disk?: () => number | undefined;
@@ -32,7 +36,7 @@ interface Dependencies {
   emit: (snapshot: EditorModelStatus) => void;
 }
 type Job = { row: EditorModelInfo; stop: AbortController; done: Promise<void> };
-type Active = { row: EditorModelInfo; buffers: EditorBuffers; runtime: LoadedEditor; detach: () => void };
+type Active = { row: EditorModelInfo; buffers: EditorBuffers; windowTokens: EditorWindow; runtime: LoadedEditor; detach: () => void };
 
 /** Owns the installation queue, activation and lifetime of Studio's editor-only
  * device. Starting or stopping it never opens a remote model or changes a chat. */
@@ -42,6 +46,7 @@ export class EditorModelService {
   private current?: Active;
   private job?: Job;
   private selected: EditorModelInfo | null = null;
+  private context: EditorContext = 0;
   private performance: EditorPerformance = 'auto';
   private memoryTarget: EditorMemoryTarget = 0;
   private enabled = false;
@@ -88,16 +93,35 @@ export class EditorModelService {
       row.error = fileFailure(e);
     }
   }
-  private buffers(row: EditorModelInfo, memory: EditorMemory, performance = this.performance, target = this.memoryTarget) {
-    return editorBuffers(performance, memory, target, editorWorkingMemory(this.deps.platform!, row.target, row.bytes, 'balanced'));
+  private window(memory: EditorMemory, choice = this.context, target = this.memoryTarget) {
+    return this.deps.longContext ? editorWindow(choice, memory, target) : EDITOR_CONTEXT;
+  }
+  private buffers(
+    row: EditorModelInfo,
+    memory: EditorMemory,
+    performance = this.performance,
+    target = this.memoryTarget,
+    window = this.window(memory)
+  ) {
+    return editorBuffers(performance, memory, target, editorWorkingMemory(this.deps.platform!, row.target, row.bytes, 'balanced', window));
   }
   private snapshot(): EditorModelStatus {
     const { platform, downloads } = this.deps;
     const memory = this.deps.memory();
     const allowance = this.memoryTarget ? Math.min(memory.available, this.memoryTarget * 1024 ** 3) : memory.available;
+    const contextWindow = this.current?.windowTokens ?? this.window(memory);
     const models = [...this.items.values()].map((item) => {
       const buffers = this.current?.row === item ? this.current.buffers : this.buffers(item, memory);
-      return { ...item, memoryBytes: editorWorkingMemory(platform!, item.target, item.bytes, buffers) };
+      return {
+        ...item,
+        memoryBytes: editorWorkingMemory(
+          platform!,
+          item.target,
+          item.bytes,
+          buffers,
+          this.current?.row === item ? contextWindow : this.window(memory)
+        )
+      };
     });
     const preferred = recommendEditor(memory);
     const ranks: LocalStudent[] = ['local-4b', 'local-2b', 'local-0.8b'];
@@ -119,6 +143,7 @@ export class EditorModelService {
       recommended: suggestion?.target ?? null,
       recommendedPrecision: suggestion?.precision ?? 'q6',
       performance: this.performance,
+      ...(this.deps.longContext ? { contextWindow } : {}),
       resolvedPerformance: this.current?.buffers ?? (basis ? this.buffers(basis, memory) : editorBuffers(this.performance, memory)),
       downloads,
       sequence: this.sequence,
@@ -180,13 +205,15 @@ export class EditorModelService {
     target: LocalStudent | null,
     precision: EditorPrecision = 'q6',
     performance: EditorPerformance = this.performance,
-    memoryTarget: EditorMemoryTarget = this.memoryTarget
+    memoryTarget: EditorMemoryTarget = this.memoryTarget,
+    context: EditorContext = this.context
   ) {
     let ready = false;
     await this.order(async () => {
       const previous = this.current?.row;
       const oldPerformance = this.performance;
       const oldTarget = this.memoryTarget;
+      const oldContext = this.context;
       if (target === null) {
         // Detach while still idle. Waiting for the preference write first would admit a new local request.
         if (previous) this.requireIdle();
@@ -198,13 +225,19 @@ export class EditorModelService {
       }
       const row = this.find(target, precision);
       if (!row) return;
-      if (!previous || (previous === row && oldPerformance === performance && oldTarget === memoryTarget)) {
+      if (!previous || (previous === row && oldPerformance === performance && oldTarget === memoryTarget && oldContext === context)) {
         ready = true;
         return;
       }
       this.requireIdle();
       if (this.job || (row !== previous && row.phase !== 'installed' && !row.canReload)) return;
-      if (previous === row && this.current?.buffers === this.buffers(row, this.deps.memory(), performance, memoryTarget)) {
+      const memory = this.deps.memory();
+      const window = this.window(memory, context, memoryTarget);
+      if (
+        previous === row &&
+        this.current?.windowTokens === window &&
+        this.current.buffers === this.buffers(row, memory, performance, memoryTarget, window)
+      ) {
         // A preference may resolve to the same native options. Apply it in sync after the settings write.
         ready = true;
         return;
@@ -215,6 +248,7 @@ export class EditorModelService {
       if (this.closing || !this.wanted) return;
       this.performance = performance;
       this.memoryTarget = memoryTarget;
+      this.context = context;
       this.selected = row;
       await this.start(row, false, mode)?.done;
       ready = this.current?.row === row && this.wanted && !this.closing;
@@ -222,6 +256,7 @@ export class EditorModelService {
         this.selected = previous;
         this.performance = oldPerformance;
         this.memoryTarget = oldTarget;
+        this.context = oldContext;
         if (this.wanted && !this.closing) this.start(previous, false, previousMode);
       }
     });
@@ -236,20 +271,31 @@ export class EditorModelService {
     mode: 'restore' | 'activate' = 'activate',
     precision: EditorPrecision = 'q6',
     performance: EditorPerformance = 'auto',
-    memoryTarget: EditorMemoryTarget = 0
+    memoryTarget: EditorMemoryTarget = 0,
+    context: EditorContext = 0
   ) {
     this.wanted = enabled;
     if (!enabled) this.job?.stop.abort();
     return this.order(async () => {
       const selected = target ? (this.find(target, precision) ?? null) : null;
-      const preferenceChanged = this.performance !== performance || this.memoryTarget !== memoryTarget;
+      const preferenceChanged = this.performance !== performance || this.memoryTarget !== memoryTarget || this.context !== context;
       if (this.enabled === enabled && this.selected === selected && !preferenceChanged) return;
       this.enabled = enabled;
       this.selected = selected;
       this.performance = performance;
       this.memoryTarget = memoryTarget;
-      const buffersChanged = preferenceChanged && selected && this.current?.buffers !== this.buffers(selected, this.deps.memory());
-      if (!enabled || this.current?.row !== selected || buffersChanged) {
+      this.context = context;
+      const memory = this.deps.memory();
+      const optionsChanged =
+        preferenceChanged &&
+        selected &&
+        (this.current?.buffers !== this.buffers(selected, memory) || this.current.windowTokens !== this.window(memory));
+      // Finish an in-flight download. Its activation reads the latest options.
+      if (enabled && this.job?.row === selected && (selected.phase === 'downloading' || selected.phase === 'verifying')) {
+        this.publish();
+        return;
+      }
+      if (!enabled || this.current?.row !== selected || optionsChanged) {
         await this.cancel();
         await this.drop();
       }
@@ -303,7 +349,8 @@ export class EditorModelService {
   }
   private start(row: EditorModelInfo, download: boolean, mode: 'restore' | 'activate' = 'activate') {
     if (this.closing) return;
-    const plan = editorPlan(this.deps.platform!, row.target, row.precision, this.buffers(row, this.deps.memory()));
+    const memory = this.deps.memory();
+    const plan = editorPlan(this.deps.platform!, row.target, row.precision, this.buffers(row, memory), this.window(memory));
     const stop = new AbortController();
     const job: Job = { row, stop, done: Promise.resolve() };
     this.job = job;
@@ -374,6 +421,10 @@ export class EditorModelService {
     signal.throwIfAborted();
     row.phase = 'loading';
     this.publish();
+    if (download) {
+      const memory = this.deps.memory();
+      plan = { ...plan, buffers: this.buffers(row, memory), windowTokens: this.window(memory) };
+    }
     const runtime = this.deps.create(
       plan,
       (backend) => {
@@ -399,7 +450,7 @@ export class EditorModelService {
       await runtime.load(signal, mode);
       signal.throwIfAborted();
       const detach = this.deps.device.attach(runtime);
-      this.current = { row, buffers: plan.buffers, runtime, detach };
+      this.current = { row, buffers: plan.buffers, windowTokens: plan.windowTokens, runtime, detach };
       row.phase = 'ready';
       if (mode === 'activate') await this.deps.files.retireOlder(plan).catch(() => {});
     } catch (e) {

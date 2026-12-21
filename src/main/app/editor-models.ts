@@ -2,7 +2,7 @@ import { app, net } from 'electron';
 import { statfsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AppSettings } from '@shared/api';
-import { editorPlatform, MODEL_ORIGIN } from '../editor-models/catalogue';
+import { editorLongContext, editorPlatform, MODEL_ORIGIN } from '../editor-models/catalogue';
 import { EditorFiles } from '../editor-models/files';
 import { editorMemory } from '../editor-models/memory';
 import { EditorRuntime } from '../editor-models/runtime';
@@ -31,6 +31,7 @@ async function create() {
   });
   return new EditorModelService({
     platform,
+    longContext: !!platform && editorLongContext(platform),
     memory: editorMemory,
     disk: () => {
       try {
@@ -55,7 +56,15 @@ export async function editorModels(ai: AppSettings['ai']) {
   // A status read or a Cancel must not queue the previous preference while a new size starts.
   if (!service) {
     const starting = create().then(async (device) => {
-      await device.sync(ai.enabled, ai.editorModel ?? null, 'restore', ai.editorPrecision, ai.editorPerformance, ai.editorMemoryTarget);
+      await device.sync(
+        ai.enabled,
+        ai.editorModel ?? null,
+        'restore',
+        ai.editorPrecision,
+        ai.editorPerformance,
+        ai.editorMemoryTarget,
+        ai.editorContext
+      );
       return device;
     });
     service = starting;
@@ -70,7 +79,15 @@ export async function editorModels(ai: AppSettings['ai']) {
 export async function followEditorModel(ai: AppSettings['ai']) {
   if (!service && !ai.editorModel) return;
   const device = await editorModels(ai);
-  await device.sync(ai.enabled, ai.editorModel ?? null, 'activate', ai.editorPrecision, ai.editorPerformance, ai.editorMemoryTarget);
+  await device.sync(
+    ai.enabled,
+    ai.editorModel ?? null,
+    'activate',
+    ai.editorPrecision,
+    ai.editorPerformance,
+    ai.editorMemoryTarget,
+    ai.editorContext
+  );
 }
 
 export function stopEditorModels() {

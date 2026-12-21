@@ -315,14 +315,16 @@ export function registerAppRequests() {
     const precision = patch.ai?.editorPrecision ?? before.editorPrecision;
     const performance = patch.ai?.editorPerformance ?? before.editorPerformance;
     const memoryTarget = patch.ai?.editorMemoryTarget ?? before.editorMemoryTarget;
+    const context = patch.ai?.editorContext ?? before.editorContext;
     const changingEditor =
       nextSize !== before.editorModel ||
       precision !== before.editorPrecision ||
       performance !== before.editorPerformance ||
-      memoryTarget !== before.editorMemoryTarget;
+      memoryTarget !== before.editorMemoryTarget ||
+      context !== before.editorContext;
     if (before.enabled && patch.ai?.enabled !== false && before.editorModel && nextSize !== undefined && changingEditor) {
       // A hosted default clears the loaded size. Guard that unload before saving, just like a size change.
-      if (!(await (await editorModels(before)).switchSize(nextSize, precision, performance, memoryTarget)))
+      if (!(await (await editorModels(before)).switchSize(nextSize, precision, performance, memoryTarget, context)))
         return (await loadSettings()).settings;
     }
     // Turning AI features off (#3385) closes admission first, then ends whatever was under way: nothing more goes to

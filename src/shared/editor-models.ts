@@ -1,8 +1,16 @@
 import type { LocalStudent } from './ai-students';
 
-/** Leave a full reply after the page, component and layout results for a new section.
- * Both native runners announce this limit before accepting their first prompt. */
+/** Short requests retain full precision even with a larger ceiling. Zero
+ * chooses a ceiling at activation. The reply fits inside the same window. */
 export const EDITOR_CONTEXT = 24_576;
+export const EDITOR_MAX_CONTEXT = 262_144;
+export const EDITOR_CONTEXTS = [0, EDITOR_CONTEXT, 65_536, 131_072, EDITOR_MAX_CONTEXT] as const;
+export type EditorContext = (typeof EDITOR_CONTEXTS)[number];
+export type EditorWindow = Exclude<EditorContext, 0>;
+export function isEditorContext(value: unknown): value is EditorContext {
+  return EDITOR_CONTEXTS.some((size) => size === value);
+}
+
 export const EDITOR_OUTPUT = 1_024;
 
 /** Editor downloads are independent of the Welcome assistant, dictation and compatible servers. */
@@ -76,6 +84,8 @@ export interface EditorModelStatus {
   performance: EditorPerformance;
   memoryTarget: EditorMemoryTarget;
   resolvedPerformance: EditorBuffers;
+  /** Effective ceiling when the pinned platform engine supports adjustable windows. */
+  contextWindow?: EditorWindow;
   activePrecision: EditorPrecision | null;
   models: EditorModelInfo[];
   active: LocalStudent | null;

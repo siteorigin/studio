@@ -12,7 +12,7 @@ vi.mock('node:child_process', async (importOriginal) => ({
 }));
 
 /** An in-memory pipe. No child process and no device required. */
-function pipe(backend: EditorBackend, toolContext?: boolean) {
+function pipe(backend: EditorBackend, toolContext?: boolean, context = 24576) {
   const stdin = new PassThrough(),
     stdout = new PassThrough();
   const child = Object.assign(new EventEmitter(), {
@@ -26,7 +26,7 @@ function pipe(backend: EditorBackend, toolContext?: boolean) {
     })
   });
   launch.mockImplementationOnce(() => {
-    queueMicrotask(() => stdout.write(JSON.stringify({ ready: true, backend, toolContext, context: 24576 }) + '\n'));
+    queueMicrotask(() => stdout.write(JSON.stringify({ ready: true, backend, toolContext, context }) + '\n'));
     return child;
   });
   const frames: Array<{ id: number; limit: number; prompt: number[] }> = [];
@@ -35,6 +35,67 @@ function pipe(backend: EditorBackend, toolContext?: boolean) {
   return { child, frames, answer };
 }
 describe('preparing the native editor engine', () => {
+  it('requires a verified helper with enough context and enforces the selected limit on the pipe', async () => {
+    const plan = editorPlan('darwin-arm64', 'local-4b', 'q4', 'balanced', 131072);
+    const signal = new AbortController().signal;
+    for (const limit of [24576, 400000, '262144']) {
+      const old = pipe('mlx', true, limit as number);
+      await expect(openNative('.tmp/device', plan, false, signal)).rejects.toThrow('engine stopped');
+      expect(old.child.kill).toHaveBeenCalledOnce();
+    }
+    const { frames, child } = pipe('mlx', true, 262144);
+    const engine = await openNative('.tmp/device', plan, false, signal);
+    const ids = Array(131072 - 1024).fill(248069);
+    const request = engine.generate(ids, 1024, signal, 'continue');
+    child.stdout.write('{"id":1,"pro');
+    child.stdout.write('cessed":2000}\n{"id":1,"processed":4000}\n{"id":1,"tokens":[7],"stop":"eos","cachedTokens":129000}\n');
+    expect(await request).toEqual({ tokens: [7], stop: 'eos', cachedTokens: 129000 });
+    expect(frames[0].prompt).toHaveLength(ids.length);
+    await expect(engine.generate([...ids, 2], 1024, signal)).rejects.toThrow('engine stopped');
+    expect(frames).toHaveLength(1);
+  });
+
+  it('renews the stall timer only while a large request advances and still stops immediately', async () => {
+    vi.useFakeTimers();
+    try {
+      const plan = editorPlan('linux-x64', 'local-2b', 'q6', 'balanced', 65536);
+      for (const stop of [true, false]) {
+        const { child } = pipe('cpu', true, 262144);
+        const controller = new AbortController();
+        const engine = await openNative('.tmp/device', plan, true, controller.signal);
+        const reply = engine.generate(Array(30000).fill(1), 128, controller.signal);
+        const rejected = expect(reply).rejects.toThrow('engine stopped');
+        vi.advanceTimersByTime(179000);
+        child.stdout.write('{"id":1,"processed":2000}\n');
+        vi.advanceTimersByTime(179000);
+        expect(child.kill).not.toHaveBeenCalled();
+        if (stop) controller.abort();
+        else vi.advanceTimersByTime(1001);
+        await rejected;
+        expect(child.kill).toHaveBeenCalledOnce();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { id: 1, processed: 2000 },
+    { id: 1, processed: 1999 },
+    { id: 1, processed: 30129 },
+    { id: 2, processed: 3000 },
+    { id: 1, processed: 2001.5 },
+    { id: 1, processed: 2001, tokens: [3] },
+    { id: 1, tokens: [3], stop: 'eos', cachedTokens: 1 }
+  ])('refuses invalid progress or an unexpected cache hit %j', async (frame) => {
+    const { child } = pipe('mlx', true, 262144);
+    const signal = new AbortController().signal;
+    const engine = await openNative('.tmp/device', editorPlan('darwin-arm64', 'local-4b', 'q6', 'balanced', 262144), false, signal);
+    const reply = engine.generate(Array(30000).fill(1), 128, signal, 'start');
+    child.stdout.write('{"id":1,"processed":2000}\n' + JSON.stringify(frame) + '\n');
+    await expect(reply).rejects.toThrow('engine stopped');
+  });
+
   it('waits for the GPU before reporting ready, then starts a separate context for the first chat', async () => {
     const { child, frames, answer } = pipe('vulkan');
     const plan = editorPlan('win32-x64', 'local-2b');

@@ -8,7 +8,7 @@ import type { ThreadPool } from '../thread-pool';
 import type { TokenTask } from '../thread-tasks/editor-tokens';
 import type { EditorPlan } from './catalogue';
 import type { EditorFiles } from './files';
-import { EDITOR_CONTEXT, EDITOR_OUTPUT } from '@shared/editor-models';
+import { EDITOR_OUTPUT } from '@shared/editor-models';
 import { editorIdleDelay, editorMemory } from './memory';
 import { openNative, type NativeReply, type NativeSession, type ToolContext } from './native';
 import { QWEN35_EOS, parseQwen35Reply, Qwen35WireError, renderQwen35Prompt } from './qwen35-wire';
@@ -32,11 +32,11 @@ type Generate = (ids: number[], limit: number) => Promise<NativeReply>;
 /** Bound the private prefix without changing the native helper's per-call ceiling.
  * Continue a split answer from its exact tokens. At most one continuation, with no
  * new instructions, and never act on a prefix, even one containing a whole call. */
-async function think(prompt: number[], limit: number, generate: Generate, retry?: () => Promise<number[]>) {
+async function think(prompt: number[], limit: number, windowTokens: number, generate: Generate, retry?: () => Promise<number[]>) {
   // The caller may have capped output before the compact prompt was tokenized.
   // Reserve completion space against both ceilings. A thinking frame needs at
   // least one token, and a forced closing marker only takes up context.
-  const available = Math.min(limit, EDITOR_CONTEXT - prompt.length - END_THOUGHT.length);
+  const available = Math.min(limit, windowTokens - prompt.length - END_THOUGHT.length);
   const first = await generate(prompt, Math.min(THOUGHT_LIMIT, limit, Math.max(1, available - EDITOR_OUTPUT)));
   const ids = first.tokens;
   const close = ids.indexOf(CLOSE_THOUGHT);
@@ -47,7 +47,7 @@ async function think(prompt: number[], limit: number, generate: Generate, retry?
     if (!retry) throw new Qwen35WireError();
     const direct = await retry();
     const spent = ids.length + 1;
-    const room = Math.min(limit - spent, EDITOR_OUTPUT, EDITOR_CONTEXT - direct.length);
+    const room = Math.min(limit - spent, EDITOR_OUTPUT, windowTokens - direct.length);
     if (room <= 0) throw new Qwen35WireError();
     const answer = await generate(direct, room);
     if (answer.tokens.includes(OPEN_THOUGHT) || answer.tokens.includes(CLOSE_THOUGHT)) throw new Qwen35WireError();
@@ -60,7 +60,7 @@ async function think(prompt: number[], limit: number, generate: Generate, retry?
   // When the model spends the entire prefix thinking, end the thought at the
   // native closing marker. Reserve space for that marker.
   const next = close < 0 ? [...prompt, ...ids, ...END_THOUGHT] : [...prompt, ...ids];
-  const room = Math.min(limit - ids.length, EDITOR_OUTPUT - visible.length, EDITOR_CONTEXT - next.length);
+  const room = Math.min(limit - ids.length, EDITOR_OUTPUT - visible.length, windowTokens - next.length);
   if (room <= 0) return part;
   const tail = await generate(next, room);
   if (tail.tokens.includes(OPEN_THOUGHT) || tail.tokens.includes(CLOSE_THOUGHT)) throw new Qwen35WireError();
@@ -78,7 +78,7 @@ export class EditorRuntime implements LoadedEditor {
   readonly editorPrompt = 'brief';
   readonly outputTokens = EDITOR_OUTPUT;
   readonly thinkingTokens = THOUGHT_LIMIT;
-  readonly windowTokens = EDITOR_CONTEXT;
+  readonly windowTokens;
   readonly target;
   readonly sectionEdits;
   readonly sectionInserts;
@@ -102,6 +102,7 @@ export class EditorRuntime implements LoadedEditor {
     private readonly idleMs: () => number = () => editorIdleDelay(editorMemory(), plan.buffers)
   ) {
     this.target = plan.target;
+    this.windowTokens = plan.windowTokens;
     this.sectionEdits = plan.sectionEdits;
     this.sectionInserts = plan.sectionInserts;
     this.pageEvidence = plan.pageEvidence;
@@ -234,15 +235,15 @@ export class EditorRuntime implements LoadedEditor {
     const cached = this.encoded.get(input.messages);
     this.encoded.delete(input.messages);
     const prompt = cached && cached.thinking === input.thinking ? cached.ids : await this.encode(input, signal);
-    const limit = Math.min(input.maxOutputTokens, EDITOR_CONTEXT - prompt.length);
+    const limit = Math.min(input.maxOutputTokens, this.windowTokens - prompt.length);
     const last = input.messages.at(-1);
     const follow = this.pendingTool !== undefined && last?.role === 'tool' && last.tool_call_id === this.pendingTool;
     this.pendingTool = undefined;
     const context = !input.thinking && !input.image && input.tools.length ? (follow ? 'continue' : 'start') : undefined;
     const generate: Generate = (ids, count) => this.infer(ids, count, signal, context);
     const retry = last?.role === 'tool' ? () => this.encode({ ...input, thinking: undefined }, signal) : undefined;
-    const thought = input.thinking ? await think(prompt, limit, generate, retry) : undefined;
-    const frame = thought ?? (await generate(prompt, Math.min(limit, EDITOR_OUTPUT)));
+    const thought = input.thinking ? await think(prompt, limit, this.windowTokens, generate, retry) : undefined;
+    const frame: NativeReply = thought ?? (await generate(prompt, Math.min(limit, EDITOR_OUTPUT)));
     const raw = frame.stop === 'eos' ? await this.tokens(signal, { decode: frame.tokens }) : '';
     if (typeof raw !== 'string') throw new InvalidStudentCall('');
     const reply = parseQwen35Reply(input.thinking ? raw.replace(/^\n+/u, '') : raw, input.tools, frame.stop === 'eos');
@@ -250,7 +251,11 @@ export class EditorRuntime implements LoadedEditor {
     if (context && this.session?.supportsToolContext) this.pendingTool = toolCalls.at(-1)?.id;
     const usage = thought
       ? { inputTokens: prompt.length, outputTokens: thought.outputTokens, reasoningTokens: thought.reasoningTokens }
-      : { inputTokens: prompt.length, outputTokens: frame.tokens.length + (frame.stop === 'eos' ? 1 : 0) };
+      : {
+          inputTokens: prompt.length,
+          outputTokens: frame.tokens.length + (frame.stop === 'eos' ? 1 : 0),
+          ...(frame.cachedTokens ? { cachedInputTokens: frame.cachedTokens } : {})
+        };
     return { type: 'done' as const, stopReason: reply.stopReason, text: reply.text, toolCalls, usage };
   }
   async *generate(input: DeviceInput, signal: AbortSignal): AsyncIterable<ModelEvent> {

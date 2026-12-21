@@ -181,6 +181,7 @@ export interface AppSettings {
     editorPrecision?: import('../editor-models').EditorPrecision;
     editorPerformance?: import('../editor-models').EditorPerformance;
     editorMemoryTarget?: import('../editor-models').EditorMemoryTarget;
+    editorContext?: import('../editor-models').EditorContext;
     /** Allow private thinking for downloaded editor models, including when Automatic chooses them. */
     editorThinking?: boolean;
     /**

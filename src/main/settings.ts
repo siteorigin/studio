@@ -26,7 +26,7 @@ import { createSiteOriginSession, type SiteOriginSession } from './siteorigin-se
 import { launchMode } from './headless-desktop';
 import { PROVIDER_LABELS } from '@shared/turn-model';
 import { isLocalStudent } from '@shared/ai-students';
-import { isEditorPrecision, isEditorPerformance, isEditorMemoryTarget } from '@shared/editor-models';
+import { isEditorContext, isEditorPrecision, isEditorPerformance, isEditorMemoryTarget } from '@shared/editor-models';
 import { isFrontierProvider, type AiRouting } from '@shared/ai-routing';
 import { isAutoCompactSetting, type AutoCompactSetting } from '@shared/context-usage';
 import { autoAltRoute, sameRoute } from '@shared/auto-alt';
@@ -103,6 +103,7 @@ const DEFAULTS: SettingsFile = {
       editorPrecision: 'q6',
       editorPerformance: 'auto',
       editorMemoryTarget: 0,
+      editorContext: 0,
       editorThinking: false,
       frontier: null,
       sendOnEnter: true,
@@ -269,6 +270,7 @@ export async function loadSettings(): Promise<SettingsFile> {
     if (!isLocalStudent(cache.settings.ai.editorModel)) cache.settings.ai.editorModel = null;
     if (!isEditorPrecision(cache.settings.ai.editorPrecision)) cache.settings.ai.editorPrecision = 'q6';
     if (!isEditorPerformance(cache.settings.ai.editorPerformance)) cache.settings.ai.editorPerformance = 'auto';
+    if (!isEditorContext(cache.settings.ai.editorContext)) cache.settings.ai.editorContext = 0;
     if (!isEditorMemoryTarget(cache.settings.ai.editorMemoryTarget)) cache.settings.ai.editorMemoryTarget = 0;
     cache.settings.ai.editorThinking = cache.settings.ai.editorThinking === true;
     if (!isRouting(cache.settings.ai.routing)) cache.settings.ai.routing = DEFAULTS.settings.ai.routing;
@@ -405,6 +407,7 @@ export function settingsPatch(raw: unknown): SettingsPatch {
     take(raw.ai, ai, 'editorPrecision', isEditorPrecision);
     take(raw.ai, ai, 'editorPerformance', isEditorPerformance);
     take(raw.ai, ai, 'editorMemoryTarget', isEditorMemoryTarget);
+    take(raw.ai, ai, 'editorContext', isEditorContext);
     take(raw.ai, ai, 'editorThinking', bool);
     take(raw.ai, ai, 'frontier', (v) => v === null || isFrontierProvider(v));
     take(raw.ai, ai, 'sendOnEnter', bool);

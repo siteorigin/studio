@@ -119,9 +119,15 @@ describe('the offline editor catalogue', () => {
         const args = [size, 'pause', precision];
         expect(checkIpcArgs('app:changeEditorModel', args)).toEqual(args);
       }
-    const patch = { ai: { editorModel: 'local-2b', editorPerformance: 'compact', editorPrecision: 'q5', editorMemoryTarget: 3 } };
+    const patch = {
+      ai: { editorModel: 'local-2b', editorPerformance: 'compact', editorPrecision: 'q5', editorMemoryTarget: 3, editorContext: 131072 }
+    };
     expect(checkIpcArgs('app:setSettings', [patch])).toEqual([patch]);
     for (const ai of [
+      { editorContext: '65536' },
+      { editorContext: -1 },
+      { editorContext: 32000 },
+      { editorContext: 262145 },
       { editorMemoryTarget: '2' },
       { editorMemoryTarget: -1 },
       { editorMemoryTarget: 10 },

@@ -28,7 +28,7 @@ function mockNative(backend: NativeSession['backend']) {
     generate: vi.fn<NativeSession['generate']>(async () => ({ tokens: [34, 35], stop: 'eos' }))
   };
 }
-function setup(idle = 50) {
+function setup(idle = 50, config = plan) {
   const gpu = mockNative('vulkan');
   const cpu = mockNative('cpu');
   const open = vi.fn(async (_dir: string, _plan: unknown, onlyCpu: boolean) => (onlyCpu ? cpu : gpu));
@@ -43,7 +43,7 @@ function setup(idle = 50) {
   });
   const pool = { run, trim: vi.fn(), stop: vi.fn() };
   const unavailable = vi.fn();
-  const runtime = new EditorRuntime(plan, files, pool as unknown as ThreadPool, backend, unavailable, open, () => idle);
+  const runtime = new EditorRuntime(config, files, pool as unknown as ThreadPool, backend, unavailable, open, () => idle);
   return { runtime, unavailable, files, gpu, cpu, open, pool, backend, decode, encode };
 }
 
@@ -119,6 +119,20 @@ describe('the token pipe to a verified native model', () => {
       detach();
     }
   });
+  it('counts the full long prompt and keeps forced thought closure and the answer inside the selected window', async () => {
+    const { runtime, gpu, encode } = setup(500, editorPlan('win32-x64', 'local-2b', 'q6', 'balanced', 131072));
+    try {
+      expect(runtime.windowTokens).toBe(131072);
+      encode.mockReturnValueOnce(Array(130048).fill(3));
+      gpu.generate.mockImplementationOnce(async (_, n) => ({ tokens: Array(n).fill(34), stop: 'limit' }));
+      await collect(runtime.generate({ ...input(), thinking: true }, signal()));
+      const [ids, limit] = gpu.generate.mock.calls[1];
+      expect(ids.length + limit).toBe(131072);
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it('closes long thinking within the device window and reserves space for one complete answer', async () => {
     const { runtime, gpu, decode, encode } = setup();
     const thought = Array(512).fill(34);

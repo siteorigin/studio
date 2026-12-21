@@ -10,6 +10,7 @@ import { estimateTokens } from '@shared/tokens';
 import type { CanonicalItem, ContextOverflow, ModelCapabilities, ToolDefinition } from './types';
 import { envelopeInstructions, finishHint } from './constrained';
 import { wireSchema } from './wire-schema';
+import { EDITOR_CONTEXT } from '@shared/editor-models';
 import { layoutScope } from './layout-targets';
 import { readsBriefNotes } from './brief-tools';
 
@@ -663,6 +664,11 @@ export function applyContextBudget(
 ): BudgetResult {
   const { contextWindowTokens: window, maxOutputTokens } = opts.capabilities;
   const available = window - Math.min(maxOutputTokens, Math.floor(window / 4));
+  // A larger local window leaves space for new evidence. Retire duplicate
+  // and stale reads on the usual schedule. Keep distinct material, including
+  // older parts of files and posts, until the actual window needs the room.
+  const ordinary = opts.device ? Math.min(window, EDITOR_CONTEXT) : window;
+  const tidy = ordinary - Math.min(maxOutputTokens, Math.floor(ordinary / 4));
   let estimate = estimateRequestTokens(
     opts.system,
     opts.tools,
@@ -676,7 +682,7 @@ export function applyContextBudget(
   const pictured = items.filter((it) => it.kind === 'tool_result' && !!it.image);
   for (const it of pictured.slice(0, -1)) estimate -= dropPicture(it, PICTURE_REPLACED);
 
-  if (estimate > available * SOFT_LIMIT) {
+  if (estimate > tidy * SOFT_LIMIT) {
     const argsByCall = new Map<string, ParsedJson>();
     const assistants: number[] = [];
     items.forEach((it, i) => {
@@ -771,9 +777,9 @@ export function applyContextBudget(
         return false;
       return r.revision !== undefined && opts.revision !== undefined ? r.revision < opts.revision : r.index < lastMutation;
     };
-    if (estimate > available * HARD_LIMIT) {
+    if (estimate > tidy * HARD_LIMIT) {
       for (const r of reads) {
-        if (collapsed.has(r) || r.index >= protectedFrom || estimate <= available * HARD_LIMIT) continue;
+        if (collapsed.has(r) || r.index >= protectedFrom || estimate <= tidy * HARD_LIMIT) continue;
         if (stale(r)) {
           collapse(r);
           collapsed.add(r);

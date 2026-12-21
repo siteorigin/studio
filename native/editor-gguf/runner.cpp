@@ -21,7 +21,7 @@
 
 namespace {
 using json = nlohmann::json;
-constexpr int window = 24576, max_new = 1024, batch = 512;
+constexpr int window = 262144, short_window = 24576, max_new = 1024, batch = 512;
 const int threads = static_cast<int>(std::clamp(std::thread::hardware_concurrency() / 2, 1u, 6u));
 constexpr llama_token eos = 248046, pad = 248044, tool_start = 248058, tool_end = 248059;
 using Model = std::unique_ptr<llama_model, decltype(&llama_model_free)>;
@@ -43,18 +43,45 @@ int number(const json &v, int low, int high) {
     check(v.is_number_integer() && v >= low && v <= high, "integer out of bounds");
     return v.get<int>();
 }
-Context open_context(llama_model *m, bool gpu, int micro_batch) {
+// llama.cpp reserves its entire KV buffer at startup. Grow by prompt plus
+// reply, never by the user's ceiling. 4B attention needs 32 KiB/token at
+// F16, 17 KiB at Q8_0 and 9 KiB at Q4_0, independent of weight precision.
+constexpr uint32_t capacity(size_t needed) {
+    for (uint32_t n : {4096, 8192, short_window, 32768, 65536, 131072})
+        if (needed <= n)
+            return n;
+    return window;
+}
+static_assert(capacity(1500 + max_new) == 4096 && capacity(8193) == short_window);
+static_assert(capacity(65537) == 131072 && capacity(131073) == window);
+
+// On a discrete GPU the weights may fit while the longer KV history
+// does not. Keep the layers already loaded and put KV on the host then.
+bool fits_device(ggml_backend_dev_t gpu, llama_model *model, uint32_t size) {
+    if (!gpu || size <= short_window)
+        return gpu != nullptr;
+    size_t available = 0, total = 0;
+    ggml_backend_dev_memory(gpu, &available, &total);
+    const uint64_t per_token = (size <= 131072 ? 17ull : 9ull) * 1024;
+    const auto cache = per_token * size * (llama_model_n_layer(model) == 32 ? 8 : 3) / 8;
+    return available >= cache + (1024ull << 20);
+}
+Context open_context(llama_model *m, ggml_backend_dev_t gpu, int micro_batch, uint32_t size) {
     auto opts = llama_context_default_params();
-    opts.n_ctx = window;
+    opts.n_ctx = size;
+    if (size > short_window) {
+        opts.type_k = opts.type_v = size <= 131072 ? GGML_TYPE_Q8_0 : GGML_TYPE_Q4_0;
+        // llama.cpp requires flash attention for a quantized value cache.
+        opts.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
+    }
     opts.n_batch = batch;
-    // Only the physical prompt batch changes. Keep the full KV window.
     opts.n_ubatch = micro_batch;
     opts.n_seq_max = 1;
     opts.n_threads = opts.n_threads_batch = threads;
-    opts.offload_kqv = gpu;
-    opts.op_offload = gpu;
+    opts.offload_kqv = fits_device(gpu, m, size);
+    opts.op_offload = gpu != nullptr;
     Context ctx(llama_init_from_model(m, opts), llama_free);
-    check(ctx && llama_n_ctx(ctx.get()) == window, "context initialization failed");
+    check(ctx && llama_n_ctx(ctx.get()) == size, "context initialization failed");
     llama_set_n_threads(ctx.get(), threads, threads);
     return ctx;
 }
@@ -72,6 +99,7 @@ struct Checkpoint {
     static constexpr auto flags = LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY;
 
     void save(llama_context *ctx, size_t position) {
+        count = 0;
         const auto bytes = llama_state_seq_get_size_ext(ctx, 0, flags);
         if (!bytes || bytes > (64u << 20))
             return;
@@ -104,7 +132,7 @@ struct Turn {
         return 0;
     }
 };
-json generate(const json &request, Turn &turn, llama_model *model, bool gpu, int micro_batch, int vocabulary) {
+json generate(const json &request, Turn &turn, llama_model *model, ggml_backend_dev_t gpu, int micro_batch, int vocabulary) {
     const bool tool = request.contains("toolContext");
     check(request.is_object() && request.size() == (tool ? 4 : 3), "unexpected frame");
     const bool follow = tool && request.at("toolContext") == "continue";
@@ -117,17 +145,30 @@ json generate(const json &request, Turn &turn, llama_model *model, bool gpu, int
     tokens.reserve(prompt.size());
     for (const auto &v : prompt)
         tokens.push_back(number(v, 0, 248069));
+    const auto size = capacity(tokens.size() + limit);
+    // A new allocation or change in KV precision always starts cold.
+    if (turn.context && llama_n_ctx(turn.context.get()) != size) {
+        turn.context.reset();
+        turn.prefix.clear();
+    }
     const size_t reused = follow ? turn.resume(tokens) : 0;
     if (!turn.prefix.empty() && !reused)
         turn.context.reset();
     turn.prefix.clear();
-    turn.checkpoint = {};
+    if (!reused)
+        turn.checkpoint = {};
     if (!turn.context)
-        turn.context = open_context(model, gpu, micro_batch);
+        turn.context = open_context(model, gpu, micro_batch, size);
     auto ctx = turn.context.get();
+    const auto progress = [&](size_t processed) {
+        std::cout << json{{"id", id}, {"processed", processed}}.dump() << std::endl;
+        check(std::cout.good(), "pipe closed");
+    };
     for (size_t i = reused; i < tokens.size(); i += batch) {
         auto n = static_cast<int>(std::min<size_t>(batch, tokens.size() - i));
         check(llama_decode(ctx, llama_batch_get_one(tokens.data() + i, n)) == 0, "prompt evaluation failed");
+        if (size > short_window && ((i - reused) / batch) % 4 == 3)
+            progress(i + n);
         const auto left = tokens.size() - i - n;
         if (tool && i + n >= 1024 && left >= 128 && left < 128 + batch)
             turn.checkpoint.save(ctx, i + n);
@@ -149,6 +190,8 @@ json generate(const json &request, Turn &turn, llama_model *model, bool gpu, int
         }
         check(candidate <= 248069, "invalid token");
         out.push_back(candidate);
+        if (size > short_window && out.size() % 16 == 0)
+            progress(tokens.size() + out.size());
         if (looping(out)) {
             stop = "repeat";
             break;
@@ -231,14 +274,14 @@ void serve(const std::filesystem::path &path, bool cpu, int micro_batch) {
     check(vocab && llama_vocab_n_tokens(vocab) == 248320 && llama_vocab_eos(vocab) == eos &&
               llama_vocab_pad(vocab) == pad,
           "wrong vocabulary");
-    Turn turn{open_context(model.get(), gpu != nullptr, micro_batch), {}, {}};
+    Turn turn{open_context(model.get(), gpu, micro_batch, capacity(1)), {}, {}};
     std::cout << json{{"ready", true}, {"toolContext", true}, {"context", window}, {"backend", gpu ? "vulkan" : "cpu"}}.dump()
               << std::endl;
     std::string line;
     // Reject damaged or oversized input. Do not replay the last request or log its contents.
     while (std::getline(std::cin, line)) {
-        check(!line.empty() && line.size() <= 1048576, "invalid frame");
-        auto reply = generate(json::parse(line), turn, model.get(), gpu != nullptr, micro_batch,
+        check(!line.empty() && line.size() <= 2 * 1024 * 1024, "invalid frame");
+        auto reply = generate(json::parse(line), turn, model.get(), gpu, micro_batch,
                               llama_vocab_n_tokens(vocab));
         std::cout << reply.dump() << std::endl;
         check(std::cout.good(), "pipe closed");
