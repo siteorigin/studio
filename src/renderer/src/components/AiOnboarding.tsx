@@ -181,9 +181,10 @@ export function AiOnboarding() {
     acknowledge();
     setState({ modal: null });
   };
+  // Settings opens at the size this setup follows, when there is one, as Welcome's row does.
   const openSettings = () => {
     acknowledge();
-    setState({ modal: { kind: 'settings', tab: 'ai' } });
+    setState({ modal: { kind: 'settings', tab: 'ai', ...(followed ? { editorModel: followed } : {}) } });
   };
 
   const siteorigin = useStore((s) => s.providers.find((p) => p.id === 'siteorigin'));
@@ -631,7 +632,7 @@ function OfflineStep({
                 type="button"
                 className="btn btn-primary"
                 data-action="resume"
-                disabled={busy || offline || lacks > 0}
+                disabled={busy || offline || lacks > 0 || !status.downloads}
                 aria-describedby={[needsNetwork && offlineId, lacks > 0 && roomId].filter(Boolean).join(' ') || undefined}
                 onClick={() => void change('download')}
               >

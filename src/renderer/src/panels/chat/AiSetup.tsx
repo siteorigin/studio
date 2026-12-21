@@ -3,6 +3,7 @@ import { CircleAlert, Cloud, Cpu, KeyRound, Sparkles } from 'lucide-react';
 import type { ProviderStatus } from '@shared/api';
 import { SITEORIGIN_AI_DISCLOSURE } from '@shared/siteorigin-ai';
 import { isImeComposing } from '../../lib/ime';
+import { setState } from '../../store';
 
 /** Opens the free tier's confirm step from a control outside the setup, which Back gives focus to again. */
 export interface AiSetupHandle {
@@ -120,7 +121,12 @@ export function AiSetup({
             <div>
               {/* The message alone describes the confirm button, not the link under it. */}
               <p id={`${id}-problem`}>{problem}</p>
-              <button type="button" className="link" disabled={disabled} onClick={onOwnKey}>
+              <button
+                type="button"
+                className="link"
+                disabled={disabled}
+                onClick={() => setState({ modal: { kind: 'settings', tab: 'ai' } })}
+              >
                 Open AI settings
               </button>
             </div>

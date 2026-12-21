@@ -109,7 +109,8 @@ export function useModelMenu(chat: { state: ChatState; model: ChatModelState; re
         });
       }
     },
-    { label: 'Use your own key or local model', icon: <KeyRound />, onSelect: openSettings }
+    // The setup's own two choices, named and going where the setup's buttons go.
+    { label: 'Use your own API key', icon: <KeyRound />, onSelect: () => setState({ modal: { kind: 'ai-setup', step: 'key' } }) }
   ];
   const connectToSend = (el: HTMLElement, focusLast = false) => {
     if (!offersSetup) return openSetup();
