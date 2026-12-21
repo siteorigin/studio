@@ -244,7 +244,11 @@ async function downloadTo(w, fraction) {
 async function openSettings(w) {
   const more = w.page.locator('.ai-onboarding-more');
   if (await more.isVisible()) await more.click();
-  else await w.page.getByRole('button', { name: /^Offline (editor|AI)/ }).first().click();
+  else
+    await w.page
+      .getByRole('button', { name: /^Offline (editor|AI)/ })
+      .first()
+      .click();
   await w.page.locator('.editor-models').first().waitFor();
   await w.page.locator('.editor-models').first().scrollIntoViewIfNeeded();
 }
@@ -269,7 +273,12 @@ async function shot(w, state, { check, text, crop } = {}) {
     const y = Math.max(0, Math.floor(box.y - 24));
     await page.screenshot({
       path,
-      clip: { x, y, width: Math.min(size.width - x, Math.ceil(box.width + 48)), height: Math.min(size.height - y, Math.ceil(box.height + 48)) }
+      clip: {
+        x,
+        y,
+        width: Math.min(size.width - x, Math.ceil(box.width + 48)),
+        height: Math.min(size.height - y, Math.ceil(box.height + 48))
+      }
     });
   } else await page.screenshot({ path });
   written.push(path);
@@ -287,28 +296,28 @@ const STATES = {
   async 'setup-choose'(theme) {
     const w = await open(theme);
     const dialog = w.page.locator('.ai-onboarding');
-    if (!(await dialog.isVisible())) return w.context.close(), 'no first-run AI choice in this version';
+    if (!(await dialog.isVisible())) return (w.context.close(), 'no first-run AI choice in this version');
     await shot(w, 'setup-choose', { check: '.ai-onboarding', text: 'Coming soon', crop: '.modal' });
     return w;
   },
   /** The same choice in a small laptop window. */
   async 'setup-choose-small'(theme) {
     const w = await open(theme, { viewport: SMALL });
-    if (!(await w.page.locator('.ai-onboarding').isVisible())) return w.context.close(), 'no first-run AI choice in this version';
+    if (!(await w.page.locator('.ai-onboarding').isVisible())) return (w.context.close(), 'no first-run AI choice in this version');
     await shot(w, 'setup-choose-small', { check: '.ai-onboarding' });
     return w;
   },
   /** Studio One's step before the download: what it is and what it takes. */
   async 'setup-confirm'(theme) {
     const w = await open(theme);
-    if (!(await toOffline(w))) return w.context.close(), 'no first-run AI choice in this version';
+    if (!(await toOffline(w))) return (w.context.close(), 'no first-run AI choice in this version');
     await shot(w, 'setup-confirm', { check: '.ai-onboarding [data-action="download"]', crop: '.modal' });
     return w;
   },
   /** Studio One downloading from the first-run step, a third of the way, with the time left measured. */
   async 'setup-downloading'(theme) {
     const w = await open(theme);
-    if (!(await toOffline(w))) return w.context.close(), 'no first-run AI choice in this version';
+    if (!(await toOffline(w))) return (w.context.close(), 'no first-run AI choice in this version');
     await downloadTo(w, 0.36);
     await shot(w, 'setup-downloading', { check: '.ai-onboarding .ai-download-time', text: 'left', crop: '.modal' });
     return w;
@@ -316,7 +325,7 @@ const STATES = {
   /** The download paused. */
   async 'setup-paused'(theme) {
     const w = await open(theme);
-    if (!(await toOffline(w))) return w.context.close(), 'no first-run AI choice in this version';
+    if (!(await toOffline(w))) return (w.context.close(), 'no first-run AI choice in this version');
     await downloadTo(w, 0.36);
     await emit(w.page, status(9, { 'local-2b': row('local-2b', 'paused', 0.36 * SIZES['local-2b']) }));
     await shot(w, 'setup-paused', { check: '.ai-onboarding [data-action="resume"]', crop: '.modal' });
@@ -325,7 +334,7 @@ const STATES = {
   /** The connection dropped part way. */
   async 'setup-error'(theme) {
     const w = await open(theme);
-    if (!(await toOffline(w))) return w.context.close(), 'no first-run AI choice in this version';
+    if (!(await toOffline(w))) return (w.context.close(), 'no first-run AI choice in this version');
     await downloadTo(w, 0.36);
     await emit(
       w.page,
@@ -339,7 +348,7 @@ const STATES = {
   /** Downloaded and starting for the first time. */
   async 'setup-starting'(theme) {
     const w = await open(theme);
-    if (!(await toOffline(w))) return w.context.close(), 'no first-run AI choice in this version';
+    if (!(await toOffline(w))) return (w.context.close(), 'no first-run AI choice in this version');
     await downloadTo(w, 0.9);
     await emit(w.page, status(9, { 'local-2b': row('local-2b', 'loading', SIZES['local-2b']) }));
     await shot(w, 'setup-starting', { check: '.ai-onboarding', text: 'Starting', crop: '.modal' });
@@ -348,12 +357,16 @@ const STATES = {
   /** Downloaded, but it couldn't start: the download is kept, and a smaller size is offered. */
   async 'setup-failed'(theme) {
     const w = await open(theme);
-    if (!(await toOffline(w))) return w.context.close(), 'no first-run AI choice in this version';
+    if (!(await toOffline(w))) return (w.context.close(), 'no first-run AI choice in this version');
     await downloadTo(w, 0.9);
     await emit(
       w.page,
       status(9, {
-        'local-2b': { ...row('local-2b', 'error', SIZES['local-2b']), canReload: true, error: 'Studio One ran out of memory while starting.' }
+        'local-2b': {
+          ...row('local-2b', 'error', SIZES['local-2b']),
+          canReload: true,
+          error: 'Studio One ran out of memory while starting.'
+        }
       })
     );
     await shot(w, 'setup-failed', { check: '.ai-onboarding [data-action="smaller"]', crop: '.modal' });
@@ -362,7 +375,7 @@ const STATES = {
   /** From a failed start, Try a smaller size: the confirm step again, with the next size down. */
   async 'setup-smaller'(theme) {
     const w = await open(theme);
-    if (!(await toOffline(w))) return w.context.close(), 'no first-run AI choice in this version';
+    if (!(await toOffline(w))) return (w.context.close(), 'no first-run AI choice in this version');
     await downloadTo(w, 0.9);
     await emit(w.page, status(9, { 'local-2b': { ...row('local-2b', 'error', SIZES['local-2b']), canReload: true } }));
     await w.page.locator('.ai-onboarding [data-action="smaller"]').click();
@@ -372,7 +385,7 @@ const STATES = {
   /** Started: ready to use. */
   async 'setup-ready'(theme) {
     const w = await open(theme);
-    if (!(await toOffline(w))) return w.context.close(), 'no first-run AI choice in this version';
+    if (!(await toOffline(w))) return (w.context.close(), 'no first-run AI choice in this version');
     await downloadTo(w, 0.9);
     await emit(
       w.page,
@@ -385,7 +398,7 @@ const STATES = {
   async 'setup-key'(theme) {
     const w = await open(theme);
     const start = w.page.locator('.ai-onboarding [data-option="key"]');
-    if (!(await start.isVisible())) return w.context.close(), 'no first-run AI choice in this version';
+    if (!(await start.isVisible())) return (w.context.close(), 'no first-run AI choice in this version');
     await start.click();
     await shot(w, 'setup-key', { check: '.ai-onboarding [data-action="connect"]', crop: '.modal' });
     return w;
@@ -393,7 +406,7 @@ const STATES = {
   /** Welcome after Set up later, with Studio One downloading in the background: the rail says where it stands. */
   async 'welcome-downloading'(theme) {
     const w = await open(theme);
-    if (!(await toOffline(w))) return w.context.close(), 'no first-run AI choice in this version';
+    if (!(await toOffline(w))) return (w.context.close(), 'no first-run AI choice in this version');
     await downloadTo(w, 0.36);
     await w.page.locator('.ai-onboarding [data-action="background"]').click();
     await w.page.waitForTimeout(300);
@@ -415,6 +428,20 @@ const STATES = {
     await openSettings(w);
     await w.page.waitForTimeout(500);
     await shot(w, 'settings-offline', { check: '.editor-models', crop: '.modal' });
+    return w;
+  },
+  /** First run on a computer with 0.4 GB free: no size fits, so Studio One can't be offered and says what it needs. */
+  async 'setup-nospace'(theme) {
+    const w = await open(theme, { models: status(1, {}, { diskAvailable: 0.4 * GB }) });
+    await shot(w, 'setup-nospace', { check: '.ai-onboarding', crop: '.modal' });
+    return w;
+  },
+  /** 1.2 GB free: Standard no longer fits, so Small is recommended in the setup and in Settings, and Standard says why. */
+  async 'settings-tight'(theme) {
+    const w = await open(theme, { models: status(1, {}, { diskAvailable: 1.2 * GB }) });
+    await openSettings(w);
+    await w.page.waitForTimeout(500);
+    await shot(w, 'settings-tight', { check: '.editor-models', crop: '.modal' });
     return w;
   },
   /** The same Settings with one size downloading. */

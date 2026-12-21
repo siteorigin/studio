@@ -260,7 +260,8 @@ export function StartupFinder({
       );
       const anyInstalled = selectedInstalled ?? deviceStatus.models.find((m) => m.phase === 'installed');
       const downloading = deviceStatus.models.find((m) => m.phase === 'downloading' || m.phase === 'verifying' || m.phase === 'loading');
-      const targetModel = active ?? anyInstalled?.target ?? downloading?.target ?? recommendedSize(deviceStatus) ?? deviceStatus.recommended ?? 'local-0.8b';
+      const targetModel =
+        active ?? anyInstalled?.target ?? downloading?.target ?? recommendedSize(deviceStatus) ?? deviceStatus.recommended ?? 'local-0.8b';
       if (active) {
         const reason = `${localStudentName(active)} ready for project editing`;
         readyOffline.push({

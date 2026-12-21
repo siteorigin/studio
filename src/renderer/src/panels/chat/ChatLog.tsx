@@ -207,7 +207,9 @@ export function ChatLog(chat: {
                 primary
                 onUseFree={useFreeTier}
                 onOwnKey={() => setState({ modal: { kind: 'ai-setup', step: 'key' } })}
-                onOffline={chat.model.offlineAvailable && !askOnly ? () => setState({ modal: { kind: 'ai-setup', step: 'offline' } }) : undefined}
+                onOffline={
+                  chat.model.offlineAvailable && !askOnly ? () => setState({ modal: { kind: 'ai-setup', step: 'offline' } }) : undefined
+                }
                 resetKey={conversation?.id}
                 after={
                   hasDraft &&

@@ -1575,8 +1575,8 @@ export function SettingsModal() {
   const providerBody = (p: ProviderId) =>
     p === 'siteorigin' && providers.find((x) => x.id === 'siteorigin')?.comingSoon ? (
       <p className="settings-provider-note">
-        SiteOrigin AI will be a hosted assistant with nothing to download and no key to manage. It isn&rsquo;t available yet: use
-        Studio One on this computer, or your own API key, in the meantime.
+        SiteOrigin AI will be a hosted assistant with nothing to download and no key to manage. It isn&rsquo;t available yet: use Studio One
+        on this computer, or your own API key, in the meantime.
       </p>
     ) : p === 'siteorigin' ? (
       <SiteOriginAiSettings status={providers.find((x) => x.id === 'siteorigin')} />
@@ -1596,8 +1596,7 @@ export function SettingsModal() {
             ? () => {
                 const target = recommendedSize(editorModels) ?? editorModels.recommended ?? 'local-0.8b';
                 const el =
-                  document.querySelector<HTMLElement>(`[data-editor-model="${target}"]`) ??
-                  document.getElementById('editor-model-title');
+                  document.querySelector<HTMLElement>(`[data-editor-model="${target}"]`) ?? document.getElementById('editor-model-title');
                 el?.scrollIntoView({
                   block: 'center',
                   behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'

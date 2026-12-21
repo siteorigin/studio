@@ -273,6 +273,7 @@ export function AiOnboarding() {
                 <Cpu />
               </span>
               <h3 id="ai-option-offline-title">Studio One, on this computer</h3>
+              <span className="badge">{platform ? 'Needs more space' : 'Not available'}</span>
             </div>
             <p>
               {!platform
@@ -547,7 +548,7 @@ function OfflineStep({
             <CircleAlert aria-hidden="true" />
             <p>
               {view === 'failed'
-                ? `Studio One couldn’t start. Try closing other apps to free up memory. Trying again uses the files you already downloaded.${
+                ? `It most often needs more free memory: close other apps, then try again. Trying again uses the files you already downloaded.${
                     smaller ? ' A smaller size needs a separate download.' : ''
                   }`
                 : `${followed.error ?? 'The download stopped.'} Trying again carries on from where it stopped when the part already downloaded is still good.`}

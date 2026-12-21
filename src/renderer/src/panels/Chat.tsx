@@ -215,7 +215,9 @@ export function Chat() {
                 primary
                 onUseFree={useFreeTier}
                 onOwnKey={() => setState({ modal: { kind: 'ai-setup', step: 'key' } })}
-                onOffline={model.offlineAvailable && !askOnly ? () => setState({ modal: { kind: 'ai-setup', step: 'offline' } }) : undefined}
+                onOffline={
+                  model.offlineAvailable && !askOnly ? () => setState({ modal: { kind: 'ai-setup', step: 'offline' } }) : undefined
+                }
                 resetKey={conversation?.id}
               />
             </>

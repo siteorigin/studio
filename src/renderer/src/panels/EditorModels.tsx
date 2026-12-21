@@ -9,7 +9,7 @@ import {
   type EditorPerformance,
   type EditorPrecision
 } from '@shared/editor-models';
-import { LOCAL_STUDENTS, localStudentBase, localStudentName, STUDIO_ONE, type LocalStudent } from '@shared/ai-students';
+import { LOCAL_STUDENTS, localStudentBase, localStudentName, type LocalStudent } from '@shared/ai-students';
 import { api, confirmDialog, saveSettings, toast, useStore } from '../store';
 import { Disclosure, Spinner } from '../components/ui';
 import { HelpReader } from '../components/StudioHelp';

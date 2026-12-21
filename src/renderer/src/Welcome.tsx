@@ -253,7 +253,6 @@ function fitPath(path: string, others: string[], budget: number, width: number, 
   return best;
 }
 
-
 /** Offered on its own once per run of the app: a window reloaded or reopened doesn't ask again before the answer is saved. */
 let offeredAiSetup = false;
 
