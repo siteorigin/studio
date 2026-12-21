@@ -806,7 +806,10 @@ describe.skipIf(!browserInstalled)('the composer’s model menu (#954)', { timeo
         expect((await name.boundingBox())!.width).toBeGreaterThanOrEqual(40);
         expect((await files.boundingBox())!.y).toBeGreaterThan((await options.boundingBox())!.y);
         for (const area of [row, page.locator('.composer-foot')]) {
-          const clipped = await area.evaluate('el => el.scrollWidth > el.clientWidth');
+          const clipped = await area.evaluate((el) => {
+            const { scrollWidth, clientWidth } = el as unknown as { scrollWidth: number; clientWidth: number };
+            return scrollWidth > clientWidth;
+          });
           expect(clipped, 'composer controls at ' + width).toBe(false);
         }
       }
