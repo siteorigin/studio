@@ -45,6 +45,20 @@ async function run(adapter: AgentModelAdapter, req = request, signal = new Abort
 }
 
 describe('SiteOrigin Studio’s own model loader', () => {
+  it('passes on real progress from a slow read even when it fits the short window', async () => {
+    const device = new DeviceModels();
+    const loader = loaded(async function* (input) {
+      input.onInputProgress?.(75);
+      yield { ...reply, toolCalls: [] };
+    });
+    device.attach({ ...loader, countInputTokens: () => 12000 });
+    const progress = vi.fn();
+    const events = [];
+    for await (const event of open(device).streamTurn(request, new AbortController().signal, undefined, progress)) events.push(event);
+    expect(events.at(-1)?.type).toBe('done');
+    expect(progress.mock.calls).toEqual([[75]]);
+  });
+
   it('offers section edits only to the editor weights that learned them', () => {
     const device = new DeviceModels();
     const loader = loaded(async function* () {

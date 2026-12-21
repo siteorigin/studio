@@ -94,7 +94,7 @@ export async function streamStep(
   }, remaining());
   // A provider retry still waiting to hear whether asking again worked (#6941): the model's first answer says it did.
   let retrying: { step: ChatActivity; code: ProviderRetryCode; message: string } | null = null;
-  // Show one transient step for a large local input. A model can report
+  // Show one transient step for a slow local read. A model can report
   // hundreds of batches. Only a new percentage warrants a display update.
   // Never store this step as evidence that a tool ran or a change landed.
   let reading: ChatActivity | undefined;

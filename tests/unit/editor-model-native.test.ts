@@ -79,6 +79,30 @@ describe('preparing the native editor engine', () => {
     }
   });
 
+  it('keeps a slow CPU read below 24K alive only while the token count increases', async () => {
+    vi.useFakeTimers();
+    try {
+      const { child, answer } = pipe('cpu', true, 262144, true);
+      const signal = new AbortController().signal;
+      const engine = await openNative('.tmp/device', editorPlan('win32-x64', 'local-4b'), true, signal);
+      const progress = vi.fn();
+      const ids = Array(16384).fill(198);
+      const pending = engine.generate(ids, 128, signal, 'start', 0, progress);
+      vi.advanceTimersByTime(140000);
+      child.stdout.write('{"id":1,"processed":8192}\n');
+      vi.advanceTimersByTime(90000);
+      answer(1);
+      await expect(pending).resolves.toMatchObject({ stop: 'eos' });
+      expect(progress.mock.calls).toEqual([[50]]);
+      const stalled = engine.generate(ids, 128, signal);
+      child.stdout.write('{"id":2,"processed":512}\n{"id":2,"processed":512}\n');
+      await expect(stalled).rejects.toThrow('engine stopped');
+      expect(child.kill).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('reports the fraction of the input already read without counting generation toward it', async () => {
     const { child, answer } = pipe('mlx', true, 262144, true);
     const signal = new AbortController().signal;

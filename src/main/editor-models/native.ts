@@ -130,8 +130,8 @@ class NativePipe implements NativeSession {
     try {
       return await new Promise<string>((resolve, reject) => {
         this.pending = { resolve, reject };
-        if (size > EDITOR_CONTEXT) {
-          // Large prefills can take minutes. Renew the stall deadline only
+        if (request) {
+          // Even a short CPU read can take minutes. Renew the stall deadline only
           // on bounded, strictly increasing work for the current request.
           // The run's own wall-clock deadline and Stop still abort the pipe.
           let previous = 0;

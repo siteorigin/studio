@@ -10,6 +10,7 @@
 #include "llama.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -209,7 +210,16 @@ json generate(const json &request, Turn &turn, llama_model *model, ggml_backend_
     if (!turn.context)
         turn.context = open_context(model, gpu, micro_batch, size);
     auto ctx = turn.context.get();
+    // On a CPU even a prompt below 24K can take several minutes.
+    // Leave fast requests quiet and only report completed work.
+    auto last = std::chrono::steady_clock::now();
     const auto progress = [&](size_t processed) {
+        if (size <= short_window) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now - last < std::chrono::seconds(5))
+                return;
+            last = now;
+        }
         std::cout << json{{"id", id}, {"processed", processed}}.dump() << std::endl;
         check(std::cout.good(), "pipe closed");
     };
@@ -218,8 +228,7 @@ json generate(const json &request, Turn &turn, llama_model *model, ggml_backend_
         check(llama_decode(ctx, llama_batch_get_one(tokens.data() + i, n)) == 0, "prompt evaluation failed");
         // A CPU batch near the end of a very long prompt can take tens
         // of seconds. Report each completed batch to the stall watchdog.
-        if (size > short_window)
-            progress(i + n);
+        progress(i + n);
         const auto point = i + n;
         if (tool && point >= 1024 && point <= target && target - point < batch)
             turn.checkpoint.save(ctx, i + n);
@@ -241,7 +250,7 @@ json generate(const json &request, Turn &turn, llama_model *model, ggml_backend_
         }
         check(candidate <= 248069, "invalid token");
         out.push_back(candidate);
-        if (size > short_window && out.size() % 16 == 0)
+        if (out.size() % 16 == 0)
             progress(tokens.size() + out.size());
         if (looping(out)) {
             stop = "repeat";

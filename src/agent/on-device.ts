@@ -1,7 +1,6 @@
 /** SiteOrigin Studio's loaded Qwen3.5 weights. A loader supplies one native generation function. This path
  * never opens the optional compatible-server provider or infers readiness from a model filename. */
 import { isLocalStudent, STUDENT_PROFILE, studentModel, type LocalStudent } from '@shared/ai-students';
-import { EDITOR_CONTEXT } from '@shared/editor-models';
 import { MIN_OUTPUT_TOKENS } from './budget';
 import { briefDevicePrompt } from './device-prompt';
 import { InvalidStudentCall, studentCalls, wireMessages, wireTools, type WireMessage, type WireTool } from './student-wire';
@@ -130,7 +129,6 @@ export function deviceAdapter(
         const shaped = model.editorPrompt === 'brief' ? briefDevicePrompt(native) : native;
         const prompt: DevicePrompt = purpose === 'thinking' ? { ...shaped, thinking: true } : shaped;
         let maxOutputTokens = Math.min(caps.maxOutputTokens, request.maxOutputTokens);
-        let progress: Pick<DeviceInput, 'onInputProgress'> | undefined;
         if (model.countInputTokens) {
           const promptTokens = await model.countInputTokens(prompt, stop);
           stop.throwIfAborted();
@@ -148,8 +146,8 @@ export function deviceAdapter(
             return;
           }
           maxOutputTokens = Math.min(maxOutputTokens, room);
-          if (onInputProgress && promptTokens + maxOutputTokens > EDITOR_CONTEXT) progress = { onInputProgress };
         }
+        const progress = onInputProgress ? { onInputProgress } : {};
         const cache =
           purpose === 'assistant' && model.editorPrompt === 'brief' && request.localChat && !request.once
             ? { localChat: request.localChat }
