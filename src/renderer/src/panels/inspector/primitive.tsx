@@ -33,12 +33,12 @@ import {
   deleteLayers,
   deleteSelection
 } from '../../lib/actions';
-import { unlinkedAt } from '../../lib/unlinked';
+import { NO_LINK_NOTE, noLinkSaid, noLinkScope, unlinkedAt } from '../../lib/unlinked';
 import { EntryFieldsSection, EntryBoundNote, EntryShow, EntrySource, entryPlaced } from '../EntryFields';
 import { partSource, rowListOf } from '../../lib/layout-parts';
 import { entryNounLower } from '@shared/content';
 import { LoopSourceControls } from '../CollectionListControls';
-import { elementKind, Header, LEVEL, Problem, Problems, Section, type Tokens } from './chrome';
+import { BrokenLink, elementKind, Header, LEVEL, Problems, Section, type Tokens } from './chrome';
 import {
   changes,
   focusImage,
@@ -125,8 +125,13 @@ export function PrimitiveInspector({
     (wordsCapable(owner.kind === 'component' ? state.components[owner.id] : undefined, node) ||
       node.appear !== undefined ||
       node.appearDelay !== undefined);
-  // A button with no link is left out of the site: say so under its link, and offer to remove it.
-  const unlinked = node.kind === 'link' && unlinkedAt(state, owner, node.id).some((b) => !b.defNodeId);
+  // A button that goes nowhere is left out of the site: say so under its link, or above the sections when the link chosen
+  // doesn't work, and offer to remove it.
+  // One whose link shows a field of each entry goes where the entry says.
+  const found = node.kind === 'link' && !isBinding(node.link) ? unlinkedAt(state, owner, node.id).filter((b) => !b.defNodeId) : [];
+  const unlinked = found.length > 0;
+  const broken = found.some((b) => b.broken);
+  const linkWarning = unlinked && !broken ? NO_LINK_NOTE : undefined;
   // A button with an anchor may be where another link goes: removing it would take that target away.
   const removable = !!t && owner.kind !== 'shell' && !node.anchor;
   // With other layers selected with it, Copy style stays this one's, and Paste style goes onto all of them (#2306).
@@ -287,6 +292,7 @@ export function PrimitiveInspector({
           label={kind.name}
           kindId={`${node.id}-link-kind`}
           words={isBinding(node.label) ? undefined : String(node.label ?? '')}
+          warning={linkWarning}
         />
       </div>
     ) : null;
@@ -316,13 +322,7 @@ export function PrimitiveInspector({
         <GroupScope plan={plan} title={title} />
         <OwnerScope owner={owner} state={state} />
       </Header>
-      <Problems>
-        {unlinked && (
-          <Problem onGo={() => revealContentField('prim-content', 'link')} go="Choose a link">
-            <strong>Visitors won’t see this button.</strong> It has no link yet.
-          </Problem>
-        )}
-      </Problems>
+      <Problems said={noLinkSaid(found)}>{broken && <BrokenLink onGo={() => revealContentField('prim-content', 'link')} />}</Problems>
       {/* One row of a collection loop, picked on the canvas: the entry it shows, changed in Content (#3018). */}
       {selection.itemPath?.length ? <EntryNoteSection state={state} selection={selection} /> : null}
       {node.kind === 'repeat' && isRowLoop(node) && (
@@ -331,7 +331,7 @@ export function PrimitiveInspector({
         </Section>
       )}
       {inline ? <EntryShow state={state} owner={owner} node={node} /> : <EntryFieldsSection state={state} owner={owner} node={node} />}
-      <Section title="Content" id="prim-content" level={LEVEL}>
+      <Section title="Content" id="prim-content" level={LEVEL} closedScope={noLinkScope(found)}>
         {!inline && (
           <EntryBoundNote
             state={state}
@@ -394,7 +394,7 @@ export function PrimitiveInspector({
             )}
             {!node.clickAction &&
               (inline ? (
-                <EntrySource state={state} owner={owner} node={node} field="link" label="Link" fallback={null}>
+                <EntrySource state={state} owner={owner} node={node} field="link" label="Link" warning={linkWarning} fallback={null}>
                   {buttonLink}
                 </EntrySource>
               ) : (
@@ -408,7 +408,7 @@ export function PrimitiveInspector({
                 <option value="link">Underlined link</option>
               </select>
             </Field>
-            {/* The problem itself is said once, above the sections; the other way out removes the whole button, so it
+            {/* What is wrong is said at the link, or above the sections; the other way out removes the whole button, so it
                 sits after all of the button's fields, set apart, rather than inside its link. */}
             {unlinked && removable && !isBinding(node.link) && (
               <div className="insp-remove-element">

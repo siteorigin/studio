@@ -365,7 +365,7 @@ describe('another bundled theme’s sections (#3808)', () => {
       };
       // The entry is where its link is chosen, not an item of the placement's list.
       expect(unlinkedButtons(connected, home(connected)).filter((b) => b.nodeId === places)).toEqual([
-        { nodeId: places, label: 'The Mill' }
+        { nodeId: places, label: 'The Mill', fed: true }
       ]);
     });
   });

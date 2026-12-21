@@ -10,7 +10,7 @@ import { ltrPath } from '../../lib/ltr-path';
 import { isImeComposing } from '../../lib/ime';
 import { linkFieldProblem } from '../../lib/link-problems';
 import { OPEN_FILE_LABEL } from '../../lib/article-links';
-import { DraftInput, SwitchRow } from '../../components/ui';
+import { DraftInput, FieldWarning, SwitchRow } from '../../components/ui';
 import { LinkRelDisclosure } from '../../components/LinkRelControls';
 import { withRels } from '@shared/link-rel';
 import { withCount, countable } from '@shared/link-count';
@@ -59,6 +59,7 @@ export function LinkEditor({
   everywhere,
   invalid,
   describedBy,
+  warning,
   sameTab,
   kindId: givenKindId,
   caption,
@@ -73,6 +74,8 @@ export function LinkEditor({
   everywhere?: boolean;
   invalid?: boolean;
   describedBy?: string;
+  /** What a button's link has yet to do, said in amber under it; other links, which may stay empty, are given none. */
+  warning?: string;
   sameTab?: boolean;
   /** The ID of the kind of link's select, for a caller whose visible label (“Link”) is a label for it. */ kindId?: string;
   /** That visible label, kept in the select's name when its own name ("… link type") doesn't already say it. */ caption?: string;
@@ -93,6 +96,7 @@ export function LinkEditor({
   const stopsAt = useContext(DraftStops);
   const sectionId = useId();
   const missingId = useId();
+  const warningId = useId();
   const placeNoteId = useId();
   // While a section ID is being typed, the note about the saved one waits: the typed one may replace it.
   const [typingSection, setTypingSection] = useState(false);
@@ -358,7 +362,9 @@ export function LinkEditor({
               : named('Link type')
           }
           aria-invalid={(invalid && !pending) || undefined}
-          aria-describedby={[describedBy, feedGap || designSection ? missingId : ''].filter(Boolean).join(' ') || undefined}
+          aria-describedby={
+            [warning ? warningId : '', describedBy, feedGap || designSection ? missingId : ''].filter(Boolean).join(' ') || undefined
+          }
           onChange={(e) => pickType(e.target.value as LinkValue['type'])}
         >
           <option value="none">No link</option>
@@ -866,6 +872,11 @@ export function LinkEditor({
           </>
         )}
       </div>
+      {warning && (
+        <div className="field-hint" id={warningId}>
+          <FieldWarning>{warning}</FieldWarning>
+        </div>
+      )}
       {!pending && !sameTab && v.type === 'document' && linkedDocument && (
         <SwitchRow
           checked={!!v.open}

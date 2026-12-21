@@ -16,6 +16,8 @@ import { unlinkedButtonWarnings, unlinkedMenuLinkWarnings } from '../../src/main
 import {
   hideAt,
   hideButtonOp,
+  noLinkSaid,
+  noLinkScope,
   unlabelledAt,
   unlabelledNote,
   unlinkedAt,
@@ -362,7 +364,8 @@ describe('finding buttons without a destination', () => {
       }))
     );
     expect(unlinkedField(found, 'plans', ids[1], 'actionLink')?.label).toBe('Start a project');
-    expect(unlinkedNote(found[0])).toContain('or hide it');
+    expect(unlinkedNote(found[0])).toEqual({ warning: 'Visitors won’t see this button until it has a link.' });
+    expect(unlinkedNote({ ...found[0], broken: true }).error).toContain('or hide it');
   });
 
   it('names a section property, and reports a standalone button as itself', () => {
@@ -382,7 +385,7 @@ describe('finding buttons without a destination', () => {
       }
     ]);
     expect(unlinkedAt(s, owner, button.id)).toEqual([{ nodeId: button.id, label: 'Call us today' }]);
-    expect(unlinkedNote(unlinkedAt(s, owner, button.id)[0])).not.toContain('hide');
+    expect(unlinkedNote({ ...unlinkedAt(s, owner, button.id)[0], broken: true }).error).not.toContain('hide');
     // A label that cannot be empty, or that is not the button's condition, is no way to hide it.
     const heroDef = s.components[hero.definitionId];
     heroDef.properties.secondaryLabel = {
@@ -617,7 +620,79 @@ describe('finding buttons without a destination', () => {
     linkPlan(s, pricing, 0, { type: 'page', target: 'pg_gone' });
     linkPlan(s, pricing, 1, { type: 'url', target: 'javascript:alert(1)' });
     linkPlan(s, pricing, 2, { type: 'anchor', target: 'contact' });
-    expect(unlinkedButtons(s, home(s)).map((b) => b.label)).toEqual(['Book a session', 'Start a project', 'Call us today']);
+    // A chosen destination that doesn't work is told from a button with none chosen yet.
+    expect(unlinkedButtons(s, home(s)).map((b) => [b.label, !!b.broken])).toEqual([
+      ['Book a session', true],
+      ['Start a project', true],
+      ['Call us today', false]
+    ]);
+  });
+
+  it('tells a broken link from an empty one on a standalone button and on a shipped section’s', () => {
+    const { s, pricing, button } = withPricing();
+    const broken = (id: string) => unlinkedAt(s, { kind: 'page', id: s.site.homePageId }, id).map((b) => !!b.broken);
+    expect(broken(button.id)).toEqual([false]);
+    // A kind of link with no address yet is still to be set.
+    button.link = { type: 'url', target: '' };
+    expect(broken(button.id)).toEqual([false]);
+    button.link = { type: 'page', target: 'pg_gone' };
+    expect(broken(button.id)).toEqual([true]);
+    linkPlan(s, pricing, 1, { type: 'url', target: 'javascript:alert(1)' });
+    expect(broken(pricing.id)).toEqual([false, true, false]);
+  });
+
+  /** The Business starter with a Places collection of its own pages, one place in it with no website. */
+  const withPlaces = (s: ProjectState) =>
+    applyOperations(s, [
+      {
+        type: 'collection.create',
+        collectionId: 'places',
+        kind: 'structured',
+        singularName: 'Place',
+        hasBody: false,
+        pages: { detail: true, archive: false },
+        route: '/places/',
+        fields: { website: { type: 'link', label: 'Website' } }
+      },
+      { type: 'entry.create', collectionId: 'places', entryId: 'en_mill', title: 'The Mill', draft: false, values: {} }
+    ]).state;
+
+  it('finds no button in a layout whose section takes its link from each entry', () => {
+    const { s: made, hero } = withHero();
+    const s = withPlaces(made);
+    const layout = s.collections.places.settings.template!;
+    const placed = structuredClone(hero);
+    layout.nodes[placed.id] = placed;
+    layout.rootIds.push(placed.id);
+    placed.props.secondaryLink = { type: 'none', target: '' };
+    expect(unlinkedButtons(s, layout).filter((b) => b.nodeId === placed.id)).toHaveLength(1);
+    placed.props.secondaryLink = { $entry: 'field.website' };
+    expect(unlinkedButtons(s, layout).filter((b) => b.nodeId === placed.id)).toEqual([]);
+  });
+
+  it('says a connected list’s button gets its link from the entry, not from a field of the placement', () => {
+    const { s: made, pricing } = withPricing(true);
+    const s = withPlaces(made);
+    const connected = home(s).nodes[pricing.id] as InstanceNode;
+    connected.listSources = {
+      plans: { query: { collectionId: 'places' }, fields: { actionLabel: 'title', actionLink: 'field.website' } }
+    };
+    const found = unlinkedAt(s, { kind: 'page', id: s.site.homePageId }, connected.id);
+    expect(found.map((b) => [b.label, b.link, b.fed])).toEqual([['The Mill', undefined, true]]);
+  });
+
+  it('counts the buttons with no link for the closed heading and the announcement, and no broken one', () => {
+    const { s, pricing } = withPricing(true);
+    const found = () => unlinkedAt(s, { kind: 'page', id: s.site.homePageId }, pricing.id);
+    expect([noLinkScope(found()), noLinkSaid(found(), true)]).toEqual([
+      '3 buttons with no link',
+      'Visitors won’t see 3 buttons until they have links.'
+    ]);
+    linkPlan(s, pricing, 0, { type: 'page', target: 'pg_gone' });
+    linkPlan(s, pricing, 1, { type: 'anchor', target: 'contact' });
+    expect([noLinkScope(found()), noLinkSaid(found(), true)]).toEqual(['No link', 'Visitors won’t see “Talk to us” until it has a link.']);
+    linkPlan(s, pricing, 2, { type: 'page', target: 'pg_gone' });
+    expect([noLinkScope(found()), noLinkSaid(found(), true)]).toEqual([undefined, undefined]);
   });
 });
 

@@ -49,6 +49,8 @@ function PropFieldBody({
   linkWords,
   fieldLinks,
   error,
+  warning,
+  fieldWarning,
   action,
   place,
   everywhere,
@@ -102,6 +104,9 @@ function PropFieldBody({
   linkPairs?: LinkPairs;
   /** For a single field: a problem to show under it, and a fix for it. */
   error?: string;
+  /** For a link: what its button has yet to do (see ScalarField), and the same for a link field of an object. */
+  warning?: string;
+  fieldWarning?: (field: string) => string | undefined;
   action?: FieldAction;
   /** For a list: the placement it belongs to, so the item open here is revealed on the page (see lib/reveal). */
   place?: ListPlace;
@@ -212,6 +217,7 @@ function PropFieldBody({
           action={action}
           refused={refused && ((field) => refused({ field }))}
           fieldHint={fieldHint}
+          fieldWarning={fieldWarning}
           fieldLinks={fieldLinks}
         />
       </FieldHome>
@@ -226,6 +232,7 @@ function PropFieldBody({
       label={label}
       hint={hint}
       error={refused?.({}) ?? error}
+      warning={warning}
       action={action}
       everywhere={everywhere}
       template={template}
@@ -323,6 +330,7 @@ function ObjectEditor({
   action,
   refused,
   fieldHint,
+  fieldWarning,
   fieldLinks
 }: {
   name: string;
@@ -336,6 +344,7 @@ function ObjectEditor({
   action?: FieldAction;
   refused?: (field: string) => string | undefined;
   fieldHint?: (field: string) => ReactNode;
+  fieldWarning?: (field: string) => string | undefined;
   fieldLinks?: LinkPairs;
 }) {
   const v = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : schema.default;
@@ -359,12 +368,13 @@ function ObjectEditor({
               everywhere={everywhere}
               error={refused?.(key)}
               hint={fieldHint?.(key)}
+              warning={fieldWarning?.(key)}
               linkWords={pairedWords(fieldLinks, schema.fields, { ...schema.default, ...v }, key)}
             />
           </FieldHome>
         </div>
       ))}
-      {/* A problem with the object as a whole, such as a button whose link is missing, and its fix. */}
+      {/* A problem with the object as a whole, such as a button whose link doesn't work, and its fix. */}
       {error && (
         <div className="field-error" id={errorId}>
           {error}

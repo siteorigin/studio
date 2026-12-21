@@ -69,7 +69,7 @@ import {
 import { withArticle } from '@shared/collections';
 import { sampleEntries } from '@shared/template-view';
 import { nodeLabel } from '@shared/insert-at';
-import { Disclosure, Field, Section, SwitchRow, type DraftProblem } from '../components/ui';
+import { Disclosure, Field, FieldWarning, Section, SwitchRow, type DraftProblem } from '../components/ui';
 import { Tooltip } from '../components/Tooltip';
 import { comparisonInput, shownLiteral, startValue, type ConditionSource } from '../lib/conditions';
 import { entryRead, entryRuleOps, readEntryRule, type EntryRule, type EntryTest } from '../lib/entry-conditions';
@@ -216,6 +216,7 @@ export function EntrySource({
   node,
   field,
   label,
+  warning,
   children,
   fallback
 }: {
@@ -224,6 +225,8 @@ export function EntrySource({
   node: GraphNode;
   field: 'text' | 'link' | 'image' | 'label';
   label: string;
+  /** What a button with No link has yet to do, said here while no link editor shows to say it. */
+  warning?: string;
   children: ReactNode;
   fallback: ReactNode;
 }) {
@@ -242,6 +245,7 @@ export function EntrySource({
   const r = node as unknown as Record<string, unknown>;
   const linked = link && !current && !!r.link && (r.link as { type?: unknown }).type !== 'none';
   const value = current || (link ? (linked || setHere ? 'here' : '') : '');
+  const warned = !!warning && !value;
   const own = { text: 'Text typed here', image: 'An image chosen here', label: 'A label typed here', link: 'A link set here' }[field];
   const labelOf = (f: string) => (Object.hasOwn(reader.fields, f) ? reader.fields[f].label : entryFieldLabel(collection, f));
   const choose = (v: string) => {
@@ -288,7 +292,14 @@ export function EntrySource({
       <label className="field-label" htmlFor={id}>
         {label}
       </label>
-      <select id={id} className="select" value={value} data-testid={`entry-field-${field}`} onChange={(e) => choose(e.target.value)}>
+      <select
+        id={id}
+        className="select"
+        value={value}
+        data-testid={`entry-field-${field}`}
+        aria-describedby={warned ? `${id}-warning` : undefined}
+        onChange={(e) => choose(e.target.value)}
+      >
         {link && <option value="">No link</option>}
         <option value={link ? 'here' : ''}>
           {own}, the same {reader.list ? 'in' : 'on'} every {row}
@@ -300,6 +311,11 @@ export function EntrySource({
           </option>
         ))}
       </select>
+      {warned && (
+        <div className="field-hint" id={`${id}-warning`}>
+          <FieldWarning>{warning}</FieldWarning>
+        </div>
+      )}
       {!current && (!link || value === 'here') && <div className="insp-entry-source-own">{children}</div>}
     </div>
   );

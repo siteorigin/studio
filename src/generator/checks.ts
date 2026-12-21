@@ -165,7 +165,8 @@ export {
 } from './heading-outlines';
 import type { CheckParts } from '@engine/validation-cache';
 
-const BUTTONS = new Set(['primary', 'secondary', 'text', 'light']);
+/** The appearances the site shows as a button, which it leaves out while it goes nowhere. */
+export const BUTTONS: ReadonlySet<string> = new Set(['primary', 'secondary', 'text', 'light']);
 
 export interface Scope {
   props: Record<string, unknown>;
@@ -1474,6 +1475,15 @@ export interface UnlinkedButton {
   link?: PlacementField;
   /** The label field that decides whether this one button shows at all: clearing it hides only this button. */
   hide?: PlacementField;
+  /** A destination is chosen and doesn't work (a deleted page, a rejected address), rather than none chosen yet. */
+  broken?: true;
+  /** The destination comes from a collection's row or entry, so neither the placement nor its design sets it. */
+  fed?: true;
+}
+
+/** Whether a link that goes nowhere has a destination chosen, so it is broken rather than not set yet. */
+export function brokenLink(state: ProjectState, link: LinkValue | null | undefined): boolean {
+  return !!link?.type && link.type !== 'none' && !!link.target && !resolveLink(link, { state });
 }
 
 /**
@@ -1621,20 +1631,28 @@ function bundledButtons(
     label: string,
     link: string,
     field: PlacementField | undefined,
-    named: PlacementField | undefined
+    named: PlacementField | undefined,
+    fed = false
   ) => {
     const words = valueOf(schemas, values, label);
-    const goes = !!resolveLink(valueOf(schemas, values, link) as LinkValue | undefined, { state });
+    const to = valueOf(schemas, values, link) as LinkValue | undefined;
+    const goes = !!resolveLink(to, { state });
     // Unlinked: words with nowhere to go. Unlabelled: somewhere to go, the words standing in for the empty label.
     if (typeof words !== 'string' || (unlabelled ? words !== SOME_WORDS || !goes : !words.trim() || goes)) return;
     if (!marked.gate(path, { state, props, item: values, variant, hidden, handed })) return;
     if (unlabelled) {
       // Only where the source shows it asks for the label first: other markup may draw a button with no words.
       const asks = new RegExp(`\\{#if(?:\\s|[^}|]*&&)\\s*has\\(\\s*(?:[\\w$]+\\??\\.)?${label}\\s*\\)\\s*(?:&&[^}|]*)?\\}`);
-      if (named && field && asks.test(marked.shipped.source ?? '')) unlabelled(named, field, valueOf(schemas, values, link));
+      if (named && field && asks.test(marked.shipped.source ?? '')) unlabelled(named, field, to);
       return;
     }
-    out.push({ nodeId: reportId, label: words.trim(), ...(field ? { link: field } : {}) });
+    out.push({
+      nodeId: reportId,
+      label: words.trim(),
+      ...(field ? { link: field } : {}),
+      ...(brokenLink(state, to) ? { broken: true as const } : {}),
+      ...(fed ? { fed: true as const } : {})
+    });
   };
   const fedList = (key: string) => Object.hasOwn(n.listSources ?? {}, key) || (inDef && fromRow(n.props[key], scope));
   for (const path of marked.paths) {
@@ -1652,7 +1670,8 @@ function bundledButtons(
           head,
           link,
           to && !fromRow(n.props[link], scope) && fieldSchema(state, tree, reportId, to)?.type === 'link' ? to : undefined,
-          inDef ? placementField(n.props[head], scope) : { prop: head }
+          inDef ? placementField(n.props[head], scope) : { prop: head },
+          inDef && fromRow(n.props[link], scope)
         );
       continue;
     }
@@ -1735,14 +1754,17 @@ export function unlinkedButtons(state: ProjectState, tree: NodeTree): UnlinkedBu
         workingClickAction(n)
       )
         return;
-      if (!inDef) return void out.push({ nodeId: reportId, label });
       const found: UnlinkedButton = { nodeId: reportId, label };
+      if (brokenLink(state, link)) found.broken = true;
+      if (!inDef) return void out.push(found);
       // A shipped section's button is a node of the design read for it, which no definition holds: it is found by the
       // placement's field alone, never mistaken for a node of the same ID in a design around it.
       if (def && state.components[def.id] === def) found.defNodeId = n.id;
       if (scope.placement && scope.path?.length) found.itemPath = scope.path;
-      const to = placementField(n.link, scope);
+      // A connected list's rows are its entries': the placement's own list has no field to set.
+      const to = fromRow(n.link, scope) ? undefined : placementField(n.link, scope);
       if (to && fieldSchema(state, tree, reportId, to)?.type === 'link') found.link = to;
+      else if (fromRow(n.link, scope)) found.fed = true;
       // Clearing the label hides the button only when the label is also its condition, is text that may be
       // empty, and belongs to this one rendering (not a label every list item shares).
       const hide = sameBinding(n.when, n.label) ? placementField(n.label, scope) : undefined;
@@ -1759,7 +1781,12 @@ export function unlinkedButtons(state: ProjectState, tree: NodeTree): UnlinkedBu
   // ...and only when no other rendered button reads that label.
   for (const b of out)
     if (b.hide && ((uses.get(key(b.hide, b.nodeId)) ?? 0) > 1 || through.get(b)?.some((x) => shownAgain.has(x)))) delete b.hide;
-  return out;
+  // In a collection's layout, a section's link that shows a field of each entry goes where the entry says, as a button's
+  // own does above.
+  return out.filter((b) => {
+    const n = b.link && tree.nodes[b.nodeId];
+    return !(n && n.kind === 'instance' && isEntryBinding(n.props[b.link!.prop]));
+  });
 }
 
 /** A button with somewhere to go that the site leaves out because its label is empty. */

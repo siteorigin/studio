@@ -183,8 +183,17 @@ await eventually(async () => assert.match(await chip(), /^Button/, 'the new Butt
 await eventually(async () => assert.deepEqual(await buttonLook(newButton), { outline: 'none', opacity: '1' }));
 await win.locator('.ov-selected').first().waitFor();
 await win.screenshot({ path: join(SHOTS, 'canvas-insert-unlinked-selected.png') });
-await win.getByText('Visitors won’t see this button.', { exact: true }).waitFor();
-await win.getByRole('button', { name: 'Choose a link' }).waitFor();
+// Said in amber as its Link's description, with no box above the sections: nothing has failed yet.
+const linkKind = win.locator('[data-section="prim-content"] [data-field="link"] select').first();
+await linkKind.waitFor();
+const linkNote = await linkKind.evaluate((el) =>
+  (el.getAttribute('aria-describedby') ?? '')
+    .split(' ')
+    .map((id) => document.getElementById(id)?.textContent ?? '')
+    .join(' ')
+);
+assert.equal(linkNote, 'Visitors won’t see this button until it has a link.');
+assert.equal(await win.locator('.insp-problems .insp-scope').count(), 0, 'no problem box');
 await win.locator('.toolbar').getByRole('radio', { name: 'Preview', exact: true }).click();
 await newButton.waitFor({ state: 'hidden' });
 await win.locator('.toolbar').getByRole('radio', { name: 'Edit', exact: true }).click();

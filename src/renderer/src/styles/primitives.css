@@ -453,6 +453,19 @@
     color: var(--amber);
     font-weight: 600;
   }
+  /* With a triangle (FieldWarning), centred on the first line however many the words take. */
+  .field-hint .field-warning.marked {
+    display: flex;
+    align-items: flex-start;
+    gap: 5px;
+    line-height: 17px;
+  }
+  .field-warning.marked > svg {
+    flex: none;
+    width: 13px;
+    height: 13px;
+    margin-top: 2px;
+  }
   /* What puts right the thing a warning names: its own line under the words. */
   .field-warning .field-warning-fix {
     display: block;

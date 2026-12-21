@@ -849,7 +849,7 @@ export function ListEditor({
     const untitled = !thumb && !ownTitle(effectiveItem(state, schema, it));
     // Fields the component requires that this item leaves empty: the closed row says it is incomplete.
     const empty = Object.entries(schema.fields).filter(
-      ([k, f]) => !hiddenFields?.(it).includes(k) && missingNote(f, Object.hasOwn(it, k) ? it[k] : f.default)
+      ([k, f]) => !hiddenFields?.(it).includes(k) && !noteOf(k)?.warning && missingNote(f, Object.hasOwn(it, k) ? it[k] : f.default)
     );
     const required = empty.length
       ? `${listWords(empty.map(([, f]) => f.label))} ${empty.length === 1 ? 'is' : 'are'} required.`
@@ -867,7 +867,7 @@ export function ListEditor({
     const look = lookOf(it);
     const caution = mismatch
       ? `${/^mailto:/i.test(mismatch.opens) ? 'Link emails' : /^tel:/i.test(mismatch.opens) ? 'Link calls' : 'Link opens'} ${mismatch.opens.replace(/^(mailto|tel):/i, '')}.`
-      : look?.caution;
+      : (notes?.fields.find((n) => n.warning)?.warning ?? look?.caution);
     const problem = refusedHere ?? notes?.fields.find((n) => n.error)?.error;
     const flag = problem ?? caution ?? incomplete;
     // What the closed row says under its name, in words: red as its field says it once open, amber for a caution.
@@ -1424,6 +1424,7 @@ export function ListEditor({
                                   }
                                   placeholder={teaser?.placeholder}
                                   error={refused?.({ itemId: it.id, field: key }) ?? note?.error}
+                                  warning={note?.warning}
                                   action={note?.action}
                                   onLive={fs.type === 'string' ? reveal.typed(key) : undefined}
                                   onRevert={fs.type === 'string' ? reveal.reverted(key) : undefined}
