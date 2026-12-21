@@ -1452,7 +1452,7 @@
   }
 
   /* Column layout sketches (LayoutSketch): a layout's columns at desktop width, wherever a layout is offered (Insert's
-     Column layouts and its search, the canvas's + popover), each host setting only its size. The ground is the section
+     Column layouts and its search, the canvas's + popover), each host setting its size. The ground is the section
      sketches'. Every mark is structural (the whole picture), so each holds 3:1 on it, as a section sketch's headings and
      buttons do: --text-3 at 78% in light and 62% in dark. Only Insert's cards, each named in text beside its picture,
      draw their plain blocks softer (--sketch-plain, set there). A host's highlighted layout takes the accent's ink

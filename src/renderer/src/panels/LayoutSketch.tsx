@@ -18,8 +18,8 @@ const PIN = (
 /**
  * A wireframe of a column layout, in the manner of Insert's section sketches; nothing for what is not a layout. It is
  * the picture of a layout wherever one is offered (Insert's Column layouts and its search, the canvas's + popover),
- * each host setting only its size. Its shape is said in words by layoutWords, for anyone who can't see it. `off`: the
- * place a click would put it refuses it, so it is drawn unavailable.
+ * each host setting its size, and Insert's named cards a softer gray. Its shape is said in words by layoutWords, for
+ * anyone who can't see it. `off`: the place a click would put it refuses it, so it is drawn unavailable.
  */
 export function LayoutSketch({ spec, off = false }: { spec: InsertSpec; off?: boolean }) {
   const shape = layoutShape(spec);

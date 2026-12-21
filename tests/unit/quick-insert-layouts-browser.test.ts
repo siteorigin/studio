@@ -253,6 +253,8 @@ describe.skipIf(!browserInstalled)('the quick insert list’s column layouts (#5
         `(els) => {
           const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
           const luminance = (colour) => {
+            // Canvas keeps its last colour when given one it can't read, so a mark with no edge would pass as its fill.
+            if (!CSS.supports('color', colour)) throw new Error('not a colour: ' + colour);
             paint.fillStyle = colour;
             paint.fillRect(0, 0, 1, 1);
             const [r, g, b] = [...paint.getImageData(0, 0, 1, 1).data].map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);

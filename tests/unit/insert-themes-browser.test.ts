@@ -576,7 +576,7 @@ describe.skipIf(!browserInstalled)('components from every installed theme in Ins
         await elementsTab();
         const card = '#dock-panel-insert .insert-tile.layout';
         await expect.poll(() => page.locator(card).count()).toBe(10);
-        expect(await narrow()).toBe(sidebar === 200 ? 1 : 0);
+        await expect.poll(narrow).toBe(sidebar === 200 ? 1 : 0);
 
         const colour = (css: string) =>
           inPage<string>(
