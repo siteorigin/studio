@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { placeSend, type FormMarked, type FormSend, type PracticeResult, type PreviewForm } from '../../lib/form-practice';
+import { compactPractice, placeSend, type FormMarked, type FormSend, type PracticeResult, type PreviewForm } from '../../lib/form-practice';
 import type { CanvasSite } from './useCanvasSite';
 import type { FrameSession } from './useFrameSession';
 
@@ -12,7 +12,7 @@ export function usePracticeForms(canvas: { site: CanvasSite; frame: FrameSession
   const [forms, setFormsState] = useState<PreviewForm[]>([]);
   const [practice, setPractice] = useState<PracticeResult>('success');
   // The forms panel folded to its title line, kept from page to page while Preview is open.
-  const [practiceFolded, setPracticeFolded] = useState(false);
+  const [foldChoice, setPracticeFolded] = useState<boolean>();
   const [lastSend, setLastSendState] = useState<FormSend | null>(null);
   /**
    * A practice send made on the page while a real test is on its way (#6852): said beside the real test's status,
@@ -94,7 +94,7 @@ export function usePracticeForms(canvas: { site: CanvasSite; frame: FrameSession
     setForms,
     practice,
     setPractice,
-    practiceFolded,
+    practiceFolded: foldChoice ?? (!studioView && !lastSend && !liveRequest && compactPractice(forms, canvas.site.viewport)),
     setPracticeFolded,
     lastSend,
     setLastSend,

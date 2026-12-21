@@ -19,7 +19,7 @@ export const FRAME_LABEL = 14;
 /** The column of bars at the canvas's foot: how high it stands, and where focus goes as one of them leaves. */
 export function useCanvasFoot(canvas: { site: CanvasSite; ai: AiAtWork; frame: FrameSession; problem: PageProblem; pane: CanvasPane }) {
   const { runtime, mode } = canvas.site;
-  const { runStatus, askedInView, keeping } = canvas.ai;
+  const { runStatus, runInView, keeping } = canvas.ai;
   const { canvasRef } = canvas.frame;
   const { frameError } = canvas.problem;
   const { zoom } = canvas.pane;
@@ -61,7 +61,7 @@ export function useCanvasFoot(canvas: { site: CanvasSite; ai: AiAtWork; frame: F
   useLayoutEffect(() => {
     if (focusInRun.current && !runRef.current?.contains(document.activeElement))
       (getState().mode === 'preview' ? exitRef.current : canvasRef.current)?.focus({ preventScroll: true });
-  }, [runStatus, askedInView, keeping]);
+  }, [runStatus, runInView, keeping]);
   // When the bar closes with focus in it, focus moves to a control that stays. Read while rendering, because the
   // bar has already left the page by the time an effect runs.
   const focusInIssue = useRef(false);

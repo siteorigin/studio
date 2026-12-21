@@ -13,6 +13,15 @@ export function workingText(ms: number): string | null {
   return `Working for ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
 }
 
+/** In the active conversation, update the elapsed time even between steps.
+ * Queues, questions and other conversations keep their quieter status. */
+export function elapsedText(ms: number): string | null {
+  if (!Number.isFinite(ms) || ms < 10_000) return null;
+  const seconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(seconds / 60);
+  return minutes ? `Working for ${minutes}m ${String(seconds % 60).padStart(2, '0')}s` : `Working for ${seconds}s`;
+}
+
 /** Looks at the clock every second; only a change of words renders again. */
 export function everySecond(tick: () => void) {
   const timer = setInterval(tick, 1000);
@@ -23,14 +32,18 @@ export function everySecond(tick: () => void) {
  * The line under what a run is doing that says how long it has worked (#6942). It is never in a live region: the time
  * changes by itself, and is not news each time.
  */
-export function WorkingFor({ since }: { since: number | undefined }) {
-  const read = () => (since === undefined ? null : workingText(Date.now() - since));
+export function WorkingFor({ since, detailed }: { since: number | undefined; detailed?: boolean }) {
+  const read = () => (since === undefined ? null : (detailed ? elapsedText : workingText)(Date.now() - since));
   const text = useSyncExternalStore(everySecond, read, read);
-  return text ? <span className="run-elapsed">{text}</span> : null;
+  return text ? (
+    <span className="run-elapsed" role={detailed ? 'timer' : undefined}>
+      {text}
+    </span>
+  ) : null;
 }
 
 /** WorkingFor for one of this app's own requests, by its ID: none while it waits, or once it is stopping. */
-export function RunWorkingFor({ runId }: { runId: string | null | undefined }) {
+export function RunWorkingFor({ runId, detailed }: { runId: string | null | undefined; detailed?: boolean }) {
   const since = useStore((s) => (runId ? s.aiRuns?.[runId]?.workingSince : undefined));
-  return <WorkingFor since={since} />;
+  return since === undefined ? null : <WorkingFor since={since} detailed={detailed} />;
 }

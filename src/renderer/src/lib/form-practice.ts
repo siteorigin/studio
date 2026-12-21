@@ -4,6 +4,8 @@
  * author confirmed sends one real message.
  */
 
+import { scopeForWidth } from '@shared/responsive-scopes';
+
 /** A form on the previewed page that posts, as the bridge lists it. */
 export interface PreviewForm {
   /** Changes with the form's settings, so a live test confirmed for old settings no longer matches. */
@@ -18,6 +20,11 @@ export interface PreviewForm {
   /** Whether a live test can reach its service from the editor. */
   live: boolean;
 }
+
+/** On a phone preview an unconnected form only needs its practice notice at first.
+ * Keep destinations and live-test controls open on every connected form. */
+export const compactPractice = (forms: PreviewForm[], viewport: number): boolean =>
+  scopeForWidth(viewport) === 'phone' && !!forms.length && forms.every((f) => !f.live && f.service === 'none');
 
 /** The reply practice sends get. */
 export type PracticeResult = 'success' | 'error';

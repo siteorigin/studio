@@ -75,6 +75,25 @@ describe('AI result card', () => {
     ).toEqual([]);
   });
 
+  it('keeps links to a placement color and rejects other controls, states, items or owners', () => {
+    const at = (change: object) => ({
+      destination: { kind: 'style', owner: { kind: 'page', id: 'home' }, nodeId: 'hero', prop: 'background', ...change },
+      path: ['Home', 'Hero', 'Appearance']
+    });
+    const keep = [at({}), at({ partId: 'heading', prop: 'color' })];
+    expect(
+      storedLocations([
+        ...keep,
+        at({ owner: { kind: 'component', id: 'c' } }),
+        at({ partId: false }),
+        at({ state: 'hover' }),
+        at({ itemId: 'item' }),
+        at({ scope: 'phone' }),
+        at({ prop: 'items' })
+      ])
+    ).toEqual(keep);
+  });
+
   it('counts only passing checks as passed, keeping unchecked ones apart from site problems', () => {
     const r = checksOf({
       checks: [

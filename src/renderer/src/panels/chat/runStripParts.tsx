@@ -33,6 +33,8 @@ export function runStripParts(chat: {
   const { st } = chat.target;
 
   const stepNow = currentStep(working?.activities);
+  const previous = working?.activities?.at(-1);
+  const afterError = runStatus === 'running' && !stepNow && previous?.status === 'error' && !previous.retriedBy;
   // The run strip is the one place that says what a run is doing now: an edit's current step, or its phase. A question
   // says its current step, or "Reading the site" as the dock tab and the canvas say it; that it changes nothing is said
   // under it, with what it is about.
@@ -172,8 +174,8 @@ export function runStripParts(chat: {
         {waiting ? <CircleHelp /> : queuedHere ? <Clock /> : <Spinner key={runStatus === 'stopping' ? 'stopping' : 'working'} decorative />}
       </span>
       <span className="run-phase">
-        {stripAsking ? 'Paused' : phase}
-        <RunWorkingFor runId={activeRunId} />
+        {stripAsking ? 'Paused' : afterError ? 'Still working after a failed step' : phase}
+        <RunWorkingFor runId={activeRunId} detailed />
       </span>
       {stripAsking ? (
         <span className="run-meta">

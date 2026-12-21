@@ -71,6 +71,16 @@ export const questionShownInChat = (
   shownRun(s) !== null &&
   waitingQuestion(s.conversation, s.activeRunId, s.runStatus) !== null;
 
+/** In Preview an open conversation already has the phase and Stop controls. The
+ * canvas must still show them when the author closes chat or switches threads.
+ * An unanswered question keeps its notice until the actual question is there. */
+export const runShownInChat = (
+  s: Pick<State, 'mode' | 'conversation' | 'runStatus' | 'activeRunId' | 'runMode' | 'runConversationId' | 'aiOpen'>
+): boolean =>
+  s.runStatus === 'awaiting-input'
+    ? questionShownInChat(s)
+    : s.mode === 'preview' && s.aiOpen && !!s.activeRunId && shownRun(s)?.runId === s.activeRunId;
+
 /** The run fields of state `s` (see `aiRuns`). */
 type RunFields = Pick<
   State,
