@@ -2,6 +2,7 @@ import { addTeamStory } from './helpers/team-story';
 import { describe, expect, it, vi } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
 import {
+  heroEdit,
   quotedField,
   draftingView,
   focusPageCopy,
@@ -59,6 +60,17 @@ async function example(whole = false, prepare?: (state: ProjectState) => void) {
 }
 
 describe('independent text fields from one page read', () => {
+  it('does not turn existing or excluded hero colors into style instructions for a heading change', () => {
+    const state = createStarterState('business', 'Test', false);
+    const home = state.site.homePageId;
+    const heading = 'Change the hero heading to “First light”. ';
+    const colors = 'the background to #044444 and text to #ffffff.';
+    expect(heroEdit(state, home, heading + 'Set ' + colors)).toMatchObject({ background: '#044444', color: '#ffffff' });
+    expect(heroEdit(state, home, heading + 'Keep the current background #044444 and text #ffffff.')).toBeUndefined();
+    expect(heroEdit(state, home, heading + 'The background is #044444 and text is #ffffff.')).toBeUndefined();
+    expect(heroEdit(state, home, heading + 'Avoid setting ' + colors)).toBeUndefined();
+  });
+
   it('recognizes literal replacements with contractions and keeps the exact typography of quoted copy', () => {
     const command = "Could you replace the heading 'Can we help?' on this page with 'Let's get started'?";
     expect(quotedReplacement(command, 'Home')).toEqual({ original: 'Can we help?', text: "Let's get started" });
@@ -1531,6 +1543,20 @@ describe('local edits to component copy', () => {
     expect(quotedItem(host.state(), read.pageId, node.id, request, partial)).toBeUndefined();
     expect(await send({ ...change, item: 1 })).toMatchObject({ ok: true });
     expect(after().props.points).toEqual([{ ...list[0], text: change.text }, ...list.slice(1)]);
+  });
+
+  it('never treats a matching price or description as a quoted item name', async () => {
+    const { host, node, history, list } = await example();
+    const read = latestSectionRead(history)!;
+    const state = host.state();
+    const points = state.components[node.definitionId].properties.points;
+    if (points.type !== 'list') throw new Error('Expected a list');
+    points.titleField = 'text';
+    points.fields.price = { type: 'string', label: 'Price', default: '' };
+    node.props.points = list.map((row, i) => ({ ...row, price: '$' + (i + 1) }));
+    const rename = (old: string) => quotedItem(state, read.pageId, node.id, 'Change the item name “' + old + '” to “Pasta”.');
+    expect(rename(String(list[0].text))).toMatchObject({ field: 'points.text', item: 1 });
+    expect(rename('$1')).toBeUndefined();
   });
 
   it('requires a named complete replacement and validates every row before writing once', async () => {

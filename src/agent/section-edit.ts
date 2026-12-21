@@ -197,10 +197,15 @@ export interface SectionRead {
 export function heroEdit(state: ProjectState, pageId: string, request: string, read?: SectionRead): SectionRead['hero'] {
   if (read?.shared || contentModeOn(state) || maskCode(request) !== request) return;
   const words = withoutQuotedText(request);
-  if (!/\bhero\b/i.test(words) || /\b(?:site[- ]wide|palette|never|don't|don’t|do not)\b/i.test(words)) return;
+  if (!/\bhero\b/i.test(words) || /\b(?:site[- ]wide|palette|never|don't|don’t|not|avoid)\b/i.test(words)) return;
   const colors = words.match(/#[\da-f]{6}\b/gi);
-  if (colors?.length !== 2 || !/\bbackground\b[^#.!?]*#[\da-f]{6}\b[^#.!?]*\b(?:text|foreground)\b[^#.!?]*#[\da-f]{6}\b/i.test(words))
-    return;
+  if (colors?.length !== 2) return;
+  // Existing colors can be supplied as context for a heading-only edit.
+  const paint =
+    /\b(?:set|change|make|give|use|apply|update|switch|paint)\b[^#.!?]{0,64}\bbackground\b[^#.!?]{0,80}#[\da-f]{6}\b[^#.!?]{0,80}\b(?:text|foreground)\b[^#.!?]{0,80}#[\da-f]{6}\b/i.exec(
+      words
+    );
+  if (!paint || /\b(?:keep|preserve|leave|retain|unchanged)\b/i.test(paint[0])) return;
   const quotes = fieldQuotes(request);
   if (quotes.length !== 1 || !/\b(?:heading|headline|title)\s+(?:to|with)\s*$/i.test(request.slice(0, quotes[0].start))) return;
   const page = state.pages[pageId];

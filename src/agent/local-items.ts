@@ -106,25 +106,32 @@ export function quotedItem(state: ProjectState, pageId: string, nodeId: string, 
   const pair = fieldQuotes(request);
   if (pair.length !== 2) return;
   const [old, next] = pair;
+  const before = request.slice(0, old.start);
   if (
-    /\b(?:never|not|don't|don’t)\b/i.test(request.slice(0, old.start)) ||
+    /\b(?:never|not|don't|don’t)\b/i.test(before) ||
     !old.value ||
     !next.value ||
     old.value === next.value ||
-    !/\b(?:rename|(?:replace|change|set|update)\b[^.!?]{0,50}\b(?:name|title|text|label))\s*$/i.test(request.slice(0, old.start)) ||
+    !/\b(?:rename|(?:replace|change|set|update)\b[^.!?]{0,50}\b(?:name|title|text|label))\s*$/i.test(before) ||
     !/^\s*(?:to|with)\s*$/i.test(request.slice(old.end, next.start)) ||
     !/^[.!\s]*(?:(?:leave|keep) [^.!?]*unchanged[.!\s]*)?$/i.test(request.slice(next.end))
   )
     return;
   const def = state.components[node.definitionId];
   if (!def) return;
+  const rename = /\b(?:rename|name|title|label)\s*$/i.test(before);
   let match;
   for (const [key, list] of Object.entries(def.properties)) {
     if (list.type !== 'list' || list.feed || Object.hasOwn(node.listSources ?? {}, key)) continue;
+    // A price or description can be an exact, unique match too. For a
+    // rename the list must identify which field names an item.
+    const fields = Object.entries(list.fields);
+    const title = list.titleField ?? (fields.length === 1 ? fields[0][0] : undefined);
     const rows = placementItems(def, node, key);
     const shown = read?.props.get(nodeId)?.[key];
     for (const [index, row] of rows.entries()) {
-      for (const [cell, schema] of Object.entries(list.fields)) {
+      for (const [cell, schema] of fields) {
+        if (rename && cell !== title) continue;
         if (schema.type !== 'string' || schema.format || row[cell] !== old.value) continue;
         if (
           match ||
