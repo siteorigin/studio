@@ -11,6 +11,21 @@ export function isEditorContext(value: unknown): value is EditorContext {
   return EDITOR_CONTEXTS.some((size) => size === value);
 }
 
+/** Approximate memory for a full window and one recurrent checkpoint.
+ * The size of the downloaded weights is independent of the KV precision. */
+export function editorCacheBytes(target: LocalStudent, window: EditorWindow): number {
+  const large = target === 'local-4b';
+  // Each attention layer stores keys and values with 256 values per head.
+  // Quantized blocks include the scales and offsets as well as the data.
+  const heads = large ? 8 * 4 : 6 * 2;
+  const bytes = window <= EDITOR_CONTEXT ? 2 : window <= 131_072 ? 17 / 16 : 9 / 16;
+  const attention = window * heads * 2 * 256 * bytes;
+  // Recurrent state is independent of sequence length. Keep an allowance
+  // for the working state and a saved position, with no second KV history.
+  const recurrent = (large ? 50 : 19) * 1024 ** 2;
+  return attention + 2 * recurrent;
+}
+
 export const EDITOR_OUTPUT = 1_024;
 
 /** Editor downloads are independent of the Welcome assistant, dictation and compatible servers. */

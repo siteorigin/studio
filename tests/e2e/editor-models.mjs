@@ -425,6 +425,10 @@ if (!live && !source) {
         if (adjustable) {
           step('choose a larger context without changing the download');
           assert.equal(await window.inputValue(), '0');
+          const options = await window.locator('option').allTextContents();
+          assert.match(options[0], /^Automatic \((24|64|128)K\)$/u);
+          assert.equal(options.length, 5);
+          assert.match(options[4], /^256K tokens \(2[.,]3 GB\)$/u);
           const before = pin(target);
           await window.selectOption('262144');
           await eventually(async () => {
@@ -433,6 +437,7 @@ if (!live && !source) {
             assert.equal(state.contextWindow, 262144);
             assert.ok(await window.isEnabled());
             assert.equal(await window.inputValue(), '262144');
+            assert.match(await session.win.locator('#editor-context-note').innerText(), /2[.,]3 GB of cache with Studio One Large/u);
           }, 120000);
           assert.equal(pin(target), before);
           await window.evaluate((el) => el.scrollIntoView({ block: 'center' }));

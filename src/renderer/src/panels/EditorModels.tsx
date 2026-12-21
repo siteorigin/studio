@@ -3,6 +3,7 @@ import { Check, CircleHelp, Download, Pause, Play, RotateCw, Trash2 } from 'luci
 import {
   EDITOR_CONTEXTS,
   EDITOR_MEMORY_TARGETS,
+  editorCacheBytes,
   type EditorContext,
   type EditorMemoryTarget,
   type EditorModelAction,
@@ -152,6 +153,7 @@ export function EditorModels({
   const isActive = (info: EditorModelInfo) => status.active === info.target && status.activePrecision === info.precision;
   const roomFor = (info: EditorModelInfo) => hasRoom(status, info);
   const recommendedTarget = recommendedSize(status);
+  const contextModel = status.active ?? ai.editorModel ?? recommendedTarget ?? 'local-4b';
   const isRecommended = (info: EditorModelInfo) => info.target === recommendedTarget && info.precision === status.recommendedPrecision;
   const isSelected = (info: EditorModelInfo) => info.target === ai.editorModel && info.precision === selectedPrecision;
 
@@ -531,7 +533,7 @@ export function EditorModels({
                         {EDITOR_CONTEXTS.map((value) => (
                           <option key={value} value={value}>
                             {value
-                              ? value / 1024 + 'K tokens'
+                              ? value / 1024 + 'K tokens (' + memoryGB(editorCacheBytes(contextModel, value)) + ')'
                               : ai.editorContext
                                 ? 'Automatic'
                                 : 'Automatic (' + status.contextWindow! / 1024 + 'K)'}
@@ -540,8 +542,9 @@ export function EditorModels({
                       </select>
                     </div>
                     <p id="editor-context-note">
-                      This limit includes the request and reply. The cache grows as needed. Long requests use more memory and take longer to
-                      read. Changing the limit clears the cache and keeps your chat.
+                      The limit includes the request and reply. A full window uses about{' '}
+                      {memoryGB(editorCacheBytes(contextModel, status.contextWindow))} of cache with {localStudentName(contextModel)}. Short
+                      edits use less. Long requests take longer to read. Changing the limit clears the cache and keeps your chat.
                     </p>
                   </div>
                 )}

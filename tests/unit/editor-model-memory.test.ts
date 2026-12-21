@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { editorCacheBytes } from '../../src/shared/editor-models';
 import {
   editorBuffers,
   editorIdleDelay,
@@ -11,6 +12,16 @@ import {
 const GiB = 1024 ** 3;
 
 describe('editor model memory guidance', () => {
+  it('estimates one attention history at the chosen precision and two small recurrent states', () => {
+    const MiB = 1024 ** 2;
+    expect(editorCacheBytes('local-4b', 24576)).toBe((768 + 100) * MiB);
+    expect(editorCacheBytes('local-4b', 65536)).toBe((1088 + 100) * MiB);
+    expect(editorCacheBytes('local-4b', 131072)).toBe((2176 + 100) * MiB);
+    expect(editorCacheBytes('local-4b', 262144)).toBe((2304 + 100) * MiB);
+    expect(editorCacheBytes('local-0.8b', 262144)).toBe((864 + 38) * MiB);
+    expect(editorCacheBytes('local-2b', 131072)).toBe((816 + 38) * MiB);
+  });
+
   it('defaults conservatively and reserves the largest window for explicit selection', () => {
     const large = { total: 32 * GiB, available: 10 * GiB };
     expect(editorWindow(0, large, 0)).toBe(131072);

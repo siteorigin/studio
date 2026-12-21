@@ -1,5 +1,5 @@
 import { totalmem } from 'node:os';
-import { EDITOR_CONTEXT, type EditorContext, type EditorWindow } from '@shared/editor-models';
+import { EDITOR_CONTEXT, editorCacheBytes, type EditorContext, type EditorWindow } from '@shared/editor-models';
 import type { EditorMemory, EditorModelPlatform, EditorBuffers, EditorPerformance, EditorMemoryTarget } from '@shared/editor-models';
 import type { LocalStudent } from '@shared/ai-students';
 
@@ -62,12 +62,8 @@ export function editorWorkingMemory(
 ) {
   const costs = headroom[target][platform === 'darwin-arm64' ? 'mlx' : 'gguf'];
   const extra = costs[buffers === 'compact' ? 0 : buffers === 'balanced' ? 1 : 2];
-  // The ordinary estimate already includes 24K at 16 bits. At the high
-  // water mark 4B uses 8 attention layers with 4 KV heads of width 256.
-  // Small and Standard use 6 layers and 2 heads. Include block scales.
-  const heads = target === 'local-4b' ? 8 * 4 : 6 * 2;
-  const bytesPerToken = heads * 2 * 256;
-  const extended = window <= EDITOR_CONTEXT ? 0 : bytesPerToken * (window * (window <= 131_072 ? 17 / 16 : 9 / 16) - EDITOR_CONTEXT * 2);
+  // The ordinary estimate already includes 24K at 16 bits.
+  const extended = editorCacheBytes(target, window) - editorCacheBytes(target, EDITOR_CONTEXT);
   return (Math.ceil(((bytes + extended) / GiB + extra) * 4) * GiB) / 4;
 }
 
