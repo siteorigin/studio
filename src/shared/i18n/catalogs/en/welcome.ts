@@ -78,8 +78,7 @@ export default {
   },
   'hero.pitchThemes': {
     one: 'Preview {count} design from {themes} themes, then edit your site right on the page. No\u00a0code\u00a0needed, and the site is yours\u00a0to\u00a0keep.',
-    other:
-      'Preview any of {count} designs from {themes} themes, then edit your site right on the page. No\u00a0code\u00a0needed, and the site is yours\u00a0to\u00a0keep.'
+    other: 'Preview any of {count} designs from {themes} themes, each a ready-made site from its theme that you edit on the\u00a0page.'
   },
   'hero.pitch':
     'Start with a ready-made design and edit it right on the page. No\u00a0code\u00a0needed. The site is yours\u00a0to\u00a0keep.',
@@ -138,5 +137,14 @@ export default {
   'siteType.product': 'Product and app',
   'siteType.other': 'Other',
   // The words a search still finds the kind by that its label sums up: a café or restaurant is a place to eat.
-  'siteTypeSearch.hospitality': 'Restaurants, cafés and venues'
+  'siteTypeSearch.hospitality': 'Restaurants, cafés and venues',
+  'foot.help': 'Studio Help',
+  'designs.searchPlaceholder': { one: 'Search 1 design…', other: 'Search {count} designs…' },
+  'designs.searchLabel': 'Search designs',
+  'designs.clearSearch': 'Clear design search',
+  'designs.filterTypeLabel': 'Filter by site type',
+  'designs.allSiteTypes': 'All site types',
+  'designs.noMatches': 'No designs match your filter.',
+  'designs.showAll': 'Show all designs',
+  'designs.matchStatus': { one: '1 design matches.', other: '{count} designs match.' }
 } as const satisfies Catalog & Record<`siteType.${SiteType}`, string>;

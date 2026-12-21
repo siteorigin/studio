@@ -40,5 +40,11 @@ export default {
   'sources.read': 'Read in Studio Help',
   // The same notes as a section's under an answer, where there is no Help to close first.
   'answer.blocked.busy': 'Another import is under way in this project. Try again once it has finished.',
-  'answer.blocked.unsaved': 'The entry you’re writing has a change that couldn’t be saved. See the note beside it, then try again.'
+  'answer.blocked.unsaved': 'The entry you’re writing has a change that couldn’t be saved. See the note beside it, then try again.',
+  'category.start': 'Start and edit your site',
+  'category.ai': 'AI and working offline',
+  'category.content': 'Content, forms and shop',
+  'category.deliver': 'History, sharing and publishing',
+  'category.more': 'More guides',
+  'toc.label': 'In this guide'
 } as const satisfies Catalog;

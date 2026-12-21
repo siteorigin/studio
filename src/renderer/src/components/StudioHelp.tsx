@@ -9,10 +9,10 @@ import { useState } from 'react';
 import { getState, setState } from '../store';
 import { DialogHandoff, Modal, Spinner } from './ui';
 
-function LoadingHelp({ load }: { load: DeferredLoad }) {
+function LoadingHelp({ load, onClose }: { load: DeferredLoad; onClose?: () => void }) {
   const { t } = useI18n('help');
   return (
-    <Modal title={t('title')} icon={<CircleHelp />} closeLabel={t('close')} onClose={() => setState({ modal: null })}>
+    <Modal title={t('title')} icon={<CircleHelp />} closeLabel={t('close')} onClose={onClose ?? (() => setState({ modal: null }))}>
       <div className="help-body">
         {load.failed ? (
           <div className="dialog-loading" role="alert">
@@ -31,15 +31,16 @@ function LoadingHelp({ load }: { load: DeferredLoad }) {
   );
 }
 
-const Reader = deferred<{ start?: string; here?: HelpHere }>(
+const Reader = deferred<{ start?: string; here?: HelpHere; onClose?: () => void }>(
   () => import('../panels/HelpReader').then((m) => m.HelpReader),
-  (_p, load) => <LoadingHelp load={load} />,
+  (p, load) => <LoadingHelp load={load} onClose={p.onClose} />,
   { dialog: true }
 );
 
 /** Studio Help, returning focus to the `opener` its modal names (the Command Menu's), else to what had it. */
-export function HelpReader(props: { start?: string; here?: HelpHere }) {
+export function HelpReader(props: { start?: string; here?: HelpHere; onClose?: () => void }) {
   const [opener] = useState(() => {
+    if (props.onClose) return null;
     const modal = getState().modal;
     return (modal?.kind === 'help' && modal.opener) || null;
   });

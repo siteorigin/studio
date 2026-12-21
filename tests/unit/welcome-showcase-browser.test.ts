@@ -229,12 +229,16 @@ describe.skipIf(!browserInstalled)('Welcome leads with the theme showcase (#5151
       const tools = hero.locator('.hero-copy .welcome-designs-tools');
       expect(await tools.getByRole('combobox', { name: /^Sort\b/ }).count()).toBe(1);
       expect(await tools.getByRole('button', { name: `Browse all ${total} designs`, exact: true }).count()).toBe(1);
-      // Tab goes from the heading to the Sort, the way to all of them, then the first design.
+      // Tab goes from the heading to the Sort, the way to all of them, the search and site-type filters, then the first design.
       await page.keyboard.press('Tab');
       expect(await page.evaluate(`!!document.activeElement?.closest('.hero-copy .np-sort-facet')`)).toBe(true);
       expect(await page.evaluate(`document.activeElement?.getAttribute('role')`)).toBe('combobox');
       await page.keyboard.press('Tab');
       expect(await page.evaluate(`document.activeElement?.classList.contains('welcome-browse')`)).toBe(true);
+      await page.keyboard.press('Tab');
+      expect(await page.evaluate(`document.activeElement?.getAttribute('aria-label')`)).toBe('Search designs');
+      await page.keyboard.press('Tab');
+      expect(await page.evaluate(`document.activeElement?.getAttribute('aria-label')`)).toBe('Filter by site type');
       await page.keyboard.press('Tab');
       expect(await page.evaluate(`document.activeElement?.closest('.welcome-design')?.getAttribute('data-design')`)).toBe(FEATURED[0]);
       await page.keyboard.press('Shift+Tab');
@@ -727,6 +731,54 @@ describe.skipIf(!browserInstalled)('Welcome leads with the theme showcase (#5151
       );
       expect(lefts).toHaveLength(2);
       expect(lefts[1]).toBe(lefts[0]);
+    } finally {
+      await close();
+    }
+  });
+
+  it('filters designs on Home by search query and site type, preserves cached total, and resets with focus', async () => {
+    const { page, errors, close } = await open([]);
+    try {
+      const fullView = view();
+      await answer(page, fullView);
+      await expect.poll(() => cardKeys(page)).toEqual(FEATURED.slice(0, 6));
+      const fullCached = await page.evaluate(() => localStorage.getItem('siteorigin.welcome.designs'));
+      expect(Number(fullCached)).toBeGreaterThan(6);
+
+      const search = page.getByRole('searchbox', { name: 'Search designs' });
+      await search.fill('Restaurant');
+      await expect.poll(() => cardKeys(page)).toContain('harbor\nrestaurant');
+      expect(await cardKeys(page)).not.toContain('atlas\nconference');
+      // Filtering must never overwrite the cached full catalogue count.
+      expect(await page.evaluate(() => localStorage.getItem('siteorigin.welcome.designs'))).toBe(fullCached);
+
+      await search.fill('');
+      const typeSelect = page.getByRole('combobox', { name: 'Filter by site type' });
+      await typeSelect.selectOption('shop');
+      await expect
+        .poll(async () => {
+          const labels = await page.locator('.welcome-design-kind').allInnerTexts();
+          return labels.length > 0 && labels.every((l) => l.startsWith('Shop'));
+        })
+        .toBe(true);
+
+      await typeSelect.selectOption('publication');
+      await expect
+        .poll(async () => {
+          const labels = await page.locator('.welcome-design-kind').allInnerTexts();
+          return labels.length > 0 && labels.every((l) => l.startsWith('Blog and publication'));
+        })
+        .toBe(true);
+
+      // Resetting from an empty state with both search and category set clears both and restores focus to search.
+      await search.fill('zzzz-nonexistent-design');
+      await page.locator('.welcome-filter-empty').waitFor();
+      await page.locator('.welcome-filter-empty').getByRole('button', { name: 'Show all designs' }).click();
+      await expect.poll(() => cardKeys(page)).toEqual(FEATURED.slice(0, 6));
+      expect(await search.inputValue()).toBe('');
+      expect(await typeSelect.inputValue()).toBe('');
+      await expect.poll(() => page.evaluate(`document.activeElement?.getAttribute('aria-label')`)).toBe('Search designs');
+      expect(errors).toEqual([]);
     } finally {
       await close();
     }

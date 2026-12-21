@@ -6718,6 +6718,7 @@ export const INTERACTIONS: Interaction[] = [
       'item:useModelMenu:<data>',
       'item:useModelMenu:Make * the default',
       'item:useModelMenu:Make Automatic the default',
+      'item:useModelMenu:SiteOrigin *',
       'dialog:App settings › AI assistant › Default model'
     ],
     outcome:
@@ -6756,6 +6757,7 @@ export const INTERACTIONS: Interaction[] = [
       'welcome:Ask AI › Hide the AI panel',
       'welcome:Or describe your site, and AI suggests a design to start from',
       'item:StartupFinder:<data>',
+      'item:StartupFinder:SiteOrigin *',
       'item:StartupFinder:Default model and providers…'
     ],
     outcome:

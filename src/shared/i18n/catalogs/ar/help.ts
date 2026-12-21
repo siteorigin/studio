@@ -43,5 +43,11 @@ export default {
   'sources.label': 'من مساعدة Studio',
   'sources.read': 'اقرأ في مساعدة Studio',
   'answer.blocked.busy': 'هناك استيراد آخر جارٍ في هذا المشروع. حاول مجددًا بعد انتهائه.',
-  'answer.blocked.unsaved': 'في المحتوى الذي تكتبه تغيير تعذّر حفظه. اطّلع على الملاحظة بجانبه، ثم حاول مجددًا.'
+  'answer.blocked.unsaved': 'في المحتوى الذي تكتبه تغيير تعذّر حفظه. اطّلع على الملاحظة بجانبه، ثم حاول مجددًا.',
+  'category.start': 'بدء موقعك وتحريره',
+  'category.ai': 'الذكاء الاصطناعي والعمل دون اتصال',
+  'category.content': 'المحتوى والنماذج والمتجر',
+  'category.deliver': 'السجل والمشاركة والنشر',
+  'category.more': 'أدلة أخرى',
+  'toc.label': 'في هذا الدليل'
 } satisfies Translation<typeof english>;
