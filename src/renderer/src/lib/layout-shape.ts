@@ -9,7 +9,7 @@ export interface SketchCell {
 }
 
 /**
- * What a column layout looks like on desktop: its tracks and its cells, or a Row's run of items side by side. `empty`: a
+ * What a column layout looks like on desktop: its tracks and its cells, or a Row, one empty place across it. `empty`: a
  * plain Grid, which goes in with no cells at all, so its cells are places to fill rather than cells it makes.
  */
 export type LayoutShape =
@@ -52,7 +52,7 @@ const whole = (v: unknown, fallback: number) => {
  * The shape a column layout inserts as, read from what it makes (insert-ops' LAYOUT_STARTERS) at desktop width: two to
  * four even columns, a twelve-track starter's spans (with its tracks drawn under a single full-width cell, so it reads as
  * a grid rather than one box), the bento's wide and tall tiles, and a sidebar pinned at the top. A plain Grid is drawn as
- * its four empty cells and a Row as items side by side; null for anything that is not a layout.
+ * its four empty cells and a Row as one empty place; null for anything that is not a layout.
  */
 export function layoutShape(spec: InsertSpec): LayoutShape | null {
   if (spec.primitive === 'row') return { kind: 'row' };

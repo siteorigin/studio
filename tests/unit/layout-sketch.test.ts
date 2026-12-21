@@ -43,7 +43,7 @@ describe('the sketch of a column layout (#5670)', () => {
     });
   });
 
-  it('draws a plain Grid as four empty cells and a Row as items side by side', () => {
+  it('draws a plain Grid as four empty cells and a Row as a row', () => {
     // It goes in with no cells of its own: its places are drawn open (#6831).
     expect(shape('grid')).toEqual({
       kind: 'grid',
