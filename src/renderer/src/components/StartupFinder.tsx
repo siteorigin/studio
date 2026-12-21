@@ -32,7 +32,7 @@ import {
 import { providerLabel, remoteServerHost } from '@shared/turn-model';
 import { localServerKey, localUntouched } from '@shared/local';
 import { localStudentName, STUDIO_ONE } from '@shared/ai-students';
-import { recommendedSize, roomFor, useEditorModels } from '../lib/editor-models';
+import { nothingFits, recommendedSize, useEditorModels } from '../lib/editor-models';
 import { api, refreshProviders, setState, useStore } from '../store';
 import { useI18n } from '../lib/i18n';
 import { isImeComposing } from '../lib/ime';
@@ -274,11 +274,7 @@ export function StartupFinder({
         });
       } else {
         // Nothing downloaded and no size fits the free space: say so, rather than offer a download that can't start.
-        const noRoom =
-          !anyInstalled &&
-          !downloading &&
-          !deviceStatus.models.some((m) => m.received > 0) &&
-          !deviceStatus.models.some((m) => roomFor(deviceStatus, m));
+        const noRoom = nothingFits(deviceStatus);
         const reason = anyInstalled
           ? `${localStudentName(anyInstalled.target)} downloaded for project editing`
           : downloading

@@ -31,6 +31,7 @@ const LINK_RULE = ":is(a[href]:where(:read-only), [data-external-link]):where(:n
 const read = (path: string) => readFileSync(path, 'utf8');
 /** The controls that are links out of the editor, counted by the file that marks them. */
 const LINKS = {
+  'components/AiOnboarding.tsx': 1,
   'components/ConfirmDialog.tsx': 1,
   'components/FailureScreen.tsx': 1,
   'components/HostPlan.tsx': 2,

@@ -4,9 +4,9 @@ import type { EditorModelInfo, EditorModelStatus, EditorPrecision } from '@share
 import { localStudentName, localStudentSize, type LocalStudent } from '@shared/ai-students';
 import { keyDoubt } from '@shared/local';
 import { api, saveSettings, setProviders, setState, useStore } from '../store';
-import { recommendedSize, roomFor, useEditorModels } from '../lib/editor-models';
+import { recommendedSize, roomFor, spaceShort, useEditorModels } from '../lib/editor-models';
 import { useOffline } from '../lib/connection';
-import { downloadAmount, downloadPercent, downloadSize, timeLeft, useSecondsLeft } from '../lib/download-progress';
+import { downloadAmount, downloadPercent, downloadSize, spaceSize, timeLeft, useSecondsLeft } from '../lib/download-progress';
 import { Disclosure } from './Disclosure';
 import { Modal, Spinner } from './ui';
 import './AiOnboarding.css';
@@ -47,6 +47,16 @@ function fit(status: EditorModelStatus, info: EditorModelInfo) {
   return { memoryFits, spaceKnown: status.diskAvailable !== undefined, spaceFits: roomFor(status, info) };
 }
 
+/** A size's row, preferring a copy already on disk (whole or part) at any precision, then the one asked for. */
+function resolved(status: EditorModelStatus, target: LocalStudent, precision: EditorPrecision): EditorModelInfo | undefined {
+  const ours = status.models.filter((m) => m.target === target);
+  return (
+    ours.find((m) => m.phase === 'installed' || m.phase === 'ready') ??
+    ours.find((m) => m.received > 0 && m.phase !== 'error') ??
+    rowOf(status, target, precision)
+  );
+}
+
 /**
  * The size to offer first: the largest at or below the main process's recommendation that also fits the free space
  * the computer reported. Null when none fits, so nothing is recommended that can't be downloaded.
@@ -55,10 +65,15 @@ function suggestion(status: EditorModelStatus): EditorModelInfo | null {
   const at = status.recommendedPrecision ?? 'q6';
   const size = recommendedSize(status);
   if (size) return rowOf(status, size, at) ?? null;
-  // Memory allows no size comfortably: Small, offered with the short-memory warning and no Recommended badge.
-  if (status.recommended) return null;
-  const small = rowOf(status, ORDER[0], at);
-  return small && roomFor(status, small) ? small : null;
+  // Nothing earns the badge (memory allows none comfortably, or the size it allows couldn't start): still offer the
+  // largest that fits the space, at or below what memory allows, with no Recommended badge and the warning that goes
+  // with it. Null only when no size fits the free space.
+  const ceiling = status.recommended ? ORDER.indexOf(status.recommended) : 0;
+  for (let i = ceiling; i >= 0; i--) {
+    const row = rowOf(status, ORDER[i], at);
+    if (row && roomFor(status, row)) return row;
+  }
+  return null;
 }
 
 /** The badge a size earns, or none: never more than what is known. */
@@ -217,7 +232,7 @@ export function AiOnboarding() {
       <KeyStep
         connected={connected}
         keepsStudioOne={keepsNow}
-        hasStudioOne={!!followed}
+        hasStudioOne={!!followed && ((info?.received ?? 0) > 0 || view !== 'confirm')}
         onChecking={setChecking}
         onConnected={setConnected}
         onBack={() => setStep('choose')}
@@ -287,9 +302,8 @@ export function AiOnboarding() {
                 ? (known.unavailable ?? 'Studio One can’t run on this computer.')
                 : (() => {
                     const small = rowOf(known, 'local-0.8b', known.recommendedPrecision ?? 'q6');
-                    const lacks = small ? Math.max(0, small.bytes - small.received) * 1.05 - (known.diskAvailable ?? 0) : 0;
-                    return `There isn’t enough free space for Studio One. Even the Small size needs ${downloadSize(
-                      lacks
+                    return `There isn’t enough free space for Studio One. Even the Small size needs ${spaceSize(
+                      small ? spaceShort(known, small) : 0
                     )} more. Free up some space and open this again, or use your own API key.`;
                   })()}
             </p>
@@ -405,7 +419,7 @@ function OfflineStep({
   const pick = resizing ?? chosenPick;
   const choosing = !!resizing;
   const smaller = followed ? ORDER.slice(0, ORDER.indexOf(followed.target)).reverse()[0] : undefined;
-  const smallerRow = smaller && followed ? rowOf(status, smaller, followed.precision) : undefined;
+  const smallerRow = smaller ? resolved(status, smaller, followed?.precision ?? precision) : undefined;
   const smallerHave = smallerRow?.phase === 'installed' || smallerRow?.phase === 'ready';
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -415,12 +429,14 @@ function OfflineStep({
   const secondsLeft = useSecondsLeft(followed?.received ?? 0, followed?.bytes ?? 0, running);
   const percent = followed ? downloadPercent(followed.received, followed.bytes) : 0;
 
-  // Milestones, said once each in the status region: a quarter at a time, then each change of phase.
+  // Progress milestones, said once each in the status region, a quarter at a time. A change of phase moves focus to the
+  // heading, which says it, so the region doesn't say it again.
   const lastSaid = useRef('');
   useEffect(() => {
-    if (view === 'confirm') return;
+    if (view !== 'downloading') return;
     const quarter = Math.floor(percent / 25) * 25;
-    const next = view === 'downloading' ? (quarter > 0 ? `${quarter} percent downloaded` : TITLE.downloading) : TITLE[view];
+    if (quarter === 0) return;
+    const next = `${quarter} percent downloaded`;
     if (next !== lastSaid.current) {
       lastSaid.current = next;
       setSaid(next);
@@ -526,10 +542,9 @@ function OfflineStep({
     const shownPercent = done ? 100 : percent;
     const needsNetwork = (view === 'paused' || view === 'stopped') && offline;
     // Resuming needs room for what is left, as a first download does.
-    const lacks =
-      (view === 'paused' || view === 'stopped') && !roomFor(status, followed)
-        ? Math.max(0, followed.bytes - followed.received) * 1.05 - (status.diskAvailable ?? 0)
-        : 0;
+    const lacks = view === 'paused' || view === 'stopped' ? spaceShort(status, followed) : 0;
+    // A smaller size that fits is the way on when this one can't finish.
+    const smallerFits = lacks > 0 && smallerRow && roomFor(status, smallerRow);
     const roomId = `${offlineId}-room`;
     return (
       <div className="ai-onboarding-step" data-step="progress">
@@ -579,7 +594,7 @@ function OfflineStep({
                 : `${followed.error ?? 'The download stopped.'} Try again, and Studio reuses what it can of the download and fetches the rest.`}
             </p>
           </div>
-        ) : lacks > 0 ? null : (
+        ) : lacks > 0 || needsNetwork ? null : (
           <p className="ai-onboarding-note">{NOTE[view]}</p>
         )}
         {needsNetwork && (
@@ -589,7 +604,7 @@ function OfflineStep({
         )}
         {lacks > 0 && (
           <p id={roomId} className="ai-onboarding-note warn">
-            Free up {downloadSize(lacks)} to carry on. What&rsquo;s downloaded so far is kept.
+            Free up {spaceSize(lacks)} to carry on{smallerFits ? ', or try a smaller size' : ''}. What&rsquo;s downloaded so far is kept.
           </p>
         )}
         {problemLine}
@@ -606,17 +621,24 @@ function OfflineStep({
           ) : null}
           <span className="grow" />
           {view === 'paused' || view === 'stopped' ? (
-            <button
-              type="button"
-              className="btn btn-primary"
-              data-action="resume"
-              disabled={busy || offline || lacks > 0}
-              aria-describedby={needsNetwork ? offlineId : lacks > 0 ? roomId : undefined}
-              onClick={() => void change('download')}
-            >
-              <Play aria-hidden="true" />
-              {view === 'stopped' ? 'Try again' : 'Resume download'}
-            </button>
+            <>
+              {smallerFits && smaller && (
+                <button type="button" className="btn" data-action="smaller" onClick={() => onResize(smaller)}>
+                  Try a smaller size
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-primary"
+                data-action="resume"
+                disabled={busy || offline || lacks > 0}
+                aria-describedby={[needsNetwork && offlineId, lacks > 0 && roomId].filter(Boolean).join(' ') || undefined}
+                onClick={() => void change('download')}
+              >
+                <Play aria-hidden="true" />
+                {view === 'stopped' ? 'Try again' : 'Resume download'}
+              </button>
+            </>
           ) : view === 'failed' || view === 'downloaded' ? (
             <>
               {view === 'failed' && smaller && (
@@ -640,13 +662,14 @@ function OfflineStep({
 
   // Before the download: what it is, what it takes, and the size.
   const at = status.recommendedPrecision ?? precision;
-  const info = rowOf(status, pick, at);
+  // Recovering to a smaller size uses the copy already on disk, whatever its precision, before a fresh one.
+  const info = choosing ? resolved(status, pick, followed?.precision ?? at) : rowOf(status, pick, at);
   if (!info) return null;
   const suits = fit(status, info);
   const sizes = ORDER.filter((t) => rowOf(status, t, at) && (!choosing || !followed || ORDER.indexOf(t) < ORDER.indexOf(followed.target)));
   const left = Math.max(0, info.bytes - info.received);
   const have = info.phase === 'installed' || info.phase === 'ready';
-  const short = status.diskAvailable !== undefined ? left * 1.05 - status.diskAvailable : 0;
+  const short = spaceShort(status, info);
   const spaceId = `${offlineId}-space`;
   return (
     <div className="ai-onboarding-step" data-step="confirm">
@@ -694,7 +717,7 @@ function OfflineStep({
         <div id={spaceId} className="scope-note danger ai-onboarding-problem" role="alert">
           <CircleAlert aria-hidden="true" />
           <p>
-            There isn&rsquo;t enough free space. Free up {downloadSize(short)}
+            There isn&rsquo;t enough free space. Free up {spaceSize(short)}
             {pick === ORDER[0] ? '.' : ', or choose a smaller size.'}
           </p>
         </div>
@@ -760,7 +783,7 @@ function OfflineStep({
           data-action="download"
           data-autofocus
           disabled={busy || (!have && (offline || !suits.spaceFits || !status.downloads))}
-          aria-describedby={have ? undefined : offline ? offlineId : !suits.spaceFits ? spaceId : undefined}
+          aria-describedby={have ? undefined : [offline && offlineId, !suits.spaceFits && spaceId].filter(Boolean).join(' ') || undefined}
           onClick={() => void (have ? use(pick, info.precision) : download(pick, info.precision)).then((ok) => ok && onResize(null))}
         >
           {have ? `Use ${localStudentSize(pick)}` : info.received > 0 ? 'Resume download' : `Download ${downloadSize(info.bytes)}`}
@@ -934,7 +957,12 @@ function KeyStep({
             {problem}
           </p>
         )}
-        <button type="button" className="link-btn ai-key-get" onClick={() => void api.app.openExternal(KEY_URL[provider])}>
+        <button
+          type="button"
+          className="link-btn ai-key-get"
+          data-external-link
+          onClick={() => void api.app.openExternal(KEY_URL[provider])}
+        >
           Get an API key from {name}
         </button>
         <p className="ai-onboarding-note">

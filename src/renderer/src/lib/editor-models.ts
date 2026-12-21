@@ -27,6 +27,17 @@ export function recommendedSize(status: EditorModelStatus): LocalStudent | null 
   return null;
 }
 
+/** No size is downloaded, partly downloaded or downloading, and none fits the free space: offer no download anywhere. */
+export function nothingFits(status: EditorModelStatus): boolean {
+  return status.models.every((m) => m.phase === 'available' && m.received === 0 && !roomFor(status, m));
+}
+
+/** How much more free space a size needs for what is left of its download, or 0 when it fits. */
+export function spaceShort(status: EditorModelStatus, info: EditorModelInfo): number {
+  if (status.diskAvailable === undefined) return 0;
+  return Math.max(0, Math.max(0, info.bytes - info.received) * 1.05 - status.diskAvailable);
+}
+
 /** Follow only when a surface needs the editor models. A delayed status read
  * must not replace newer progress, including a switch to a different size. */
 export function useEditorModels(follow: boolean, refreshMemory = false, onFailure?: () => void) {

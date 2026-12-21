@@ -8,7 +8,7 @@ import { fullModelId, providerLabel, remoteServerHost, turnModelText } from '@sh
 import { SITEORIGIN_AI_MODEL } from '@shared/siteorigin-ai';
 import { localServerKey, localUntouched } from '@shared/local';
 import { modelPickerRows, type ModelPickerRow } from '../../lib/modelPicker';
-import { recommendedSize } from '../../lib/editor-models';
+import { nothingFits, recommendedSize } from '../../lib/editor-models';
 import { deviceChat, defaultPatch, ROUTED_CHAT, sameChatModel, storePick, type ChatModel } from '../../lib/chatModel';
 import type { MenuItem } from '../../components/ui';
 import { Tooltip } from '../../components/Tooltip';
@@ -186,20 +186,23 @@ export function useModelMenu(chat: { state: ChatState; model: ChatModelState; re
       const downloading = deviceStatus.models.find((m) => m.phase === 'downloading' || m.phase === 'verifying' || m.phase === 'loading');
       const target =
         anyInstalled?.target ?? downloading?.target ?? recommendedSize(deviceStatus) ?? deviceStatus.recommended ?? 'local-0.8b';
+      const noRoom = nothingFits(deviceStatus);
       const reason = anyInstalled
         ? `${localStudentName(anyInstalled.target)} downloaded`
         : downloading
           ? `Downloading ${localStudentName(downloading.target)}`
-          : 'Built-in offline model';
+          : noRoom
+            ? 'Needs more free space to download'
+            : 'Built-in offline model';
       const action = selectedInstalled
         ? 'Start'
         : anyInstalled
           ? 'Choose'
           : downloading
             ? 'View'
-            : deviceStatus.downloads
+            : deviceStatus.downloads && !noRoom
               ? 'Download'
-              : 'Set up';
+              : 'Settings';
       setup.push({
         id: 's-studio-one',
         label: `SiteOrigin ${STUDIO_ONE}`,

@@ -14,9 +14,9 @@ import { api, confirmDialog, saveSettings, toast, useStore } from '../store';
 import { Disclosure, Spinner } from '../components/ui';
 import { HelpReader } from '../components/StudioHelp';
 import { Tooltip } from '../components/Tooltip';
-import { downloadAmount, downloadPercent, downloadSize, timeLeft, useSecondsLeft } from '../lib/download-progress';
+import { downloadAmount, downloadPercent, downloadSize, spaceSize, timeLeft, useSecondsLeft } from '../lib/download-progress';
 import { useOffline } from '../lib/connection';
-import { recommendedSize, roomFor as hasRoom } from '../lib/editor-models';
+import { recommendedSize, roomFor as hasRoom, spaceShort } from '../lib/editor-models';
 import { PRECISION, editorProfile, inProgress } from '../lib/editor-profile';
 import './EditorModels.css';
 
@@ -223,15 +223,14 @@ export function EditorModels({
     const reload = failed && info.canReload && selected;
     const size = fileSize(bytes);
     const noRoom = (phase === 'available' || phase === 'update' || paused || (failed && !info.canReload)) && !roomFor(info);
-    const needs = `Needs ${downloadSize(Math.max(0, bytes - info.received) * 1.05 - (status.diskAvailable ?? 0))} more free space to ${
-      info.received > 0 ? 'finish downloading' : 'download'
-    }`;
-    // A partial download keeps saying how far it got; the space it lacks goes after it.
+    const needs = `Needs ${spaceSize(spaceShort(status, info))} more free space to ${info.received > 0 ? 'finish downloading' : 'download'}`;
+    // A partial download keeps saying how far it got, stopped or not; the space it lacks goes after it.
     const caption = noRoom
       ? info.received > 0
-        ? `${describe(info, status, selected, chosen)}. ${needs}`
+        ? `${downloadPercent(info.received, bytes)}%, ${downloadAmount(info.received, bytes)}. ${needs}`
         : needs
       : describe(info, status, selected, chosen);
+    const stateId = `editor-model-${target}-${info.precision}-state`;
     return (
       <div
         key={info.precision}
@@ -260,7 +259,7 @@ export function EditorModels({
         </div>
         <div className="editor-model-line">
           <div className="editor-model-copy">
-            <p id={primary ? `editor-model-${target}-state` : undefined}>{caption}</p>
+            <p id={stateId}>{caption}</p>
             {running && <RowTimeLeft info={info} name={name} />}
             <small>
               About {memoryGB(info.memoryBytes)} of memory while it works.
@@ -338,6 +337,7 @@ export function EditorModels({
                         className={'btn btn-sm' + (recommended ? ' btn-primary' : '')}
                         disabled={busy || locked || offline || !status.downloads || noRoom}
                         aria-label={verb + ' ' + name}
+                        aria-describedby={noRoom ? stateId : undefined}
                         onClick={() => void change(info, 'download')}
                       >
                         {paused ? <Play aria-hidden="true" /> : <Download aria-hidden="true" />}
@@ -546,7 +546,7 @@ export function EditorModels({
                 data-phase={shown.phase}
                 role="group"
                 aria-label={localStudentName(target)}
-                aria-describedby={`editor-model-${target}-state`}
+                aria-describedby={`editor-model-${target}-${shown.precision}-state`}
                 tabIndex={-1}
               >
                 {target === recommendedTarget && !isRecommended(shown) && !others.some(isRecommended) && (

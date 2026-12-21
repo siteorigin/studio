@@ -187,7 +187,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
     for (const choice of [undefined, 'bundled', 'automatic'] as const) {
       expect(await resolveStartupModel(choice, deps, signal)).toMatchObject({
         generation: gen,
-        model: { source: 'bundled', id: model, label: 'Studio One 2B', vision: false, leavesComputer: false }
+        model: { source: 'bundled', id: model, label: 'Studio One Standard', vision: false, leavesComputer: false }
       });
     }
     const p = createPersonalizer({ model: bundled, aiOn: () => true });

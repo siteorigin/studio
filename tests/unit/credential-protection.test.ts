@@ -612,9 +612,9 @@ describe('encrypted credentials that are locked', () => {
     expect(raw()).toEqual(before);
 
     // Each provider with a key says so, with no key and no value; a local server that needs none is still asked. The
-    // free SiteOrigin tier takes no key, so locked keys say nothing about it (#3865).
+    // free SiteOrigin tier takes no key, so locked keys say nothing about it (#3865); until it opens it is coming soon.
     for (const p of await providerStatuses()) if (p.id !== 'siteorigin') expect(p.keysProblem).toMatch(/locked/);
-    expect((await providerStatuses()).find((p) => p.id === 'siteorigin')).toMatchObject({ configured: true });
+    expect((await providerStatuses()).find((p) => p.id === 'siteorigin')).toMatchObject({ configured: false, comingSoon: true });
     expect((await providerStatuses()).find((p) => p.id === 'siteorigin')).not.toHaveProperty('keysProblem');
     expect((await providerStatuses()).filter((p) => p.id === 'openai' || p.id === 'anthropic').map((p) => p.configured)).toEqual([
       false,

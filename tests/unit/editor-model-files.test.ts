@@ -33,11 +33,11 @@ const ignore = () => {};
 describe('the offline editor catalogue', () => {
   it('names the generation separately from size and keeps model and provider identifiers stable', () => {
     expect(STUDIO_ONE).toBe('Studio One');
-    expect(localStudentName('local-0.8b')).toBe('Studio One 0.8B');
-    expect(localStudentName('local-2b')).toBe('Studio One 2B');
+    expect(localStudentName('local-0.8b')).toBe('Studio One Small');
+    expect(localStudentName('local-2b')).toBe('Studio One Standard');
     expect(studentModel('local-0.8b')).toBe('siteorigin-qwen3.5-0.8b');
     expect(studentModel('local-2b')).toBe('siteorigin-qwen3.5-2b');
-    expect(localStudentName('local-4b')).toBe('Studio One 4B');
+    expect(localStudentName('local-4b')).toBe('Studio One Large');
     expect(studentModel('local-4b')).toBe('siteorigin-qwen3.5-4b');
     expect(SITEORIGIN_AI_MODEL).toMatchObject({ id: 'siteorigin-qwen4-35b-a3b', label: 'Studio Two' });
   });
@@ -251,7 +251,7 @@ describe('verified editor downloads', () => {
     expect(await store.inspect(plan)).toEqual({ installed: false, received: 0, update: true });
     fetchPart.mockClear();
     fetchPart.mockResolvedValueOnce(new Response(null, { status: 403 }));
-    await expect(store.install(plan, signal(), ignore)).rejects.toThrow(/preview/);
+    await expect(store.install(plan, signal(), ignore)).rejects.toThrow(/turned the request away/);
     expect(await readFile(join(prior, 'model.gguf'), 'utf8')).toBe('abcdefghij');
     expect(await readFile(join(prior, old.executable), 'utf8')).toBe('old');
     await expect(store.verify(old, signal())).rejects.toThrow(/repair/);
@@ -310,7 +310,7 @@ describe('verified editor downloads', () => {
   });
   it('does not keep retrying an unauthorized download or leak filesystem paths', async () => {
     fetchPart.mockResolvedValueOnce(new Response(null, { status: 403 }));
-    await expect(store.install(plan, signal(), ignore)).rejects.toThrow(/preview/);
+    await expect(store.install(plan, signal(), ignore)).rejects.toThrow(/turned the request away/);
     expect(fetchPart).toHaveBeenCalledTimes(1);
     expect(fileFailure({ code: 'ENOSPC' })).toContain('disk space');
     expect(fileFailure(new Error('/private/my-file'))).not.toContain('my-file');

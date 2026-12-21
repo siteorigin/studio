@@ -14,6 +14,15 @@ export function downloadSize(bytes: number): string {
   return Math.max(1, Math.round(bytes / 1e3)).toLocaleString() + ' KB';
 }
 
+/** Space still to free, rounded up in the unit it is shown in, so freeing what it says is always enough. */
+export function spaceSize(bytes: number): string {
+  if (bytes <= 0) return '0 MB';
+  if (bytes >= 100e9) return Math.ceil(bytes / 1e9).toLocaleString() + ' GB';
+  if (bytes >= 1e9)
+    return (Math.ceil(bytes / 1e8) / 10).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' GB';
+  return Math.max(1, Math.ceil(bytes / 1e6)).toLocaleString() + ' MB';
+}
+
 /** Whole percent done, never 100 until the last byte is in. */
 export function downloadPercent(received: number, bytes: number): number {
   if (bytes <= 0) return 0;

@@ -3862,7 +3862,8 @@
     align-items: center;
     gap: 8px;
     width: fit-content;
-    margin: -4px 0 0;
+    margin: -6px 0 0;
+    margin-inline-start: 10px;
     padding: 2px 0;
     border: 0;
     background: none;
