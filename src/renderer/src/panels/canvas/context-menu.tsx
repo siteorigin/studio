@@ -241,9 +241,9 @@ export function openCanvasContextMenu(
   const items = elementMenu(
     { ai: editWithAiOffered(shown), structure: structureOffered(shown) },
     {
-      // The bar the menu opens from already names its one element. With layers selected together, the menu acts on the
-      // one it names alone.
-      heading: trigger && !liveGroup() ? undefined : { heading: name },
+      // The bar the menu opens from already names its one element, unless the selection moved on while the menu waited to
+      // open. With layers selected together, the menu acts on the one it names alone.
+      heading: trigger && sameRef(getState().selection, ref) && !liveGroup() ? undefined : { heading: name },
       editText: editable ? [{ label: 'Edit text', icon: <Pencil />, onSelect: editText }] : [],
       entry: entryItems,
       selectParent: parent

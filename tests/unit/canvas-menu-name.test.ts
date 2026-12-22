@@ -22,6 +22,7 @@ let store: { setState: (p: Record<string, unknown>) => void };
 const state = createStarterState('business', 'Acme', false);
 const owner = { kind: 'page' as const, id: state.site.homePageId };
 const [first, second] = state.pages[owner.id].rootIds;
+const elsewhere = Object.values(state.pages).find((p) => p.id !== owner.id && p.rootIds.length > 1)!;
 const ref: ElementRef = { owner, instancePath: [], nodeId: first };
 
 beforeEach(async () => {
@@ -31,13 +32,13 @@ beforeEach(async () => {
 });
 
 /** The menu's items and accessible name, opened from the bar's More actions or by a right-click on the page. */
-function opened(from: 'bar' | 'page', layerSet: unknown = null): { items: Item[]; label: string } {
+function opened(from: 'bar' | 'page', layerSet: unknown = null, selection = ref): { items: Item[]; label: string } {
   store.setState({
     screen: 'editor',
     mode: 'edit',
     pageId: owner.id,
     snapshot: { state, revision: 1, workspaceKey: 'w1', readOnly: null } as unknown as ProjectSnapshot,
-    selection: ref,
+    selection,
     layerSet
   });
   const menu = {
@@ -79,15 +80,24 @@ describe('the name at the top of the canvas’s element menu (#7046)', () => {
     expect(bar.label).toBe(`${page.items[0].heading} actions`);
   });
 
-  it('stays from the bar with several layers selected together', () => {
-    const several = { owner, ids: [first, second], anchor: first };
+  it.each([
+    ['', { owner, ids: [first, second], anchor: first }],
+    [', one of them gone since', { owner, ids: [first, second, 'n_gone'], anchor: first }]
+  ])('stays from the bar with several layers selected together%s', (_why, several) => {
     expect(opened('bar', several).items[0].heading).toBe(opened('page').items[0].heading);
   });
 
   it.each([
-    ['are on another page', { owner: { kind: 'page', id: 'another' }, ids: [first, second], anchor: first }],
+    [
+      'are on another page',
+      { owner: { kind: 'page', id: elsewhere.id }, ids: elsewhere.rootIds.slice(0, 2), anchor: elsewhere.rootIds[0] }
+    ],
     ['are down to this one', { owner, ids: [first, 'n_gone'], anchor: first }]
   ])('is left out from the bar when the layers selected together %s', (_why, stale) => {
     expect(opened('bar', stale).items[0].heading).toBeUndefined();
+  });
+
+  it('stays when the selection moved on while the menu waited to open: the bar names another element by then', () => {
+    expect(opened('bar', null, { ...ref, nodeId: second }).items[0].heading).toBe(opened('page').items[0].heading);
   });
 });
