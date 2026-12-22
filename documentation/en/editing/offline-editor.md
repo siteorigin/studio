@@ -43,16 +43,20 @@ In **Settings**, open **Advanced model options** under **Studio One, on this com
 
 - **Memory target** guides the recommendation and automatic working memory. Choose a target in GB to leave room for other apps. The estimate covers the model and its helper. Your project and Studio need additional memory. Actual use can be higher.
 - **Model precision** sets how much space the model weights take. Try 6-bit first. Fewer bits usually save memory and disk space but can reduce accuracy. The options depend on your computer and model size. Changing this menu previews a download. Choose **Download**, then **Use for new chats** to switch. You can keep the previous version.
-- **Context window** sets how much the model can read and write in one step, including instructions, chat history, tool results and the reply. On Apple silicon, **Automatic** chooses 24K, 64K or 128K tokens based on available memory and your target. Choose up to 256K for a long document. A large limit leaves room for more material without filling that space on every edit. The Windows and Linux downloads have a fixed 24K window.
+- **Context window** sets how much the model can read and write in one step, including instructions, chat history, tool results and the reply. On Apple silicon Macs and x64 Windows PCs, **Automatic** chooses 24K, 64K or 128K tokens based on available memory and your target. Choose up to 256K for a long document. A large limit leaves room for more material without filling that space on every edit. The Linux download has a fixed 24K window.
 - **Working memory** controls how much of a request Studio processes at once. **Compact** uses smaller chunks and frees idle memory sooner. **Balanced** works well for most projects. **Fast** uses larger chunks and may speed up long requests when memory is available. A manual choice takes priority over your target. Changing the working buffers restarts a loaded model without downloading it again.
 
 ## Reuse a document in the same chat {#context}
 
-On an Apple silicon Mac, choose **Update** if it appears beside your downloaded model. Studio checks and reuses matching files. Keep **Thinking** off, paste the document once in **Ask**, then ask follow-up questions in the same chat. The first read can take minutes. **Reading your request** shows how much of the input the model has processed. The model may still need time to answer.
+On an Apple silicon Mac or x64 Windows PC, choose **Update** if it appears beside your downloaded model. Studio checks and reuses matching files. Keep **Thinking** off, paste the document once in **Ask**, then ask follow-up questions in the same chat. **Reading your request** shows how much of the input the model has processed. The model may still need time to answer.
 
-Studio keeps one active cache in memory. It can skip the parts at the start of a request that match what it has already read. Changing an early instruction or switching chats can mean reading everything again. Changing the window size or freeing memory clears the cache and keeps your saved chat.
+The first read can take minutes. Very long requests can reach the 30-minute time limit, especially on a CPU or a graphics card with limited memory. If that happens, try a smaller model, paste the relevant passages or select the section you want to edit.
 
-The number beside each window size estimates the memory needed for a full cache. With Studio One Large, that’s about 2.2 GB at 128K and 2.3 GB at 256K, in addition to the model and working memory. Studio compresses the cache more for very long requests, independently of the model precision you downloaded. This can affect accuracy. Use **Automatic** for everyday edits and check answers against the source.
+Studio keeps one active cache in memory. It can skip the parts at the start of a request that match what it has already read. Changing an early instruction or working in a different chat can mean reading everything again. Studio frees the cache after at most three minutes of inactivity, sooner when memory is low. Changing the window size or choosing **Free memory** also clears the cache. Your saved chat stays intact.
+
+The number beside each window size estimates how much memory to allow for the cache, in addition to the model and working memory. For Studio One Large on a Mac or a Windows GPU, allow about 2.2 GB at 128K and 2.3 GB at 256K. On a Windows CPU, allow up to 3.2 GB at either limit. Studio shows the CPU estimate until it knows which device will run the model.
+
+Short edits use less memory. Studio can compress the cache more for very long requests or to fit the graphics card, independently of the model precision you downloaded. This can affect accuracy. Use **Automatic** for everyday edits and check answers against the source.
 
 Studio keeps your chosen model when the recommendation changes. Use **Free memory** if another app needs the space.
 

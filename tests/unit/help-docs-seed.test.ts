@@ -85,7 +85,8 @@ describe('the shipped Help source', () => {
       'Memory target',
       'Context window',
       '256K',
-      'Windows and Linux downloads have a fixed 24K window',
+      'Apple silicon Macs and x64 Windows PCs',
+      'Linux download has a fixed 24K window',
       'Working memory',
       'Model precision',
       'Compact',
@@ -95,7 +96,17 @@ describe('the shipped Help source', () => {
     ])
       expect(controls).toContain(term);
     const cache = section('editing.offline-editor#context').text;
-    for (const phrase of ['Apple silicon', 'Reading your request', 'one active cache', '2.2 GB at 128K', '2.3 GB at 256K'])
+    for (const phrase of [
+      'Apple silicon',
+      'Windows',
+      'Reading your request',
+      'one active cache',
+      'three minutes of inactivity',
+      '2.2 GB at 128K',
+      '2.3 GB at 256K',
+      '3.2 GB',
+      'Windows CPU'
+    ])
       expect(cache).toContain(phrase);
     const advice = section('editing.offline-editor#advice').text;
     for (const term of ['Off', 'OpenAI', 'files', 'question', 'Low', 'High']) expect(advice).toContain(term);

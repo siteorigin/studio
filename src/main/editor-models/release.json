@@ -1,7 +1,8 @@
 {
-  "release": "qwen35-studio-5",
+  "release": "qwen35-studio-6",
   "longContext": [
-    "darwin-arm64"
+    "darwin-arm64",
+    "win32-x64"
   ],
   "block": 67108864,
   "shared": [
@@ -32,8 +33,8 @@
     "win32-x64": [
       {
         "name": "studio-gguf.exe",
-        "bytes": 380928,
-        "sha256": "ec99a0cc5d4e6478de281753e15e8cf0e22217b645c11af2dc0e1a671d00ffef"
+        "bytes": 390144,
+        "sha256": "6f00b1cdfce78ca843c9c2743fa714d9bbb2ac4fc76999c041cc1a6e39bb68d3"
       },
       {
         "name": "ggml.dll",
