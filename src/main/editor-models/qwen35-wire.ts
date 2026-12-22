@@ -13,7 +13,8 @@ export const QWEN35_EOT = 248044;
 const END = '<|im_end|>\n';
 const THINK = '<|im_start|>assistant\n<think>\n';
 const PREFIX = THINK + '\n</think>\n\n';
-const TOOL_START = '<|im_start|>system\n# Tools\n\nYou have access to the following functions:\n\n<tools>';
+const SYSTEM = '<|im_start|>system\n';
+const TOOL_START = '# Tools\n\nYou have access to the following functions:\n\n<tools>';
 // The static tool block is native template text, including its exact line breaks.
 const TOOL_END =
   '\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>';
@@ -63,8 +64,22 @@ function argumentText(x: unknown) {
   return typeof x === 'string' ? x : toJson(x);
 }
 
-export function renderToolPrefix(tools: WireTool[]) {
+function definitions(tools: WireTool[]) {
   return TOOL_START + tools.map((tool) => '\n' + toJson(tool)).join('');
+}
+
+export function renderToolPrefix(tools: WireTool[]) {
+  return SYSTEM + definitions(tools);
+}
+
+// Preserve the reference template for ordinary requests. A very long
+// system message can push the tool instructions out of the model's reach.
+// Keep the same block in the same role, close to the user. The stable
+// material then remains reusable even when the next step adds a tool.
+export function trailingToolMenu({ messages, tools }: DevicePrompt): string | undefined {
+  const first = messages[0];
+  if (tools.length && first?.role === 'system' && trim(first.content).length >= 65_536)
+    return '\n\n' + definitions(tools) + '\n</tools>' + TOOL_END;
 }
 
 export function renderQwen35Prompt({ messages, tools, image, thinking }: DevicePrompt): string {
@@ -77,12 +92,14 @@ export function renderQwen35Prompt({ messages, tools, image, thinking }: DeviceP
   });
   assert(lastUser >= 0);
   const out: string[] = [];
-  if (tools.length) {
+  const menu = trailingToolMenu({ messages, tools });
+  if (menu && system) out.push(SYSTEM, system, menu, END);
+  else if (tools.length) {
     out.push(renderToolPrefix(tools));
     out.push('\n</tools>', TOOL_END);
     if (system) out.push('\n\n', system);
     out.push(END);
-  } else if (system !== undefined) out.push('<|im_start|>system\n', system, END);
+  } else if (system !== undefined) out.push(SYSTEM, system, END);
 
   for (const [i, m] of messages.entries()) {
     const text = trim(m.content);

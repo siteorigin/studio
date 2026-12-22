@@ -28,6 +28,8 @@ Use the selected text or style tools for a first test. Confirm the target on the
 
 For offline trials leave design advice off. A user who chooses a design adviser must still review an individual question and the proposed files before sending them. Never enable that path for an offline benchmark. A local model failing to start or running out of context does not authorize a hosted retry.
 
+The wire format keeps the reference Qwen template for ordinary prompts. For system messages of 65,536 characters or more, Studio puts the same function definitions and calling instructions at the end of the system message so they stay close to the conversation. A change to the tool menu can then reuse the preceding system text. Pasted user text stays in its own role.
+
 ## Building helpers
 
 Build from a clean copy of each source directory in a fresh scratch folder under `.tmp/`. Avoid local paths in binaries. Inspect the artifacts and dependencies, review the notices, and sign the final bytes before hashing. These builds are for development. A production release still needs its platform code signing, notarization where applicable and packaged testing.

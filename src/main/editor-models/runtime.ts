@@ -12,7 +12,7 @@ import type { EditorFiles } from './files';
 import { EDITOR_CONTEXT, EDITOR_OUTPUT } from '@shared/editor-models';
 import { editorIdleDelay, editorMemory } from './memory';
 import { openNative, type NativeReply, type NativeSession, type ToolContext } from './native';
-import { QWEN35_EOS, parseQwen35Reply, Qwen35WireError, renderQwen35Prompt, renderToolPrefix } from './qwen35-wire';
+import { QWEN35_EOS, parseQwen35Reply, Qwen35WireError, renderQwen35Prompt, renderToolPrefix, trailingToolMenu } from './qwen35-wire';
 
 type Tokens = typeof import('../thread-tasks/editor-tokens').default;
 export interface LoadedEditor extends LoadedStudent {
@@ -240,9 +240,16 @@ export class EditorRuntime implements LoadedEditor {
           const ids = await this.tokens(signal, { encode: suffix });
           if (Array.isArray(ids)) checkpoint = Math.max(checkpoint, end - ids.length - 1);
         }
-        // For short edits, wireOrder keeps existing tools ahead of newly
-        // opened ones, with the shrinking request_tools menu at the end.
-        if (checkpoint < 1024 && prompt.length >= 1024 && prompt.length <= EDITOR_CONTEXT && input.tools.length) {
+        const tail = trailingToolMenu(input);
+        if (tail) {
+          const systemEnd = prompt.indexOf(QWEN35_EOS);
+          if (systemEnd > 0 && checkpoint <= systemEnd + 1) {
+            const ids = await this.tokens(signal, { encode: tail });
+            if (Array.isArray(ids) && ids.length + 1 < systemEnd) checkpoint = systemEnd - ids.length - 1;
+          }
+        } else if (checkpoint < 1024 && prompt.length >= 1024 && prompt.length <= EDITOR_CONTEXT && input.tools.length) {
+          // For short edits, wireOrder keeps existing tools ahead of newly
+          // opened ones, with the shrinking request_tools menu at the end.
           const menu = input.tools.at(-1)?.function.name === 'request_tools' ? input.tools.slice(0, -1) : input.tools;
           const ids = await this.tokens(signal, { encode: renderToolPrefix(menu) });
           if (Array.isArray(ids) && ids.length < prompt.length) checkpoint = ids.length;

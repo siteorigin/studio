@@ -68,6 +68,24 @@ test('uses one native template for previous and current user turns and grouped t
   );
 });
 
+test('keeps long system material ahead of a changing tool menu in the same role', () => {
+  const content = 'Current menu and prices.\n'.repeat(3000).trim();
+  const user = { role: 'user' as const, content: 'Which items are for lunch?' };
+  const messages: DevicePrompt['messages'] = [{ role: 'system', content: ' ' + content + '\n' }, user];
+  const first = renderQwen35Prompt({ messages, tools: prompt.tools });
+  const head = '<|im_start|>system\n';
+  const reference = renderQwen35Prompt({ messages: [user], tools: prompt.tools });
+  assert.equal(first, head + content + '\n\n' + reference.slice(head.length));
+  const next = renderQwen35Prompt({ messages, tools: [...prompt.tools, ...prompt.tools] });
+  assert.ok(next.startsWith(head + content + '\n\n# Tools\n'));
+  assert.equal(
+    renderQwen35Prompt({ messages, tools: [] }),
+    head + content + '<|im_end|>\n' + renderQwen35Prompt({ messages: [user], tools: [] })
+  );
+  const pasted = renderQwen35Prompt({ messages: [{ ...user, content }], tools: prompt.tools });
+  assert.equal(pasted, reference.replace(user.content, content));
+});
+
 const field = (key: string, value: string) => '<parameter=' + key + '>\n' + value + '\n</parameter>\n';
 const call = (body: string, name = 'f') => '<tool_call>\n<function=' + name + '>\n' + body + '</function>\n</tool_call>';
 

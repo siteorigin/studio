@@ -599,6 +599,30 @@ describe('the token pipe to a verified native model', () => {
     }
   });
 
+  it('keeps the long system prefix reusable when the tool menu changes, without counting the whole prompt twice', async () => {
+    const { runtime, open, encode } = setup(30_000, { ...plan, windowTokens: 131072 });
+    const engine = mockNative('mlx');
+    engine.supportsToolContext = engine.supportsChatContext = true;
+    open.mockResolvedValue(engine);
+    const ask: DeviceInput = { ...input(), localChat: { opening: {}, id: 'a', ask: true } };
+    ask.tools.push({ type: 'function', function: { name: 'read_page', description: 'Read a page.', parameters: {} } });
+    ask.messages.unshift({ role: 'system', content: 'Read only.\n'.repeat(20000) });
+    const block = Array<number>(320).fill(3);
+    const ids = [...Array<number>(66000).fill(1), ...block, 248046, 198, 248045, 2, 248046, 198, 248045, 77091, 198];
+    encode.mockReturnValueOnce(ids).mockReturnValueOnce(block);
+    try {
+      await collect(runtime.generate(ask, signal()));
+      expect(engine.generate.mock.calls[0].slice(3)).toEqual(['start', 65999]);
+      expect(encode).toHaveBeenCalledTimes(2);
+      const menu = encode.mock.calls[1][0];
+      expect(menu).toMatch(/^\n\n# Tools\n/);
+      expect(menu).not.toContain('Read only.');
+      expect(encode.mock.calls[0][0]).toContain(menu + '<|im_end|>\n');
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it.each([1600, 65_000])('keeps completed chat history ahead of changing editor context at %i tokens', async (n) => {
     const { runtime, open, encode } = setup(30_000, { ...plan, windowTokens: 131072 });
     const engine = mockNative('mlx');
