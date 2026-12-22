@@ -136,16 +136,20 @@ constexpr int split_gpu_layers(uint32_t size, int layers, int loaded, uint64_t r
     return 0;
 }
 
-// If 256K would force attention onto the CPU, give material just over
-// 128K the largest allocation that can keep GPU attention on the device.
-// Pick one extra size per load so a follow-up keeps the same allocation.
+// Use one extra allocation size above 128K when it keeps attention on the
+// GPU. If 256K fits only by moving recurrent blocks to the CPU, 224K saves
+// 288 MiB on Large. That covers all three blocks at our budget of 79 MiB
+// each, so shorter prompts can keep every transformer block on the GPU.
 constexpr uint32_t resident_window(int layers, int loaded, uint64_t remaining, bool host_output) {
     if (!loaded || !remaining)
         return window;
-    for (uint32_t size = window; size > 131072; size -= 32768)
-        if (cache_plan(size, layers, 256, remaining, host_output).device ||
-            split_gpu_layers(size, layers, loaded, remaining, host_output))
+    for (uint32_t size = window; size > 131072; size -= 32768) {
+        if (cache_plan(size, layers, 256, remaining, host_output).device)
             return size;
+        const int split = split_gpu_layers(size, layers, loaded, remaining, host_output);
+        if (split)
+            return size == window && split < 33 ? window - 32768 : size;
+    }
     return window;
 }
 
@@ -166,7 +170,13 @@ static_assert(cache_plan(window, 32, 256, 2516 * MiB, true).micro == 64);
 static_assert(cache_plan(window, 32, 256, 2516 * MiB, true).device);
 static_assert(!cache_plan(window, 32, 256, 2495 * MiB, true).device);
 static_assert(resident_window(32, 23, 1518 * MiB, true) == 160 * 1024);
-static_assert(resident_window(32, 99, 1843 * MiB, false) == window);
+static_assert(resident_window(32, 99, 1843 * MiB, false) == 224 * 1024);
+static_assert(split_gpu_layers(224 * 1024, 32, 99, 1843 * MiB) == 33);
+static_assert(split_gpu_layers(224 * 1024, 32, 99, 1762 * MiB) == 33);
+static_assert(resident_window(32, 99, 1999 * MiB, false) == window);
+static_assert(resident_window(32, 33, 2400 * MiB, true) == 224 * 1024);
+static_assert(resident_window(32, 33, 2496 * MiB, true) == window);
+static_assert(capacity(224 * 1024, 224 * 1024) == 224 * 1024 && capacity(224 * 1024 + 1, 224 * 1024) == window);
 static_assert(resident_window(32, 99, 1420 * MiB, false) == 192 * 1024);
 static_assert(resident_window(32, 99, 1580 * MiB, false) == 224 * 1024);
 static_assert(resident_window(32, 99, 700 * MiB, false) == window);
@@ -455,17 +465,15 @@ void serve(const std::filesystem::path &path, bool cpu, int micro_batch) {
     };
     Model model = load();
     const auto layers = llama_model_n_layer(model.get());
-    const auto resident = resident_window(layers, offload.layers, gpu_budget(gpu).value_or(0), offload.host_output);
+    const auto initial = gpu_budget(gpu).value_or(0);
+    const auto resident = resident_window(layers, offload.layers, initial, offload.host_output);
     const auto allocate = [&](uint32_t size) {
         auto budget = gpu_budget(gpu);
-        int placement = normal;
-        if (size == resident) {
-            const auto suggested = split == normal
-                                       ? split_gpu_layers(size, layers, offload.layers, budget.value_or(0), offload.host_output)
-                                       : split;
-            if (suggested)
-                placement = suggested;
-        }
+        // Price both long allocations against the normal placement. Once
+        // split, the live budget already includes the space we recovered.
+        const auto available = split == normal ? budget.value_or(0) : initial;
+        const auto suggested = split_gpu_layers(size, layers, offload.layers, available, offload.host_output);
+        const int placement = suggested ? suggested : normal;
         if (placement != split) {
             // The old context is already gone. Never keep two sets of
             // weights. Return to normal placement on the next short edit.
