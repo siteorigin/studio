@@ -1307,6 +1307,31 @@ describe('SiteOrigin Studio’s own model loader', () => {
     return { session, id, send, before, text, media, stats, insert };
   }
 
+  it('reads a uniquely named list before inference and specifies every column in the replacement', async () => {
+    const { session, id, send, before, stats } = await localListEntry();
+    const rows = ['designer', 'studios', 'projects'].map((label, i) => ({ value: String(i + 1), unit: '', label, context: '' }));
+    const { bodies, undo } = await send(
+      'Replace only the ' + stats.props.heading + ' items with: 1 designer; 2 studios; 3 projects.',
+      { scope: 'page' },
+      [{ id: 'write', name: 'edit_section', args: { nodeId: stats.id, field: 'items', action: 'set', values: { rows } } }],
+      'completed',
+      'Saved the three figures.',
+      () => 'Remove content'
+    );
+    expect(bodies[0].messages.at(-2)).toMatchObject({
+      role: 'assistant',
+      tool_calls: [{ function: { name: 'read_page', arguments: { pageId: id, nodeId: stats.id } } }]
+    });
+    expect(bodies[0].messages.at(-1)).toMatchObject({ role: 'tool', name: 'read_page' });
+    expect(bodies[0].tools.map((t) => t.function.name)).toEqual(['edit_section']);
+    expect(bodies[0].tools[0].function.description).toContain('value, unit, label, context');
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1].messages.at(-1)).toMatchObject({ role: 'tool', name: 'edit_section', tool_call_id: 'write' });
+    expect(session.state.pages[id].nodes[stats.id]).toMatchObject({ props: { items: rows } });
+    await undo();
+    expect(session.state).toEqual(before);
+  });
+
   it('recovers when a local model tries to insert a quoted point twice into the wrong list', async () => {
     const { session, id, send, before, text, media, stats, insert } = await localListEntry();
     const { bodies, undo } = await send('Onder “' + media.props.heading + '”, voeg hierdie punt by. “' + text + '”', { scope: 'site' }, [

@@ -18,7 +18,7 @@ import {
 } from '@agent/section-edit';
 import { starterPartMarks } from '@shared/starter-parts';
 import { fieldQuotes, quotedReplacement } from '@agent/quoted-text';
-import { itemPositionHint, quotedItem, listRewrite } from '@agent/local-items';
+import { itemPositionHint, quotedItem, listRewrite, namedList } from '@agent/local-items';
 import { newMacroMemory } from '@agent/macros';
 import { executeTool, type ToolHost } from '@agent/tools';
 import type { CanonicalItem } from '@agent/types';
@@ -1557,6 +1557,30 @@ describe('local edits to component copy', () => {
     const rename = (old: string) => quotedItem(state, read.pageId, node.id, 'Change the item name “' + old + '” to “Pasta”.');
     expect(rename(String(list[0].text))).toMatchObject({ field: 'points.text', item: 1 });
     expect(rename('$1')).toBeUndefined();
+  });
+
+  it('only routes a list read for an unambiguous editable section and requires the complete result for a write', async () => {
+    const { host, node, history, list } = await example();
+    const read = latestSectionRead(history)!;
+    const request = 'Replace only the ' + node.props.heading + ' points with: Pasta; Cake; Coffee.';
+    const state = host.state();
+    const target = () => namedList(state, read.pageId, request);
+    expect(target()?.node.id).toBe(node.id);
+    expect(namedList(state, read.pageId, 'Do not ' + request)).toBeUndefined();
+    expect(namedList(state, read.pageId, request.replace('; Coffee', ''))).toBeUndefined();
+    const props = read.props.get(node.id)!;
+    for (const points of [list.slice(1), list.toReversed(), [{ ...list[0], text: 'Changed' }, ...list.slice(1)]]) {
+      const partial = { ...read, props: new Map([[node.id, { ...props, points }]]) };
+      expect(listRewrite(state, partial, request)).toBeUndefined();
+    }
+    node.locked = true;
+    expect(target()).toBeUndefined();
+    delete node.locked;
+    expect(target()?.node.id).toBe(node.id);
+    const other = Object.values(state.pages[read.pageId].nodes).find((n): n is InstanceNode => n.kind === 'instance' && n.id !== node.id)!;
+    other.props.heading = String(node.props.heading).toUpperCase() + '!';
+    expect(target()).toBeUndefined();
+    expect(listRewrite(state, read, request)).toBeUndefined();
   });
 
   it('requires a named complete replacement and validates every row before writing once', async () => {

@@ -1,6 +1,7 @@
 /** A name can occur in a list entry as well as a section, for example in
  * the organisation after a person's role. Treat a single match as evidence
  * to show, never as permission to move or rewrite anything. */
+import { contentModeOn } from '@pipeline/content-mode';
 import { maskCode } from '@shared/chat-mentions';
 import { placementItems } from '@shared/item-styles';
 import type { ListProp, ProjectState } from '@shared/types';
@@ -149,28 +150,20 @@ export function quotedItem(state: ProjectState, pageId: string, nodeId: string, 
   return match;
 }
 
-/** Whole-list replacement is opt-in. Require the named section, an explicit
- * replacement with supplied rows, and the full current plain-text list.
- * Never apply this shorthand to feeds, links, media or styled rows. */
-export function listRewrite(state: ProjectState, read: SectionRead, request: string) {
-  if (read.shared || read.wholePage || read.props.size !== 1 || maskCode(request) !== request) return;
+/** Locate one explicitly named plain-text list for a read. Never route this
+ * shorthand to feeds, links, media or styled rows. */
+export function namedList(state: ProjectState, pageId: string, request: string) {
   const match =
     /(?:^|[.!?]\s+)(?:please )?replace (?:only )?(?:the )?([^.!?:\n]{1,80}?) (items|rows|points|entries) with:\s*([^\n]+)/i.exec(request);
-  if (!match || !/;.*;/.test(match[3])) return;
-  const [[nodeId, props]] = read.props;
-  const page = state.pages[read.pageId];
-  const node = page?.nodes[nodeId];
-  if (
-    node?.kind !== 'instance' ||
-    node.locked ||
-    node.itemOverrides ||
-    typeof props.heading !== 'string' ||
-    !words(match[1]) ||
-    words(match[1]) !== words(props.heading) ||
-    node.props.heading !== props.heading ||
-    Object.values(page.nodes).some((other) => other !== node && other.kind === 'instance' && other.props.heading === props.heading)
-  )
-    return;
+  if (!match || !/;.*;/.test(match[3]) || contentModeOn(state) || maskCode(request) !== request) return;
+  const heading = words(match[1]);
+  const page = state.pages[pageId];
+  if (!heading || !page) return;
+  const matches = Object.values(page.nodes).filter(
+    (n) => n.kind === 'instance' && typeof n.props.heading === 'string' && words(n.props.heading) === heading
+  );
+  const [node] = matches;
+  if (matches.length !== 1 || node.kind !== 'instance' || node.locked || node.itemOverrides) return;
   const def = state.components[node.definitionId];
   const field = match[2].toLowerCase();
   const list = def?.properties[field];
@@ -183,14 +176,24 @@ export function listRewrite(state: ProjectState, read: SectionRead, request: str
     return;
   const fields = Object.keys(list.fields);
   const rows = placementItems(def, node, field);
-  const shown = props[field];
+  if (!fields.length || !rows.length || rows.some((r) => fields.some((k) => typeof r[k] !== 'string'))) return;
+  return { node, field, fields, rows };
+}
+
+/** Require a complete and current read of the same list before offering a write. */
+export function listRewrite(state: ProjectState, read: SectionRead, request: string) {
+  if (read.shared || read.wholePage || read.props.size !== 1) return;
+  const target = namedList(state, read.pageId, request);
+  if (!target) return;
+  const { node, field, fields, rows } = target;
+  const props = read.props.get(node.id);
+  const shown = props?.[field];
   if (
-    !fields.length ||
-    !rows.length ||
+    props?.heading !== node.props.heading ||
     !Array.isArray(shown) ||
     rows.length !== shown.length ||
-    rows.some((r, i) => shown[i]?.id !== r.id || fields.some((k) => typeof r[k] !== 'string' || shown[i][k] !== r[k]))
+    rows.some((r, i) => shown[i]?.id !== r.id || fields.some((k) => shown[i][k] !== r[k]))
   )
     return;
-  return { nodeId, field, fields };
+  return { nodeId: node.id, field, fields };
 }

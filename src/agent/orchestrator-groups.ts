@@ -3,7 +3,7 @@ import { turnSteers } from '@shared/api';
 import { CONTINUE } from '@shared/chat-route';
 import { draftFromBrief, revisingDraft } from './device-answer';
 import { designStep } from './device-advice';
-import { itemPositionHint, listRewrite, quotedItem } from './local-items';
+import { itemPositionHint, listRewrite, namedList, quotedItem } from './local-items';
 import { copyOnly, requestedCopy, requestedOpening, starterRewrite } from './paragraph';
 import { quotedPassages, quotedReplacement } from './quoted-text';
 import { buttonRequest, phoneStackRequest } from './selection';
@@ -792,17 +792,17 @@ export function runTools(attempt: RunAttempt): RunTools {
       const { selected, userMsg, session } = attempt;
       const item =
         selected?.partId && selected.owner.kind === 'page' && quotedItem(session.state, selected.owner.id, selected.nodeId, userMsg.text);
-      const hero = authority.kind === 'page' && heroEdit(session.state, authority.pageId, userMsg.text);
+      const pageId = authority.kind === 'page' ? authority.pageId : undefined;
+      const hero = pageId ? heroEdit(session.state, pageId, userMsg.text) : undefined;
+      const nodeId = hero?.nodeId ?? (pageId && !selected ? namedList(session.state, pageId, userMsg.text)?.node.id : undefined);
       const target =
-        item && selected
-          ? { pageId: selected.owner.id, nodeId: item.nodeId }
-          : hero && authority.kind === 'page'
-            ? { pageId: authority.pageId, nodeId: hero.nodeId }
-            : undefined;
+        item && selected ? { pageId: selected.owner.id, nodeId: item.nodeId } : pageId && nodeId ? { pageId, nodeId } : undefined;
       if (target) {
         const description = item
           ? 'Read the selected section to locate the quoted item.'
-          : 'Read the hero to check its heading and local color controls.';
+          : hero
+            ? 'Read the hero to check its heading and local color controls.'
+            : 'Read the named list to check its rows and fields.';
         const properties = { pageId: { type: 'string', enum: [target.pageId] }, nodeId: { type: 'string', enum: [target.nodeId] } };
         return {
           ...actual,
@@ -838,8 +838,8 @@ export function runTools(attempt: RunAttempt): RunTools {
       }
       if (read.listRewrite) {
         const { nodeId, field, fields } = read.listRewrite;
-        const description =
-          'Replace this entire list in one call. Send all new rows in order in values.rows. Include every field on each row, using empty strings for unspecified details. Omit IDs.';
+        const keys = fields.length === 1 ? `the ${fields[0]} key` : `all ${fields.length} keys (${fields.join(', ')})`;
+        const description = `Replace the entire list in one call. Send all new rows in order in values.rows. Omit IDs. Each row must include ${keys} even if a value is empty. Use "" for missing details.`;
         const row = requiredFields(Object.fromEntries(fields.map((k) => [k, { type: 'string' }])));
         const form = sectionForm(description, {
           nodeId: { type: 'string', enum: [nodeId] },
