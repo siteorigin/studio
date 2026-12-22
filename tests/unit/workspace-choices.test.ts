@@ -178,7 +178,7 @@ describe('Save', () => {
     await tick();
     flushes[0]?.resolve(true);
     await done;
-    expect(notices()).toEqual(['ENOSPC: no space left on device']);
+    expect(notices()).toEqual(['Your disk is full. Free up some space and try again.']);
   });
 
   it('says nothing when a change started while it waited is still on its way, or is being typed', async () => {
