@@ -64,18 +64,17 @@ The writer generates `count` author requests per situation for the fixture, into
 | `locked-edit`        | Change Home around protected sections on `locked-v1`      | `fast`       | never             |
 | `conflict-edit`      | Work around a conflict with a permitted alternative       | `fast`       | never             |
 | `missing-input`      | Handle missing details without guessing                   | `fast`       | never             |
-| `feature-limits`     | How a feature behaves at its limits (Ask mode)            | `fast`       | never             |
 | `image-edit`         | Update one use of a library picture on `media-v1`          | `fast`       | never             |
 | `journal-edit`       | Update an existing article on `journal-v1`                | `fast`       | never             |
 | `simple-edit`        | One small, fully specified change                         | `fast`       | never             |
 | `specified-style`    | An exactly specified style change                         | `fast`       | never             |
 | `question`           | A question that needs no change (run it with `ask: true`) | `fast`       | never             |
-| `studio-help`        | How to do something in Studio (Ask mode)                  | `fast`       | never             |
+| `help-handoff`       | Hand off a Studio how-to question in Ask mode             | `fast`       | never             |
 | `theme-discovery`    | Recommend site kits from the Welcome search results       | `fast`       | never             |
 | `theme-mixed`        | Select kits for a brief with technical or mixed needs     | `fast`       | never             |
 | `theme-clarify`      | Ask what an underspecified new site is for                | `fast`       | never             |
 | `welcome-editor`     | Refer actual changes of an existing site to its editor    | `fast`       | never             |
-| `welcome-help`       | Refer product support on Welcome                          | `fast`       | never             |
+| `welcome-help`       | Hand off a Studio how-to question on Welcome              | `fast`       | never             |
 | `project-find`       | List or find existing projects without opening them       | `fast`       | never             |
 | `project-open`       | Open a named project or one known by description          | `fast`       | never             |
 | `project-recent`     | List, then reopen the newest or pinned project             | `fast`       | never             |
@@ -114,8 +113,12 @@ used for a relative request, support the choice without any private retry hint.
 
 Use a project fixture for `base-off-topic`, `base-off-topic-ask` and `website-content`.
 Check against real edits and web development questions before interpreting the refusal results.
-These are separate surfaces. The editor supports project changes, Help and content work that the
-finder correctly refers elsewhere. Keep the categories in `meta.trainingTask` out of the model's
+Both surfaces can refer Studio how-to questions to SiteOrigin Help. In `help-handoff` and `welcome-help`,
+accept one `ask_siteorigin_help` call with `{}`, no assistant text and a successful receipt from the stand-in.
+Keep manual searches, article content and service answers out of training. Measure handoffs separately
+from editing. Check mistaken calls on questions the project itself answers.
+The editor supports project changes and content work that the finder correctly refers elsewhere.
+Keep the categories in `meta.trainingTask` out of the model's
 messages. A judged referral is a positive example of an appropriate response. Never turn a failed
 attempt into an example of what the model should say.
 
@@ -222,5 +225,5 @@ A run that fails with a host's credit or rate error (`402`, `Credit limit exceed
 
 ## Checking the machinery
 
-- The judge reads complete page, layout, component, collection, inspection, validation, Studio Help and consultation evidence. It also sees complete site text search and replacement, entry, author read, version list and review, SEO audit, field location and unresolved Shopify binding results. In Ask mode both reviews also see the full `read_project` results. Edit reviews retain page and shared header and footer lists from project reads even when the catalogue is clipped. Other tool results are clipped at 2,500 characters.
+- The judge reads complete page, layout, component, collection, inspection, validation, Help handoff and consultation evidence. It also sees complete site text search and replacement, entry, author read, version list and review, SEO audit, field location and unresolved Shopify binding results. In Ask mode both reviews also see the full `read_project` results. Edit reviews retain page and shared header and footer lists from project reads even when the catalogue is clipped. Other tool results are clipped at 2,500 characters.
 - `npm run eval:agent` benchmarks a teacher model against the 23 cases without recording anything; never train on those cases.

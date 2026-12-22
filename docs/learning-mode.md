@@ -173,8 +173,8 @@ for either fixture. The driver loads the signed catalogue in an isolated profile
 Welcome composer. It compares rendered theme and kit IDs, titles and order with the recommendations. The attempt’s `projects/` file
 contains a catalogue inventory, the recommended themes and kits and any author brief. No site is created.
 Hosted Welcome and its teacher offer `search_designs`, `read_design`, `recommend_designs` and
-`find_projects`. The same restriction applies when dispatching a tool. General Welcome
-assistants can also offer Studio Help. The hosted service receives the
+`find_projects`. With SiteOrigin Help available they also offer `ask_siteorigin_help`.
+The same restriction applies when dispatching a tool. The hosted service receives the
 [theme finder routing hint](hosted-ai.md) separately from the conversation.
 
 The hosted Welcome answer combines every nonempty assistant text segment for the current
@@ -210,8 +210,7 @@ error. A name or description search orders results by match quality. Its `recenc
 field gives the position on the whole list, with 1 being the most recently opened.
 For a missing name, a second complete list can corroborate a zero-match response.
 The original search must remain available because the list omits descriptions.
-When preparing Welcome data, keep older Help-enabled, design-only and pilot
-contracts separate from recordings made with the current four tools.
+Keep older manual-search, design-only and pilot recordings out of new Welcome collections.
 
 Once a design search finds a match, the chat reserves a call for recommendations.
 After three calls the assistant gets a count of the
@@ -508,7 +507,7 @@ These commands print plans. Inspect each plan before repeating with `--live`, th
 ```sh
 npm run learning:tasks -- --situations folder-page --page-folder trail-notes --fixture blank-v1 --count 1 --name folder
 npm run learning:tasks -- --situations folder-site --page-folder craft-studio --fixture blank-v1 --count 1 --name site
-npm run learning:tasks -- --situations base-off-topic,base-off-topic-ask,website-content,studio-help --topic civics --fixture business-v1 --count 1 --name civic-editor
+npm run learning:tasks -- --situations base-off-topic,base-off-topic-ask,website-content,help-handoff --topic civics --fixture business-v1 --count 1 --name civic-editor
 npm run learning:tasks -- --situations welcome-off-topic,theme-mixed --topic civics --fixture welcome --count 1 --name civic-welcome
 ```
 
@@ -521,9 +520,21 @@ OpenAI's or Anthropic's. `npm run learning:tasks -- --situations <name,…> --co
 Fireworks write `n` requests for each situation in `scripts/learning/situations.ts` (a page designed, a section
 redesigned, a reusable component, a simple edit and so on), grounded in what the fixture holds, into a task file in
 `.tmp/teacher-tasks/`: each with its situation's teacher mode and no frontier access, for the operator to allocate.
-Three situations use the editor in read-only Ask mode. `question` asks what is already on the site.
-`studio-help` asks how the owner can do something. Check the Studio Help results behind setup advice
-and any project evidence behind statements about the current site. `feature-limits` asks about combinations where support may be conditional. These questions have no frontier access.
+Three situations use the editor in read-only Ask mode. `question` asks what is already on the site and needs project evidence.
+`base-off-topic-ask` calls for a short redirect. `help-handoff` asks how to use Studio or what it supports.
+These questions have no frontier access.
+
+#### Teaching the assistant when to call Help
+
+Use `help-handoff` in the editor and `welcome-help` on Welcome. A successful example has exactly one
+assistant turn calling `ask_siteorigin_help` with `{}`, no assistant prose and a successful handoff receipt.
+The automated teacher uses a stand-in that acknowledges the call. The [documentation question service](documentation-question-api.md)
+is never needed for collection. The author’s question, tool choice and receipt are enough to review the decision.
+Exclude searches, manual text, generated instructions and service replies from training. Export rejects runs with
+retired Help tools and checks the entire run for a valid, labelled handoff.
+
+Report correct handoffs separately from editing and site questions. Also count mistaken calls on those requests.
+Test the documentation service independently. A network outage does not change whether the model chose the right tool.
 
 For maintenance work, use `business-v1`, `studio-v1`, `media-v1`, `journal-v1` or `custom-v1` with the following situations.
 These are editing requests. The writer asks for specific changes in the project without publishing the site.
@@ -545,7 +556,7 @@ Like simple edits, they need no frontier consultation.
 | `journal-edit`     | Use `journal-v1` only. Check the edited record, publication state and unrelated text against the original.                                 |
 
 The writer refuses these situations for an empty starter and requires the matching starter for article, picture and protected edits.
-If an author asks how to use a control, check the manual for that control. A field missing from a placement
+If an author asks how to use a control, check the handoff to SiteOrigin Help. A field missing from a placement
 does not establish whether the product supports it. A list of components alone says nothing about a live connection.
 
 Choose `--fixture business-v1` (the default), `--fixture blank-v1` (an empty Home page, header and footer),
@@ -779,7 +790,7 @@ the run it undid, so a recording can show a run as kept that a later chat took b
 An export without verdicts holds candidates. Each candidate receives two separate reviews under the same rubric.
 Both calls see the same request, scope, editor context, complete changes, page and layout information,
 component and collection evidence, inspection results, preview validation for every measured page,
-consultations, Studio Help search and section results, and the final reply. For maintenance work this includes
+consultations, any Help handoff receipt and the final reply. For maintenance work this includes
 full text search and replacement results, entry reads and writes, author reads, version lists and comparisons,
 SEO audits, field locations and unresolved Shopify bindings. In Ask mode both reviews also see the full `read_project` results. Edit reviews retain page and shared header and footer lists from project reads even when the catalogue is clipped.
 Other tool results are clipped at 2,500 characters. The first review checks the work against the request. The second uses an expanded checklist to cross-check the evidence, including
@@ -816,8 +827,8 @@ needs complete coverage. Downloadable kits can lack an inventory of their compon
 whether an absence claim is actually verifiable. A local call limit cannot establish service congestion.
 For recent projects, a description can identify a match but cannot verify playback or working integrations.
 The final lookup determines the visible cards. Clearing an earlier match is flagged for review because a
-comparison can legitimately end on an empty result. For a Help or editing referral the review includes
-any instructions or claims about settings after the handoff. Welcome has its own import controls even
+comparison can legitimately end on an empty result. For Help, review only the routing decision. For an editing
+referral check any instructions or claims about settings. Welcome has its own import controls even
 though the hosted chat cannot import a site.
 
 This rubric changes the evidence required for a verdict. Keep finished archives intact.

@@ -32,6 +32,12 @@ Select the section and choose **Inspect**. In the style controls, choose **All s
 
 Choosing a site color for this section links it to that color. Editing the color itself in **Site styles** changes every place that uses it.
 
+## Change shared colors, fonts or the theme {#theme}
+
+Open **Site styles** to see the current theme, colors and fonts. A change to a shared style reaches every element that uses it. To limit a change to one section, [select the section instead](help:editing.first-edits#section-colors).
+
+In **Site styles**, choose **Change theme** to see the available options. **Switch theme**, when offered, changes the current project. **Create a redesigned copy** starts another project. If you are in **Content** mode, you need access to design editing to change these settings.
+
 ## Change prices or update pricing on a page {#prices}
 
 To change the price in a list of packages, select the section and open **Content** in the **Inspector**. Find the package in the list and edit its price. If the price is part of a sentence, [edit the text](help:editing.first-edits#edit-text). When the price comes from a collection, [change the entry](help:editing.first-edits#named-entry) and check every page that shows it.
@@ -101,7 +107,7 @@ Choose **Replace…** if needed. Enter the new text under **Replace with** and c
 
 Right-click a section or group on the canvas or in **Layers**. When **Create component…** is offered, enter a **Component name** and choose **Create component**. The selection becomes the first placement. Read what the dialog says will be shared, especially for a theme section that already has text or list items.
 
-Use **Edit everywhere** to change the shared design. Choose **Make unique…** to separate one placement before changing its design independently.
+In the **Inspector**, change the content and style of this placement. Use **Edit everywhere** to change the shared design. In **Component Studio**, expose a property for text or pictures each placement can fill in, or a part for an element each placement can style. Choose **Make unique…** to separate one placement before changing its design independently.
 
 ## Review alt text or mark a decorative image {#alt}
 

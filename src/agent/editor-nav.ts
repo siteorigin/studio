@@ -137,8 +137,16 @@ export const asksHowTo = (text: string): boolean => HOW_TO.test(text);
  * how/where question in Chinese or Arabic. Its run is offered Studio Help beside the tools it has: this gates nothing,
  * so a request it misreads loses nothing but Help.
  */
+function instructionQuestion(text: string) {
+  return HOW_TO.test(text) || HOW_IT_WORKS.test(text) || HOW_TO_ZH.test(text) || HOW_TO_AR.test(plainArabic(text));
+}
+// Help may be a separate question after an edit. Keep the navigation gate above tied to the opening request.
 export const asksForInstructions = (text: string): boolean =>
-  HOW_TO.test(text) || HOW_IT_WORKS.test(text) || HOW_TO_ZH.test(text) || HOW_TO_AR.test(plainArabic(text));
+  instructionQuestion(text) ||
+  text
+    .split(/(?:[.!?。！？؛؟\n]|\band\b)\s*(?:also[ ,]+)?/iu)
+    .slice(1)
+    .some(instructionQuestion);
 /** Words for a placed section, and for being brought to one ("scroll to the testimonials", "select the hero section"). */
 const SECTION_WORDS = /\bsections?\b/iu;
 const SECTION_VERBS = /\b(?:scroll|jump|skip)\s+(?:down\s+|up\s+|back\s+)?to\b|\b(?:select|highlight|focus\s+on|find)\b/iu;

@@ -992,13 +992,11 @@ describe('teacher mode on an open model (#4919)', () => {
       expect(guide).toContain('page title');
       expect(guide).toContain('Tags');
     }
-    const ask = teacherRunbook({ mode: 'ask', tools: menu('search_builder_help', 'read_builder_help') });
-    expect(ask).toContain('undo');
-    expect(ask).toContain('short topic');
-    expect(ask).toContain('connection status');
-    expect(ask).toContain('permissions');
-    expect(ask).toContain('Insert');
-    expect(ask).toContain('placement');
+    const ask = teacherRunbook({ mode: 'ask', tools: menu('ask_siteorigin_help') });
+    expect(ask).toContain('ask_siteorigin_help with {} once');
+    expect(ask).toContain('Studio answers directly');
+    expect(ask).toContain('read the project');
+    expect(ask).not.toContain('search_builder_help');
     expect(ask).not.toContain('one checkable change per reply');
     expect(choosing).not.toContain('one checkable change per reply');
     expect(initial).not.toContain('ten operations');
@@ -1045,10 +1043,10 @@ describe('teacher mode on an open model (#4919)', () => {
     expect(fields).toContain('items.length equals total');
     expect(fields).toContain('guessed routes');
     expect(fields).toContain('itemId and field');
-    expect(fields).not.toContain('search_builder_help');
-    expect(teacherRunbook({ mode: 'ask', tools: [] })).not.toContain('search_builder_help');
-    expect(choosing).not.toContain('search_builder_help');
-    expect(teacherRunbook({ mode: 'welcome', tools: menu('search_builder_help', 'read_builder_help') })).toContain('search_builder_help');
+    expect(fields).not.toContain('ask_siteorigin_help');
+    expect(teacherRunbook({ mode: 'ask', tools: [] })).not.toContain('ask_siteorigin_help');
+    expect(choosing).not.toContain('ask_siteorigin_help');
+    expect(teacherRunbook({ mode: 'welcome', tools: menu('ask_siteorigin_help') })).toContain('ask_siteorigin_help');
     expect(choosing).toContain('cannot establish live inventory');
     expect(choosing).not.toContain('budget is spent');
     expect(last).not.toMatch(/read_design|search_designs|recommend_designs|referenceFiles/);

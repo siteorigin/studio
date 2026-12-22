@@ -139,10 +139,7 @@ export interface StartupChatAssistantMessage {
    * made from one of them keeps it. Absent when the answer recommends none, or its recommendation gave no brief.
    */
   brief?: StartupBrief;
-  /**
-   * The Studio Help sections read for this answer (#5814), as the editor's chat cites them: each one a section main read
-   * in this run, never anything the model wrote. Absent when it read none.
-   */
+  /** Optional SiteOrigin Help citations, resolved against the installed manual before display. */
   helpSources?: HelpSource[];
   /**
    * The projects on Welcome's recent list that the answer's last lookup by name or description found (#6720), best

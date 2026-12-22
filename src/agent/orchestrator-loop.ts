@@ -3,7 +3,7 @@ import { answerQuestion, judgeEdit } from './orchestrator-answers';
 import type { RunAttempt } from './orchestrator-attempt';
 import { runCalls } from './orchestrator-calls';
 import { hearSteers, readSteerBranches } from './orchestrator-context';
-import { type Round, ended, leave, nextStep, revertAndFinish, stopAsAsked } from './orchestrator-ending';
+import { type Round, concludeAfterSteers, ended, leave, nextStep, revertAndFinish, stopAsAsked } from './orchestrator-ending';
 import { routeFirstStep } from './orchestrator-groups';
 import { openAttempt } from './orchestrator-opening';
 import { type StepReply, judgeFailure, streamStep, takeReply } from './orchestrator-stream';
@@ -87,15 +87,6 @@ function followReply(attempt: RunAttempt, step: SentStep, { done, failed }: Step
   return done.toolCalls.length ? runCalls(attempt, step, done, conclude) : conclude(done.text);
 }
 
-/** A final reply or a complete, verified single edit. Both must hear any incoming steer before the usual checks. */
-async function concludeReply(attempt: RunAttempt, text: string): Promise<Round> {
-  const { run, signal, ask } = attempt;
-  // What the author sent while this reply was written is heard before the run may end (#4540); with nothing
-  // sent, the run takes no more from this tick on, so nothing is taken that no step would hear.
-  await readSteerBranches(attempt);
-  if (signal.aborted) throw new Error('Canceled');
-  if (hearSteers(attempt)) return nextStep(attempt);
-  run.steerable = false;
-  attempt.finalText = text.trim();
-  return ask ? leave(attempt, answerQuestion(attempt)) : judgeEdit(attempt);
+function concludeReply(attempt: RunAttempt, text: string): Promise<Round> {
+  return concludeAfterSteers(attempt, text, () => (attempt.ask ? leave(attempt, answerQuestion(attempt)) : judgeEdit(attempt)));
 }

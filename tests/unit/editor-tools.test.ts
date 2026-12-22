@@ -11,7 +11,8 @@ import type { AiEvent, ChatContext } from '@shared/api';
 import type { PreviewControlResult, PreviewControlSettings } from '@shared/preview-control';
 import type { InstanceNode, ProjectState } from '@shared/types';
 import { createStarterState } from '@catalogue/starters';
-import { BUILDER_TOPICS, builderHelp, inlineBuilderHelp } from '@agent/builder-help';
+import { HELP_DESCRIPTION } from '@agent/help-tools';
+import { HELP_DOCS } from '@agent/device-prompt';
 import { askDestination, Orchestrator, type RunDelegation } from '@agent/orchestrator';
 import { asksAboutStopping, asksForHistory, asksForPreview, asksToShowPage, asksToStep, toolsForRun } from '@agent/tools';
 import type { AgentModelAdapter, CanonicalItem, CanonicalModelRequest, ModelCapabilities, ModelEvent } from '@agent/types';
@@ -335,138 +336,56 @@ describe('Chat explains how to stop a request and recover (#2751)', () => {
   });
 });
 
-describe('A question about reviewing with others is grounded in what SiteOrigin Studio offers (#2779)', () => {
-  const constrained = { toolCalling: 'constrained-json' as const, contextWindowTokens: 32_768 };
-  const native = { toolCalling: 'native' as const, contextWindowTokens: 200000 };
-  const systemFor = async (text: string, mode: 'ask' | 'edit', capabilities: Partial<ModelCapabilities>) => {
-    const session = await sessionFor();
-    const { adapter, run } = runner(session, [() => finish('Here is how it works.')]);
-    const base = adapter.capabilities.bind(adapter);
-    adapter.capabilities = () => ({ ...base(), ...capabilities });
-    await run(text, { mode });
-    return adapter.requests[0].system.replace(/\s+/g, ' ');
-  };
-
-  it.each([
-    ['a question', native],
-    ['a question to a constrained local model', constrained]
-  ] as const)(
-    'tells %s that the offline review sheet is read-only pictures with no annotation or feedback import',
-    async (_name, capabilities) => {
-      const system = await systemFor(
-        'Explain which review work is available while the host is closed, and how an offline Client Review file differs. Do not restart or publish.',
-        'ask',
-        capabilities
+describe('SiteOrigin Help supplies the manual for Studio questions (#2779, #2788, #2832, #2910)', () => {
+  const questions = [
+    'Can a client comment on the HTML review sheet offline?',
+    'Can a copy editor use AI in a live session?',
+    'What happens to my website if I stop using SiteOrigin Studio?',
+    'Which files are in a published export?',
+    'Where should I put custom code so that it survives regeneration?',
+    'How do I sync an existing project?'
+  ];
+  for (const toolCalling of ['native', 'constrained-json'] as const) {
+    it.each(questions)(toolCalling + ' hands off "%s" once with no embedded manual', async (question) => {
+      const session = await sessionFor();
+      const received: string[] = [];
+      const answer = 'The section supplied by the documentation service.';
+      const { adapter, run, orch } = runner(session, [() => [call('help', 'ask_siteorigin_help', {})]], {
+        help: async (words) => {
+          received.push(words);
+          return { answer, sources: [] };
+        }
+      });
+      const base = adapter.capabilities.bind(adapter);
+      adapter.capabilities = () => ({ ...base(), toolCalling, contextWindowTokens: toolCalling === 'native' ? 200000 : 32768 });
+      const result = await run(question, { mode: 'ask' });
+      expect(result).toMatchObject({ status: 'no-changes', ask: true });
+      expect(received).toEqual([question]);
+      expect(orch.conversation?.messages.at(-1)?.text).toBe(answer);
+      expect(adapter.requests).toHaveLength(1);
+      const { tools, system } = adapter.requests[0];
+      expect(tools.filter((t) => t.name.includes('help')).map((t) => t.name)).toEqual(['ask_siteorigin_help']);
+      expect(system).toContain('ask_siteorigin_help');
+      expect(system).not.toMatch(
+        /static, read-only set of (page )?pictures|Viewers and Copy editors never use AI|published website keeps working if the|Exports, drafts and private notes|Component Studio is not where code files go/
       );
-      expect(system).toMatch(/static, read-only set of (page )?pictures/);
-      expect(system).toMatch(/text( where it was captured,)? and the edition('s)? ID/);
-      expect(system).toMatch(/has no (way to comment, mark up or )?annotat/);
-      expect(system).toMatch(
-        /SiteOrigin Studio imports no feedback file and nothing syncs back|nothing syncs back and SiteOrigin Studio imports no feedback file/
+    });
+    it(toolCalling + ' leaves the manual out of ordinary edits', async () => {
+      const session = await sessionFor();
+      const { adapter, run } = runner(session, [() => finish('Done.')], {
+        help: async () => {
+          throw new Error('unexpected Help lookup');
+        }
+      });
+      const base = adapter.capabilities.bind(adapter);
+      adapter.capabilities = () => ({ ...base(), toolCalling, contextWindowTokens: 32768 });
+      await run('Add a heading', { mode: 'edit' });
+      expect(adapter.requests[0].tools.some((t) => t.name === 'ask_siteorigin_help')).toBe(false);
+      expect(adapter.requests[0].system).not.toMatch(
+        /Reviewing the site with others|About reviewing with others|SiteOrigin Studio imports no feedback file/
       );
-      expect(system).toMatch(
-        /reply outside SiteOrigin Studio \(email or a message\), quoting the edition ID|send their feedback outside SiteOrigin Studio \(an email or a message\), quoting the edition ID/
-      );
-      expect(system).toMatch(
-        /live session(, started from Share,| \(Share\)) runs only while the host has the project open (in SiteOrigin Studio )?(with|and) the session running/
-      );
-    }
-  );
-
-  it('tells a larger model when a live session ends, and that capturing an edition is not saving its sheet', async () => {
-    const system = await systemFor('Explain which review work is available while the host is closed.', 'ask', native);
-    expect(system).toContain("it ends when the host ends it, closes the project or the session's time runs out");
-    expect(system).toContain(
-      'kept in the project; saving it as an HTML review sheet is a separate step: the Save as one file button on the edition in Client review'
-    );
-    expect(system).toContain("The pictured site's links, menus and forms do not work in it, it never changes after it is captured");
-  });
-
-  it.each([
-    ['a question', native],
-    ['a question to a constrained local model', constrained]
-  ] as const)(
-    "tells %s that copy editors have no AI and guest AI is a collaborator's, when the host allows it",
-    async (_name, capabilities) => {
-      const system = await systemFor(
-        "Explain this guest's (Copy editor) editing and AI permissions in our live session, and what remains host-only. Do not edit.",
-        'ask',
-        capabilities
-      );
-      expect(system).toMatch(/Viewers watch [^.]*browser[^.]*leave their (own|notes) while the host allows guest notes/);
-      expect(system).toMatch(
-        /Copy editors (join from their own copy of SiteOrigin Studio|change words and pictures in their own copy of SiteOrigin Studio)/
-      );
-      expect(system).toMatch(/(They never change layout, what is on a page, styles|never layout or styles)/);
-      expect(system).toMatch(/they have no AI at all: no AI chat, no questions and no edits|and have no AI at all\./);
-      expect(system).not.toMatch(/Copy editors[^.]*(can|may) (use|ask)[^.]*AI/);
-      expect(system).toMatch(
-        /Collaborators (can )?also change [^.]*layout[^.]*styles[^.]*host's AI[^.]*only when the host turns on Allow AI editing for (that collaborator|them) in Share/
-      );
-      for (const hostOnly of [
-        /Admitting guests|admitting and removing guests/,
-        /AI access/,
-        /exporting/,
-        /publishing/,
-        /[Vv]ersions/,
-        /History/,
-        /shared project's site settings/
-      ])
-        expect(system).toMatch(hostOnly);
-    }
-  );
-
-  it('lists every part of what stays with the host, for a larger model', async () => {
-    const system = await systemFor('What can guests not do in a live session?', 'ask', native);
-    expect(system).toContain('Viewers and Copy editors never use AI in the session');
-    expect(system).toContain(
-      "which is off by default, can be limited to a number of requests, and runs on the host's computer and AI provider"
-    );
-    expect(system).toContain(
-      "Host-only: admitting and removing guests and changing their roles, guests' AI access, exporting and publishing, Versions and History, the code, the project brief, the shared project's site settings, adding fonts, and capturing client review editions."
-    );
-    expect(system).toContain('and resolve or delete notes');
-    expect(system).toContain("including an entry's body with its links and pictures, and new entries as drafts");
-  });
-
-  it.each([
-    ['an edit', native],
-    ["a constrained local model's edit", constrained]
-  ] as const)('keeps %s free of it', async (_name, capabilities) => {
-    const system = await systemFor('Add a heading', 'edit', capabilities);
-    expect(system).not.toContain('Reviewing the site with others');
-    expect(system).not.toContain('About reviewing with others');
-    expect(system).not.toContain('SiteOrigin Studio imports no feedback file');
-  });
-});
-
-describe('A question about leaving SiteOrigin Studio hears that a published website keeps working (#2788)', () => {
-  const constrained = { toolCalling: 'constrained-json' as const, contextWindowTokens: 32_768 };
-  const native = { toolCalling: 'native' as const, contextWindowTokens: 200000 };
-  const systemFor = async (mode: 'ask' | 'edit', capabilities: Partial<ModelCapabilities>) => {
-    const session = await sessionFor();
-    const { adapter, run } = runner(session, [() => finish('Here is how it works.')]);
-    const base = adapter.capabilities.bind(adapter);
-    adapter.capabilities = () => ({ ...base(), ...capabilities });
-    await run(mode === 'ask' ? 'What happens to my website if I stop using SiteOrigin Studio?' : 'Add a heading', { mode });
-    return adapter.requests[0].system.replace(/\s+/g, ' ');
-  };
-
-  it.each([
-    ['a question', native],
-    ['a question to a constrained local model', constrained]
-  ] as const)('tells %s so', async (_name, capabilities) => {
-    const system = await systemFor('ask', capabilities);
-    expect(system).toContain('published website keeps working if they stop using or uninstall SiteOrigin Studio');
-    expect(system).toContain('visual editing needs SiteOrigin Studio');
-  });
-
-  it.each([
-    ['an edit', native],
-    ["a constrained local model's edit", constrained]
-  ] as const)('keeps %s free of it', async (_name, capabilities) => {
-    expect(await systemFor('edit', capabilities)).not.toContain('stop using or uninstall SiteOrigin Studio');
-  });
+    });
+  }
 });
 
 describe('A question about the AI or exports hears where the request goes and what each export holds (#2910)', () => {
@@ -503,29 +422,6 @@ describe('A question about the AI or exports hears where the request goes and wh
 
   const FULL = /Exports, drafts and private notes \(answer from this\)/;
   const SHORT = /Exports \(Publish your website, Export files\) put nothing on a host/;
-  const exportFacts = (system: string, short: boolean) => {
-    expect(system).toMatch(short ? SHORT : FULL);
-    expect(system).not.toMatch(short ? FULL : SHORT);
-    expect(system).toMatch(
-      /Website files, ready to upload(?: \(Node\.js server[^)]*\))? is the public website: (it leaves out draft pages and draft entries|no drafts)/
-    );
-    expect(system).toMatch(
-      /(the library files only drafts use, and the author's private project brief and to-do list|no library files only drafts use, no brief or to-do list)/
-    );
-    expect(system).toMatch(/put(s)? nothing on a host/);
-    expect(system).toMatch(/Editable project (is the project itself[^.]*: by default it )?keeps (the )?drafts/);
-    // Held out of the copy's build, not merely moved.
-    expect(system).toMatch(
-      /`siteorigin\/draft-assets\/`(,| so a build of the copy as exported) left out of its build|`siteorigin\/draft-assets\/` so a build of the copy as exported leaves them out/
-    );
-    expect(system).toMatch(/Published content only[^.]*leaves out (the )?drafts, unused library files/);
-    // The notes checkbox governs the brief with Published content only on or off.
-    expect(system).toMatch(/Include the project brief \(or (the )?to-do list[^)]*\)[^.]*with Published content only on or off/);
-    expect(system).toMatch(/keep (the drafts as drafts|them as drafts) and export Website files/);
-    expect(system).not.toMatch(/delete (your |the )?(unpublished|draft) (posts|pages) to keep/i);
-    expect(system).not.toMatch(/the live version of your site/i);
-  };
-
   it.each([
     [
       'a hosted OpenAI question',
@@ -569,27 +465,31 @@ describe('A question about the AI or exports hears where the request goes and wh
       native,
       /compatible server chosen in Settings > AI assistant, and its address is not known here/
     ]
-  ] as const)('tells %s where the request goes, what it carries and what each export holds', async (_name, to, capabilities, where) => {
-    const system = await systemFor(to, 'ask', capabilities);
-    expect(system).toMatch(where);
-    // Only the one destination: a hosted or remote run never hears it is on this computer, a loopback one never that it is not.
-    expect(system.match(/SiteOrigin Studio sends this request to/g)).toHaveLength(1);
-    if (to.provider !== 'local' || to.localServer?.includes('10.0.0.5'))
-      expect(system).not.toMatch(/on the computer running SiteOrigin Studio/);
-    if (to.provider === 'local') {
-      expect(system).not.toMatch(/a hosted AI provider/);
-      // A server's address says where SiteOrigin Studio sends the request, never where the model runs.
-      if (to.localServer) expect(system).toMatch(/Where the model runs depends on that server, which may pass the request on/);
+  ] as const)(
+    'tells %s where the request goes and what it carries, without embedding the export manual',
+    async (_name, to, capabilities, where) => {
+      const system = await systemFor(to, 'ask', capabilities);
+      expect(system).toMatch(where);
+      // Only the one destination: a hosted or remote run never hears it is on this computer, a loopback one never that it is not.
+      expect(system.match(/SiteOrigin Studio sends this request to/g)).toHaveLength(1);
+      if (to.provider !== 'local' || to.localServer?.includes('10.0.0.5'))
+        expect(system).not.toMatch(/on the computer running SiteOrigin Studio/);
+      if (to.provider === 'local') {
+        expect(system).not.toMatch(/a hosted AI provider/);
+        // A server's address says where SiteOrigin Studio sends the request, never where the model runs.
+        if (to.localServer) expect(system).toMatch(/Where the model runs depends on that server, which may pass the request on/);
+      }
+      expect(system).toMatch(/earlier reply in the conversation may describe an earlier request sent elsewhere/);
+      expect(system).toMatch(/without (running )?checks/);
+      expect(system).toMatch(/attached text files' text|Text files attached in chat \(Markdown, plain text, CSV, TSV or JSON\) go as text/);
+      expect(system).toMatch(
+        /pictures (only as text by ID, never the file|and other library files go only as text about them[^;]*; never the file or its pixels)/i
+      );
+      expect(system).toMatch(/not (an audit of )?every connection/i);
+      expect(system).not.toMatch(FULL);
+      expect(system).not.toMatch(SHORT);
     }
-    expect(system).toMatch(/earlier reply in the conversation may describe an earlier request sent elsewhere/);
-    expect(system).toMatch(/without (running )?checks/);
-    expect(system).toMatch(/attached text files' text|Text files attached in chat \(Markdown, plain text, CSV, TSV or JSON\) go as text/);
-    expect(system).toMatch(
-      /pictures (only as text by ID, never the file|and other library files go only as text about them[^;]*; never the file or its pixels)/i
-    );
-    expect(system).toMatch(/not (an audit of )?every connection/i);
-    exportFacts(system, capabilities === constrained);
-  });
+  );
 
   it('names the new destination, not the old one, when the server changes within a conversation', async () => {
     const where: { to: To } = { to: { provider: 'local', localServer: 'http://127.0.0.1:8080/v1' } };
@@ -642,103 +542,6 @@ describe('A question about the AI or exports hears where the request goes and wh
     expect(system).not.toMatch(/The AI model and what it receives|Answer questions about the AI from here/);
     expect(system).not.toMatch(FULL);
     expect(system).not.toMatch(SHORT);
-  });
-});
-
-describe('A question about syncing and custom code is grounded in what an exported project does (#2832)', () => {
-  const constrained = { toolCalling: 'constrained-json' as const, contextWindowTokens: 32_768 };
-  const native = { toolCalling: 'native' as const, contextWindowTokens: 200000 };
-  const source = {
-    schemaVersion: 1,
-    id: 'cms',
-    name: 'CMS',
-    adapter: 'rest',
-    collectionId: 'posts',
-    config: { url: 'https://example.com/posts' }
-  };
-  const systemFor = async (text: string, capabilities: Partial<ModelCapabilities>, withSource: boolean) => {
-    const session = await sessionFor(withSource ? (state) => void (state.sources = { cms: source }) : undefined);
-    const { adapter, run } = runner(session, [() => finish('Here is how it works.')]);
-    const base = adapter.capabilities.bind(adapter);
-    adapter.capabilities = () => ({ ...base(), ...capabilities });
-    await run(text, { mode: 'ask' });
-    return adapter.requests[0].system.replace(/\s+/g, ' ');
-  };
-
-  it.each([
-    ['a question', native],
-    ['a question to a constrained local model', constrained]
-  ] as const)(
-    'tells %s on a project with a source that npm run sync regenerates the pages without SiteOrigin Studio',
-    async (_name, capabilities) => {
-      const system = await systemFor(
-        'Explain the current path from external data changes to rebuilt pages and export. Can sync alone regenerate all pages in this version?',
-        capabilities,
-        true
-      );
-      expect(system).toMatch(/Sync now on the (synced )?collection in Content/);
-      expect(system).toMatch(/Publish to web/);
-      expect(system).toMatch(/Export files/);
-      expect(system).toContain('Editable project');
-      expect(system).toContain('Published content only off');
-      expect(system).toContain('`npm run sync`');
-      expect(system).toContain('scripts/sync-sources.mjs');
-      expect(system).toContain('`npm run sync && npm run build`');
-      for (const file of [/index and archive pages|pages, archives/, /sitemap/, /rss/i, /llms\.txt/, /Markdown copies/])
-        expect(system).toMatch(file);
-      expect(system).toContain('(`${secret:contentful-token}` is `CONTENTFUL_TOKEN`)');
-      expect(system).toMatch(/full size until (the project is next opened in SiteOrigin Studio|SiteOrigin Studio next opens the project)/);
-      // A project with a source still hears where code goes, and a small model hears only the short copy.
-      expect(system).toContain('`src/lib/siteorigin/custom/`');
-      if (capabilities === constrained) expect(system).not.toContain('Never say that a sync only refreshes');
-    }
-  );
-
-  it('tells a larger model that a sync writes every file or none and never to say it only refreshes data', async () => {
-    const system = await systemFor(
-      'Summarize which steps were autonomous commands and what would block a fully unattended CMS pipeline.',
-      native,
-      true
-    );
-    expect(system).toContain('stops with nothing written when a generated one was changed by hand');
-    expect(system).toContain('run an interrupted one again to finish it');
-    expect(system).toContain('Never say that a sync only refreshes the data or that pages can be regenerated only in SiteOrigin Studio.');
-  });
-
-  it.each([
-    ['a question', native],
-    ['a question to a constrained local model', constrained]
-  ] as const)('leaves npm run sync out of %s on a project with no source', async (_name, capabilities) => {
-    const system = await systemFor('How do I publish my site?', capabilities, false);
-    for (const text of ['npm run sync', 'sync-sources.mjs', 'CONTENTFUL_TOKEN', 'Sync now']) expect(system).not.toContain(text);
-  });
-
-  it.each([
-    ['a question', native],
-    ['a question to a constrained local model', constrained]
-  ] as const)('tells %s which files are generated and where custom code goes, not Component Studio', async (_name, capabilities) => {
-    const system = await systemFor(
-      'Explain which files or components are generated and which supported locations are intended for my custom code.',
-      capabilities,
-      false
-    );
-    expect(system).toMatch(/`src\/routes\/` and `src\/lib\/siteorigin\/`[^.]*generated/);
-    expect(system).toMatch(/generated comment|start with a comment/);
-    expect(system).toMatch(/`src\/lib\/siteorigin\/custom\/`,? \(?(made with )?New code component in (the )?Components( panel)?/);
-    expect(system).toMatch(
-      /`src\/routes\/api\/`[^;]*API endpoints in Site settings|`src\/routes\/api\/`, made in Site settings under API endpoints/
-    );
-    expect(system).toMatch(/`src\/hooks\.server\.ts`[^;]*`(handle = )?sequence\(siteoriginHandle, \w+\)`/);
-    expect(system).toMatch(/delet(e|ing) the generated `src\/hooks\.server\.js`/);
-    expect(system).toMatch(/Edit code/);
-    expect(system).toMatch(/Custom code in Site settings for head code and CSS|head code and CSS in Site settings under Custom code/);
-    expect(system).toMatch(/published with a server|on a site with a server/);
-    expect(system).toMatch(/Developer mode/);
-    expect(system).toMatch(
-      /(visually only through (the )?(declared )?properties|only through the properties it declares) and (the )?style controls/
-    );
-    expect(system).toMatch(/Component Studio[^.]*is not where code files go/);
-    expect(system).not.toMatch(/(code|Svelte) (goes|belongs) in Component Studio/);
   });
 });
 
@@ -1650,13 +1453,8 @@ describe('The AI calls the app SiteOrigin Studio (#5688)', () => {
     }
   );
 
-  it('names SiteOrigin Studio, never the old name, in every help topic, full and short', async () => {
-    const { state } = await sessionFor();
-    const texts = [
-      ...BUILDER_TOPICS.flatMap((topic) => [builderHelp(state, topic), builderHelp(state, topic, true)]),
-      inlineBuilderHelp(state, false),
-      inlineBuilderHelp(state, true)
-    ];
+  it('names SiteOrigin Studio in the Help tool and handoff instructions', () => {
+    const texts = [HELP_DOCS, HELP_DESCRIPTION];
     for (const text of texts) expect(text).not.toMatch(OLD_NAME);
     expect(texts.join('\n')).toContain('SiteOrigin Studio');
   });

@@ -78,7 +78,7 @@ I checked the available OpenAI models and used **GPT-6 Luna** (`gpt-6-luna`), th
 | In Ask, find out whether New makes a copy and how to try, compare and return to a design. | [The first answer][luna-before] could not confirm what New did. It used an old control name and suggested restoring a version.                                                                     |
 | Repeat that question with updated in-app help.                                            | [The second answer][luna-now] distinguished New from Branch, named Compare designs and the parent link, and explained the consequence of Promote. Both Ask runs left the project at revision zero. |
 
-The [help lookup](../src/agent/builder-help.ts) now has a dedicated chats and branches topic. The assistant reads it on demand. This was one paired observation of a model response. The [regression test](../tests/unit/agent-progressive.test.ts) checks the facts available to the assistant independently of how it phrases its answer.
+This was one paired observation of a model response using the in-app help available at the time. The current [chats and branches article](../documentation/en/history/versions.md) supplies those facts to SiteOrigin Help. The [regression tests](../tests/unit/help-docs-seed.test.ts) check the article independently of how a service phrases its answer.
 
 ## Coverage and limits
 

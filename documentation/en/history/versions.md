@@ -1,7 +1,7 @@
 ---
 id: history.versions
 title: New chat, Branch and Saved versions
-summary: Which AI chat control starts empty, which copies the design, and which saves a named version you can come back to.
+summary: Start a chat, branch and compare design variations, undo edits or restore a saved version.
 aliases:
   - undo
   - restore
@@ -18,6 +18,18 @@ Three controls sound alike and do different things. **New** starts a conversatio
 ## Branch {#branch}
 
 **Branch**, under a finished AI reply, makes a separate copy of the chat and the design up to that reply, so you can try something without touching the original. Branch from the latest reply to include recent manual edits. Click the parent's name after **From** to go back.
+
+Type `/branch` followed by a name to branch from the latest reply. Open the chat title or type `/chats` to switch or find an unsent **Draft**. With design editing locked, switching can show just the messages. To review an edit on a copied reply, choose **Open original chat**.
+
+**Hand off** puts a mention in the parent chat’s draft. If you deleted the parent it starts a new chat. You can edit the draft before sending it. The designs stay separate.
+
+## Try and compare design variations {#variations}
+
+In **Edit**, choose **Try variations** beside **Send** to make two or three branches. Each sends its own AI request. **Compare all directions** sends one request per untried card on separate copies of the whole site.
+
+Open **Compare designs** or type `/compare` to review existing branches without sending new requests. **Compare these variations** reopens a set. To bring specific changes into the design on the canvas, choose **Use this design** and then **Choose changes**. To apply the whole design to the original, choose **Promote** in **More actions**.
+
+Press Escape to leave comparison. If you’re previewing the site, the first press may leave preview. Click the parent name after **From** to return without applying changes.
 
 ## Stop an AI request or undo changes {#undo}
 

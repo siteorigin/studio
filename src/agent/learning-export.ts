@@ -12,7 +12,7 @@
  * Nothing here reads or writes a file: the caller hands in each file's text (scripts/learning/export.ts), so the
  * recordings are never touched and the same files can be exported again as prompts or formats change.
  */
-import { trainingTaskFor, type TrainingTask } from '@shared/welcome-tasks';
+import { isHelpTask, trainingTaskFor, type TrainingTask } from '@shared/welcome-tasks';
 import { ASTRA } from '@shared/frontier-endpoint';
 import { CONSULT_SYSTEM, FRONTIER_LEVELS, MAX_CONSULTS, frontierLevelOf, type FrontierLevel } from './frontier-consult';
 import Ajv2020, { type ValidateFunction } from 'ajv/dist/2020.js';
@@ -82,11 +82,15 @@ export interface LearningInput {
  *   say the build passed.
  * - `ambiguous_run`: the run's records are in more than one file.
  * - `private_guidance`: a private teacher instruction was echoed into the student context or an assistant response.
+ * - `retired_help`: any step, including masked history, used a local manual search or offered it.
+ * - `invalid_handoff`: a Help lesson must contain only one successful empty call and its receipt.
  * - `frontier_copy`: an editor target reproduced a passage of the adviser's answer. Keep it only as context.
  * - `unapproved_teacher`: a request of the run went to a model that may not teach (@shared/teacher-endpoints), or the
  *   run's requests went to more than one.
  */
 export type RejectReason =
+  | 'retired_help'
+  | 'invalid_handoff'
   | 'private_guidance'
   | 'frontier_copy'
   | 'unreadable_line'
@@ -863,6 +867,18 @@ function guidanceLeak(lines: Line[], requests: Line[]): Line | undefined {
   });
 }
 
+// Reject the recording intact. Stripping search calls from a turn can leave a supervised answer
+// without evidence, and a masked or failed step is still part of the next turn's context.
+function retiredHelp(record: Rec) {
+  const obsolete = (tool: unknown) => isObj(tool) && (tool.name === 'search_builder_help' || tool.name === 'read_builder_help');
+  const list = (tools: unknown) => Array.isArray(tools) && tools.some(obsolete);
+  const item = (v: unknown) => isObj(v) && (v.kind === 'tool_result' ? obsolete(v) : list(v.toolCalls));
+  for (const input of [record.request, record.student]) {
+    if (isObj(input) && (list(input.tools) || (Array.isArray(input.items) && input.items.some(item)))) return true;
+  }
+  return obsolete(record.call) || item(record.reply) || item(record.item);
+}
+
 function exportRun(file: string, lines: Line[], ambiguous: boolean, schemas: SchemaCheck, target: TeacherTarget): RunExport {
   const first = lines[0].record;
   const conversationId = first.conversationId;
@@ -892,6 +908,8 @@ function exportRun(file: string, lines: Line[], ambiguous: boolean, schemas: Sch
     if (!runReasons.includes(code)) runReasons.push(code);
     findings.push({ code, scope: 'run', ...at(line), message });
   };
+  const retired = lines.find(({ record }) => retiredHelp(record));
+  if (retired) runFinding('retired_help', retired.no, 'This run contains the retired manual lookup tools. Exclude the complete run.');
   const leak = guidanceLeak(lines, requests);
   if (leak) runFinding('private_guidance', leak.no, 'A student input or assistant message repeated private teacher guidance.');
   if (ambiguous) runFinding('ambiguous_run', lines[0].no, 'This run has records in more than one file, so they cannot be put in order.');
@@ -1254,6 +1272,25 @@ function exportRun(file: string, lines: Line[], ambiguous: boolean, schemas: Sch
       lines[0].no,
       `The run's router example and trajectory could not be made: ${e instanceof Error ? e.message : String(e)}.`
     );
+  }
+  const handoff =
+    isHelpTask(asked?.record.trainingTask) || turns.some((turn) => turn.reply?.calls.some((call) => call.name === 'ask_siteorigin_help'));
+  // Do not let one clean turn from a rejected or multi-step handoff into another dataset.
+  if (
+    handoff &&
+    !out.runRejected &&
+    (!out.trajectory ||
+      !isHelpTask(out.trajectory.meta.trainingTask) ||
+      !trainingTaskFor(out.trajectory.meta.toolMode, out.trajectory.meta.trainingTask) ||
+      codedChecks(out.trajectory).some((finding) => finding.severity === 'veto'))
+  ) {
+    runFinding('invalid_handoff', asked?.no ?? lines[0].no, 'A labelled Help run must hand off once without generating an answer.');
+    out.runRejected = true;
+    out.rejected.push(...out.examples.map((): RejectReason[] => ['invalid_handoff']));
+    out.examples = [];
+    delete out.router;
+    delete out.trajectory;
+    out.routerSkip = out.trajectorySkip = 'unclean_run';
   }
   return out;
 

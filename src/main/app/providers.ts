@@ -38,7 +38,6 @@ import { createBundledModel } from '../bundled-model';
 import { createPersonalizer } from '../personalize';
 import { createStartupChat } from '../startup-chat';
 import { startupProjectTool } from '../startup-project-tool';
-import { startupHelpTools } from '../startup-help-tools';
 import { MOVED as STARTUP_MODEL_MOVED } from '../startup-chat-model';
 import { designCoverTool } from '../startup-cover-tool';
 import { designInventory } from '@catalogue/design-inventory';
@@ -46,9 +45,9 @@ import { AI_OFF_MESSAGE, DESCRIBER_MODELS, type Describer, describerDestination 
 import { errorText } from '../main-errors';
 import { aiFeaturesOn } from './state';
 import { aiJournal, automated } from './launch';
-import { controller, help } from './services';
+import { controller } from './services';
 import { teacherRecipient, learning, TEACHER_ONLY } from './recording';
-import { editorLocale } from './language';
+import { siteOriginHelp } from './online-help';
 import { themeCatalogueService, catalogueImagesService } from './themes';
 
 export const AI_TURNS_SPENT = 'This test session allows no more AI requests (its limit or its time is used up), so nothing was sent.';
@@ -416,6 +415,7 @@ export const startupChat = createStartupChat({
     return designInventory(view, installed);
   },
   emit: (event) => controller.send('ai:startupChat', event),
+  help: siteOriginHelp,
   tools: [
     designCoverTool({
       designs: startupDesigns,
@@ -425,7 +425,6 @@ export const startupChat = createStartupChat({
       cataloguePreviews: (sha256) => catalogueImagesService().previews(sha256),
       coverCopy: coverCopyInWorker
     }),
-    ...startupHelpTools({ help, locale: editorLocale }),
     // Welcome's recent projects, to find one by name and open it (#6720).
     startupProjectTool({ projects: recentsToFind })
   ]

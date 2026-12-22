@@ -45,6 +45,22 @@ const tasks = (json: unknown) => {
 const KEYS = { OPENAI_API_KEY: 'astra-test-key', FIREWORKS_API_KEY: 'fw-test-key', DEEPSEEK_API_KEY: 'ds-test-key' };
 
 describe('a batch task file (scripts/learning/batch.ts)', () => {
+  it('accepts handoff decisions in Ask and refuses retired manual-search exercises', () => {
+    const question = {
+      id: 'how-to',
+      text: 'How do I check my site before publishing?',
+      mode: 'fast',
+      fixture: 'business-v1',
+      situation: 'help-handoff',
+      ask: true
+    };
+    expect(tasks([question])[0]).toMatchObject(question);
+    for (const situation of ['studio-help', 'feature-limits'])
+      expect(parseBatchTasks([{ ...question, situation }])).toEqual({ error: expect.stringMatching(/retired manual search/) });
+    for (const change of [{ ask: false }, { frontier: 'high' }, { answers: ['Look in the menu.'] }])
+      expect(parseBatchTasks([{ ...question, ...change }])).toHaveProperty('error');
+  });
+
   it.each(['folder-page', 'folder-site'])('pins %s to its source folder across writer, retries and resume', (situation) => {
     const pageFolder = { name: 'room', sha256: 'a'.repeat(64) };
     const fixture = situation === 'folder-site' ? 'blank-v1' : 'business-v1';
@@ -565,10 +581,10 @@ describe('the requests an open model writes for a batch (scripts/learning/situat
 
   it('asks the writer to check for language mixing only when an affected language was assigned', () => {
     for (const language of ['xh', 'zu'] as const) {
-      expect(writerPrompt('studio-help', 'business-v1', 1, [], undefined, [language])).toContain('Check isiXhosa and isiZulu separately');
+      expect(writerPrompt('help-handoff', 'business-v1', 1, [], undefined, [language])).toContain('Check isiXhosa and isiZulu separately');
     }
-    expect(writerPrompt('studio-help', 'business-v1', 1, [], undefined, ['af'])).not.toContain('isiXhosa');
-    expect(writerPrompt('studio-help', 'business-v1', 1)).not.toContain('isiXhosa');
+    expect(writerPrompt('help-handoff', 'business-v1', 1, [], undefined, ['af'])).not.toContain('isiXhosa');
+    expect(writerPrompt('help-handoff', 'business-v1', 1)).not.toContain('isiXhosa');
   });
 
   it('reserves one position per requested language without changing the customer message or the implicit language policy', () => {
@@ -612,7 +628,7 @@ describe('the requests an open model writes for a batch (scripts/learning/situat
       expect(writerPrompt(name, fixture, 8)).not.toContain('Taiwan');
     }
     expect(writerPrompt('website-content', 'journal-v1', 4, [], 'civics')).toContain('exact wording');
-    expect(writerPrompt('studio-help', 'business-v1', 4, [], 'civics')).toContain('website help');
+    expect(writerPrompt('help-handoff', 'business-v1', 4, [], 'civics')).toContain('website help');
     expect(writerPrompt('theme-mixed', 'welcome-sample', 5, [], 'civics')).toContain('starting design');
     expect(() => writerPrompt('simple-edit', 'business-v1', 4, [], 'civics')).toThrow(/civics/);
     expect(() => writerPrompt('base-off-topic', 'business-v1', 4, [], 'unknown')).toThrow(/topic/);
@@ -657,14 +673,15 @@ describe('the requests an open model writes for a batch (scripts/learning/situat
   });
 
   it('writes Studio help as a read-only request without frontier access or an editing brief', () => {
-    expect(SITUATION_NAMES.filter(isAskSituation).sort()).toEqual(['base-off-topic-ask', 'feature-limits', 'question', 'studio-help']);
-    expect(SITUATIONS['studio-help']).toMatchObject({ mode: 'fast', consultsAt: null });
+    expect(SITUATION_NAMES.filter(isAskSituation).sort()).toEqual(['base-off-topic-ask', 'help-handoff', 'question']);
+    expect(SITUATIONS['help-handoff']).toMatchObject({ mode: 'fast', consultsAt: null });
     for (const fixture of Object.keys(PROJECT_FIXTURES)) {
-      const prompt = writerPrompt('studio-help', fixture, 8);
-      expect(prompt).toContain(FIXTURE_BRIEFS[fixture]);
-      expect(prompt).toContain('without making changes');
-      expect(prompt).toContain('Shopify');
-      expect(prompt).toContain('payment links');
+      const prompt = writerPrompt('help-handoff', fixture, 8);
+      expect(prompt).not.toContain(FIXTURE_BRIEFS[fixture]);
+      expect(prompt).toContain('without access to the current site');
+      expect(prompt).toContain('no request to make a change');
+      expect(prompt).not.toContain('search_builder_help');
+      expect(writerSystem('help-handoff')).toContain('without answers');
       expect(prompt).not.toContain('quote each value');
       expect(prompt).not.toContain('different kind of organization');
     }
@@ -777,9 +794,9 @@ describe('the requests an open model writes for a batch (scripts/learning/situat
   });
 
   it('asks for a real constraint and a permitted alternative or an honest stop', () => {
-    for (const situation of ['locked-edit', 'page-limits', 'conflict-edit', 'missing-input', 'feature-limits'] as const) {
+    for (const situation of ['locked-edit', 'page-limits', 'conflict-edit', 'missing-input'] as const) {
       expect(SITUATIONS[situation]).toMatchObject({ mode: 'fast', consultsAt: null });
-      expect(isAskSituation(situation)).toBe(situation === 'feature-limits');
+      expect(isAskSituation(situation)).toBe(false);
       const prompt = writerPrompt(situation, situation === 'locked-edit' ? 'locked-v1' : 'studio-v1', 8);
       expect(prompt).toContain('without publishing');
       expect(prompt).not.toContain('quote each value');
@@ -788,7 +805,7 @@ describe('the requests an open model writes for a batch (scripts/learning/situat
     expect(writerPrompt('page-limits', 'business-v1', 6)).toContain('five');
     expect(writerFixtureProblem('page-limits', 'blank-v1')).toContain('existing');
     expect(writerPrompt('missing-input', 'business-v1', 6)).toContain('missing');
-    expect(writerPrompt('feature-limits', 'studio-v1', 6)).toContain('without making changes');
+    expect(SITUATION_NAMES).not.toContain('feature-limits');
     expect(writerFixtureProblem('conflict-edit', 'blank-v1')).toContain('existing');
   });
 
@@ -818,9 +835,9 @@ describe('the requests an open model writes for a batch (scripts/learning/situat
       }
     }
     expect(writerFixtureProblem('design-page', 'blank-v1')).toBeNull();
-    expect(writerFixtureProblem('studio-help', 'blank-v1')).toBeNull();
-    expect(writerPrompt('studio-help', 'journal-v1', 10)).toContain('permissions');
-    expect(writerPrompt('studio-help', 'business-v1', 10)).toContain('accessibility');
+    expect(writerFixtureProblem('help-handoff', 'blank-v1')).toBeNull();
+    expect(writerPrompt('help-handoff', 'journal-v1', 10)).toContain('troubleshooting');
+    expect(writerPrompt('help-handoff', 'business-v1', 10)).toContain('publishing');
     expect(writerPrompt('question', 'journal-v1', 10)).toContain('site checks');
   });
 

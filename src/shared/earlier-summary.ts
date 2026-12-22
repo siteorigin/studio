@@ -139,7 +139,8 @@ function takeReply(turn: SummaryTurn, m: ChatMessage) {
   const raw = m.result && typeof m.result === 'object' ? m.result : null;
   if (raw) {
     const result = raw;
-    const said = brief(typeof result.summary === 'string' ? withoutKeptClaims(result.summary) : '', SAID_CHARS);
+    const local = result.beforeHelp ?? result.summary;
+    const said = brief(typeof local === 'string' ? withoutKeptClaims(local) : '', SAID_CHARS);
     if (said) turn.said = said;
     const changes = (Array.isArray(result.changes) ? result.changes : []).map((c) => brief(c?.label, CHANGE_CHARS)).filter(Boolean);
     if (changes.length)
@@ -333,7 +334,7 @@ export function replayedWords(
       );
       // What the author sent into it while it ran (#4540), as the model heard it.
       const added = turnSteers(m).flatMap((s) => (s.heard ? [s.text] : []));
-      return [...asked, ...added, said];
+      return [...asked, ...added, typeof m.result?.beforeHelp === 'string' ? m.result.beforeHelp : said];
     })
   ];
 }

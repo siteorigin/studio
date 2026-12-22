@@ -7,6 +7,9 @@ aliases:
   - collection archive
   - collection index
   - entry pages
+  - blog posts
+  - visitor filters
+  - repeated items
 ---
 
 Open **Content** on the left to add a collection or write an entry. A collection can fill a list on another page, have pages of its own or do both. In **Pages**, look under **Collections** to change the [shared layout and listing](help:editing.collections#index).
@@ -18,6 +21,20 @@ Open **Content** on the left to add a collection or write an entry. A collection
 3. For a set of fields, select **Give each entry a page of its own, and one listing them all** if you need both. Articles get both automatically. Check any menu link offered and choose **Create collection**.
 
 To collect another detail for each entry, open **Collection settings**, then **Fields**. Choose **Add a field**, give it a **Label** and a **Kind**, then **Save**.
+
+## Repeat rows inside one entry {#rows}
+
+For a course with several downloads or an event with several sessions, add a **List** field to the collection. Each entry holds its own ordered rows. You can do this without code or an extra collection.
+
+Define the cells in a row and the limits on how many rows an entry can have. Each cell holds one value such as text, a number, a yes or no answer, a choice, a picture, a link, rich text or a recording. Lists cannot be nested inside other lists. Show the rows in a repeating list in the entry layout or connect a section’s list to the field.
+
+## Write a blog post or news item {#blog}
+
+Blog posts, news items and announcements are entries in a collection. Write them in **Content**. Keep **Pages** for pages such as About or Contact.
+
+1. If there’s no blog yet, open **Content**, choose **Add collection** and start with **Blog posts**.
+2. For an existing blog, choose **Posts**, then **New post**. The names follow the collection. For example, if the owner chose **Journal** and called each record an entry, choose **Journal**, then **New entry**.
+3. If the blog is synced from an external source, write the post at the source. The next sync brings it into Studio. [Publish the website](help:editing.publishing#publish) to show the change to visitors.
 
 ## Write and publish a collection entry {#entry}
 
@@ -33,17 +50,28 @@ The built-in index is the page where readers see a list of the collection's publ
 
 Back in **Pages**, **Entry layout** changes individual pages. **Index settings** changes the listing. Pick a ready-made **Layout**, or choose **Design index** to work on the canvas. Use **Edit design** to return to your own design. Choose **View page** to check the index.
 
-## Collection index pagination, filters and visitor browsing {#browsing}
+## Set posts per page, filters and visitor browsing on a collection index {#browsing}
 
 In **Pages**, open **Index settings** for the collection. Under **Entries**, use **Sort entries by** for the initial order. Set **Per page** to show between 1 and 100 posts or other entries on each page. A longer list gets another page automatically. For example, the next page after `/blog/` is `/blog/page/2/`. Use **Term pages** to give each category or tag with at least one listed entry its own archive. To set up categories or tags, open **Collection settings**, then **Groupings**. Choose **Add a grouping** and **Save**.
 
-Under **Visitor browsing**, turn on **Search** or choose the **Filters** and **Sorting** options visitors can use. Search covers titles, excerpts, categories and selected details such as filter options. It skips the full article text. A custom index design needs an entry list to show these controls.
+Visitor browsing is built in. You can use it with Developer mode off and without custom code. Once the collection has an index, find it in **Pages** under **Collections** and open **Index settings**. Under **Visitor browsing**, turn on **Search** and choose **Filters** and **Sorting**. You can also switch the chat to **Edit** and ask the assistant to set this up.
+
+- **Search** checks this collection’s published entries across all index pages. Entries marked **Hide from site search** still appear in lists, filters and sorting. Text search skips them. It checks titles, excerpts, category names, fact values on ready-made record cards only, and the labels of enabled Choice filters. It skips entry body text. Whole-site search indexes visible body text. Combining full-body search with collection filters requires custom code.
+- Visitors can combine filters on groupings such as categories and tags, **Choice**, **Entries of a collection** references, **Yes or no** and **Number** ranges. **Text** and **Date** fields cannot be visitor filters.
+- Visitors can sort by **Title**, **Publication date**, **Text**, **Number** or **Date**. Each collection can offer up to 12 filter fields and 12 sort fields.
+
+For a custom index design, include a list of the page’s entries to show the controls. Connected lists and collection loops can offer browsing for the entries they select, after the list limit. Turn on **Let visitors browse this list** in the **Inspector**, then choose **What visitors can use**. Copy the page address to share the filtered view.
 
 ## Show collection entries in a list on a page section {#list}
 
-Select a section with a list that can use a collection. Open its list in the **Inspector** under **Content**. Under **Show** followed by the list name and **from**, choose **A collection**. Select the **Collection** and check which fields each item shows. Match all required fields. If the site has no collection, [create one](help:editing.collections#create) first.
+You can keep a list up to date from posts or another collection with Developer mode off and without code. If the site has no collection, [create one](help:editing.collections#create) first.
 
-Check **Sort entries by**, **Sort direction** and **Show at most**. To go back to the list you edited by hand, choose **Its own items**. This changes that list. Use [Index settings](help:editing.collections#index) to change the collection's own listing page.
+- To connect an existing list such as a team grid, open its list in the **Inspector** under **Content**. Under **Show** followed by the list name and **from**, choose **A collection**. Select the **Collection** and match each item field to an entry field. Match all required fields. Choose **Its own items** to return to editing the list by hand.
+- To design a repeating entry, open **Insert** and choose the list named after the collection, such as **Posts list**. Design one entry. With the list selected, open **Entries** in the **Inspector**. To select it again later, look in **Layers** for **Repeated items** unless you renamed it.
+
+Choose **Add a filter** for a tag, category, date or other entry field. For an issue in reading order, filter on the issue tag, set **Sort entries by** to **Publication date** and choose **Earliest first** under **Sort direction**. Choose **Latest first** to reverse the order. **Show at most** limits the number of entries.
+
+Drafts are always left out. The list follows its filters, order and limit as entries are published. Changes reach visitors the next time you publish the website. Ready-made post lists and grids offer a collection, optional category and tag, and a count, in the collection’s order or newest first. For more control use a connected list or a repeating entry. Use [Index settings](help:editing.collections#index) to change the collection’s own listing page.
 
 ## Pin a post to the top of a blog or feature an entry in a list {#feature}
 

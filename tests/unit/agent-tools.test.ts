@@ -1,4 +1,6 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ASK_HELP, type SiteOriginHelp } from '@agent/help-tools';
+import { manualSection } from './helpers/english-help';
 import { ICONS } from '@shared/icons';
 import { mkdtempSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -6171,18 +6173,30 @@ describe('the header notice (#269)', () => {
     ['a grammar-constrained model', { contextWindowTokens: 8000, maxOutputTokens: 2000, toolCalling: 'constrained-json' as const }]
   ])('tells a question to %s that the end date takes nothing down (#2743)', async (_, caps) => {
     let nodeId = '';
-    const { session, adapter, run } = await setup(
+    const ref = 'editing.publishing#notice';
+    const answer = manualSection(ref);
+    expect(answer).toContain('End date is a reminder in Project health and Publish. It never hides or removes the notice.');
+    expect(answer).toMatch(/continues to show it.*clear Notice text and publish the site again.*upload the new export to your host/);
+    const help = vi.fn<SiteOriginHelp>(async () => ({ answer, sources: [{ ref }] }));
+    const { session, adapter, run, orch } = await setup(
       [
         () => [
           call('q1', 'locate_field', { target: { kind: 'prop', owner: { kind: 'shell', id: 'header' }, nodeId, prop: 'noticeEndDate' } })
         ],
-        () => finish('Clear the notice and export the website again when the promotion is over.')
+        () => [call('q2', ASK_HELP, {})]
       ],
-      caps
+      caps,
+      'business',
+      undefined,
+      { help }
     );
     nodeId = session.state.site.shell.header.rootIds[0];
-    await run('How do I announce a sale that ends Friday, and take it down afterwards?', null, { mode: 'ask' });
-    expect(adapter.requests[0].system).toContain(END_DATE_RULE);
+    const question = 'How do I announce a sale that ends Friday, and take it down afterwards?';
+    await run(question, null, { mode: 'ask' });
+    expect(adapter.requests[0].system).not.toContain(END_DATE_RULE);
+    expect(adapter.requests).toHaveLength(2);
+    expect(help).toHaveBeenCalledExactlyOnceWith(question, 'editor', expect.any(AbortSignal));
+    expect(orch.conversation!.messages.at(-1)).toMatchObject({ text: answer, result: { status: 'no-changes', helpSources: [{ ref }] } });
     const header = session.state.components[(session.state.site.shell.header.nodes[nodeId] as InstanceNode).definitionId];
     expect(lastResult(adapter.requests[1])).toMatchObject({
       path: 'Header → Header → Content → Notice → End date',

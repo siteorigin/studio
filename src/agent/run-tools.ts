@@ -28,8 +28,7 @@ import {
 import type { SelectionFocus } from './selection-focus';
 import { definitionAbridged, definitionTools, type DefinitionTarget } from './definition';
 import type { ToolGroup } from './tool-groups';
-import { READ_HELP, SEARCH_HELP } from './help-tools';
-import { helpTools } from './tool-variants';
+import { ASK_HELP, helpDefinition } from './help-tools';
 import { discloseTools } from './tool-disclosure';
 import { VALIDATE_ARGS, VALIDATE_FOCUSED_BRIEF } from './validation';
 import type { LayoutOwner } from '@shared/collection-grant';
@@ -110,10 +109,7 @@ export interface RunTools {
   literal?: true;
   /** The full editor in on-demand groups. Operations use the same tool name in several groups. */
   progressive?: boolean;
-  /**
-   * A question for a model that reads its tools on demand (compact or progressive tool selection): it is told in brief and
-   * looks up how SiteOrigin Studio works (read_builder_help) rather than being told (orchestrator-prompts.ts).
-   */
+  /** A question using compact or progressive tool selection. */
   lookup?: boolean;
   /** Whole-page reads include measured tags and the resolved title and description. */
   pageEvidence?: boolean;
@@ -290,8 +286,8 @@ export function toolsForRun(
   // Studio Help (#5810) beside an edit's tools when it asks how to do something: a question has it already (askTools).
   // Never a dedicated task's, whose request comes from its own dialog.
   const helped =
-    opts.help && !chosen.task && !chosen.tools.some((t) => t.name === SEARCH_HELP)
-      ? { ...chosen, tools: [...chosen.tools.filter((t) => t.name !== READ_HELP), ...helpTools(opts.state)] }
+    opts.help && !chosen.task && !chosen.tools.some((t) => t.name === ASK_HELP)
+      ? { ...chosen, tools: [...chosen.tools, helpDefinition()] }
       : chosen;
   // Text files the user attached are read whatever the task, a question's and a small model's runs included (#1925).
   const files = opts.attachedFiles ? { ...helped, tools: [...helped.tools, plainTool('read_attached_file')] } : helped;
@@ -533,11 +529,7 @@ function runTools(opts: {
   definitionTarget?: DefinitionTarget | null;
   attachedImages?: boolean;
   ask?: boolean;
-  /**
-   * The run has Studio Help (#5810, OrchestratorDeps.help) and is a question, or an edit that asks how to do something
-   * (asksForInstructions): search_builder_help and read_builder_help are offered from its first step (helpTools),
-   * beside its other tools, whatever its model.
-   */
+  /** Offer a single Help handoff on questions and explicit requests for instructions. */
   help?: boolean;
   /** The small set whatever the window: the request would not fit beside the general tools. */
   focused?: boolean;
@@ -666,16 +658,7 @@ function runTools(opts: {
   // A small model's question reads a source only when it asks about one.
   if (opts.ask)
     return {
-      tools: askTools(
-        state,
-        codeEnabled,
-        opts.entry,
-        opts.layout,
-        !defer || !!opts.sourceRequest,
-        focused,
-        looksUp(capabilities),
-        !!opts.help
-      ),
+      tools: askTools(state, codeEnabled, opts.entry, opts.layout, !defer || !!opts.sourceRequest, focused, !!opts.help),
       mode: 'ask',
       focused,
       ...(looksUp(capabilities) ? { lookup: true } : {})

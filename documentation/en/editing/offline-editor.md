@@ -1,7 +1,7 @@
 ---
 id: editing.offline-editor
 title: Use Studio One on this computer
-summary: Download SiteOrigin's own AI and make small changes to a site, even without a connection.
+summary: Choose an AI model, limit what it can edit, ask SiteOrigin Help and use Studio One offline.
 aliases:
   - work offline
   - on-device assistant
@@ -36,6 +36,22 @@ The model files come from a public download server with no account or key. Becau
 After you restart Studio, the model loads on your first request. Studio frees memory after a few minutes without a request, or sooner if memory is low. Choose **Free memory** to do this yourself. Your chosen model stays downloaded and loads again when you next use it.
 
 You can use a downloaded model offline. Downloading a new theme, publishing to a host and using online services still need a connection.
+
+## Choose who receives a message and what can change {#scope}
+
+Check the model menu below the message box before sending. Choosing the loaded model marked **On this computer only** applies to this chat. If the model unloads, the chat pauses. A separate model server may be on another computer. **Automatic** can use a hosted model for larger jobs or a retry. Set provider keys and defaults in **AI settings**. Keep keys out of chat.
+
+Open **Chat guide** above the conversation or type `/guide`. **Ask** leaves the project unchanged. To make changes, switch to **Edit** and check the target beside it. Choose a selection, the page or **Whole site** where available. The selection stays tied to what you sent. Shared headers and footers change on every page that uses them.
+
+New pages and site styles need **Whole site**. Declining an offer to widen the scope keeps the original limit. Mentioning another page or chat with `@` gives context and leaves the limit in place.
+
+## Ask how to use Studio {#help}
+
+Open **Studio Help** from the **Help** menu to search the manual on this computer, even without a connection.
+
+If you ask in chat how to use a feature, the assistant can hand your question to SiteOrigin Help. When online Help is available, Studio shows the message for you to review before sending it. The whole message goes to Help, including any details you typed or pasted. Studio leaves out attachments, earlier messages and project files.
+
+Choose **Keep local** to use the installed manual instead. If online Help is unavailable or busy, you can still open the manual and follow any suggested links.
 
 ## Choose a memory target and model precision {#memory}
 

@@ -22,8 +22,18 @@ import {
   undoDropped
 } from '../../src/renderer/src/lib/result';
 import { canCarryOn, runStanding, summaryNow, turnState, type TurnHistory } from '@shared/turns';
+import { outcome } from '../../src/renderer/src/panels/chat/outcome';
 
 describe('AI result card', () => {
+  it('identifies a Help handoff without claiming an offline question was answered or hiding an edit', () => {
+    const beforeHelp = 'Studio handled the Help request separately.';
+    expect(outcome({ status: 'no-changes', ask: true, beforeHelp }).label).toBe('SiteOrigin Help, site unchanged');
+    expect(outcome({ status: 'no-changes', beforeHelp }).label).toBe('SiteOrigin Help, site unchanged');
+    expect(outcome({ status: 'no-changes', ask: true }).label).toBe('Answered, site unchanged');
+    expect(outcome({ status: 'partial', beforeHelp }).label).toBe('Partly done');
+    expect(outcome({ status: 'no-changes', incomplete: true, beforeHelp }).label).toBe('Not finished');
+    expect(outcome({ status: 'no-changes', incomplete: true, ask: true, beforeHelp }).label).toBe('Not finished');
+  });
   it('pictures the components of its own AI step, whether or not it still offers Undo turn (#3477)', () => {
     const history = {
       entries: [

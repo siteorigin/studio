@@ -99,7 +99,6 @@ export function answerQuestion(attempt: RunAttempt): Leave {
   if (!attempt.answerOnly && !attempt.lookedUp && !attempt.nudged && pointsThroughEditor(attempt.finalText)) {
     attempt.nudged = true;
     attempt.unlinked = attempt.finalText;
-    attempt.unlinkedSources = attempt.helpSources;
     attempt.finalText = '';
     msg.text = '';
     addActivity(attempt, 'Checking the editor labels', 'completeness').status = 'done';
@@ -108,11 +107,8 @@ export function answerQuestion(attempt: RunAttempt): Leave {
   }
   // Asked to link its directions, an answer that found nothing gives way to the one it was asked about: the
   // check only offered links, and never takes the guidance back.
-  /** The Help the reply cites (#5810): what was read for the words it ends with, never the app's own. */
-  let cites = attempt.helpSources;
   if (attempt.unlinked && (!locations.size || !attempt.finalText)) {
     attempt.finalText = attempt.unlinked;
-    cites = attempt.unlinkedSources;
   }
   if (attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && attempt.finalText && !attempt.directions?.length) {
     const before = items.indexOf(attempt.requestItem);
@@ -148,7 +144,6 @@ export function answerQuestion(attempt: RunAttempt): Leave {
       }
       // An unsupported visual claim must not stand as a verified answer after a second miss.
       attempt.finalText = issue.explanation;
-      cites = [];
     } else {
       const choice = attempt.reviseOption;
       if (choice && !turnSteers(msg).length)
@@ -160,7 +155,6 @@ export function answerQuestion(attempt: RunAttempt): Leave {
   // Cards that came with no words of their own (#5179) are introduced, so the reply is never empty.
   if (!attempt.finalText && attempt.directions?.length) {
     attempt.finalText = directionsIntro(attempt.directions.length);
-    cites = [];
   }
   msg.text = attempt.finalText;
   if (!attempt.finalText)
@@ -175,7 +169,6 @@ export function answerQuestion(attempt: RunAttempt): Leave {
     return finish(attempt, 'no-changes', attempt.finalText, {
       usage: attempt.usage,
       locations: [...locations.values()],
-      helpSources: cites,
       checks: attempt.inspections.checks(readState(attempt)),
       ...needs(attempt, attempt.finalText, true)
     });
@@ -583,9 +576,7 @@ async function keepChanges(attempt: RunAttempt, checked: CheckedChanges) {
     canUndo: committed,
     usage: attempt.usage,
     ...(unfinished.length ? { incomplete: true, unfinished: unfinishedPages(attempt), pendingLinks: macros.pendingLinks } : {}),
-    ...left,
-    // An edit that also asked how to do something (#5810) cites the Help its reply was given from.
-    ...(attempt.finalText && !attempt.signal.aborted ? { helpSources: attempt.helpSources } : {})
+    ...left
   });
 }
 
@@ -790,10 +781,7 @@ async function finishUnchanged(
         usage: attempt.usage,
         ...kept,
         ...reviewFields(review, attempt.inspections.checks(session.state)),
-        ...needs(attempt, attempt.finalText, !kept.canUndo),
-        // An edit that asked how to do something (#5810) cites the Help its answer was given from, unless it was
-        // stopped as it ended.
-        ...(attempt.finalText && !attempt.signal.aborted ? { helpSources: attempt.helpSources } : {})
+        ...needs(attempt, attempt.finalText, !kept.canUndo)
       }
     );
 

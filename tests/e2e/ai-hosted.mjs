@@ -3,24 +3,29 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { MockOpenAIServer, textReply, toolCallReply } from '../unit/mock-openai-server.ts';
 import { headingChat } from './fixtures/heading-chat.mjs';
-import { eventually, launch, scratch, step } from './harness.mjs';
+import { answerChoosers, eventually, launch, scratch, step } from './harness.mjs';
 
 const { WORK, SHOTS, cleanup } = scratch('ai-hosted');
 const server = await new MockOpenAIServer().start();
-const { app, win, errors } = await launch(WORK, { SITEORIGIN_HOSTED_AI_URL: new URL(server.baseURL).origin }).catch(async (error) => {
+const { app, win, errors } = await launch(WORK, {
+  SITEORIGIN_HOSTED_AI_URL: new URL(server.baseURL).origin,
+  SITEORIGIN_TEST_HELP_URL: server.baseURL + '/help'
+}).catch(async (error) => {
   await server.stop();
   cleanup();
   throw error;
 });
 try {
   const title = 'Quiet rooms for busy lives';
+  const question = 'How can I export only the published content?';
+  const response = 'Open Publish your website and choose Export files. Select Editable project, then turn on Published content only.';
   server.script(
     { body: JSON.stringify({ access_token: 'test-session-on-loopback', expires_in: 900, token_type: 'Bearer' }) },
     toolCallReply('request_tools', { groups: ['advanced_styles'] }, { id: 'more' }),
     toolCallReply('update_selected_props', { props: { heading: title } }, { id: 'edit' }),
     textReply('I updated the heading.'),
-    toolCallReply('read_builder_help', { topic: 'exports' }, { id: 'instructions' }),
-    textReply('Open Publish your website, choose Export files and select Published content only.')
+    toolCallReply('ask_siteorigin_help', {}, { id: 'instructions' }),
+    { body: JSON.stringify({ response }) }
   );
   await win.evaluate(() => window.builder.app.setSettings({ ai: { provider: 'siteorigin', routing: 'fixed' } }));
   const { heading, initial, hero, snapshot, send } = await headingChat(win, WORK);
@@ -55,17 +60,27 @@ try {
   await eventually(async () => assert.equal(await heading.innerText(), hero(initial).props.heading));
   await win.getByRole('button', { name: /^What your next message does: Edit/ }).click();
   await win.getByRole('menuitemradio', { name: /^Ask/ }).click();
-  const ask = await send('How can I export only the published content?');
+  await answerChoosers(app, [{ dialog: 'message', button: 'Send question' }]);
+  const ask = await send(question);
   assert.equal(ask.status, 'no-changes', ask.summary);
   assert.equal(ask.canUndo, false);
-  assert.equal(requests().length, 5);
+  assert.equal(requests().length, 4);
   for (const body of requests().slice(3)) {
-    assert.ok(names(body).includes('read_builder_help'));
+    assert.ok(names(body).includes('ask_siteorigin_help'));
     assert.ok(!names(body).some((name) => /^(update_|style_|apply_|set_|upsert_)/.test(name)));
   }
-  const answer = requests().at(-1).messages.at(-1);
-  assert.equal(answer.tool_call_id, 'instructions');
-  assert.match(answer.content, /Published content only/);
+  const help = server.requests.filter((r) => r.url === '/v1/help');
+  assert.equal(help.length, 1);
+  assert.deepEqual(help[0].body, { question });
+  assert.equal(help[0].method, 'POST');
+  assert.equal(help[0].headers.authorization, undefined);
+  assert.equal(help[0].headers.cookie, undefined);
+  assert.equal(ask.summary, response);
+  assert.equal(ask.helpSources, undefined);
+  await win.locator('.msg-ai').last().getByText(response).waitFor();
+  await win.locator('.msg-ai').last().getByText('SiteOrigin Help, site unchanged', { exact: true }).waitFor();
+  await win.mouse.move(2, 2);
+  await win.screenshot({ path: join(SHOTS, 'hosted-help.png'), animations: 'disabled' });
   assert.deepEqual(await snapshot(), initial);
 
   step('a whole-site run opens the section catalogue, adds a page, checks the shared header and undoes both changes');
@@ -93,15 +108,17 @@ try {
   const added = await send('Add a Services page with a link in the header. Check it on phone and desktop.');
   assert.equal(added.status, 'completed', added.summary);
   assert.equal(added.canUndo, true);
-  assert.equal(requests().length, 8);
+  assert.equal(requests().length, 7);
+  for (const body of requests().slice(4))
+    assert.ok(!JSON.stringify(body).includes(response), 'The hosted model did not receive the Help answer.');
   const fields = (body) => body.tools.find((t) => t.function.name === 'upsert_page_with_sections').function.parameters.properties;
   // Only the compact local set needs page_options. The hosted set has menu links from the start.
+  assert.ok(Object.hasOwn(fields(requests()[4]), 'addToHeaderNav'));
   assert.ok(Object.hasOwn(fields(requests()[5]), 'addToHeaderNav'));
-  assert.ok(Object.hasOwn(fields(requests()[6]), 'addToHeaderNav'));
-  const catalogue = requests()[6].messages.at(-1);
+  const catalogue = requests()[5].messages.at(-1);
   assert.equal(catalogue.tool_call_id, 'catalogue');
   assert.equal(JSON.parse(catalogue.content).ok, true, catalogue.content);
-  assert.ok(JSON.stringify(fields(requests()[6]).sections).length > JSON.stringify(fields(requests()[5]).sections).length);
+  assert.ok(JSON.stringify(fields(requests()[5]).sections).length > JSON.stringify(fields(requests()[4]).sections).length);
   const updated = await snapshot();
   assert.equal(updated.site.pageOrder.length, initial.site.pageOrder.length + 1);
   for (const id of updated.site.pageOrder)

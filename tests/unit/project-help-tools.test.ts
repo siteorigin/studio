@@ -1,53 +1,22 @@
-/**
- * Studio Help in the project chat (#5810): asked how to do something in the app, in Ask or as a question typed in Edit,
- * the assistant searches the installed manual, reads the section that fits and answers from it, and its answer carries
- * that section's reference. It still knows the open project (read_builder_help's topics), opens nothing, changes
- * nothing, and never looks in Help for a request that doesn't ask. Every model here is scripted: nothing is sent anywhere.
- */
+/** Scripted project chats exercise the real tool loop without any network or personal files. */
 import Ajv2020 from 'ajv/dist/2020.js';
 import { describe, expect, it, vi } from 'vitest';
 import { envelopeSchema, parseEnvelope } from '@agent/constrained';
-import { inlineBuilderHelp } from '@agent/builder-help';
-import { READ_HELP, SEARCH_HELP, type HelpLibrary } from '@agent/help-tools';
-import { HELP_DOCS, HELP_REPEAT_NUDGE, REPEATED_HELP_READ } from '@agent/orchestrator-prompts';
+import { ASK_HELP, HELP_UNAVAILABLE } from '@agent/help-tools';
+import { HELP_DOCS } from '@agent/orchestrator-prompts';
 import { asksForInstructions, asksHowTo, asksToImportPosts } from '@agent/editor-nav';
 import { MUTATING_TOOLS } from '@agent/tools';
 import type { CanonicalModelRequest, ModelCapabilities, ModelEvent } from '@agent/types';
-import { siteTheme } from '@catalogue/index';
+import { replayedWords, summarizeEarlier } from '@shared/earlier-summary';
 import type { AiEvent } from '@shared/api';
-import { readHelpSection } from '@shared/help-docs/reader';
-import { searchHelp } from '@shared/help-docs/search';
-import type { HelpSearchHit } from '@shared/help-docs/types';
-import type { EditorLocale } from '@shared/i18n/locales';
-import { call, finish, setup, useTempDirs, type Turn } from './helpers/agent-harness';
-// The articles the app ships, so what the assistant answers from is what an author can read.
-import { HELP } from './helpers/english-help';
-
+import { call, calls, finish, setup, useTempDirs } from './helpers/agent-harness';
 useTempDirs();
-
 const EXISTING = 'importing.wordpress#existing-project';
-const EXISTING_HEADING = 'Import into this project';
 const QUESTION = 'Hey, how do I import my old site from WordPress?';
-
-/**
- * The installed manual as the main process binds it, with the section for an open project moved to the end of every
- * search it is found by, so the model has to pick it from further down than first.
- */
-const found = (query: Parameters<HelpLibrary['search']>[0]): HelpSearchHit[] => {
-  const hits = searchHelp(HELP, query);
-  return [...hits.filter((h) => h.ref !== EXISTING), ...hits.filter((h) => h.ref === EXISTING)];
-};
-function manual(overrides: Partial<HelpLibrary> = {}) {
-  const library = {
-    search: vi.fn(async (query: Parameters<HelpLibrary['search']>[0]) => found(query)),
-    read: vi.fn(async (ref: string, locale: EditorLocale) => readHelpSection(HELP.content, ref, locale)),
-    ...overrides
-  } satisfies HelpLibrary;
-  const locale = vi.fn((): EditorLocale => 'en');
-  return { library, locale, help: { library, locale } };
+const ANSWER = 'Choose a file in the Import panel.';
+function manual() {
+  return { help: vi.fn(async () => ({ answer: ANSWER, sources: [{ ref: EXISTING }] })) };
 }
-
-type Row = { section: string; title: string; heading?: string };
 type Result = Record<string, unknown>;
 
 /** The result the model was last sent. */
@@ -88,85 +57,155 @@ function act(req: CanonicalModelRequest, name: string, args: unknown, profile: P
   return [call(id, parsed.tool, parsed.args)];
 }
 
-const search =
-  (profile: Profile, query = 'import wordpress'): Turn =>
-  (req) =>
-    act(req, SEARCH_HELP, { query }, profile);
-/** Read the section the last search offered under `heading`, which it never offered first. */
-const readHeaded =
-  (profile: Profile, heading = EXISTING_HEADING): Turn =>
-  (req) => {
-    const rows = last(req).sections as Row[];
-    const at = rows.findIndex((s) => s.heading === heading);
-    expect(at, JSON.stringify(rows)).toBeGreaterThan(0);
-    return act(req, READ_HELP, { section: rows[at].section }, profile);
-  };
-/** Answer with what the section just read says: steps from the manual, not from the script. */
-const retell: Turn = (req) => finish(String(last(req).text));
-
-describe('Studio Help in the project chat (#5810)', () => {
+describe('Studio Help in project chat', () => {
   it.each(Object.keys(PROFILES) as Profile[])(
-    'answers a how-to question in Ask from the section it read, citing only that (%s)',
-    async (profile) => {
-      const { help, library, locale } = manual();
-      const env = await setup([search(profile), readHeaded(profile), retell], { capabilities: PROFILES[profile], help });
-      const revision = env.session.revision;
-      const { result } = await env.run(QUESTION, { mode: 'ask' });
-      const [first, found, read] = env.adapter.requests;
-
-      // Both tools from the first step, with the project's topics beside the manual's sections.
-      expect(names(first)).toEqual(expect.arrayContaining([SEARCH_HELP, READ_HELP]));
-      const readArgs = first.tools.find((t) => t.name === READ_HELP)!.parameters.properties as Record<string, { enum?: string[] }>;
-      expect(Object.keys(readArgs).sort()).toEqual(['part', 'section', 'topic']);
-      expect(readArgs.topic.enum).toHaveLength(18);
-      // The instructions name the tools, never the manual's articles or the topics' answers.
-      expect(first.system).toContain(SEARCH_HELP);
-      expect(first.system).not.toContain(EXISTING_HEADING);
-      expect(first.system).not.toContain(inlineBuilderHelp(env.session.state, true));
-      expect(first.system).not.toContain(inlineBuilderHelp(env.session.state, false));
-      // The section read is the manual's own text, in the editor's language.
-      expect(last(found).sections).toBeDefined();
-      expect(last(read).heading).toBe(EXISTING_HEADING);
-      expect(library.read).toHaveBeenCalledWith(EXISTING, 'en');
-      expect(library.search).toHaveBeenCalledWith({ text: 'import wordpress', locale: 'en' }, expect.anything());
-      expect(locale).toHaveBeenCalledTimes(1);
-
-      expect(result).toMatchObject({ status: 'no-changes', ask: true, helpSources: [{ ref: EXISTING }] });
-      expect(env.orch.conversation!.messages.at(-1)?.result?.helpSources).toEqual([{ ref: EXISTING }]);
-      expect(env.orch.conversation!.messages.at(-1)?.text).toBe(String(last(read).text));
-      // A step only the manual's section for an open project gives.
-      expect(env.orch.conversation!.messages.at(-1)?.text).toContain('Choose a file');
-      // Nothing opened, chosen or changed.
-      expect(openings(env.events)).toEqual([]);
-      expect(env.session.revision).toBe(revision);
-    }
-  );
-
-  it.each(['hosted', 'on this computer', 'connected, every tool'] as Profile[])(
-    'answers the same question typed in Edit from Help, beside its edit tools, opening and changing nothing (%s)',
+    'hands off Ask in one turn with only the submitted message and keeps citations (%s)',
     async (profile) => {
       const { help } = manual();
-      const env = await setup([search(profile), readHeaded(profile), retell], { capabilities: PROFILES[profile], help });
+      const env = await setup([(req) => act(req, ASK_HELP, {}, profile)], { capabilities: PROFILES[profile], help });
       const revision = env.session.revision;
-      const { result } = await env.run(QUESTION);
+      const { result } = await env.run(QUESTION, { mode: 'ask' });
+      expect(env.adapter.requests).toHaveLength(1);
       const [first] = env.adapter.requests;
-      expect(names(first)).toEqual(expect.arrayContaining([SEARCH_HELP, READ_HELP]));
-      // An edit keeps the tools it has: Help is beside them, and asking how is not asking for the change.
-      expect(writes(first).length).toBeGreaterThan(0);
-      expect(first.system).toContain('Asking how is not asking you to do it');
-      // develop's how-to gate (#5776) still keeps Import and the editor's views closed.
-      expect(names(first)).not.toContain('open_in_editor');
-      expect(names(first)).not.toContain('open_page');
-      expect(result?.ask).toBeUndefined();
-      expect(result?.status).toBe('no-changes');
-      expect(result?.helpSources).toEqual([{ ref: EXISTING }]);
+      expect(names(first).filter((n) => n.includes('help'))).toEqual([ASK_HELP]);
+      expect(writes(first)).toEqual([]);
+      expect(first.system).toContain(ASK_HELP);
+      expect(first.system).not.toContain(EXISTING);
+      expect(help).toHaveBeenCalledExactlyOnceWith(QUESTION, 'editor', expect.any(AbortSignal));
+      expect(result).toMatchObject({ status: 'no-changes', ask: true, helpSources: [{ ref: EXISTING }] });
+      expect(env.orch.conversation!.messages.at(-1)).toMatchObject({ text: ANSWER, result: { helpSources: [{ ref: EXISTING }] } });
       expect(openings(env.events)).toEqual([]);
       expect(env.session.revision).toBe(revision);
     }
   );
-
+  it.each(['hosted', 'on this computer', 'connected, every tool'] as Profile[])(
+    'terminates Edit without another generation or any changes (%s)',
+    async (profile) => {
+      const { help } = manual();
+      const env = await setup([(req) => act(req, ASK_HELP, {}, profile)], { capabilities: PROFILES[profile], help });
+      const revision = env.session.revision;
+      const { result } = await env.run(QUESTION);
+      expect(env.adapter.requests).toHaveLength(1);
+      const [first] = env.adapter.requests;
+      expect(names(first).filter((n) => n.includes('help'))).toEqual([ASK_HELP]);
+      expect(writes(first).length).toBeGreaterThan(0);
+      expect(first.system).toContain(ASK_HELP);
+      expect(result).toMatchObject({ status: 'no-changes', helpSources: [{ ref: EXISTING }] });
+      expect(env.orch.conversation!.messages.at(-1)?.text).toBe(ANSWER);
+      expect(openings(env.events)).toEqual([]);
+      expect(env.session.revision).toBe(revision);
+    }
+  );
+  it.each([true, false])('finishes Ask after a parallel read, including when Help is offline (Help first %s)', async (first) => {
+    const help = vi.fn(async () => ({ answer: 'Help is unavailable.', sources: [] }));
+    const requests: Array<[string, string, unknown]> = [
+      ['help', ASK_HELP, {}],
+      ['project', 'read_project', {}]
+    ];
+    const env = await setup([() => [calls(...(first ? requests : requests.reverse()))], () => finish('Unverified instructions.')], {
+      help
+    });
+    const { result } = await env.run(QUESTION, { mode: 'ask' });
+    expect(result).toMatchObject({ status: 'no-changes', ask: true, canUndo: false, summary: 'Help is unavailable.' });
+    expect(help).toHaveBeenCalledOnce();
+    expect(env.adapter.requests).toHaveLength(1);
+    expect(env.orch.conversation!.messages.at(-1)?.text).toBe('Help is unavailable.');
+  });
+  it('ends an edit containing only parallel copies of a Help call after one answer', async () => {
+    const { help } = manual();
+    const env = await setup([() => [calls(['first', ASK_HELP, {}], ['second', ASK_HELP, {}])]], { help });
+    const { result } = await env.run(QUESTION);
+    expect(result).toMatchObject({ status: 'no-changes', summary: ANSWER, canUndo: false });
+    expect(help).toHaveBeenCalledTimes(1);
+    expect(env.adapter.requests).toHaveLength(1);
+  });
+  it('stores the answer for display but keeps it out of replay and compacted history, even without sources', async () => {
+    const env = await setup([() => [call('a', ASK_HELP, {})], () => finish('Checked.')], {
+      help: async () => ({ answer: ANSWER, sources: [] })
+    });
+    await env.run(QUESTION, { mode: 'ask' });
+    const messages = env.orch.conversation!.messages;
+    expect(messages.at(-1)?.text).toBe(ANSWER);
+    const earlier = summarizeEarlier(messages, messages.length);
+    expect(JSON.stringify(earlier)).toContain('Studio handled the Help request separately.');
+    expect(JSON.stringify(earlier)).not.toContain(ANSWER);
+    expect(replayedWords(messages)).not.toContain(ANSWER);
+    await env.run('Check my page title.', { mode: 'ask' });
+    const sent = JSON.stringify(env.adapter.requests.at(-1));
+    expect(sent).toContain('Studio handled the Help request separately.');
+    expect(sent).not.toContain(ANSWER);
+  });
+  it('retains real changes, with one undo, and shows the Help answer after the edit summary', async () => {
+    const { help } = manual();
+    const env = await setup(
+      [
+        () => [call('color', 'update_site_brand', { brandColor: '#112233' })],
+        () => [call('support', ASK_HELP, {})],
+        (req) => {
+          expect(last(req)).toMatchObject({ ok: true, handedOff: true });
+          expect(JSON.stringify(req)).not.toContain(ANSWER);
+          expect(JSON.stringify(req)).not.toContain(EXISTING);
+          return finish('Changed the brand color.');
+        }
+      ],
+      { help }
+    );
+    const before = env.session.revision;
+    const { result } = await env.run('Change the brand color to #112233. Also, how do I import posts?');
+    expect(result).toMatchObject({ status: 'completed', canUndo: true, helpSources: [{ ref: EXISTING }] });
+    expect(env.session.revision).toBeGreaterThan(before);
+    expect(env.orch.conversation!.messages.at(-1)?.text).toBe('Changed the brand color.\n\n' + ANSWER);
+    expect(help).toHaveBeenCalledTimes(1);
+    await env.run('What did you just change?', { mode: 'ask' });
+    const replay = JSON.stringify(env.adapter.requests.at(-1));
+    expect(replay).toContain('Changed the brand color.');
+    expect(replay).not.toContain(ANSWER);
+  });
+  it('never sends tool arguments, generated answers or earlier exchanges to Help', async () => {
+    const { help } = manual();
+    const env = await setup(
+      [
+        () => finish('Earlier answer.'),
+        () => [call('injected', ASK_HELP, { query: 'site text' })],
+        (req) => {
+          expect(last(req)).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENT' } });
+          return [call('correct', ASK_HELP, {})];
+        }
+      ],
+      { help }
+    );
+    await env.run('Earlier question', { mode: 'ask' });
+    await env.run(QUESTION, { mode: 'ask' });
+    expect(help).toHaveBeenCalledExactlyOnceWith(QUESTION, 'editor', expect.any(AbortSignal));
+    expect(env.orch.conversation!.messages.at(-1)?.text).toBe(ANSWER);
+  });
+  it('delivers service failure directly without asking the model to invent instructions', async () => {
+    const env = await setup([() => [call('support', ASK_HELP, {})]], {
+      help: async () => {
+        throw Error('private failure');
+      }
+    });
+    const { result } = await env.run(QUESTION, { mode: 'ask' });
+    expect(result?.helpSources).toBeUndefined();
+    expect(env.orch.conversation!.messages.at(-1)?.text).toBe(HELP_UNAVAILABLE);
+    expect(env.adapter.requests).toHaveLength(1);
+  });
+  it('cancels a pending handoff cleanly and discards late replies', async () => {
+    let stop = () => {};
+    const env = await setup([() => [call('support', ASK_HELP, {})]], {
+      help: async () => {
+        stop();
+        return { answer: ANSWER, sources: [{ ref: EXISTING }] };
+      }
+    });
+    stop = () => env.orch.stop();
+    const { result } = await env.run(QUESTION, { mode: 'ask' });
+    expect(result?.status).toBe('cancelled');
+    expect(result?.helpSources).toBeUndefined();
+    expect(env.orch.conversation!.messages.at(-1)?.text).not.toContain(ANSWER);
+  });
   it('offers Help beside an edit that also asks how to do something, which keeps its tools and develop’s gates', async () => {
-    const { help, library } = manual();
+    const { help } = manual();
     const env = await setup(
       [
         () => finish('Import is in the command menu.'),
@@ -178,19 +217,19 @@ describe('Studio Help in the project chat (#5810)', () => {
     await env.run('How do I import my posts? Also change the heading to Welcome.');
     const [first] = env.adapter.requests;
     expect(writes(first).length).toBeGreaterThan(0);
-    expect(names(first)).toContain(SEARCH_HELP);
+    expect(names(first)).toContain(ASK_HELP);
     // develop's how-to gate keeps Import closed for it, as before.
     expect(names(first)).not.toContain('open_in_editor');
     expect(JSON.stringify(first.tools)).not.toContain('"import_posts"');
     // A Chinese or Arabic question with a command after it keeps develop's gates: the view it asks for opens.
     await env.run('كيف أضيف صفحة؟ Open Site settings.');
     const second = env.adapter.requests[1];
-    expect(names(second)).toEqual(expect.arrayContaining(['open_in_editor', SEARCH_HELP]));
+    expect(names(second)).toEqual(expect.arrayContaining(['open_in_editor', ASK_HELP]));
     expect(writes(second).length).toBeGreaterThan(0);
     const opened = env.events.filter((e) => e.kind === 'open-editor');
     expect(opened.map((e) => e.opening)).toEqual([{ kind: 'view', view: 'site_settings' }]);
     expect(opened[0].conversationId).toBe(env.orch.conversation!.id);
-    expect(library.search).not.toHaveBeenCalled();
+    expect(help).not.toHaveBeenCalled();
   });
 
   it('offers Help to other how-to questions typed in Edit, in Chinese and Arabic too, beside their edit tools', async () => {
@@ -206,235 +245,41 @@ describe('Studio Help in the project chat (#5810)', () => {
       const revision = env.session.revision;
       await env.run(question);
       const [first] = env.adapter.requests;
-      expect(names(first), question).toEqual(expect.arrayContaining([SEARCH_HELP, READ_HELP]));
+      expect(names(first), question).toEqual(expect.arrayContaining([ASK_HELP]));
       expect(writes(first).length, question).toBeGreaterThan(0);
       expect(first.system, question).toContain('Asking how is not asking you to do it');
       expect(env.session.revision, question).toBe(revision);
     }
   });
 
-  it('runs a Help read repeated in Edit once, and sends the edit on with what is left', async () => {
-    const { help, library } = manual();
-    let again: unknown;
-    const env = await setup(
-      [
-        search('hosted'),
-        (req) => {
-          const rows = last(req).sections as Row[];
-          again = { section: rows.find((r) => r.heading === EXISTING_HEADING)!.section };
-          return [call('r1', READ_HELP, again)];
-        },
-        () => [call('r2', READ_HELP, again)],
-        () => [call('r3', READ_HELP, again)],
-        () => finish('Choose Import… from the command menu.')
-      ],
-      { capabilities: PROFILES.hosted, help }
-    );
-    const { result } = await env.run(QUESTION);
-    // Read once: the same read again is not run, and the run is told to go on with what is left, not to stop at an answer.
-    expect(library.read).toHaveBeenCalledTimes(1);
-    expect(last(env.adapter.requests[2])).toMatchObject({ ok: true, heading: EXISTING_HEADING });
-    expect(last(env.adapter.requests[3])).toMatchObject({ ok: false, error: { message: REPEATED_HELP_READ } });
-    expect(JSON.stringify(last(env.adapter.requests[3]))).toContain('whatever is left of the request');
-    expect(JSON.stringify(last(env.adapter.requests[3]))).not.toContain('Answer the author now');
-    expect(JSON.stringify(env.adapter.requests.at(-1)!.items)).toContain(HELP_REPEAT_NUDGE);
-    expect(result?.status).toBe('no-changes');
-  });
-
   it('never looks in Help for a routine edit, nor for a question that needs none', async () => {
     for (const profile of ['hosted', 'connected, every tool'] as Profile[]) {
-      const { help, library, locale } = manual();
+      const { help } = manual();
       const env = await setup([() => finish('Done.'), () => finish('It says Welcome.')], { capabilities: PROFILES[profile], help });
       await env.run('Change the hero heading to Welcome');
-      expect(names(env.adapter.requests[0]), profile).not.toContain(SEARCH_HELP);
-      expect(names(env.adapter.requests[0]), profile).not.toContain(READ_HELP);
+      expect(names(env.adapter.requests[0]), profile).not.toContain(ASK_HELP);
+      expect(names(env.adapter.requests[0]), profile).not.toContain('read_builder_help');
       expect(env.adapter.requests[0].system, profile).not.toContain(HELP_DOCS);
       // A question is offered Help, and loads nothing until it asks.
       await env.run('What does the hero say?', { mode: 'ask' });
-      expect(names(env.adapter.requests[1]), profile).toContain(SEARCH_HELP);
-      expect(library.search, profile).not.toHaveBeenCalled();
-      expect(library.read, profile).not.toHaveBeenCalled();
-      expect(locale, profile).not.toHaveBeenCalled();
+      expect(names(env.adapter.requests[1]), profile).toContain(ASK_HELP);
+      expect(help, profile).not.toHaveBeenCalled();
     }
   });
 
   it('still opens Import when asked to, with Help there', async () => {
-    const { help, library } = manual();
+    const { help } = manual();
     const env = await setup([() => [call('x', 'open_in_editor', { view: 'import' })], () => finish('Import is open.')], {
       capabilities: PROFILES.hosted,
       help
     });
     const revision = env.session.revision;
     await env.run('Open Import');
-    expect(names(env.adapter.requests[0])).not.toContain(SEARCH_HELP);
+    expect(names(env.adapter.requests[0])).not.toContain(ASK_HELP);
     expect(last(env.adapter.requests[1])).toMatchObject({ ok: true });
     expect(env.events.filter((e) => e.kind === 'open-editor').map((e) => e.opening)).toEqual([{ kind: 'import' }]);
-    expect(library.search).not.toHaveBeenCalled();
+    expect(help).not.toHaveBeenCalled();
     expect(env.session.revision).toBe(revision);
-  });
-
-  it('cites nothing for a question Help does not cover, a search alone, or a project topic', async () => {
-    // Nothing found: the model is told to say so, and does.
-    const none = manual({ search: vi.fn(async () => []) });
-    const unsupported = await setup(
-      [() => [call('s', SEARCH_HELP, { query: 'tax returns' })], (req) => finish(`Help doesn’t cover that. ${String(last(req).note)}`)],
-      { capabilities: PROFILES.hosted, help: none.help }
-    );
-    const { result: noHelp } = await unsupported.run('How do I file my tax returns in Studio?', { mode: 'ask' });
-    expect(last(unsupported.adapter.requests[1])).toMatchObject({ ok: true, sections: [] });
-    expect(String(last(unsupported.adapter.requests[1]).note)).toMatch(/topic of read_builder_help|what you know of this project/);
-    expect(noHelp?.status).toBe('no-changes');
-    expect(noHelp?.helpSources).toBeUndefined();
-
-    // Rows offered but none read, and a reference the model wrote itself.
-    const { help } = manual();
-    const guessed = await setup([search('hosted'), () => finish(`See help:${EXISTING} for the steps.`)], {
-      capabilities: PROFILES.hosted,
-      help
-    });
-    const { result: unread } = await guessed.run(QUESTION, { mode: 'ask' });
-    expect(last(guessed.adapter.requests[1])).toMatchObject({ ok: true });
-    expect((last(guessed.adapter.requests[1]).sections as Row[]).length).toBeGreaterThan(0);
-    expect(guessed.orch.conversation!.messages.at(-1)?.text).toContain(EXISTING);
-    expect(unread?.status).toBe('no-changes');
-    expect(unread?.helpSources).toBeUndefined();
-
-    // How this project is set up comes from the project, which the manual knows nothing of: the theme it uses.
-    const topic = await setup([() => [call('t', READ_HELP, { topic: 'themes_and_styles' })], (req) => finish(String(last(req).answer))], {
-      capabilities: PROFILES['on this computer'],
-      help: manual().help
-    });
-    // The complete English manual mentions Foundation in several examples.
-    // Switch the project to a real second theme that the manual does not name.
-    expect(
-      (await topic.session.apply({ operations: [{ type: 'theme.apply', themeId: 'foundation-alt' }] }, { label: 'Theme', source: 'user' }))
-        .ok
-    ).toBe(true);
-    expect(topic.session.state.site.themeId).toBe('foundation-alt');
-    const { result: own } = await topic.run('Which theme does this site use, and how do I change it?', { mode: 'ask' });
-    const answer = String(last(topic.adapter.requests[1]).answer);
-    expect(answer).toContain(siteTheme(topic.session.state).name);
-    expect(JSON.stringify(HELP.content)).not.toContain(siteTheme(topic.session.state).name);
-    expect(topic.orch.conversation!.messages.at(-1)?.text).toContain(siteTheme(topic.session.state).name);
-    expect(own?.status).toBe('no-changes');
-    expect(own?.helpSources).toBeUndefined();
-  });
-
-  it('cites nothing once the run is stopped, even after a read that came back', async () => {
-    let stop = () => {};
-    const { help } = manual();
-    const env = await setup(
-      [
-        search('hosted'),
-        readHeaded('hosted'),
-        (req) => {
-          stop();
-          return retell(req);
-        }
-      ],
-      { capabilities: PROFILES.hosted, help }
-    );
-    stop = () => env.orch.stop();
-    const { result } = await env.run(QUESTION, { mode: 'ask' });
-    expect(result?.status).toBe('cancelled');
-    expect(result?.helpSources).toBeUndefined();
-  });
-
-  it('cites nothing when stopped while a section is being read', async () => {
-    let stop = () => {};
-    const { help } = manual({
-      read: vi.fn(async (ref: string, locale: EditorLocale) => {
-        stop();
-        return readHelpSection(HELP.content, ref, locale);
-      })
-    });
-    const env = await setup([search('hosted'), readHeaded('hosted'), retell], { capabilities: PROFILES.hosted, help });
-    stop = () => env.orch.stop();
-    const { result } = await env.run(QUESTION, { mode: 'ask' });
-    expect(result?.status).toBe('cancelled');
-    expect(result?.helpSources).toBeUndefined();
-  });
-
-  it('lets a busy search be sent again as it was, and reads only what this request was offered', async () => {
-    let busy = true;
-    const read = vi.fn(async (ref: string, locale: EditorLocale) => readHelpSection(HELP.content, ref, locale));
-    const { help } = manual({
-      read,
-      search: vi.fn(async (query) => {
-        if (!busy) return found(query);
-        busy = false;
-        throw Object.assign(new Error('queue full'), { code: 'queue-full' });
-      })
-    });
-    let offered = '';
-    const env = await setup(
-      [
-        search('hosted'),
-        search('hosted'),
-        (req) => {
-          offered = (last(req).sections as Row[]).find((s) => s.heading === EXISTING_HEADING)!.section;
-          return readHeaded('hosted')(req);
-        },
-        retell,
-        // The next request reads by the section the last one was offered.
-        () => [call('stale', READ_HELP, { section: offered })],
-        () => finish('Ask again and I will look it up.')
-      ],
-      { capabilities: PROFILES.hosted, help }
-    );
-    const { result } = await env.run(QUESTION, { mode: 'ask' });
-    expect(last(env.adapter.requests[1])).toMatchObject({ ok: false, error: { code: 'BUSY' } });
-    expect((last(env.adapter.requests[2]).sections as Row[]).length).toBeGreaterThan(1);
-    expect(result?.helpSources).toEqual([{ ref: EXISTING }]);
-
-    const reads = read.mock.calls.length;
-    const { result: later } = await env.run('And how do I do it again later?', { mode: 'ask' });
-    expect(names(env.adapter.requests[4])).toContain(READ_HELP);
-    expect(last(env.adapter.requests[5])).toMatchObject({
-      ok: false,
-      error: { code: 'INVALID_ARGUMENT', message: expect.stringMatching(/no search in this request offered that ID/) }
-    });
-    expect(read.mock.calls.length).toBe(reads);
-    expect(later?.helpSources).toBeUndefined();
-  });
-
-  it('cites what an answer kept through the label check was read for, and nothing once that check is stopped', async () => {
-    const PATH = 'Open Site settings → Site details → Favicon.';
-    for (const stopped of [false, true]) {
-      let stop = () => {};
-      let rows: Row[] = [];
-      const { help } = manual();
-      const env = await setup(
-        [
-          search('hosted'),
-          (req) => {
-            rows = last(req).sections as Row[];
-            return readHeaded('hosted')(req);
-          },
-          // An answer that points through the editor without locating anything is sent back once to find its labels.
-          () => finish(PATH),
-          // During the check another section is read, and nothing is located: the answer from before it stands.
-          () => {
-            if (stopped) stop();
-            return [call('other', READ_HELP, { section: rows.find((r) => r.heading !== EXISTING_HEADING)!.section })];
-          },
-          () => finish(PATH)
-        ],
-        { capabilities: PROFILES.hosted, help }
-      );
-      stop = () => env.orch.stop();
-      const { result } = await env.run(QUESTION, { mode: 'ask' });
-      expect(env.orch.conversation!.messages.at(-1)?.text, `stopped: ${stopped}`).toBe(PATH);
-      if (stopped) {
-        expect(result?.status).toBe('cancelled');
-        expect(result?.helpSources).toBeUndefined();
-      } else {
-        expect(env.adapter.requests).toHaveLength(5);
-        expect(last(env.adapter.requests[4])).toMatchObject({ ok: true });
-        expect(result?.status).toBe('no-changes');
-        expect(result?.helpSources).toEqual([{ ref: EXISTING }]);
-      }
-    }
   });
 
   it('knows a request that asks how to do something in any of the editor’s languages, and gates nothing new with it', () => {

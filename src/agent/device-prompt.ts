@@ -11,13 +11,9 @@ export const SHARED_LINKS_HINT =
   'To change a shared link, read_page with the pageId and header or footer nodeId, then edit_section. For adding pages to menus, page settings, sample prices, replacing sections or repairing a draft, first call request_tools with groups ["page_options"].';
 export const PAGE_OPTIONS_HINT =
   'Use section props for content. For menu links, page settings, sample prices, replacing sections or repairing a draft, first call request_tools with groups ["page_options"].';
-/**
- * How a run with Studio Help (#5810) answers how to do something in the app: from the installed manual's section that
- * fits, read for it, with the project's own topics for how this project is set up. Only the tools' names, never the
- * manual's articles, so it costs the same however much Help holds.
- */
+/** Only a handoff. The app supplies the question and shows the answer. */
 export const HELP_DOCS =
-  'For how to do something in SiteOrigin Studio, search Help with search_builder_help (English key words are fine), read the section that fits with read_builder_help, and give its steps briefly in the author’s language, for this open project unless they ask about a new one. read_builder_help topics say how this project is set up (choose leaving_builder for removing the app or keeping a site online). Answer about the site’s own words and fields from the site, not Help. If nothing you read answers it, say so or ask one relevant question. Never invent features, and never give these instructions as Help.';
+  'For instructions on using Studio, even if they name a page or field, call ask_siteorigin_help alone with {}. Studio shows the answer. Read the project for actual site facts. Handle any separate task first.';
 export const CURRENT_REQUEST =
   ' This is where the current request goes: an earlier reply in the conversation may describe an earlier request sent elsewhere.';
 export const LOCAL_DESTINATION = 'SiteOrigin Studio runs this request on this computer using its built-in model.' + CURRENT_REQUEST;
@@ -57,7 +53,7 @@ const briefLines = new Map<string, string>([
   [PAGE_OPTIONS_HINT, 'For menus, settings, sample prices, replacement or repair, request page_options first.'],
   [
     HELP_DOCS,
-    'Read the site for project facts. For Studio instructions search and read Help first. Use leaving_builder for leaving Studio. Never invent features.'
+    'Read the site for project facts. For Studio instructions call only ask_siteorigin_help with {}. Handle any separate task first.'
   ],
   [
     aiDataShort(LOCAL_DESTINATION),
@@ -79,8 +75,7 @@ const descriptions = new Map<string, string>([
   ['read_component', 'Read fields and supported variants.'],
   ['request_clarification', 'Ask one question and wait. Offer choices when needed.'],
   ['upsert_page_with_sections', 'Use route as slug. Match componentId. Send changed props only. Preserve list IDs.'],
-  ['search_builder_help', 'Find Studio Help sections by keywords.'],
-  ['read_builder_help', 'Read Help by section ID or topic.'],
+  ['ask_siteorigin_help', 'Hand off Studio how-to questions. The app shows the answer.'],
   ['list_versions', 'List saved versions, newest first.'],
   ['review_version', 'Preview restoring a version. No changes.']
 ]);

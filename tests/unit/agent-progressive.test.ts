@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { modelProfile } from '@agent/models';
-import { siteTheme } from '@catalogue/index';
-import { builderHelp, inlineBuilderHelp } from '@agent/builder-help';
 import { offeredGroups, type ToolGroup } from '@agent/tool-groups';
 import { asksToManagePages, MUTATING_TOOLS, toolDefinitions, toolsForRun } from '@agent/tools';
 import type { CanonicalModelRequest, ModelCapabilities, ToolDefinition } from '@agent/types';
@@ -377,83 +375,18 @@ describe('Frontier tool disclosure', () => {
     expect(result?.status).toBe('completed');
   });
 
-  it('keeps editor instructions on demand and answers about the actual project theme', async () => {
-    const env = await setup(
-      [
-        () => [call('a', 'read_builder_help', { topic: 'themes_and_styles' })],
-        () => [call('b', 'read_builder_help', { topic: 'responsive_preview' })],
-        () => finish('Open Site styles for the shared colors. Choose Phone to edit the small-screen value.')
-      ],
-      frontier
-    );
-    await env.run('How do I change shared colors and check the phone layout?', { mode: 'ask' });
-    const state = env.session.state;
-    const [first, theme, phone] = env.adapter.requests;
-    const help = first.tools.find((t) => t.name === 'read_builder_help')!;
-    const topics = (help.parameters.properties as { topic: { enum: string[] } }).topic.enum;
-    const lookup = [
-      'assistant_scope',
-      'ai_models',
-      'page_navigation',
-      'themes_and_styles',
-      'reusable_components',
-      'responsive_preview',
-      'version_history',
-      'chats_and_branches',
-      'design_variations'
-    ] as const;
-    expect(topics).toEqual(expect.arrayContaining([...lookup]));
-    const answer = (req: CanonicalModelRequest) => {
-      const item = req.items.at(-1);
-      if (item?.kind !== 'tool_result' || item.isError) throw new Error('Expected an answer from SiteOrigin Studio');
-      return JSON.parse(item.content).answer as string;
-    };
-    expect(answer(theme)).toContain(siteTheme(state).name);
-    expect(answer(theme)).toContain('Change theme');
-    expect(answer(phone)).toContain('All sizes');
-    expect(answer(phone)).not.toContain('Change theme');
-    expect(builderHelp(state, 'ai_models')).toContain('On this computer only');
-    expect(builderHelp(state, 'ai_models')).toContain('pauses if the model unloads');
-    for (const topic of lookup) {
-      const text = builderHelp(state, topic);
-      expect(text.length).toBeLessThan(650);
-      expect(first.system).not.toContain(text);
-      expect(inlineBuilderHelp(state, false)).not.toContain(text);
+  it('never puts documentation in an edit or opens any project view when asking for product advice', async () => {
+    for (const text of ['How can I change my theme?', 'How can I try a design without losing mine?']) {
+      const env = await setup([() => [call('help', 'ask_siteorigin_help', {})]], {
+        help: async () => ({ answer: 'See the manual.', sources: [] }),
+        capabilities: { toolSelection: 'progressive' }
+      });
+      const { result } = await env.run(text, { mode: 'ask' });
+      expect(result).toMatchObject({ status: 'no-changes', summary: 'See the manual.' });
+      expect(env.adapter.requests).toHaveLength(1);
+      expect(env.events.filter((e) => e.kind === 'open-editor')).toEqual([]);
+      expect(env.session.revision).toBe(0);
     }
-    expect(env.session.revision).toBe(0);
-  });
-
-  it('answers how to try a design with the visible branch controls, without editing or requiring a restore', async () => {
-    const env = await setup(
-      [
-        () => [call('a', 'read_builder_help', { topic: 'chats_and_branches' })],
-        () => [call('b', 'read_builder_help', { topic: 'design_variations' })],
-        () => finish('Choose Branch and then Compare designs. Click the parent name after From to go back.')
-      ],
-      frontier
-    );
-    await env.run('Does New make a copy? How do I try a second design and get back?', { mode: 'ask' });
-    const replies = env.adapter.requests.slice(1).map((request) => {
-      const result = request.items.at(-1);
-      if (result?.kind !== 'tool_result' || result.isError) throw new Error('Expected SiteOrigin Studio help');
-      return JSON.parse(result.content).answer as string;
-    });
-    expect(replies).toHaveLength(2);
-    for (const text of replies) {
-      expect(text).toMatch(/New .*same design/);
-      expect(text).toContain('Branch');
-      expect(text).toContain('From');
-      expect(text).not.toContain('Fork from here');
-    }
-    for (const name of ['/new', '/branch', '/chats', 'Draft', 'Hand off']) expect(replies[0]).toContain(name);
-    for (const name of ['/compare', 'Compare designs', 'Choose changes', 'Promote', 'Escape']) expect(replies[1]).toContain(name);
-    expect(replies[1]).toContain('Compare all directions sends one request per untried card');
-    expect(replies[1]).toContain('without new requests');
-    expect(replies[1]).toContain('Choose changes for the design on the canvas');
-    expect(replies[1]).toContain('In More actions, Promote applies the whole design to the original');
-    expect(builderHelp(env.session.state, 'assistant_scope')).toContain('Chat guide');
-    expect(builderHelp(env.session.state, 'version_history')).toContain('Open original chat');
-    expect(env.session.revision).toBe(0);
   });
 
   it('can disclose audits in Ask mode without ever offering mutations', async () => {
@@ -473,29 +406,18 @@ describe('Frontier tool disclosure', () => {
     ['progressive', 'full'],
     ['progressive', 'minimal'],
     ['compact', 'full']
-  ] as const)('looks up one SiteOrigin Studio topic on demand for %s questions with a %s prompt', async (toolSelection, prompt) => {
-    const env = await setup(
-      [
-        () => [call('read', 'read_builder_help', { topic: 'sharing' })],
-        () => [call('next', 'read_builder_help', { topic: 'exports' })],
-        () => finish('A review sheet is a read-only set of pictures.')
-      ],
-      { capabilities: { ...capabilities, toolSelection, prompt } }
-    );
-    await env.run('How do review sheets work? Can I share a site without drafts?', { mode: 'ask' });
-    const [first, sharing, exported] = env.adapter.requests;
-    expect(names(first)).toContain('read_builder_help');
-    expect(first.system).toContain('read_builder_help');
+  ] as const)('hands off once for %s questions with a %s prompt', async (toolSelection, prompt) => {
+    const env = await setup([() => [call('help', 'ask_siteorigin_help', {})]], {
+      capabilities: { toolSelection, prompt },
+      help: async () => ({ answer: 'See the review sheet documentation.', sources: [{ ref: 'editing.sharing' }] })
+    });
+    const { result } = await env.run('How do review sheets work? Can I share a site without drafts?', { mode: 'ask' });
+    const [first] = env.adapter.requests;
+    expect(names(first).filter((n) => n.includes('help'))).toEqual(['ask_siteorigin_help']);
+    expect(first.system).toContain('ask_siteorigin_help');
     expect(first.system).not.toMatch(/static, read-only set|Published content only|collection-scoped visitor search/);
-    const answer = (req: CanonicalModelRequest) => {
-      const last = req.items.at(-1);
-      expect(last).toMatchObject({ kind: 'tool_result', isError: false });
-      return last?.kind === 'tool_result' ? last.content : '';
-    };
-    expect(answer(sharing)).toMatch(/static, read-only set/);
-    expect(answer(sharing)).not.toContain('Published content only');
-    expect(answer(exported)).toMatch(/Published content only/);
-    expect(answer(exported)).not.toContain('static, read-only set');
+    expect(env.adapter.requests).toHaveLength(1);
+    expect(result?.helpSources).toEqual([{ ref: 'editing.sharing' }]);
     expect(env.session.revision).toBe(0);
   });
 });

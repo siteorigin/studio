@@ -3,6 +3,15 @@ import type { Translation } from '@shared/i18n/types';
 
 /** The main process's own native dialogs, in Simplified Chinese. */
 export default {
+  'help.send': '发送问题',
+  'help.local': '要通过 Fireworks 将这个问题发送给 SiteOrigin 帮助吗？',
+  'help.online': '要将这个问题发送给 SiteOrigin 在线帮助吗？',
+  'help.detail': '只会发送上面的问题。请在发送前检查其中是否包含隐私信息。',
+  'help.keep': '仅保留在本机',
+  'help.unavailable': '在线帮助暂时不可用。请从“帮助”菜单打开 Studio 帮助，在本机搜索手册。',
+  'help.limit': 'SiteOrigin 帮助已达到请求上限。请稍后重试，或在本机搜索 Studio 帮助。',
+  'help.shorten': '请缩短问题或从“帮助”菜单打开 Studio 帮助。未向在线帮助发送任何内容。',
+  'help.declined': '未向在线帮助发送任何内容。请从“帮助”菜单打开 Studio 帮助，在本机搜索手册。',
   ok: '好',
   'notResponding.message': 'SiteOrigin Studio 没有响应',
   'notResponding.detail': '你正在输入的更改可能尚未保存。请等待它保存，或不保存直接离开。',

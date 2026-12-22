@@ -316,6 +316,82 @@ function imageRun(rec: Recording) {
 const byRun = (r: ExportResult, runId: string) => r.examples.filter((e) => e.meta.runId === runId);
 const findings = (r: ExportResult, runId: string) => r.report.findings.filter((f) => f.runId === runId);
 
+describe('exporting Help handoffs', () => {
+  function recording({
+    task = 'help-handoff',
+    name = 'ask_siteorigin_help',
+    text = '',
+    args = {},
+    receipt = { ok: true, handedOff: true },
+    extra = [] as ToolDefinition[]
+  }: {
+    task?: string;
+    name?: string;
+    text?: string;
+    args?: Record<string, unknown>;
+    receipt?: Record<string, unknown>;
+    extra?: ToolDefinition[];
+  } = {}) {
+    const rec = new Recording('support');
+    const question = 'How can I connect a form in Studio?';
+    const run = rec.run('how-to', question);
+    run.turn({
+      step: 1,
+      items: [{ kind: 'user', text: question }],
+      tools: [tool(name), ...extra],
+      reply: { text, calls: [{ id: 'question', name, args }] },
+      results: [{ id: 'question', ok: true, content: receipt }]
+    });
+    run.end('no-changes');
+    rec.lines = rec.lines.map((line) => {
+      const entry = JSON.parse(line);
+      if (entry.type === 'user') Object.assign(entry, { mode: 'ask', trainingTask: task || undefined });
+      if (entry.type === 'request') entry.teacher.toolMode = 'ask';
+      return JSON.stringify(entry);
+    });
+    return exportTeacher([{ file: 'support.jsonl', jsonl: rec.jsonl }]);
+  }
+
+  it('keeps only the decision and valid handoff receipt for review', () => {
+    const result = recording();
+    expect(result.report.findings).toEqual([]);
+    expect(result.examples).toHaveLength(1);
+    expect(result.examples[0].messages.at(-1)).toMatchObject({
+      role: 'assistant',
+      tool_calls: [{ function: { name: 'ask_siteorigin_help', arguments: {} } }]
+    });
+    expect(result.trajectories).toHaveLength(1);
+    expect(result.trajectories[0].meta.trainingTask).toBe('help-handoff');
+    expect(result.trajectories[0].messages.at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'question' });
+  });
+
+  it.each(['search_builder_help', 'read_builder_help'])('rejects an entire run even if %s is only in its menu', (name) => {
+    for (const result of [recording({ name }), recording({ extra: [tool(name)] })]) {
+      expect(result.report.findings.map((f) => f.code)).toContain('retired_help');
+      expect(result.examples).toEqual([]);
+      expect(result.trajectories).toEqual([]);
+      expect(result.routerExamples).toEqual([]);
+    }
+  });
+
+  it('rejects missing or mismatched labels, prose, supplied arguments and invalid receipts from all outputs', () => {
+    for (const options of [
+      { task: '' },
+      { task: 'welcome-help' },
+      { text: 'Here is what to do.' },
+      { args: { question: 'My query' } },
+      { receipt: { ok: true } },
+      { receipt: { ok: true, handedOff: true, response: 'Help content' } }
+    ]) {
+      const result = recording(options);
+      expect(result.report.findings.length).toBeGreaterThan(0);
+      expect(result.examples).toEqual([]);
+      expect(result.trajectories).toEqual([]);
+      expect(result.routerExamples).toEqual([]);
+    }
+  });
+});
+
 describe('hosted teacher export (#4922)', () => {
   it("exports each step with the student system message, that step's exact tools and its history", () => {
     const rec = new Recording('c_groups');

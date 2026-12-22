@@ -22,7 +22,6 @@ import { definitionTarget } from './definition';
 import { describedBy } from './describe-tool';
 import { asksForThisPage } from './editor-nav';
 import { createHelpLookup } from './help-tools';
-import { builderHelpTopics } from './builder-help';
 import { recordedAdapter } from './learning';
 import { noteOutside, noteToolHost, notesNamed } from './note-tools';
 import { checksReached } from './preview-check';
@@ -875,17 +874,16 @@ export function toolHost(attempt: RunAttempt): ToolHost {
 
     ...readingHost(attempt),
     attachedFile: (id) => attachedFiles.get(id) ?? null,
-    // Studio Help (#5810), looked in once the model first asks: in the editor's language then, with the project's
-    // topics answered from the site as this run reads it.
-    ...(deps.help
+    // A teacher records just the decision to route. It never sends a lesson or an author's files to Help.
+    ...(deps.help && !delegation
       ? {
-          help: (name: string, rawArgs: string) =>
-            (attempt.helpLookup ??= createHelpLookup({
-              help: deps.help!.library,
-              locale: deps.help!.locale(),
-              signal: work,
-              topics: builderHelpTopics(() => readState(attempt))
-            })).run(name, rawArgs)
+          help: (raw: string) =>
+            (attempt.helpLookup ??= createHelpLookup(
+              attempt.teacher ? async () => ({ answer: 'Referred to SiteOrigin Help.', sources: [] }) : deps.help!,
+              attempt.userMsg.text,
+              'editor',
+              work
+            ))(raw)
         }
       : {}),
 

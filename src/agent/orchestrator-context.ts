@@ -201,7 +201,7 @@ export function historyItems(attempt: RunAttempt): CanonicalItem[] {
           : unsure
             ? ' Whether these changes are still in the site is not known.'
             : '';
-      const summary = turn ? summaryNow(turn) : '';
+      const summary = turn ? summaryNow(turn, true) : '';
       const said = summary || h.text ? (summary || h.text) + done + standing : '';
       const text = [said, ...unanswered].filter(Boolean).join(' ');
       if (text) items.push({ kind: 'assistant', text, toolCalls: [] });
