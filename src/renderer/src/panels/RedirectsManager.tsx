@@ -28,6 +28,7 @@ import {
   type OverruledRedirect,
   type RedirectProblem
 } from '@shared/redirects';
+import { collectionIndexRoutes } from '@shared/archives';
 import { addressKey, normalizeOldAddress, readablePath } from '@shared/routes';
 import { RSS_HREF } from '@shared/rss-files';
 import { isDraftPage, websiteRedirects } from '@engine/published-state';
@@ -46,6 +47,8 @@ import { eachStateDay } from '@generator/collection-query';
 const resolvedOn = eachStateDay<ReturnType<typeof resolveRedirects>>();
 
 type Kind = 'page' | 'post' | 'document' | 'path';
+/** What an index's option holds before its address, which no page's ID is. */
+const INDEX = 'index:';
 /** What each kind of destination chosen from a list is called. */
 const KIND_NOUN = { page: 'page', post: 'entry', document: 'document' } as const;
 /** The form adding a redirect (`from` null) or changing where one goes. */
@@ -381,6 +384,8 @@ export function RedirectsFields({
   const pages = state.site.pageOrder.filter((id) => Object.hasOwn(state.pages, id)).map((id) => state.pages[id]);
   // Worked out once per project state: a list of hundreds reads them per row.
   const posts = useMemo(() => siteEntries(state), [state]);
+  // The collections' indexes: pages a visitor sees that are no page document.
+  const indexes = useMemo(() => Object.entries(collectionIndexRoutes(state)), [state]);
   const documents = useMemo(() => libraryDocuments(state).filter((d) => documentAddress(d) !== null), [state]);
   const documentNames = useMemo(() => documentLabels(documents), [documents]);
   const entryById = useMemo(() => new Map(posts.map((p) => [p.entry.id, p])), [posts]);
@@ -880,7 +885,14 @@ export function RedirectsFields({
             id={`${uid}-page`}
             className="select"
             value={draft.pageId}
-            onChange={(e) => (clear('target'), setDraft({ ...draft, pageId: e.target.value }))}
+            onChange={(e) => {
+              clear('target');
+              const to = e.target.value;
+              if (!to.startsWith(INDEX)) return setDraft({ ...draft, pageId: to });
+              // An index is no page document to follow: it is kept as its address, shown where that can be changed.
+              setDraft({ ...draft, kind: 'path', to: to.slice(INDEX.length), file: undefined });
+              requestAnimationFrame(() => document.getElementById(`${uid}-path`)?.focus());
+            }}
           >
             {!pages.some((p) => p.id === draft.pageId) && (
               <option value={draft.pageId} disabled>
@@ -892,6 +904,15 @@ export function RedirectsFields({
                 {label(p.title, p.route, isDraftPage(state, p))}
               </option>
             ))}
+            {indexes.length > 0 && (
+              <optgroup label="Collection indexes">
+                {indexes.map(([id, route]) => (
+                  <option key={id} value={`${INDEX}${route}`}>
+                    {label(state.collections[id].settings.name, route, false)}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </Field>
       )}

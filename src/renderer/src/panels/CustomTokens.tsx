@@ -151,6 +151,7 @@ function NewStyle({
   const focusValue = () => (valueRef.current ?? document.getElementById(`${uid}-value`))?.focus();
   // One add at a time: a second press or Enter while the first is being saved would add the style twice.
   const pending = useRef(false);
+  const [saving, setSaving] = useState(false);
   // Opened to be filled in: the name is the first thing it asks.
   useEffect(() => nameRef.current?.focus(), []);
   const create = async () => {
@@ -174,10 +175,11 @@ function NewStyle({
       group === 'text' ? (base ? textMetrics(tokens, base.id) : null) : group === 'color' ? normalizeColorText(value) : value.trim();
     if (!v) return;
     pending.current = true;
+    setSaving(true);
     const added = await applyOps(
       [{ type: 'token.create', group, label: label.trim(), value: v }],
       `Add ${styleName(label, group)}`
-    ).finally(() => (pending.current = false));
+    ).finally(() => ((pending.current = false), setSaving(false)));
     if (added) {
       say(`${label.trim()} added to your styles.`);
       const id = added[0]?.tokenId;
@@ -198,7 +200,7 @@ function NewStyle({
       onKeyDown={(e) => {
         if (e.key === 'Escape' && !e.defaultPrevented && e.currentTarget.contains(e.target as Node)) {
           e.preventDefault();
-          onCancel();
+          if (!pending.current) onCancel();
         }
       }}
     >
@@ -214,6 +216,8 @@ function NewStyle({
           value={label}
           placeholder="e.g. Highlight"
           maxLength={60}
+          // Being added as it stands: a change made now would not be in it.
+          readOnly={saving}
           onChange={(e) => setLabel(e.target.value)}
         />
       </Field>
@@ -222,6 +226,7 @@ function NewStyle({
           id={`${uid}-group`}
           className="select sm"
           value={group}
+          disabled={saving}
           onChange={(e) => {
             // A value of one kind is rarely a value of another: the name stays, the value starts again.
             setGroup(e.target.value as TokenGroup);
@@ -242,7 +247,7 @@ function NewStyle({
           controlId={`${uid}-based`}
           hint="Its font, size and spacing are copied; change them in Text once it is added."
         >
-          <select id={`${uid}-based`} className="select sm" value={basedOn} onChange={(e) => setBasedOn(e.target.value)}>
+          <select id={`${uid}-based`} className="select sm" value={basedOn} disabled={saving} onChange={(e) => setBasedOn(e.target.value)}>
             {textStyles.map((t) => (
               <option key={t.id} value={t.id}>
                 {t.label}
@@ -252,28 +257,33 @@ function NewStyle({
         </Field>
       ) : group === 'font' ? (
         <Field label="Font" controlId={`${uid}-value`}>
-          <FontSelect
-            id={`${uid}-value`}
-            state={state}
-            stack={value}
-            importable={label.trim() || 'the new style'}
-            onChoose={(next) => setValue(next)}
-          />
+          <div inert={saving}>
+            <FontSelect
+              id={`${uid}-value`}
+              state={state}
+              stack={value}
+              importable={label.trim() || 'the new style'}
+              onChoose={(next) => !pending.current && setValue(next)}
+            />
+          </div>
         </Field>
       ) : (
         <Field label="Value" controlId={`${uid}-value`} error={refused}>
           <span className="ss-custom-value">
             {group === 'color' && (
-              <ColorPick
-                className="md"
-                value={value}
-                onPick={(next) => {
-                  setValue(next);
-                  setRefused(null);
-                }}
-                presets={sitePresets(tokens)}
-                label="New color"
-              />
+              <span className="ss-custom-pick" inert={saving}>
+                <ColorPick
+                  className="md"
+                  value={value}
+                  onPick={(next) => {
+                    if (pending.current) return;
+                    setValue(next);
+                    setRefused(null);
+                  }}
+                  presets={sitePresets(tokens)}
+                  label="New color"
+                />
+              </span>
             )}
             <input
               ref={valueRef}
@@ -281,6 +291,7 @@ function NewStyle({
               className="input sm mono"
               value={value}
               placeholder={`e.g. ${spec.placeholder}`}
+              readOnly={saving}
               aria-invalid={refused ? true : undefined}
               aria-describedby={refused ? `${uid}-value-note` : undefined}
               onChange={(e) => {
@@ -295,12 +306,12 @@ function NewStyle({
         <button
           type="submit"
           className="btn btn-sm btn-primary"
-          aria-disabled={blocked ? true : undefined}
+          aria-disabled={blocked || saving ? true : undefined}
           aria-describedby={missing ? `${uid}-needs` : refused ? `${uid}-value-note` : undefined}
         >
           <Plus /> Add style
         </button>
-        <button type="button" className="btn btn-sm btn-ghost" onClick={onCancel}>
+        <button type="button" className="btn btn-sm btn-ghost" disabled={saving} onClick={onCancel}>
           Cancel
         </button>
       </div>

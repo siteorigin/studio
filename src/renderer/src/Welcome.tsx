@@ -239,14 +239,14 @@ let measurer: CanvasRenderingContext2D | null | undefined;
  * same-named project's path is kept while that fits, and given up (the folders nearest the project tell them apart
  * too) before the line has to clip. Where text cannot be measured, the character budget decides.
  */
-function fitPath(path: string, others: string[], budget: number, width: number, font: string): string {
+function fitPath(path: string, others: string[], budget: number, width: number, font: string, filter = ''): string {
   if (measurer === undefined) measurer = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
-  if (!measurer || width <= 0) return compactPath(path, others, budget);
+  if (!measurer || width <= 0) return compactPath(path, others, budget, filter);
   measurer.font = font;
   let best = path;
   for (const twins of others.length > 0 ? [others, []] : [[]]) {
     for (let max = path.length; max >= 0; max--) {
-      best = compactPath(path, twins, max);
+      best = compactPath(path, twins, max, filter);
       if (measurer.measureText(best).width <= width) return best;
     }
   }
@@ -309,20 +309,20 @@ function welcomeAiRow(
 }
 
 /** A project's folder on one line, shortened at whole folders to fit the width the line has. */
-function FolderLine({ path, others, budget }: { path: string; others: string[]; budget: number }) {
+function FolderLine({ path, others, budget, filter = '' }: { path: string; others: string[]; budget: number; filter?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const [text, setText] = useState(() => compactPath(path, others, budget));
+  const [text, setText] = useState(() => compactPath(path, others, budget, filter));
   const key = others.join('\n');
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const fit = () => setText(fitPath(path, others, budget, el.clientWidth, getComputedStyle(el).font));
+    const fit = () => setText(fitPath(path, others, budget, el.clientWidth, getComputedStyle(el).font, filter));
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `others` is read through `key`
-  }, [path, key, budget]);
+  }, [path, key, budget, filter]);
   return (
     <span ref={ref} className="path-line">
       {/* A path reads left to right, folder by folder, whichever way the editor reads (#4564). */}
@@ -1071,6 +1071,10 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
     focusRead.current = Infinity;
     try {
       await api.projects.removeRecent(r.dir);
+    } catch (e) {
+      // Not saved: it would be back at the next launch, so it is never said to have gone.
+      toast(t('recents.removeFailed', { name: r.name, reason: errorText(e) }), 'error');
+      return;
     } finally {
       focusRead.current = refresh();
     }
@@ -1237,7 +1241,7 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
                   // A missing project shows its own folder over up to two lines: that is the one to look for.
                   <>
                     <span className="path-full" dir="ltr" aria-hidden="true">
-                      {pathBreaks(compactPath(where, twins, 64))}
+                      {pathBreaks(compactPath(where, twins, 64, filtering))}
                     </span>
                     <span className="sr-only">{r.dir}</span>
                   </>
@@ -1245,7 +1249,7 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
                   <>
                     {/* Shortened once, at whole folders, to what the line has room for (the project's own folder and the one
                         it sits in last to go). */}
-                    <FolderLine path={where} others={twins} budget={isLatest ? 84 : 78} />
+                    <FolderLine path={where} others={twins} budget={isLatest ? 84 : 78} filter={filtering} />
                     <span className="sr-only">{r.dir}</span>
                   </>
                 )}

@@ -21,6 +21,7 @@ import {
 import type { RestoreVersionItemResult, RestoreVersionResult, SavedVersionInfo, VersionRestoreItem, VersionReview } from '@shared/api';
 import { contentModeOn, CONTENT_MODE_UNLOCK } from '@shared/content-mode';
 import type { ViewportPreset } from '@shared/styles';
+import { systemErrorWords } from '../lib/system-errors';
 import { api, confirmDialog, getState, setState, toast, undoAction, useStore, withdrawConfirm } from '../store';
 import { Facts, Segmented, Spinner } from '../components/ui';
 import { quietFocus, Tooltip, untruncated } from '../components/Tooltip';
@@ -110,6 +111,7 @@ export function SavedVersionsPanel({
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<VersionFilter>('all');
   const searchField = useRef<HTMLInputElement>(null);
+  const clearRef = useRef<HTMLButtonElement>(null);
   const shown = filterVersions(list, query, filter);
   const filtering = query.trim() !== '' || filter !== 'all';
   // Which versions the site is as it is now, once that is known for it, and which one its publish target has (#4216).
@@ -452,8 +454,25 @@ export function SavedVersionsPanel({
   const focusRow = (id: string, which: 'rename' | 'restore' | 'pin' | 'view') =>
     requestAnimationFrame(() => {
       const control = listRef.current?.querySelector<HTMLElement>(`li[data-version="${CSS.escape(id)}"] [data-row-action="${which}"]`);
-      if (control) quietFocus(control);
+      if (control) return quietFocus(control);
+      // Left out by the filter now (unpinned under Pinned, renamed out of a search): the first version still listed, else
+      // the way to clear the filter.
+      const next =
+        listRef.current?.querySelector<HTMLElement>('li[data-version] [data-row-action]') ?? clearRef.current ?? nameField.current;
+      if (next) quietFocus(next);
     });
+
+  // A version deleted from its own row takes the focus with it, whichever comes first, the answer or the list without it.
+  const deleted = useRef<{ id: string; beside: string } | null>(null);
+  const settleDeleted = (refused?: string) => {
+    const gone = deleted.current;
+    if (!refused && (!gone || list.some((v) => v.id === gone.id))) return;
+    deleted.current = null;
+    requestAnimationFrame(
+      () => (!document.activeElement || document.activeElement === document.body) && focusRow(refused ?? gone!.beside, 'view')
+    );
+  };
+  useEffect(() => settleDeleted(), [list, busy]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Back from a review, or a version's pages, to the list, scrolled where it was, with focus on the button that opened it. */
   const back = (id: string, from: 'restore' | 'view' = 'restore') => {
@@ -576,12 +595,17 @@ export function SavedVersionsPanel({
     });
     // Read-only since the question was asked: nothing is deleted, and History's note, back in view, says why.
     if (!yes || getState().snapshot?.workspaceKey !== key || getState().snapshot?.readOnly) return;
+    // Its row goes with it: the next one takes focus, or the one before when it was the last. A refusal leaves it on its own.
+    const at = shown.findIndex((v) => v.id === version.id);
+    const beside = (shown[at + 1] ?? shown[at - 1])?.id;
     setBusy(true);
     const r = await api.project
       .deleteVersion(version.id, key)
       .catch((err: Error) => ({ ok: false, message: err.message, freed: undefined }));
     setBusy(false);
     if (getState().snapshot?.workspaceKey !== key) return;
+    if (r.ok) deleted.current = { id: version.id, beside: beside ?? version.id };
+    settleDeleted(r.ok ? undefined : version.id);
     if (!r.ok) return setError(r.message ?? 'The version could not be deleted.');
     setOpen((o) => (o?.version.id === version.id ? null : o));
     toast(`Deleted “${version.name}”.${r.freed ? ` Freed up to ${formatBytes(r.freed)}.` : ''}`, 'info');
@@ -641,7 +665,8 @@ export function SavedVersionsPanel({
   }, [viewing, active, upToDate, r]);
   // A failure is said as one; a state that only holds things up (the AI working, read-only) is said as that.
   // Each keeps its own note: an earlier failure never takes the place of the reason the form is held now.
-  const failure = error ?? info?.problem ?? null;
+  const said = error ?? info?.problem ?? null;
+  const failure = said && (systemErrorWords(said) ?? said);
   // What it can put back one at a time, whether or not the whole of it can go back.
   const items = open && r && r.restorable.length > 0 && (
     <VersionItems
@@ -964,7 +989,12 @@ export function SavedVersionsPanel({
               <div className="empty-insp history-empty" role="status">
                 <Search />
                 <span>No saved versions match.</span>
-                <button type="button" className="btn btn-sm" onClick={() => (setQuery(''), setFilter('all'), searchField.current?.focus())}>
+                <button
+                  ref={clearRef}
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => (setQuery(''), setFilter('all'), searchField.current?.focus())}
+                >
                   Clear filters
                 </button>
               </div>

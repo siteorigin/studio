@@ -53,6 +53,7 @@ import { TEXT_LIMITS } from '@shared/text-limits';
 import { api, applyOps, getState, setState, toast, useStore } from '../store';
 import { BlockedNote, BlockedStatus, useProjectBlock } from '../components/BlockedNote';
 import { DraftInput, useDialogOpen, useMenu, type MenuItem } from '../components/ui';
+import { plural } from '../lib/storage';
 import { isImeComposing } from '../lib/ime';
 import { isMac } from './canvas/shortcut-text';
 import { AI_BATCH_MAX, openTaskTarget, queuedTasksHandoff, taskLanes, taskLinkChoices, taskTargetLabel } from '../lib/project-tasks';
@@ -1301,9 +1302,9 @@ function Composer({
           )}
           <span className="sr-only" aria-live="polite">
             {over
-              ? `${length - TEXT_LIMITS.taskTitle} characters too many`
+              ? `${plural(length - TEXT_LIMITS.taskTitle, 'character', 'characters')} too many`
               : near
-                ? `${TEXT_LIMITS.taskTitle - length} characters left`
+                ? `${plural(TEXT_LIMITS.taskTitle - length, 'character', 'characters')} left`
                 : ''}
           </span>
           {/* At rest, the keys that add; once there is a task, its count and Add in the same place. */}

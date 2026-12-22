@@ -73,6 +73,7 @@ export default {
   'recents.removeNameWhere': 'إزالة {name} ({where}) من المشاريع الأخيرة',
   'recents.removedMissing': 'أُزيل {name} من هذه القائمة.',
   'recents.removed': 'أُزيل {name} من هذه القائمة. لم يُمَس مجلده.',
+  'recents.removeFailed': 'لا يزال {name} في هذه القائمة. {reason}',
   'recents.pinnedToast': 'ثُبّت {name}. سيبقى في هذه القائمة مهما فتحت من مشاريع أخرى.',
   'recents.unpinnedToast': 'لم يعد {name} مثبّتًا.',
   'recents.pinFailed': 'تعذّر تثبيت {name}: {error}',

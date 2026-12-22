@@ -20,6 +20,7 @@ import { chosen, labels } from './asset-labels';
 import { MOVE_PENDING_MS, type FieldAction } from './shared';
 import { ImageBrowser } from './image-browser';
 import { StockPhotoDialog } from '../StockPhotoDialog';
+import { isImeComposing } from '../../lib/ime';
 import { isRemoteShell } from '../../lib/remote-session';
 import { ImagePlaceContext, ImagePlaceItem, useAltWriter } from '../../components/AltWriter';
 
@@ -408,7 +409,7 @@ export function ImageEditor({
             : undefined
         }
         onKeyDown={(e) => {
-          if (e.key === 'Escape' && browsing && !e.defaultPrevented) (e.stopPropagation(), closeBrowser());
+          if (e.key === 'Escape' && browsing && !e.defaultPrevented && !isImeComposing(e)) (e.stopPropagation(), closeBrowser());
         }}
         {...(copyOnly ? {} : dropProps)}
       >

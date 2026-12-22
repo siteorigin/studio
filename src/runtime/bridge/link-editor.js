@@ -343,7 +343,8 @@ function applyLink(raw) {
       : /^[a-z0-9-]+(\.[a-z0-9-]+)+([/?#]\S*)?$/i.test(text)
         ? `https://${text}`
         : text;
-  if (href.length > 2000 || !/^(https?:\/\/\S|mailto:\S|tel:\S|#\S|\/)/i.test(href)) {
+  if (href.length > 2000) return linkProblem('This address is longer than 2,000 characters. Shorten it to use this link.');
+  if (!/^(https?:\/\/\S|mailto:\S|tel:\S|#\S|\/)/i.test(href)) {
     // A page's name, or part of one: the pages it could mean are listed under the refusal, so it points there first.
     const pages = pagesFor(text);
     return linkProblem(

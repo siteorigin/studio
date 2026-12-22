@@ -71,6 +71,13 @@ describe('the window chrome by platform', () => {
       expect(o.color).toBe(token('panel', scheme));
       expect(o.symbolColor).toBe(token('text', scheme));
       expect(o.height).toBe(TOP_BAR_HEIGHT);
+      // Under a dialog they are dimmed as the bar is, by the same scrim, and their symbols stay readable.
+      const [r, g, b, a] = /rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/.exec(token('scrim', scheme)!)!.slice(1).map(Number);
+      const under = [1, 3, 5].map((i) => parseInt(o.color.slice(i, i + 2), 16));
+      const mixed = [r, g, b].map((c, i) => Math.round(c * a + under[i] * (1 - a)));
+      const dimmed = titleBarOverlay(scheme, true);
+      expect([1, 3, 5].map((i) => parseInt(dimmed.color.slice(i, i + 2), 16))).toEqual(mixed);
+      expect(dimmed.symbolColor).toBe(o.symbolColor);
     }
     expect(tokens).toMatch(new RegExp(`--toolbar-h:\\s*${TOP_BAR_HEIGHT}px;`));
   });

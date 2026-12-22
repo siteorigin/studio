@@ -45,6 +45,8 @@ const BRIDGE = `
     get: (_, key) => (key === 'then' || typeof key === 'symbol' ? undefined : !path && key === 'platform' ? window.__platform : any(path ? path + '.' + key : key)),
     apply: (_, __, args) => {
       if (path === 'project.apply') return (window.applied.push(args[0]), new Promise(() => {}));
+      // The picture of a layout the Add page form shows: none here.
+      if (path === 'app.packPreview') return Promise.resolve(null);
       return any('');
     }
   });
@@ -191,6 +193,34 @@ describe.skipIf(!browserInstalled)('Pages Select mode and Delete pages (#4654)',
       await page.keyboard.press('Escape');
       expect(await bar(page).count()).toBe(0);
       expect(await checked(page)).toEqual([]);
+    }));
+
+  it('lets a picked section go while a find shows it only for the page inside it, and picks no other such section', () =>
+    withPanel(async (page) => {
+      await modClick(page, SERVICES);
+      const find = page.getByRole('textbox', { name: 'Find a page by title or address' });
+      await find.fill('Ponds');
+      await expect.poll(() => row(page, GARDEN).count()).toBe(0);
+      expect(await checked(page)).toEqual([SERVICES]);
+      await row(page, SERVICES).click();
+      expect(await checked(page)).toEqual([]);
+      await row(page, SERVICES).click();
+      expect(await checked(page)).toEqual([]);
+    }));
+
+  it('keeps a new page’s form, with Start as draft, when it is left before it is named, and puts an untouched one away', () =>
+    withPanel(async (page) => {
+      const form = page.getByRole('group', { name: 'New page' });
+      const find = page.getByRole('textbox', { name: 'Find a page by title or address' });
+      await page.getByRole('button', { name: 'Add page', exact: true }).first().click();
+      await form.waitFor();
+      await find.focus();
+      await expect.poll(() => form.count()).toBe(0);
+      await page.getByRole('button', { name: 'Add page', exact: true }).first().click();
+      await form.getByRole('checkbox', { name: 'Start as draft' }).check();
+      await find.focus();
+      await page.waitForTimeout(100);
+      expect(await form.getByRole('checkbox', { name: 'Start as draft' }).isChecked()).toBe(true);
     }));
 
   it('starts from Pages options, after the site’s own actions, and its Cancel ends it', () =>

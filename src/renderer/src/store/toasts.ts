@@ -1,4 +1,5 @@
 /** The notices over the editor, and the text of a live session that ended before it was sent. */
+import { systemErrorWords } from '../lib/system-errors';
 import type { ProjectSnapshot } from '@shared/api';
 import type { ApplyResult, EditOperation } from '@shared/ops';
 import { isBinding } from '@shared/types';
@@ -106,10 +107,11 @@ export const refusalFieldOf = (opening: string, operations: EditOperation[]) => 
   return `${fieldOf(opening, operations)}\n${JSON.stringify(bound)}`;
 };
 
-/** The readable part of an error from the main process (Electron prefixes rejected IPC calls). */
+/** The readable part of an error from the main process (Electron prefixes rejected IPC calls), with a system error in words. */
 export function errorText(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
-  return m.replace(/^Error invoking remote method '[^']*':\s*(Error:\s*)?/, '');
+  const text = m.replace(/^Error invoking remote method '[^']*':\s*(Error:\s*)?/, '');
+  return systemErrorWords(text) ?? text;
 }
 
 /** What a check's warnings say, every one of them: the notice stays until it is dismissed, since a warning cut to the

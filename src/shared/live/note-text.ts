@@ -1,4 +1,4 @@
-import { normalizeDisplayName } from './names';
+import { normalizeDisplayName, withoutUnsafeChars } from './names';
 import type { LiveNote } from './notes';
 
 /** The most a note says, in characters (code points) once normalized. */
@@ -10,6 +10,14 @@ export const NOTE_TEXT_MAX = 280;
  */
 export function normalizeNoteText(raw: unknown): string | null {
   return normalizeDisplayName(raw, NOTE_TEXT_MAX);
+}
+
+/**
+ * Text typed or pasted into a note without the invisible characters a paste from a web page or a document brings along,
+ * which `normalizeNoteText` refuses: nothing on screen would say why the note can't be pinned.
+ */
+export function cleanNoteInput(text: string): string {
+  return withoutUnsafeChars(text);
 }
 
 /** Notes as a plain-text checklist, open first and then resolved; `place` names where each is pinned (nothing when unknown). */

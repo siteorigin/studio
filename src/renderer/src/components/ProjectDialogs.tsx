@@ -35,6 +35,7 @@ import { findTheme } from '@catalogue/index';
 import { starterTakesSamples, type StarterId } from '@catalogue/starter-options';
 import type { ThemeInstallProgress } from '@catalogue/theme-catalogue';
 import { isImeComposing } from '../lib/ime';
+import { cutToFit } from '../lib/kept-drafts';
 import type { RedesignRequest } from '../lib/redesign';
 import { endEditingHold, settleEdits } from '../lib/leave';
 import { afterEditsSettle } from '../lib/pending';
@@ -1208,7 +1209,8 @@ export function NewProjectModal({
   onClose: () => void;
   onCreated?: () => void;
   onKeepEditing?: () => void;
-  onBack?: () => void;
+  /** Given the site's name as typed, for when naming is come back to. */
+  onBack?: (name: string) => void;
   redesign?: RedesignRequest;
   wordpress?: WordPressStart;
   website?: WebsiteStart;
@@ -1284,7 +1286,8 @@ function NewProjectForm({
   onClose: () => void;
   onCreated?: () => void;
   onKeepEditing?: () => void;
-  onBack?: () => void;
+  /** Given the site's name as typed, for when naming is come back to. */
+  onBack?: (name: string) => void;
   redesign?: RedesignRequest;
   wordpress?: WordPressStart;
   website?: WebsiteStart;
@@ -1297,9 +1300,11 @@ function NewProjectForm({
   // The opening a redesign is of is the one it was asked for (redesign.opening): a project switched meanwhile (a
   // download takes a while) is not redesigned in its place.
   // A design chosen elsewhere may bring a name for the site (one the startup assistant suggested, #5340).
-  const [name, setName] = useState(() =>
-    (redesign ? openName : (wordpress?.siteName ?? website?.siteName ?? design?.siteName ?? '')).slice(0, MAX_COPY_NAME)
-  );
+  const [broughtName] = useState(() => (redesign ? openName : (wordpress?.siteName ?? website?.siteName ?? design?.siteName ?? '')).trim());
+  const [fits] = useState(() => cutToFit(broughtName, MAX_COPY_NAME).trim());
+  const [name, setName] = useState(fits);
+  // A name too long for the field is cut to fit, and said to be, until the author changes it.
+  const nameCut = broughtName.length > MAX_COPY_NAME && name === fits;
   // The folder of the project a redesign copies, as it was asked for.
   const [original] = useState(() => (redesign ? useStore.getState().snapshot?.dir : undefined));
   // What the project starts from, which is only read: the project is never made inside it.
@@ -1805,7 +1810,7 @@ function NewProjectForm({
   };
   // Back from naming the site: to where a design chosen before the dialog opened was chosen, else to the design's
   // preview, on the page, device and style it was left on. Change design is the way back to the gallery.
-  const back = arrival ? (onBack ?? onClose) : () => setView('preview');
+  const back = arrival ? () => (onBack ? onBack(name) : onClose()) : () => setView('preview');
 
   const create = async () => {
     if (attempt.current) return;
@@ -2426,7 +2431,15 @@ function NewProjectForm({
         <div className="np-naming">
           {/* The name is the site's own, in its header and sample content, so it is said as a choice visitors see; where the
               project is kept is said with its folder. */}
-          <Field label="Site name" controlId="new-project-name" hint="Visitors will see this name on your site. You can change it later.">
+          <Field
+            label="Site name"
+            controlId="new-project-name"
+            hint={
+              nameCut
+                ? `The name it came with is longer than ${MAX_COPY_NAME} characters, so its end was left off. You can change it here or later.`
+                : 'Visitors will see this name on your site. You can change it later.'
+            }
+          >
             <input
               ref={nameRef}
               id="new-project-name"

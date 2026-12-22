@@ -178,7 +178,7 @@ describe('Save', () => {
     await tick();
     flushes[0]?.resolve(true);
     await done;
-    expect(notices()).toEqual(['ENOSPC: no space left on device']);
+    expect(notices()).toEqual(['Your disk is full. Free up some space and try again.']);
   });
 
   it('says nothing when a change started while it waited is still on its way, or is being typed', async () => {
@@ -324,7 +324,7 @@ describe('an Undo or Redo of a change on another page (#903)', () => {
     await landed({ ok: true, revision: 5, changed: ['siteorigin/pages/home.json', CONTACT_DOC], label: 'Delete page Contact' }, () =>
       show('opening#a', 5)
     );
-    expect(notices()).toEqual(['Undid “Delete page Contact” on Contact.']);
+    expect(notices()).toEqual(['Undid “Delete page Contact”.']);
 
     open('opening#a');
     show('opening#a', 5);

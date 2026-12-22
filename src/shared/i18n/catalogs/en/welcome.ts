@@ -58,6 +58,7 @@ export default {
   'recents.removeNameWhere': 'Remove {name} ({where}) from recent projects',
   'recents.removedMissing': '{name} was removed from this list.',
   'recents.removed': '{name} was removed from this list. Its folder is untouched.',
+  'recents.removeFailed': '{name} is still on this list. {reason}',
   'recents.pinnedToast': '{name} is pinned. It stays on this list however many other projects you open.',
   'recents.unpinnedToast': '{name} is no longer pinned.',
   'recents.pinFailed': 'Could not pin {name}: {error}',

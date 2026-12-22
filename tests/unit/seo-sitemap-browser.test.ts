@@ -266,6 +266,33 @@ describe.skipIf(!browserInstalled)('the SEO view’s Sitemap tab (#4550)', { tim
     expect(await page.getByRole('button', { name: /search engines: (Press|Plans)$/ }).count()).toBe(0);
   });
 
+  it('names twin titles by their address, and moves focus on when the row hidden leaves the list', async () => {
+    const page = await open(
+      run(
+        state,
+        { type: 'page.create', pageId: 'pg_offers_a', title: 'Offers', route: '/offers/' },
+        { type: 'page.create', pageId: 'pg_offers_b', title: 'Offers', route: '/members/offers/' }
+      )
+    );
+    // The table shows a page at a time: the twins may be on a later one.
+    const hide = page.getByRole('button', { name: 'Hide from search engines: Offers (/members/offers/)' });
+    while (!(await hide.count())) await page.getByRole('button', { name: 'Next' }).click();
+    expect(await page.getByRole('button', { name: 'Hide from search engines: Offers', exact: true }).count()).toBe(0);
+    await hide.focus();
+    await page.evaluate(
+      "(() => { const row = document.activeElement.closest('tr'); window.__next = (row.nextElementSibling ?? row.previousElementSibling).dataset.sitemapRow; })()"
+    );
+    await hide.press('Enter');
+    // The answer the main process sends once the page is hidden.
+    await page.evaluate(
+      'store.setState((s) => { const state = structuredClone(s.snapshot.state); state.pages.pg_offers_b.seo.noindex = true; return { snapshot: { ...s.snapshot, state, revision: 2 } }; })'
+    );
+    await expect.poll(() => hide.count()).toBe(0);
+    await expect
+      .poll(() => page.evaluate("document.activeElement?.closest('tr')?.dataset.sitemapRow"))
+      .toBe(await page.evaluate('window.__next'));
+  });
+
   it('wraps a long name and path in full, so twin rows stay apart before a switch (#5701)', async () => {
     const twins = run(
       seoSite().state,

@@ -20,8 +20,8 @@ export const isWordPressSource = (kind: ImportKind): kind is Extract<ImportKind,
 
 /** How much of an export is read for its site's name: WordPress writes it near the top. */
 const NAME_BYTES = 64 * 1024;
-/** The longest site name suggested for the project. */
-const MAX_NAME = 80;
+/** The most of a site's name that is read. New project cuts one too long for its field itself, and says so. */
+const MAX_READ = 500;
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
@@ -59,7 +59,7 @@ export function wxrSiteName(head: string): string | null {
     .replace(/[\u0000-\u001f\u007f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return name ? [...name].slice(0, MAX_NAME).join('').trim() : null;
+  return name ? [...name].slice(0, MAX_READ).join('').trim() : null;
 }
 
 /**

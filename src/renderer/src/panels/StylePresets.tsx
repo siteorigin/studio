@@ -11,7 +11,7 @@
  * over, and the author chooses again.
  */
 import './StylePresets.css';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2, Unlink } from 'lucide-react';
 import type { GraphNode, OwnerRef, ProjectState, ResponsiveStyles, StyleValue, TokenDef } from '@shared/types';
 import type { EditOperation, Op } from '@shared/ops';
@@ -241,6 +241,18 @@ export function ElementPresets({
   const readOnly = useStore((s) => !!s.snapshot?.readOnly);
   const [editing, setEditing] = useState<string | null>(null);
   const baseId = useId();
+  // Where focus goes when a change takes away the control that made it (the picker with its last preset, an unlinked
+  // row), once the element has the change.
+  const root = useRef<HTMLDivElement>(null);
+  const land = useRef<string | null>(null);
+  const links = linkedIds(node).join(' ');
+  useEffect(() => {
+    const to = land.current;
+    land.current = null;
+    if (!to || (document.activeElement && document.activeElement !== document.body)) return;
+    const at = [to, '.sp-pick', '.sp-actions button', '.sp-new'].map((q) => root.current?.querySelector<HTMLElement>(q));
+    at.find(Boolean)?.focus();
+  }, [links]);
   if (presetLinkError(owner.kind, node)) return null;
   const linked = linkedIds(node);
   // The links to presets the site has, in order: what Move reorders and what counts against the most an element links.
@@ -256,10 +268,11 @@ export function ElementPresets({
     return snap && n ? { snap, n, links: linkedIds(n).filter((id) => presetById(snap.state.tokens, id)) } : null;
   };
   // The whole list is sent, so a link to a preset the site no longer has goes with any change to it.
-  const setLinks = (edit: (links: string[]) => string[] | null, doing: string) => {
+  const setLinks = (edit: (links: string[]) => string[] | null, doing: string, to?: string) => {
     const at = now();
     const next = at && edit(at.links);
     if (!at || !next) return;
+    land.current = to ?? null;
     void applyOps(
       [{ type: 'node.setStylePresets', owner, nodeId: node.id, presetIds: next }],
       `${doing} for ${label}`,
@@ -315,7 +328,7 @@ export function ElementPresets({
   const full = valid.length >= MAX_LINKED_PRESETS;
   const canCreate = !full && Object.keys(all).length < MAX_STYLE_PRESETS;
   return (
-    <div className="sp-element" role="group" aria-labelledby={`${baseId}-head`}>
+    <div ref={root} className="sp-element" role="group" aria-labelledby={`${baseId}-head`}>
       <div className="sp-element-head">
         <span className="field-label" id={`${baseId}-head`}>
           Style presets
@@ -337,7 +350,7 @@ export function ElementPresets({
             const open = editing === id && !!preset;
             const panel = `${baseId}-${id}`;
             return (
-              <li key={id} className={`sp-row${open ? ' is-open' : ''}`}>
+              <li key={id} className={`sp-row${open ? ' is-open' : ''}`} data-preset={id}>
                 <span className="sp-name">{name}</span>
                 {!readOnly && (
                   <span className="sp-actions">
@@ -379,7 +392,7 @@ export function ElementPresets({
                         aria-label={`Unlink ${name} from ${label}`}
                         onClick={() => {
                           if (editing === id) setEditing(null);
-                          setLinks((links) => links.filter((x) => x !== id), `Unlink style preset ${name}`);
+                          setLinks((links) => links.filter((x) => x !== id), `Unlink style preset ${name}`, '.sp-pick');
                         }}
                       >
                         <Unlink />
@@ -406,7 +419,8 @@ export function ElementPresets({
             if (id)
               setLinks(
                 (links) => (links.includes(id) || links.length >= MAX_LINKED_PRESETS ? null : [...links, id]),
-                `Link style preset ${all[id]?.name ?? ''}`
+                `Link style preset ${all[id]?.name ?? ''}`,
+                `[data-preset="${CSS.escape(id)}"] .sp-actions button`
               );
           }}
         >

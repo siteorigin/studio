@@ -91,7 +91,7 @@ import {
 } from '../../lib/actions';
 import type { KeptFrame } from '@shared/kept-page';
 import { pointerPickOnPage } from '../../lib/inspector-focus';
-import { keyboardLeavesPage } from '../../lib/clip-keys';
+import { keyboardLeavesPage, pickReleases } from '../../lib/clip-keys';
 import {
   formMarkedOf,
   formSendOf,
@@ -1198,6 +1198,9 @@ export function useBridgeMessages(ctx: BridgeContext): void {
           if (!st || !s.frameReady || leavingForPage() || canvasCovered(activeWorkspace(s))) return;
           perfMark('canvas.select');
           pagePick();
+          // One held for the page to catch up moves nothing: the author may have gone on elsewhere meanwhile.
+          const at = document.activeElement;
+          if (p.pointer === true && !held && pickReleases(at, document.body)) (at as HTMLElement).blur();
           const chain = chainOf(p.chain);
           // The text a press of the pointer landed on, when a double-click there would type into it.
           const text = p.pointer === true ? inlineTextAt(chain, p.bind) : null;

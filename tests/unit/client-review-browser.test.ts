@@ -10,6 +10,7 @@ import { build, type Rolldown } from 'vite';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
+import type { EditOperation } from '@shared/ops';
 import type { ProjectState } from '@shared/types';
 import { controlHeights } from './control-heights';
 
@@ -41,19 +42,21 @@ const ENTRY = [
   `import { useStore } from ${renderer('store')};`,
   `import { registerFlush } from ${renderer('lib/pending')};`,
   'const state = window.__project;',
-  "flushSync(() => useStore.setState({ screen: 'editor', modal: { kind: 'client-review', opening: 'w1' }, snapshot: { state, revision: 1, workspaceKey: 'w1', conflicts: [], diagnostics: [] } }));",
+  "flushSync(() => useStore.setState({ screen: 'editor', pageId: Object.values(state.pages).find((p) => p.route === window.__at)?.id ?? null, modal: { kind: 'client-review', opening: 'w1' }, snapshot: { state, revision: 1, workspaceKey: 'w1', conflicts: [], diagnostics: [] } }));",
   'function Host() {',
   '  const modal = useStore((s) => s.modal);',
   '  const opening = useStore((s) => s.snapshot?.workspaceKey);',
   "  return h('div', null, modal?.kind === 'client-review' && modal.opening === opening ? h(ClientReviewDialog, { opening: modal.opening }) : null, h(ConfirmHost));",
   '}',
   "flushSync(() => createRoot(document.getElementById('root')).render(h(Host)));",
+  "window.__reopen = () => flushSync(() => useStore.setState({ modal: { kind: 'client-review', opening: 'w1' } }));",
   // What the main process reports later (the preview's state), for a test to send.
   'window.__setRuntime = (runtime) => flushSync(() => useStore.setState({ runtime }));',
   // An edit still being saved, held until the test lets it land: a capture waits for it (#1891).
   'window.__holdEdits = () => { let release; const held = new Promise((r) => (release = r)); const gone = registerFlush(() => held); return () => (release(), gone()); };',
   // Another project opened, or this one changed (by a collaborator, say), for a test to send.
   'window.__setOpening = (workspaceKey) => flushSync(() => useStore.setState((s) => ({ snapshot: { ...s.snapshot, workspaceKey } })));',
+  'window.__goTo = (route) => useStore.setState((s) => ({ pageId: Object.values(s.snapshot.state.pages).find((p) => p.route === route).id }));',
   'window.__setProject = (state) => flushSync(() => useStore.setState((s) => ({ snapshot: { ...s.snapshot, state, revision: s.snapshot.revision + 1 } })));'
 ].join('\n');
 
@@ -177,7 +180,7 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
    * Client review opened on a project (the blank starter unless `state`), its rounds read. `editions`, a script run
    * after the bridge, sets the rounds the project has (window.__editions) in place of the one earlier round.
    */
-  const open = async ({ state = blank, editions }: { state?: ProjectState; editions?: string } = {}) => {
+  const open = async ({ state = blank, editions, at }: { state?: ProjectState; editions?: string; at?: string } = {}) => {
     page = await (await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })).newPage();
     errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -187,7 +190,7 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
       if (path === '/app.css') return route.fulfill({ contentType: 'text/css; charset=utf-8', body: built.styles });
       return route.fulfill({
         contentType: 'text/html; charset=utf-8',
-        body: `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/app.css"><body><div id="root"></div><script>${REVIEW_BRIDGE}${editions ? `window.__editions = ${editions};` : ''}window.__project = ${JSON.stringify(state).replace(/</g, '\\u003c')};</script><script src="/app.js"></script>`
+        body: `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/app.css"><body><div id="root"></div><script>${REVIEW_BRIDGE}${editions ? `window.__editions = ${editions};` : ''}window.__project = ${JSON.stringify(state).replace(/</g, '\\u003c')}; window.__at = ${JSON.stringify(at ?? null)};</script><script src="/app.js"></script>`
       });
     });
     await page.goto(`${SITE}/`);
@@ -640,6 +643,78 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     // The pages chosen stay chosen for the next try.
     expect(await pageBox('/about/').isChecked()).toBe(true);
     expect(await rows().count()).toBe(1);
+  });
+
+  it('starts with the page open in the editor', async () => {
+    await open({ state: business, at: '/about/' });
+    expect(await pageBox('/about/').isChecked()).toBe(true);
+    expect(await checked()).toBe(1);
+  });
+
+  it('keeps a round only once something in it was chosen, so an untouched one starts from the page open next', async () => {
+    await open({ state: business, at: '/about/' });
+    const reopenAt = async (route: string) => {
+      await closeButton().click();
+      await dialog().waitFor({ state: 'detached' });
+      await page.evaluate(`window.__goTo(${JSON.stringify(route)}); window.__reopen()`);
+      await dialog().waitFor();
+    };
+    await reopenAt('/contact/');
+    expect(await pageBox('/contact/').isChecked()).toBe(true);
+    expect(await checked()).toBe(1);
+    // With a page of the author's own choosing, it is kept as it was.
+    await pageBox('/about/').check();
+    await reopenAt('/');
+    expect(await pageBox('/about/').isChecked()).toBe(true);
+    expect(await pageBox('/contact/').isChecked()).toBe(true);
+    expect(await checked()).toBe(2);
+  });
+
+  it('lets go of a chosen page when another takes its address while the dialog is open', async () => {
+    await open({ state: business, at: '/about/' });
+    const moved = structuredClone(business);
+    const at = (route: string) => Object.values(moved.pages).find((p) => p.route === route)!;
+    const [about, contact] = [at('/about/'), at('/contact/')];
+    about.route = '/our-story/';
+    contact.route = '/about/';
+    await page.evaluate(`window.__setProject(${JSON.stringify(moved)})`);
+    await expect.poll(checked).toBe(0);
+    // Chosen again, it is the page there now.
+    await pageBox('/about/').check();
+    expect(await checked()).toBe(1);
+  });
+
+  it('never carries a chosen entry over to another entry that has taken its address', async () => {
+    const entry = (entryId: string, title: string, slug: string) =>
+      ({ type: 'entry.create', collectionId: 'posts', entryId, title, slug, publishedAt: '2026-04-02' }) as EditOperation;
+    const posts = { type: 'collection.create', collectionId: 'posts' } as EditOperation;
+    await open({ state: applyOperations(business, [posts, entry('en_spring', 'Spring news', 'news')]).state });
+    await pageBox('/').uncheck();
+    await pageBox('/blog/news/').check();
+    await closeButton().click();
+    await expect.poll(() => dialog().count()).toBe(0);
+    const other = applyOperations(business, [posts, entry('en_autumn', 'Autumn news', 'news')]).state;
+    await page.evaluate(`window.__setProject(${JSON.stringify(other)}); window.__reopen()`);
+    await dialog().waitFor();
+    expect(await pageBox('/blog/news/').isChecked()).toBe(false);
+    expect(await checked()).toBe(0);
+  });
+
+  it('never carries a chosen page over to another page that has taken its address', async () => {
+    await open({ state: business });
+    await pageBox('/').uncheck();
+    await pageBox('/about/').check();
+    await closeButton().click();
+    await expect.poll(() => dialog().count()).toBe(0);
+    const moved = structuredClone(business);
+    const at = (route: string) => Object.values(moved.pages).find((p) => p.route === route)!;
+    const [about, contact] = [at('/about/'), at('/contact/')];
+    about.route = '/our-story/';
+    contact.route = '/about/';
+    await page.evaluate(`window.__setProject(${JSON.stringify(moved)}); window.__reopen()`);
+    await dialog().waitFor();
+    expect(await pageBox('/about/').isChecked()).toBe(false);
+    expect(await checked()).toBe(0);
   });
 
   it('says how far a capture has got and stops it, keeping the rounds captured before (#1413)', async () => {

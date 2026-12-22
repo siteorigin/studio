@@ -28,7 +28,7 @@ const ENTRY = [
   `import { listThemes, registerPacks } from ${JSON.stringify(resolve('src/catalogue/index'))};`,
   'window.__catalogue = { listThemes, registerPacks };',
   "flushSync(() => useStore.setState({ screen: 'editor', snapshot: { workspaceKey: 'w', revision: 1, state: window.project.state }, modal: { kind: 'find' } }));",
-  "flushSync(() => createRoot(document.getElementById('root')).render(h(FindReplaceModal, { initial: window.project.find ?? 'Acme', sample: window.project.sample, replace: !!window.project.sample })));"
+  "flushSync(() => createRoot(document.getElementById('root')).render(h(FindReplaceModal, { initial: window.project.find ?? 'Acme', sample: window.project.sample, replace: !!window.project.sample, back: window.project.back })));"
 ].join('\n');
 
 /** The preload bridge: every call answers nothing, but an edit sent is kept, and answered only where a test says how. */
@@ -113,8 +113,8 @@ describe.skipIf(!browserInstalled)('Find and replace searching in the project wo
     expect(errors).toEqual([]);
   });
 
-  const open = async (state: ProjectState, changed?: ProjectState, find?: string, sample?: string) => {
-    const data = JSON.stringify({ state, changed, find, sample }).replace(/</g, '\\u003c');
+  const open = async (state: ProjectState, changed?: ProjectState, find?: string, sample?: string, back?: string) => {
+    const data = JSON.stringify({ state, changed, find, sample, back }).replace(/</g, '\\u003c');
     await page.route(`${SITE}/**`, (route) =>
       new URL(route.request().url()).pathname === '/app.js'
         ? route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: script })
@@ -254,6 +254,41 @@ describe.skipIf(!browserInstalled)('Find and replace searching in the project wo
     await still.getByRole('button', { name: 'Find +15550100142' }).click();
     await expect.poll(() => page.locator('[data-match]').count()).toBe(1);
     expect(await page.locator('[data-match]').innerText()).toContain('+15550100142');
+  });
+
+  it('goes back to the list it was opened from as it closes, and to the page from anywhere else', async () => {
+    const modal = () => page.evaluate('window.__store.getState().modal');
+    await open(site(), undefined, 'hello@example.com', undefined, 'contacts');
+    await page.keyboard.press('Escape');
+    await expect.poll(modal).toEqual({ kind: 'health', section: 'contacts' });
+    await open(site(), undefined, 'hello@example.com', undefined, 'files');
+    await page.keyboard.press('Escape');
+    await expect.poll(modal).toEqual({ kind: 'export', tab: 'files' });
+    await open(site());
+    await page.keyboard.press('Escape');
+    await expect.poll(modal).toBeNull();
+  });
+
+  it('finds the new words that run on from what stood before the old ones, once Whole word was on', async () => {
+    const s = createStarterState('business', 'Studio', false);
+    const owner = { kind: 'page' as const, id: s.site.homePageId };
+    const state = applyOperations(s, [
+      { type: 'node.insert', owner, parentId: null, primitive: 'paragraph', text: 'Order prefix-QZX today.' }
+    ]).state;
+    await open(state, undefined, '-QZX');
+    const whole = page.getByRole('checkbox', { name: 'Whole word' });
+    await whole.check();
+    await page.getByRole('button', { name: 'Replace…' }).click();
+    await page.getByLabel('Replace with').fill('NEWZX');
+    await expect.poll(() => replaceButton().isEnabled()).toBe(true);
+    const replaced = applyOperations(state, planReplace(state, findContent(state, '-QZX'), 'NEWZX').operations).state;
+    await page.evaluate(
+      `window.__answer = async () => { const { snapshot } = window.__store.getState(); window.__store.setState({ snapshot: { ...snapshot, revision: 2, state: ${JSON.stringify(replaced)} } }); return { ok: true, revision: 2, results: [], changed: [] }; }`
+    );
+    await replaceButton().click();
+    await page.getByRole('button', { name: 'Search for “NEWZX”' }).click();
+    expect(await whole.isChecked()).toBe(false);
+    await expect.poll(() => page.getByRole('dialog').innerText()).toContain('prefixNEWZX');
   });
 
   it('says a sample’s removal takes its contact details whole, before it is made (#6832)', async () => {

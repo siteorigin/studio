@@ -1,5 +1,6 @@
 import type { SavedVersionPageInfo, VersionReview } from './api';
 import type { ProjectState } from './types';
+import { archivePages, isIndexArchive } from './archives';
 import { siteEntries } from './collections';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -179,21 +180,38 @@ export function savedEntryOf(target: string): { collectionId: string; entryId: s
   return m ? { collectionId: m[1], entryId: m[2] } : null;
 }
 
+/** The ID a saved version's view knows a collection's index by, beside its pages' own IDs and its entries'. */
+export const savedIndexTarget = (collectionId: string): string => `index:${collectionId}`;
+
+/** The collection whose index a saved version's view's target names (savedIndexTarget), or null for a page or an entry. */
+export function savedIndexOf(target: string): string | null {
+  return /^index:(.+)$/.exec(target)?.[1] ?? null;
+}
+
 /**
- * Everything a saved version's view offers to look at (#4062, #5897): its pages (savedVersionPages), then each entry it
- * has a page for (siteEntries: drafts included, as the editor shows them), its collections by ID and each one's
- * entries in its own order, each naming its collection as the version has it.
+ * Everything a saved version's view offers to look at (#4062, #5897): its pages (savedVersionPages), then, collection by
+ * collection, the first page of the index the website makes for it and each entry it has a page for (siteEntries: drafts
+ * included, as the editor shows them) in its own order, each naming its collection as the version has it.
  */
 export function savedVersionTargets(state: ProjectState): SavedVersionPageInfo[] {
-  return [
-    ...savedVersionPages(state),
-    ...siteEntries(state).map(({ collection, entry, route }) => ({
+  const collectionOf = (settings: { id: string; name?: string }) => ({ id: settings.id, name: settings.name?.trim() || settings.id });
+  const indexes = archivePages(state).filter((a) => isIndexArchive(a) && a.page === 1);
+  // Each collection's index comes just before its entries, as the picker groups them, so "3 of 5" counts as it reads.
+  const byCollection = new Map<string, SavedVersionPageInfo[]>();
+  const add = (page: SavedVersionPageInfo & { collection: { id: string } }) =>
+    byCollection.set(page.collection.id, [...(byCollection.get(page.collection.id) ?? []), page]);
+  for (const { collectionId, route } of indexes) {
+    const collection = collectionOf(state.collections[collectionId].settings);
+    add({ id: savedIndexTarget(collectionId), title: `${collection.name} index`, route, collection });
+  }
+  for (const { collection, entry, route } of siteEntries(state))
+    add({
       id: savedEntryTarget(collection.settings.id, entry.id),
       title: entry.title?.trim() || 'Untitled entry',
       route,
-      collection: { id: collection.settings.id, name: collection.settings.name?.trim() || collection.settings.id }
-    }))
-  ];
+      collection: collectionOf(collection.settings)
+    });
+  return [...savedVersionPages(state), ...[...byCollection.values()].flat()];
 }
 
 /** The page a saved version's view opens on (#4062): its Home, else its first page; null when it has none. */

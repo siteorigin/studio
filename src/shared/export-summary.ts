@@ -202,6 +202,29 @@ export function emptyCollectionIndexes(live: ProjectState, archives: readonly Ar
 }
 
 /**
+ * The collection indexes `live` publishes with entries on them: pages of the website too, which the count of its pages
+ * leaves out, so they are said beside the entries they list.
+ */
+export function filledCollectionIndexes(live: ProjectState, archives: readonly ArchivePage[] = archivePages(live)): EmptyIndex[] {
+  return archives
+    .filter((p) => p.page === 1 && isIndexArchive(p) && p.entryIds.length > 0)
+    .map((p) => {
+      const name: unknown = live.collections?.[p.collectionId]?.settings?.name;
+      return { name: (typeof name === 'string' ? name.trim() : '') || p.collectionId, route: p.route };
+    });
+}
+
+/** Those indexes as the summary names them: "the Journal index at /journal/", or counted when they run long. */
+function filledIndexesText(indexes: readonly EmptyIndex[]): string {
+  if (!indexes.length) return '';
+  if (indexes.length === 1) return `the ${indexes[0].name} index at ${indexes[0].route}`;
+  const each = indexes.map((i) => `${i.name} at ${i.route}`);
+  return indexes.length <= MAX_NAMED_COLLECTIONS && each.reduce((n, e) => n + e.length, 0) <= MAX_NAME_CHARS
+    ? `the indexes for ${joinAnd(each)}`
+    : `${indexes.length} collection indexes`;
+}
+
+/**
  * The empty indexes, as the summary and an export's result name them: "an empty index for Posts at /blog/", "empty
  * indexes for Posts at /blog/ and News at /news/", or counted when there are many or their names run long, "4 empty
  * collection indexes". Empty when there are none.
@@ -220,9 +243,17 @@ export function emptyIndexesText(indexes: readonly EmptyIndex[]): string {
  * indexes it publishes with nothing on them (#4213), and the store's pages (#3605), and how the store's other pages
  * are made. Empty when there are none of them.
  */
-export function alsoPublishedText(entries: SiteEntry[], store: StorePages | null, indexes: readonly EmptyIndex[] = []): string {
+export function alsoPublishedText(
+  entries: SiteEntry[],
+  store: StorePages | null,
+  indexes: readonly EmptyIndex[] = [],
+  filled: readonly EmptyIndex[] = []
+): string {
   const parts = store ? storeParts(store) : { published: '', after: '' };
-  const also = andAfter(andAfter(entries.length ? entryCounts(entries, 'entry') : '', emptyIndexesText(indexes)), parts.published);
+  const also = andAfter(
+    andAfter(andAfter(entries.length ? entryCounts(entries, 'entry') : '', filledIndexesText(filled)), emptyIndexesText(indexes)),
+    parts.published
+  );
   return [also ? `It also publishes ${also}.` : '', parts.after].filter(Boolean).join(' ');
 }
 
@@ -307,14 +338,15 @@ export function pagesSummaryText(
   plan: { published: PageDoc[]; drafts: PageDoc[]; publishedEntries: SiteEntry[]; draftEntries: SiteEntry[] },
   store: StorePages | null = null,
   indexes: readonly EmptyIndex[] = [],
-  publishedOnly = false
+  publishedOnly = false,
+  filled: readonly EmptyIndex[] = []
 ): PagesSummaryText {
   const { published, drafts, publishedEntries, draftEntries } = plan;
   const all = [...published, ...drafts];
   // Counted, not named, when there are many pages or their names, as the summary would write them, would run long: the
   // website card it is written on stays in view in the dialog's footer.
   const long = all.length > LONG_PAGE_LIST || listTitles(published, all).length + listTitles(drafts, all).length > LONG_TITLES;
-  const alsoPublished = alsoPublishedText(publishedEntries, store, indexes);
+  const alsoPublished = alsoPublishedText(publishedEntries, store, indexes, filled);
   const line: SummaryLine = {
     lead: `The website publishes ${published.length === 1 ? '1 page' : `${published.length} pages`}${long ? '.' : ':'}`,
     rest: `${long ? '' : ` ${listTitles(published, all)}.`}${alsoPublished && ` ${alsoPublished}`}`

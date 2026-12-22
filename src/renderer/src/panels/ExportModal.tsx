@@ -132,6 +132,7 @@ import {
   failedExportPage,
   editableExtrasText,
   emptyCollectionIndexes,
+  filledCollectionIndexes,
   healthNotes,
   healthNotesText,
   nothingToFix,
@@ -552,6 +553,7 @@ function samplePlaces(
  * still go out on purpose.
  */
 function VisitorReview({
+  tab,
   forms,
   search,
   groups,
@@ -561,6 +563,7 @@ function VisitorReview({
   onSettle,
   children
 }: {
+  /** The tab it is read on, shown again after a replacement. */ tab: PublishTab;
   forms: ExportNote[];
   /** A Site search whose every search fails (searchSocketNote). */ search: ExportNote | null;
   groups: SampleContactGroup[];
@@ -820,7 +823,7 @@ function VisitorReview({
                           className="btn btn-sm"
                           disabled={disabled}
                           aria-label={`${g.identity ? 'Replace on pages…' : 'Replace everywhere…'}, ${g.value}`}
-                          onClick={() => setState({ modal: { kind: 'find', query: g.value, sample: g.key, replace: true } })}
+                          onClick={() => setState({ modal: { kind: 'find', query: g.value, sample: g.key, replace: true, back: tab } })}
                         >
                           {g.identity ? 'Replace on pages…' : 'Replace everywhere…'}
                         </button>
@@ -1723,8 +1726,25 @@ export function ExportModal() {
   );
   // The addresses the website's own content holds, as the build gives them the place of the store's pages.
   const ownRoutes = useMemo(() => (state && hasStorefront(state.site) ? siteOwnRoutes(publishedState(state)) : []), [state]);
+  // A Mock.shop demo store stops the website until the author allows a demo of it: read as the dialog opens, so the card
+  // says so before it is chosen. Unread, the export still says it.
+  const demoConnection = state?.site.shopify?.mode === 'mock' ? state.site.shopify.connectionId : undefined;
+  const opening = useStore((s) => s.snapshot?.workspaceKey);
+  const [demoAllowed, setDemoAllowed] = useState(true);
+  useEffect(() => {
+    if (!demoConnection || !opening) return setDemoAllowed(true);
+    let gone = false;
+    void api.project
+      .shopifyStatus(opening)
+      .then((r) => !gone && r.ok && setDemoAllowed(r.status.demoAllowed))
+      .catch(() => {});
+    return () => void (gone = true);
+  }, [demoConnection, opening]);
+  const demoStops = !!demoConnection && !demoAllowed;
   // The collection indexes the website publishes with no entry on them (#4213), said with what else it publishes.
-  const emptyIndexes = useMemo(() => (state ? emptyCollectionIndexes(publishedState(state)) : []), [state]);
+  const emptyIndexes = useMemo(() => (state ? emptyCollectionIndexes(publishedState(state)) : []), [state, scheduleTick]);
+  // Those with entries on them, pages of the website the count of its pages leaves out.
+  const filledIndexes = useMemo(() => (state ? filledCollectionIndexes(publishedState(state)) : []), [state, scheduleTick]);
   // Published content only (#2140): the editable project without what the website keeps back. Chosen for this dialog
   // alone, so a later export starts from the complete project again.
   const [publishedOnly, setPublishedOnly] = useState(false);
@@ -1733,8 +1753,11 @@ export function ExportModal() {
   const [lockCopy, setLockCopy] = useState(false);
   const designLocked = useStore((s) => contentMode(authorSnapshot(s.snapshot)));
   const pagesText = useMemo(
-    () => (plan ? pagesSummaryText(plan, site ? storePagesOf(site, ownRoutes, catalogue) : null, emptyIndexes, publishedOnly) : null),
-    [plan, site, ownRoutes, catalogue, emptyIndexes, publishedOnly]
+    () =>
+      plan
+        ? pagesSummaryText(plan, site ? storePagesOf(site, ownRoutes, catalogue) : null, emptyIndexes, publishedOnly, filledIndexes)
+        : null,
+    [plan, site, ownRoutes, catalogue, emptyIndexes, filledIndexes, publishedOnly]
   );
   // What Published content only leaves out of the editable project, counted (#5830).
   // A scheduled entry stops being a draft when its time comes, so the count is read again then.
@@ -2163,7 +2186,7 @@ export function ExportModal() {
       sideBusy ||
       hosting.busy ||
       blocked ||
-      (kind === 'static' && (draftsStopWebsite || toolsSettingUp || modeSaving)) ||
+      (kind === 'static' && (draftsStopWebsite || toolsSettingUp || modeSaving || demoStops)) ||
       (kind === 'source' && publishedOnly && draftLinks.length)
     )
       return;
@@ -2376,7 +2399,8 @@ export function ExportModal() {
     ...blockedBy,
     ...(draftsStopWebsite ? ['export-draft-links-summary'] : []),
     ...(sectionsStopWebsite ? ['export-section-links-summary'] : []),
-    ...(toolsSettingUp ? ['export-blocked-tools'] : [])
+    ...(toolsSettingUp ? ['export-blocked-tools'] : []),
+    ...(demoStops ? ['export-blocked-demo'] : [])
   ];
   // A change of the way it publishes being saved: what the website card builds is not settled yet (#2525).
   // Whatever stops the website stops it here as it stops Publish changes (lib/publish-readiness.ts): the same blockers,
@@ -2391,7 +2415,9 @@ export function ExportModal() {
         ...contentFacts(readiness ? { ...readiness, protectedNotes: protectedPageNotes, sourceSyncs } : EMPTY_READINESS, keptValues)
       }),
       true
-    ) || modeSaving;
+    ) ||
+    modeSaving ||
+    demoStops;
   // Published content only leaves the drafts out too, so links to them stop it as they stop the website (#2140).
   const sourceUnavailable = blocked || (publishedOnly && draftLinks.length > 0);
   const sourceBlockedBy = [...blockedBy, ...(publishedOnly && draftLinks.length ? ['export-draft-links-summary'] : [])];
@@ -3762,6 +3788,7 @@ export function ExportModal() {
                 the sample details kept on purpose; what is the author's call last, under its own name (#5946). */}
             {state && (
               <VisitorReview
+                tab={tab}
                 forms={visitorForms}
                 search={searchNote}
                 groups={samplesToReview}
@@ -4116,6 +4143,27 @@ export function ExportModal() {
                   {/* With something else in the way too, its own note says what else waits. */}
                   {blocked || refusal || draftsShown ? TOOLS_NOTE_SHORT : TOOLS_NOTE}
                 </span>
+              </div>
+            )}
+            {demoStops && (
+              <div className="scope-note info export-blocker" data-testid="export-blocked-demo">
+                <Info aria-hidden />
+                <div className="export-note-body">
+                  <span className="export-blocker-text" id="export-blocked-demo">
+                    This site sells from a Mock.shop demo store, so the website waits until you connect your own store or allow a demo
+                    website.
+                  </span>
+                  <span className="export-blocker-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={locked}
+                      onClick={() => openEditorDestination({ kind: 'siteSection', section: 'site-shopify' })}
+                    >
+                      Open Shopify settings
+                    </button>
+                  </span>
+                </div>
               </div>
             )}
             {serverEndpoints.length > 0 && (

@@ -166,6 +166,28 @@ describe.skipIf(!browserInstalled)('clicks on a Pages row', { timeout: 60_000 },
       expect(JSON.stringify(await page.evaluate('window.applied'))).toContain('About the studio');
     }));
 
+  it('goes back to the find when a rename takes the page out of what it lists', () =>
+    withPanel(async (page) => {
+      const find = page.locator('.pages-panel input[type="search"], input[placeholder^="Find among"]').first();
+      await find.fill(state.pages[about].title);
+      await row(page, about).focus();
+      await page.keyboard.press('F2');
+      await renameField(page).fill('Our story');
+      await page.keyboard.press('Enter');
+      await renameField(page).waitFor({ state: 'detached' });
+      await page.evaluate(
+        ([id, title]) => {
+          const store = (globalThis as any).store;
+          const snap = store.getState().snapshot;
+          const pages = { ...snap.state.pages, [id]: { ...snap.state.pages[id], title, route: '/our-story/' } };
+          store.setState({ snapshot: { ...snap, revision: snap.revision + 1, state: { ...snap.state, pages } } });
+        },
+        [about, 'Our story']
+      );
+      await row(page, about).waitFor({ state: 'detached' });
+      await expect.poll(() => find.evaluate((el) => el === (globalThis as any).document.activeElement)).toBe(true);
+    }));
+
   it('goes back to the page left when the rename ends with the title unchanged', () =>
     withPanel(async (page) => {
       await doubleClick(page, about);

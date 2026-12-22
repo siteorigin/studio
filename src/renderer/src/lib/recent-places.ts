@@ -28,9 +28,9 @@ export function recentGroups(all: RecentProject[], filter: string): { pinned: Re
 /**
  * A path short enough to read on a card: folders dropped whole (each run shown as one ellipsis), never part of one.
  * What stays, in order: where it starts, the folder itself, any segment that tells it apart from a same-named
- * project's path, the folder it sits in, then the first real folders while room allows.
+ * project's path, the folder `filter` found it by, the folder it sits in, then the first real folders while room allows.
  */
-export function compactPath(path: string, others: string[] = [], max = 34): string {
+export function compactPath(path: string, others: string[] = [], max = 34, filter = ''): string {
   if (path.length <= max) return path;
   const sep = path.includes('\\') && !path.includes('/') ? '\\' : '/';
   const parts = path.split(sep);
@@ -41,6 +41,9 @@ export function compactPath(path: string, others: string[] = [], max = 34): stri
     const at = parts.findIndex((seg, i) => op[i] !== seg);
     if (at > 0) keep.add(at);
   }
+  // The folder a filter found the project by stays in view, so its card says why it is listed.
+  const hit = filter ? parts.findIndex((seg) => seg.toLowerCase().includes(filter)) : -1;
+  if (hit > 0) keep.add(hit);
   const order: number[] = [];
   if (last - 1 > 0) order.push(last - 1);
   if (parts[0] === '' && parts.length > 2) order.push(1);

@@ -30,6 +30,8 @@ const ENTRY = [
   `import { useStore } from ${renderer('store')};`,
   `import { registerPacks } from ${JSON.stringify(resolve('src/catalogue/index'))};`,
   'registerPacks(window.__packs);',
+  'window.__setPage = (pageId) => flushSync(() => useStore.setState({ pageId }));',
+  "window.__setCovered = () => flushSync(() => useStore.setState({ leftTab: 'assets', assetsExpanded: 'w1' }));",
   'const state = window.__project;',
   "flushSync(() => useStore.setState({ screen: 'editor', modal: { kind: 'cmdk' }, dockOpen: false, keptSamples: [], snapshot: { state, revision: 1, workspaceKey: 'w1', conflicts: [], recentExports: [], diagnostics: [] } }));",
   // The test reads the store, and opens the menu again for the next search.
@@ -442,6 +444,52 @@ describe.skipIf(!browserInstalled)('Command menu search (#1809)', { timeout: 60_
       await box.fill(query);
       await expect.poll(() => chosen.textContent(), { message: query }).toContain(label);
     }
+    expect(errors).toEqual([]);
+  });
+
+  const found = async (query: string) => {
+    await page.evaluate('window.__reopen()');
+    await page.getByRole('combobox', { name: 'Search pages, sections, content and commands' }).fill(query);
+    await expect.poll(() => page.locator('[role="option"]').count()).toBeGreaterThan(0);
+    await page.locator('.cmdk-list[aria-busy="false"]').waitFor({ state: 'attached' });
+    return page.locator('[role="option"]').allTextContents();
+  };
+
+  it('acts on the page open by name, and offers none of it with nothing typed', async () => {
+    const home = JSON.parse(project).site.homePageId;
+    await page.evaluate(`window.__setPage(${JSON.stringify(home)})`);
+    await page.evaluate('window.__reopen()');
+    expect((await page.locator('[role="option"]').allTextContents()).join(' ')).not.toMatch(/Duplicate this page|Delete this page/);
+    expect((await found('page settings'))[0]).toContain('Page settings');
+    expect((await found('duplicate page'))[0]).toContain('Duplicate this page');
+    // Unnamed, they are listed under the selection's own, so Enter never takes the whole page for it.
+    for (const [typed, page] of [
+      ['duplicate', 'Duplicate this page'],
+      ['delete', 'Delete this page']
+    ]) {
+      const rows = await found(typed);
+      const own = rows.findIndex((r) => r.includes('Nothing selected'));
+      expect(own).toBeGreaterThanOrEqual(0);
+      expect(rows.findIndex((r) => r.includes(page))).toBeGreaterThan(own);
+    }
+    // Its title typed in full still finds the page itself.
+    expect((await found('Home')).join(' ')).toContain('Go to Home');
+    expect((await pick('delete page')).modal).toEqual({ kind: 'delete-page', pageId: home });
+    // Out of sight behind Assets, it is not acted on.
+    await found('delete page');
+    const offered = page.locator('[role="option"]', { hasText: 'Delete this page' });
+    expect(await offered.count()).toBe(1);
+    await page.evaluate('window.__setCovered()');
+    await expect.poll(() => offered.count()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  it.each([
+    ['password', 'Site visibility'],
+    ['phone number', 'Who publishes the site'],
+    ['export zip', 'xport']
+  ])('"%s" leads with %s', async (query, row) => {
+    expect((await found(query))[0]).toContain(row);
     expect(errors).toEqual([]);
   });
 

@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
+import { applyOperations } from '@pipeline/apply';
 import { contentFields, contentFieldsInParts, placedSections } from '@shared/find-content';
 import type { Collection, CollectionDoc, EntryDoc, ProjectState } from '@shared/types';
 import {
@@ -116,6 +117,32 @@ describe('the command menu’s search of the site’s content', () => {
     expect(found.sections.every((s) => s.where === home.title && s.ref.owner.id === home.id)).toBe(true);
     const ranks = found.sections.map((s) => s.rank);
     expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
+  });
+
+  it('tells sections of one name on one page apart, by their words and then by order, and leaves the rest alone', () => {
+    const start = site();
+    const owner = { kind: 'page' as const, id: start.site.homePageId };
+    const words = (text: string) => ({ type: 'node.insert' as const, owner, parentId: null, primitive: 'paragraph' as const, text });
+    const box = { type: 'node.insert' as const, owner, parentId: null, primitive: 'container' as const };
+    const apart = (state: ProjectState, query: string) => answer(state, { query, role: null }).sections.map((s) => s.apart);
+    // A page with `n` more sections, each given the same name.
+    const promising = (state: ProjectState, n: number) => {
+      const placed = applyOperations(state, Array(n).fill(box)).state;
+      const ids = placed.pages[owner.id].rootIds.slice(-n);
+      return applyOperations(
+        placed,
+        ids.map((nodeId) => ({ type: 'node.rename' as const, owner, nodeId, name: 'Our promise' }))
+      ).state;
+    };
+    const one = promising(start, 1);
+    expect(apart(one, 'our promise')).toEqual([undefined]);
+    const more = applyOperations(promising(one, 2), [words('Open all week'), words('Closed on Mondays'), words('Open all week')]).state;
+    expect(apart(more, 'our promise')).toEqual(['Our promise, 1 of 3', 'Our promise, 2 of 3', 'Our promise, 3 of 3']);
+    const texts = answer(more, { query: 'text', role: null }).sections.filter((s) => s.name === 'Text');
+    expect(texts.map((s) => s.apart)).toEqual(['Text “Open all week”, 1 of 2', 'Text “Closed on Mondays”', 'Text “Open all week”, 2 of 2']);
+    // In the page's own order, so the place said is the one the author counts to.
+    const at = texts.map((s) => more.pages[owner.id].rootIds.indexOf(s.ref.nodeId));
+    expect(at).toEqual([...at].sort((a, b) => a - b));
   });
 
   it('sends a field’s place and never the value it holds, so the answer is small and survives the trip back', () => {

@@ -4,9 +4,9 @@ Desktop editor, 12 December 2026
 
 In several workflows the editor lost track of what I was working on. I picked **People** and saw **Home** after leaving Preview. I chose a page that used a component and still saw the catalogue’s example. When I updated an API handler, the test panel still showed a success response from the previous version.
 
-This branch keeps authors on the right page, takes keyboard focus to the next field, makes tools easier to find and simplifies backup setup. I found **13 issues that remain open**. I would start with the import destination and stale API responses. Both can leave an author confident in the wrong result.
+This branch keeps authors on the right page, takes keyboard focus to the next field, makes tools easier to find and simplifies backup setup. Every issue it left open is fixed since.
 
-Jump to [changes in this branch](#what-changed), [open findings](#open-findings) or [coverage and limits](#coverage-and-limits).
+Jump to [changes in this branch](#what-changed), [later fixes](#fixed-on-22-december-2026) or [coverage and limits](#coverage-and-limits).
 
 ## What changed
 
@@ -69,93 +69,27 @@ Following **Set up backups** to the destination offered [another Set up backups 
 
 [Backup settings](../src/renderer/src/panels/BackupSettings.tsx) and [version and backup checks](../tests/e2e/versions.mjs)
 
-## Open findings
+## Fixed on 22 December 2026
 
-Priority reflects the consequence and the available recovery in these walks. **High** means a credible risk of choosing the wrong target, relying on a stale result or facing a substantial access barrier. **Medium** means losing progress, context or confidence in the result. **Low** means a confusing detour with an easy recovery. These are proposed changes, with a way to check each one.
+Two more passes over the running app, the second on Windows as well as macOS, closed the findings the first left open. Findings 5 and 11 no longer happen.
 
-### High
+- **1.** Import for the whole site offers the other collections of articles before a file is read.
+- **2.** The API tester says when an answer is to an earlier request or earlier code.
+- **3.** The site name survives Back from a design chosen on Welcome.
+- **4.** Images with the same name in Review alt text say which one each is, such as “1 of 3”, in their links and fields.
+- **5.** The asset picker counts the selected images that are out of view.
+- **6.** Find and Replace returns to Project health, or to the Publish tab it was opened from.
+- **7.** A saved version shows each collection's index, with the content it had then, and so does the comparison before a theme update. Neither shows category, tag or author pages.
+- **8.** Client review starts with the page open in the editor. A choice never moves to another page at the same address.
+- **9.** Export files names the collection indexes the website publishes.
+- **10.** Publish says that a demo store holds the website back, with the way to its settings.
+- **11.** The width and padding handles on a heading no longer share a target. The [resizing script](../tests/e2e/size-handles.mjs) now runs to its end.
+- **12.** Redirects offer collection indexes under **A page**, kept as an address.
+- **13.** Welcome keeps the folder that matched a search in view.
+- **14.** A paste cut short by any field's limit says how much of it went in. New project says when a name it was given was cut.
+- **15.** The command menu tells same-named sections apart by their words and place, and Layers names an image layer by its picture. Copies of one image still read the same in Layers.
 
-#### 1. Choose where imported posts belong
-
-From File, open Import on a site with News and Case studies but no Posts collection. The import offered [Case studies][menu-Import] even when the intended destination was News. After looking for the internal ID `posts`, [the default](../src/shared/collections.ts) takes the first eligible ID alphabetically. The opening step had no destination chooser. Starting from the target collection's own options avoids this. There is still a review before applying the import.
-
-**Check** that choosing News in the global importer shows News again at review and writes only to News. Explain ineligible collections and retain the choice when going back to change the source.
-
-#### 2. Identify which request produced an API response
-
-Send GET to `/api/stock` and receive 5. Edit the handler to return 8 and save. The newer code is ready, but [200 OK and 5 remain][endpoint-old]. [Sending again returns 8][endpoint-new]. The [request panel](../src/renderer/src/panels/EndpointTools.tsx) identifies a result by method and path, which were unchanged.
-
-**Check** that editing the handler or request inputs marks the last result as belonging to an earlier request. Clear that label only when the corresponding request completes. Never resend a request automatically.
-
-### Medium
-
-#### 3. Keep the project name when reconsidering a starter
-
-From Welcome, preview Business, start with it and [enter a site name][name-before]. Go Back, then start with Business again. [The name is blank][name-return]. The equivalent Back step inside New project preserved the name with the Studio starter. No project files had been created.
-
-**Check** that both [entry points](../src/renderer/src/components/ProjectDialogs.tsx) retain the name and compatible options through Back. Cancelling and starting a separate project should start fresh.
-
-#### 4. Give similar images distinct accessible names
-
-In Review alt text, two image links each had the accessible name “Open Image on Home” and had identically named edit fields. [The visible rows][alt-labels] also rely on thumbnails to tell them apart. Opening an image on About correctly focused its field.
-
-**Check** the accessibility tree for unique link and field names using the section or position on the page. Verify that each opens the corresponding image. [Alt text list](../src/renderer/src/panels/AltTextList.tsx)
-
-#### 5. Explain what happens to selected assets across filters
-
-Select Portrait 3 and search for “dining”. [The counter shows 0 of 1][asset-filter-picked]. Clearing the filter brings the selection back. Select Dining room before clearing instead, and [only Dining room remains selected][asset-cleared]. A selection disappears as a side effect of the next pick.
-
-**Check** that the [asset picker](../src/renderer/src/panels/AssetsPanel.tsx) either retains a visible count of hidden selections or explicitly clears the selection when filtering. Confirm exactly which items a batch action will affect before making changes.
-
-#### 6. Return to the publishing checklist after fixing an issue
-
-From About, open Project health and review three outstanding contact details. Use **Replace everywhere** for the sample email. [The replacement succeeded in five places][replace-result], but closing returned to About. Reopening Project health showed two remaining items.
-
-**Check** that someone arriving from [Project health](../src/renderer/src/panels/health/HealthModal.tsx) can finish a [replacement](../src/renderer/src/panels/FindReplace.tsx) and continue the refreshed checklist at the next item. Keep ordinary Find and Replace independent.
-
-#### 7. Inspect a collection page before restoring a version
-
-Save a version while editing News on a project containing Home, About, Contact, News, People and individual entries. View the saved version. [The picker opens Home with three choices][version-preview-news]. Neither index can be selected there. This finding concerns preview coverage only. It does not establish that any data is missing from the saved version.
-
-**Check** that [Saved versions](../src/renderer/src/panels/SavedVersionView.tsx) can show an index at its saved address with its saved content, even after the current project changes. Explain any unsupported page types before someone restores the version.
-
-#### 8. Start a client review on the page being reviewed
-
-Open Client review pages from the published News index. [Home is preselected][baseline-index-review], the first of nine choices. The [dialog](../src/renderer/src/panels/ClientReview.tsx) favours the root route. Manually selecting News and People at desktop and phone widths produced [four captures][review-captured]. The saved review included both routes and omitted the unchecked draft.
-
-**Check** that opening from an eligible published page initially selects it. Respect an explicit selection after that. Never preselect private or draft content.
-
-#### 9. Account for collection pages in Export files
-
-The website summary named Home, About and Contact as three pages and counted the News and People entries. It did not say whether the two index pages listed in Pages were included. A count of entries cannot answer that question.
-
-**Check** that the [export summary](../src/renderer/src/panels/ExportModal.tsx) explicitly lists published indexes or accounts for them separately. Compare the summary with the generated routes, including a collection without an index and one with drafts.
-
-#### 10. Explain the demo store restriction before export
-
-With the Shopify demo store connected, [the Node.js website export appeared ready][demo-export]. Choosing it [stopped the export][demo-checked] and explained where to change the store. No website was exported. Getting there required dismissing the dialog and finding the settings separately.
-
-**Check** that the [website card](../src/renderer/src/panels/ExportModal.tsx) names the demo store restriction and links to Shopify settings before the action. Keep the export guard and make clear which handoff options remain available.
-
-#### 11. Separate the width and padding handles on a heading
-
-On a Business site at 1440 × 900, select [a single-line heading in Layers][handles-settled] with the Inspector closed. The width and right padding controls each had a 24 × 32 pixel target. They shared a 24 × 12.5 pixel strip, about 39% of each target. A pointer in the middle of the overlap hit Width. Both centres still worked independently. The overlap remained after the canvas settled.
-
-**Check** that the [canvas handles](../src/renderer/src/panels/SpacingHandles.tsx) have separate targets as a heading gets shorter and the preview scale changes. Drag each from its edge as well as its centre and verify that only the intended value changes.
-
-### Low
-
-#### 12. Offer indexes as redirect targets
-
-In Site settings, add a redirect. **A page** offered Home, About and Contact. **An entry** offered individual entries. Neither offered News or People. Using **An address** worked for [the redirect from /our-staff/ to /people/][redirect-result].
-
-**Check** that the [destination picker](../src/renderer/src/panels/RedirectsManager.tsx) offers eligible indexes, excludes collections without one and makes clear what happens when the destination address changes.
-
-#### 13. Explain a match hidden in a recent project's path
-
-Searching for “archive” returned every project in a common parent folder containing that word. The distinguishing folder was clipped from the cards. Moving the same test projects to a neutral parent made the search behave as expected. The [filter](../src/renderer/src/lib/recent-places.ts) intentionally searches full paths and descriptions.
-
-**Check** that a match outside the visible text shows the matching path segment or description. Retain the ability to find a project by its parent folder.
+It also stopped several forms from losing what was typed in them, and added the open page's settings, duplicate and delete to the command menu.
 
 ## Coverage and limits
 
@@ -174,16 +108,18 @@ I walked the built Electron app on macOS using temporary projects and headless d
 | Deliver a site                | Follow warnings to the affected field, simulate publishing, recover from an export error and check the exported site under a subpath.                                                                |
 | Extend a site                 | Open the code editor, insert content into slots, style a marked part, verify the editor markers stay out of exports, keep endpoint drafts, test a local handler, edit it and send the request again. |
 
-I sampled **33 interface states at three sizes**. These were Welcome, the editor panels, eight Site settings groups, two collection indexes with Layers and Inspector, and eight dialogs. I checked 1440 × 900, the minimum window of 1100 × 700 and a compact viewport of 920 × 640. I found no duplicate visible IDs, missing label or description references, or horizontal overflow in the main containers sampled. Chromium’s accessibility tree gave names to the common interactive controls sampled. The two indistinguishable image links in finding 4 show why checking for a name alone falls short.
+I sampled **33 interface states at three sizes**. These were Welcome, the editor panels, eight Site settings groups, two collection indexes with Layers and Inspector, and eight dialogs. I checked 1440 × 900, the minimum window of 1100 × 700 and a compact viewport of 920 × 640. I found no duplicate visible IDs, missing label or description references, or horizontal overflow in the main containers sampled. Chromium’s accessibility tree gave names to the common interactive controls sampled. Two image links in Review alt text had the same name (finding 4, fixed since), which shows why checking for a name alone falls short.
 
 The walks combined direct interactions with **65 targeted [Electron scripts](../tests/e2e)**. Of those, **61 completed successfully** including reruns. All the scripts changed in this branch passed. Four other scripts stopped early.
 
 - [Fresh install](../tests/e2e/no-themes.mjs) waited for a Themes dialog where Welcome now renders an embedded [Themes view](../src/renderer/src/components/ThemesView.tsx). The [catalogue walkthrough](../tests/e2e/themes-view.mjs) passed. I separately browsed themes, returned Home, installed a theme from a file and reached the project choices.
-- [Spelling](../tests/e2e/spelling.mjs) passed the Inspector correction and undo steps. Twice, the native menu returned an empty word for “recieve” in a heading on the canvas. Later steps were not reached.
-- [Canvas resizing](../tests/e2e/size-handles.mjs) stopped twice at the handle overlap in finding 11. The later resizing checks remain unverified.
-- [Domain setup](../tests/e2e/publish-domains.mjs) tried to open a hidden section after the first simulated publish. In a separate walkthrough, **Add a domain** revealed the section and focused its heading. One Tab reached the field. Entering a test address reached the two setup options. I did not verify the later DNS steps.
+- [Spelling](../tests/e2e/spelling.mjs) passed the Inspector correction and undo steps. Twice, the native menu returned an empty word for “recieve” in a heading on the canvas. Later steps were not reached. It passed on 22 December.
+- [Canvas resizing](../tests/e2e/size-handles.mjs) stopped twice at the handle overlap in finding 11. It passed on 22 December.
+- [Domain setup](../tests/e2e/publish-domains.mjs) tried to open a hidden section after the first simulated publish. In a separate walkthrough, **Add a domain** revealed the section and focused its heading. One Tab reached the field. Entering a test address reached the two setup options. The script passed on 22 December.
 
-This was a task-based inspection with no recruited participants. Tab counts describe one page. The accessibility checks did not include a screen reader study. I used simulated publishing services and sample content. I excluded live deployments, purchases, external account sign-in, packaged installers and native interaction on Windows and Linux.
+On 22 December I also used the app on a Windows 11 laptop at 125% scale, with its own mouse and keyboard. I made a project, edited and undid text on the canvas, and used the right-click and command menus, spell checking, a form in Preview, the folder dialog and the Publish dialog. This found one fault of its own: the window's buttons stayed bright behind every dialog. They now dim with the rest of the window.
+
+This was a task-based inspection with no recruited participants. Tab counts describe one page. The accessibility checks did not include a screen reader study. I used simulated publishing services and sample content. I excluded live deployments, purchases, external account sign-in, packaged installers and native interaction on Linux.
 
 [people-fixed]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/people-fixed.png
 [old-people]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/old-people.png
@@ -191,25 +127,10 @@ This was a task-based inspection with no recruited participants. Tab counts desc
 [edit-layer]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/edit-layer.png
 [placement-home]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/placement-home.png
 [placement-fixed]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/placement-fixed.png
-[menu-Import]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/menu-Import.png
-[baseline-index-review]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/baseline-index-review.png
-[name-before]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/name-before.png
-[name-return]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/name-return.png
-[alt-labels]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/alt-labels.png
-[asset-filter-picked]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/asset-filter-picked.png
-[asset-cleared]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/asset-cleared.png
-[version-preview-news]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/version-preview-news.png
 [backup-setup]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/backup-setup.png
-[endpoint-old]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/endpoint-old.png
-[endpoint-new]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/endpoint-new.png
-[demo-export]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/demo-export.png
-[demo-checked]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/demo-checked.png
-[replace-result]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/replace-result.png
-[redirect-result]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/redirect-result.png
 [backups-fixed]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/backups-fixed.png
 [inserted-review-stable]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/inserted-review-stable.png
 [index-layer-real]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/index-layer-real.png
-[review-captured]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/review-captured.png
 [empty-designed]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/empty-designed.png
 [people-dark]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/people-dark.png
 [index-header-after]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/index-header-after.png
@@ -218,4 +139,3 @@ This was a task-based inspection with no recruited participants. Tab counts desc
 [locked-collection-save]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/locked-collection-save.png
 [locked-settled]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/locked-settled.png
 [zoom-insert]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/zoom-insert.png
-[handles-settled]: https://pub-423baa1e74ff457f9b976d8f9d801dc4.r2.dev/2026-12-12/app-usability-9813fe9/handles-settled.png

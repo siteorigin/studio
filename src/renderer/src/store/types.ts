@@ -100,7 +100,13 @@ export type Modal =
     }
   | { kind: 'page-source'; pageId: string }
   | { kind: 'cmdk' }
-  | { kind: 'find'; query?: string; sample?: string; replace?: boolean }
+  | {
+      kind: 'find';
+      query?: string;
+      sample?: string;
+      replace?: boolean;
+      /** What it was opened from, shown again as it closes. */ back?: 'contacts' | PublishTab;
+    }
   /** Every image's alt text (#4143); `missing` opens it at the images that have none. */
   | { kind: 'alt-text'; missing?: boolean }
   | { kind: 'create-component'; ref: ElementRef }

@@ -196,6 +196,8 @@ export interface HostingEnvState {
   setEditing(name: string, on: boolean): void;
   /** Whether the open field for `name` holds a value not sent yet, so a publish can say it went without it. */
   noteDraft(name: string, typed: boolean): void;
+  /** The variable whose open field holds a value not sent yet, if any. */
+  unsent(): string | null;
   refresh(): void;
   /**
    * Set one variable on the host. A value sent from .env that looks like one for development (#3203) is sent only once
@@ -309,6 +311,7 @@ export function useHostingEnv(opening: string | undefined, hosting: HostingState
     if (typed) draft.current = name;
     else if (draft.current === name) draft.current = null;
   }, []);
+  const unsent = useCallback(() => draft.current, []);
   // Before the rows close their fields for it (theirs is a passive effect).
   useLayoutEffect(() => {
     if (hosting.busy) draftAtPublish.current = draft.current;
@@ -729,6 +732,7 @@ export function useHostingEnv(opening: string | undefined, hosting: HostingState
     editing: active ? editing : null,
     setEditing,
     noteDraft,
+    unsent,
     refresh,
     set,
     remove,
@@ -883,9 +887,33 @@ function EnvRow({
   /** Open the field for a value: what the last change came to no longer stands for what is typed there. */
   const edit = () => {
     if (off) return;
-    env.clearFailure(variable.name);
-    setSaid('');
-    setEditing(true);
+    openField(() => {
+      env.clearFailure(variable.name);
+      setSaid('');
+      setEditing(true);
+    });
+  };
+  /** Open the field with `open`, once a value typed for another variable may go. */
+  const openField = (open: () => void) => {
+    // One field is open at a time and a value is never kept: one typed for another variable goes only if the author says so.
+    const other = env.unsent();
+    if (!other || other === variable.name) return open();
+    const ask = `publish-env-discard-${variable.name}-${++warnings}`;
+    replaceAsk.current = ask;
+    void confirmDialog({
+      title: `Discard the value typed for ${other}?`,
+      body: `It hasn’t been sent to ${env.host} yet. Setting ${variable.name} closes its field.`,
+      subject: other,
+      confirmLabel: 'Discard value',
+      cancelLabel: 'Keep editing',
+      tone: 'caution',
+      icon: 'warning',
+      key: ask
+    }).then((answer) => {
+      if (replaceAsk.current === ask) replaceAsk.current = null;
+      if (answer === true) open();
+      else keepFocus();
+    });
   };
   /** A value the host has is replaced only once the author says so, whichever way it is given. */
   const replaceAsk = useRef<string | null>(null);
@@ -940,7 +968,7 @@ function EnvRow({
     if (variable.host && !(await replacing('the one in .env on this computer'))) return;
     setSaid('');
     const outcome = await env.set({ name: variable.name, source: 'local' });
-    if (outcome === 'enter-value') setEditing(true);
+    if (outcome === 'enter-value') openField(() => setEditing(true));
     else {
       if (outcome === 'sent') setSaid(`${variable.name} set on ${env.host}.`);
       keepFocus(outcome !== 'sent');

@@ -25,7 +25,14 @@ import {
   type ImportSiteChoice
 } from '@shared/api';
 import type { ProjectState } from '@shared/types';
-import { POSTS_COLLECTION_ID, collectionKind, importBlogName, importDestination } from '@shared/collections';
+import {
+  POSTS_COLLECTION_ID,
+  collectionKind,
+  importBlogId,
+  importBlogName,
+  importDestination,
+  postImportTargetProblem
+} from '@shared/collections';
 import { SOURCE_ADAPTERS, sourceOfCollection } from '@shared/sources';
 import type { ImportPlatform, ImportPlatformId, ImportRoute, RouteWay } from '@shared/import-routes';
 import { importOffer, type ImportFormat } from '@pipeline/content-import';
@@ -161,6 +168,14 @@ function connectBlocked(state: ProjectState, id: string, name: string, p: Import
 function recordCollections(state: ProjectState): { id: string; name: string }[] {
   return Object.values(state.collections)
     .filter((c) => collectionKind(c.settings) === 'structured' && !importOffer(state, { collectionId: c.settings.id }).refused)
+    .map((c) => ({ id: c.settings.id, name: c.settings.name }));
+}
+
+/** The collections of articles posts can be imported into now, beside the blog, which they go into unless one is chosen. */
+function otherPostCollections(state: ProjectState): { id: string; name: string }[] {
+  const blog = importBlogId(state);
+  return Object.values(state.collections)
+    .filter((c) => c.settings.id !== blog && !sourceOfCollection(state, c.settings.id) && !postImportTargetProblem(state, c.settings.id))
     .map((c) => ({ id: c.settings.id, name: c.settings.name }));
 }
 
@@ -606,6 +621,8 @@ export function ImportDialog({
   const caption = offer.refused ? '' : takes(offer.formats, target, state);
   // The collections of records a file read here can go into instead, when that is what it was.
   const recordInto = next?.elsewhere?.to === 'records' ? recordCollections(state) : [];
+  // Import for the whole site brings posts into its blog: another collection can be chosen before anything is read.
+  const postsInto = target.pages && !offer.refused ? otherPostCollections(state) : [];
   const where = (
     // Where it goes, read first: the dialog opens here, not on a chooser a stray Enter would open.
     // A platform asked for by name takes the first focus instead (ImportRoutes).
@@ -725,6 +742,17 @@ export function ImportDialog({
         <div className="import-dialog-grid">
           <div className="import-dialog-main">
             {where}
+            {postsInto.length > 0 && (
+              <div className="import-dialog-into" role="group" aria-label="Import posts somewhere else">
+                <span>To import posts alone into another collection:</span>
+                {postsInto.slice(0, OFFERED).map((c) => (
+                  <button key={c.id} type="button" className="btn btn-sm" disabled={reading} onClick={() => moveTo({ collectionId: c.id })}>
+                    {c.name}
+                  </button>
+                ))}
+                {postsInto.length > OFFERED && <span>For the others, choose Import in the collection’s own menu in Content.</span>}
+              </div>
+            )}
             <div
               className={`import-drop${over && !reading && !offer.refused ? ' over' : ''}${reading ? ' reading' : ''}`}
               data-testid="import-drop"

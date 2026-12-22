@@ -513,6 +513,30 @@ describe.skipIf(!browserInstalled)("a collection's Table view in Content's main 
     await expect.poll(() => so('post')).toBe(ORDER[1]);
   });
 
+  it('chooses a one-digit value whole when Enter or F2 opens it, and keeps the caret after a digit typed over a cell', async () => {
+    await mount();
+    await toTable();
+    const years = await colOf('Years');
+    // Member 1 has 7 years.
+    const entry = id(1);
+    expect(await cell(entry, years).innerText()).toBe('7');
+    for (const [key, typed] of [
+      ['F2', 8],
+      ['Enter', 9]
+    ] as const) {
+      await cell(entry, years).focus();
+      await page.keyboard.press(key);
+      await expect.poll(async () => (await focused()).editor).toBe(true);
+      await page.keyboard.type(String(typed));
+      await page.keyboard.press('Enter');
+      await expect.poll(() => so('value', { entryId: entry, field: 'years' })).toBe(typed);
+    }
+    await cell(entry, years).focus();
+    await page.keyboard.type('12');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => so('value', { entryId: entry, field: 'years' })).toBe(12);
+  });
+
   it('lets go of a cell whose field becomes a choice while it is changed, saving nothing as that kind', async () => {
     await mount();
     await toTable();

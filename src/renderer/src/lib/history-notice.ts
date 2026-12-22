@@ -37,6 +37,9 @@ export function pageInSight(s: ShownPlace, pageId: string): boolean {
   return s.pageId === pageId && !s.definitionMode && !s.templateMode && !activeWorkspace(s);
 }
 
+/** How the labels of a page's own steps begin, before its title (PagesPanel, DeletePageModal). */
+const PAGE_VERBS: ReadonlySet<string> = new Set(['Add page ', 'Delete page ']);
+
 export interface HistoryNotice {
   text: string;
   /** The page to offer to show: one the step changed and the project still has. */
@@ -71,7 +74,12 @@ export function historyNotice(
   const what = steps > 1 ? `${steps} changes` : said ? `“${said}”` : 'a change';
   // An editor label already ends with where it was made ("Duplicate Split hero on Contact"), by the page's title then;
   // an AI turn's does not, nor one that only names a page as a link's destination ("Change link to Contact").
-  const named = pages.length === 1 && [titleOf(before, pages[0]), titleOf(after, pages[0])].some((t) => !!t && said.endsWith(` on ${t}`));
+  // One about the page itself ends with it too ("Delete page About"), so its title is not said twice.
+  const named =
+    pages.length === 1 &&
+    [titleOf(before, pages[0]), titleOf(after, pages[0])].some(
+      (t) => !!t && (said.endsWith(` on ${t}`) || (PAGE_VERBS.has(said.slice(0, -t.length)) && said.endsWith(t)))
+    );
   // Several steps (#5305) that changed more than the pages out of sight (the page on screen, the site's settings) made
   // some of their changes there.
   const elsewhere = steps > 1 && (pages.length < changedPages(changed).length || !(changed ?? []).every((p) => PAGE_DOC.test(p)));

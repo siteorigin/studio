@@ -86,7 +86,8 @@ export function EndpointTester({
   previewReady,
   labelId: fixedId,
   heading = true,
-  unsaved = false
+  unsaved = false,
+  version
 }: {
   opening: string;
   route: string;
@@ -96,6 +97,8 @@ export function EndpointTester({
   labelId?: string;
   heading?: boolean;
   unsaved?: boolean;
+  /** Which saved code a request runs now, when it is known: an answer from an earlier one is said to be. */
+  version?: string;
 }) {
   // Why nothing can be sent yet: the preview on its way, or not running at all.
   const starting = useStore((s) => s.runtime.state === 'starting' || s.runtime.state === 'preparing' || s.runtime.state === 'idle');
@@ -129,6 +132,15 @@ export function EndpointTester({
   const [answer, setAnswer] = useState<EndpointResponse | null>(null);
   // The request the answer shown was sent as, said beside it: what is typed may have changed since.
   const [asked, setAsked] = useState('');
+  // What that request ran and sent: once the saved code or the request differs, the answer is an earlier one's.
+  const [ran, setRan] = useState<{ version?: string; request: string; own: boolean } | null>(null);
+  const request = JSON.stringify([method, path.trim(), headers, method === 'GET' || method === 'HEAD' ? '' : body]);
+  // Code first read after the request was sent is no change to it: what it holds then is what the request ran.
+  useEffect(() => {
+    if (version !== undefined) setRan((r) => (r && r.version === undefined ? { ...r, version } : r));
+  }, [version]);
+  const codeChanged = !!ran?.own && ran.version !== undefined && version !== undefined && ran.version !== version;
+  const earlier = !!ran && (codeChanged || ran.request !== request);
   // Send pressed while the address still has a part in brackets: the address is marked, and nothing is sent.
   const [refused, setRefused] = useState(false);
   // Stop pressed: what is said in the answer's place is the author's own doing, not a failure.
@@ -178,6 +190,8 @@ export function EndpointTester({
     setStopped(false);
     setAnswer(null);
     setAsked(`${method} ${path.trim()}`);
+    // Only an address this endpoint answers runs its code.
+    setRan({ version, request, own: aimed });
     const at = opening;
     const asked = ++sent.current;
     waiting.current = asked;
@@ -351,6 +365,16 @@ export function EndpointTester({
           </div>
         ) : null}
       </div>
+      {!sending && answer?.ok && earlier && (
+        <p className="ep-note ep-earlier" role="status">
+          <Info aria-hidden="true" />
+          <span>
+            {codeChanged
+              ? 'This answer is from before the endpoint’s code changed. Send again to run the code as it is now.'
+              : 'This answer is to the request before you changed it. Send again for the request as it is now.'}
+          </span>
+        </p>
+      )}
       {answer?.ok && (
         <div className="ep-answer">
           <details className="ep-headers">

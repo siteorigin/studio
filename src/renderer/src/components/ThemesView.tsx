@@ -182,6 +182,8 @@ export function ThemesView({
   const openOn = useMemo(() => (design?.page ? { kit: design.starter, page: design.page } : null), [design]);
   // The design to start with, while New project is open over the view on naming the site.
   const [starting, setStarting] = useState<ChosenDesign | null>(null);
+  // The site's name typed before Back: naming it again, whatever design is chosen next, starts from it.
+  const typedName = useRef('');
   // Why the design being looked at went, said in the gallery it went back to.
   const [lost, setLost] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -415,7 +417,7 @@ export function ThemesView({
       // newer release offered by the time New project opens is never made in its place unseen.
       release: designRelease(pickedTheme),
       ...(picked.digest !== undefined ? { digest: picked.digest } : {}),
-      ...(opened?.siteName ? { siteName: opened.siteName } : {}),
+      ...(typedName.current ? { siteName: typedName.current } : opened?.siteName ? { siteName: opened.siteName } : {}),
       ...(opened?.startupBrief ? { startupBrief: opened.startupBrief } : {})
     });
   };
@@ -709,8 +711,14 @@ export function ThemesView({
     <NewProjectModal
       design={starting}
       // Back, or closed: the preview the design was chosen in, as it was.
-      onBack={() => setStarting(null)}
-      onClose={() => setStarting(null)}
+      onBack={(name) => {
+        typedName.current = name.trim();
+        setStarting(null);
+      }}
+      onClose={() => {
+        typedName.current = '';
+        setStarting(null);
+      }}
       // Made: the view goes with the dialog, and the new project takes the focus.
       onCreated={() => {
         claimDialogFocus();

@@ -20,7 +20,7 @@ import {
   Users,
   X
 } from 'lucide-react';
-import { NOTE_TEXT_MAX, normalizeNoteText } from '@shared/live/note-text';
+import { NOTE_TEXT_MAX, cleanNoteInput, normalizeNoteText } from '@shared/live/note-text';
 import type { LiveNote } from '@shared/live/notes';
 import { VIEWPORT_PRESETS } from '@shared/styles';
 import { MAX_TASKS, newTaskId, noteTaskParts, projectTasks, taskFromNote } from '@shared/tasks';
@@ -55,6 +55,7 @@ import {
   resolveNote
 } from '../lib/notes';
 import { noteHandoff } from '@shared/noteHandoff';
+import { plural } from '../lib/storage';
 import { isImeComposing } from '../lib/ime';
 import { commandHeld } from './canvas/shortcut-text';
 import { caretToField, ProjectTasks, type TaskDraft } from './ProjectTasks';
@@ -901,7 +902,7 @@ function NoteForm({
           readOnly={sending || locked}
           placeholder={where ? 'New note' : `Open a ${nowhere} to leave a note on it`}
           disabled={!where}
-          onChange={(e) => onDraftChange({ text: e.target.value })}
+          onChange={(e) => onDraftChange({ text: cleanNoteInput(e.target.value) })}
           onKeyDown={(e) => {
             // Enter pins the note; Shift+Enter is the only line break a note keeps (as a space).
             if (e.key === 'Enter' && !e.shiftKey && !isImeComposing(e)) {
@@ -960,7 +961,11 @@ function NoteForm({
           )}
           {/* Said once the note nears its limit, not at every keystroke from the first. */}
           <span className="sr-only" aria-live="polite">
-            {over ? `${length - NOTE_TEXT_MAX} characters too many` : near ? `${NOTE_TEXT_MAX - length} characters left` : ''}
+            {over
+              ? `${plural(length - NOTE_TEXT_MAX, 'character', 'characters')} too many`
+              : near
+                ? `${plural(NOTE_TEXT_MAX - length, 'character', 'characters')} left`
+                : ''}
           </span>
           {!typed && where && !locked && (
             <span className="notes-keys" aria-hidden="true">
@@ -990,13 +995,17 @@ function NoteForm({
 function NoteEditor({
   note,
   edit,
+  focus,
   onChange,
   onDone
 }: {
   note: LiveNote;
   edit: { text: string; base: string };
+  /** Opened by the author now, not one kept from before: only then does it take the focus. */
+  focus: boolean;
   onChange: (text: string) => void;
-  onDone: () => void;
+  /** `saved`: the text the host now has, when it was saved rather than put away. */
+  onDone: (saved?: string) => void;
 }) {
   const { text, base } = edit;
   const formId = useId();
@@ -1004,6 +1013,7 @@ function NoteEditor({
   const field = useRef<HTMLTextAreaElement>(null);
   // The menu that opened this puts its focus back on its button as it closes: taken once that is done.
   useEffect(() => {
+    if (!focus) return;
     let second = 0;
     const first = requestAnimationFrame(() => {
       second = requestAnimationFrame(() => {
@@ -1016,7 +1026,7 @@ function NoteEditor({
       cancelAnimationFrame(first);
       cancelAnimationFrame(second);
     };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const length = [...text.normalize('NFC').replace(/\s+/gu, ' ').trim()].length;
   const over = length > NOTE_TEXT_MAX;
   const usable = normalizeNoteText(text) !== null;
@@ -1027,7 +1037,7 @@ function NoteEditor({
     setSaving(true);
     const ok = await editNote(note.id, text);
     setSaving(false);
-    if (ok) onDone();
+    if (ok) onDone(text);
   };
   return (
     <form
@@ -1053,7 +1063,7 @@ function NoteEditor({
         ref={field}
         value={text}
         readOnly={saving}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => onChange(cleanNoteInput(e.target.value))}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !isImeComposing(e)) {
             e.preventDefault();
@@ -1065,7 +1075,7 @@ function NoteEditor({
         <span id={`${formId}-limit`} className={`notes-composer-count${over ? ' over' : ''}`} role={over ? 'alert' : undefined}>
           {over ? `${length - NOTE_TEXT_MAX} too many` : usable ? `${NOTE_TEXT_MAX - length} left` : 'Write something first'}
         </span>
-        <button type="button" className="btn btn-sm" disabled={saving} onClick={onDone}>
+        <button type="button" className="btn btn-sm" disabled={saving} onClick={() => onDone()}>
           Cancel
         </button>
         <button type="submit" className="btn btn-sm btn-primary" aria-disabled={!usable || saving ? true : undefined}>
@@ -1075,6 +1085,9 @@ function NoteEditor({
     </form>
   );
 }
+
+/** The edits of notes not yet saved or cancelled, by the project's opening and the note. */
+const noteEdits = new Map<string, { text: string; base: string }>();
 
 function NoteRow({
   note,
@@ -1122,7 +1135,16 @@ function NoteRow({
   const [busy, setBusy] = useState(false);
   // The host's own note's text, changed in the row (#4036): never a guest's, which stays as it was written.
   const canEdit = manage && tasksOpen && note.authorRole === 'host';
-  const [editing, setEditing] = useState<{ text: string; base: string } | null>(null);
+  // Kept outside the row, so a look at Tasks, or closing Notes, never loses an edit under way.
+  const editKey = `${useStore((s) => s.snapshot?.workspaceKey ?? '')} ${note.id}`;
+  const [editing, showEditing] = useState<{ text: string; base: string } | null>(() => (canEdit ? (noteEdits.get(editKey) ?? null) : null));
+  // Whether the edit was opened in this row, rather than kept from an earlier look at the list.
+  const asked = useRef(false);
+  const setEditing = (edit: { text: string; base: string } | null) => {
+    if (edit) noteEdits.set(editKey, edit);
+    else noteEdits.delete(editKey);
+    showEditing(edit);
+  };
   const rowRef = useRef<HTMLLIElement>(null);
   /**
    * Resolve, open again, or delete; then, if the focus went with the row, put it where the keyboard left off: on this
@@ -1216,7 +1238,7 @@ function NoteRow({
             {
               label: 'Edit note',
               icon: <Pencil />,
-              onSelect: () => setEditing({ text: note.text, base: note.text })
+              onSelect: () => ((asked.current = true), setEditing({ text: note.text, base: note.text }))
             } as MenuItem
           ]
         : []),
@@ -1283,8 +1305,12 @@ function NoteRow({
           <NoteEditor
             note={note}
             edit={editing}
+            focus={asked.current}
             onChange={(text) => setEditing({ ...editing, text })}
-            onDone={() => {
+            onDone={(saved) => {
+              // Typed on in the same note opened again while this was being saved: that edit is still to be saved.
+              const now = noteEdits.get(editKey);
+              if (saved !== undefined && now && now.text !== saved) return;
               setEditing(null);
               requestAnimationFrame(() => {
                 const row = rowRef.current;

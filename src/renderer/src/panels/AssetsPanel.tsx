@@ -162,6 +162,8 @@ const assetAlive = (id: string) => () => Object.hasOwn(getState().snapshot?.stat
 
 /** Above this an image is worth flagging: pages load smaller copies, but the original still ships with the site. */
 const LARGE = 1_500_000;
+/** The longest name an asset takes (ops.ts, asset.update). */
+const ASSET_NAME_MAX = 120;
 
 function formatType(mime: string): string {
   if (mime === 'image/svg+xml') return 'SVG';
@@ -1015,8 +1017,11 @@ function FileList({
                         className="input sm"
                         value={typeof a.name === 'string' ? a.name : ''}
                         ariaLabel={`Name of ${nameOf(a)}`}
+                        limit={ASSET_NAME_MAX}
+                        quietCount
+                        keep={`asset:${a.id}:name`}
                         onCommit={(v) => {
-                          const name = v.trim().slice(0, 120);
+                          const name = v.trim();
                           if (!name) return false;
                           if (name !== a.name) void applyOps([{ type: 'asset.update', assetId: a.id, name }], `Rename ${words.noun}`);
                         }}
@@ -1909,6 +1914,7 @@ export function AssetsPanel({ narrow }: { narrow: boolean }) {
   // The replacements whose alt text checks are unfinished, shown with both images while each change stands (#1864).
   const altReviews = useStore((s) => s.altReviews);
   const searchRef = useRef<HTMLInputElement>(null);
+  const groupRenamed = useRef(false);
   const [fixing, setFixing] = useState(false);
   const storage = useProjectStorage();
   const [freeing, setFreeing] = useState(false);
@@ -3508,7 +3514,13 @@ export function AssetsPanel({ narrow }: { narrow: boolean }) {
   const filtering = !!(needle || series.key || group.key || kindShown !== 'all');
   // The group shown can be renamed or removed: its images stay either way.
   const groupTools = !replacing && !picking && group.key && !snap.readOnly && (
-    <GroupTools key={group.key} group={group.list.find((g) => g.key === group.key)!} follow={group.follow} unfollow={group.unfollow} />
+    <GroupTools
+      key={group.key}
+      group={group.list.find((g) => g.key === group.key)!}
+      follow={group.follow}
+      unfollow={group.unfollow}
+      renamed={groupRenamed}
+    />
   );
   // While images are selected, the AI's offer steps aside for the selection; a run under way still shows.
   const altStrip = !replacing && <AltRunStrip quiet={!!picking} />;
@@ -4514,6 +4526,9 @@ export function AssetsPanel({ narrow }: { narrow: boolean }) {
           <Field label="Name" error={nameError}>
             <DraftInput
               value={sel.name}
+              limit={ASSET_NAME_MAX}
+              quietCount
+              keep={`asset:${sel.id}:name`}
               onLive={() => nameError && setNameError(null)}
               onCommit={(v) => {
                 if (!v.trim()) {

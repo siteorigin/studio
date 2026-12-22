@@ -111,6 +111,12 @@ describe('compactPath', () => {
       for (const seg of compactPath(dir, [], max).split('/')) expect(seg === '…' || dir.split('/').includes(seg)).toBe(true);
     }
   });
+  it('keeps the folder a filter found the project by in view', () => {
+    const deep = '/Users/ana/Websites/Clients/Archive/2026/Regional/Harbor-Studio';
+    expect(compactPath(deep, [], 34)).not.toContain('Archive');
+    expect(compactPath(deep, [], 34, 'archive')).toContain('Archive');
+    expect(compactPath(deep, [], 34, 'nowhere')).toBe(compactPath(deep, [], 34));
+  });
   it('keeps the segment that tells same-named projects apart', () => {
     const other = '/private/var/folders/aa/bb/T/workspace/SiteOrigin/cafe-studio-q4';
     expect(compactPath(dir, [other], 30)).toContain('3v');

@@ -8,7 +8,7 @@ import {
   type HistoryContext
 } from '../../src/renderer/src/lib/history';
 import { COMMAND_MENU_ECHO_MS, commandMenuKeyCopy, historyExpectation, isCommandMenuKey, menuKeyCopy } from '../../src/main/history-keys';
-import { keyboardLeavesPage } from '../../src/renderer/src/lib/clip-keys';
+import { keyboardLeavesPage, pickReleases } from '../../src/renderer/src/lib/clip-keys';
 
 const ctx = (over: Partial<HistoryContext> = {}): HistoryContext => ({
   editor: true,
@@ -302,5 +302,22 @@ describe('View > Command Menu and Cmd/Ctrl+K (#4195)', () => {
       expect(commandMenuKeyCopy({ triggeredByAccelerator: false }, mac, 0)).toBe(false);
       expect(commandMenuKeyCopy(undefined, mac, 0)).toBe(false);
     }
+  });
+});
+
+describe('what holds focus as the pointer picks something on the page', () => {
+  const body = {};
+  const inside = (...selectors: string[]) => ({
+    closest: (list: string) => (list.split(', ').some((s) => selectors.includes(s)) ? {} : null)
+  });
+  it('lets a toolbar button or a page’s row go, so Enter and Delete are about what was picked', () => {
+    expect(pickReleases(inside('.notes-btn'), body)).toBe(true);
+    expect(pickReleases(inside('.pages-list'), body)).toBe(true);
+  });
+  it('leaves the page’s frame, the Inspector, the AI message and a dialog as they are', () => {
+    for (const s of ['iframe', '#dock-panel-inspect', '#editor-ai textarea', '[role="dialog"]'])
+      expect(pickReleases(inside(s), body)).toBe(false);
+    expect(pickReleases(null, body)).toBe(false);
+    expect(pickReleases(body, body)).toBe(false);
   });
 });

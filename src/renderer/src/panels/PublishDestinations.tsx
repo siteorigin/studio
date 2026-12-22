@@ -166,6 +166,16 @@ export function PublishDestinations({
   };
 
   const off = disabled || saving || !!run?.busy;
+  /** Rename one destination. A new name typed for another and not saved is gone back to, never dropped. */
+  const startRename = (id: string, name: string, at: number) => {
+    const other = renaming && renaming.id !== id ? list?.find((d) => d.id === renaming.id) : undefined;
+    if (other && renaming && renaming.name.trim() !== other.name) {
+      setProblem(`Save or cancel the new name for ${other.name} first.`);
+      return setFocusAsk({ id: other.id, act: 'name', at });
+    }
+    setRenaming({ id, name });
+    setFocusAsk({ id, act: 'name', at });
+  };
   const full = !!list && list.length >= HOSTING_DESTINATIONS_MAX;
   const byId = new Map((rows ?? []).map((r) => [r.id, r]));
   // None yet: the offer folds away, and isn't made until the list is read or while Production is being published.
@@ -224,7 +234,7 @@ export function PublishDestinations({
                     <button
                       type="button"
                       className="btn btn-sm"
-                      onClick={() => (setRenaming(null), setFocusAsk({ id: d.id, act: 'rename', at }))}
+                      onClick={() => (setRenaming(null), setProblem(null), setFocusAsk({ id: d.id, act: 'rename', at }))}
                     >
                       Cancel
                     </button>
@@ -317,7 +327,7 @@ export function PublishDestinations({
                       aria-disabled={off || undefined}
                       aria-label={`Rename ${d.name}`}
                       data-act="rename"
-                      onClick={() => !off && (setRenaming({ id: d.id, name: d.name }), setFocusAsk({ id: d.id, act: 'name', at }))}
+                      onClick={() => !off && startRename(d.id, d.name, at)}
                     >
                       Rename
                     </button>

@@ -71,6 +71,15 @@
     color: var(--text);
     overflow-wrap: anywhere;
   }
+  .import-dialog-into {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    margin: 0 0 12px;
+    font-size: 12px;
+    color: var(--text-2);
+  }
   .modal .import-dialog-where[data-autofocus]:focus {
     outline: none;
   }

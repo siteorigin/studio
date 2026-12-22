@@ -360,6 +360,60 @@ describe.skipIf(!browserInstalled)('the toolbar’s Notes (#770)', { timeout: 60
     expect(await page.evaluate<number>('window.__calls.length')).toBe(2);
   });
 
+  it('keeps an edit of a note while Tasks shows, or the window is closed, until it is saved or cancelled', async () => {
+    await open();
+    const mine = {
+      id: 'h1',
+      text: 'Typo hree',
+      authorName: 'Host',
+      authorRole: 'host',
+      createdAt: Date.now(),
+      pageId: other,
+      target,
+      viewportWidth: 390,
+      resolved: false
+    };
+    await page.evaluate(
+      `window.__notes = { ...window.__notes, notes: [${JSON.stringify(mine)}, ...window.__notes.notes] }; window.__store.setState({ notes: { ...window.__notes, opening: 'w1' } })`
+    );
+    await openNotes();
+    const row = page.locator('.notes-row[data-note="h1"]');
+    const field = row.getByRole('textbox', { name: 'Edit note' });
+    await row.locator('.note-more').click();
+    await page.getByRole('menuitem', { name: 'Edit note' }).click();
+    await field.fill('Typo here, and in the footer');
+    await page.getByRole('tab', { name: /^Tasks/ }).click();
+    await page.getByRole('tab', { name: /^Notes/ }).click();
+    expect(await field.inputValue()).toBe('Typo here, and in the footer');
+    await page.locator('.notes-close').click();
+    await openNotes();
+    expect(await field.inputValue()).toBe('Typo here, and in the footer');
+    // Kept, not begun again: it leaves the focus where the list put it.
+    await page.waitForTimeout(150);
+    expect(await row.locator('textarea:focus').count()).toBe(0);
+    // Cancelled, it is gone for good.
+    await row.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('tab', { name: /^Tasks/ }).click();
+    await page.getByRole('tab', { name: /^Notes/ }).click();
+    expect(await field.count()).toBe(0);
+  });
+
+  it('pins a note pasted with invisible characters, without them, and counts one character as one', async () => {
+    await open();
+    await openNotes();
+    const field = page.locator('.notes-form textarea');
+    await field.fill('x'.repeat(279));
+    expect(await page.locator('.notes-form [aria-live="polite"]').textContent()).toBe('1 character left');
+    await field.fill('x'.repeat(281));
+    expect(await page.locator('.notes-form [aria-live="polite"]').textContent()).toBe('1 character too many');
+    await field.fill('Call\u200b Jane\ufeff\u2800\u3164');
+    expect(await field.inputValue()).toBe('Call Jane');
+    await field.press('Enter');
+    await expect
+      .poll(() => page.evaluate<unknown[]>('window.__calls'))
+      .toEqual([['notes.add', 'w1', { text: 'Call Jane', pageId: home, target: null, viewportWidth: 1280 }]]);
+  });
+
   it('resolves a note, and takes the editor to a note’s page with its element selected', async () => {
     await open();
     await openNotes();

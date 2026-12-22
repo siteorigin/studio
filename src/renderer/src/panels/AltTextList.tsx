@@ -13,7 +13,7 @@ import { guestBatchProblem, guestHold } from '../lib/find-guest';
 import { viewRole } from '../lib/remote-session';
 import { savePostIfOpen } from '../lib/post-draft';
 import { isImeComposing } from '../lib/ime';
-import { altGroups, altName, altPlace, altRows, type AltRow } from '../lib/alt-text-list';
+import { altGroups, altName, altPlace, altPlaces, altRows, type AltRow } from '../lib/alt-text-list';
 import { openContentMatch } from './FindReplace';
 import './AssetsPanel.css';
 import './AltTextList.css';
@@ -144,6 +144,8 @@ export function AltTextModal({ missing }: { missing?: boolean }) {
       return hold ? { ...r, held: hold } : r;
     });
   }, [state, role, grant]);
+  // Over every image, not the ones the filter shows, so an image keeps its place as the list narrows.
+  const places = useMemo(() => altPlaces(state, rows), [state, rows]);
   const none = rows.filter((r) => r.status === 'none').length;
   const described = rows.filter((r) => done.has(r.key) && r.status === 'described').length;
   const madeDecorative = rows.filter((r) => done.has(r.key) && r.status === 'decorative').length;
@@ -169,10 +171,15 @@ export function AltTextModal({ missing }: { missing?: boolean }) {
   // Writing an image's first words moves on to the next image that has none; changing words already there doesn't.
   const next = editingRow?.status === 'none' ? nextAfter(editingRow.key) : null;
   /** An image as the review names it, with its page when that is not the page of the image being described. */
-  const nameOf = (r: AltRow, from?: AltRow) =>
-    `${altName(state, r)}${from && from.field.where !== r.field.where ? ` on ${r.field.where}` : ''}`;
-  /** An image named in full, for a control's name: the name, the section and the page. */
-  const fullName = (r: AltRow) => `${altName(state, r)} in ${r.field.section} on ${r.field.where}`;
+  const nameOf = (r: AltRow, from?: AltRow) => {
+    const place = places.get(r.key);
+    return `${altName(state, r)}${place ? `, ${place}` : ''}${from && from.field.where !== r.field.where ? ` on ${r.field.where}` : ''}`;
+  };
+  /** An image named in full, for a control's name: the name, its place among those that read the same, the section and the page. */
+  const fullName = (r: AltRow) => {
+    const place = places.get(r.key);
+    return `${altName(state, r)}${place ? `, ${place},` : ''} in ${r.field.section} on ${r.field.where}`;
+  };
 
   useEffect(() => {
     if (workspace) kept = { workspaceKey: workspace, filter };
@@ -474,6 +481,7 @@ export function AltTextModal({ missing }: { missing?: boolean }) {
             </span>
             <span className="alt-list-where">
               {place.heading ? `${r.field.section} “${place.heading}”` : r.field.section} on {r.field.where}
+              {places.has(r.key) && `, ${places.get(r.key)}`}
             </span>
           </div>
           {place.neighbours.length > 1 && (
@@ -523,7 +531,8 @@ export function AltTextModal({ missing }: { missing?: boolean }) {
             </p>
           ))}
           <label className="alt-write-label" htmlFor={inputId}>
-            Alt text<span className="sr-only">{` of ${place.name} on ${r.field.where}`}</span>
+            Alt text
+            <span className="sr-only">{` of ${place.name}${places.has(r.key) ? `, ${places.get(r.key)},` : ''} on ${r.field.where}`}</span>
           </label>
           <textarea
             id={inputId}
@@ -669,7 +678,10 @@ export function AltTextModal({ missing }: { missing?: boolean }) {
                       <div className="alt-list-main">
                         <span className="alt-list-title">
                           <span className="alt-list-name">{altName(state, r)}</span>
-                          <span className="alt-list-where">{r.field.section}</span>
+                          <span className="alt-list-where">
+                            {r.field.section}
+                            {places.has(r.key) && `, ${places.get(r.key)}`}
+                          </span>
                           {saved && <span className="badge green">Saved</span>}
                         </span>
                         {r.status === 'described' ? (

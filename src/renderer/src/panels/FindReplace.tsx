@@ -25,7 +25,19 @@ import {
 } from 'lucide-react';
 import { Facts, Modal, openSection } from '../components/ui';
 import { BlockedNote, BlockedStatus, projectBlock, type Blocked } from '../components/BlockedNote';
-import { api, commitOps, getState, setState, toast, trackHistory, undoAction, undoAvailable, useStore, type PostTextAt } from '../store';
+import {
+  api,
+  commitOps,
+  getState,
+  setState,
+  toast,
+  trackHistory,
+  undoAction,
+  undoAvailable,
+  useStore,
+  type PostTextAt,
+  type PublishTab
+} from '../store';
 import { editIndexPage, openLayout, pageOutOfSight, selectPage, showArchiveLayout } from '../lib/actions';
 import { openEditorDestination, openEntryField } from '../lib/open-destination';
 import { copyEditableTablesOf, copyEditing, copyGrant } from '../lib/copy-only';
@@ -733,11 +745,14 @@ const mod = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ?
 export function FindReplaceModal({
   initial,
   sample: forSample,
-  replace: forReplace
+  replace: forReplace,
+  back
 }: {
   initial?: string;
   sample?: string;
   replace?: boolean;
+  /** Opened from a sample contact detail in Project health or one of the Publish dialog’s tabs, which closing it goes back to. */
+  back?: 'contacts' | PublishTab;
 }) {
   const snap = useStore((s) => s.snapshot);
   // A live session's guest (#2189): the matches outside its role are held, and the places it can't go aren't offered.
@@ -1110,7 +1125,7 @@ export function FindReplaceModal({
   const close = () => {
     if (busy) return;
     handOffUndo();
-    setState({ modal: null });
+    setState({ modal: back === 'contacts' ? { kind: 'health', section: 'contacts' } : back ? { kind: 'export', tab: back } : null });
   };
   /** Whether Open can show this match: anywhere on the host's own project, and where a guest's editor goes. */
   const opens = (m: ContentMatch) => !role || !state || guestOpens(state, m.field, role);
@@ -1854,6 +1869,8 @@ export function FindReplaceModal({
                     className="btn btn-sm"
                     onClick={() => {
                       setQuery(finished.to);
+                      // The new words may run on from what stood beside the old ones, which Whole word would pass over.
+                      setWholeWord(false);
                       findRef.current?.focus();
                     }}
                   >

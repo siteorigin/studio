@@ -142,7 +142,8 @@ export function DataAttributesField({ owner, node, readOnly = false }: { owner: 
     if (nameProblem(-1, name) || adding.current) return;
     adding.current = true;
     try {
-      if ((await save([...entries, [name, '']], `Add ${name}`)) !== null) cancel();
+      // Typed on meanwhile, the row stays open with what it says now.
+      if ((await save([...entries, [name, '']], `Add ${name}`)) !== null && typed.current?.trim() === name) cancel();
     } finally {
       adding.current = false;
     }

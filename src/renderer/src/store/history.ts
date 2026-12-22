@@ -234,7 +234,8 @@ function sendHistory(
     (r) => {
       settled(r);
       if (expected && r?.error?.code === 'STALE_REVISION') return;
-      if (r && !r.ok && r.error) toast(r.error.message, 'error');
+      // With no step to take, nothing went wrong: said plainly, never as an error.
+      if (r && !r.ok && r.error) toast(r.error.message, /^Nothing to (un|re)do\.$/.test(r.error.message) ? 'info' : 'error');
       else if (r?.ok && before) {
         void noticeElsewhere(action, r, before).then((said) => {
           if (!said && confirmed && getState().snapshot?.workspaceKey === confirmed.workspaceKey)
