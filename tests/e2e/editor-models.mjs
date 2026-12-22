@@ -344,6 +344,17 @@ if (!live && !source) {
     const verify = async (result) => {
       assert.equal(result.status, 'no-changes', result.summary);
       assert.ok(result.usage?.inputTokens > (nearLimit ? 255000 : 65536));
+      const { turns, inputTokens, cachedInputTokens } = result.usage;
+      assert.ok(turns[0].inputTokens > (nearLimit ? 255000 : 65536));
+      assert.equal(
+        inputTokens,
+        turns.reduce((sum, t) => sum + t.inputTokens, 0)
+      );
+      assert.equal(
+        cachedInputTokens ?? 0,
+        turns.reduce((sum, t) => sum + (t.cachedInputTokens ?? 0), 0)
+      );
+      assert.ok(turns.every((t) => (t.cachedInputTokens ?? 0) >= 0 && (t.cachedInputTokens ?? 0) <= t.inputTokens));
       const turn = (await messages()).at(-1);
       assert.equal(turn.model.onDevice, largest);
       assert.match(turn.text, /Silver Bream/iu);
@@ -356,12 +367,17 @@ if (!live && !source) {
       progress.waitFor({ timeout: 180000 }).then(() => screenshot('reading-long'))
     ]);
     await verify(first);
-    assert.equal(first.usage.cachedInputTokens ?? 0, 0);
+    // A model can read the page before answering. That second call can
+    // already reuse the pasted table, even on the first request in a chat.
+    assert.equal(first.usage.turns[0].cachedInputTokens ?? 0, 0);
     const follow = await send('Repeat only the name of that dish. Do not change the site.', 31 * 60_000);
     await verify(follow);
     const { cachedInputTokens, inputTokens } = follow.usage;
     console.log('Reused', cachedInputTokens, 'of', inputTokens, 'tokens on the follow-up');
-    assert.ok(cachedInputTokens > (nearLimit ? 0.97 : 0.95) * inputTokens);
+    const fraction = nearLimit ? 0.97 : 0.95;
+    assert.ok(cachedInputTokens > fraction * inputTokens);
+    const resumed = follow.usage.turns[0];
+    assert.ok(resumed.cachedInputTokens > fraction * resumed.inputTokens);
     // The near-limit case leaves no room for the whole rendered page.
     // Otherwise remove the selected heading, then require fresh evidence
     // from the site without reading the pasted table all over again.
