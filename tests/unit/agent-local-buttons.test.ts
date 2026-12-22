@@ -6,6 +6,7 @@ import {
   misplacedDestination,
   misplacedHeading,
   misplacedButton,
+  preservedButton,
   misplacedListEntry,
   withSectionCues
 } from '@agent/local-buttons';
@@ -341,6 +342,45 @@ describe('quoted button names in local editing', () => {
       expect(withSectionCues(state, glance, request, 1024)).toBe(glance);
     }
     expect(shown.sections).toEqual([{ id: first }, { id: second.id }]);
+  });
+
+  it('blocks link writes during a quoted rename when the user explicitly preserves the destination', () => {
+    const { state, first, last, rename, page } = fixture();
+    const change = 'Change the “About the studio” button label to “Our work”.';
+    const keep = change + ' Keep its link.';
+    const link: EditOperation = {
+      type: 'instance.setProp',
+      owner: { kind: 'page', id: page.id },
+      nodeId: last,
+      prop: 'secondaryLink',
+      value: { type: 'page', target: page.id }
+    };
+    const label = rename(first, 'secondaryLabel');
+    expect(misplacedButton(state, keep, [link])).toContain(first);
+    expect(misplacedButton(state, keep, [label, link])).toContain(first);
+    expect(misplacedButton(state, keep, [label])).toBeUndefined();
+    expect(misplacedButton(state, keep, [link], true)).toBeUndefined();
+    expect(misplacedButton(state, change + ' Point it to Home.', [link])).toBeUndefined();
+    expect(misplacedButton(state, change + ' Keep its link. Also point the last button to Home.', [link])).toBeUndefined();
+  });
+
+  it('offers only a unique unlocked button on the named page for a label-only change', () => {
+    const { state, first, last, page } = fixture();
+    const request = "Change the 'About the studio' button label to 'Our work' and leave its URL unchanged.";
+    expect(preservedButton(state, page.id, 'On the ' + page.title + ' page, ' + request)).toEqual({
+      nodeId: first,
+      field: 'secondaryLabel',
+      label: 'About the studio',
+      text: 'Our work'
+    });
+    expect(preservedButton(state, page.id, 'On the Another page, ' + request)).toBeUndefined();
+    expect(preservedButton(state, page.id, request + ' Update the footer too.')).toBeUndefined();
+    expect(preservedButton(state, page.id, 'Do not ' + request)).toBeUndefined();
+    page.nodes[first].locked = true;
+    expect(preservedButton(state, page.id, request)).toBeUndefined();
+    delete page.nodes[first].locked;
+    (page.nodes[last] as InstanceNode).props.primaryLabel = 'About the studio';
+    expect(preservedButton(state, page.id, request)).toBeUndefined();
   });
 
   it('leaves room for other instructions, repeated names and unrelated properties', () => {

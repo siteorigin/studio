@@ -1130,6 +1130,42 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(session.state).toEqual(before);
   });
 
+  it.each(['page', 'site'] as const)(
+    'preserves a link when the model tries to activate a different empty button in %s scope',
+    async (scope) => {
+      const { session, id, send } = await offlineEditor('local-0.8b', false, false, true, true);
+      const before = structuredClone(session.state);
+      const [first] = before.pages[id].rootIds;
+      const last = before.pages[id].rootIds.at(-1)!;
+      const original = (before.pages[id].nodes[first] as InstanceNode).props.secondaryLabel;
+      const text = 'Our potters';
+      const read = (nodeId: string) => ({ id: 'read' + nodeId, name: 'read_page', args: { pageId: id, nodeId } });
+      const label = (nodeId: string) => ({
+        id: 'label' + nodeId,
+        name: 'edit_section',
+        args: { nodeId, action: 'set', field: 'secondaryLabel', text }
+      });
+      const { bodies, undo } = await send(`Change the “${original}” link label to “${text}”. Keep the destination.`, { scope }, [
+        read(last),
+        label(last),
+        { id: 'guess', name: 'edit_section', args: { nodeId: last, action: 'set', field: 'secondaryLink', text: '/about/' } },
+        read(first),
+        label(first)
+      ]);
+      for (const turn of [2, 3]) {
+        expect(JSON.parse(String(bodies[turn].messages.at(-1)?.content))).toMatchObject({
+          ok: false,
+          error: { code: 'INVALID_ARGUMENT', recoverable: true, message: expect.stringContaining(first) }
+        });
+      }
+      const expected = structuredClone(before);
+      (expected.pages[id].nodes[first] as InstanceNode).props.secondaryLabel = text;
+      expect(session.state).toEqual(expected);
+      expect((await undo()).ok).toBe(true);
+      expect(session.state).toEqual(before);
+    }
+  );
+
   it('shows the quoted label and lets the model repair a wrong button choice without touching either link', async () => {
     const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
     const before = structuredClone(session.state);

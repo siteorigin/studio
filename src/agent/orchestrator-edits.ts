@@ -284,7 +284,7 @@ export async function applyChange(
     const text = maskCode(attempt.userMsg.text);
     const conflict =
       misplacedDestination(session.state, text, operations) ??
-      misplacedButton(session.state, text, operations) ??
+      misplacedButton(session.state, text, operations, !!(turnSteers(attempt.msg).length || attempt.msg.questions?.length)) ??
       misplacedHeading(session.state, text, operations) ??
       misplacedListEntry(session.state, text, operations);
     if (conflict) return refused(attempt, 'INVALID_ARGUMENT', conflict, true);

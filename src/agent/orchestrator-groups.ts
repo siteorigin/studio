@@ -3,6 +3,7 @@ import { turnSteers } from '@shared/api';
 import { CONTINUE } from '@shared/chat-route';
 import { draftFromBrief, readCurrentPageFirst, revisingDraft } from './device-answer';
 import { designStep } from './device-advice';
+import { buttonReadHint, preservedButton } from './local-buttons';
 import { itemPositionHint, listRewrite, namedList, quotedItem } from './local-items';
 import { copyOnly, requestedCopy, requestedOpening, starterRewrite } from './paragraph';
 import { quotedPassages, quotedReplacement } from './quoted-text';
@@ -599,6 +600,22 @@ export function sectionRead(attempt: RunAttempt) {
     ) {
       read.replacement = quotedItem(attempt.session.state, read.pageId, attempt.selected.nodeId, attempt.userMsg.text, read);
       if (read.replacement) return read;
+    }
+    if (
+      !read.shared &&
+      !attempt.selected &&
+      !attempt.msg.questions?.length &&
+      attempt.ad.onDevice &&
+      !attempt.teacher &&
+      !attempt.mutated
+    ) {
+      const button = preservedButton(attempt.session.state, read.pageId, attempt.userMsg.text);
+      if (button) {
+        const { nodeId, field, text, label } = button;
+        if (read.props.get(nodeId)?.[field] === label) read.replacement = { nodeId, field, text };
+        else read.buttonHint = buttonReadHint(button);
+        return read;
+      }
     }
     if (authority.kind === 'page' && attempt.ad.onDevice && !attempt.teacher && !attempt.mutated) {
       read.hero = pageHero(attempt, read.pageId, read);

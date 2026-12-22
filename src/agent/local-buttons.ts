@@ -373,22 +373,66 @@ export function misplacedDestination(state: ProjectState, text: string, operatio
   }
 }
 
-/** Handle only a direct quoted replacement. Leave other instructions and
- * ambiguous labels to the ordinary read and edit checks. Never retarget a write. */
-export function misplacedButton(state: ProjectState, text: string, operations: EditOperation[]) {
-  const pair = quotes(text);
+function buttonRename(text: string) {
+  const pair = fieldQuotes(text);
   if (pair.length !== 2) return;
   const [old, next] = pair;
   if (!old.value || !next.value || old.value === next.value) return;
   const between = text.slice(old.end, next.start).trim();
   if (!/^(?:(?:link |button )?(?:label|text) )?(?:to|with|→|->|por|par|durch|zu|na|改为|改成)$/iu.test(between)) return;
+  const command = /^(?:(?:in|on) (?:the )?([\p{L}\p{N} '-]{1,80}), )?(?:please )?(?:change|replace|update|rename|set)(?: the)?$/iu.exec(
+    text.slice(0, old.start).trim()
+  );
+  const keep =
+    !!command &&
+    /^[.,!]?\s*(?:and )?(?:keep|leave) (?:its|the) (?:current |existing )?(?:destination|link|url)(?: unchanged| as it is| alone)?[.!]?$/iu.test(
+      text.slice(next.end).trim()
+    );
+  return { old: old.value, text: next.value, keep, location: command?.[1] };
+}
+
+/** A label-only edit must not activate a dormant button. Identify a
+ * unique existing label, then require a current read before offering it. */
+export function preservedButton(state: ProjectState, pageId: string, text: string) {
+  const rename = buttonRename(text);
+  if (!rename?.keep) return;
+  if (rename.location) {
+    const title = state.pages[pageId]?.title;
+    if (!title) return;
+    const location = normalize(rename.location);
+    if (![title, title + ' page', title + ' banner', title + ' hero'].some((name) => normalize(name) === location)) return;
+  }
+  const matches = buttons(state, pageId).filter((b) => b.label === rename.old);
+  if (matches.length !== 1) return;
+  const [button] = matches;
+  if (state.pages[pageId].nodes[button.nodeId].locked) return;
+  return { ...button, text: rename.text };
+}
+
+/** Handle only a direct quoted replacement. Leave other instructions and
+ * ambiguous labels to the ordinary read and edit checks. Never retarget a write. */
+export function misplacedButton(state: ProjectState, text: string, operations: EditOperation[], revised = false) {
+  const rename = buttonRename(text);
+  if (!rename) return;
   for (const op of operations) {
-    if (op.type !== 'instance.setProp' || op.owner.kind !== 'page' || op.itemId || op.field || op.value !== next.value) continue;
+    if (op.type !== 'instance.setProp' || op.owner.kind !== 'page' || op.itemId || op.field) continue;
+    if (rename.keep && !revised) {
+      const node = state.pages[op.owner.id]?.nodes[op.nodeId];
+      if (node?.kind === 'instance' && state.components[node.definitionId]?.properties[op.prop]?.type === 'link') {
+        const button = preservedButton(state, op.owner.id, text);
+        return button ? buttonReadHint(button) : 'Keep the existing destination. Nothing was applied. Change only the requested label.';
+      }
+    }
+    if (op.value !== rename.text) continue;
     const page = buttons(state, op.owner.id);
     const current = page.find((b) => b.nodeId === op.nodeId && b.field === op.prop);
-    if (!current || current.label === old.value) continue;
-    const source = page.filter((b) => b.label === old.value);
+    if (!current || current.label === rename.old) continue;
+    const source = page.filter((b) => b.label === rename.old);
     if (source.length === 1)
       return `That would rename a different button. Nothing was applied. Read nodeId ${source[0].nodeId} with read_page and check its ${source[0].field} against the requested wording.`;
   }
+}
+
+export function buttonReadHint(button: { nodeId: string; field: string }) {
+  return `Keep the destination unchanged. Nothing was applied. Use read_page with nodeId ${button.nodeId} and check its ${button.field} before changing the label.`;
 }

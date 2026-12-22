@@ -189,6 +189,8 @@ export interface SectionRead {
   listRewrite?: { nodeId: string; field: string; fields: string[] };
   /** Exactly one visible field matched a literal replacement or a verified missing button label. */
   replacement?: { nodeId: string; field: string; text: string; item?: number };
+  /** The quoted button exists elsewhere. Do not suggest a new destination for an unrelated empty field. */
+  buttonHint?: string;
 }
 
 // A page request has no selection tools. Offer the local editor one
@@ -1115,6 +1117,7 @@ async function oneSectionEdit(
   const seen = read?.props.get(nodeId);
   if (!read) return invalid('Read this section with read_page first.');
   if (read.revision !== host.revision()) return toolError('STALE_REVISION', 'Read the page again. The site has changed.');
+  if (read.buttonHint) return invalid(read.buttonHint);
   const match = read.replacement;
   if (
     match &&
