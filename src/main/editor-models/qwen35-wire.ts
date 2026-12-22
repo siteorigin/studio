@@ -76,13 +76,14 @@ export function renderToolPrefix(tools: WireTool[]) {
 // system message can push the tool instructions out of the model's reach.
 // Keep the same block in the same role, close to the user. The stable
 // material then remains reusable even when the next step adds a tool.
-export function trailingToolMenu({ messages, tools }: DevicePrompt): string | undefined {
+export function trailingToolMenu({ messages, tools, nearbyTools }: DevicePrompt): string | undefined {
   const first = messages[0];
-  if (tools.length && first?.role === 'system' && trim(first.content).length >= 65_536)
+  if (!nearbyTools && tools.length && first?.role === 'system' && trim(first.content).length >= 65_536)
     return '\n\n' + definitions(tools) + '\n</tools>' + TOOL_END;
 }
 
-export function renderQwen35Prompt({ messages, tools, image, thinking }: DevicePrompt): string {
+export function renderQwen35Prompt(input: DevicePrompt): string {
+  const { messages, tools, image, thinking, nearbyTools } = input;
   assert(!image && messages.length);
   const system = messages[0].role === 'system' ? trim(messages[0].content) : undefined;
   const lastUser = messages.findLastIndex((m) => {
@@ -92,9 +93,9 @@ export function renderQwen35Prompt({ messages, tools, image, thinking }: DeviceP
   });
   assert(lastUser >= 0);
   const out: string[] = [];
-  const menu = trailingToolMenu({ messages, tools });
+  const menu = trailingToolMenu(input);
   if (menu && system) out.push(SYSTEM, system, menu, END);
-  else if (tools.length) {
+  else if (tools.length && !nearbyTools) {
     out.push(renderToolPrefix(tools));
     out.push('\n</tools>', TOOL_END);
     if (system) out.push('\n\n', system);
@@ -109,6 +110,10 @@ export function renderQwen35Prompt({ messages, tools, image, thinking }: DeviceP
         break;
       case 'user':
         out.push('<|im_start|>user\n', text, END);
+        // Clearing a selection can change even the first tool. Keep the
+        // exact current menu in a separate system block so the model
+        // can still reuse the document without retaining stale tools.
+        if (nearbyTools && tools.length && i === lastUser) out.push(renderToolPrefix(tools), '\n</tools>', TOOL_END, END);
         break;
       case 'assistant': {
         // The editor never passes hidden reasoning. Do not infer it from a transcript.

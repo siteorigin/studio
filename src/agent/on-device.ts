@@ -1,8 +1,10 @@
 /** SiteOrigin Studio's loaded Qwen3.5 weights. A loader supplies one native generation function. This path
  * never opens the optional compatible-server provider or infers readiness from a model filename. */
 import { isLocalStudent, STUDENT_PROFILE, studentModel, type LocalStudent } from '@shared/ai-students';
+import { EDITOR_CONTEXT } from '@shared/editor-models';
 import { MIN_OUTPUT_TOKENS } from './budget';
 import { briefDevicePrompt } from './device-prompt';
+import { LONG_QUESTION_CHARS } from './editor-message';
 import { InvalidStudentCall, studentCalls, wireMessages, wireTools, type WireMessage, type WireTool } from './student-wire';
 import type { AgentModelAdapter, CanonicalModelRequest, ModelCapabilities, ModelEvent, ModelImage } from './types';
 
@@ -28,6 +30,8 @@ export function deviceCapabilities(windowTokens: number = NATIVE_CONTEXT): Model
 export interface DevicePrompt {
   messages: WireMessage[];
   tools: WireTool[];
+  /** Keep changing tool definitions after the document in long interactive questions. */
+  nearbyTools?: true;
   /** Enable private deliberation only for this request on a supported local editor. */
   thinking?: true;
   /** Only on a dedicated image description request, with a single user message and no tools. */
@@ -127,7 +131,15 @@ export function deviceAdapter(
           ...(image ? { image } : {})
         };
         const shaped = model.editorPrompt === 'brief' ? briefDevicePrompt(native) : native;
+        const chat = purpose === 'assistant' && model.editorPrompt === 'brief' && !request.once ? request.localChat : undefined;
         const prompt: DevicePrompt = purpose === 'thinking' ? { ...shaped, thinking: true } : shaped;
+        if (
+          chat?.ask &&
+          caps.contextWindowTokens > EDITOR_CONTEXT &&
+          shaped.tools.length &&
+          shaped.messages.some((m) => m.role === 'user' && m.content.length >= LONG_QUESTION_CHARS)
+        )
+          prompt.nearbyTools = true;
         let maxOutputTokens = Math.min(caps.maxOutputTokens, request.maxOutputTokens);
         if (model.countInputTokens) {
           const promptTokens = await model.countInputTokens(prompt, stop);
@@ -148,10 +160,7 @@ export function deviceAdapter(
           maxOutputTokens = Math.min(maxOutputTokens, room);
         }
         const progress = onInputProgress ? { onInputProgress } : {};
-        const cache =
-          purpose === 'assistant' && model.editorPrompt === 'brief' && request.localChat && !request.once
-            ? { localChat: request.localChat }
-            : {};
+        const cache = chat ? { localChat: chat } : {};
         for await (const event of model.generate({ ...prompt, maxOutputTokens, ...cache, ...progress }, stop)) {
           if (stop.aborted) break;
           if (event.type === 'done') {

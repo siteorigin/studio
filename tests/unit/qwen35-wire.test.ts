@@ -86,6 +86,27 @@ test('keeps long system material ahead of a changing tool menu in the same role'
   assert.equal(pasted, reference.replace(user.content, content));
 });
 
+test('can place only the current trusted definitions after the last question, before any call or receipt', () => {
+  const raw = renderQwen35Prompt({ ...prompt, tools: [] });
+  const end = '<|im_end|>\n';
+  const header = '<|im_start|>system\n';
+  const reference = renderQwen35Prompt({ messages: [prompt.messages[1]], tools: prompt.tools });
+  const menu = reference.slice(0, reference.indexOf(end) + end.length);
+  const marker = '<|im_start|>user\n中文 🦊' + end;
+  const actual = renderQwen35Prompt({ ...prompt, nearbyTools: true });
+  assert.ok(menu.startsWith(header + '# Tools\n'));
+  assert.ok(raw.includes(marker));
+  assert.equal(actual, raw.replace(marker, marker + menu));
+  const updated = renderQwen35Prompt({ ...prompt, nearbyTools: true, tools: [...prompt.tools, ...prompt.tools] });
+  assert.ok(updated.startsWith(actual.slice(0, actual.indexOf(menu))));
+  assert.notEqual(updated, actual);
+  assert.equal(renderQwen35Prompt({ ...prompt, tools: [], nearbyTools: true }), raw);
+  assert.throws(
+    () => renderQwen35Prompt({ ...prompt, nearbyTools: true, messages: [...prompt.messages, { role: 'system', content: 'More.' }] }),
+    Qwen35WireError
+  );
+});
+
 const field = (key: string, value: string) => '<parameter=' + key + '>\n' + value + '\n</parameter>\n';
 const call = (body: string, name = 'f') => '<tool_call>\n<function=' + name + '>\n' + body + '</function>\n</tool_call>';
 

@@ -315,13 +315,15 @@ if (!live && !source) {
   const checkLongContext = async (nearLimit) => {
     step(nearLimit ? 'read a table near 256K and reuse it on a follow-up' : 'read a pasted table beyond 64K and reuse it on a follow-up');
     const { win } = session;
-    const { initial, snapshot, send, messages } = await headingChat(win, join(WORK, 'large-question'));
+    const { initial, heading, snapshot, send, messages } = await headingChat(win, join(WORK, 'large-question'));
     const edit = win.getByRole('button', { name: /^What your next message does: Edit/ });
+    const ask = win.getByRole('button', { name: /^What your next message does: Ask/ });
+    await edit.or(ask).waitFor();
     if (await edit.count()) {
       await edit.click();
       await win.getByRole('menuitemradio', { name: /^Ask/ }).click();
     }
-    await win.getByRole('button', { name: /^What your next message does: Ask/ }).waitFor();
+    await ask.waitFor();
     // Playwright inserts each line separately. Pack the larger fixture
     // into columns so typing it does not dominate the prefill test.
     const rows = Array.from({ length: nearLimit ? 9600 : 2500 }, (_, i) =>
@@ -360,6 +362,31 @@ if (!live && !source) {
     const { cachedInputTokens, inputTokens } = follow.usage;
     console.log('Reused', cachedInputTokens, 'of', inputTokens, 'tokens on the follow-up');
     assert.ok(cachedInputTokens > (nearLimit ? 0.97 : 0.95) * inputTokens);
+    // The near-limit case leaves no room for the whole rendered page.
+    // Otherwise remove the selected heading, then require fresh evidence
+    // from the site without reading the pasted table all over again.
+    if (!nearLimit) {
+      step('read the current page in the same chat after clearing the selection');
+      const selection = win.locator('.ov-chip .label');
+      for (let i = 0; i < 4 && (await selection.count()); i++) {
+        await win.evaluate(() => document.activeElement?.blur());
+        await win.keyboard.press('Escape');
+        await win.waitForTimeout(300);
+      }
+      assert.equal(await selection.count(), 0);
+      const title = await heading.innerText();
+      assert.ok(title.trim());
+      const page = await send('Read this page and give me the exact first heading. Reply with the heading alone.', 31 * 60_000);
+      assert.equal(page.status, 'no-changes', page.summary);
+      const turn = (await messages()).at(-1);
+      assert.equal(turn.model.onDevice, largest);
+      assert.ok(turn.activities?.some((a) => a.tool === 'read_page' && a.status !== 'error'));
+      assert.ok(turn.text.includes(title), turn.text);
+      console.log('Reused', page.usage.cachedInputTokens, 'tokens before the new page evidence');
+      assert.ok(page.usage.cachedInputTokens > 0.95 * inputTokens, JSON.stringify(page.usage));
+      assert.deepEqual(await snapshot(), initial);
+      assert.equal(server.requests.length, 0);
+    }
     await win.evaluate(() => window.builder.projects.close());
     await win.waitForSelector('.welcome');
   };

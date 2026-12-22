@@ -104,7 +104,10 @@ export class EditorRuntime implements LoadedEditor {
   readonly sectionInserts;
   readonly pageEvidence;
   private readonly lifetime = new AbortController();
-  private readonly encoded = new WeakMap<DevicePrompt['messages'], { thinking?: true; ids: number[] }>();
+  private readonly encoded = new WeakMap<
+    DevicePrompt['messages'],
+    Pick<DevicePrompt, 'tools' | 'thinking' | 'nearbyTools'> & { ids: number[] }
+  >();
   private session?: NativeSession;
   private cpu = false;
   // One owner for the one native sequence. The opening is a fresh opaque
@@ -229,7 +232,8 @@ export class EditorRuntime implements LoadedEditor {
   }
   async countInputTokens(prompt: DevicePrompt, signal: AbortSignal) {
     const ids = await this.encode(prompt, signal);
-    this.encoded.set(prompt.messages, { thinking: prompt.thinking, ids });
+    const { tools, thinking, nearbyTools } = prompt;
+    this.encoded.set(prompt.messages, { tools, thinking, nearbyTools, ids });
     return ids.length;
   }
   private async checkpoint(input: DeviceInput, prompt: number[], context: ToolContext, signal: AbortSignal) {
@@ -244,6 +248,7 @@ export class EditorRuntime implements LoadedEditor {
     if (read) {
       for (let i = 0; i < 2 && end > 0; i++) end = prompt.lastIndexOf(QWEN35_EOS, end - 1);
     }
+    if (input.nearbyTools && input.tools.length && end > 0) end = prompt.lastIndexOf(QWEN35_EOS, end - 1);
     let checkpoint = end > 0 ? prompt.lastIndexOf(QWEN35_EOS, end - 1) + 1 : 0;
     // A long pasted question is already in replay order. Count only
     // its volatile suffix. A token at the join can merge, so stop just
@@ -260,7 +265,7 @@ export class EditorRuntime implements LoadedEditor {
         const ids = await this.tokens(signal, { encode: tail });
         if (Array.isArray(ids) && ids.length + 1 < systemEnd) checkpoint = systemEnd - ids.length - 1;
       }
-    } else if (checkpoint < 1024 && prompt.length >= 1024 && prompt.length <= EDITOR_CONTEXT && input.tools.length) {
+    } else if (!input.nearbyTools && checkpoint < 1024 && prompt.length >= 1024 && prompt.length <= EDITOR_CONTEXT && input.tools.length) {
       // For short edits, wireOrder keeps existing tools ahead of newly
       // opened ones, with the shrinking request_tools menu at the end.
       const menu = input.tools.at(-1)?.function.name === 'request_tools' ? input.tools.slice(0, -1) : input.tools;
@@ -300,7 +305,10 @@ export class EditorRuntime implements LoadedEditor {
     this.pending = undefined;
     const cached = this.encoded.get(input.messages);
     this.encoded.delete(input.messages);
-    const prompt = cached && cached.thinking === input.thinking ? cached.ids : await this.encode(input, signal);
+    const prompt =
+      cached && cached.thinking === input.thinking && cached.nearbyTools === input.nearbyTools && cached.tools === input.tools
+        ? cached.ids
+        : await this.encode(input, signal);
     const limit = Math.min(input.maxOutputTokens, this.windowTokens - prompt.length);
     const last = input.messages.at(-1);
     const chat = input.localChat;

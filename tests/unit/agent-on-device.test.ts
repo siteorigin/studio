@@ -528,7 +528,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
     pageEvidence = false,
     sectionEdits = false,
     sectionInserts = false,
-    { developerMode = true, studio = false, story = false, emptyButton = false, grid = false } = {}
+    { developerMode = true, studio = false, story = false, emptyButton = false, grid = false, resume = false } = {}
   ) {
     const dir = mkdtempSync(join(tmpdir(), 'so-device-'));
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
@@ -571,6 +571,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
       const bodies: DeviceInput[] = [];
       device.attach({
         target: student,
+        editorPrompt: resume ? 'brief' : undefined,
         pageEvidence,
         sectionEdits,
         sectionInserts,
@@ -637,6 +638,9 @@ describe('SiteOrigin Studio’s own model loader', () => {
       );
       expect(sent.ok, JSON.stringify(sent)).toBe(true);
       await idle;
+      // Each send creates an orchestrator. Finish writing the conversation
+      // before a subsequent send in the same fixture tries to reopen it.
+      if (resume) await orch.close();
       const turn = events.findLast((event) => event.kind === 'message' && event.message?.result);
       expect(turn).toMatchObject({
         message: { result: { status }, model: { provider: 'local', id: studentModel(student), tier: 'local' } }
@@ -661,6 +665,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(display.map((a) => a.label)).toEqual(['Reading your request (21%)', 'Reading your request (95%)', 'Preparing a response']);
     expect(new Set(display.map((a) => a.id)).size).toBe(1);
     expect(message?.activities?.some((a) => a.tool === 'prefill')).toBeFalsy();
+    expect(bodies[0].nearbyTools).toBeUndefined();
     expect(message?.text).toBe('Sunlit Studio');
     expect(bodies[0].messages.at(-1)?.content).toMatch(/<\/editor_context>\n\nRequest:\nSuggest a short name for a studio\.$/u);
   });
@@ -696,6 +701,28 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(sent.at(-1)?.content).toContain(session.state.pages[id].rootIds[0]);
     expect(message?.activities?.filter((a) => a.tool === 'read_page')).toHaveLength(1);
     expect(session.state).toEqual(before);
+  });
+
+  it('keeps the current tools after a long question when a selection is cleared', async () => {
+    const { session, id, send } = await offlineEditor('local-4b', false, true, false, false, { resume: true });
+    const nodeId = session.state.pages[id].rootIds[0];
+    const ask = { mode: 'ask' as const, scope: undefined };
+    const text = 'Bookings for the week.\n'.repeat(1100) + '\nWhich period do these bookings cover?';
+    const first = await send(
+      text,
+      { ...ask, selection: { owner: { kind: 'page', id }, nodeId, instancePath: [] } },
+      [{ response: 'A week.', progress: [75] }],
+      'no-changes'
+    );
+    const next = await send('Read this page and tell me the first heading.', ask, [{ response: 'Our work', progress: [90] }], 'no-changes');
+    const names = (body: DeviceInput) => body.tools.map((t) => t.function.name);
+    expect(next.bodies[0].messages.some((m) => m.role === 'user' && m.content === text)).toBe(true);
+    expect(names(first.bodies[0])).toContain('inspect_element');
+    expect(names(next.bodies[0])).not.toContain('inspect_element');
+    expect(first.bodies[0].nearbyTools).toBe(true);
+    expect(next.bodies[0].nearbyTools).toBe(true);
+    expect(next.bodies[0].messages[0]).toEqual(first.bodies[0].messages[0]);
+    expect(next.bodies[0].messages.at(-1)).toMatchObject({ role: 'tool', name: 'read_page' });
   });
 
   it.each([

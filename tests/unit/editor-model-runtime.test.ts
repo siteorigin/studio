@@ -599,42 +599,70 @@ describe('the token pipe to a verified native model', () => {
     }
   });
 
-  it('keeps a question reusable before its page read and validates the call and receipt', async () => {
-    const { runtime, open, encode, decode } = setup(30_000, { ...plan, windowTokens: 131072 });
+  it.each([false, true])(
+    'keeps a question reusable before its page read and validates the call and receipt (tools nearby %s)',
+    async (nearby) => {
+      const { runtime, open, encode, decode } = setup(30_000, { ...plan, windowTokens: 131072 });
+      const engine = mockNative('mlx');
+      engine.supportsToolContext = engine.supportsChatContext = true;
+      open.mockResolvedValue(engine);
+      const chat = { opening: {}, id: 'a', ask: true };
+      const text = 'Bookings for Friday.\n'.repeat(3800) + 'Read this page.';
+      const context = '\n\n<editor_context>\n{}\n</editor_context>';
+      const call = { name: 'read_page', arguments: { pageId: 'p' } };
+      const withRead = (id: string): DeviceInput => ({
+        ...input(),
+        localChat: chat,
+        ...(nearby ? { nearbyTools: true as const } : {}),
+        tools: [{ type: 'function', function: { name: 'read_page', description: 'Read a page.', parameters: { type: 'object' } } }],
+        messages: [
+          { role: 'system', content: 'Read only.' },
+          { role: 'user', content: text + context },
+          { role: 'assistant', content: '', tool_calls: [{ id: 'r', type: 'function', function: call }] },
+          { role: 'tool', name: 'read_page', tool_call_id: id, content: 'Page contents' }
+        ]
+      });
+      const before = [1, 248046, ...Array<number>(66000).fill(2)];
+      const ids = [...before, 3, 4, 248046, ...(nearby ? [15, 16, 248046] : []), 5, 248046, 6, 248046, 198, 248045, 77091, 198];
+      encode.mockImplementation((s) => (s === context ? [3, 4] : ids));
+      try {
+        await collect(runtime.generate({ ...input(), localChat: chat }, signal()));
+        await collect(runtime.generate(withRead('r'), signal()));
+        await collect(runtime.generate(withRead('other'), signal()));
+        expect(engine.generate.mock.calls[1].slice(3)).toEqual(['continue', before.length - 1]);
+        expect(engine.generate.mock.calls[2][3]).toBe('start');
+        // A direct read pair matches itself but cannot satisfy a pending model call.
+        const ask = { ...input(), localChat: chat };
+        ask.tools.push({ type: 'function', function: { name: 'read_page', description: 'Read a page.', parameters: { type: 'object' } } });
+        decode.mockReturnValueOnce('<tool_call>\n<function=read_page>\n</function>\n</tool_call>');
+        const pending = (await collect(runtime.generate(ask, signal()))).at(-1);
+        expect(pending).toMatchObject({ type: 'done', toolCalls: [{ name: 'read_page' }] });
+        await collect(runtime.generate(withRead('r'), signal()));
+        expect(engine.generate.mock.calls[4][3]).toBe('start');
+      } finally {
+        await runtime.close();
+      }
+    }
+  );
+
+  it('reuses the input count only with the same tool definitions and placement', async () => {
+    const { runtime, open, encode } = setup();
     const engine = mockNative('mlx');
-    engine.supportsToolContext = engine.supportsChatContext = true;
     open.mockResolvedValue(engine);
-    const chat = { opening: {}, id: 'a', ask: true };
-    const text = 'Bookings for Friday.\n'.repeat(3800) + 'Read this page.';
-    const context = '\n\n<editor_context>\n{}\n</editor_context>';
-    const call = { name: 'read_page', arguments: { pageId: 'p' } };
-    const withRead = (id: string): DeviceInput => ({
-      ...input(),
-      localChat: chat,
-      messages: [
-        { role: 'system', content: 'Read only.' },
-        { role: 'user', content: text + context },
-        { role: 'assistant', content: '', tool_calls: [{ id: 'r', type: 'function', function: call }] },
-        { role: 'tool', name: 'read_page', tool_call_id: id, content: 'Page contents' }
-      ]
-    });
-    const before = [1, 248046, ...Array<number>(66000).fill(2)];
-    const ids = [...before, 3, 4, 248046, 5, 248046, 6, 248046, 198, 248045, 77091, 198];
-    encode.mockImplementation((s) => (s === context ? [3, 4] : ids));
+    const ask: DeviceInput = { ...input(), nearbyTools: true };
+    ask.tools.push({ type: 'function', function: { name: 'read_page', description: 'Read a page.', parameters: {} } });
     try {
-      await collect(runtime.generate({ ...input(), localChat: chat }, signal()));
-      await collect(runtime.generate(withRead('r'), signal()));
-      await collect(runtime.generate(withRead('other'), signal()));
-      expect(engine.generate.mock.calls[1].slice(3)).toEqual(['continue', before.length - 1]);
-      expect(engine.generate.mock.calls[2][3]).toBe('start');
-      // A direct read pair matches itself but cannot satisfy a pending model call.
-      const ask = { ...input(), localChat: chat };
-      ask.tools.push({ type: 'function', function: { name: 'read_page', description: 'Read a page.', parameters: { type: 'object' } } });
-      decode.mockReturnValueOnce('<tool_call>\n<function=read_page>\n</function>\n</tool_call>');
-      const pending = (await collect(runtime.generate(ask, signal()))).at(-1);
-      expect(pending).toMatchObject({ type: 'done', toolCalls: [{ name: 'read_page' }] });
-      await collect(runtime.generate(withRead('r'), signal()));
-      expect(engine.generate.mock.calls[4][3]).toBe('start');
+      await runtime.countInputTokens(ask, signal());
+      await collect(runtime.generate({ ...ask }, signal()));
+      expect(encode).toHaveBeenCalledTimes(1);
+      await runtime.countInputTokens(ask, signal());
+      await collect(runtime.generate({ ...ask, nearbyTools: undefined }, signal()));
+      expect(encode).toHaveBeenCalledTimes(3);
+      expect(encode.mock.calls[2][0]).not.toBe(encode.mock.calls[1][0]);
+      await runtime.countInputTokens(ask, signal());
+      await collect(runtime.generate({ ...ask, tools: [] }, signal()));
+      expect(encode).toHaveBeenCalledTimes(5);
+      expect(encode.mock.calls[4][0]).not.toContain('read_page');
     } finally {
       await runtime.close();
     }
