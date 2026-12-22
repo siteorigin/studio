@@ -72,6 +72,15 @@ export function renderToolPrefix(tools: WireTool[]) {
   return SYSTEM + definitions(tools);
 }
 
+// These reference schemas normally stay the same when the selection
+// changes. Leave their full text in the reusable prefix. The native
+// engine still compares every token if a schema or description changes.
+const REFERENCE_TOOLS = new Set(['locate_field', 'search_builder_help', 'read_builder_help']);
+
+export function questionTools({ nearbyTools, tools }: DevicePrompt) {
+  return nearbyTools ? tools.filter((tool) => !REFERENCE_TOOLS.has(tool.function.name)) : [];
+}
+
 // Preserve the reference template for ordinary requests. A very long
 // system message can push the tool instructions out of the model's reach.
 // Keep the same block in the same role, close to the user. The stable
@@ -83,7 +92,7 @@ export function trailingToolMenu({ messages, tools, nearbyTools }: DevicePrompt)
 }
 
 export function renderQwen35Prompt(input: DevicePrompt): string {
-  const { messages, tools, image, thinking, nearbyTools } = input;
+  const { messages, tools, image, thinking } = input;
   assert(!image && messages.length);
   const system = messages[0].role === 'system' ? trim(messages[0].content) : undefined;
   const lastUser = messages.findLastIndex((m) => {
@@ -94,10 +103,12 @@ export function renderQwen35Prompt(input: DevicePrompt): string {
   assert(lastUser >= 0);
   const out: string[] = [];
   const menu = trailingToolMenu(input);
+  const current = questionTools(input);
+  const initial = current.length ? tools.filter((tool) => REFERENCE_TOOLS.has(tool.function.name)) : tools;
   if (menu && system) out.push(SYSTEM, system, menu, END);
-  else if (tools.length && !nearbyTools) {
-    out.push(renderToolPrefix(tools));
-    out.push('\n</tools>', TOOL_END);
+  else if (initial.length) {
+    out.push(renderToolPrefix(initial), '\n</tools>');
+    if (!current.length) out.push(TOOL_END);
     if (system) out.push('\n\n', system);
     out.push(END);
   } else if (system !== undefined) out.push(SYSTEM, system, END);
@@ -113,7 +124,7 @@ export function renderQwen35Prompt(input: DevicePrompt): string {
         // Clearing a selection can change even the first tool. Keep the
         // exact current menu in a separate system block so the model
         // can still reuse the document without retaining stale tools.
-        if (nearbyTools && tools.length && i === lastUser) out.push(renderToolPrefix(tools), '\n</tools>', TOOL_END, END);
+        if (current.length && i === lastUser) out.push(renderToolPrefix(current), '\n</tools>', TOOL_END, END);
         break;
       case 'assistant': {
         // The editor never passes hidden reasoning. Do not infer it from a transcript.

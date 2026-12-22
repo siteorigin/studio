@@ -12,7 +12,15 @@ import type { EditorFiles } from './files';
 import { EDITOR_CONTEXT, EDITOR_OUTPUT } from '@shared/editor-models';
 import { editorIdleDelay, editorMemory } from './memory';
 import { openNative, type NativeReply, type NativeSession, type ToolContext } from './native';
-import { QWEN35_EOS, parseQwen35Reply, Qwen35WireError, renderQwen35Prompt, renderToolPrefix, trailingToolMenu } from './qwen35-wire';
+import {
+  QWEN35_EOS,
+  parseQwen35Reply,
+  questionTools,
+  Qwen35WireError,
+  renderQwen35Prompt,
+  renderToolPrefix,
+  trailingToolMenu
+} from './qwen35-wire';
 
 type Tokens = typeof import('../thread-tasks/editor-tokens').default;
 export interface LoadedEditor extends LoadedStudent {
@@ -248,7 +256,7 @@ export class EditorRuntime implements LoadedEditor {
     if (read) {
       for (let i = 0; i < 2 && end > 0; i++) end = prompt.lastIndexOf(QWEN35_EOS, end - 1);
     }
-    if (input.nearbyTools && input.tools.length && end > 0) end = prompt.lastIndexOf(QWEN35_EOS, end - 1);
+    if (end > 0 && questionTools(input).length) end = prompt.lastIndexOf(QWEN35_EOS, end - 1);
     let checkpoint = end > 0 ? prompt.lastIndexOf(QWEN35_EOS, end - 1) + 1 : 0;
     // A long pasted question is already in replay order. Count only
     // its volatile suffix. A token at the join can merge, so stop just

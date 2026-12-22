@@ -107,6 +107,32 @@ test('can place only the current trusted definitions after the last question, be
   );
 });
 
+test('keeps read-only reference schemas in the reusable prefix when selection and group tools change', () => {
+  const tool = (name: string) => ({ type: 'function' as const, function: { ...prompt.tools[0].function, name } });
+  const reference = ['locate_field', 'search_builder_help', 'read_builder_help'].map(tool);
+  const page = tool('read_page');
+  const selected = tool('inspect_element');
+  const menu = tool('request_tools');
+  const request = (tools: DevicePrompt['tools']) => renderQwen35Prompt({ ...prompt, nearbyTools: true, tools });
+  const before = request([page, selected, ...reference, menu]);
+  const after = request([page, ...reference, menu]);
+  const marker = '<|im_start|>user\n中文 🦊<|im_end|>\n';
+  assert.ok(before.includes(marker));
+  const prefix = before.slice(0, before.indexOf(marker) + marker.length);
+  assert.ok(after.startsWith(prefix));
+  for (const { function: fn } of reference) {
+    assert.ok(prefix.includes(fn.name));
+    assert.equal(after.split(fn.name).length, 2);
+  }
+  assert.ok(!prefix.includes('inspect_element') && !prefix.includes('request_tools'));
+  assert.ok(before.includes('inspect_element') && !after.includes('inspect_element'));
+  assert.ok(after.includes('request_tools') && after.includes('read_page'));
+  assert.equal(before.split('<IMPORTANT>').length, 2);
+  const revised = { ...reference[0], function: { ...reference[0].function, description: 'Read a different field.' } };
+  assert.ok(!request([page, revised, ...reference.slice(1), menu]).startsWith(prefix));
+  assert.equal(request(reference), renderQwen35Prompt({ ...prompt, tools: reference }));
+});
+
 const field = (key: string, value: string) => '<parameter=' + key + '>\n' + value + '\n</parameter>\n';
 const call = (body: string, name = 'f') => '<tool_call>\n<function=' + name + '>\n' + body + '</function>\n</tool_call>';
 
