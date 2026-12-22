@@ -537,7 +537,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
       grid = false,
       resume = false,
       compact = false,
-      windowSize = () => 131_072
+      windowSize = (): number => 131_072
     } = {}
   ) {
     const dir = mkdtempSync(join(tmpdir(), 'so-device-'));
