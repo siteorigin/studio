@@ -2,6 +2,7 @@ import { isDraftPage } from '@engine/published-state';
 import { entryByline } from '@shared/authors';
 import './PostsPanel.css';
 import {
+  memo,
   Fragment,
   useCallback,
   useEffect,
@@ -67,6 +68,7 @@ import {
   collectionHasBody,
   collectionKind,
   entryRoute,
+  entrySlugFollowsTitle,
   hasDetailPages,
   isScheduledEntry,
   isSyncedCollection,
@@ -183,6 +185,7 @@ import { anchorCount, clearLostLink, coveredText, heldLink, linkedWords, linkPar
 import { entrySeoSummary } from '../lib/sharing';
 import { shortcutLabel } from '../lib/shortcut-keys';
 import { AssetImage } from '../components/AssetImage';
+import { PictureFit, FramedThumb, fitNote, ratioOf } from '../components/PictureFit';
 import { fitFor } from '../components/AssetPicture';
 import { missingKey } from './ImagesPicker';
 import { SiteImageField } from './PropEditors';
@@ -236,7 +239,9 @@ import {
   pasteClipboard,
   placeCaret,
   readArticle,
+  readyHeading,
   renderArticle,
+  replaceInput,
   settleListStarts,
   wrapLooseLines,
   revealWords,
@@ -301,6 +306,7 @@ import { Hideable, RevealPanel, useShownValue } from '../lib/hideable';
 import { PostSearchFields } from './PostSearchFields';
 import { MAX_CAPTION, PostPicturesDialog, placeablePictures, unsaidPictures, type BatchPicture } from './PostPicturesDialog';
 import { EntryValueFields, usePartialInput } from './EntryValueFields';
+import { entryStep } from '../lib/entry-table';
 import { Header, LEVEL } from './inspector/chrome';
 import { claimPostInspector, usePostInspectorHost } from '../lib/post-inspector';
 import { ImagePlaceContext, useAltWriter, type ImagePlace } from '../components/AltWriter';
@@ -314,6 +320,8 @@ import { EMPTY_LIST_ACTIONS } from '../lib/entry-list';
 const MAX_EXCERPT = 320;
 /** How long before an action a field's refusal still stops it: the blur its button press caused. */
 const REFUSAL_WINDOW_MS = 1500;
+/** The field types typed into in the entry's details: a press on one where Live shows it lands in its text. */
+const TYPED_VALUES: ReadonlySet<string> = new Set(['string', 'richtext', 'number', 'enum', 'date']);
 
 /** A checked write's outcome, as the draft hears it. */
 /** "Nov 12, 2026": a date short enough to keep its room in a closed section's one-line summary. */
@@ -606,13 +614,13 @@ function ContentBar() {
 
 /** The post writer saves its text as the author pauses (AutosaveFields), and keeps no copies of it for a crash (#3838:
  *  its own issue): none of its fields, its search settings and rich text included, keeps one. */
-export function PostWriter({ hidden }: { hidden: boolean }) {
+export const PostWriter = memo(function PostWriter({ hidden }: { hidden: boolean }) {
   return (
     <NoDraftCopies>
       <PostWriterBody hidden={hidden} />
     </NoDraftCopies>
   );
-}
+});
 
 function PostWriterBody({ hidden }: { hidden: boolean }) {
   const snap = useStore((s) => s.snapshot);
@@ -1192,6 +1200,9 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
   const [toolAt, setToolAt] = useState('p');
   const draftKey = `post-text:${post.entryId}`;
 
+  /** The History label of the text save on its way, which keeps the title the post had when it went (see entryStep):
+   *  the unsent text is offered under it, so a rename meanwhile never offers the same words twice (sameUnsent). */
+  const savingAs = useRef<string | null>(null);
   const draft = useMemo(
     () =>
       new PostDraft({
@@ -1230,9 +1241,13 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
             body: b
           }));
           const keys = steps.map(({ step }) => `post-text:${post.entryId}:${instance.current}:${step}`);
-          const label = `Edit ${entryNounLower(from.state.collections[post.collectionId])} text`;
+          const label = entryStep(
+            `Edit ${entryNounLower(from.state.collections[post.collectionId])} text`,
+            postAt(from.state, post)?.title
+          );
           // Waits its turn behind the post's fields saving (#3138): a live session ended meanwhile offers the text back.
           const unsent = { key: draftKey, label, text: richTextToPlain(body) };
+          savingAs.current = label;
           const outcome = commitIfUnchanged(
             from,
             () => (committed = commitOps(operations, label, keys[0], undefined, keys.length > 1 ? { steps: keys } : {})),
@@ -1249,6 +1264,7 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
             )
           );
           const o = await outcome;
+          if (savingAs.current === label) savingAs.current = null;
           const landed = (await committed.catch(() => undefined)) as { ok?: boolean; revision?: number } | null | undefined;
           if (o.kind === 'applied') agreed.current = body;
           // Where the project's History is once this save shows (see shownStep).
@@ -1271,6 +1287,13 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
   const liveRef = useRef<LiveHandle>(null);
   /** The field being typed in on the page, its edit still open there. */
   const [liveTyping, setLiveTyping] = useState<LiveField | null>(null);
+  /** The entry's other field last pressed on the page (#6932), by name: the strip says where it is written. */
+  const [liveDetail, setLiveDetail] = useState<string | null>(null);
+  /**
+   * Counts what was last pressed on the page: a field brought forward in the details is focused only while nothing was
+   * pressed since, so a caret placed on the page meanwhile is never taken from it.
+   */
+  const livePressed = useRef(0);
   /**
    * The formatting toolbar, watched as the paper's width changes (#5916): a tool that goes into More formatting while it
    * has the keyboard hands it to More formatting, and More formatting, gone as the paper widens, to the first tool it held.
@@ -1365,6 +1388,15 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
         commandRef.current(() => void shortcut());
         return;
       }
+      // Everything deleted leaves an empty paragraph, and words over a whole heading and more start one. What
+      // was typed before is a step of its own, so one Undo brings back the text as it was replaced.
+      const clear = draft.isComposing || !el.isContentEditable ? null : replaceInput(el, e, () => draft.newStep());
+      if (clear) {
+        e.preventDefault();
+        clear();
+        onTypedRef.current(e);
+        return;
+      }
       if (e.inputType !== 'historyUndo' && e.inputType !== 'historyRedo') return;
       e.preventDefault();
       // It cannot say whether a key held down sent it: taken as a repeat may be, dropped while a step is on its way.
@@ -1453,7 +1485,10 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
       const el = root.current ?? rootEl.current;
       const now = getState().snapshot?.state;
       if (!draft.dirty || !el || !now) return null;
-      const label = `Edit ${entryNounLower(Object.hasOwn(now.collections ?? {}, post.collectionId) ? now.collections[post.collectionId] : collection)} text`;
+      const noun = entryNounLower(
+        Object.hasOwn(now.collections ?? {}, post.collectionId) ? now.collections[post.collectionId] : collection
+      );
+      const label = savingAs.current ?? entryStep(`Edit ${noun} text`, postAt(now, post)?.title);
       // Read as the session ends: text that will not read as the project's is still offered, as it shows.
       let text: string;
       try {
@@ -1891,7 +1926,7 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
         if (!text || !same || root.current !== el || !el.contains(document.activeElement)) return;
         if (!pasteCells(el, text, getState().snapshot?.state ?? state, command, (message) => toast(message, 'info'))) {
           const into = retypeWords(el, text);
-          command(into ?? (() => document.execCommand('insertText', false, text)));
+          command(into ?? (() => (readyHeading(el), document.execCommand('insertText', false, text))));
         }
       },
       () => undefined
@@ -2905,10 +2940,12 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
     if (!inPage) return void showInInspector(held, revealHeld);
     revealHeld(inPage);
   };
-  const revealHeld = (el: HTMLElement) => {
+  const revealHeld = (el: HTMLElement, still: () => boolean = () => true) => {
+    if (!still()) return;
     const body = el.closest<HTMLElement>('.section-body[hidden]');
     if (body?.id) document.querySelector<HTMLButtonElement>(`.section-head[aria-controls="${CSS.escape(body.id)}"]`)?.click();
     requestAnimationFrame(() => {
+      if (!still()) return;
       el.scrollIntoView({ block: 'center' });
       el.focus({ preventScroll: true });
     });
@@ -3003,6 +3040,10 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
   // Live writing (#5505): offered while the post has a page of its own made from a layout that shows a field Live writes.
   const liveOff = liveUnavailable(collection, entry);
   const liveRoute = entryRoute(collection, entry);
+  // Out of Live, the field last pressed there is no longer said.
+  useEffect(() => {
+    if (surface !== 'live') setLiveDetail(null);
+  }, [surface]);
   // The collection no longer gives the post such a page: Write again, with whatever the page last handed back.
   useEffect(() => {
     if (liveOff && surface === 'live') setSurface('write');
@@ -3034,6 +3075,10 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
     started: (field) => {
       liveLast.current = field;
       setLiveTyping(field);
+    },
+    pressed: () => {
+      livePressed.current++;
+      setLiveDetail(null);
     },
     leftByKey: () =>
       requestAnimationFrame(() => {
@@ -3144,27 +3189,79 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
       const locked = liveLocked() ?? (pictureLocked ? `The featured image is the host’s to change.` : null);
       if (locked) return void toast(locked, 'info');
       showInInspector((meta) => meta.querySelector<HTMLElement>('[data-entry-field="featuredImage"] button:not([disabled])'), revealHeld);
+    },
+    detail: (name) => showDetailField(name)
+  };
+  /**
+   * One of the entry's other fields, pressed where the page shows it (#6932): brought forward where it is written, its
+   * group opened, in view and its control focused, and named in the strip. An article's are in its details in the
+   * Inspector, beside the page; a record's are its own form, in Write, so Live's page is handed back first, as for a
+   * match shown in Write. A field this person can't change (a synced entry, a copy editor's locked field) is shown and
+   * not focused.
+   */
+  const showDetailField = (name: string) => {
+    const pressed = ++livePressed.current;
+    const still = () => pressed === livePressed.current;
+    const schema = Object.hasOwn(collection.settings.fields ?? {}, name) ? collection.settings.fields[name] : undefined;
+    if (!schema) return;
+    const find = (box: HTMLElement | null | undefined): HTMLElement | null => {
+      const wrap = box?.querySelector<HTMLElement>(`[data-entry-value="${CSS.escape(name)}"]`);
+      if (!wrap) return null;
+      // Its own control: a picture's Choose or Change, else the words, number, choice or date typed in (past a rich
+      // text's formatting), else a reference's picker. None enabled: its place, brought into view.
+      const control =
+        schema.type === 'image'
+          ? 'button[aria-haspopup="dialog"]:enabled'
+          : TYPED_VALUES.has(schema.type)
+            ? 'textarea:enabled, input:enabled, select:enabled'
+            : 'select:enabled, input:enabled, textarea:enabled, button:enabled';
+      return wrap.querySelector<HTMLElement>(control) ?? wrap;
+    };
+    const reveal = (el: HTMLElement) => revealHeld(el, still);
+    if (structured) {
+      setLiveDetail(null);
+      void chooseSurface('write', still).then((shown) => {
+        // Still in Live (the page has not handed back what was typed there): nothing is shown later.
+        if (!shown) return;
+        let frames = 0;
+        const step = () => {
+          if (!mounted.current || !still()) return;
+          const page = pageRef.current;
+          const el = page && page.getClientRects().length > 0 ? find(page) : null;
+          if (el) return reveal(el);
+          if (++frames < 30) requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+      return;
     }
+    setLiveDetail(name);
+    showInInspector(find, reveal);
   };
   /**
    * Write or Live. Into Live, the text typed in Write is saved first (the page shows what is saved), or stays in Write
    * with its note; out of it, the text typed on the page is handed back first. Nothing typed is left behind either way.
+   * `still`: whether a switch to Write is still wanted once the page has handed back (a press on the page that asked for
+   * it, not followed by another). True once the chosen one shows.
    */
-  const chooseSurface = async (to: 'write' | 'live') => {
-    if (to === surface) return;
+  const chooseSurface = async (to: 'write' | 'live', still: () => boolean = () => true): Promise<boolean> => {
+    if (to === surface) return true;
     if (to === 'write') {
       if (!(await handBackLive())) {
         toast('The page hasn’t handed back what you typed there yet. Try again in a moment.', 'error');
-        return;
+        return false;
       }
+      // Asked for by a press on the page that another has followed while the page handed back: Live stays.
+      if (!still()) return false;
       releaseLive();
       setSurface('write');
-      return;
+      return true;
     }
-    if (liveOff) return void toast(liveOff, 'info');
-    if (draft.isComposing) return;
-    if (!(await saveAll())) return notSaved(`Part of the ${nounLower} is not saved yet, so its page would not show it.`);
+    if (liveOff) return (toast(liveOff, 'info'), false);
+    if (draft.isComposing) return false;
+    if (!(await saveAll())) return (notSaved(`Part of the ${nounLower} is not saved yet, so its page would not show it.`), false);
     setSurface('live');
+    return true;
   };
   // The fields the layout leaves off the page while they are empty, and where each is written instead.
   const liveMissing = surface === 'live' ? liveHiddenFields(collection, entry) : [];
@@ -3194,6 +3291,11 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
   // Shown, but written in Write instead (text the page would not hand back whole): said, not offered.
   const liveProblems = liveLockedNow ? [] : liveFields.map((f) => liveFieldProblem(f)).filter((why): why is string => !!why);
   const liveOpen = liveLockedNow ? [] : liveFields.filter((f) => !liveFieldProblem(f));
+  // The entry's other field last pressed on the page, named as its details name it: while it is still one of its own.
+  const liveDetailLabel =
+    surface === 'live' && liveDetail !== null && !structured && Object.hasOwn(collection.settings.fields ?? {}, liveDetail)
+      ? collection.settings.fields[liveDetail].label
+      : null;
   const liveKeep = (field: LiveField) =>
     `Click away or press ${field === 'body' ? shortcutLabel('⌘Enter', api.platform) : 'Enter'} to keep it, or Esc to cancel.`;
   useLayoutEffect(() => {
@@ -3224,7 +3326,13 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
             </>
           ) : (
             <>
-              <strong>Live writing.</strong>{' '}
+              {liveDetailLabel ? (
+                <strong>
+                  {liveDetailLabel} is in {noun} details, beside the page.
+                </strong>
+              ) : (
+                <strong>Live writing.</strong>
+              )}{' '}
               {liveLockedNow ? (
                 `${liveLockedNow} `
               ) : liveOpen.length ? (
@@ -3434,7 +3542,7 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
             onChange={(id) => {
               // A description being written or offered was of the picture this replaces.
               featuredAi.drop();
-              void update({ featuredImage: id }, 'Change featured image', id === (entry.featuredImage ?? null));
+              void update({ featuredImage: id }, entryStep('Change featured image', entry.title), id === (entry.featuredImage ?? null));
             }}
           />
         </LockedFields>
@@ -3611,7 +3719,16 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
         <fieldset disabled={guest} style={{ display: 'contents' }}>
           <LockedFields value={guest}>
             <div className="post-field-wide">
-              <Field label="Address" hint={`The last part of ${route}`}>
+              <Field
+                label="Address"
+                hint={
+                  // A new title moves an address no export has delivered (#6936), as Add page's follows the title. Not a
+                  // guest's: their rename leaves the address to the host.
+                  !guest && entrySlugFollowsTitle(state, collection, entry)
+                    ? `The last part of ${route}. It follows the title until the ${nounLower} is first published.`
+                    : `The last part of ${route}`
+                }
+              >
                 <DraftInput
                   value={entry.slug}
                   onCommit={(v) =>
@@ -4550,6 +4667,8 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
                       else onTyped(input);
                     }}
                     onCompositionStart={(e) => {
+                      // The browser deletes what is selected once this has run, and puts the composed words there.
+                      if (e.currentTarget.isContentEditable) readyHeading(e.currentTarget, () => draft.newStep());
                       composed.current = composingAfter(e.currentTarget) ?? composingInLink(e.currentTarget);
                       draft.compositionStart();
                     }}
@@ -4639,7 +4758,11 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
           />
           {/* What is being typed on the page is not saved until it is left: said where a screen reader hears it. */}
           <span className="sr-only" role="status">
-            {liveTyping ? `Typing in the ${LIVE_FIELD_NAMES[liveTyping]}. ${liveKeep(liveTyping)}` : ''}
+            {liveTyping
+              ? `Typing in the ${LIVE_FIELD_NAMES[liveTyping]}. ${liveKeep(liveTyping)}`
+              : liveDetailLabel
+                ? `${liveDetailLabel} is in ${noun} details, beside the page.`
+                : ''}
           </span>
         </>
       )}
@@ -4667,6 +4790,8 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
           return (
             <Modal
               title={dialog.fig ? 'Edit picture' : 'Add picture'}
+              // The library and the picture chosen side by side (#6782), at one size whatever is chosen.
+              wide={images}
               onClose={() => cancelDropped(dialog)}
               // Over a choice and words not yet in the text: only Cancel, Escape or the close button end it.
               dismissOnBackdrop={false}
@@ -4716,23 +4841,24 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
                   setDialog(null);
                   setState({ leftTab: 'assets' });
                 }}
+                was={dialog.fig?.dataset.assetId ?? null}
+                // What the picture is called under it waits, with its description, for a picture.
+                caption={
+                  <Field label="Caption" hint="Shown under the picture. Optional.">
+                    <input
+                      className="input"
+                      value={dialog.caption}
+                      maxLength={MAX_CAPTION}
+                      onChange={(e) => setDialog({ ...dialog, caption: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key !== 'Enter' || isImeComposing(e)) return;
+                        e.preventDefault();
+                        if (ready) applyImage(dialog);
+                      }}
+                    />
+                  </Field>
+                }
               />
-              {/* What the picture is called under it waits, with its description, for a picture. */}
-              {images && dialog.value.assetId && (
-                <Field label="Caption" hint="Shown under the picture. Optional.">
-                  <input
-                    className="input"
-                    value={dialog.caption}
-                    maxLength={MAX_CAPTION}
-                    onChange={(e) => setDialog({ ...dialog, caption: e.target.value })}
-                    onKeyDown={(e) => {
-                      if (e.key !== 'Enter' || isImeComposing(e)) return;
-                      e.preventDefault();
-                      if (ready) applyImage(dialog);
-                    }}
-                  />
-                </Field>
-              )}
             </Modal>
           );
         })()}
@@ -4838,6 +4964,9 @@ function SavedTextDialog({
  * `.insp-pick-*`): the name under each picture, the chosen one raised, a picture whose file is gone an empty frame
  * marked Missing, and logos shown whole.
  */
+/** Said of a picture taller than it is wide, which the post shows whole across its width. */
+const TALL_NOTE = 'Shown whole across the post, so a picture this tall takes more of the page.';
+
 function PicturePicker({
   state,
   devUrl,
@@ -4848,12 +4977,18 @@ function PicturePicker({
   importing,
   onChange,
   onOpenAssets,
-  onImport
+  onImport,
+  was,
+  caption
 }: {
   state: ProjectState;
   devUrl: string | null;
   missing: ProjectSnapshot['missingAssets'];
   value: ImageValue;
+  /** The picture in the text now, when one is being changed: shown beside another chosen, to compare. */
+  was?: string | null;
+  /** The caption's field, under the picture's description. */
+  caption?: React.ReactNode;
   altError?: boolean;
   tried: number;
   importing: boolean;
@@ -4878,6 +5013,9 @@ function PicturePicker({
   const shown = needle ? images.filter((a) => matchesSearch(a, terms, a.id)) : images;
   // The grid's one Tab stop: the tile moved to last, else the chosen one, else the first.
   const [active, setActive] = useState<string | null>(null);
+  // The picture pointed at, and the one moved to with the keys: each previewed while it lasts, the pointer's first.
+  const [point, setPoint] = useState<string | null>(null);
+  const [keyed, setKeyed] = useState<string | null>(null);
   const grid = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -4969,8 +5107,24 @@ function PicturePicker({
       ? value.assetId
       : (shown[0]?.id ?? null);
   const chosenLost = !!chosen && !!damage(chosen.id)?.original;
+  // The picture shown large beside the library (#6782): the one pointed at or moved to while the pointer or focus is in
+  // the library, else the one chosen. Looking chooses nothing.
+  const look = point ?? keyed;
+  // Only a picture the search still shows, so a search that hides it puts the chosen one back.
+  // Nor one whose file is missing, which the large preview could only show as a blank.
+  const looked = look && look !== value.assetId && !damage(look) ? shown.find((a) => a.id === look) : undefined;
+  const big = looked ?? chosen;
+  const before = was && was !== value.assetId && Object.hasOwn(state.assets.assets, was) ? state.assets.assets[was] : undefined;
+  const tall = !!big && (ratioOf(big) ?? 1) < 0.9;
   return (
-    <div className={`post-picker${over ? ' drop-over' : ''}`} ref={root} {...dropProps}>
+    <div
+      className={`post-picker split${over ? ' drop-over' : ''}`}
+      ref={root}
+      {...dropProps}
+      // The pointer gone from the picker, the large picture goes back to the one the keys are on, else the one chosen;
+      // crossing to the large one keeps it, so it can be looked at closely.
+      onPointerLeave={() => setPoint(null)}
+    >
       <div className="post-picker-library">
         <div className="post-picker-find">
           {(images.length > 6 || q) && (
@@ -5026,7 +5180,7 @@ function PicturePicker({
             }}
             // Coming back with Tab lands on the chosen picture again, not the last one looked at.
             onBlur={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setActive(null);
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) (setActive(null), setKeyed(null));
             }}
           >
             {shown.map((a) => {
@@ -5056,7 +5210,11 @@ function PicturePicker({
                     tabIndex={a.id === roving ? 0 : -1}
                     data-autofocus={current || undefined}
                     className={`insp-pick-tile${current ? ' current' : ''}${hurt ? ' missing' : ''}`}
-                    onFocus={() => setActive(a.id)}
+                    // A key press takes the preview over from a pointer resting on another picture: Enter uses this one.
+                    onFocus={() => (setActive(a.id), setKeyed(a.id), setPoint(null))}
+                    onPointerEnter={() => setPoint(a.id)}
+                    // A tall picture takes more of the post than its tile suggests: said as the tile is reached.
+                    aria-description={(ratioOf(a) ?? 1) < 0.9 ? TALL_NOTE : undefined}
                     onClick={() => pick(a.id)}
                   >
                     {/* A picture whose file is gone is an empty frame, as in Assets, never a faded memory of it. */}
@@ -5108,16 +5266,6 @@ function PicturePicker({
             </button>
           </div>
         )}
-        {/* What is chosen, said under the pictures however far they are scrolled or searched, at one steady height. */}
-        <p className={`post-picker-chosen${chosen ? '' : ' none'}`}>
-          {chosen ? (
-            <>
-              Chosen: <strong>{nameOf(chosen.id)}</strong>
-            </>
-          ) : (
-            'No picture chosen yet'
-          )}
-        </p>
         <p className="post-picker-drop-hint">
           <Upload aria-hidden="true" /> Or drop an image file here to use it.
         </p>
@@ -5125,51 +5273,87 @@ function PicturePicker({
       <p className="sr-only" role="status">
         {needle ? `${shown.length} of ${images.length} pictures` : ''}
       </p>
-      {chosenLost && (
-        <div className="post-picker-lost">
-          <p className="field-error" id={`${uid}-lost`}>
-            {nameOf(chosen.id)} is missing its file. Repair it in Assets, or choose another picture.
-          </p>
-          <button className="btn btn-sm" onClick={onOpenAssets}>
-            Open Assets
-          </button>
-        </div>
-      )}
-      {/* What the picture shows belongs to a chosen picture: the fields wait for one. */}
-      {chosen && !value.decorative && (
-        <Field
-          label="Alt text"
-          controlId={`${uid}-alt`}
-          error={altError ? 'Describe what the picture shows, or turn on Decorative image.' : undefined}
-          hint={
-            value.alt.trim()
-              ? 'What the picture shows, for people who cannot see it.'
-              : 'Describe what the picture shows for people who cannot see it, or turn on Decorative image.'
-          }
-        >
-          <textarea
-            id={`${uid}-alt`}
-            className="textarea post-picture-alt"
-            rows={2}
-            maxLength={TEXT_LIMITS.imageAlt}
-            value={value.alt}
-            onChange={(e) => onChange({ ...value, alt: e.target.value })}
+      {/* Going to the fields to write about the chosen picture puts it back in the preview. */}
+      <div className="post-picker-detail" onFocus={() => setPoint(null)}>
+        <p className="post-picker-detail-label">{looked ? 'Looking at' : chosen ? 'Chosen' : 'No picture chosen yet'}</p>
+        {big ? (
+          <>
+            <PictureFit asset={big} devUrl={devUrl} frame={null} />
+            <p className="post-picker-detail-name">
+              <span>{nameOf(big.id)}</span>
+              {big.width && big.height ? <span className="post-picker-detail-size">{`${big.width} × ${big.height} pixels`}</span> : null}
+            </p>
+            <p className="post-picker-detail-note">{tall ? TALL_NOTE : fitNote(big, null, false)}</p>
+          </>
+        ) : (
+          <div className="post-picker-detail-empty">Choose a picture to see it as the post will show it.</div>
+        )}
+        {/* Kept while a picture is chosen, so looking moves nothing: while another is looked at, the one chosen, whose
+            description the fields below hold; while one replaces the picture in the post, that one, to compare. */}
+        {chosen && (
+          <div className="insp-fit-now post-picker-compare">
+            {looked || before ? (
+              <>
+                <FramedThumb asset={looked ? chosen : before!} devUrl={devUrl} frame={null} />
+                <span className="insp-fit-now-text">
+                  <span className="insp-fit-now-label">{looked ? 'Chosen for the post' : 'In the post now'}</span>
+                  <span className="insp-fit-now-name">{nameOf((looked ? chosen : before!).id)}</span>
+                </span>
+              </>
+            ) : (
+              <span className="insp-fit-now-hint">
+                Point at another picture, or move to one with the arrow keys, to compare it with this one.
+              </span>
+            )}
+          </div>
+        )}
+        {chosenLost && (
+          <div className="post-picker-lost">
+            <p className="field-error" id={`${uid}-lost`}>
+              {nameOf(chosen.id)} is missing its file. Repair it in Assets, or choose another picture.
+            </p>
+            <button className="btn btn-sm" onClick={onOpenAssets}>
+              Open Assets
+            </button>
+          </div>
+        )}
+        {/* What the picture shows belongs to a chosen picture: the fields wait for one. */}
+        {chosen && !value.decorative && (
+          <Field
+            label="Alt text"
+            controlId={`${uid}-alt`}
+            error={altError ? 'Describe what the picture shows, or turn on Decorative image.' : undefined}
+            hint={
+              value.alt.trim()
+                ? 'What the picture shows, for people who cannot see it.'
+                : 'Describe what the picture shows for people who cannot see it, or turn on Decorative image.'
+            }
+          >
+            <textarea
+              id={`${uid}-alt`}
+              className="textarea post-picture-alt"
+              rows={2}
+              maxLength={TEXT_LIMITS.imageAlt}
+              value={value.alt}
+              onChange={(e) => onChange({ ...value, alt: e.target.value })}
+            />
+          </Field>
+        )}
+        {chosen && (
+          <SwitchRow
+            checked={!!value.decorative}
+            // The description is kept while decorative is on, so turning it off brings it back (see richtext).
+            onChange={(on) => onChange({ ...value, ...(on ? { decorative: true } : { decorative: undefined }) })}
+            label="Decorative image"
+            hint={
+              value.decorative
+                ? 'Screen readers skip it. Turn this off to use its alt text again.'
+                : 'Turn on if the picture is just decoration, or only repeats what the text says.'
+            }
           />
-        </Field>
-      )}
-      {chosen && (
-        <SwitchRow
-          checked={!!value.decorative}
-          // The description is kept while decorative is on, so turning it off brings it back (see richtext).
-          onChange={(on) => onChange({ ...value, ...(on ? { decorative: true } : { decorative: undefined }) })}
-          label="Decorative image"
-          hint={
-            value.decorative
-              ? 'Screen readers skip it. Turn this off to use its alt text again.'
-              : 'Turn on if the picture is just decoration, or only repeats what the text says.'
-          }
-        />
-      )}
+        )}
+        {chosen && caption}
+      </div>
     </div>
   );
 }

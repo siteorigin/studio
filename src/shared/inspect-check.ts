@@ -6,7 +6,7 @@ import { collectionIndexAt, previewedEntry, publishedEntryAt } from '@shared/ins
 import { hasArchiveLayout } from '@shared/archives';
 import { normalizeRoute } from '@shared/routes';
 import { entryNeighbours, materializeTemplate } from '@generator/entry-template';
-import type { InspectionDesc, InspectionIssue, InspectionRef, InspectionRhythmNote } from '@shared/inspection';
+import type { InspectionDesc, InspectionIssue, InspectionLayout, InspectionRef, InspectionRhythmNote } from '@shared/inspection';
 import { inspectionRef } from '@shared/model';
 
 interface Report {
@@ -88,14 +88,14 @@ export function elsewhere(state: ProjectState | undefined, pageId: string, repor
 }
 
 /**
- * Whether the measured load of a collection's index showed no index at all (the preview's not-found page, at the
- * index's own address, before the server has the new index): the bridge says whether the page has an index's heading.
- * Its sections cannot tell, since an index of ready-made cards has none of its own.
+ * The bridge recognizes an index by its generated heading. Check both directions. A collection index
+ * can share an address with a draft page, and an empty draft and a ready-made index both lack sections.
  */
-export function notIndex(state: ProjectState | undefined, key: string, report: unknown): boolean {
+export function indexMismatch(state: ProjectState | undefined, key: string, report: unknown): boolean {
   const r = report as Report | null;
   if (!r || r.error || typeof r !== 'object') return false;
-  return !!measuredTree(state, key)?.ctx.startsWith('archive:') && r.archive !== true;
+  const shown = measuredTree(state, key);
+  return !!shown && shown.ctx.startsWith('archive:') !== (r.archive === true);
 }
 
 /** Top-level sections of the page that the measured load did not render. */
@@ -238,7 +238,7 @@ export function staleImages(state: ProjectState | undefined, pageId: string, rep
  * the project keeps no reference rather than a made-up one.
  */
 export function attributeFindings(state: ProjectState | undefined, report: unknown): void {
-  const r = report as { issues?: unknown; rhythm?: unknown } | null;
+  const r = report as { issues?: unknown; rhythm?: unknown; targets?: unknown } | null;
   if (!r || typeof r !== 'object') return;
   const resolve = (holder: { desc?: InspectionDesc; ref?: InspectionRef }) => {
     if (!holder.desc) return;
@@ -255,4 +255,14 @@ export function attributeFindings(state: ProjectState | undefined, report: unkno
       if (item.with && typeof item.with === 'object') resolve(item.with);
     }
   }
+  // What sizes and spaces each element asked for names its neighbours and the elements around it the same way.
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+  for (const t of list(r.targets) as Array<{ elements?: unknown } | null>)
+    for (const e of list(t?.elements) as Array<{ layout?: InspectionLayout } | null>) {
+      const l = e?.layout;
+      if (!l || typeof l !== 'object') continue;
+      const beside = [l.above, l.below, l.left, l.right];
+      for (const at of [...beside, ...beside.flatMap((b) => list(b?.from)), ...list(l.within)])
+        if (at && typeof at === 'object') resolve(at);
+    }
 }

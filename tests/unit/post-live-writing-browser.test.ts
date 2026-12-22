@@ -12,6 +12,7 @@ import { build, type Rolldown } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ProjectState } from '@shared/types';
 import { entryRoute } from '@shared/collections';
+import { linkableIndexes } from '@shared/archives';
 import { listThemes } from '@catalogue/index';
 import { createStarterState } from '@catalogue/starters';
 import { liveFieldNodes } from '../../src/renderer/src/lib/post-live';
@@ -98,10 +99,15 @@ const ENTRY = [
 
 /** The preload bridge: edits go through `edit` above; an Undo is counted and answered. */
 const BRIDGE = `
+  // Whether the preview serves the post at its new address, and the addresses it was asked about.
+  window.served = true;
+  window.asked = [];
   const answers = {
     'project.apply': (batch) => window.edit(batch),
     'project.undo': () => (window.undos++, Promise.resolve({ ok: true, revision: window.so.revision() })),
-    'project.snapshot': () => Promise.resolve(window.so.snapshot())
+    'project.snapshot': () => Promise.resolve(window.so.snapshot()),
+    'project.revision': () => Promise.resolve(window.so.revision()),
+    'project.previewRouteReady': (route) => (window.asked.push(route), Promise.resolve(Array.isArray(window.served) ? window.served.includes(route) : window.served))
   };
   const any = (path) => new Proxy(function () {}, {
     get: (_, key) => (key === 'then' || typeof key === 'symbol' ? undefined : key === 'platform' ? 'darwin' : any(path ? path + '.' + key : key)),
@@ -117,9 +123,11 @@ const BRIDGE = `
  */
 const FRAME = `
   const session = window.name;
+  // Each document its own, as the bridge names them.
+  const doc = 'd' + Math.random().toString(36).slice(2) + '.0';
   let revision = 0;
   const send = (type, payload = {}) =>
-    parent.postMessage({ protocolVersion: 1, sessionId: session, navigationId: 'doc.0', revision, type, payload }, '*');
+    parent.postMessage({ protocolVersion: 1, sessionId: session, navigationId: doc, revision, type, payload }, '*');
   window.got = [];
   window.restored = [];
   window.editing = null;
@@ -128,6 +136,7 @@ const FRAME = `
     const m = e.data;
     if (!m || m.sessionId !== session) return;
     window.got.push(m.type);
+    if (m.type === 'reloadAnswer') (window.answers ??= []).push(m.payload.keep);
     if (m.type === 'beginTextEdit') {
       window.editing = m.payload;
       typed = null;
@@ -179,6 +188,8 @@ const FRAME = `
       send('ready', { path: location.pathname });
     },
     navigated: (path) => send('navigated', { path }),
+    // The preview server asked the page to load again.
+    held: () => send('reloadHeld', { path: location.pathname }),
     // The site's own code stepped with the History API.
     history: (address) => send('history', { address, key: null, back: null, forward: null }),
     // A line of words reported as it is typed.
@@ -216,21 +227,46 @@ async function bundle(): Promise<string> {
   return chunk.code;
 }
 
-/** A blog with Post 1 open, a line of text in it, its page made from the theme's article layout. */
+/**
+ * A blog with Post 1 open, a line of text in it, its page made from the theme's article layout, which also shows three
+ * fields of the collection's own (#6932): words, rich text and a picture.
+ */
 function site(): ProjectState {
-  return run(
-    createStarterState('business', 'Riverside Studio', false),
-    { type: 'collection.create', collectionId: 'posts' },
-    {
-      type: 'entry.create',
-      collectionId: 'posts',
-      entryId: 'en_one',
-      title: 'Post 1',
-      publishedAt: '2027-03-02',
-      body: [{ type: 'p', spans: [{ text: 'The first post.' }] }]
-    }
+  const s = structuredClone(
+    run(
+      createStarterState('business', 'Riverside Studio', false),
+      { type: 'collection.create', collectionId: 'posts' },
+      {
+        type: 'entry.create',
+        collectionId: 'posts',
+        entryId: 'en_one',
+        title: 'Post 1',
+        publishedAt: '2027-03-02',
+        body: [{ type: 'p', spans: [{ text: 'The first post.' }] }]
+      }
+    )
   );
+  const settings = s.collections.posts.settings;
+  settings.fields = {
+    ...settings.fields,
+    scope: { type: 'string', label: 'Scope' },
+    story: { type: 'richtext', label: 'Story' },
+    photo: { type: 'image', label: 'Photo' }
+  } as unknown as typeof settings.fields;
+  const template = settings.template!;
+  for (const [id, node] of Object.entries(OWN_FIELD_NODES)) {
+    template.nodes[id] = node as never;
+    template.rootIds.push(id);
+  }
+  return s;
 }
+
+/** The layout's elements showing the collection's own fields, by node ID. */
+const OWN_FIELD_NODES = {
+  'own-scope': { id: 'own-scope', kind: 'text', tag: 'p', text: { $entry: 'field.scope' } },
+  'own-story': { id: 'own-story', kind: 'text', tag: 'div', rich: true, text: { $entry: 'field.story' } },
+  'own-photo': { id: 'own-photo', kind: 'image', image: { $entry: 'field.photo' } }
+};
 
 const para = (text: string) => [{ tag: 'p', children: [text] }];
 
@@ -336,6 +372,14 @@ describe.skipIf(!browserInstalled)('Live writing in the post’s own layout (#55
     expect(await page.locator('[data-testid="post-live-frame"]').count()).toBe(0);
   });
 
+  it('gives the page’s link field the collections’ indexes with the pages (#6930)', async () => {
+    await goLive();
+    await pressText();
+    const pages = await live().evaluate(() => (globalThis as unknown as { editing: { pages: unknown[] } }).editing.pages);
+    const [index] = linkableIndexes(start);
+    expect(pages).toContainEqual({ title: index.name, route: index.route, index: true });
+  });
+
   it('saves the text typed on the page through the writer, as one step once the edit there ends', async () => {
     await goLive();
     await pressText();
@@ -423,6 +467,8 @@ describe.skipIf(!browserInstalled)('Live writing in the post’s own layout (#55
   });
 
   it('keeps a title changed somewhere else while it was typed on the page', async () => {
+    // Its address chosen, so the other title does not move the post, and the page it is shown on, to another (#6936).
+    await so('land', [{ type: 'entry.update', collectionId: 'posts', entryId: 'en_one', slug: 'post-1' }]);
     await goLive();
     await fake('press', ctx, nodeOf('title'));
     await expect.poll(opened).not.toBeNull();
@@ -510,6 +556,8 @@ describe.skipIf(!browserInstalled)('Live writing in the post’s own layout (#55
   });
 
   it('ends an edit as the site’s own code leaves the post’s page, keeping what its page reported and nothing after', async () => {
+    // Its address chosen, so the title saved does not move the post to another (#6936).
+    await so('land', [{ type: 'entry.update', collectionId: 'posts', entryId: 'en_one', slug: 'post-1' }]);
     await goLive();
     await fake('press', ctx, nodeOf('title'));
     await expect.poll(opened).not.toBeNull();
@@ -525,6 +573,8 @@ describe.skipIf(!browserInstalled)('Live writing in the post’s own layout (#55
   });
 
   it('ends an edit as the History API takes the page elsewhere, keeping what its page reported', async () => {
+    // Its address chosen, so the title saved does not move the post to another (#6936).
+    await so('land', [{ type: 'entry.update', collectionId: 'posts', entryId: 'en_one', slug: 'post-1' }]);
     await goLive();
     await fake('press', ctx, nodeOf('title'));
     await expect.poll(opened).not.toBeNull();
@@ -584,6 +634,176 @@ describe.skipIf(!browserInstalled)('Live writing in the post’s own layout (#55
     await so('land', [{ type: 'entry.update', collectionId: 'posts', entryId: 'en_two', slug: 'moved' }]);
     await expect.poll(frameGot).toContain('commitTextEdit');
     await expect.poll(() => so('body')).toBe('The first post, typed on.');
+  });
+
+  it('stays on the page it has, out of reach, until the post’s new address is served (#6937)', async () => {
+    await goLive();
+    const iframe = page.locator('[data-testid="post-live-frame"] iframe');
+    const wait = page.locator('[data-testid="post-live-frame"] .post-live-wait');
+    const answers = () => live().evaluate(() => (globalThis as unknown as { answers?: boolean[] }).answers ?? []);
+    const held = () => fake('held');
+    const keepsText = () => live().evaluate(() => (globalThis as unknown as { kept?: string }).kept);
+    const pathname = () => new URL(live().url()).pathname;
+    // Any other change loads the page again.
+    await held();
+    await expect.poll(answers).toEqual([false]);
+    await live().evaluate(() => void ((globalThis as unknown as { kept: string }).kept = 'yes'));
+    await pressText();
+    await fake('type', para('The first post. Typed on.'));
+    await expect.poll(() => so<boolean>('drafted')).toBe(true);
+    await page.evaluate('window.served = false');
+    await so('land', [{ type: 'entry.update', collectionId: 'posts', entryId: 'en_one', slug: 'renamed' }]);
+    await held();
+    await expect.poll(answers).toEqual([false, true]);
+    // What was being typed is handed back and saved, and nothing new begins on the page being left.
+    await expect.poll(() => so('body')).toBe('The first post. Typed on.');
+    await expect.poll(() => page.evaluate<string[]>('window.asked')).toContain(route.replace(/[^/]+\/$/, 'renamed/'));
+    await fake('press', ctx, nodeOf('title'));
+    expect(await opened()).toBeNull();
+    expect(pathname()).toBe(route);
+    expect(await keepsText()).toBe('yes');
+    expect(await wait.count()).toBe(0);
+    expect(await iframe.evaluate((el) => (el as unknown as { style: { pointerEvents: string } }).style.pointerEvents)).toBe('none');
+    await page.evaluate('window.served = true');
+    await expect.poll(pathname).toBe(route.replace(/[^/]+\/$/, 'renamed/'));
+    await expect.poll(async () => (await frameGot()).includes('mode')).toBe(true);
+    await expect.poll(() => iframe.evaluate((el) => (el as unknown as { style: { pointerEvents: string } }).style.pointerEvents)).toBe('');
+    // The post is written on its page at the new address.
+    await fake('show', nodeOf('body'), para('The first post. Typed on.'));
+    await pressText();
+  });
+
+  /** The post's page at another address. */
+  const renamedTo = (slug: string) => route.replace(/[^/]+\/$/, `${slug}/`);
+  const serves = (...routes: string[]) => page.evaluate((r) => void ((globalThis as unknown as { served: string[] }).served = r), routes);
+  const slugTo = (slug: string) => so('land', [{ type: 'entry.update', collectionId: 'posts', entryId: 'en_one', slug }]);
+  const at = () => new URL(live().url()).pathname;
+  const mark = () => live().evaluate(() => void ((globalThis as unknown as { kept: string }).kept = 'yes'));
+  const marked = () => live().evaluate(() => (globalThis as unknown as { kept?: string }).kept);
+  const answersGiven = () => live().evaluate(() => (globalThis as unknown as { answers?: boolean[] }).answers ?? []);
+
+  it('opens the post’s page only once the preview serves it (#6937)', async () => {
+    await serves();
+    await toggle().click();
+    const wait = page.locator('[data-testid="post-live-frame"] .post-live-wait');
+    await expect.poll(() => wait.count()).toBe(1);
+    await page.waitForTimeout(300);
+    expect(await page.locator('[data-testid="post-live-frame"] iframe').count()).toBe(0);
+    await serves(route);
+    await expect.poll(() => page.frames().some((f) => f.url().startsWith(LIVE))).toBe(true);
+    await expect.poll(() => wait.count()).toBe(0);
+  });
+
+  it('loads the post’s page again when its address is changed back before the new one was served (#6937)', async () => {
+    await goLive();
+    await mark();
+    await serves();
+    await slugTo('renamed');
+    await expect.poll(() => page.evaluate<string[]>('window.asked')).toContain(renamedTo('renamed'));
+    await slugTo(route.split('/').at(-2)!);
+    // The site is still without the old address: the page is neither let go nor loaded.
+    await fake('held');
+    await expect.poll(answersGiven).toEqual([true]);
+    expect(await marked()).toBe('yes');
+    await serves(route);
+    // Asked about again after a moment.
+    await expect.poll(marked, { timeout: 5_000 }).toBeUndefined();
+    expect(at()).toBe(route);
+    await expect.poll(async () => (await frameGot()).includes('mode')).toBe(true);
+    await fake('show', nodeOf('body'), para('The first post.'));
+    await pressText();
+  });
+
+  it('says a page the preview goes on not serving takes too long, and never loads it unserved (#6937)', async () => {
+    const tooLong = page.getByText('This page is taking too long to open.');
+    const frames = () => page.locator('[data-testid="post-live-frame"] iframe').count();
+    await page.clock.install();
+    await serves();
+    await toggle().click();
+    await page.clock.runFor(15_000);
+    expect(await tooLong.count()).toBe(0);
+    await page.clock.runFor(10_000);
+    await expect.poll(() => tooLong.count()).toBe(1);
+    expect(await frames()).toBe(0);
+    await serves(route);
+    await page.clock.runFor(2_000);
+    await expect.poll(frames).toBe(1);
+    expect(await tooLong.count()).toBe(0);
+    await page.clock.runFor(1_000);
+    await expect.poll(async () => (await frameGot()).includes('mode')).toBe(true);
+    // The same for the address it moves to: the page it has is kept, never sent to one that is not there.
+    await mark();
+    await slugTo('renamed');
+    await page.clock.runFor(25_000);
+    await expect.poll(() => tooLong.count()).toBe(1);
+    expect(await marked()).toBe('yes');
+    expect(at()).toBe(route);
+    await serves(renamedTo('renamed'));
+    await page.clock.runFor(2_000);
+    await expect.poll(at).toBe(renamedTo('renamed'));
+    expect(await tooLong.count()).toBe(0);
+  });
+
+  it('takes no page it was sent on from for the one it is going to (#6937)', async () => {
+    await goLive();
+    const iframe = page.locator('[data-testid="post-live-frame"] iframe');
+    const unreachable = () => iframe.evaluate((el) => (el as unknown as { style: { pointerEvents: string } }).style.pointerEvents);
+    // The new page is slow to come: the one it replaces stays, and is heard from meanwhile.
+    let arrive = () => {};
+    const held = new Promise<void>((r) => (arrive = r));
+    await page.route(`${LIVE}${renamedTo('renamed')}`, async (r) => {
+      await held;
+      await r.fallback();
+    });
+    await slugTo('renamed');
+    await expect.poll(() => iframe.getAttribute('src')).toContain('/renamed/');
+    await fake('reload');
+    await page.waitForTimeout(300);
+    expect(await unreachable()).toBe('none');
+    arrive();
+    await expect.poll(at).toBe(renamedTo('renamed'));
+    await expect.poll(unreachable).toBe('');
+  });
+
+  it('waits for a title typed on the page to be handed back before it goes to the new address (#6937)', async () => {
+    await goLive();
+    await mark();
+    await fake('press', ctx, nodeOf('title'));
+    await expect.poll(opened).not.toBeNull();
+    // Handed back late, as one in the middle of a composition is.
+    await live().evaluate('window.deaf = true');
+    await fake('checkpoint', 'Post 1, retitled');
+    await slugTo('renamed');
+    await expect.poll(frameGot).toContain('commitTextEdit');
+    await page.waitForTimeout(2_500);
+    expect(await marked()).toBe('yes');
+    await fake('words', 'Post 1, retitled in full');
+    await fake('end');
+    await expect.poll(async () => (await so<{ title: string }>('entry')).title).toBe('Post 1, retitled in full');
+    await expect.poll(at).toBe(renamedTo('renamed'));
+  });
+
+  it('shows the post at the address a new title moved it to only once the edit open on the page is handed back (#6936)', async () => {
+    await goLive();
+    await pressText();
+    await fake('type', para('The first post, typed on.'));
+    // Renamed somewhere else before any export: its address follows the title, and the text being typed is asked back
+    // while the page is still where it was.
+    // The page is slow to hand it back (still composing), and steps to a #section of the post meanwhile: still the post's
+    // page, at the address it was sent to, so the edit stays open.
+    await live().evaluate(() => ((globalThis as unknown as { deaf: boolean }).deaf = true));
+    await so('retitle', 'Spring hours');
+    await expect.poll(frameGot).toContain('commitTextEdit');
+    await fake('history', `${route}#more`);
+    await page.waitForTimeout(300);
+    expect(await opened()).not.toBeNull();
+    expect(new URL(live().url()).pathname).toBe(route);
+    await live().evaluate(() => ((globalThis as unknown as { deaf: boolean }).deaf = false));
+    await fake('type', para('The first post, typed on.'));
+    await fake('end');
+    await expect.poll(() => so('body')).toBe('The first post, typed on.');
+    // Then the page is shown at the new address.
+    await expect.poll(() => new URL(live().url()).pathname).toBe(route.replace(/post-1\/$/, 'spring-hours/'));
   });
 
   it('ends only the edits a hand-back asked for when the page never answers, not one begun after', async () => {
@@ -669,6 +889,161 @@ describe.skipIf(!browserInstalled)('Live writing in the post’s own layout (#55
     await fake('press', 'shell:header', nodeOf('title'));
     await page.waitForTimeout(200);
     expect(await frameGot()).not.toContain('beginTextEdit');
+  });
+
+  describe('the entry’s other fields (#6932)', () => {
+    const focusedField = () =>
+      page.evaluate<string | null>(`(() => {
+        const at = document.activeElement;
+        const wrap = at?.closest('[data-entry-value]');
+        return wrap ? wrap.getAttribute('data-entry-value') + ' ' + at.tagName.toLowerCase() : null;
+      })()`);
+    /** Whether the element is in the window's view, not only drawn somewhere below it. */
+    const inView = (selector: string) =>
+      page.evaluate<boolean>(`(() => {
+        const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+        return r.bottom > 0 && r.top < innerHeight;
+      })()`);
+    const detailsHead = () => page.locator('[data-section="post-details"] .section-head');
+    const strip = () => page.getByTestId('post-live-note');
+
+    it('brings a field pressed on the page forward in the details: opened, focused and named in the strip', async () => {
+      await page.evaluate(() => (globalThis as unknown as { mountInspector(): void }).mountInspector());
+      await goLive();
+      await page.evaluate(`window.so.set({ dockOpen: false, rightTab: 'inspect' })`);
+      await detailsHead().waitFor({ state: 'attached' });
+      expect(await detailsHead().getAttribute('aria-expanded')).toBe('false');
+      await fake('press', ctx, 'own-scope');
+      await expect.poll(focusedField).toBe('scope textarea');
+      expect(await detailsHead().getAttribute('aria-expanded')).toBe('true');
+      expect(await so('dock')).toBe(true);
+      await expect.poll(() => strip().textContent()).toContain('Scope is in Post details, beside the page.');
+      // Rich text lands in its words, past its formatting; a picture on its Choose button, its picker not opened.
+      await fake('press', ctx, 'own-story');
+      await expect.poll(focusedField).toBe('story textarea');
+      await expect.poll(() => strip().textContent()).toContain('Story is in Post details');
+      await fake('press', ctx, 'own-photo');
+      await expect.poll(focusedField).toBe('photo button');
+      expect(await page.evaluate<string | null>(`document.activeElement?.getAttribute('aria-expanded')`)).toBe('false');
+      // Open already, it stays open.
+      await fake('press', ctx, 'own-scope');
+      await expect.poll(focusedField).toBe('scope textarea');
+      expect(await detailsHead().getAttribute('aria-expanded')).toBe('true');
+      // Pressed elsewhere on the page, the strip no longer names it.
+      await fake('press', ctx, 'not-a-field');
+      await expect.poll(() => strip().textContent()).not.toContain('Scope is in');
+      await fake('press', ctx, 'own-scope');
+      await expect.poll(() => strip().textContent()).toContain('Scope is in Post details');
+      // Nothing is typed on the page for them, and a field Live writes is still typed in there, the strip saying so.
+      expect(await frameGot()).not.toContain('beginTextEdit');
+      await pressText();
+      await expect.poll(() => strip().textContent()).toContain('Typing in the text.');
+      // Once that edit ends, the strip no longer names the field pressed before it.
+      await fake('escape');
+      await expect.poll(() => strip().textContent()).toContain('Live writing.');
+      expect(await strip().textContent()).not.toContain('Scope');
+    });
+
+    it('shows a field this person can’t change without focusing it', async () => {
+      await page.evaluate(() => (globalThis as unknown as { mountInspector(): void }).mountInspector());
+      await goLive();
+      await page.evaluate(`window.so.set({ snapshot: { ...window.so.snapshot(), readOnly: { reason: 'Read only.' } } })`);
+      await fake('press', ctx, 'own-scope');
+      await expect.poll(() => detailsHead().getAttribute('aria-expanded')).toBe('true');
+      await page.waitForTimeout(200);
+      expect(await focusedField()).toBeNull();
+      expect(await page.locator('[data-entry-value="scope"]').isVisible()).toBe(true);
+      await expect.poll(() => inView('[data-entry-value="scope"]')).toBe(true);
+    });
+
+    it('leaves the caret on the page when a field Live writes is pressed before the details are drawn', async () => {
+      await goLive();
+      await fake('press', ctx, 'own-scope');
+      await pressText();
+      await page.evaluate(() => (globalThis as unknown as { mountInspector(): void }).mountInspector());
+      await page.waitForTimeout(300);
+      expect(await focusedField()).toBeNull();
+      expect(await detailsHead().getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('shows a record’s field in its own form in Write, Live’s page handed back first', async () => {
+      // The same collection, made a record's: its fields are its form under its name, in Write.
+      await page.evaluate(`(() => {
+        const snap = window.so.snapshot();
+        const posts = snap.state.collections.posts;
+        const state = { ...snap.state, collections: { ...snap.state.collections, posts: { ...posts, settings: { ...posts.settings, kind: 'structured' } } } };
+        window.so.set({ snapshot: { ...snap, state } });
+      })()`);
+      await goLive();
+      // A title being typed on the page: handed back and saved before Write opens.
+      await fake('press', ctx, nodeOf('title'));
+      await expect.poll(opened).not.toBeNull();
+      await fake('checkpoint', 'Renamed on the page');
+      await fake('press', ctx, 'own-scope');
+      await expect.poll(focusedField).toBe('scope textarea');
+      expect((await so<{ title: string }>('entry')).title).toBe('Renamed on the page');
+      expect(await toggle().getAttribute('aria-checked')).toBe('false');
+      expect(await page.locator('#writer .post-scroll').isVisible()).toBe(true);
+      // Pressed again while the page was still handing back what was typed there: Live stays.
+      await toggle().click();
+      await expect.poll(async () => (await frameGot()).includes('mode')).toBe(true);
+      await fake('show', nodeOf('title'), 'Renamed on the page');
+      await fake('press', ctx, nodeOf('title'));
+      await expect.poll(opened).not.toBeNull();
+      await fake('checkpoint', 'Renamed again');
+      await live().evaluate(() => ((globalThis as unknown as { deaf: boolean }).deaf = true));
+      await fake('press', ctx, 'own-scope');
+      await expect.poll(async () => (await frameGot()).includes('commitTextEdit')).toBe(true);
+      await fake('press', ctx, 'not-a-field');
+      await fake('end');
+      await expect.poll(async () => (await so<{ title: string }>('entry')).title).toBe('Renamed again');
+      await page.waitForTimeout(300);
+      expect(await toggle().getAttribute('aria-checked')).toBe('true');
+      expect(await focusedField()).toBeNull();
+    });
+
+    it('waits for a page behind the project, and drops that press once the page is pressed again', async () => {
+      // Its address chosen, so the titles saved do not move the post, and the page it is shown on, to another (#6936).
+      await so('land', [{ type: 'entry.update', collectionId: 'posts', entryId: 'en_one', slug: 'post-1' }]);
+      await page.evaluate(() => (globalThis as unknown as { mountInspector(): void }).mountInspector());
+      await goLive();
+      await detailsHead().waitFor({ state: 'attached' });
+      /** A title saved from the page, which the page has not said it shows yet. */
+      const rename = async (title: string) => {
+        await fake('show', nodeOf('title'), (await so<{ title: string }>('entry')).title);
+        await fake('press', ctx, nodeOf('title'));
+        await expect.poll(opened).not.toBeNull();
+        await fake('words', title);
+        await fake('end');
+        await expect.poll(async () => (await so<{ title: string }>('entry')).title).toBe(title);
+      };
+      await rename('Changed');
+      await fake('press', ctx, 'own-scope');
+      await page.waitForTimeout(200);
+      expect(await detailsHead().getAttribute('aria-expanded')).toBe('false');
+      await fake('applied', await so<number>('revision'));
+      await expect.poll(focusedField).toBe('scope textarea');
+      await detailsHead().click();
+      await expect.poll(() => detailsHead().getAttribute('aria-expanded')).toBe('false');
+      // Pressed again elsewhere on the page while it waited: the press it waited with is not taken.
+      await rename('Changed again');
+      await fake('press', ctx, 'own-scope');
+      await fake('press', ctx, 'not-a-field');
+      await fake('applied', await so<number>('revision'));
+      await page.waitForTimeout(400);
+      expect(await detailsHead().getAttribute('aria-expanded')).toBe('false');
+      expect(await focusedField()).toBeNull();
+    });
+
+    it('brings nothing forward from a page the site’s own code went to instead of the post’s', async () => {
+      await page.evaluate(() => (globalThis as unknown as { mountInspector(): void }).mountInspector());
+      await goLive();
+      await fake('navigated', '/somewhere-else');
+      await fake('press', ctx, 'own-scope');
+      await page.waitForTimeout(300);
+      expect(await detailsHead().getAttribute('aria-expanded')).toBe('false');
+      expect(await strip().textContent()).not.toContain('Scope');
+    });
   });
 
   it('the live strip’s Post details link opens the details group and focuses the first missing field', async () => {

@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { ProjectState } from '@shared/types';
 import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
-import { callLinksLeft, findContent, planReplace } from '@shared/find-content';
+import { callLabelsLeft, callLinksLeft, findContent, planReplace } from '@shared/find-content';
 import { inlineProjectWorker } from './fixtures/inline-project-worker';
 
 const browserInstalled = existsSync(chromium.executablePath());
@@ -28,7 +28,7 @@ const ENTRY = [
   `import { listThemes, registerPacks } from ${JSON.stringify(resolve('src/catalogue/index'))};`,
   'window.__catalogue = { listThemes, registerPacks };',
   "flushSync(() => useStore.setState({ screen: 'editor', snapshot: { workspaceKey: 'w', revision: 1, state: window.project.state }, modal: { kind: 'find' } }));",
-  "flushSync(() => createRoot(document.getElementById('root')).render(h(FindReplaceModal, { initial: window.project.find ?? 'Acme' })));"
+  "flushSync(() => createRoot(document.getElementById('root')).render(h(FindReplaceModal, { initial: window.project.find ?? 'Acme', sample: window.project.sample, replace: !!window.project.sample })));"
 ].join('\n');
 
 /** The preload bridge: every call answers nothing, but an edit sent is kept, and answered only where a test says how. */
@@ -113,8 +113,8 @@ describe.skipIf(!browserInstalled)('Find and replace searching in the project wo
     expect(errors).toEqual([]);
   });
 
-  const open = async (state: ProjectState, changed?: ProjectState, find?: string) => {
-    const data = JSON.stringify({ state, changed, find }).replace(/</g, '\\u003c');
+  const open = async (state: ProjectState, changed?: ProjectState, find?: string, sample?: string) => {
+    const data = JSON.stringify({ state, changed, find, sample }).replace(/</g, '\\u003c');
     await page.route(`${SITE}/**`, (route) =>
       new URL(route.request().url()).pathname === '/app.js'
         ? route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: script })
@@ -254,5 +254,114 @@ describe.skipIf(!browserInstalled)('Find and replace searching in the project wo
     await still.getByRole('button', { name: 'Find +15550100142' }).click();
     await expect.poll(() => page.locator('[data-match]').count()).toBe(1);
     expect(await page.locator('[data-match]').innerText()).toContain('+15550100142');
+  });
+
+  it('says a sample’s removal takes its contact details whole, before it is made (#6832)', async () => {
+    const base = createStarterState('business', 'Acme Kilns', false);
+    await open(base, undefined, '12 Harbor Lane, Millbrook', 'address');
+    await page.getByRole('button', { name: 'remove this street address' }).click();
+    await expect.poll(() => replaceButton().innerText()).toBe('Remove 2 contact details');
+    const rows = page.locator('[data-match]');
+    expect(await rows.nth(0).innerText()).toContain('Removes the whole contact detail, with its label “Studio” and icon.');
+    expect(await rows.nth(1).innerText()).toContain('Removes the whole contact detail.');
+    expect(await page.locator('.find-results').innerText()).not.toContain('Also changes');
+    // The footer's left out: only the card on Contact goes.
+    await rows.nth(1).getByRole('checkbox').uncheck();
+    await expect.poll(() => replaceButton().innerText()).toBe('Remove 1 contact detail');
+    await expect.poll(() => replaceButton().isEnabled()).toBe(true);
+    await replaceButton().click();
+    const [{ batch }] = await expect.poll(applied).toHaveLength(1).then(applied);
+    const contact = Object.values(base.pages).find((p) => p.route === '/contact/')!;
+    const details = Object.values(contact.nodes).find(
+      (n) => n.kind === 'instance' && base.components[n.definitionId].componentId === 'contact.details'
+    )!;
+    const [studio] = findContent(base, '12 Harbor Lane, Millbrook').map((m) => m.field.source as { itemId: string });
+    expect((batch as { operations: unknown[] }).operations).toEqual([
+      {
+        type: 'instance.listRemove',
+        owner: { kind: 'page', id: contact.id },
+        nodeId: details.id,
+        prop: 'items',
+        itemId: studio.itemId
+      }
+    ]);
+  });
+
+  it('counts a sample email’s contact details apart from the link that still needs an address (#6832)', async () => {
+    await open(createStarterState('business', 'Acme Kilns', false), undefined, 'hello@example.com', 'email');
+    await page.getByRole('button', { name: 'remove this email address' }).click();
+    const leave = page.getByRole('button', { name: 'Leave out the link' });
+    await leave.waitFor();
+    expect(await page.locator('.find-error').first().innerText()).toContain('leave it out to remove the rest.');
+    expect(await page.locator('.modal-foot').innerText()).toContain('2 contact details can be removed without the link.');
+    await leave.click();
+    await expect.poll(() => replaceButton().innerText()).toBe('Remove 2 contact details');
+    await expect.poll(() => replaceButton().isEnabled()).toBe(true);
+    // The link of a contact detail goes with it, ticked or not.
+    const link = page.locator('[data-match]', { hasText: 'Link address' }).first();
+    expect(await link.innerText()).toContain('Goes with its contact detail.');
+    await link.getByRole('checkbox').uncheck();
+    await expect.poll(() => link.innerText()).toContain('Goes anyway, with its contact detail.');
+    await expect.poll(() => replaceButton().innerText()).toBe('Remove 2 contact details');
+  });
+
+  it('changes the labels of the call links it replaces with them, unless one is left out (#6815)', async () => {
+    const base = createStarterState('business', 'Acme Kilns', false);
+    const home = base.pages[base.site.homePageId];
+    for (const id of ['n_call_one', 'n_call_two']) {
+      home.nodes[id] = {
+        id,
+        kind: 'link',
+        label: 'Call (555) 010-0177',
+        link: { type: 'tel', target: '+15550100177' },
+        appearance: 'primary'
+      };
+      home.rootIds.push(id);
+    }
+    const chosen = findContent(base, '+15550100177');
+    expect(chosen.map((m) => m.kind)).toEqual(['link', 'link']);
+    const [first] = callLabelsLeft(base, chosen, '+442079460177', planReplace(base, chosen, '+442079460177'));
+    const replaced = applyOperations(base, planReplace(base, [...chosen, first], '+442079460177').operations).state;
+    await open(base, replaced, '+15550100177');
+    await page.getByRole('button', { name: 'Replace…' }).click();
+    await page.getByLabel('Replace with').fill('+442079460177');
+    const labels = page.getByTestId('find-labels');
+    await labels.waitFor();
+    expect(await labels.locator('li').count()).toBe(2);
+    // Each is chosen with its link: the button keeps saying what it dials.
+    const boxes = labels.locator('li').getByRole('checkbox');
+    expect(await boxes.first().isChecked()).toBe(true);
+    await expect.poll(() => replaceButton().innerText()).toBe('Replace 2 matches and 2 labels');
+    expect(await labels.locator('li').first().innerText()).toContain('+442079460177');
+    await boxes.nth(1).uncheck();
+    await expect.poll(() => replaceButton().innerText()).toBe('Replace 2 matches and 1 label');
+    await expect.poll(() => replaceButton().isEnabled()).toBe(true);
+
+    await page.evaluate(() => {
+      const w = globalThis as unknown as {
+        project: { changed: unknown };
+        __store: { getState(): { snapshot: object }; setState(patch: object): void };
+        __answer: () => Promise<object>;
+      };
+      w.__answer = async () => {
+        w.__store.setState({
+          snapshot: { ...w.__store.getState().snapshot, revision: 2, state: w.project.changed, history: { entries: [] } }
+        });
+        return { ok: true, revision: 2, entryId: 'h1' };
+      };
+    });
+    await replaceButton().click();
+    const [{ batch }] = await expect.poll(applied).toHaveLength(1).then(applied);
+    const sent = applyOperations(base, (batch as { operations: Parameters<typeof applyOperations>[1] }).operations).state;
+    expect(
+      ['n_call_one', 'n_call_two'].map((id) => {
+        const n = sent.pages[home.id].nodes[id] as { label?: string; link?: { target: string } };
+        return [n.label, n.link?.target];
+      })
+    ).toEqual([
+      ['Call +442079460177', '+442079460177'],
+      ['Call (555) 010-0177', '+442079460177']
+    ]);
+    await expect.poll(() => page.locator('.find-result').innerText()).toContain('1 label still shows the old number.');
   });
 });

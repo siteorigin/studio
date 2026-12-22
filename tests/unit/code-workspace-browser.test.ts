@@ -19,6 +19,7 @@ import '../../src/renderer/src/panels/AiCodeFix.tsx?raw';
 import '../../src/renderer/src/lib/code.ts?raw';
 
 const browserInstalled = existsSync(chromium.executablePath());
+const moveToTrash = process.platform === 'win32' ? 'Move to Recycle Bin' : 'Move to Trash';
 const SITE = 'http://workspace.test';
 const PREVIEW = 'http://127.0.0.1:47123';
 const renderer = (path: string) => JSON.stringify(resolve('src/renderer/src', path));
@@ -46,6 +47,7 @@ const ENTRY = [
   `import { CodeWorkspace } from ${renderer('panels/CodeWorkspace')};`,
   `import { ConfirmHost } from ${renderer('components/ConfirmDialog')};`,
   `import { useStore } from ${renderer('store')};`,
+  "window.__useEditor = () => flushSync(() => useStore.setState(s => ({ settings: { ...s.settings, ai: { enabled: true, provider: 'openai', routing: 'fixed', editorModel: 'local-2b' } }, providers: [{id:'openai',configured: false}] })));",
   // The Properties tab reads the theme's tokens, and the Reference tab lists them with its stylesheet's variables.
   "registerPacks([{ id: 'test', tokens: [{ id: 'text.h2', label: 'H2', group: 'text', value: {} }, { id: 'space.section', label: 'Section', group: 'space', value: '4rem' }], baseCss: ':root { --so-test-rule: 1px; }' }]);",
   "flushSync(() => useStore.setState({ screen: 'editor', modal: { kind: 'code-workspace' }, pageId: window.__pageId, runtime: { state: 'ready', url: window.__preview }, settings: { developerMode: window.__dev !== false, ai: window.__ai ? { provider: 'openai' } : {}, externalEditor: { kind: 'system' } }, providers: window.__ai ? [{ id: 'openai', configured: true }] : [], snapshot: { dir: '/projects/site', state: window.__project, revision: 1, workspaceKey: 'w1', conflicts: [], diagnostics: [] } }));",
@@ -155,11 +157,11 @@ const BRIDGE = `
   const on = (channel, cb) => ((window.__listeners[channel] = [...(window.__listeners[channel] || []), cb]), () => (window.__listeners[channel] = window.__listeners[channel].filter((c) => c !== cb)));
   // The code-fixing agent: each request recorded, answered with window.__fix.
   const aiAnswers = {
-    fixCode: async (code, definitionId) => (window.__calls.push(['fix', code, definitionId]), window.__fix),
+    fixCode: async (code, manifest) => (window.__calls.push(['fix', code, manifest]), window.__fix),
     cancelFix: async () => void window.__calls.push(['cancelFix'])
   };
   const ai = new Proxy({}, { get: (_, key) => aiAnswers[key] ?? any('ai.' + String(key)) });
-  window.builder = new Proxy({}, { get: (_, key) => (key === 'project' ? project : key === 'ai' ? ai : key === 'on' ? on : key === 'platform' ? 'darwin' : key === 'then' ? undefined : any(String(key))) });
+  window.builder = new Proxy({}, { get: (_, key) => (key === 'project' ? project : key === 'app' ? { editorModels: async () => ({models:[],active:'local-2b',sequence:1}) } : key === 'ai' ? ai : key === 'on' ? on : key === 'platform' ? ${JSON.stringify(process.platform)} : key === 'then' ? undefined : any(String(key))) });
 `;
 
 /** A page of the preview's server: it says it is ready as the editor's bridge does, then throws. */
@@ -353,7 +355,7 @@ describe.skipIf(!browserInstalled)('the code workspace (#1483)', { timeout: 60_0
     await page
       .getByRole('alertdialog')
       .or(page.getByRole('dialog', { name: 'Delete this file?' }))
-      .getByRole('button', { name: 'Move to Trash' })
+      .getByRole('button', { name: moveToTrash })
       .click();
     await page.getByText('Nothing is open yet.').waitFor();
     await page.evaluate(`window.__files['src/lib/later.js'] = { text: '', hash: 'h-later' }`);
@@ -872,7 +874,7 @@ describe.skipIf(!browserInstalled)('the code workspace (#1483)', { timeout: 60_0
     await ask.getByRole('button', { name: 'Keep the file' }).click();
     expect((await calls()).some((c) => c[0] === 'delete')).toBe(false);
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
-    await ask.getByRole('button', { name: 'Move to Trash' }).click();
+    await ask.getByRole('button', { name: moveToTrash }).click();
     await page.getByText('Nothing is open yet.').waitFor();
     expect((await calls()).filter((c) => c[0] === 'delete')).toEqual([['delete', 'src/lib/format/date.test.ts', 'saved-1']]);
     await list.getByRole('group', { name: 'src/lib/format/' }).waitFor({ state: 'detached' });
@@ -1340,6 +1342,30 @@ describe.skipIf(!browserInstalled)('the code workspace (#1483)', { timeout: 60_0
   };
   const sent = async (kind: 'fix' | 'apply' | 'validate' | 'change') => (await calls()).filter((c) => c[0] === kind);
 
+  it('offers a local code repair with Studio One and no provider key', async () => {
+    await open({ start: { kind: 'component', definitionId: def.id } });
+    await page.evaluate(diagnoseOpenIf);
+    await typeOpenIf();
+    await page.evaluate('window.__useEditor()');
+    const fix = page.getByRole('button', { name: 'Fix with AI' });
+    await expect.poll(() => fix.isEnabled({ timeout: 800 }).catch(() => false)).toBe(true);
+    expect(await sent('fix')).toEqual([]);
+    // A failed local restart must not hand code to the previously selected provider.
+    await page.evaluate(`window.__listeners['app:editorModels'].forEach(cb => cb({models:[],active:null,sequence:2}))`);
+    await expect.poll(() => fix.isDisabled()).toBe(true);
+    await page.evaluate(`window.__listeners['app:editorModels'].forEach(cb => cb({models:[],active:'local-2b',sequence:3}))`);
+    await expect.poll(() => fix.isEnabled()).toBe(true);
+    await fix.hover();
+    await page
+      .getByText('Uses Studio One on this computer. You see its fix before anything is saved.', { exact: true })
+      .first()
+      .waitFor({ timeout: 5000 });
+    await fix.click();
+    await page.locator('.code-ai-fix').waitFor();
+    expect(await sent('fix')).toEqual([['fix', `${source}${OPEN_IF}`, { definitionId: def.id, properties: {} }]]);
+    expect(await sent('apply')).toEqual([]);
+  });
+
   it('never sends code with errors to the AI on save, and offers the AI’s fix to look at before it is saved (#4118)', async () => {
     await open({ ai: true, start: { kind: 'component', definitionId: def.id } });
     await page.evaluate(diagnoseOpenIf);
@@ -1359,7 +1385,7 @@ describe.skipIf(!browserInstalled)('the code workspace (#1483)', { timeout: 60_0
     const offer = page.locator('.code-ai-fix');
     await offer.waitFor();
     expect(await offer.textContent()).toContain('The AI suggests a fix. Closed the if block.');
-    expect(await sent('fix')).toEqual([['fix', `${source}${OPEN_IF}`, def.id]]);
+    expect(await sent('fix')).toEqual([['fix', `${source}${OPEN_IF}`, { definitionId: def.id, properties: {} }]]);
     // What it changed shows before anything is saved.
     expect(await offer.locator('.code-ai-diff li.removed code').allTextContents()).toEqual([OPEN_IF]);
     expect(await offer.locator('.code-ai-diff li.added code').allTextContents()).toEqual([`${OPEN_IF}{/if}`]);
@@ -1370,8 +1396,21 @@ describe.skipIf(!browserInstalled)('the code workspace (#1483)', { timeout: 60_0
     expect(await page.locator('.cm-content').textContent()).toBe(`${source}${OPEN_IF}`.replace(/\n/g, ''));
     // Taking the fix puts it in the editor, still unsaved: only the author's own save writes it.
     await fix.click();
-    await offer.getByRole('button', { name: 'Use the AI’s fix' }).click();
+    const useFix = offer.getByRole('button', { name: 'Use the AI’s fix' });
+    await useFix.waitFor();
+    // A save pressed as the fix disappears must reach the code editor, even before another timer has run.
+    await page.evaluate(`(() => {
+      const el = document.querySelector('.code-ai-fix');
+      const observer = new MutationObserver(() => {
+        if (el.isConnected) return;
+        observer.disconnect();
+        window.__focusedAfterFix = document.activeElement?.matches('.cm-content');
+      });
+      observer.observe(el.parentElement, { childList: true });
+    })()`);
+    await useFix.click();
     await offer.waitFor({ state: 'detached' });
+    expect(await page.evaluate('window.__focusedAfterFix')).toBe(true);
     expect(await page.locator('.cm-content').textContent()).toContain(`${OPEN_IF}{/if}`);
     expect(await sent('apply')).toEqual([]);
     await expect.poll(() => saveButton.textContent()).toBe('Save');

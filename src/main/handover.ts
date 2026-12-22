@@ -13,6 +13,7 @@ import {
   NEWSLETTER_PROVIDERS,
   isFormContract,
   newsletterSubmission,
+  isExampleEndpoint,
   turnstileOn,
   type NewsletterRegistry,
   type NewsletterSubmission
@@ -22,10 +23,9 @@ import { MAP_PROVIDERS, isMapContract, readMap } from '@shared/map';
 import { VIDEO_PROVIDERS, isVideoContract, parseVideoUrl, videoAddress } from '@shared/video';
 import { PURPOSE_NAMES, asksConsent, integrationPurpose, runsAdvertising, setsCookies, usableIntegrations } from '@shared/integrations';
 import { VERIFICATION_SERVICES, verificationSet } from '@shared/site-verification';
-import { SOURCE_ADAPTERS, sourceReadSecretNames } from '@shared/sources';
+import { SOURCE_ADAPTERS, secretEnvName, sourceReadSecretNames } from '@shared/sources';
 import { checkCollectionComments, commentAdapter, commentOwnOrigins } from '@shared/comments';
 import { hasDetailPages, isDraftEntry, siteEntries } from '@shared/collections';
-import { secretEnvName } from './sources/standalone';
 
 /** The heading of the section, which `isGeneratedReadme` reads to take it off before it compares the rest. */
 export const HANDOVER_HEADING = '## Handover: services and accounts';
@@ -130,7 +130,7 @@ function reaches(state: ProjectState, trees: ReadonlyArray<{ tree: NodeTree; lab
               what: text(prop('accessKey')).trim() ? `Web3Forms (an access key is set)${checked}` : 'Web3Forms (no access key set yet)'
             });
           else {
-            const to = destination(prop('endpoint'));
+            const to = isExampleEndpoint(prop('endpoint')) ? '' : destination(prop('endpoint'));
             forms.push({
               where: label,
               what: to ? `a form endpoint at ${to}${checked}` : 'a form endpoint (none set yet)'

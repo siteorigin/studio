@@ -71,6 +71,7 @@ import {
   type UPSERT_ENTRY_ARGS
 } from './collection-tools';
 import { runManagedComponent } from './managed-component';
+import { addSection, editSection, moveSection, rewritePageCopy } from './section-edit';
 import { runSelectionTool, type SELECTION_ARGS } from './selection';
 import { runDefinitionTool, type DefinitionToolName } from './definition';
 import { builderHelp } from './builder-help';
@@ -94,6 +95,7 @@ import { type MAP_WEBSITE_ARGS, runMapWebsite } from './site-map-tool';
 import { type REPLACE_TEXT_ARGS, runReplaceText, runSearchContent, type SEARCH_CONTENT_ARGS } from './content-tools';
 import { runInspectWebsite } from './website-tools';
 import { type DESCRIBE_IMAGE_ARGS, runDescribeImage } from './describe-tool';
+import { type ConsultFrontierArgs, runConsultFrontier } from './frontier-consult';
 import { runInspectVariation, type InspectVariationArgs } from './variation-tool';
 import { runWriteComponentCode, type WriteComponentCodeArgs } from './code-writer';
 import {
@@ -281,6 +283,9 @@ async function runTool(
       return runWriteComponentCode(args as WriteComponentCodeArgs, host, callId, (tool, landed) =>
         runTool(tool, JSON.stringify(landed), host, callId, revision)
       );
+    // A question to a frontier model, or the open model standing in for one in a teacher run: advice, never an edit.
+    case 'consult_frontier':
+      return runConsultFrontier(args as ConsultFrontierArgs, host, callId);
     case 'propose_design_directions':
       return proposeDesignDirections(args as z.infer<(typeof TOOL_ARGS)['propose_design_directions']>, host);
     case 'create_download':
@@ -319,6 +324,14 @@ async function runTool(
       return placeAttachedComponent(args as z.infer<(typeof TOOL_ARGS)['place_attached_component']>, state, host, callId);
     case 'request_clarification':
       return requestClarification(args as z.infer<(typeof TOOL_ARGS)['request_clarification']>, state, host);
+    case 'move_section':
+      return moveSection(args as z.infer<(typeof TOOL_ARGS)['move_section']>, host, callId);
+    case 'add_section':
+      return addSection(args as z.infer<(typeof TOOL_ARGS)['add_section']>, host, callId);
+    case 'rewrite_page_copy':
+      return rewritePageCopy(args as z.infer<(typeof TOOL_ARGS)['rewrite_page_copy']>, host, callId);
+    case 'edit_section':
+      return editSection(args as z.infer<(typeof TOOL_ARGS)['edit_section']>, host, callId);
     case 'upsert_page_with_sections':
       return runUpsert(args as z.infer<typeof UPSERT_ARGS>, host, callId, (host.macros ??= newMacroMemory()));
     case 'upsert_managed_component':
@@ -404,6 +417,9 @@ async function runTool(
     case 'update_theme_release':
       return runUpdateThemeRelease(args as z.infer<typeof UPDATE_THEME_RELEASE_ARGS>, host, callId);
     case 'set_selected_style':
+    case 'set_selected_button':
+    case 'set_selected_colors':
+    case 'stack_selected_grid':
     case 'set_selected_text':
     case 'update_selected_props':
     case 'edit_selected_list':

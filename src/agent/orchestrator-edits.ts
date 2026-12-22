@@ -3,14 +3,17 @@ import { type FormRoutingGrant, formRoutingReview } from '@engine/form-routing';
 import { guestEditProblem } from '@engine/guest-edits';
 import { contentModeRefusal } from '@pipeline/content-mode';
 import { developerModeCheck } from '@pipeline/developer-mode';
-import type { ChatMessage } from '@shared/api';
+import { type ChatMessage, turnSteers } from '@shared/api';
 import { maskCode } from '@shared/chat-mentions';
 import { checkEditBatch } from '@shared/live/capabilities';
 import { withoutNoteFeedback } from '@shared/live/notes';
 import type { EditOperation, ToolError } from '@shared/ops';
 import type { ProjectState } from '@shared/types';
-import { asksDecorative, newlyDecorative } from './alt-text';
+import { asksDecorative, captionInsteadOfAlt, newlyDecorative } from './alt-text';
 import { assetUseLoss } from './asset-removal';
+import { misplacedDestination, misplacedButton, misplacedHeading, misplacedListEntry } from './local-buttons';
+import { approveLocalChanges } from './local-review';
+import { approvePageRemoval } from './page-removal';
 import { checksReached } from './preview-check';
 import { pagesTouched } from './report';
 import { type AuthorityGrants, type RequestedScope, authorityCheck, authorityLabel, requestedAuthority } from './scope';
@@ -87,8 +90,26 @@ export async function applyChange(
   // Nothing in this run can get past these: no corrected call would be applied.
   if (ask) return refused(attempt, 'SCOPE_MISMATCH', READ_ONLY_REFUSAL, false);
   if (signal.aborted) return refused(attempt, 'CANCELLED', 'Canceled', false);
+  // Asked to stop and keep what is finished (#6943): nothing new is begun. A call whose first change has landed makes the
+  // rest of it, so nothing is kept half made.
+  const heldBack = () => attempt.keepAsked && session.revision === attempt.callRevision;
+  if (heldBack()) return refused(attempt, 'CANCELLED', 'Canceled', false);
+  // From here the run may have something to keep, the links the app connects itself included.
+  attempt.run.acted = true;
   // A request that restored a saved version has let go of the project: that restore was its change (#1947).
   if (attempt.restored) return refused(attempt, 'CONFLICT', restoredNothingMore(attempt.restored), false);
+  // A different tool must not turn a failed link change into a label change either.
+  const labels = attempt.macros.protectedButtonLabels;
+  if (
+    labels &&
+    operations.some(
+      (op) =>
+        (op.type === 'instance.setProp' || op.type === 'instance.resetProp') &&
+        op.owner.kind === 'page' &&
+        labels.some((key) => key.pageId === op.owner.id && key.nodeId === op.nodeId && key.label === op.prop)
+    )
+  )
+    return refused(attempt, 'INVALID_ARGUMENT', 'Changing a button label does not change its destination. Leave its words alone.', false);
   // Asset records are created only by the verified importer, never by the model.
   if (operations.some((o) => o.type === 'asset.add' || o.type === 'asset.relink'))
     return refused(
@@ -206,7 +227,7 @@ export async function applyChange(
         : attempt.authority.kind === 'page'
           ? `This request is limited to ${attempt.authority.label}: its sections and its own settings.`
           : attempt.authority.kind === 'entry'
-            ? `This request was sent with ${attempt.authority.label} open, so changes are limited to its words and details, filed under categories it already has.`
+            ? `This request was sent with ${attempt.authority.label} open, so changes are limited to its words, details and address, filed under categories it already has.`
             : attempt.authority.kind === 'template'
               ? `This request was sent with ${attempt.authority.label} open, so changes are limited to it: its sections and elements, not a page, the header or footer, or the collection's fields and entries.`
               : `This request was sent with ${limit} selected, so changes are limited to it.`;
@@ -240,6 +261,54 @@ export async function applyChange(
       true,
       'This would change more than the assistant set out to change, so nothing was changed.'
     );
+  if (
+    !attempt.delegation &&
+    session.revision === expectedRevision &&
+    !turnSteers(attempt.msg).length &&
+    !attempt.msg.questions?.length &&
+    captionInsteadOfAlt(maskCode(attempt.userMsg.text), operations)
+  )
+    return refused(
+      attempt,
+      'INVALID_ARGUMENT',
+      'That would display the requested alt text as a caption. Nothing changed. Edit the image’s alt field, keeping the asset and its caption. For example, use image.alt when offered.',
+      true
+    );
+  if (
+    attempt.toolCaps.sectionEdits &&
+    !delegation &&
+    !attempt.selected &&
+    (attempt.authority.kind === 'page' || attempt.authority.kind === 'site') &&
+    expectedRevision === session.revision
+  ) {
+    const text = maskCode(attempt.userMsg.text);
+    const conflict =
+      misplacedDestination(session.state, text, operations) ??
+      misplacedButton(session.state, text, operations) ??
+      misplacedHeading(session.state, text, operations) ??
+      misplacedListEntry(session.state, text, operations);
+    if (conflict) return refused(attempt, 'INVALID_ARGUMENT', conflict, true);
+  }
+  // Drafting a page silently strands links and bypasses the removal review.
+  // A declined deletion must not turn into a draft on a subsequent round either.
+  if (operations.some((op) => op.type === 'page.update' && op.draft === true && attempt.retainedPages.has(op.pageId)))
+    return refused(attempt, 'SCOPE_MISMATCH', 'The author kept that page. Leave its publication status unchanged.', false);
+  if (
+    attempt.removalTarget &&
+    operations.some((op) => op.type === 'page.update' && op.draft === true && op.pageId === attempt.removalTarget)
+  )
+    return refused(
+      attempt,
+      'INVALID_ARGUMENT',
+      'A draft does not delete the page or redirect any links. Nothing was changed. Use delete_page with pageId and the requested replacementPageId. For a redirect from its published address use keepAddress true. Studio will ask the author to confirm.',
+      true
+    );
+  const declined = await approveLocalChanges(attempt, operations, expectedRevision);
+  if (declined) return declined;
+  if (operations.some((op) => op.type === 'page.remove')) {
+    const removal = await approvePageRemoval(attempt, operations, expectedRevision);
+    if (removal) return removal;
+  }
   // The pages the batch will change are measured as they are, before this run reached them, for the preview check.
   const endBaselines = perf ? perf.span('ai.baselines') : NO_SPAN;
   await attempt.preview.beforeApply(
@@ -250,7 +319,7 @@ export async function applyChange(
   );
   endBaselines();
   // Stopped while the preview measured: the batch never lands.
-  if (signal.aborted) return refused(attempt, 'CANCELLED', 'Canceled', false);
+  if (signal.aborted || heldBack()) return refused(attempt, 'CANCELLED', 'Canceled', false);
   const before = session.state;
   const revision = session.revision;
   // Asked as the batch's turn comes and as it is saved: a guest whose access has gone since lands nothing, and no

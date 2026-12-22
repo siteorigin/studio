@@ -22,7 +22,7 @@ import { lockPins } from '../packs/kept-releases';
 import type { ExportHistory } from '../export-history';
 import type { ProjectSession, AiTurnCommitted } from '../project/session';
 import { MANIFEST_FILE } from '../project/documents';
-import { frozen } from '@engine/draft';
+import { frozen } from '@shared/frozen';
 import { releaseMediaWorkers } from '../project/assets';
 import { stopPostReads } from '../posts-import/process';
 import { stopSourceSyncs } from '../sources/process';
@@ -374,6 +374,8 @@ export class ProjectLifecycle {
       if (this.peers.previewStage.stage) this.peers.previewStage.syncStage(session);
       else this.peers.previewStage.notifyPreview(ev.revision);
       this.peers.snapshots.broadcast();
+      // Published another way now: the target that way is read (#6991).
+      this.peers.exports.deploymentMaybeChanged(session);
       // An import, a relink, an undo or an outside edit of the library may name files that are, or are not, there.
       if (ev.changedDocs.includes('siteorigin/assets.json')) void this.peers.external.checkAssetFiles(session);
       // Images still waiting for their copies are made once the project can take them (after a conflict is settled, say).
@@ -665,6 +667,7 @@ export class ProjectLifecycle {
     if (this.context.session === s) this.context.session = null;
     // No backup is made of it from here, and one being made is called off (its copy of the files is already done).
     this.peers.backups.detach(s);
+    this.peers.assets.autoAlt?.detach(s);
     if (this.peers.hosting.formerOffer?.s === s) this.peers.hosting.formerOffer = null;
     // Its notes go with it: a change to them still being made ends as it would, but tells nobody (noteChange).
     if (this.peers.notes.notesStore?.session === s) this.peers.notes.notesStore = null;
@@ -715,8 +718,6 @@ export class ProjectLifecycle {
       // A preview at rest went with the project.
       this.peers.runtime.previewRest = 'none';
       this.peers.snapshots.shared = null;
-      // Nor which saved versions it matched, nor its documents' hashes (#4216).
-      this.peers.snapshots.versionMatch.forget();
       // The editor's copy is let go of before the editor is told, so a send that fails cannot keep it.
       this.peers.snapshots.forgetEditorCopy();
       this.context.send('project:closed');

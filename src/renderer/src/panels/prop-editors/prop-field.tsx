@@ -11,6 +11,7 @@ import type { TableEdit } from '@engine/table';
 import { formDestinationProp } from '@engine/fresh-site';
 import { TableEditor } from '../TableEditor';
 import {
+  pairedWords,
   type FieldAction,
   type LinkPairs,
   type ListFill,
@@ -39,12 +40,17 @@ function PropFieldBody({
   openItem,
   label,
   hint,
+  fieldHint,
   annotate,
   hiddenFields,
   lastFields,
   itemField,
   linkPairs,
+  linkWords,
+  fieldLinks,
   error,
+  warning,
+  fieldWarning,
   action,
   place,
   everywhere,
@@ -85,6 +91,8 @@ function PropFieldBody({
   label?: string;
   /** For a scalar: what to say under it in place of the schema's description. */
   hint?: ReactNode;
+  /** What is said quietly under one field of an object property. */
+  fieldHint?: (field: string) => ReactNode;
   /** For a list: what to say about each item, such as the key a form field is sent under. */
   annotate?: (item: ListItem, index: number) => ListItemNotes | undefined;
   /** For a list: the fields of an item that do nothing for it (a form field's choices while it asks for text). */
@@ -96,6 +104,9 @@ function PropFieldBody({
   linkPairs?: LinkPairs;
   /** For a single field: a problem to show under it, and a fix for it. */
   error?: string;
+  /** For a link: what its button has yet to do (see ScalarField), and the same for a link field of an object. */
+  warning?: string;
+  fieldWarning?: (field: string) => string | undefined;
   action?: FieldAction;
   /** For a list: the placement it belongs to, so the item open here is revealed on the page (see lib/reveal). */
   place?: ListPlace;
@@ -138,6 +149,9 @@ function PropFieldBody({
   tooLong?: (text: string) => string | undefined;
   /** For an image: why a picture in it needs no description (see ImageEditor). */
   undescribed?: string;
+  /** For a link, and an object's link fields: where their words are (see propWords). */
+  linkWords?: string;
+  fieldLinks?: LinkPairs;
 }) {
   // Any feed set at all, even a hand-edited one this version does not have, is never offered as items to write.
   if (schema.type === 'list' && schema.feed !== undefined)
@@ -202,6 +216,9 @@ function PropFieldBody({
           error={error ?? refused?.({}) ?? missingNote(schema, value)}
           action={action}
           refused={refused && ((field) => refused({ field }))}
+          fieldHint={fieldHint}
+          fieldWarning={fieldWarning}
+          fieldLinks={fieldLinks}
         />
       </FieldHome>
     );
@@ -215,6 +232,7 @@ function PropFieldBody({
       label={label}
       hint={hint}
       error={refused?.({}) ?? error}
+      warning={warning}
       action={action}
       everywhere={everywhere}
       template={template}
@@ -224,6 +242,7 @@ function PropFieldBody({
       onRevert={onRevert}
       tooLong={tooLong}
       undescribed={undescribed}
+      linkWords={linkWords}
     />
   );
   const shown =
@@ -309,7 +328,10 @@ function ObjectEditor({
   everywhere,
   error,
   action,
-  refused
+  refused,
+  fieldHint,
+  fieldWarning,
+  fieldLinks
 }: {
   name: string;
   schema: ObjectProp;
@@ -321,6 +343,9 @@ function ObjectEditor({
   error?: string;
   action?: FieldAction;
   refused?: (field: string) => string | undefined;
+  fieldHint?: (field: string) => ReactNode;
+  fieldWarning?: (field: string) => string | undefined;
+  fieldLinks?: LinkPairs;
 }) {
   const v = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : schema.default;
   const errorId = useId();
@@ -342,11 +367,14 @@ function ObjectEditor({
               state={state}
               everywhere={everywhere}
               error={refused?.(key)}
+              hint={fieldHint?.(key)}
+              warning={fieldWarning?.(key)}
+              linkWords={pairedWords(fieldLinks, schema.fields, { ...schema.default, ...v }, key)}
             />
           </FieldHome>
         </div>
       ))}
-      {/* A problem with the object as a whole, such as a button whose link is missing, and its fix. */}
+      {/* A problem with the object as a whole, such as a button whose link doesn't work, and its fix. */}
       {error && (
         <div className="field-error" id={errorId}>
           {error}

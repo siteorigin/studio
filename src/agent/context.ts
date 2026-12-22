@@ -1,4 +1,6 @@
 import { axesOf, selectedVariants } from '@shared/variants';
+import { contentModeOn } from '@shared/content-mode';
+import { collectionIndexAt, publishedEntryAt } from '@shared/inspect-target';
 import { collectionEntryType } from '@shared/entry-structured-data';
 import { storedBrowse } from '@shared/collection-browse';
 import { archiveDatesOf, archiveSortOf } from '@shared/archive-sort';
@@ -39,7 +41,9 @@ import { isDraftPage } from '@engine/published-state';
 import { publishedState } from '@engine/published-state';
 import { effectiveTokens } from '@engine/effective-tokens';
 import { staticHtmlReason, staticHtmlVerdict } from '@generator/static-pages';
-import { hasDarkPalette } from '@shared/color-scheme';
+import { hasDarkPalette, resolvedCss } from '@shared/color-scheme';
+import { parseColor } from '@shared/color';
+import { relativeLuminance } from '@shared/contrast';
 import { familyUses, projectFontFamilies } from '@shared/fonts';
 import { catalogueEntries, findTheme, getTheme, siteTheme, type OnTheme } from '@catalogue/index';
 import { hasCollections } from '@shared/entry-feed';
@@ -92,7 +96,7 @@ import { normalizeRoute } from '@shared/routes';
 import { seoText, siteNoindex } from '@shared/seo';
 import { holdingMode, holdingNoindex, holdingText, passwordProtected, sitePassword } from '@shared/site-visibility';
 import { themeUpdateNote, themeUpdatesSummary } from './theme-update';
-import { codePartReach, type CodePartTexts } from './scope';
+import { codePartReach, hasEditableAlt, type CodePartTexts } from './scope';
 import { selectionScrollMotionPlace } from './selection';
 import type { Diagnostic } from '@pipeline/validate';
 import { directDependencies } from '@engine/definitions';
@@ -154,13 +158,13 @@ export function summarizeTable(t: unknown, pages: RichPages, budget = TABLE_TEXT
 /**
  * A placement's props as the AI reads them. Every value it shows is included, its definition's default when the
  * placement has none of its own, so a table's rows can be addressed by ID. `full` keeps other values whole and a table whole
- * unless it is very large; otherwise values are summarized.
+ * unless it is very large. A targeted 'section' read expands strings and list rows while keeping rich text in markdown.
  */
 export function agentProps(
   def: ComponentDefinition | undefined,
   props: Record<string, unknown>,
   pages: RichPages,
-  full = false,
+  full: boolean | 'section' = false,
   defaults = true
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -170,34 +174,52 @@ export function agentProps(
   let room = TABLE_FULL_CHARS;
   const table = (v: unknown) => {
     const size = JSON.stringify(v ?? null).length;
-    if (full && size <= room) return ((room -= size), v);
+    if (full === true && size <= room) return ((room -= size), v);
     return summarizeTable(v, pages, TABLE_TEXT_BUDGET / Math.max(1, tables));
   };
+  const shown = (v: unknown) => (full === true ? v : summarizeValue(v, pages, 1, full === 'section'));
   for (const [k, v] of Object.entries(props))
-    out[k] = Object.hasOwn(schemas, k) && schemas[k].type === 'table' && !isBinding(v) ? table(v) : full ? v : summarizeValue(v, pages, 1);
+    out[k] = Object.hasOwn(schemas, k) && schemas[k].type === 'table' && !isBinding(v) ? table(v) : shown(v);
   // A placement without a value of its own shows its component's current default (#2831). A design read as stored
   // (`defaults` false) leaves them out, so writing it back keeps them following the default.
   for (const [k, schema] of Object.entries(schemas)) {
     if (Object.hasOwn(props, k) || (schema.type === 'list' && schema.feed)) continue;
     if (schema.type === 'table') out[k] = table(schema.default);
-    else if (defaults) out[k] = full ? schema.default : summarizeValue(schema.default, pages, 1);
+    else if (defaults) out[k] = shown(schema.default);
   }
   return out;
 }
 
+/** A collection replaces manual rows until disconnected. Never describe the
+ * dormant rows as page content or suggestion targets. */
+export function placementProps(
+  def: ComponentDefinition | undefined,
+  node: InstanceNode,
+  pages: RichPages,
+  full: boolean | 'section' = false
+): Record<string, unknown> {
+  const result = agentProps(def, node.props, pages, full);
+  for (const key of Object.keys(node.listSources ?? {})) delete result[key];
+  return result;
+}
+
 /** The properties a placement shows its component's default for, and follows when it changes (#2831). */
-export function inheritedProps(def: ComponentDefinition | undefined, props: Record<string, unknown>): string[] {
+export function inheritedProps(
+  def: ComponentDefinition | undefined,
+  props: Record<string, unknown>,
+  sources?: InstanceNode['listSources']
+): string[] {
   if (!def) return [];
   return Object.entries(def.properties)
-    .filter(([k, schema]) => !Object.hasOwn(props, k) && !(schema.type === 'list' && schema.feed))
+    .filter(([k, schema]) => !Object.hasOwn(props, k) && !(schema.type === 'list' && (schema.feed || Object.hasOwn(sources ?? {}, k))))
     .map(([k]) => k);
 }
 
 /** Rich text longer than this is summarized as a preview; inspect_element with a prop reads it whole. */
 const RICH_SUMMARY_CHARS = 1200;
 
-function summarizeValue(v: unknown, pages: RichPages, depth = 0): unknown {
-  if (typeof v === 'string') return clip(v, 220);
+function summarizeValue(v: unknown, pages: RichPages, depth = 0, expand = false): unknown {
+  if (typeof v === 'string') return expand ? v : clip(v, 220);
   if (Array.isArray(v)) {
     // Rich text reads as the same short text form the tools accept.
     if (v.length && v.every(isRichBlock)) {
@@ -216,13 +238,13 @@ function summarizeValue(v: unknown, pages: RichPages, depth = 0): unknown {
     const choices = v.every(
       (x) => !!x && typeof x === 'object' && typeof x.id === 'string' && typeof x.label === 'string' && typeof x.value === 'string'
     );
-    if (choices) return v.map((x) => summarizeValue(x, pages, depth + 1));
+    if (choices || (expand && depth === 1)) return v.map((x) => summarizeValue(x, pages, depth + 1, expand));
     if (depth > 2) return `[${v.length} items]`;
     return v.slice(0, 12).map((x) => summarizeValue(x, pages, depth + 1));
   }
   if (v && typeof v === 'object') {
     const out: Record<string, unknown> = {};
-    for (const [k, x] of Object.entries(v)) out[k] = summarizeValue(x, pages, depth + 1);
+    for (const [k, x] of Object.entries(v)) out[k] = summarizeValue(x, pages, depth + 1, expand);
     return out;
   }
   return v;
@@ -535,6 +557,21 @@ export function pageIdFor(state: ProjectState, ref: string): string | null {
 }
 
 /**
+ * The page a preview tool can measure. A published entry or index uses its public route for
+ * measurements and the collection's layout for diagnostics. Where an index occupies a draft
+ * page's route, the address means the index and the page ID still means the draft.
+ */
+export function previewTargetFor(state: ProjectState, ref: string): { pageId: string; owner: OwnerRef; entryId?: string } | null {
+  const index = collectionIndexAt(state, ref);
+  const page = pageIdFor(state, ref);
+  if (page && !(index && state.pages[page].route.toLowerCase() === index.route.toLowerCase()))
+    return { pageId: page, owner: { kind: 'page', id: page } };
+  const entry = publishedEntryAt(state, ref);
+  if (entry) return { pageId: entry.route, owner: { kind: 'template', id: entry.collection.settings.id }, entryId: entry.entry.id };
+  return index ? { pageId: index.route, owner: { kind: 'archive', id: index.collectionId } } : null;
+}
+
+/**
  * The not-found page's search box and recovery links, once the author has set either: whether the box was asked for
  * and the page it sends words to (null while no published page runs the site's search, so the box is left out), and
  * each link's label and target.
@@ -674,7 +711,19 @@ export function pageIndex(state: ProjectState, offset = 0, query = '') {
     items.push(page);
   }
   const next = offset + items.length;
-  return { total: ids.length, offset, items, ...(next < ids.length ? { nextOffset: next } : {}) };
+  // Collection routes are outside pageOrder. Repeating this search can never find them.
+  return {
+    total: ids.length,
+    offset,
+    items,
+    ...(next < ids.length ? { nextOffset: next } : {}),
+    ...(hasCollections(state)
+      ? {
+          scope:
+            'Ordinary pages only. For collection routes use read_project without sections. For an entry’s own route, when available, use read_collection_entry.'
+        }
+      : {})
+  };
 }
 
 export function projectSummary(state: ProjectState, revision: number, current?: string) {
@@ -813,6 +862,12 @@ export function withThemeUpdates(
   return u ? { themeUpdates: u } : {};
 }
 
+function numberLimits({ min, max }: { min?: number; max?: number }) {
+  return min !== undefined || max !== undefined
+    ? { numberRange: { ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) } }
+    : {};
+}
+
 /** A collection's custom field as the assistant reads it: its type, label, and what it takes (options, the collection it names). */
 function collectionFieldSummary(name: string, f: CollectionFieldSchema) {
   // A document edited by hand can hold anything: what cannot be read is left out, never read as a field.
@@ -830,6 +885,7 @@ function collectionFieldSummary(name: string, f: CollectionFieldSchema) {
         }
       : {}),
     ...(f.type === 'reference' ? { collection: f.collection, ...(f.multiple ? { multiple: true } : {}) } : {}),
+    ...(f.type === 'number' ? numberLimits(f) : {}),
     // A date that holds a time of day too (#4228): "YYYY-MM-DDTHH:MM", and helpers.dateTime in a converter.
     ...(f.type === 'date' && f.time === true ? { time: true } : {}),
     // A list's rows: what one is called, its limits, and each cell by name (its entry's rows are read with read_collection_entry).
@@ -846,6 +902,7 @@ function collectionFieldSummary(name: string, f: CollectionFieldSchema) {
                     name: cell,
                     type: c.type,
                     label: c.label,
+                    ...(c.type === 'number' ? numberLimits(c) : {}),
                     ...(c.required ? { required: true } : {}),
                     ...(c.type === 'enum'
                       ? {
@@ -1072,6 +1129,9 @@ export function compactNode(state: ProjectState, tree: NodeTree, id: string, dep
   if (Array.isArray(n.stylePresets) && n.stylePresets.length) base.stylePresets = n.stylePresets;
   // Its own data-* attributes (#5390), which scripts and tests find it by.
   if (n.dataAttributes && Object.keys(n.dataAttributes).length) base.dataAttributes = n.dataAttributes;
+  // A bound field can also decide whether a card or part of it is shown.
+  if (n.when) base.when = n.when;
+  if (n.unless) base.unless = n.unless;
   switch (n.kind) {
     case 'instance': {
       const def = state.components[n.definitionId];
@@ -1081,9 +1141,10 @@ export function compactNode(state: ProjectState, tree: NodeTree, id: string, dep
       base.definitionId = n.definitionId;
       if (def?.owner === 'project') base.projectOwned = true;
       if (def?.variantAxes) base.variants = selectedVariants(def, n.variants);
-      base.props = agentProps(def, n.props, state.pages);
+      base.props = placementProps(def, n, state.pages);
+      if (n.listSources) base.listSources = n.listSources;
       // Shown from the component's default: instance.resetProp puts a property the placement set back on it.
-      const inherits = inheritedProps(def, n.props);
+      const inherits = inheritedProps(def, n.props, n.listSources);
       if (inherits.length) base.inheritsDefault = inherits;
       if (n.overrides) base.styleOverrides = n.overrides;
       if (n.itemOverrides) base.itemStyleOverrides = n.itemOverrides;
@@ -1117,6 +1178,8 @@ export function compactNode(state: ProjectState, tree: NodeTree, id: string, dep
     case 'element':
       base.kind = 'element';
       base.tag = n.tag;
+      if (n.link !== undefined) base.link = n.link;
+      if (n.collapseEmpty) base.collapseEmpty = true;
       if (n.carousel) base.carousel = true;
       if (n.interactionGroup) base.interactionGroup = true;
       if (n.overlay) base.overlay = n.overlay;
@@ -1127,12 +1190,19 @@ export function compactNode(state: ProjectState, tree: NodeTree, id: string, dep
       if (n.scrollMotion) base.scrollMotion = n.scrollMotion;
       if (n.appearFrom) base.appearFrom = n.appearFrom;
       if (n.appearDelay !== undefined) base.appearDelay = n.appearDelay;
-      if (depth < 5) base.children = n.children.map((c) => compactNode(state, tree, c, depth + 1));
+      break;
+    case 'repeat':
+      base.kind = 'repeat';
+      base.list = n.list;
+      if (n.filter) base.filter = n.filter;
+      if (n.appearStagger === true) base.appearStagger = true;
       break;
     case 'text':
       base.kind = 'text';
       base.tag = n.tag;
       base.text = isBinding(n.text) ? n.text : summarizeValue(n.text, state.pages);
+      if (n.datetime !== undefined) base.datetime = n.datetime;
+      if (n.rich) base.rich = true;
       // Where its words lead as a whole (a linked heading): set or cleared with node.setContent or node.setBinding "link".
       if (n.link !== undefined) base.link = n.link;
       if (n.appear) base.appear = n.appear;
@@ -1147,8 +1217,20 @@ export function compactNode(state: ProjectState, tree: NodeTree, id: string, dep
       if (n.appear) base.appear = n.appear;
       if (n.appearDelay !== undefined) base.appearDelay = n.appearDelay;
       break;
+    case 'icon':
+    case 'divider':
+      base.kind = n.kind;
+      if (n.icon !== undefined) base.icon = n.icon;
+      if (n.kind === 'icon' && n.ariaLabel !== undefined) base.ariaLabel = n.ariaLabel;
+      if (n.kind === 'divider' && n.shape) base.shape = n.shape;
+      if (n.styles) base.styles = n.styles;
+      break;
     case 'link':
       base.kind = 'button';
+      if (n.styles) base.styles = n.styles;
+      if (n.icon !== undefined) base.icon = n.icon;
+      if (n.iconPosition !== undefined) base.iconPosition = n.iconPosition;
+      if (n.ariaLabel !== undefined) base.ariaLabel = n.ariaLabel;
       base.label = n.label;
       base.link = n.link;
       base.appearance = n.appearance;
@@ -1159,8 +1241,12 @@ export function compactNode(state: ProjectState, tree: NodeTree, id: string, dep
       break;
     default:
       base.kind = n.kind;
-      // A list whose items' entrances start one after another.
-      if (n.kind === 'repeat' && n.appearStagger === true) base.appearStagger = true;
+  }
+  // A repeat has one row template, regardless of list size. Follow it just like a container,
+  // keeping the IDs at the depth limit for a focused read_layout or read_page.
+  if (n.kind === 'element' || n.kind === 'repeat') {
+    if (depth < 5) base.children = n.children.map((c) => compactNode(state, tree, c, depth + 1));
+    else if (n.children.length) base.childIds = n.children;
   }
   return owner && depth === 0 ? { ...base, ...entranceSummary(state, owner, n) } : base;
 }
@@ -1235,7 +1321,7 @@ export function layoutDetail(
     // The entry layout shows one entry, which its elements read with { $entry: field }; the index lists entries.
     layout:
       owner.kind === 'archive'
-        ? `the index of ${text(c.settings.name) || owner.id}: a collection loop over { "$archive": true } repeats once for each entry the page lists`
+        ? `The index of ${text(c.settings.name) || owner.id}. Studio supplies the H1 and any enabled browse controls above these sections. Controls require entries and usable options. A collection loop over { "$archive": true } repeats once per listed entry. With no entries a custom loop renders nothing. Only a ready-made index adds the archiveEmpty message.`
         : `every ${text(c.settings.singularName) || text(c.settings.name) || owner.id} entry's page`,
     sections: tree.rootIds.map((id) => compactNode(state, tree, id, 0, owner))
   };
@@ -1599,6 +1685,12 @@ export function componentDetail(def: ComponentDefinition) {
     kind: def.kind,
     owner: def.owner,
     properties: propSchemaSummary(def.properties),
+    ...(def.kind === 'code'
+      ? {
+          styleLimit:
+            'Use only the listed part IDs for placement styles. A property may have no part. Nested text can override inherited styles.'
+        }
+      : {}),
     parts: Object.fromEntries(
       Object.entries(def.parts).map(([k, p]) => {
         const list = repeatedPartList(def, k);
@@ -1848,6 +1940,114 @@ export function catalogueIndex(theme: string | OnTheme) {
   });
 }
 
+/** The internal name of the only scheme says nothing about the brightness of its colors. */
+export function singlePalette(state: ProjectState) {
+  if (hasDarkPalette(state.tokens)) return {};
+  const tokens = effectiveTokens(state);
+  const background = resolvedCss(tokens, 'color.background');
+  const text = resolvedCss(tokens, 'color.text');
+  const bg = background && parseColor(background);
+  const fg = text && parseColor(text);
+  const contrast = fg && bg && fg.a === 1 && bg.a === 1 ? relativeLuminance(fg) - relativeLuminance(bg) : 0;
+  return {
+    palette: {
+      mode: 'single',
+      background,
+      text,
+      ...(contrast ? { appearance: contrast > 0 ? 'Lighter text on a darker background' : 'Darker text on a lighter background' } : {}),
+      note: 'This is the only palette. Describe its actual colors. A section can override them.'
+    }
+  };
+}
+
+/** Keep a question about the palette out of the placement and site-settings
+ * lookups. Use actual token IDs and labels, including a renamed Primary text. */
+export function paletteLookup(state: ProjectState, request: string) {
+  if (
+    contentModeOn(state) ||
+    !/\b(?:(?:site(?:-wide)?|brand|theme|shared|global) colou?rs?|site styles|primary text|colou?rs? (?:on|across|for) (?:the |my )?(?:whole|entire) site)\b/i.test(
+      request
+    )
+  )
+    return;
+  const tokens = effectiveTokens(state).filter((t) => t.group === 'color');
+  const target = { kind: 'colors', scheme: 'light' };
+  const dual = hasDarkPalette(state.tokens);
+  // A shared color can have the same label as an Inspector control. Offer
+  // a complete destination only for a unique label in one known palette.
+  const words = (s: string) =>
+    s
+      .normalize('NFC')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
+  const query = ' ' + words(request) + ' ';
+  const matches = tokens.filter(({ label }) => {
+    const term = words(label);
+    return term.includes(' ') && query.includes(' ' + term + ' ');
+  });
+  const named = matches.length === 1 && !dual ? matches[0] : undefined;
+  return {
+    ...singlePalette(state),
+    note:
+      'Edit shared colors in Site styles, Colors. Changing a color affects every use. A section can have its own override. Use locate_field with the palette target for a link.' +
+      (named
+        ? ' For the named color, call locate_field with namedTarget. Give the exact path it returns.'
+        : ' For an individual color also supply its token ID.'),
+    target,
+    ...(named ? { namedTarget: { ...target, token: named.id } } : {}),
+    ...(dual ? { otherTarget: { ...target, scheme: 'dark' } } : {}),
+    tokens: Object.fromEntries(tokens.slice(0, 24).map(({ id, label }) => [id, label])),
+    ...(tokens.length > 24 ? { more: true } : {})
+  };
+}
+
+/** Current Inspector controls, separate from content fields and from computed CSS. */
+export function placementAppearance(state: ProjectState, node: InstanceNode) {
+  const def = state.components[node.definitionId];
+  const active = selectedVariants(def, node.variants);
+  const variants = Object.fromEntries(
+    axesOf(def).map(([id, axis]) => [
+      id,
+      {
+        label: axis.label,
+        selected: active[id],
+        choices: Object.fromEntries(Object.entries(axis.options).map(([value, option]) => [value, option.label]))
+      }
+    ])
+  );
+  const parts = Object.values(def.parts);
+  const labels = (control: string) => parts.filter((p) => p.styleControls?.some((c) => c === control)).map((p) => p.label);
+  const overrides = Object.entries(def.parts).flatMap(([key, part]) => {
+    const { background, color } = node.overrides?.[key]?.base ?? {};
+    return background === undefined && color === undefined ? [] : [{ part: part.label, background, color }];
+  });
+  return {
+    variants,
+    ...singlePalette(state),
+    editable: !contentModeOn(state) && !node.locked,
+    sectionTextColor: !!def.parts.root?.styleControls?.includes('color'),
+    backgroundParts: labels('background'),
+    textColorParts: labels('color'),
+    partIds: Object.fromEntries(
+      Object.entries(def.parts)
+        .filter(([, part]) => part.styleControls?.some((key) => key === 'color' || key === 'background'))
+        .map(([key, part]) => [key, part.label])
+    ),
+    allSizesColorOverrides: overrides,
+    note: [
+      ...(variants.tone ? ['Tone is a preset for this placement. Its colors depend on the theme and palette.'] : []),
+      contentModeOn(state) || node.locked
+        ? 'Design controls are protected in this selection.'
+        : 'Choose Inspect, All sizes, Appearance. Background and Text color on the listed parts work with Developer mode off.',
+      ...(labels('color').length && !def.parts.root?.styleControls?.includes('color')
+        ? ['There is no single Text color for the whole section. Choose each text part separately.']
+        : []),
+      'A Custom value affects this placement. Site styles change every use of a shared color. These are saved controls, not computed styles.'
+    ].join(' ')
+  };
+}
+
 /**
  * The site's tokens as the assistant reads them. On a site with a dark palette, each colour also says its value
  * there (`darkValue`) and whether that is its own (`darkOverridden`) or its light value shown again.
@@ -1869,9 +2069,9 @@ export function tokensSummary(state: ProjectState) {
 const SELECTED_FULL_CHARS = 6000;
 
 /** The selected element's own content, in full unless it is very large: this is what the edit works from. */
-function selectedProps(def: ComponentDefinition | undefined, props: Record<string, unknown>, pages: RichPages): unknown {
-  const shown = agentProps(def, props, pages, true);
-  return JSON.stringify(shown).length <= SELECTED_FULL_CHARS ? shown : agentProps(def, props, pages);
+function selectedProps(def: ComponentDefinition | undefined, node: InstanceNode, pages: RichPages): unknown {
+  const shown = placementProps(def, node, pages, true);
+  return JSON.stringify(shown).length <= SELECTED_FULL_CHARS ? shown : placementProps(def, node, pages);
 }
 
 /**
@@ -1895,7 +2095,7 @@ export function selectionAbridged(state: ProjectState, target: { owner: OwnerRef
         richTextToMarkdown(s.default as never, state.pages).length > RICH_SUMMARY_CHARS) ||
       (s.type === 'string' && typeof s.default === 'string' && s.default.length > 220);
     if (Object.entries(def?.properties ?? {}).some(([k, s]) => !Object.hasOwn(n.props, k) && long(s))) return true;
-    return JSON.stringify(agentProps(def, n.props, state.pages, true)).length > SELECTED_FULL_CHARS;
+    return JSON.stringify(placementProps(def, n, state.pages, true)).length > SELECTED_FULL_CHARS;
   }
   if (n?.kind === 'text' && !isBinding(n.text)) return JSON.stringify(summarizeValue(n.text, state.pages)) !== JSON.stringify(n.text);
   return false;
@@ -1903,6 +2103,17 @@ export function selectionAbridged(state: ProjectState, target: { owner: OwnerRef
 
 /** A field read whole, a part at a time: the most characters (as they are escaped in a tool result) in one part. */
 const FIELD_PART_CHARS = 8000;
+
+/** A page owns sections directly. Guessing a DOM root repeatedly cannot find a style target. */
+export function missingNodeMessage(tree: NodeTree, owner: OwnerRef, nodeId: string): string {
+  const missing = `No node "${nodeId}".`;
+  if (owner.kind !== 'page') return missing;
+  if (/[.:#]/.test(nodeId))
+    return `${missing} For a component use its placement nodeId from read_page. Read a list field with prop, itemId and field. Only listed parts can be styled by partId. Do not combine IDs.`;
+  const roots = tree.rootIds.slice(0, 8);
+  const sections = roots.length ? `Section IDs include ${roots.join(', ')}.` : 'This page has no sections yet.';
+  return `${missing} There is no editable page or body node. ${sections} Use read_page without nodeId to find the page's elements. Style sections individually. Site tokens affect other pages too.`;
+}
 
 export interface FieldRef {
   owner: OwnerRef;
@@ -1930,18 +2141,51 @@ export function readField(
     return { ok: false, message: (e as Error).message };
   }
   const node = Object.hasOwn(tree.nodes, ref.nodeId) ? tree.nodes[ref.nodeId] : undefined;
-  if (!node) return { ok: false, message: `No node "${ref.nodeId}".` };
+  if (!node) return { ok: false, message: missingNodeMessage(tree, ref.owner, ref.nodeId) };
+  const def = node.kind === 'instance' ? state.components[node.definitionId] : undefined;
+  if (ref.prop === 'styles' && !Object.hasOwn(def?.properties ?? {}, 'styles'))
+    return {
+      ok: false,
+      message:
+        'For saved styles, call inspect_element with owner and nodeId alone. Check node.styles where present. This does not include inherited values.'
+    };
   let value: unknown;
   let schema: PropSchema | undefined;
   if (node.kind === 'instance') {
-    const def = state.components[node.definitionId];
     const props = def?.properties ?? {};
     const top = Object.hasOwn(props, ref.prop) ? props[ref.prop] : undefined;
-    if (!top)
+    if (!top) {
+      // The author may have named an Inspector choice, part or color control.
+      // Describe only controls the placement really offers. Never shadow a content
+      // field or present a control as a writable property.
+      if (def && ref.itemId === undefined && ref.field === undefined && ref.offset === undefined) {
+        const axes = axesOf(def);
+        const preset =
+          axes.length &&
+          (ref.prop === 'variants' || axes.some(([id, axis]) => id === ref.prop || axis.prop === ref.prop || axis.label === ref.prop));
+        const control = ref.prop === 'Background' ? 'background' : ref.prop === 'Text color' ? 'color' : ref.prop;
+        const part = Object.entries(def.parts).some(
+          ([id, p]) =>
+            ((control === 'color' || control === 'background') && p.styleControls?.includes(control)) ||
+            ((id === ref.prop || p.label === ref.prop) && (p.styleControls?.includes('background') || p.styleControls?.includes('color')))
+        );
+        if (preset || part)
+          return { ok: true, content: { owner: ref.owner, nodeId: node.id, appearance: placementAppearance(state, node) } };
+      }
+      const [list, field, ...extra] = ref.prop.split('.');
+      const schema = Object.hasOwn(props, list) ? props[list] : undefined;
+      if (!extra.length && field && schema?.type === 'list' && Object.hasOwn(schema.fields, field))
+        return {
+          ok: false,
+          message: `To inspect this field, use prop "${list}", the item's itemId and field "${field}" separately with the placement nodeId. A content field does not imply a style part.`
+        };
       return {
         ok: false,
         message: `"${def?.name ?? 'This component'}" has no property "${ref.prop}". Properties: ${Object.keys(props).join(', ')}`
       };
+    }
+    if (Object.hasOwn(node.listSources ?? {}, ref.prop))
+      return { ok: false, message: `"${ref.prop}" shows collection entries. Read the entries for their current values.` };
     value = Object.hasOwn(node.props, ref.prop) ? node.props[ref.prop] : (top as { default?: unknown }).default;
     schema = top;
     if (ref.itemId !== undefined || ref.field !== undefined) {
@@ -1961,7 +2205,7 @@ export function readField(
     if (!Object.hasOwn(fields, ref.prop))
       return {
         ok: false,
-        message: `This ${node.kind} element has no text field "${ref.prop}".${Object.keys(fields).length ? ` Fields: ${Object.keys(fields).join(', ')}` : ''}`
+        message: `This ${node.kind} has no text field "${ref.prop}".${Object.keys(fields).length ? ` Fields: ${Object.keys(fields).join(', ')}` : ''}`
       };
     value = fields[ref.prop];
   }
@@ -2017,7 +2261,7 @@ export function readField(
 export function describeSelection(
   state: ProjectState,
   ref: ElementRef | null,
-  opts: { operations?: boolean; texts?: CodePartTexts; textFields?: Record<string, string> } = {}
+  opts: { operations?: boolean; texts?: CodePartTexts; textFields?: Record<string, string>; appearance?: boolean } = {}
 ): Record<string, unknown> | null {
   if (!ref) return null;
   const tree: NodeTree | undefined =
@@ -2050,7 +2294,7 @@ export function describeSelection(
   if (!ref.instancePath.length) {
     const node = compactNode(state, tree, ref.nodeId, 0, ref.owner);
     const selected = tree.nodes[ref.nodeId];
-    if (selected?.kind === 'instance') node.props = selectedProps(state.components[selected.definitionId], selected.props, state.pages);
+    if (selected?.kind === 'instance') node.props = selectedProps(state.components[selected.definitionId], selected, state.pages);
     const update = selected?.kind === 'instance' ? themeUpdateNote(state, state.components[selected.definitionId]) : undefined;
     // A selected container that can move with the scroll says what it does now and how it is set (#5055): only then, so
     // nothing is added for any other selection.
@@ -2072,6 +2316,9 @@ export function describeSelection(
       owner: ref.owner,
       nodeId: ref.nodeId,
       node,
+      ...(opts.appearance && selected?.kind === 'instance' && state.components[selected.definitionId]
+        ? { appearance: placementAppearance(state, selected) }
+        : {}),
       ...(variables ? { variables } : {}),
       ...motion,
       ...insideLocked,
@@ -2133,6 +2380,9 @@ export function describeSelection(
   const codeTexts = codeReach
     ? [
         ...(selectedItem !== undefined && codeReach.repeated ? [] : codeReach.props),
+        ...[...(codeReach.imageAlts ?? [])]
+          .filter((k) => inst?.kind === 'instance' && hasEditableAlt(inst.props[k] ?? def?.properties[k]?.default))
+          .map((key) => key + '.alt'),
         ...[...codeReach.itemFields].flatMap(([list, fields]) => [...fields].map((f) => `${list}.${f}`))
       ]
     : [];
@@ -2152,7 +2402,9 @@ export function describeSelection(
     innerNodeId: ref.nodeId,
     itemId: ref.itemPath?.[ref.itemPath.length - 1] ?? null,
     boundTo: binding,
-    ...(inst?.kind === 'instance' ? { currentProps: selectedProps(def, inst.props, state.pages) } : {}),
+    ...(inst?.kind === 'instance'
+      ? { currentProps: selectedProps(def, inst, state.pages), ...(inst.listSources ? { listSources: inst.listSources } : {}) }
+      : {}),
     ...(partLayoutVariables ? { variables: partLayoutVariables } : {}),
     ...(itemReach ? { styleReach: itemReach } : {}),
     ...(feed === 'entries'

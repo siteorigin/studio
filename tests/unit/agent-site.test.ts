@@ -91,6 +91,7 @@ describe('requests that create pages over several steps (#88)', () => {
     const first = await run('Add a Reader requests page');
     expect(first.result).toMatchObject({ unfinished: [{ title: 'Reader requests', route: '/reader-requests/' }] });
     expect(JSON.stringify(events)).toContain('Adding Reader requests page');
+    expect(events.findLast((e) => e.kind === 'message' && e.message?.result)?.message?.text).toBe(first.result?.summary);
   });
 
   it('never calls a request Completed while a page it skipped is missing, and finishes it, link and checks included, on Continue', async () => {
@@ -98,7 +99,7 @@ describe('requests that create pages over several steps (#88)', () => {
     let skipped = {} as { error: { code: string; message: string } };
     let nudge = '';
     let carried = '';
-    const { session, run, adapter } = await setup(
+    const { session, run, adapter, events } = await setup(
       [
         // Staff picks is built; the change that creates Reader requests comes second in the same response.
         () => [
@@ -162,7 +163,12 @@ describe('requests that create pages over several steps (#88)', () => {
     expect(first.result?.summary).toContain('not finished');
     expect(first.result?.summary).toContain('Reader requests (/reader-requests/) was not created');
     expect(first.result?.summary).not.toContain('Both pages are ready');
-    expect(first.result?.checks).toContainEqual({ status: 'issue', text: 'The page Reader requests (/reader-requests/) was not created.' });
+    expect(events.findLast((e) => e.kind === 'message' && e.message?.result)?.message?.text).toBe(first.result?.summary);
+    expect(first.result?.checks).toContainEqual({
+      status: 'issue',
+      text: 'The page Reader requests (/reader-requests/) was not created.',
+      remaining: true
+    });
     expect(pageAt(session.state, '/reader-requests/')).toBeUndefined();
     // What it did build is kept, as one step that says it is partial.
     expect(pageAt(session.state, '/staff-picks/')).toBeDefined();
@@ -227,8 +233,8 @@ describe('requests that create pages over several steps (#88)', () => {
     expect(result?.summary).toContain('nothing was changed');
     expect(result?.summary).toContain('The page Staff picks was not created.');
     expect(result?.checks).toEqual([
-      { status: 'issue', text: 'The page Staff picks was not created.' },
-      { status: 'issue', text: 'The page Reader requests (/reader-requests/) was not created.' }
+      { status: 'issue', text: 'The page Staff picks was not created.', remaining: true },
+      { status: 'issue', text: 'The page Reader requests (/reader-requests/) was not created.', remaining: true }
     ]);
     const next = await run('Make the headings bigger');
     expect(adapter.requests).toHaveLength(4);
@@ -393,7 +399,11 @@ describe('requests that create pages over several steps (#88)', () => {
     ]);
     const first = await run('Add Staff picks with a link to a new Reader requests page');
     expect(first.result?.pendingLinks).toHaveLength(1);
-    expect(first.result?.checks).toContainEqual({ status: 'issue', text: 'Links to /reader-requests/ do not go anywhere yet.' });
+    expect(first.result?.checks).toContainEqual({
+      status: 'issue',
+      text: 'Links to /reader-requests/ do not go anywhere yet.',
+      remaining: true
+    });
     const { result } = await run('Continue');
     expect(result?.status).toBe('completed');
     expect(result?.incomplete).toBeUndefined();
@@ -435,7 +445,11 @@ describe('requests that create pages over several steps (#88)', () => {
     expect(first.result?.pendingLinks).toEqual([
       expect.objectContaining({ route: '/reader-requests/', pageId: staff.id, nodeId: staff.rootIds[0], prop: 'primaryLink' })
     ]);
-    expect(first.result?.checks).toContainEqual({ status: 'issue', text: 'Links to /reader-requests/ do not go anywhere yet.' });
+    expect(first.result?.checks).toContainEqual({
+      status: 'issue',
+      text: 'Links to /reader-requests/ do not go anywhere yet.',
+      remaining: true
+    });
     expect(cta().props.primaryLink).toEqual({ type: 'none', target: '' });
     const { result } = await run('Continue');
     expect(result?.status).toBe('completed');
@@ -1646,7 +1660,7 @@ describe('a Turnstile secret key the assistant sets as the site key (#3683)', ()
             owner: owner(),
             index: 0,
             componentId: 'contact.form',
-            props: { endpoint: 'https://formspree.io/f/abc123' }
+            props: { endpoint: 'https://formspree.io/f/mknqwzrb' }
           }
         ]
       },

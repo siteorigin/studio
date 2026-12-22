@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { packsGeneration } from '@catalogue/index';
 import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
-import { frozen } from '@engine/draft';
+import { frozen } from '@shared/frozen';
 import { copyEditableProps } from '@engine/copy-editor';
 import type { ProjectState } from '@shared/types';
 import { contentFields, findContent, findContentSteps, planReplace, sampleContactMatches } from '@shared/find-content';
@@ -153,13 +153,33 @@ describe('Find and replace’s review in the project worker (#4299)', () => {
     const s = site();
     const w = worker(s);
     const chosen = w.ask(findSiteContent, find({ query: 'acme' })).matches.filter((m) => !m.blocked);
-    const review = w.ask(reviewReplace, { chosen, replacement: 'Birch', listed: [], calls: [], role: null, grant: null });
+    const review = w.ask(reviewReplace, {
+      chosen,
+      replacement: 'Birch',
+      listed: [],
+      listedWords: [],
+      calls: [],
+      labelsOff: [],
+      sample: null,
+      role: null,
+      grant: null
+    });
     const local = planReplace(s, chosen, 'Birch');
     expect(local.error).toBeUndefined();
-    expect(review).toEqual({ plan: local, calls: [], refused: [], remainderOk: false, guestRefusal: null });
+    expect(review).toEqual({ plan: local, calls: [], labels: [], entries: [], refused: [], remainderOk: false, guestRefusal: null });
     // A copy editor's batch the host would refuse (it changes the site's name, the host's) is said, as the editor said it.
     const grant = { props: copyEditableProps(s), paused: false };
-    const asCopyEditor = w.ask(reviewReplace, { chosen, replacement: 'Birch', listed: [], calls: [], role: 'copy-editor', grant });
+    const asCopyEditor = w.ask(reviewReplace, {
+      chosen,
+      replacement: 'Birch',
+      listed: [],
+      listedWords: [],
+      calls: [],
+      labelsOff: [],
+      sample: null,
+      role: 'copy-editor',
+      grant
+    });
     expect(asCopyEditor.guestRefusal).toBeTruthy();
     expect(asCopyEditor.guestRefusal).toBe(guestBatchProblem(s, local, 'copy-editor', grant));
   });
@@ -177,7 +197,17 @@ describe('Find and replace’s review in the project worker (#4299)', () => {
     expect(refused.length).toBeGreaterThan(0);
     const rest = chosen.filter((m) => !refused.includes(m.id));
 
-    const review = worker(s).ask(reviewReplace, { chosen, replacement: '', listed: [], calls: [], role: null, grant: null });
+    const review = worker(s).ask(reviewReplace, {
+      chosen,
+      replacement: '',
+      listed: [],
+      listedWords: [],
+      calls: [],
+      labelsOff: [],
+      sample: null,
+      role: null,
+      grant: null
+    });
     expect(review.plan).toEqual(local);
     expect(review.refused).toEqual(refused);
     expect(review.remainderOk).toBe(!planReplace(s, rest, '').error);
@@ -222,7 +252,17 @@ describe('an answer of a project since changed (#4299)', () => {
     expect(chosen).toHaveLength(1);
 
     // The review is asked, and the paragraph changes to Acme Saturday before it is answered.
-    const review = bridge.ask(reviewReplace, { chosen, replacement: 'Birch', listed: [], calls: [], role: null, grant: null });
+    const review = bridge.ask(reviewReplace, {
+      chosen,
+      replacement: 'Birch',
+      listed: [],
+      listedWords: [],
+      calls: [],
+      labelsOff: [],
+      sample: null,
+      role: null,
+      grant: null
+    });
     const m = chosen[0];
     const friday = findContent(project.state, 'Friday').filter((x) => x.field.nodeId === m.field.nodeId);
     const changed = frozen(applyOperations(project.state, planReplace(project.state, friday, 'Saturday').operations).state);
@@ -238,7 +278,17 @@ describe('an answer of a project since changed (#4299)', () => {
     const now = bridge.ask(findSiteContent, find({ query: 'Acme' }));
     await drain();
     const fresh = (await now).matches.filter((x) => !x.blocked && x.field.nodeId === m.field.nodeId);
-    const plan = bridge.ask(reviewReplace, { chosen: fresh, replacement: 'Birch', listed: [], calls: [], role: null, grant: null });
+    const plan = bridge.ask(reviewReplace, {
+      chosen: fresh,
+      replacement: 'Birch',
+      listed: [],
+      listedWords: [],
+      calls: [],
+      labelsOff: [],
+      sample: null,
+      role: null,
+      grant: null
+    });
     await drain();
     expect(JSON.stringify((await plan).plan.operations)).toContain('Birch Saturday.');
   });

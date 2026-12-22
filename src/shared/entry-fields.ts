@@ -43,6 +43,7 @@
  * A collection whose entries have no text of their own (`hasBody: false`) has no `body` or `readingTime`.
  */
 import { AUTHOR_ID_RE, AUTHORS_FIELD, AUTHORS_LIST_FIELD, entryByline, isProfileCredit, projectAuthors } from './authors';
+import { ofFrozen } from './frozen';
 import { checkProfileUrl } from './site-identity';
 import type {
   AudioValue,
@@ -63,7 +64,7 @@ import { libraryAlt } from './asset-alt';
 import { formatDateFieldValue, isDateFieldValue } from './dates';
 import { collectionLanguage } from './languages';
 import { richTextToPlain, isRichBlock } from './richtext';
-import { visitorTextFor } from './visitor-text';
+import { visitorTextPiece, type VisitorTextKey } from './visitor-text';
 import { galleryListProp, galleryRows } from './gallery-field';
 import { listFieldProp, listFieldRows } from './list-field';
 import { EMPTY_AUDIO, audioAssetPath, audioUrlProblem, isAudioValue } from './audio';
@@ -140,25 +141,25 @@ const BUILT_IN: Record<(typeof ENTRY_FIELD_NAMES)[number], PropSchema> = {
   // Every entry has a title: a layout can pass it on to a property that requires one.
   title: { ...text('Title'), required: true },
   // Every entry has a slug: a layout can pass it on to a property that requires one.
-  slug: { ...text('Slug', "The last segment of the entry's address."), required: true },
+  slug: { ...text('Slug', 'The last segment of the entry’s address.'), required: true },
   // Empty for an entry no source wrote, so never one a required property can count on.
   externalId: text('External ID', 'The ID of the record this entry was synced from, in its external source.'),
   publishedAt: text('Publication date'),
   updatedAt: text('Last updated'),
   author: text('Author'),
-  'author.name': text("Author's name", 'The first author the entry credits.'),
-  'author.role': text("Author's role", "The first author's role, when they are one of the site's authors."),
-  'author.bio': text("Author's bio", "The first author's bio, when they are one of the site's authors."),
+  'author.name': text('Author’s name', 'The first author the entry credits.'),
+  'author.role': text('Author’s role', 'The first author’s role, when they are one of the site’s authors.'),
+  'author.bio': text('Author’s bio', 'The first author’s bio, when they are one of the site’s authors.'),
   'author.avatar': {
     type: 'image',
-    label: "Author's portrait",
-    description: "The first author's portrait, when they are one of the site's authors.",
+    label: 'Author’s portrait',
+    description: 'The first author’s portrait, when they are one of the site’s authors.',
     default: { assetId: null, alt: '' }
   },
   'author.url': {
     type: 'link',
-    label: "Author's website",
-    description: "The first author's own website, when they are one of the site's authors.",
+    label: 'Author’s website',
+    description: 'The first author’s own website, when they are one of the site’s authors.',
     default: { type: 'none', target: '' }
   },
   'authors.links': {
@@ -182,11 +183,11 @@ const BUILT_IN: Record<(typeof ENTRY_FIELD_NAMES)[number], PropSchema> = {
     description: 'Minutes the text takes to read, shown as "4 min read".'
   },
   prevEntry: { type: 'link', label: 'Previous entry', default: { type: 'none', target: '' } },
-  'prevEntry.title': text("Previous entry's title"),
-  'prevEntry.label': text("Previous entry's link text"),
+  'prevEntry.title': text('Previous entry’s title'),
+  'prevEntry.label': text('Previous entry’s link text'),
   nextEntry: { type: 'link', label: 'Next entry', default: { type: 'none', target: '' } },
-  'nextEntry.title': text("Next entry's title"),
-  'nextEntry.label': text("Next entry's link text"),
+  'nextEntry.title': text('Next entry’s title'),
+  'nextEntry.label': text('Next entry’s link text'),
   entryNavLabel: text('Name of the previous and next links')
 };
 
@@ -431,19 +432,27 @@ function dictionaryWords(run: string): number {
 /** The words and unspaced characters in a rich text value (see TextLength). */
 export function textLength(body: unknown): TextLength {
   if (!Array.isArray(body) || !body.every(isRichBlock)) return { words: 0, characters: 0 };
-  const plain = richTextToPlain(body as RichText).replace(HALF_WIDTH_KANA, (run) => run.normalize('NFKC'));
+  let spaced = richTextToPlain(body as RichText);
   let characters = 0;
   let words = 0;
-  const spaced = plain
-    .replace(UNSPACED_CHARACTER, () => {
-      characters++;
-      return ' ';
-    })
-    .replace(DICTIONARY_RUN, (run) => {
-      words += dictionaryWords(run);
-      return ' ';
-    });
-  words += spaced.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+  // Latin prose, including typographic quotes and dashes, cannot contain kana, an unspaced
+  // character or a dictionary letter. A tone mark or joiner needs one of those letters too.
+  if (/[^\u0000-\u02ff\u2000-\u206f]/.test(spaced)) {
+    spaced = spaced
+      .replace(HALF_WIDTH_KANA, (run) => run.normalize('NFKC'))
+      .replace(UNSPACED_CHARACTER, () => {
+        characters++;
+        return ' ';
+      })
+      .replace(DICTIONARY_RUN, (run) => {
+        words += dictionaryWords(run);
+        return ' ';
+      });
+  }
+  // Find the first letter or number in each word, then skip the rest of that run up to the next space.
+  // This also skips runs made entirely of punctuation without making a string for every word in an article.
+  const word = /[\p{L}\p{N}]\S*/gu;
+  while (word.test(spaced)) words++;
   return { words, characters };
 }
 
@@ -456,9 +465,14 @@ export function minutesToRead({ words, characters }: TextLength): number {
   return Math.max(1, Math.ceil((3 * Math.max(0, words) + 2 * Math.max(0, characters)) / 600));
 }
 
-/** Minutes to read `body`, rounded up (see minutesToRead); 0 for text with no words. */
+// A template can use both a reading time and a condition on it, then render the same body
+// for the site and preview. Only immutable bodies can carry their count between those reads.
+const minutesByBody = new WeakMap<object, number>();
+
+/** Minutes to read `body`, rounded up (see minutesToRead), or 0 for text with no words. */
 export function readingMinutes(body: unknown): number {
-  return minutesToRead(textLength(body));
+  if (!Array.isArray(body)) return 0;
+  return ofFrozen(minutesByBody, body, (value) => minutesToRead(textLength(value)));
 }
 
 /** A library picture as an image value, with the library's suggested alt text; an empty image without one. */
@@ -521,8 +535,8 @@ export function cardPicture(
 const entryLink = (e: EntryDoc | undefined): LinkValue => (e ? { type: 'entry', target: e.id } : { type: 'none', target: '' });
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 /** What the site says on its own, in the language of the collection an entry is in. */
-const entryWords = (state: Pick<ProjectState, 'site' | 'pages'>, collection: Collection) =>
-  visitorTextFor(state.site, collectionLanguage(state, collection.settings));
+const entryWord = (state: Pick<ProjectState, 'site' | 'pages'>, collection: Collection, key: VisitorTextKey) =>
+  visitorTextPiece(state.site, collectionLanguage(state, collection.settings), key);
 
 /** A neighbour's title in the site's wording for its link; wording that leaves the title out has it after. */
 function neighbourLabel(wording: string, neighbour: EntryDoc | undefined): string {
@@ -645,7 +659,7 @@ export function entryFieldValue(ctx: EntryReadContext, field: string, form: Entr
       const minutes = readingMinutes(entry.body);
       if (form === 'raw') return minutes;
       if (!minutes) return '';
-      const wording = entryWords(state, collection).readingTime;
+      const wording = entryWord(state, collection, 'readingTime');
       return wording.replaceAll('{count}', String(minutes));
     }
     case 'prevEntry':
@@ -657,11 +671,11 @@ export function entryFieldValue(ctx: EntryReadContext, field: string, form: Entr
     case 'nextEntry.title':
       return str(neighbours.next?.title);
     case 'prevEntry.label':
-      return neighbourLabel(entryWords(state, collection).entryPrevious, neighbours.prev);
+      return neighbourLabel(entryWord(state, collection, 'entryPrevious'), neighbours.prev);
     case 'nextEntry.label':
-      return neighbourLabel(entryWords(state, collection).entryNext, neighbours.next);
+      return neighbourLabel(entryWord(state, collection, 'entryNext'), neighbours.next);
     case 'entryNavLabel':
-      return neighbours.prev || neighbours.next ? entryWords(state, collection).entryNav : '';
+      return neighbours.prev || neighbours.next ? entryWord(state, collection, 'entryNav') : '';
   }
   if (field.startsWith('terms.')) {
     const linked = linkedTermsGrouping(field);

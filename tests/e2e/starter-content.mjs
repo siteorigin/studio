@@ -94,8 +94,8 @@ try {
     'the export went ahead with the details under review'
   );
   assert.match(
-    await exportDialog.locator('.export-result').innerText(),
-    /hello@example\.com, \+1 555 0134 and 12 Harbor Lane, Millbrook are sample details from the starter\./,
+    await exportDialog.locator('.export-done').innerText(),
+    /Your website still includes sample contact details\. hello@example\.com, \+1 555 0134 and 12 Harbor Lane, Millbrook came with the starter\. Visitors who use the sample email or phone details may not reach you\./,
     'the result repeats the details the dialog listed'
   );
   await closeDialog(exportDialog);
@@ -144,9 +144,23 @@ try {
   await replaceAll('studio@kloof.example', 5);
   await openExport();
   assert.equal(await email.count(), 0, 'the email is no longer reviewed');
-  await openSamples();
-  await phone.getByRole('button', { name: 'Replace everywhere…' }).click();
+  await closeDialog(exportDialog);
+
+  step('Get started leads to the detail still left, and ticks its step once that is replaced (#6855)');
+  await win.evaluate(() => document.querySelector('.rail [aria-label="Pages"][aria-pressed="false"]')?.click());
+  const started = win.locator('.get-started-toggle');
+  // Exported, with the number still the starter's: the list stays open for it.
+  await eventually(async () => assert.match(await started.innerText(), /1 of\s*\/?5/));
+  assert.equal(await started.getAttribute('aria-expanded'), 'true', 'the list is open while a detail is left');
+  await win.getByRole('button', { name: 'Add your contact details' }).click();
+  const health = win.getByRole('dialog', { name: 'Project health' });
+  const remaining = health.locator('[data-item^="contact:"]');
+  await remaining.waitFor();
+  assert.match(await remaining.innerText(), /\+1 555 0134/);
+  assert.equal(await remaining.evaluate((el) => el.contains(document.activeElement)), true, 'focus is on the detail');
+  await remaining.getByRole('button', { name: 'Replace everywhere…' }).click();
   await replaceAll('+27 21 555 0199', 4);
+  await eventually(async () => assert.match(await started.innerText(), /2 of\s*\/?5/, 'the step is ticked'));
 
   step('a kept detail can be put back under review, and kept again');
   await openExport();
@@ -182,7 +196,23 @@ try {
   assert.equal(await review.count(), 0, 'a kept detail stays kept when the project opens again');
 
   step('the exported Contact page sends enquiries to the new details');
+  // With the address back under review, it is the one sample detail left (#6858).
+  await kept.getByRole('button', { name: 'Stop keeping it' }).click();
+  await address.waitFor();
   const business = await exportWebsite('business');
+  const result = exportDialog.locator('.export-done');
+  assert.deepEqual(
+    await result.locator('.export-note-line.warn strong').allInnerTexts(),
+    ['Your website still includes a sample street address.'],
+    'the result warns about the address alone'
+  );
+  assert.match(
+    await result.innerText(),
+    /12 Harbor Lane, Millbrook came with the starter\. Replace it with your own, or remove it if customers don’t visit you\./
+  );
+  await result.getByRole('button', { name: 'Review contact details' }).click();
+  await address.waitFor();
+  assert.equal((await email.count()) + (await phone.count()), 0, 'only the address is back under review');
   const contact = readFileSync(join(business, 'contact', 'index.html'), 'utf8');
   assert.ok(
     !contact.includes('hello@example.com') && !contact.includes('15550134') && !contact.includes('555 0134'),
@@ -216,6 +246,137 @@ try {
   await openSamples();
   await email.waitFor();
   assert.equal(await phone.count(), 0, 'the number is no longer reviewed');
+
+  step('Removing the sample street address takes its contact details whole, and one Undo puts them back (#6832)');
+  /** Contact's methods and the footer's contact details, as the project stores them. */
+  const contactDetails = async () => {
+    const { site, pages, components } = (await snapshot()).state;
+    const listOf = (nodes, componentId, prop) => {
+      const node = Object.values(nodes).find((n) => components[n.definitionId]?.componentId === componentId);
+      return node.props[prop] ?? components[node.definitionId].properties[prop].default;
+    };
+    const page = Object.values(pages).find((p) => p.route === '/contact/');
+    return [listOf(page.nodes, 'contact.details', 'items'), listOf(site.shell.footer.nodes, 'shell.footer', 'contact')];
+  };
+  const before = await contactDetails();
+  assert.deepEqual(
+    before[0].map((i) => i.label),
+    ['Email', 'Phone', 'Studio', 'Hours']
+  );
+  await address.getByRole('button', { name: 'Replace everywhere…' }).click();
+  await find.getByRole('button', { name: 'remove this street address' }).click();
+  await find.getByText('Removes the whole contact detail, with its label “Studio” and icon.').waitFor();
+  await win.screenshot({ path: join(SHOTS, 'remove-sample-address.png') });
+  const removeDetails = find.getByRole('button', { name: 'Remove 2 contact details' });
+  await removeDetails.click();
+  const removed = find.getByRole('status').filter({ hasText: 'Removed 2 contact details on the Contact page and the shared footer' });
+  await removed.waitFor({ timeout: 10000 });
+  const without = [before[0].filter((i) => i.label !== 'Studio'), before[1].slice(0, 2)];
+  assert.deepEqual(await contactDetails(), without);
+  await find.getByRole('button', { name: 'Undo' }).click();
+  await find.getByRole('status').filter({ hasText: 'Undone' }).waitFor({ timeout: 10000 });
+  assert.deepEqual(await contactDetails(), before);
+  await removeDetails.click();
+  await removed.waitFor({ timeout: 10000 });
+  await closeDialog(find);
+  await openExport();
+  await openSamples();
+  await email.waitFor();
+  assert.equal(await address.count(), 0, 'the address is no longer reviewed');
+  const withoutAddress = readFileSync(join(await exportWebsite('business-no-address'), 'contact', 'index.html'), 'utf8');
+  assert.ok(!withoutAddress.includes('Harbor Lane'), 'the exported Contact page has no sample address');
+  assert.equal((withoutAddress.match(/class="[^"]*contact__method/g) ?? []).length, 3, 'nor an empty card in its place');
+  await closeDialog(exportDialog);
+
+  step('details cleared and entered again are said to be left on the pages, and one button each gives them the new one (#6841)');
+  const OLD = { telephone: '+27 21 555 0199', email: 'me@home.test', address: '9 Home Road, Cape Town' };
+  const NEW = { telephone: '+27 21 555 0166', email: 'shop@kloof.example', address: '4 Bree Street, Cape Town' };
+  const names = { telephone: 'telephone number', email: 'email address', address: 'address' };
+  const left = win.locator('.ssv-card .field-warning');
+  const given = (key) => win.locator(`#site-identity-${key}`);
+  const enter = async (key, value) => {
+    await given(key).fill(value);
+    await win.keyboard.press('Tab');
+    await eventually(async () => assert.equal((await snapshot()).state.site.identity?.[key], value || undefined));
+  };
+  // The address rows removed above, put back for the new address to show in.
+  assert.equal((await win.evaluate(() => window.builder.project.undo())).ok, true);
+  await eventually(async () => assert.deepEqual(await contactDetails(), before));
+  await enter('email', OLD.email);
+  await enter('address', OLD.address);
+  await given('telephone').fill('');
+  await eventually(async () =>
+    assert.match(await left.innerText(), /^The footer and “Contact” will go on using “\+27 21 555 0199”/, 'said before the field is left')
+  );
+  for (const key of Object.keys(OLD)) await enter(key, '');
+  const still = (key) => left.filter({ hasText: `“${OLD[key]}” is still in the footer and “Contact”.` });
+  for (const key of Object.keys(OLD)) await still(key).waitFor();
+  // Remembered with the project: still said once it is opened again.
+  await win.evaluate(() => window.builder.projects.close());
+  await win.waitForSelector('.welcome');
+  const again = await win.evaluate((d) => window.builder.projects.open(d), join(WORK, 'sites', 'kloof-studio'));
+  assert.ok(again.ok, `the project reopens: ${JSON.stringify(again)}`);
+  await win.waitForSelector('.editor');
+  // The project opens where it was left, in Site details.
+  await eventually(async () => {
+    if (!(await win.locator('.site-settings-view').isVisible())) await win.locator('.rail [data-rail="site"]').click();
+    assert.ok(await given('telephone').isVisible(), 'Site details shows the Telephone field');
+  });
+  for (const key of Object.keys(OLD)) {
+    await still(key).waitFor();
+    await enter(key, NEW[key]);
+  }
+  await given('telephone').scrollIntoViewIfNeeded();
+  await win.locator('.site-settings-view').screenshot({ path: join(SHOTS, 'site-details-number-left.png') });
+  for (const key of Object.keys(OLD)) {
+    await left.getByRole('button', { name: `Use the new ${names[key]} there`, exact: true }).click();
+    await still(key).waitFor({ state: 'detached' });
+  }
+  // A step of its own: Undo puts the old address back on the pages, with the note, and leaves the site's new one alone.
+  assert.equal((await win.evaluate(() => window.builder.project.undo())).ok, true);
+  await still('address').waitFor();
+  const undone = (await snapshot()).state;
+  assert.equal(undone.site.identity.address, NEW.address, 'Site details keeps the new address');
+  assert.ok(JSON.stringify(undone.pages).includes(OLD.address), 'the page has the old address again');
+  assert.equal((await win.evaluate(() => window.builder.project.redo())).ok, true);
+  await still('address').waitFor({ state: 'detached' });
+
+  /** What each exported page shows and opens of the contact details: these, and none of the ones before. */
+  const shows = (folder, now, before) => {
+    for (const [file, rows] of [
+      ['index.html', 1],
+      ['about/index.html', 1],
+      ['contact/index.html', 2]
+    ]) {
+      const html = readFileSync(join(folder, file), 'utf8');
+      const opened = (scheme) =>
+        [...html.matchAll(new RegExp(`<a\\b[^>]*href="${scheme}:([^"]*)"[^>]*>([\\s\\S]*?)</a>`, 'g'))].map((m) => [
+          m[1],
+          m[2].replace(/<[^>]*>/g, '').trim()
+        ]);
+      const dial = (number) => number.replace(/ /g, '');
+      assert.deepEqual(opened('tel'), Array(rows).fill([dial(now.telephone), now.telephone]), `${file} shows and dials the number`);
+      const mail = opened('mailto');
+      assert.equal(mail.length, rows === 2 ? 3 : 1, `${file} has its email links, the Contact page’s button with them`);
+      assert.ok(
+        mail.every(([to]) => to === now.email),
+        `${file} sends mail to ${now.email}`
+      );
+      assert.equal(mail.filter(([, words]) => words === now.email).length, rows, `${file} shows the email address`);
+      assert.equal(html.split(`>${now.address}<`).length - 1, rows, `${file} shows the address`);
+      for (const old of [before.telephone, dial(before.telephone), before.email, before.address])
+        assert.ok(!html.includes(old), `${file} has nothing of ${old}`);
+    }
+  };
+  await openExport();
+  shows(await exportWebsite('renumbered'), NEW, OLD);
+  await closeDialog(exportDialog);
+
+  step('details typed over the ones before, with no blank between, change everywhere they show (#6841)');
+  for (const key of Object.keys(OLD)) await enter(key, OLD[key]);
+  assert.equal(await left.count(), 0, 'nothing is left behind');
+  await openExport();
+  shows(await exportWebsite('typed-over'), OLD, NEW);
   await closeDialog(exportDialog);
 
   step('Blank: Home starts empty, and only the editor says how to begin');
@@ -224,7 +385,7 @@ try {
   const frame = await createProject(win, { name: 'Second Shelf', parentDir: join(WORK, 'sites'), starter: 'blank', sampleImages: false });
   const card = win.getByTestId('canvas-empty-page');
   await card.waitFor({ timeout: 30000 });
-  assert.match(await card.innerText(), /This page has no sections yet/);
+  assert.match(await card.innerText(), /Your first section/);
   // The card sits where the page's sections will go: under the shared header, and above the shared footer.
   await eventually(async () => {
     // Read inside the page, then placed through the zoomed frame: boundingBox() leaves the zoom out.
@@ -259,8 +420,8 @@ try {
     '555 0134',
     '15550134',
     'Harbor Lane',
-    'no sections yet',
-    'Visitors never see'
+    'Your first section',
+    'Nothing is added until you choose'
   ];
   const live = await frame.locator('body').innerText();
   for (const t of leftovers) assert.ok(!live.includes(t), `the live preview does not show “${t}”: ${live}`);
@@ -273,14 +434,26 @@ try {
   await win.getByRole('group', { name: 'Preview', exact: true }).getByRole('button', { name: 'Back to editing' }).click();
   await card.waitFor();
 
-  step('Add a section opens Insert, and the first section placed takes the note’s place');
-  await card.getByRole('button', { name: 'Add a section' }).click();
+  step('a starting point goes in with one click, as the page’s first section, and takes the note’s place (#6759)');
+  const starts = card.getByRole('list', { name: 'Layouts to start from' }).getByRole('button');
+  assert.ok((await starts.count()) > 0, 'the card offers the theme’s opening sections');
+  await starts.first().click();
+  await card.waitFor({ state: 'detached' });
+  await eventually(async () => {
+    const s = (await snapshot()).state;
+    assert.equal(s.pages[s.site.homePageId].rootIds.length, 1, 'the starting point is Home’s one section');
+  });
+  await win.evaluate(() => window.builder.project.undo());
+  await card.waitFor();
+
+  step('Browse all sections opens Insert, and the first section placed takes the note’s place');
+  await card.getByRole('button', { name: 'Browse all sections' }).click();
   const search = win.locator('.side-panel-view:not([hidden])').getByRole('combobox', { name: 'Search items to add' });
   const searching = () =>
     eventually(async () => assert.equal(await search.evaluate((el) => el === document.activeElement), true, 'focus is in Insert’s search'));
   await searching();
   // With Insert already open, the card's button still returns to search.
-  await card.getByRole('button', { name: 'Add a section' }).click();
+  await card.getByRole('button', { name: 'Browse all sections' }).click();
   await searching();
   await win.locator('.side-panel-view:not([hidden]) .insert-tile.section').first().click();
   await card.waitFor({ state: 'detached' });

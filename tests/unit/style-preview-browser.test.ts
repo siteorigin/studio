@@ -6,6 +6,7 @@
 import { existsSync } from 'node:fs';
 import { chromium, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { styleToCss } from '../../src/shared/styles';
 import { bridge } from './bridge-script';
 
 const browserInstalled = existsSync(chromium.executablePath());
@@ -123,6 +124,49 @@ describe.skipIf(!browserInstalled)('the page’s side of a style shown before it
     await settle();
     expect(await shown()).toBe(0);
     expect(await css('h', 'color')).toBe('rgb(0, 0, 255)');
+  });
+
+  it('shows the complete text style on a heading before the save and hands off all eight declarations together', async () => {
+    const cssText = styleToCss('textStyle', { token: 'text.h3' });
+    const decls = cssText.map((s) => s.split(': ') as [string, string]);
+    expect(decls).toHaveLength(8);
+    await inFrame(
+      `doc.documentElement.style.cssText = '--so-text-h3-family:monospace;--so-text-h3-line-height:1.5;--so-text-h3-weight:600;--so-text-h3-tracking:1px;--so-text-h3-transform:uppercase;--so-text-h3-features:"liga" 0;--so-text-h3-variations:"wght" 510';`
+    );
+    await show('text', 1, 'heading', decls);
+    expect(await shown()).toBe(2);
+    const typography = () => Promise.all(decls.map(([prop]) => css('h', prop)));
+    const before = await typography();
+    expect(before).toEqual(['monospace', '30px', '45px', '600', '1px', 'uppercase', '"liga" 0', '"wght" 510']);
+    await send('stylePreview', { id: 'text', seq: 1, handoff: revision + 1 });
+    await send('revision', { revision: revision + 1 });
+    expect(await shown()).toBe(2);
+    const rule = '.so-o-hero-heading.so-o-hero-heading.so-o-hero-heading{' + cssText.map((v) => v + ' !important;').join('') + '}';
+    await inFrame(`doc.getElementById('site').textContent=${JSON.stringify(rule)}`);
+    await settle();
+    expect(await shown()).toBe(0);
+    expect(await typography()).toEqual(before);
+    await inFrame("doc.documentElement.style.cssText=''");
+  });
+
+  it('keeps font settings limited to the expected text style variables and literal settings', async () => {
+    for (const [prop, suffix] of [
+      ['font-feature-settings', 'features'],
+      ['font-variation-settings', 'variations']
+    ]) {
+      for (const wrong of [
+        'var(--unrelated, normal)',
+        'var(--so-text-h3-' + (suffix === 'features' ? 'variations' : 'features') + ', normal)',
+        'var(--so-text-heading-' + suffix + ', inherit)',
+        'var(--so-text-heading-' + suffix + ', normal), "liga" 1'
+      ]) {
+        await show('bad', 1, 'heading', [
+          [prop, wrong],
+          ['color', 'red']
+        ]);
+        expect(await shown(), wrong).toBe(0);
+      }
+    }
   });
 
   it('wins over the part’s saved value, kept after the site’s stylesheet when it moves, and loses to what beats the saved rule', async () => {
@@ -627,5 +671,53 @@ describe.skipIf(!browserInstalled)('the page’s side of a style shown before it
     await send('mode', { mode: 'preview' });
     await show('a', 6, 'heading', [['color', 'rgb(255, 0, 0)']]);
     expect(await shown()).toBe(0);
+  });
+});
+
+describe.skipIf(!browserInstalled)('a picture’s focus shown on one of Compare sizes’ pages (#6935)', () => {
+  let browser: Awaited<ReturnType<typeof chromium.launch>>;
+  let page: Page;
+  const origin = 'http://focus.test';
+  const frame = `<!doctype html><style>img{object-fit:cover;width:100px;height:100px}</style><img id="pic" class="so-n-pic" data-so-ctx="page:p" data-so-node="pic" alt=""><script type="module" src="/bridge.js"></script>`;
+  const host = `<!doctype html><title>host</title><iframe name="so-measure-1" src="/frame" style="width:1100px;height:300px"></iframe>
+<script>window.replies=[];window.addEventListener('message',(e)=>window.replies.push(e.data));
+window.post=(type,payload)=>frames[0].postMessage({protocolVersion:1,sessionId:'so-measure-1',type,payload},'*');</script>`;
+
+  beforeAll(async () => {
+    browser = await chromium.launch({ headless: true, executablePath: chromium.executablePath() });
+    page = await browser.newPage();
+    await page.route(`${origin}/**`, (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/bridge.js') return route.fulfill({ contentType: 'text/javascript', body: bridge });
+      return route.fulfill({ contentType: 'text/html', body: path === '/frame' ? frame : host });
+    });
+    await page.goto(`${origin}/`);
+    await page.waitForFunction(`window.replies.some((m) => m.type === 'ready')`);
+  }, 20000);
+
+  afterAll(async () => {
+    await browser?.close();
+  });
+
+  const position = () => page.frames()[1].evaluate(`getComputedStyle(document.getElementById('pic')).objectPosition`);
+  const send = (type: string, payload: unknown) => page.evaluate(`window.post(${JSON.stringify(type)}, ${JSON.stringify(payload)})`);
+
+  it('shows it while the page is as visitors see it, and takes it off again', async () => {
+    await send('mode', { mode: 'preview' });
+    await send('stylePreview', {
+      id: 'focus',
+      seq: 1,
+      desc: { ctx: 'page:p', node: 'pic', items: '' },
+      decls: [['object-position', '30% 60%']],
+      base: [],
+      times: 1,
+      important: false,
+      cls: 'so-n-pic',
+      rule: null,
+      media: '(min-width: 1024px)'
+    });
+    await expect.poll(position).toBe('30% 60%');
+    await send('stylePreview', { id: 'focus', seq: 1, clear: true });
+    await expect.poll(position).toBe('50% 50%');
   });
 });

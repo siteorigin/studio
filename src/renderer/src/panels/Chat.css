@@ -74,7 +74,59 @@
     height: 36px;
     padding-block: 0;
     padding-inline: 14px 10px;
+    border-bottom: 1px solid transparent;
+  }
+  /* The column head's rule is the panel's one line at rest (#6827): the conversation's row draws its edge once the log
+     scrolls under it. */
+  .ai-column:has(.chat-log[data-scrolled]) :is(.chat-head, .remote-chat-head) {
+    border-bottom-color: var(--border);
+  }
+  .chat-device-progress {
+    flex: none;
+    display: grid;
+    gap: 4px;
+    padding: 10px 16px 12px;
     border-bottom: 1px solid var(--border);
+    color: var(--text-2);
+    font-size: 12px;
+    line-height: 17px;
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+  }
+  .chat-device-phase,
+  .chat-device-amount,
+  .chat-device-progress.ready {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+  }
+  .chat-device-phase {
+    align-items: flex-start;
+    color: var(--text);
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .chat-device-progress svg {
+    flex: none;
+    width: 15px;
+    height: 15px;
+    margin-top: 1px;
+    color: var(--accent-text);
+  }
+  .chat-device-progress .meter {
+    margin: 4px 0 2px;
+  }
+  .chat-device-amount {
+    justify-content: space-between;
+    font-variant-numeric: tabular-nums;
+  }
+  .chat-device-progress strong {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .chat-device-progress.ready,
+  .chat-device-progress.ready svg {
+    color: var(--green);
   }
   .chat-title {
     flex: 1;
@@ -1004,6 +1056,10 @@
   .reply-toggle[aria-expanded='true'] .caret {
     transform: rotate(180deg);
   }
+  .reply-details[hidden],
+  .turn-row-diff[hidden] {
+    display: none;
+  }
   .reply-details {
     display: flex;
     flex-direction: column;
@@ -1294,6 +1350,25 @@
     color: var(--text);
     overflow-wrap: anywhere;
   }
+  .result-draft {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 10px 10px;
+  }
+  .result-draft .result-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .result-draft p {
+    margin: 4px 0 8px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
   .result-standing {
     margin: 0;
     font-size: 12px;
@@ -1365,6 +1440,28 @@
     width: 14px;
     height: 14px;
     color: var(--text-3);
+  }
+  /* The Studio Help an answer was given from (#5815): each section is a row like a located place's, that opens Help at
+     its heading, and the place it can take the person (its button, from Help's own) under the first row that names it. */
+  .help-sources {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .help-sources > li {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .help-sources .help-action-note {
+    margin: 0;
+    font-size: 12px;
+  }
+  .help-source-go:dir(rtl) {
+    transform: scaleX(-1);
   }
   .location-link:hover .change-go {
     color: var(--text);
@@ -1690,6 +1787,19 @@
     color: var(--text-3);
     transition: transform 120ms;
   }
+  /* A change that changed one thing says it on its row, and has nothing more to open. Focus comes back to it once its
+     own buttons go, shown as the list's heading shows it. */
+  .turn-row-plain:focus {
+    outline: none;
+  }
+  .turn-row-plain:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+  /* An undone turn's report, folded away under Before the undo: laid out as the body's own sections once open. */
+  .result-report:not([hidden]) {
+    display: contents;
+  }
   .turn-row-toggle[aria-expanded='true'] .caret {
     transform: rotate(90deg);
   }
@@ -1702,9 +1812,17 @@
     color: var(--text-2);
     overflow-wrap: anywhere;
   }
+  /* Narrow, a row's name and where it stands share its first line, and what changed reads under them (#6772). */
   @container result-body (width < 354px) {
-    .turn-row-name {
+    .turn-row-toggle .turn-row-state {
+      order: 1;
+    }
+    .turn-row-kind {
+      order: 2;
       flex-basis: 100%;
+    }
+    .turn-row-toggle .turn-counts {
+      order: 3;
     }
   }
   .turn-row.undone .turn-row-name {
@@ -1818,10 +1936,10 @@
   /* What the checks found, under the summary: an issue in strong ink with its warning glyph, found at a glance after the
      header's count; a check that could not run in the quieter ink with its question mark. They are notes, not things to
      press, so they take no face or edge: a filled row here means something to press. */
-  .result-body > .checks {
+  .result-section > .checks {
     gap: 4px;
   }
-  .result-body > .checks li {
+  .result-section > .checks li {
     display: flex;
     align-items: flex-start;
     gap: 8px;
@@ -1829,26 +1947,44 @@
     line-height: 18px;
     color: var(--text-2);
   }
-  .result-body > .checks svg {
+  .result-section > .checks svg {
     flex: none;
     width: 13px;
     height: 13px;
     margin-top: 2.5px;
     color: var(--text-3);
   }
-  .result-body > .checks li.issue {
+  .result-section > .checks li.issue {
     color: var(--text);
     font-weight: 500;
   }
-  .result-body > .checks li.issue svg {
+  .result-section > .checks li.issue svg {
     color: var(--text);
   }
-  .result-body > .checks li.unverified {
+  .result-section > .checks li.unverified {
     color: var(--text-2);
   }
   /* Amber means site-wide in this app, so a check that could not run takes a neutral mark and its own words. */
-  .result-body > .checks li.unverified svg {
+  .result-section > .checks li.unverified svg {
     color: var(--text-2);
+  }
+  /* What is still to do (#6772): in the outcome's own ink and its dashed mark, the part of the request Continue picks up. */
+  .result-section > .checks li.remaining {
+    color: var(--text);
+  }
+  .result-section > .checks li.remaining svg {
+    color: var(--text-2);
+  }
+  /* A check that measured a page opens it there: its Open sits at the row's end, level with the text's first line. */
+  .result-section > .checks li .check-text {
+    flex: 1;
+  }
+  .result-section > .checks .check-open {
+    flex: none;
+    margin-block: -3px;
+    padding-inline: 6px;
+    color: var(--accent-text);
+    font-weight: 400;
   }
   .checks-toggle {
     display: inline-flex;
@@ -1879,12 +2015,32 @@
     border-top: 1px solid var(--border);
     background: var(--panel-2);
   }
+  /* Continue's note sits above the actions it is read with: Continue, then Undo all beside it (#6772). */
+  .result-foot-note {
+    flex-basis: 100%;
+    margin: 0 0 2px;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--text-2);
+  }
+  .result-foot-slot,
+  .result-foot-slot .turn-changes-actions {
+    display: contents;
+  }
+  .result-foot-slot .turn-changes-actions svg {
+    width: 14px;
+    height: 14px;
+  }
+  /* A footer with nothing left in it (the list's actions gone once every change is undone) is not drawn. */
+  .result-foot:not(:has(button)) {
+    display: none;
+  }
   .result-qualifier.reverted {
     color: var(--text);
     font-weight: 600;
   }
   /* Long unbroken values (a URL, a file name) wrap inside the card rather than clip. */
-  .result-body > :is(.checks, .changes) li > span,
+  .result-section > .checks li > span,
   .result-body .changes li > span,
   .result-section li,
   .answered {
@@ -2055,6 +2211,38 @@
   /* Under the question, what yes allows sits close to it, as part of the question. */
   .question-text + .question-scope {
     margin-top: -4px;
+  }
+  .question-copy {
+    flex: none;
+    display: grid;
+    gap: 10px;
+    font-size: 13px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .question-copy span {
+    display: block;
+    color: var(--text-2);
+    font-size: 12px;
+  }
+  .question-copy p {
+    margin: 0;
+    white-space: pre-wrap;
+    user-select: text;
+  }
+  .question-copy summary {
+    color: var(--text-2);
+    padding-block: 3px;
+  }
+  .question-copy summary:hover {
+    color: var(--text);
+  }
+  .question-copy .question-detail {
+    margin-top: 6px;
+    max-height: none;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   /* What the app asks the author to allow (#1974): the code or request exactly as written, scrolled within the card. */
   /* Code asked about keeps its own capped, focusable scroller, as a code block does, so the answers stay near. */
@@ -2523,11 +2711,11 @@
   .composer textarea {
     display: block;
     width: 100%;
-    min-height: 48px;
+    min-height: clamp(78px, 12vh, 108px);
     max-height: 240px;
     overflow-y: auto;
     overscroll-behavior-y: contain;
-    padding: 4px 12px 4px;
+    padding: 8px 12px;
     border: 0;
     background: transparent;
     resize: none;
@@ -2545,11 +2733,11 @@
   .composer-field textarea {
     position: relative;
   }
-  /* The unused second line of an empty message. Keep the placeholder and the middle of the box clickable. */
+  /* Shortcuts sit at the foot of an empty message. Keep the placeholder and the middle of the box clickable. */
   .composer-shortcuts {
     position: absolute;
     inset-inline-start: 7px;
-    bottom: 0;
+    bottom: 4px;
     display: flex;
     gap: 5px;
   }
@@ -2579,7 +2767,7 @@
   }
   .composer-marks > div {
     box-sizing: border-box;
-    padding: 4px 12px 4px;
+    padding: 8px 12px;
     font-size: 14px;
     line-height: 1.45;
     white-space: pre-wrap;
@@ -2633,6 +2821,77 @@
     .composer-interim {
       color: GrayText;
     }
+  }
+  .composer-options {
+    border-block-start: 1px solid var(--border);
+    cursor: default;
+  }
+  .composer-model-row {
+    display: flex;
+    align-items: center;
+    padding: 4px 6px 2px;
+    gap: 2px;
+  }
+  .composer-options-trigger {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+    margin-inline-start: auto;
+    white-space: nowrap;
+    border: 0;
+    background: transparent;
+    border-radius: var(--r-sm);
+    padding: 5px 6px;
+    color: var(--text-2);
+    font-size: 12px;
+  }
+  .composer-options-trigger:is(:hover, :focus-visible, [aria-expanded='true']) {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .composer-options-trigger svg {
+    width: 14px;
+    height: 14px;
+    flex: none;
+  }
+  .composer-options-trigger span {
+    margin-inline-start: auto;
+    color: var(--text-3);
+  }
+  .composer-options-trigger[aria-expanded='true'] svg:last-child {
+    transform: rotate(180deg);
+  }
+  @container composer (width < 376px) {
+    .composer-options-trigger span {
+      display: none;
+    }
+  }
+  @container composer (width < 235px) {
+    .composer-options-trigger svg:first-child {
+      display: none;
+    }
+  }
+  .composer-thinking,
+  .composer-advice {
+    display: grid;
+    gap: 4px;
+    padding: 4px 10px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--text-2);
+    cursor: default;
+  }
+  .composer-advice .link-btn {
+    justify-self: start;
+    text-align: start;
+  }
+  .composer-advice-choice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px;
   }
   .composer-foot {
     display: flex;
@@ -3563,13 +3822,41 @@
   .run-actions .btn {
     padding-inline: 7px;
   }
+  /* An edit at work is stopped two ways, Stop and keep and Stop and undo, and one in another conversation is gone to
+     from here as well: their names need the last row to themselves, and wrap to the row's end where they do not fit. What
+     the request may change then has the whole row above, over the model where one is shown. */
+  :is(.run-strip.two-stops, .run-strip.elsewhere) .run-actions {
+    grid-column: 1 / 4;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .run-strip.two-stops:not(.asking) {
+    grid-template-rows: auto auto minmax(26px, auto);
+  }
+  .run-strip.two-stops:not(.asking) .run-target {
+    grid-column: 1 / 4;
+    padding-block: 3px 0;
+    padding-inline: 0 6px;
+  }
+  .run-strip.two-stops:not(.asking) .run-actions {
+    grid-row: 3;
+  }
+  .run-strip.two-stops.with-model:not(.asking) {
+    grid-template-rows: auto auto auto minmax(26px, auto);
+  }
+  .run-strip.two-stops.with-model:not(.asking) .run-model {
+    grid-column: 1 / 4;
+  }
+  .run-strip.two-stops.with-model:not(.asking) .run-actions {
+    grid-row: 4;
+  }
   /* Once stopping, Stop's room is held by an unseen copy of it, so the scope beside it does not rewrap. */
   .run-actions.held {
     visibility: hidden;
   }
   /* Stop's square, at the size the canvas notice draws it. The waiting question below carries the accent ring; the
      strip only names the pause, so one box draws the eye. */
-  .run-stop svg {
+  :is(.run-stop, .run-keep) svg {
     width: 10px;
     height: 10px;
   }
@@ -3606,11 +3893,21 @@
     grid-area: 1 / 3;
     align-self: center;
   }
+  /* Two names do not fit beside the pause in a narrow dock: they take the row under what the request may change. */
+  .run-strip.asking.two-stops {
+    grid-template-rows: auto auto auto;
+  }
+  .run-strip.asking.two-stops .run-phase {
+    grid-column: 2 / 4;
+  }
+  .run-strip.asking.two-stops .run-actions {
+    grid-area: 3 / 1 / 4 / 4;
+  }
   /* Stop stays one click away in the quiet ink of the lines around it, and takes the full ink when pointed at. */
-  .run-strip.asking .run-stop:not(:disabled, [aria-disabled='true']) {
+  .run-strip.asking :is(.run-stop, .run-keep):not(:disabled, [aria-disabled='true']) {
     color: var(--text-2);
   }
-  .run-strip.asking .run-stop:is(:hover, :focus-visible):not(:disabled, [aria-disabled='true']) {
+  .run-strip.asking :is(.run-stop, .run-keep):is(:hover, :focus-visible):not(:disabled, [aria-disabled='true']) {
     color: var(--text);
   }
   .run-strip.asking .run-meta {
@@ -3658,6 +3955,23 @@
     align-items: center;
     gap: 6px 8px;
   }
+  /* Setting AI up under a conversation (#6837): the strip's own edges inset it. Short of height, the strip gives
+     way first and scrolls, then the last 72px of the conversation does, so neither pushes the other out of the panel. */
+  .chat.setting-up > .chat-body {
+    flex: 1 1 72px;
+  }
+  .chat.setting-up > .chat-connect {
+    flex: 0 1000 auto;
+    min-height: 96px;
+    overflow-y: auto;
+  }
+  .chat-connect > .ai-setup {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .chat-connect > .ai-setup > :is(.chat-empty-head, .ai-setup-actions) {
+    padding-inline: 0;
+  }
   /* Setting AI up (AiSetup.tsx, #6137): a heading, one sentence and two ways to start, stacked full width 8px apart and
      16px under the sentence, on the empty state's 10px axis. The confirm step keeps the same edges and rhythm, so choosing
      the free tier swaps the words in place and the column never moves. Labels that need two lines (a narrow column, a
@@ -3689,6 +4003,32 @@
   }
   .ai-setup-actions.stacked > .btn {
     width: 100%;
+  }
+  /* SiteOrigin AI before it opens: a quiet line under the ways to start, named and marked, never a button. */
+  .ai-setup-soon {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: fit-content;
+    margin: -6px 0 0;
+    margin-inline-start: 10px;
+    padding: 2px 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 12px;
+    color: var(--text-2);
+    cursor: default;
+  }
+  .ai-setup-soon:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+    border-radius: var(--r-sm);
+  }
+  .ai-setup-soon > svg {
+    flex: none;
+    width: 14px;
+    height: 14px;
   }
   /* Confirming, the choice fills the row and Back sits beside it, so the way out is never further than the way on. */
   .ai-setup.confirming .ai-setup-actions > .btn:first-child {

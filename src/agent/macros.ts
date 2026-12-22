@@ -3,10 +3,13 @@
  * batch that goes through the same scope checks, validation and undo group as any other edit, so a small
  * model never has to carry page IDs or revisions from one turn to the next.
  */
+import { pageIds } from '@generator/checks';
 import { axesOf, findVariant, variantOptions } from '@shared/variants';
 import { propBindingValue } from '@shared/bindings';
 import { z } from 'zod';
 import { fixedJsonSchema } from './schema-cache';
+import { exportBlockers } from './export-blockers';
+import { unchangedLink } from './local-buttons';
 import type {
   ComponentDefinition,
   GraphNode,
@@ -38,13 +41,14 @@ import { FORM_SERVICES, NEWSLETTER_PROVIDERS, PLACEHOLDER_NAME, TURNSTILE_PROP, 
 import { applyOperation } from '@pipeline/apply';
 import { definitionPack } from '@engine/install';
 import { sameValue } from '@engine/restore';
-import { anchorCapable, anchorsInUse, displayName, headerMenuSlot, itemLinkPairs, menuRoom, shellMenu } from '@engine/tree';
+import { homeIsOnlyPage, homeLinkFirst } from '@engine/home-link';
+import { anchorCapable, anchorsInUse, displayName, headerMenuSlot, itemLinkPairs, menuRoom, shellMenu, shellMenuRoom } from '@engine/tree';
 import { sectionLinkShape, sectionLinkUses } from '@engine/page-links';
 import { lockedAt, lockedInside } from '@engine/locks';
 import { definitionRole } from '@engine/insert-role';
 import { slotAccepts, slotDeclProblem, takesComponent } from '@engine/slots';
 import { followText, joinedLines } from '@shared/contact-links';
-import { normalizePlacedProp, normalizeProp, normalizeScalar } from '@engine/values';
+import { normalizeLink, normalizePlacedProp, normalizeProp, normalizeScalar } from '@engine/values';
 import { compactPropsSchema, IMAGE_SCHEMA, REQUIRED_IMAGE_SCHEMA, type JsonSchema, type InitialFields } from './propschema';
 import type { ToolHost, ToolOutcome } from './tools';
 import { applyFailure, replayed, stamp, toolError, type ResultOutcome, type ToolResult } from './result';
@@ -165,8 +169,9 @@ export const UPSERT_ARGS = z
   .strict();
 export type UpsertArgs = z.infer<typeof UPSERT_ARGS>;
 
-const UPSERT_HEAD =
-  'Create or update a whole page in one call, top to bottom; addToHeaderNav / addToFooterNav ask for its menu links. No page IDs or revisions needed. From copy or notes the user supplies, put every block of it, in reading order, in the section that fits it, keeping its wording, figures, lists, quotes and links, add nothing the copy does not call for, and set or clear each sample text the section shows so only the supplied copy remains. On an existing page, a section with the same componentId is updated in place (props you omit keep their value; a list you send sets its items and their order, and an item keeps the fields you omit when it has its id from read_page, or no id and the same name or title as exactly one existing item); other existing sections stay unless removeOtherSections is true. Pass it when a draft of the whole page replaces a title-only introduction or starter sample sections, or when the user asks to replace the page; never to add to a page, and keep sections the author wrote otherwise.';
+const PUBLIC_PAGE_LINKS =
+  'Link new public pages from existing content or with addToHeaderNav / addToFooterNav unless intentionally unlisted.';
+const UPSERT_HEAD = `Create or update a whole page in one call. ${PUBLIC_PAGE_LINKS} No page IDs or revisions needed. From copy or notes the user supplies, put every block of it, in reading order, in the section that fits it, keeping its wording, figures, lists, quotes and links, add nothing the copy does not call for, and set or clear each sample text the section shows so only the supplied copy remains. On an existing page, a section with the same componentId is updated in place (props you omit keep their value; a list you send sets its items and their order, and an item keeps the fields you omit when it has its id from read_page, or no id and the same name or title as exactly one existing item); other existing sections stay unless removeOtherSections is true. Pass it when a draft of the whole page replaces a title-only introduction or starter sample sections, or when the user asks to replace the page; never to add to a page, and keep sections the author wrote otherwise.`;
 const UPSERT_TAIL =
   'Internal links may use the route of a page you have not built yet; they connect when that page is created. placements sets sections\' anchors (#id), entrances and forms\' WebMCP tools by index; "" clears. If a section is invalid, nothing is applied and the error names the section and field: call again with repair: true and only that section, with its index. News, announcements and blog posts are entries of the "posts" collection, never pages.';
 /** How a call places blocks in a section's slots: told only to a run whose tool offers them (see upsertToolSchema). */
@@ -176,8 +181,7 @@ const UPSERT_BLOCKS =
 export const UPSERT_DESCRIPTION = `${UPSERT_HEAD} ${UPSERT_TAIL}`;
 export const UPSERT_BLOCKS_DESCRIPTION = `${UPSERT_HEAD} ${UPSERT_BLOCKS} ${UPSERT_TAIL}`;
 
-const UPSERT_BRIEF_HEAD =
-  "Create or update a whole page with all its sections; no page IDs or revisions. Supplied copy: each block in order in a fitting section, kept word for word unless asked to edit, nothing added, sample text cleared. On an existing page a section with the same componentId is updated in place: omitted props keep their value, a list you send sets its items and their order, and an item keeps omitted fields when it has its id from read_page, or no id and the same name or title as exactly one existing item. Other sections stay unless removeOtherSections is true: for a whole-page draft over a title-only introduction or starter samples, never to add to a page or over the author's own unless asked.";
+const UPSERT_BRIEF_HEAD = `Create or update a whole page without IDs or revisions. ${PUBLIC_PAGE_LINKS} Supplied copy: each block in order in a fitting section, kept word for word unless asked to edit, nothing added, sample text cleared. On an existing page a section with the same componentId is updated in place: omitted props keep their value, a list you send sets its items and their order, and an item keeps omitted fields when it has its id from read_page, or no id and the same name or title as exactly one existing item. Other sections stay unless removeOtherSections is true: for a whole-page draft over a title-only introduction or starter samples, never to add to a page or over the author's own unless asked.`;
 const UPSERT_BRIEF_TAIL =
   'Links may use routes of pages not built yet. A contact form\'s formName names it in Netlify Forms and in the site\'s analytics: give each form on a site its own. placements: a section\'s anchor, appear, webmcp fields by index. If a section is invalid nothing is applied: call again with repair: true and only that section, with its index. structuredData only from facts the author gave. samplePrices names each price you made up, by place ("sections[2].props.plans[0].price"). News and blog posts are entries of the "posts" collection, never pages.';
 export const UPSERT_BRIEF = `${UPSERT_BRIEF_HEAD} ${UPSERT_BRIEF_TAIL}`;
@@ -197,6 +201,8 @@ export interface PendingLink {
 
 /** What the macro tools remember during one run. */
 export interface MacroMemory {
+  /** Per request, protect a button's words when an unsupported text edit targeted its destination. */
+  protectedButtonLabels?: { pageId: string; nodeId: string; label: string }[];
   /** The last rejected page per route, so one section can be repaired without resending the page. */
   drafts: Map<string, Omit<UpsertArgs, 'repair' | 'sections'> & { sections: SectionInput[]; pageId: string | null }>;
   pendingLinks: PendingLink[];
@@ -206,6 +212,8 @@ export interface MacroMemory {
    * description made before that component changed.
    */
   componentDrafts?: Map<string, { args: Record<string, unknown>; target: string | null }>;
+  /** IDs created by the local editor during this request, to distinguish a revision from a second creation. */
+  createdComponents?: Set<string>;
   /** Finished calls by call ID: a replayed call returns its first result and changes nothing. */
   replay: Map<string, { args: string; result: ToolResult }>;
   /**
@@ -255,10 +263,24 @@ export function shareChoiceLists(issues: FieldIssue[]): FieldIssue[] {
   });
 }
 
+/** The author's manual items stay saved behind a collection loop. Editing
+ * them would report success with no change to the page. */
+export function connectedListIssue(node: GraphNode | undefined, prop: string, field: string): FieldIssue | undefined {
+  if (node?.kind === 'instance' && Object.hasOwn(node.listSources ?? {}, prop))
+    return {
+      field,
+      message: `"${prop}" shows collection entries. Edit the entries to change what visitors see. The manual items stay saved while connected.`
+    };
+}
+
 /** A call refused for problems in its fields, each named by its path (in details.fields) and in the message. */
 export function fieldError(issues: FieldIssue[], note: string): ToolOutcome {
   const shared = shareChoiceLists(issues);
-  return toolError('VALIDATION_FAILED', `${shared.map((i) => `${i.field}: ${i.message}`).join('; ')}. ${note}`, {
+  const problem = shared
+    .map((i) => `${i.field}: ${i.message}`)
+    .join('; ')
+    .trimEnd();
+  return toolError('VALIDATION_FAILED', `${problem}${/[.!?]$/.test(problem) ? '' : '.'} ${note}`, {
     details: { fields: shared }
   });
 }
@@ -353,7 +375,11 @@ type DefinitionRef = { componentId: string; packId?: string } | { definitionId: 
  * The definition a section's componentId names: a theme section, or a project component by definition ID. With
  * `packId`, only that installed theme's section, which the insert installs on first use (#3801).
  */
-function sectionDefinition(state: ProjectState, id: string, packId?: string): { def: ComponentDefinition; ref: DefinitionRef } | null {
+export function sectionDefinition(
+  state: ProjectState,
+  id: string,
+  packId?: string
+): { def: ComponentDefinition; ref: DefinitionRef } | null {
   const pack = namedPack(state, packId);
   const themed = themeDesign(state, id, pack);
   if (themed && themed.category !== 'shell' && !isThemeBlock(themed))
@@ -742,14 +768,18 @@ function navOps(
   state: ProjectState,
   shell: 'header' | 'footer',
   pageId: string,
-  label: string
-): { ops: EditOperation[]; status: 'added' | 'present' | 'locked' | 'full' | 'unavailable' } {
+  label: string,
+  isNew: boolean
+): { ops: EditOperation[]; status: 'added' | 'present' | 'locked' | 'full' | 'unavailable' | 'only_page' } {
   const menu = shellLinks(state, shell, pageId);
-  if (!menu) return { ops: [], status: 'unavailable' };
+  // A list filled from somewhere else shows no link put in it.
+  if (!menu || !shellMenuRoom(state, shell, pageLanguage(state.site, state.pages[pageId]))) return { ops: [], status: 'unavailable' };
   if (menu.items.some((i) => (i.link as LinkValue | undefined)?.type === 'page' && (i.link as LinkValue).target === pageId))
     return { ops: [], status: 'present' };
   // A menu its author locked (#2404) takes no link, however much room it has: the lock is the reason to give.
   if (lockedAt(state.site.shell[shell], menu.node.id)) return { ops: [], status: 'locked' };
+  // A site of one page has no use for a menu of Home alone (#6866): Home's link joins with the next page's.
+  if (pageId === state.site.homePageId && !menu.items.length && homeIsOnlyPage(state)) return { ops: [], status: 'only_page' };
   // In the header, a page inside another goes under that page's link, as Add page puts it (see headerMenuSlot).
   const slot = shell === 'header' ? headerMenuSlot(state, menu.items, pageId, menu) : { index: menu.items.length, sub: false };
   // A full bar still takes a link in a submenu, and the other way round (#1931).
@@ -757,10 +787,17 @@ function navOps(
   if (!(slot.sub ? room.sub : room.top)) return { ops: [], status: 'full' };
   const item = { label, link: { type: 'page', target: pageId }, ...(slot.sub ? { sub: true } : {}) };
   const at = slot.index < menu.items.length ? { index: slot.index } : {};
-  return {
-    status: 'added',
-    ops: [{ type: 'instance.listInsert', owner: { kind: 'shell', id: shell }, nodeId: menu.node.id, prop: 'links', ...at, item }]
-  };
+  const insert = (row: Record<string, unknown>, where: { index?: number } = {}): EditOperation => ({
+    type: 'instance.listInsert',
+    owner: { kind: 'shell', id: shell },
+    nodeId: menu.node.id,
+    prop: 'links',
+    ...where,
+    item: row
+  });
+  // A new page brings Home's link into a menu with none, as Add page does.
+  const home = isNew ? homeLinkFirst(state, menu.schema, menu.items, state.pages[pageId]) : null;
+  return { status: 'added', ops: [...(home ? [insert(home)] : []), insert(item, at)] };
 }
 
 // ---------------------------------------------------------------------------
@@ -1104,6 +1141,8 @@ function planSections(
 }
 
 /** What a page call says of a menu its author locked (#2404), which took no link. */
+const onlyPageWarning = (menus: string[]) =>
+  `Home is the site's only page, so no link to it was added to the ${menus.join(' and ')}: the menu would lead only to the page it is on. Home's link joins by itself with the first other page added to the menu.`;
 const lockedMenuWarning = (menus: string[]) =>
   `The ${menus.join(' and ')} is locked by the author, so no link was added to its menu. Tell the author they can unlock it in the editor.`;
 
@@ -1409,6 +1448,52 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
   for (const slot of plan.slots)
     if (slot.kind === 'keep' && slot.section !== undefined) updates.set(slot.section, page!.nodes[slot.id] as InstanceNode);
 
+  if (host.deviceSections?.canMove && page && !args.removeOtherSections) {
+    // A local model may echo the whole page to move one section, changing
+    // copy or restoring defaults in the process. Move existing IDs in a
+    // separate step. New placements and explicit replacements still work.
+    const retained = plan.slots.filter((slot) => slot.kind === 'keep');
+    if (retained.some((slot, index) => slot.id !== page.rootIds[index]))
+      return fieldError(
+        [{ field: 'sections', message: 'This would also rearrange existing sections' }],
+        'Nothing was applied. Read the whole page with read_page, then use move_section with nodeId and after. Make any content changes separately.'
+      );
+    // A partial page write cannot name which duplicate it means. Matching the
+    // first silently edits the wrong placement. An edit by nodeId is exact.
+    const targeted = new Set([...updates.values()].map((n) => n.id));
+    for (const [i, node] of updates) {
+      const want = wantOf(resolved[i]);
+      const ambiguous = page.rootIds.some((id) => {
+        const other = nodes[id];
+        if (targeted.has(id) || other?.kind !== 'instance') return false;
+        if (other.definitionId === node.definitionId) return true;
+        const def = scratch.components[other.definitionId];
+        return !!want.publicId && def?.componentId === want.publicId && definitionPack(scratch, def) === want.pack;
+      });
+      if (ambiguous)
+        return fieldError(
+          [{ field: `sections[${i}].componentId`, message: 'This design occurs more than once on the page' }],
+          'Nothing was applied. Read the page and use edit_section with the intended nodeId, or add_section for a new section.'
+        );
+    }
+    const read = host.sectionRead?.();
+    for (const [i, node] of updates) {
+      const def = scratch.components[node.definitionId];
+      for (const [prop, sent] of Object.entries(sections[i].props ?? {})) {
+        const schema = def && Object.hasOwn(def.properties, prop) ? def.properties[prop] : undefined;
+        if (schema?.type !== 'list' || schema.feed || !Array.isArray(sent) || Object.hasOwn(node.listSources ?? {}, prop)) continue;
+        const stored = node.props[prop] ?? schema.default;
+        if (!Array.isArray(stored) || sent.length >= stored.length) continue;
+        const seen = read?.pageId === page.id && read.revision === host.revision() ? read.props.get(node.id)?.[prop] : undefined;
+        if (!Array.isArray(seen) || seen.length !== stored.length || stored.some((row, index) => !row?.id || row.id !== seen[index]?.id))
+          return fieldError(
+            [{ field: `sections[${i}].props.${prop}`, message: 'This would remove items without reading the complete list' }],
+            'Nothing was applied. Read this section by nodeId first and use edit_section to change one item.'
+          );
+      }
+    }
+  }
+
   /** One section or slotted block as it will be written: to the node it updates, or to a new node with this ID. */
   type Placement = {
     def: ComponentDefinition;
@@ -1438,6 +1523,10 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
         ? withStoredFields(schema, sent, list, (item) => effectiveItem(scratch, schema, item)).ids
         : [];
     };
+    for (const key of Object.keys(s.props ?? {})) {
+      const hidden = connectedListIssue(node, key, `${path}.props.${key}`);
+      if (hidden) issues.push(hidden);
+    }
     const { props, deferred } = checkProps(placed, s.props ?? {}, scratch, `${path}.props`, issues, node?.props, itemIds);
     // A new placement's node ID is chosen here, so the blocks of a new section can go into it in the same batch.
     // The prices it made up are prices it sends, as text in a text field of the design it writes to.
@@ -1551,6 +1640,7 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
     return out;
   };
 
+  const refusedPlacements: number[] = [];
   const compiled = sections.map((s, i) => {
     const at = `sections[${i}]`;
     const r = resolved[i];
@@ -1577,6 +1667,7 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
     // Its anchor, entrance and form tool, set on the placement it updates or on the one it places, by the ID place chose.
     const holder =
       section.node && Object.hasOwn(scratch.components, section.node.definitionId) ? scratch.components[section.node.definitionId] : r.def;
+    const beforePlacement = issues.length;
     const content = placementOps(
       owner,
       section.nodeId,
@@ -1585,13 +1676,23 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
       placementAt(i),
       issues
     );
+    if (issues.length > beforePlacement) refusedPlacements.push(i);
     return { ...section, content, slots: placeSlots(s, section, at) };
   });
   const repairNote =
     'Nothing was applied. Call again with repair: true and only the named sections, each with its index; the other sections are kept.';
   if (issues.length) {
     keepDraft();
-    return fieldError(issues, repairNote);
+    // The row number in placements need not be the section index a repair must use.
+    const which = refusedPlacements.length === 1 ? 'index' : 'indexes';
+    const withdraw = refusedPlacements.length
+      ? ' For section ' +
+        which +
+        ' ' +
+        refusedPlacements.join(', ') +
+        ', send "" to withdraw a placement field. Omitted fields stay in the draft.'
+      : '';
+    return fieldError(issues, repairNote + withdraw);
   }
   const good = compiled as Array<NonNullable<(typeof compiled)[number]>>;
 
@@ -1839,6 +1940,24 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
       for (const op of ownContent(c)) push(op, contentAt(op, slot.section));
       fillSlots(c, slot.section);
     });
+    // In a repair, index addresses a rejected section. Otherwise, a partial upsert keeps
+    // unmentioned sections in place. Do not claim a successful insertion at a different position.
+    if (!rawArgs.repair) {
+      const misplaced: FieldIssue[] = [];
+      rawArgs.sections?.forEach(({ index }, i) => {
+        if (index === undefined) return;
+        const actual = order.indexOf(good[i].nodeId);
+        if (actual !== index)
+          misplaced.push({
+            field: 'sections[' + i + '].index',
+            message:
+              'index identifies a section in a repair. With the other sections kept, this would land at position ' +
+              actual +
+              '. To insert at a specific position, use node.insert with index and parentId: null. Request the structure group first if needed.'
+          });
+      });
+      if (misplaced.length) return fieldError(misplaced, 'Nothing was applied.');
+    }
   }
   // Written above already when `at` is null.
   for (const { op, at } of settling) if (at) push(op, at);
@@ -1883,7 +2002,7 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
     ['footer', args.addToFooterNav]
   ] as const) {
     if (!wanted) continue;
-    const r = navOps(scratch, shell, pageId, label);
+    const r = navOps(scratch, shell, pageId, label, !!createOp);
     // A locked menu has no operations: the page is built without a link, and the result says why.
     nav[shell] = r.status;
     for (const op of r.ops) {
@@ -1900,8 +2019,48 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
       navigation.push(op);
     }
   }
+  const onlyPageNav = Object.entries(nav)
+    .filter(([, s]) => s === 'only_page')
+    .map(([k]) => k);
   const pending = pendingLinkOps(scratch, memory, route, pageId, superseded, limit?.pageId);
   for (const op of pending.ops) push(op);
+
+  // A node identifier from read_page is not a public fragment. An edit on
+  // this page cannot create a missing anchor on a different existing page.
+  if (host.deviceSections && page) {
+    for (const op of ops) {
+      if (op.type !== 'instance.setProp' || op.owner.kind !== 'page' || op.owner.id !== page.id) continue;
+      const n = page.nodes[op.nodeId];
+      if (n?.kind !== 'instance' || state.components[n.definitionId]?.properties[op.prop]?.type !== 'link') continue;
+      let link: LinkValue;
+      try {
+        link = normalizeLink(op.value, state, op.prop);
+      } catch {
+        // The regular edit pipeline reports malformed field values.
+        continue;
+      }
+      if (link.type === 'page' && link.anchor && link.target !== page.id && !pageIds(state, link.target).has(link.anchor))
+        return fieldError(
+          [{ field: op.prop, message: 'This section link has no matching public ID on its destination page' }],
+          'Nothing was applied. For a quoted section heading, read the full destination page in Whole site, then the source section. Use the destination offered by edit_section.'
+        );
+    }
+  }
+
+  // Small local models sometimes echo a section along with a draft toggle. An empty or
+  // reconstructed property can silently replace the author's work. Even a draft
+  // flag already satisfied (and pruned above) must leave the rest of the page alone.
+  // New pages still need content in their first call.
+  if (
+    host.deviceSections &&
+    page &&
+    args.draft !== undefined &&
+    ops.some((op) => op !== prunedUpdate || Object.keys(op).some((k) => !['type', 'pageId', 'draft'].includes(k)))
+  )
+    return fieldError(
+      [{ field: 'draft', message: 'Change the draft status of an existing page on its own' }],
+      'Nothing was applied. Send only slug and draft. Read the page again before any separate requested edits.'
+    );
 
   /** The locked sections and blocks left as they were, for the run to tell the author about. */
   const lockedNote = () =>
@@ -1915,9 +2074,13 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
             'The author locked these, so they were left exactly as they are. If the request asked to change them, tell the author they are locked and can be unlocked in the editor.'
         }
       : {};
-  const placed = () =>
+  // A partial upsert's input order is not the page order. An entry at input
+  // index zero can still be last, after every section the tool preserved.
+  const placed = (current?: PageDoc) =>
     good.map((c, i) => ({
-      index: i,
+      ...(host.deviceSections
+        ? { inputIndex: i, ...(current?.rootIds.includes(c.nodeId) ? { position: current.rootIds.indexOf(c.nodeId) + 1 } : {}) }
+        : { index: i }),
       nodeId: c.nodeId,
       // As it was sent, so it names the same design when sent again: a fork by its definition ID, another theme's with packId.
       ...c.sent,
@@ -1928,6 +2091,34 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
           ? { slots: Object.fromEntries(c.slots.map((slot) => [slot.name, slot.blocks.map((b) => ({ ...b.sent, nodeId: b.nodeId }))])) }
           : {})
     }));
+  const unchanged = () => {
+    // A partial update can repeat the link already on an existing button. Only
+    // confirm the destination if the unlocked placement really stores that link.
+    if (host.deviceSections && page && good.length === 1 && !locked(good[0].nodeId)) {
+      const node = page.nodes[good[0].nodeId];
+      const props = Object.entries(sections[0].props ?? {});
+      if (node?.kind === 'instance' && props.length === 1) {
+        const [field, sent] = props[0];
+        if (
+          state.components[node.definitionId]?.properties[field]?.type === 'link' &&
+          isRow(sent) &&
+          sent.type === 'page' &&
+          typeof sent.target === 'string' &&
+          Object.hasOwn(state.pages, sent.target) &&
+          sameValue(node.props[field], sent)
+        ) {
+          return { field, ...unchangedLink(sent.target, state.pages[sent.target].route) };
+        }
+      }
+    }
+    return {
+      ...(host.deviceSections ? { changed: false } : {}),
+      note:
+        host.deviceSections?.canMove && good.length && page && page.rootIds.length > 1
+          ? 'Nothing changed. To move a section, read_page with pageId only, then move_section with nodeId and after.'
+          : 'Nothing needed to change.'
+    };
+  };
   if (!ops.length) {
     // A repair is merged into the whole rejected draft: with nothing to change, the page already is that draft.
     if (rawArgs.repair) {
@@ -1938,6 +2129,10 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
     const lockedMenus = Object.entries(nav)
       .filter(([, s]) => s === 'locked')
       .map(([k]) => k);
+    const warnings = [
+      ...(lockedMenus.length ? [lockedMenuWarning(lockedMenus)] : []),
+      ...(onlyPageNav.length ? [onlyPageWarning(onlyPageNav)] : [])
+    ];
     return {
       ok: true,
       content: {
@@ -1946,11 +2141,11 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
         route,
         created: false,
         revision: host.revision(),
-        ...(good.length ? { sections: placed() } : {}),
+        ...(good.length ? { sections: placed(page) } : {}),
         ...(Object.keys(nav).length ? { navigation: nav } : {}),
         ...lockedNote(),
-        ...(lockedMenus.length ? { warnings: [lockedMenuWarning(lockedMenus)] } : {}),
-        note: 'Nothing needed to change.'
+        ...(warnings.length ? { warnings } : {}),
+        ...unchanged()
       }
     };
   }
@@ -2026,23 +2221,27 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
         }
       : {};
   };
+  const blocked = args.draft === true ? exportBlockers(host.diagnostics()) : undefined;
   const content = {
     ok: true,
     pageId,
     route,
     created: !page,
+    ...(blocked ? { exportBlocked: blocked } : {}),
     revision: res.revision,
-    sections: placed(),
+    sections: placed(saved),
+    ...(host.deviceSections && sameValue(state, after) ? unchanged() : {}),
     ...(Object.keys(nav).length ? { navigation: nav } : {}),
     ...(plan.kept.length ? { keptSections: plan.kept } : {}),
     ...lockedNote(),
     ...(waiting.length ? { linksWaitingForPages: waiting } : {}),
     ...samplesNote(),
-    ...(fullNav.length || lockedNav.length
+    ...(fullNav.length || lockedNav.length || onlyPageNav.length
       ? {
           warnings: [
             ...(fullNav.length ? [`The ${fullNav.join(' and ')} navigation is full, so no link was added.`] : []),
-            ...(lockedNav.length ? [lockedMenuWarning(lockedNav)] : [])
+            ...(lockedNav.length ? [lockedMenuWarning(lockedNav)] : []),
+            ...(onlyPageNav.length ? [onlyPageWarning(onlyPageNav)] : [])
           ]
         }
       : {})

@@ -24,10 +24,11 @@ import {
   type RefObject,
   type TextareaHTMLAttributes
 } from 'react';
-import { ContentLanguageContext, type ContentLanguage } from '../lib/content-language';
+import type { ContentLanguage } from '../lib/content-language';
+import { ContentLanguageContext } from '../lib/content-language-context';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { createPortal, flushSync } from 'react-dom';
-import { Check, ChevronDown, ChevronRight, ChevronUp, CircleAlert, CircleCheck, Info, Pencil, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, ChevronUp, CircleAlert, CircleCheck, Info, Pencil, TriangleAlert, X } from 'lucide-react';
 import {
   aiActivity,
   api,
@@ -102,7 +103,6 @@ import { POST_SAVE_DELAY, POST_SAVE_MAX_WAIT } from '../lib/post-draft';
 import type { ProjectSnapshot } from '@shared/api';
 import type { PropSchema } from '@shared/types';
 import { isEmptyPropValue, requiredHint } from '@shared/required';
-import { RenameOffer } from './RenameOffer';
 import { HostThemeOffers } from './HostThemeOffer';
 import { JoinRequests } from './JoinRequests';
 import { dismissTooltip, quietFocus, Tooltip } from './Tooltip';
@@ -1195,7 +1195,8 @@ export function Section({
   level,
   remember = true,
   keepMounted,
-  headId
+  headId,
+  closedScope
 }: {
   title: ReactNode;
   children: ReactNode;
@@ -1204,6 +1205,8 @@ export function Section({
   id?: string;
   /** An id for the head's button, for a link that lands on the section by it. */ headId?: string;
   scope?: ReactNode;
+  /** What the section's head says while it is closed (in place of `scope`): the one fact its body would show. */
+  closedScope?: ReactNode;
   level?: number;
   remember?: boolean;
   /** Keep the fields inside while closed, so text kept in one (refused, unsaved) is still there when it opens. */ keepMounted?: boolean;
@@ -1273,7 +1276,7 @@ export function Section({
         >
           <ChevronDown className="chev" />
           {title}
-          {scope && <span className="scope">{scope}</span>}
+          {!open && closedScope ? <span className="scope">{closedScope}</span> : scope && <span className="scope">{scope}</span>}
         </button>
         {actions}
       </div>
@@ -1333,6 +1336,16 @@ function reopenable(draftKey: string, reopen: () => void, alive?: () => boolean)
     },
     focus: reopen
   };
+}
+
+/** An amber warning inside a field's hint, its triangle on the first line. */
+export function FieldWarning({ children }: { children: ReactNode }) {
+  return (
+    <span className="field-warning marked">
+      <TriangleAlert aria-hidden />
+      <span>{children}</span>
+    </span>
+  );
 }
 
 export { openSection } from '../lib/open-section';
@@ -1505,6 +1518,7 @@ export function Field({
   info,
   infoLabel,
   error,
+  footnote,
   extra,
   action,
   controlId: explicitId
@@ -1515,6 +1529,7 @@ export function Field({
   info?: ReactNode;
   /** The info button's name, when the label is not plain text. */ infoLabel?: string;
   error?: ReactNode;
+  /** What stays true under the control whatever it holds: shown after the hint, and beside an error too. */ footnote?: ReactNode;
   extra?: ReactNode;
   /** A control at the end of the label's row, beside the label and never inside it (a field's own AI action). */ action?: ReactNode;
   controlId?: string;
@@ -1523,6 +1538,7 @@ export function Field({
   const id = explicitId ?? generated;
   const noteId = `${id}-note`;
   const infoId = `${id}-info`;
+  const footId = `${id}-foot`;
   const labelable = (t: unknown) => t === 'input' || t === 'select' || t === 'textarea' || t === DraftInput || t === CodeArea;
   const only =
     Children.count(children) === 1 && isValidElement(children) && labelable(children.type)
@@ -1535,14 +1551,15 @@ export function Field({
   // A single control is described by the note (beside any description of its own, in the order it gives when it
   // wires the note itself), then by its explanation, and marked by the error, whether its ID was given or generated.
   const own = ((only?.props['aria-describedby'] as string | undefined) ?? '').split(/\s+/).filter(Boolean);
-  const described = note && !own.includes(noteId) ? [noteId, ...own] : own;
+  const noted = note && !own.includes(noteId) ? [noteId, ...own] : own;
+  const described = footnote ? [...noted, footId] : noted;
   const describedBy = (info && !described.includes(infoId) ? [...described, infoId] : described).join(' ') || undefined;
   const control = only
     ? cloneElement(only, { id: controlId, 'aria-describedby': describedBy, 'aria-invalid': error ? true : only.props['aria-invalid'] })
     : children;
   // A composite child (a segmented control, a row of fields) is named as a group by the label instead.
   const grouped = !controlId && !!label && Children.toArray(children).length > 0;
-  const groupDescribedBy = [note ? noteId : '', info ? infoId : ''].filter(Boolean).join(' ') || undefined;
+  const groupDescribedBy = [note ? noteId : '', footnote ? footId : '', info ? infoId : ''].filter(Boolean).join(' ') || undefined;
   return (
     <div className="field">
       {label &&
@@ -1595,6 +1612,11 @@ export function Field({
           {hint}
         </div>
       ) : null}
+      {footnote && (
+        <div className="field-hint" id={footId}>
+          {footnote}
+        </div>
+      )}
       {info && <InfoText id={infoId}>{info}</InfoText>}
     </div>
   );
@@ -1665,8 +1687,8 @@ export function Segmented<T extends string>({
   onMouseDown,
   onRefused,
   reselect,
+  sizes,
   narrowed,
-  ringed,
   locked
 }: {
   value: T | null;
@@ -1679,12 +1701,11 @@ export function Segmented<T extends string>({
   /** A click on the chosen option chooses it again: for a choice that does more than show it (a preview size that
    *  also says which size is styled). */
   reselect?: boolean;
-  /** The chosen option is a narrowed choice and takes the accent, as one size or one state chosen in the Inspector's
-   *  Style does: the toolbar's preview size while that size alone is styled. */
+  /** A tray of screen sizes, the toolbar's or the Style area's: a lighter edge, and a heavier line on the chosen glyph. */
+  sizes?: boolean;
+  /** The chosen option is a narrowed choice, one size styled alone. It looks as any chosen option does; the class marks
+   *  the state, which the caller shows (the toolbar's pencil, the line under the Style area's tray). */
   narrowed?: boolean;
-  /** The chosen face carries the 3:1 control ring, on the lighter tray it clears against: the toolbar's preview sizes'
-   *  look, for a tray that mirrors them (the Inspector's Edit styles for). */
-  ringed?: boolean;
   label?: string;
   /** A radio group: the default, said for readers of the call. */ radio?: boolean;
   tabs?: boolean;
@@ -1727,7 +1748,7 @@ export function Segmented<T extends string>({
   };
   return (
     <div
-      className={`segmented${full ? ' full' : ''}${cards ? ' cards' : ''}${narrowed ? ' narrowed' : ''}${ringed ? ' ringed' : ''}`}
+      className={`segmented${full ? ' full' : ''}${cards ? ' cards' : ''}${sizes ? ' sizes' : ''}${narrowed ? ' narrowed' : ''}`}
       role={tabs ? 'tablist' : 'radiogroup'}
       aria-label={labelledBy ? undefined : label}
       aria-labelledby={labelledBy}
@@ -1815,8 +1836,7 @@ export function ChoiceField<T extends string>({
   value,
   options,
   onChange,
-  full,
-  ringed
+  full
 }: {
   label: ReactNode;
   hint?: ReactNode;
@@ -1826,8 +1846,6 @@ export function ChoiceField<T extends string>({
   options: Array<SegmentedOption<T>>;
   onChange: (v: T) => void;
   full?: boolean;
-  /** Segmented's ringed choice: one with consequences, its chosen value told apart by more than its fill. */
-  ringed?: boolean;
 }) {
   const id = useId();
   // Inside LockedFields (a project open read-only) the choice is read, never changed, as a field's text is.
@@ -1851,7 +1869,6 @@ export function ChoiceField<T extends string>({
       <Segmented
         radio
         full={full}
-        ringed={ringed}
         labelledBy={`${id}-label`}
         describedBy={describedBy}
         value={value}
@@ -3409,7 +3426,7 @@ function DraftField({
 
 const HELD_LABELS: Record<HeldAction, string> = {
   'save-now': 'Save now',
-  'stop-apply': 'Stop AI and apply my edit',
+  'stop-apply': 'Undo the AI’s changes and apply my edit',
   apply: 'Apply my edit',
   replace: 'Replace with my edit',
   copy: 'Copy text',
@@ -3781,7 +3798,7 @@ const KEEPS_EDIT = new Set<HeldAction>(['save-now', 'stop-apply', 'apply', 'repl
 /** A typed edit that could not be saved as it was made (the AI was working, or its field changed somewhere else
  *  meanwhile): kept, with what can be done with it now. */
 function HeldEditRow({ h, aiRunId }: { h: HeldEdit; aiRunId: string | null }) {
-  const phase = useStore((s) => runPhase(editRunStatus(s)));
+  const phase = useStore((s) => (s.runKeeping && s.activeRunId === aiRunId ? 'keeping' : runPhase(editRunStatus(s))));
   const saveable = useStore((s) => s.runSaveable && s.runMode !== 'ask' && s.activeRunId === aiRunId);
   const { message, actions } = heldPrompt(h, !!aiRunId, phase, saveable);
   const row = useRef<HTMLDivElement>(null);
@@ -3803,7 +3820,7 @@ function HeldEditRow({ h, aiRunId }: { h: HeldEdit; aiRunId: string | null }) {
     // Saved beside the question the AI waits on: nothing is stopped.
     else if (a === 'save-now') void saveHeldNow(h.id);
     else if (a === 'copy') copy(h.text ?? '');
-    // Only "Stop AI and apply my edit" stops anything, and only the request the row showed.
+    // Only "Undo the AI’s changes and apply my edit" stops anything, and only the request the row showed.
     else void applyHeld(h.id, { replace: a === 'replace', stopRunId: a === 'stop-apply' ? (aiRunId ?? undefined) : undefined });
   };
   return (
@@ -4006,7 +4023,7 @@ function useActionTimes(toasts: ToastItem[], dialogOpen: boolean, savedRetired: 
   };
 }
 
-export function Toasts() {
+export function Toasts({ children }: { children?: ReactNode }) {
   const toasts = useStore((s) => s.toasts);
   const held = useStore((s) => s.heldEdits);
   const unsent = useStore((s) => s.unsentTexts);
@@ -4033,7 +4050,7 @@ export function Toasts() {
     return prev.view === 'cards' ? `${things(useStore.getState().unsentTexts.length)} kept ${where}.` : null;
   });
   const snapshot = useStore((s) => s.snapshot);
-  // Stop AI applies to the request still running, and never once AI features are off (#3385): that already stopped it.
+  // A stop applies to the request still running, and never once AI features are off (#3385): that already stopped it.
   const aiRunId = useStore((s) => (s.snapshot?.aiBusy && s.settings?.ai?.enabled !== false ? (s.snapshot.aiRunId ?? null) : null));
   const dialogOpen = useDialogOpen();
   const previewing = useStore((s) => s.mode === 'preview');
@@ -4348,7 +4365,7 @@ export function Toasts() {
       <div className="toast-group" role="alert" aria-live="assertive" aria-atomic="false">
         {shownToasts.filter((t) => t.kind === 'error').map(renderToast)}
       </div>
-      <RenameOffer />
+      {children}
       <JoinRequests />
       <HostThemeOffers />
       {held.length > 0 && (

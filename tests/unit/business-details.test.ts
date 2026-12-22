@@ -4,26 +4,34 @@
  * changes every place that showed it (or the catalogue's sample). A place given a value of its own keeps it.
  */
 import { describe, expect, it } from 'vitest';
-import type { InstanceNode, ListItem, ProjectState } from '@shared/types';
+import type { GraphNode, InstanceNode, LinkValue, ListItem, OwnerRef, ProjectState } from '@shared/types';
 import type { EditOperation } from '@shared/ops';
 import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
 import { generateLayout, generatePage } from '@generator/routes';
+import { generateProject } from '@generator/index';
 import {
-  clearedHoursIn,
-  clearedHoursNote,
-  clearingHoursNote,
+  clearedDetailNotes,
+  clearedPlaces,
+  clearingDetailNote,
+  departedDetails,
+  detailOffer,
   detailPlaces,
   fillBusinessDetails,
   placeNote,
   publisherDetailNotes,
   publishesLocalBusiness,
-  renameDetailKeeps
+  renameDetailKeeps,
+  siteContactLink,
+  type BusinessDetail
 } from '@engine/business-details';
+import { planComponentPackage } from '@engine/component-package';
+import { ownContactLinks, ownLinksNote } from '../../src/renderer/src/lib/own-contact-links';
 import { visibleReach } from '@agent/preview-check';
 import { adviceValidation, contactLinkDiagnostics } from '@pipeline/validate';
 import { checkEmail, checkTelephone, openingHoursText } from '@shared/site-identity';
 import { SAMPLE_CONTACT } from '@shared/sample-contact';
+import { readField } from '@shared/held';
 
 const apply = (s: ProjectState, ...ops: EditOperation[]) => applyOperations(s, ops).state;
 const business = () => createStarterState('business', 'Fern & Field', false);
@@ -38,6 +46,7 @@ const rows = (node: InstanceNode, prop: string) => node.props[prop] as ListItem[
 const details = (s: ProjectState) => rows(contactSection(s), 'items').map((i) => [i.value, i.link]);
 const footerRows = (s: ProjectState) => rows(footer(s), 'contact').map((i) => [i.label, i.link]);
 const identity = (patch: Record<string, unknown>): EditOperation => ({ type: 'site.update', identity: patch }) as EditOperation;
+const reconnect = (...reconnectDetails: BusinessDetail[]): EditOperation => ({ type: 'site.update', reconnectDetails }) as EditOperation;
 
 /** Sets the Contact section's action to a call: its words, and the number it dials. */
 const callAction = (s: ProjectState, label: string, target: string): EditOperation[] => {
@@ -392,13 +401,539 @@ describe('the site’s business details on its pages', () => {
     expect(details(s)).toEqual(details(s0));
     expect(footerRows(s)).toEqual(footerRows(s0));
     expect(contactSection(s).props.actionLink).toEqual(contactSection(s0).props.actionLink);
-    // A new email follows nothing that shows the old one: those are the author's own now.
+    // A new email changes nothing that shows the old one until it is asked to (#6841).
     s = apply(s, identity({ email: 'new@fernfield.co.za' }));
     expect(details(s)[0]).toEqual(details(s0)[0]);
     // Choosing another kind of publisher clears the hours, which changes nothing on the page either.
     s = apply(s, identity({ kind: 'Organization' }));
     expect(s.site.identity?.openingHours).toBeUndefined();
     expect(details(s)[3][0]).toBe(FLORIST_HOURS);
+  });
+
+  describe('clearing a detail and giving it another value later (#6841)', () => {
+    const OLD = { email: 'me@home.test', telephone: '+27 21 555 0148', address: '9 Home Road, Cape Town' };
+    const NEW = { email: 'shop@fernfield.co.za', telephone: '+27 21 555 0166', address: '4 Bree Street, Cape Town' };
+    const NONE = { email: null, telephone: null, address: null };
+    const KEYS = ['email', 'telephone', 'address'] as const;
+    const started = () => apply(business(), identity(OLD));
+    const notes = (s: ProjectState) => clearedDetailNotes(s);
+    const contact = (s: ProjectState) => ({ kind: 'page' as const, id: contactPage(s).id });
+    const setRow = (s: ProjectState, row: number, field: string, value: unknown): EditOperation =>
+      ({
+        type: 'instance.setProp',
+        owner: contact(s),
+        nodeId: contactSection(s).id,
+        prop: 'items',
+        itemId: rows(contactSection(s), 'items')[row].id,
+        field,
+        value
+      }) as EditOperation;
+    /** Every file the export writes for the pages, joined: what visitors read and what the links open. */
+    const exported = (s: ProjectState) =>
+      [...generateProject(s)]
+        .filter(([path]) => path.startsWith('src/routes/'))
+        .map(([, text]) => (typeof text === 'string' ? text : ''))
+        .join('\n');
+
+    it('names the places that keep the old value, before and after, and gives them the new one when asked', () => {
+      const s0 = started();
+      const name = { email: 'email address', telephone: 'telephone number', address: 'address' };
+      for (const key of KEYS) {
+        expect(clearingDetailNote(s0, key)).toBe(
+          `The footer and “Contact” will go on using “${OLD[key]}” and stop following Site details. To change them too, type the new ${name[key]} over the old one. To take the old one off the website, clear it here and then remove it there.`
+        );
+        let s = apply(s0, identity({ [key]: null }));
+        expect(details(s)).toEqual(details(s0));
+        expect(clearingDetailNote(s, key)).toBeUndefined();
+        expect(Object.keys(notes(s))).toEqual([key]);
+        expect(notes(s)[key]!.text).toBe(
+          `“${OLD[key]}” is still in the footer and “Contact”. Remove it there, or enter the new ${name[key]} here to use it there instead.`
+        );
+        expect(notes(s)[key]!.places.map((p) => [p.words, p.place.owner.kind, p.place.prop])).toEqual([
+          ['the footer', 'shell', 'contact'],
+          ['“Contact”', 'page', 'items']
+        ]);
+
+        // The new value alone changes nothing on the pages, which still say so and offer it.
+        s = apply(s, identity({ [key]: NEW[key] }));
+        expect(details(s)).toEqual(details(s0));
+        expect(footerRows(s)).toEqual(footerRows(s0));
+        expect(notes(s)[key]).toMatchObject({
+          text: `“${OLD[key]}” is still in the footer and “Contact”.`,
+          use: `Use the new ${name[key]} there`
+        });
+
+        // Given it, they are as if it had been typed over the old one, and they follow the next change.
+        const given = apply(s, reconnect(key));
+        expect(given).toEqual(apply(s0, identity({ [key]: NEW[key] })));
+        expect(notes(given)).toEqual({});
+        expect(details(apply(given, identity({ [key]: OLD[key] })))).toEqual(details(s0));
+      }
+    });
+
+    it('exports the new text and the new link targets everywhere, cleared first or typed over', () => {
+      const s0 = started();
+      expect(exported(s0)).toContain('tel:+27215550148');
+      const cleared = apply(s0, identity(NONE), identity(NEW));
+      expect(exported(cleared)).toContain('tel:+27215550148');
+      for (const s of [apply(cleared, reconnect(...KEYS)), apply(s0, identity(NEW))]) {
+        const files = exported(s);
+        const layout = generateProject(s).get('src/routes/+layout.svelte') as string;
+        for (const [field, source] of [
+          ['label', layout],
+          ['value', files]
+        ] as const) {
+          expect(source).toContain(`"${field}":"${NEW.telephone}","link":{"href":"tel:+27215550166"}`);
+          expect(source).toContain(`"${field}":"${NEW.email}","link":{"href":"mailto:${NEW.email}"}`);
+          expect(source).toContain(`"${field}":"${NEW.address}"`);
+        }
+        for (const old of [OLD.telephone, 'tel:+27215550148', OLD.email, OLD.address]) expect(files).not.toContain(old);
+      }
+    });
+
+    it('is not said to be a link’s own number, as the author’s own beside it is (#6856)', () => {
+      let s = started();
+      s = apply(s, ...callAction(s, 'Call the branch', '+27115550122'));
+      const own = '“Call the branch” on “Contact” dials +27115550122. Changing Telephone here won’t change that link.';
+      expect(ownNote(s, 'telephone')).toBe(own);
+      for (const patch of [{ telephone: null }, { telephone: NEW.telephone }]) {
+        s = apply(s, identity(patch));
+        expect(notes(s).telephone!.places.map((p) => p.words)).toEqual(['the footer', '“Contact”']);
+        expect(ownNote(s, 'telephone')).toBe(own);
+      }
+      expect(ownNote(apply(s, reconnect('telephone')), 'telephone')).toBe(own);
+    });
+
+    it('takes the clear, the new value and the pages’ change in one operation', () => {
+      const s0 = started();
+      const s = apply(s0, identity({ telephone: null }), {
+        type: 'site.update',
+        identity: { telephone: NEW.telephone },
+        reconnectDetails: ['telephone']
+      } as EditOperation);
+      expect(s).toEqual(apply(s0, identity({ telephone: NEW.telephone })));
+      // Nothing left behind, or no value to give: nothing changes.
+      expect(apply(s, reconnect('telephone', 'email'))).toEqual(s);
+      const none = apply(s0, identity({ telephone: null }));
+      expect(apply(none, reconnect('telephone'))).toEqual(none);
+    });
+
+    it('leaves a contact detail of the author’s own, and one typed after the clear', () => {
+      // The button dialled it before the site changed to it: the author's own, never named nor changed.
+      let s = apply(business(), identity({ ...OLD, telephone: '+27 21 555 0100' }));
+      s = apply(s, ...callAction(s, 'Call Greg', '+27215550148'));
+      s = apply(s, identity(OLD), identity({ telephone: null }));
+      expect(clearedPlaces(s).map((p) => p.prop)).toEqual(['contact', 'contact', 'items', 'items']);
+      s = apply(s, identity({ telephone: NEW.telephone }), reconnect('telephone'));
+      expect(action(s)).toEqual(['Call Greg', { type: 'tel', target: '+27215550148' }]);
+      expect(details(s)[1]).toEqual([NEW.telephone, { type: 'tel', target: '+27215550166' }]);
+
+      // A row reworded since is the author's choice, even put back to the old number; the others still take the new one.
+      let t = apply(started(), identity({ telephone: null }));
+      t = apply(t, setRow(t, 1, 'value', '+27 82 555 0100'));
+      t = apply(t, setRow(t, 1, 'value', OLD.telephone));
+      expect(notes(t).telephone!.places.map((p) => p.words)).toEqual(['the footer']);
+      t = apply(t, identity({ telephone: NEW.telephone }), reconnect('telephone'));
+      expect(details(t)[1]).toEqual([OLD.telephone, { type: 'tel', target: '+27215550148' }]);
+      expect(footerRows(t)[1]).toEqual([NEW.telephone, { type: 'tel', target: '+27215550166' }]);
+      // A row removed leaves nothing to say of it.
+      let u = apply(started(), identity({ telephone: null }));
+      u = apply(u, {
+        type: 'instance.listRemove',
+        owner: contact(u),
+        nodeId: contactSection(u).id,
+        prop: 'items',
+        itemId: rows(contactSection(u), 'items')[1].id
+      } as EditOperation);
+      expect(notes(u).telephone!.places.map((p) => p.words)).toEqual(['the footer']);
+    });
+
+    it('never takes another number or address of the author’s own for the site’s, whichever is entered next', () => {
+      const BRANCH = '+27 11 555 0122';
+      let s = started();
+      s = apply(s, ...callAction(s, 'Call the branch', '+27115550122'), identity({ telephone: null }));
+      // The site takes the branch's number for a while: the button dials it as before, and goes on doing so.
+      s = apply(s, identity({ telephone: BRANCH }), identity({ telephone: NEW.telephone }));
+      expect(action(s)).toEqual(['Call the branch', { type: 'tel', target: '+27115550122' }]);
+      // A row of the branch's, spaced another way since, keeps its words and its link together.
+      let row = started();
+      row = apply(row, setRow(row, 1, 'value', BRANCH), identity({ telephone: null }));
+      row = apply(row, setRow(row, 1, 'value', '+27 (11) 555-0122'));
+      row = apply(row, identity({ telephone: BRANCH }), identity({ telephone: NEW.telephone }));
+      expect(details(row)[1]).toEqual(['+27 (11) 555-0122', { type: 'tel', target: '+27115550122' }]);
+      // A place corrected by hand since the clear does follow: it was given the site's new number on purpose.
+      let t = apply(started(), identity({ telephone: null }));
+      t = apply(t, setRow(t, 1, 'value', NEW.telephone), identity({ telephone: NEW.telephone }));
+      expect(notes(t).telephone!.places.map((p) => p.words)).toEqual(['the footer']);
+      expect(details(apply(t, identity({ telephone: BRANCH })))[1]).toEqual([BRANCH, { type: 'tel', target: '+27115550122' }]);
+    });
+
+    it('follows again when an email comes back in other capitals, its links with its words', () => {
+      const s = apply(started(), identity({ email: null }), identity({ email: 'Me@home.test' }));
+      expect(notes(s)).toEqual({});
+      expect(details(s)[0]).toEqual(['Me@home.test', { type: 'email', target: 'Me@home.test' }]);
+      expect(contactSection(s).props.actionLink).toEqual({ type: 'email', target: 'Me@home.test' });
+    });
+
+    it('names two pages of one title each, and each old value a page holds, as a place of its own', () => {
+      let s = started();
+      const page = contactPage(s);
+      s = apply(s, { type: 'page.duplicate', pageId: page.id, title: page.title } as EditOperation);
+      s = apply(s, identity({ telephone: null }));
+      const places = notes(s).telephone!.places;
+      expect(places.map((p) => p.words)).toEqual(['the footer', '“Contact”', '“Contact”']);
+      expect(new Set(places.map((p) => p.place.owner.id)).size).toBe(3);
+    });
+
+    it('follows again by itself when the site is given the same value back', () => {
+      const s0 = started();
+      const s = apply(s0, identity({ telephone: null }), identity({ telephone: '+27 (21) 555-0148' }));
+      expect(notes(s)).toEqual({});
+      expect(details(s)[1]).toEqual(['+27 (21) 555-0148', { type: 'tel', target: '+27215550148' }]);
+      expect(contactSection(s).keepsText).toBeUndefined();
+      expect(details(apply(s, identity({ telephone: NEW.telephone })))[1][0]).toBe(NEW.telephone);
+    });
+
+    it('keeps an email link’s subject, and the words around a button’s number', () => {
+      const start = business();
+      let s = apply(
+        start,
+        identity(OLD),
+        {
+          type: 'instance.setProp',
+          owner: contact(start),
+          nodeId: contactSection(start).id,
+          prop: 'actionLink',
+          value: { type: 'email', target: `${OLD.email}?subject=Flowers` }
+        } as EditOperation,
+        identity({ email: null }),
+        identity({ email: NEW.email }),
+        reconnect('email')
+      );
+      expect(contactSection(s).props.actionLink).toEqual({ type: 'email', target: `${NEW.email}?subject=Flowers` });
+      s = apply(business(), identity(OLD));
+      s = apply(s, ...callAction(s, `Call ${OLD.telephone} today`, '+27215550148'));
+      s = apply(s, identity({ telephone: null }), identity({ telephone: NEW.telephone }), reconnect('telephone'));
+      expect(action(s)).toEqual([`Call ${NEW.telephone} today`, { type: 'tel', target: '+27215550166' }]);
+    });
+
+    it('takes a number or address written another way for the same one, and changes its words and link together', () => {
+      const given = (s: ProjectState) => apply(s, identity(NEW), reconnect('telephone', 'email'));
+      let s = apply(started(), identity(NONE));
+      s = apply(s, setRow(s, 1, 'value', '+27 (21) 555-0148'));
+      expect(notes(s).telephone!.places.map((p) => p.words)).toEqual(['the footer', '“Contact”']);
+      expect(details(given(s))[1]).toEqual([NEW.telephone, { type: 'tel', target: '+27215550166' }]);
+      // Written for home, its link still dials the same number from abroad: neither is left without the other.
+      s = apply(s, setRow(s, 1, 'value', '021 555 0148'));
+      expect(details(s)[1]).toEqual(['021 555 0148', { type: 'tel', target: '+27215550148' }]);
+      expect(notes(s).telephone!.text).toMatch(/^“\+27 21 555 0148” is still in the footer and “Contact”\. Remove it there/);
+      expect(details(given(s))[1]).toEqual([NEW.telephone, { type: 'tel', target: '+27215550166' }]);
+      // So does a link written for home beside words that are not; the same number given back joins them up again.
+      const home = apply(started(), identity(NONE));
+      const dialled = apply(home, setRow(home, 1, 'link', { type: 'tel', target: '0215550148' }));
+      expect(details(given(dialled))[1]).toEqual([NEW.telephone, { type: 'tel', target: '+27215550166' }]);
+      const rejoined = apply(dialled, identity({ telephone: OLD.telephone }));
+      expect(notes(rejoined).telephone).toBeUndefined();
+      expect(details(rejoined)[1]).toEqual([OLD.telephone, { type: 'tel', target: '+27215550148' }]);
+      // A row with no link to go by: an address spaced and cased another way.
+      s = apply(s, setRow(s, 2, 'value', '9 home road,  Cape Town'));
+      expect(contactSection(s).keepsText).toContain(`cleared:address:items[${rows(contactSection(s), 'items')[2].id}].value`);
+      expect(details(apply(s, identity(NEW), reconnect('address')))[2][0]).toBe(NEW.address);
+
+      // The words around a button's number are the author's; the number among them goes where its link goes.
+      s = apply(business(), identity(OLD));
+      s = apply(s, ...callAction(s, `Call ${OLD.telephone} today`, '+27215550148'), identity(NONE));
+      s = apply(s, ...callAction(s, 'Ring +27 21 555 0148', '+27215550148').slice(0, 1));
+      expect(action(given(s))).toEqual([`Ring ${NEW.telephone}`, { type: 'tel', target: '+27215550166' }]);
+      // Words that name no number stay as they are, beside the link that dials the new one.
+      s = apply(s, ...callAction(s, 'Ring the shop', '+27215550148').slice(0, 1));
+      expect(action(given(s))).toEqual(['Ring the shop', { type: 'tel', target: '+27215550166' }]);
+
+      // A button whose words and link write the number two ways changes both, its words kept or put another way since.
+      for (const words of [`Call ${OLD.telephone} today`, `Ring ${OLD.telephone}`]) {
+        s = apply(business(), identity(OLD));
+        s = apply(s, ...callAction(s, `Call ${OLD.telephone} today`, '+27215550148'), identity(NONE));
+        s = apply(s, ...callAction(s, words, '0215550148'));
+        expect(action(given(s))).toEqual([words.replace(OLD.telephone, NEW.telephone), { type: 'tel', target: '+27215550166' }]);
+      }
+      // So does one that dials a short number.
+      s = apply(business(), identity({ ...OLD, telephone: '116117' }));
+      s = apply(s, ...callAction(s, 'Call 116117', '116117'), identity(NONE));
+      expect(action(given(s))).toEqual([`Call ${NEW.telephone}`, { type: 'tel', target: '+27215550166' }]);
+      // Words written for home before the clear go with their link, and stay as written when the same number comes back.
+      s = started();
+      s = apply(s, setRow(s, 1, 'value', '021 555 0148'), identity(NONE));
+      expect(details(given(s))[1]).toEqual([NEW.telephone, { type: 'tel', target: '+27215550166' }]);
+      expect(details(apply(s, identity(OLD)))[1]).toEqual(['021 555 0148', { type: 'tel', target: '+27215550148' }]);
+
+      // A mailbox in other capitals may be another one, the author's choice; a domain in other capitals is the same.
+      for (const [target, then] of [
+        ['Me@home.test', 'Me@home.test'],
+        ['me@Home.test', NEW.email]
+      ]) {
+        s = apply(started(), identity(NONE));
+        s = apply(s, {
+          type: 'instance.setProp',
+          owner: contact(s),
+          nodeId: contactSection(s).id,
+          prop: 'actionLink',
+          value: { type: 'email', target }
+        } as EditOperation);
+        expect(contactSection(given(s)).props.actionLink).toEqual({ type: 'email', target: then });
+      }
+
+      // A subject added to an email link still opens the same inbox.
+      s = apply(started(), identity(NONE));
+      s = apply(s, {
+        type: 'instance.setProp',
+        owner: contact(s),
+        nodeId: contactSection(s).id,
+        prop: 'actionLink',
+        value: { type: 'email', target: `${OLD.email}?subject=Flowers` }
+      } as EditOperation);
+      expect(contactSection(given(s)).props.actionLink).toEqual({ type: 'email', target: `${NEW.email}?subject=Flowers` });
+    });
+
+    it('goes on naming what a section left behind shows once it becomes another design', () => {
+      const s0 = apply(started(), identity({ email: null }));
+      const { id } = contactSection(s0);
+      const swapped = apply(s0, {
+        type: 'instance.swapComponent',
+        owner: contact(s0),
+        nodeId: id,
+        componentId: 'block.callout',
+        allowDrops: true
+      } as EditOperation);
+      const button = (s: ProjectState) => (contactPage(s).nodes[id] as InstanceNode).props.actionLink;
+      expect(button(swapped)).toEqual({ type: 'email', target: OLD.email });
+      expect(notes(swapped).email!.places.map((p) => [p.words, p.place.prop])).toEqual([
+        ['the footer', 'contact'],
+        ['“Contact”', 'actionLink']
+      ]);
+      const s = apply(swapped, identity({ email: NEW.email }), reconnect('email'));
+      expect(button(s)).toEqual({ type: 'email', target: NEW.email });
+
+      // A button that opened the same inbox by the author's choice is no more the site's in the new design.
+      let own = apply(business(), identity({ email: 'first@home.test' }));
+      own = apply(
+        own,
+        {
+          type: 'instance.setProp',
+          owner: contact(own),
+          nodeId: contactSection(own).id,
+          prop: 'actionLink',
+          value: { type: 'email', target: OLD.email }
+        } as EditOperation,
+        identity({ email: OLD.email }),
+        identity({ email: null })
+      );
+      const at = contactSection(own).id;
+      own = apply(
+        own,
+        {
+          type: 'instance.swapComponent',
+          owner: contact(own),
+          nodeId: at,
+          componentId: 'block.callout',
+          allowDrops: true
+        } as EditOperation,
+        identity({ email: NEW.email }),
+        reconnect('email')
+      );
+      expect((contactPage(own).nodes[at] as InstanceNode).props.actionLink).toEqual({ type: 'email', target: OLD.email });
+
+      // Two buttons that open one inbox, the first following the site and the second the author's own: each is told by
+      // where the new design has it, whatever its name there.
+      for (const follows of ['primaryLink', 'secondaryLink']) {
+        let t = apply(business(), identity({ email: follows === 'primaryLink' ? OLD.email : 'first@home.test' }));
+        t = apply(t, {
+          type: 'node.insert',
+          owner: contact(t),
+          componentId: 'hero.centered',
+          props: { primaryLabel: 'Write to us', primaryLink: { type: 'email', target: OLD.email } }
+        } as EditOperation);
+        const hero = placed(t, contactPage(t).id, 'hero.centered').id;
+        t = apply(
+          t,
+          identity({ email: OLD.email }),
+          identity({ email: null }),
+          {
+            type: 'instance.swapComponent',
+            owner: contact(t),
+            nodeId: hero,
+            componentId: 'block.callout',
+            allowDrops: true
+          } as EditOperation,
+          identity({ email: NEW.email }),
+          reconnect('email')
+        );
+        expect((contactPage(t).nodes[hero] as InstanceNode).props.actionLink, follows).toEqual({
+          type: 'email',
+          target: follows === 'primaryLink' ? NEW.email : OLD.email
+        });
+      }
+    });
+
+    it('tells a list’s rows and the author’s own words apart once a section becomes another design', () => {
+      const swap = (s: ProjectState, componentId: string) =>
+        ({
+          type: 'instance.swapComponent',
+          owner: contact(s),
+          nodeId: contactSection(s).id,
+          componentId,
+          allowDrops: true
+        }) as EditOperation;
+      const BRANCH = '+27 11 555 0122';
+
+      // The rows of a list each take their own: the site's number, and an address of the author's.
+      let s = started();
+      s = apply(s, setRow(s, 0, 'value', 'branch@home.test'), setRow(s, 0, 'link', { type: 'email', target: 'branch@home.test' }));
+      s = apply(s, identity(NONE));
+      const { id } = contactSection(s);
+      s = apply(s, swap(s, 'block.facts'));
+      const facts = (t: ProjectState) => rows(contactPage(t).nodes[id] as InstanceNode, 'items').map((i) => [i.value, i.link]);
+      expect(facts(s).slice(0, 2)).toEqual([
+        ['branch@home.test', { type: 'email', target: 'branch@home.test' }],
+        [OLD.telephone, { type: 'tel', target: '+27215550148' }]
+      ]);
+      // The site takes the author's address for a while, and the rows keep to their own.
+      s = apply(
+        s,
+        identity({ email: 'branch@home.test', telephone: NEW.telephone }),
+        reconnect('telephone'),
+        identity({ email: NEW.email })
+      );
+      expect(facts(s).slice(0, 2)).toEqual([
+        ['branch@home.test', { type: 'email', target: 'branch@home.test' }],
+        [NEW.telephone, { type: 'tel', target: '+27215550166' }]
+      ]);
+
+      // Two rows that show one number, the author's and the site's, are told apart by their row.
+      let two = apply(business(), identity({ ...OLD, telephone: BRANCH }));
+      two = apply(two, setRow(two, 0, 'value', OLD.telephone), setRow(two, 0, 'link', { type: 'tel', target: '+27215550148' }));
+      two = apply(two, identity({ telephone: OLD.telephone }), identity({ telephone: null }));
+      two = apply(two, swap(two, 'block.facts'), identity({ telephone: NEW.telephone }), reconnect('telephone'));
+      const shown = Object.values(contactPage(two).nodes).find(
+        (n): n is InstanceNode => n.kind === 'instance' && two.components[n.definitionId]?.componentId === 'block.facts'
+      )!;
+      expect(
+        rows(shown, 'items')
+          .slice(0, 2)
+          .map((i) => [i.value, i.link])
+      ).toEqual([
+        [OLD.telephone, { type: 'tel', target: '+27215550148' }],
+        [NEW.telephone, { type: 'tel', target: '+27215550166' }]
+      ]);
+
+      // Words of the author's own beside a link that followed the site stay theirs, whether the new number is in or not.
+      for (const entered of [false, true]) {
+        let t = started();
+        t = apply(t, ...callAction(t, BRANCH, '+27215550148'), identity({ telephone: BRANCH }), identity({ telephone: null }));
+        expect(action(t)).toEqual([BRANCH, { type: 'tel', target: '+27115550122' }]);
+        const at = contactSection(t).id;
+        const given = identity({ telephone: NEW.telephone });
+        t = entered ? apply(t, given, swap(t, 'block.callout')) : apply(t, swap(t, 'block.callout'), given);
+        t = apply(t, reconnect('telephone'));
+        const { actionLabel, actionLink } = (contactPage(t).nodes[at] as InstanceNode).props;
+        expect([actionLabel, actionLink], String(entered)).toEqual([BRANCH, { type: 'tel', target: '+27215550166' }]);
+      }
+    });
+
+    it('leaves a design’s new default alone, and takes nothing of the clear to another project', () => {
+      let s = started();
+      const { id } = contactSection(s);
+      s = apply(s, { type: 'component.makeUnique', owner: contact(s), nodeId: id, name: 'Reach us' } as EditOperation);
+      const node = (t: ProjectState) => contactPage(t).nodes[id] as InstanceNode;
+      const definitionId = node(s).definitionId;
+      const opens = (target: string) =>
+        ({ type: 'component.setPropDefault', definitionId, prop: 'actionLink', value: { type: 'email', target } }) as EditOperation;
+      const button = (t: ProjectState) =>
+        node(t).props.actionLink ?? (t.components[definitionId].properties.actionLink as { default: unknown }).default;
+      s = apply(s, opens(OLD.email), {
+        type: 'instance.resetProp',
+        owner: contact(s),
+        nodeId: id,
+        prop: 'actionLink'
+      } as EditOperation);
+      s = apply(s, identity({ email: null }));
+      expect(node(s).keepsText).toContain('cleared:email:actionLink');
+      // Put back to a default that opens the same inbox, the button is left behind as it was.
+      const reset = apply(
+        s,
+        {
+          type: 'instance.setProp',
+          owner: contact(s),
+          nodeId: id,
+          prop: 'actionLink',
+          value: { type: 'email', target: `${OLD.email}?subject=Hi` }
+        } as EditOperation,
+        { type: 'instance.resetProp', owner: contact(s), nodeId: id, prop: 'actionLink' } as EditOperation
+      );
+      expect(button(apply(reset, identity({ email: NEW.email }), reconnect('email')))).toEqual({ type: 'email', target: NEW.email });
+      // The design opens an inbox of its own from now on: the author's, never the new email's to take.
+      const own = apply(s, opens('press@home.test'), identity({ email: NEW.email }), reconnect('email'));
+      expect(button(own)).toEqual({ type: 'email', target: 'press@home.test' });
+      expect(button(apply(s, identity({ email: NEW.email }), reconnect('email')))).toEqual({ type: 'email', target: NEW.email });
+
+      // A component holding the section, sent to another project.
+      let t = started();
+      t = apply(t, {
+        type: 'component.createFromNode',
+        owner: contact(t),
+        nodeId: contactSection(t).id,
+        name: 'Contact block'
+      } as EditOperation);
+      t = apply(t, identity(NONE));
+      const made = Object.values(t.components).find((c) => c.name === 'Contact block')!;
+      const marks = (nodes: object) => JSON.stringify(nodes).match(/cleared:/g)?.length ?? 0;
+      expect(marks(made.tree!.nodes)).toBeGreaterThan(0);
+      expect(marks(planComponentPackage(t, made.id).pkg.definitions)).toBe(0);
+      expect(marks(t.components[made.id].tree!.nodes)).toBeGreaterThan(0);
+    });
+
+    it('names each old value left by more than one clear, and gives them all the newest', () => {
+      let s = apply(started(), identity({ telephone: null }), identity({ telephone: NEW.telephone }));
+      // The footer is given the new number by hand, so it follows that one until it is cleared too.
+      const row = rows(footer(s), 'contact')[1].id;
+      s = apply(s, {
+        type: 'instance.setProp',
+        owner: { kind: 'shell', id: 'footer' },
+        nodeId: footer(s).id,
+        prop: 'contact',
+        itemId: row,
+        field: 'label',
+        value: NEW.telephone
+      } as EditOperation);
+      s = apply(s, identity({ telephone: null }));
+      expect(notes(s).telephone!.text).toBe(
+        `“${NEW.telephone}” is still in the footer. “${OLD.telephone}” is still in “Contact”. Remove them there, or enter the new telephone number here to use it there instead.`
+      );
+      s = apply(s, identity({ telephone: '+27 21 555 0177' }), reconnect('telephone'));
+      expect([footerRows(s)[1][0], details(s)[1][0]]).toEqual(['+27 21 555 0177', '+27 21 555 0177']);
+      expect(notes(s)).toEqual({});
+    });
+
+    it('refuses a value a place has no room for, naming it and changing nothing', () => {
+      let s = started();
+      const section = contactSection(s);
+      const def = structuredClone(s.components[section.definitionId]);
+      const value = (def.properties.items as { fields: Record<string, { maxLength?: number }> }).fields.value;
+      value.maxLength = 30;
+      s = { ...s, components: { ...s.components, [section.definitionId]: def } };
+      s = apply(s, identity({ address: null }), identity({ address: `${NEW.address}, Western Cape, 8001` }));
+      expect(notes(s).address!.use).toBe('Use the new address there');
+      const before = structuredClone(s);
+      expect(() => apply(s, reconnect('address'))).toThrow(/^“?Contact.*address in .*, which holds at most 30 characters/);
+      expect(s).toEqual(before);
+    });
+
+    it('counts the pages it changes in what a preview reaches, and is nothing to hold while the AI works', () => {
+      const s = apply(started(), identity({ telephone: null }), identity({ telephone: NEW.telephone }));
+      const reach = visibleReach([reconnect('telephone')], s);
+      expect(reach.pages.has(contactPage(s).id)).toBe(true);
+      expect(reach.everywhere).toBe(true);
+      expect(readField(s, reconnect('telephone'))).toBeNull();
+    });
   });
 
   describe('clearing the last of the opening hours (#6528)', () => {
@@ -415,44 +950,47 @@ describe('the site’s business details on its pages', () => {
         value: rows(contactSection(s), 'items').map((r, i) => (i === 3 ? { ...r, value } : r))
       } as EditOperation);
 
-    it('says which page keeps the old words, before and after, and how to have it follow again', () => {
+    const left = (s: ProjectState) => clearedDetailNotes(s).openingHours;
+
+    it('says which page keeps the old words, before and after, and has it follow again', () => {
       const s0 = noted();
-      expect(clearingHoursNote(s0, 'hoursNote')).toBe(
+      expect(clearingDetailNote(s0, 'hoursNote')).toBe(
         `“Contact” will go on saying “${NOTE}” and stop following Site details. To change it too, press Escape to keep the note, enter the opening hours, then clear the note.`
       );
-      expect(clearingHoursNote(s0, 'openingHours')).toBeUndefined();
+      expect(clearingDetailNote(s0, 'openingHours')).toBeUndefined();
+      expect(left(s0)).toBeUndefined();
 
       let s = apply(s0, identity({ hoursNote: null }));
-      const cleared = clearedHoursIn(s0, s)!;
-      expect(cleared.hours).toBe(NOTE);
-      // Undone, nothing is left behind.
-      expect(clearedHoursNote(s0, cleared)).toBeUndefined();
-      expect(clearedHoursNote(s, cleared)).toBe(
-        `“Contact” still says “${NOTE}” and no longer follows Site details. Enter the new hours here and change that text to match them, and it follows again.`
+      expect(left(s)!.text).toBe(
+        `“${NOTE}” is still in “Contact”. Remove them there, or enter the new opening hours here to use them there instead.`
       );
+      expect(left(s)!.use).toBeUndefined();
 
       s = apply(s, identity({ openingHours: ['Mo-Fr 09:00-17:00'] }));
       expect(hoursRow(s)).toBe(NOTE);
-      expect(clearedHoursNote(s, cleared)).toBe(
-        `“Contact” still says “${NOTE}” and no longer follows Site details. Change that text to “${WEEKDAYS}” there, and it follows again.`
-      );
-      s = setHoursRow(s, WEEKDAYS);
-      expect(clearedHoursNote(s, cleared)).toBeUndefined();
-      expect(hoursRow(apply(s, identity({ openingHours: ['Tu-Sa 10:00-16:00'] })))).toBe('Tuesday to Saturday, 10am – 4pm');
+      expect(left(s)).toMatchObject({ text: `“${NOTE}” is still in “Contact”.`, use: 'Use the new opening hours there' });
+      // Changed on the page by hand, or from Site details: nothing is left behind, and the row follows again.
+      for (const fixed of [setHoursRow(s, WEEKDAYS), apply(s, reconnect('openingHours'))]) {
+        expect(hoursRow(fixed)).toBe(WEEKDAYS);
+        expect(left(fixed)).toBeUndefined();
+        expect(hoursRow(apply(fixed, identity({ openingHours: ['Tu-Sa 10:00-16:00'] })))).toBe('Tuesday to Saturday, 10am – 4pm');
+      }
     });
 
     it('says nothing when the hours given first are followed, or part of them stays', () => {
       const both = apply(noted(), identity({ openingHours: ['Mo-Fr 09:00-17:00'] }));
-      expect(clearingHoursNote(both, 'hoursNote')).toBeUndefined();
-      expect(clearingHoursNote(both, 'openingHours')).toBeUndefined();
+      expect(clearingDetailNote(both, 'hoursNote')).toBeUndefined();
+      expect(clearingDetailNote(both, 'openingHours')).toBeUndefined();
       const s = apply(both, identity({ hoursNote: null }));
       expect(hoursRow(s)).toBe(WEEKDAYS);
-      expect(clearedHoursIn(both, s)).toBeNull();
-      expect(clearedHoursIn(both, apply(both, identity({ openingHours: [] })))).toBeNull();
+      expect(left(s)).toBeUndefined();
+      expect(left(apply(both, identity({ openingHours: [] })))).toBeUndefined();
+      for (const t of [s, apply(both, identity({ openingHours: [] }))])
+        expect(JSON.stringify([t.pages, t.site.shell])).not.toContain('cleared:openingHours');
     });
 
     it('warns of a schedule with no note the same way', () => {
-      expect(clearingHoursNote(apply(business(), identity(FLORIST)), 'openingHours')).toBe(
+      expect(clearingDetailNote(apply(business(), identity(FLORIST)), 'openingHours')).toBe(
         `“Contact” will go on saying “${FLORIST_HOURS}” and stop following Site details. To change it too, press Escape to keep these hours, then type the new ones over them or add an hours note before clearing them.`
       );
     });
@@ -461,13 +999,12 @@ describe('the site’s business details on its pages', () => {
       // Written on the page before the site came to say the same: the page's own.
       const own = apply(setHoursRow(apply(business(), identity(FLORIST)), NOTE), identity({ openingHours: [], hoursNote: NOTE }));
       expect(hoursRow(own)).toBe(NOTE);
-      expect(clearingHoursNote(own, 'hoursNote')).toBeUndefined();
-      expect(clearedHoursIn(own, apply(own, identity({ hoursNote: null })))).toBeNull();
+      expect(clearingDetailNote(own, 'hoursNote')).toBeUndefined();
+      expect(left(apply(own, identity({ hoursNote: null })))).toBeUndefined();
 
       // Another field given the same words after the clear never followed them: only the row that did is named.
       const s0 = noted();
-      const cleared = clearedHoursIn(s0, apply(s0, identity({ hoursNote: null })))!;
-      expect(cleared.places).toHaveLength(1);
+      expect(clearedPlaces(apply(s0, identity({ hoursNote: null })))).toHaveLength(1);
       const moved = apply(setHoursRow(apply(s0, identity({ hoursNote: null })), 'Ask at the desk'), {
         type: 'instance.setProp',
         owner: { kind: 'page', id: contactPage(s0).id },
@@ -476,11 +1013,11 @@ describe('the site’s business details on its pages', () => {
         value: NOTE
       } as EditOperation);
       expect(detailPlaces(moved, undefined, { openingHours: NOTE }).filter((p) => p.shows === 'site')).toHaveLength(1);
-      expect(clearedHoursNote(moved, cleared)).toBeUndefined();
+      expect(left(moved)).toBeUndefined();
 
       const sample = apply(business(), identity({ kind: 'LocalBusiness', openingHours: ['Mo-Fr 09:00-17:00'] }));
       expect(hoursRow(sample)).toBe(SAMPLE_CONTACT.hours);
-      expect(clearingHoursNote(sample, 'openingHours')).toBeUndefined();
+      expect(clearingDetailNote(sample, 'openingHours')).toBeUndefined();
       const next = apply(sample, identity({ openingHours: [] }), identity({ hoursNote: NOTE }));
       expect(hoursRow(next)).toBe(NOTE);
     });
@@ -488,9 +1025,7 @@ describe('the site’s business details on its pages', () => {
     it('counts choosing another kind of publisher, which clears the hours', () => {
       const s0 = apply(business(), identity(FLORIST));
       const s = apply(s0, identity({ kind: 'Organization' }));
-      expect(clearedHoursNote(s, clearedHoursIn(s0, s)!)).toBe(
-        `“Contact” still says “${FLORIST_HOURS}” and no longer follows Site details. Edit the text there if it is out of date.`
-      );
+      expect(left(s)!.text).toBe(`“${FLORIST_HOURS}” is still in “Contact”. Edit the text there if it is out of date.`);
     });
   });
 
@@ -1016,6 +1551,270 @@ describe('the site’s business details on its pages', () => {
   });
 });
 
+describe('a contact detail the author changes in one place on a page (#6839)', () => {
+  const site = () => apply(business(), identity(FLORIST));
+  const contact = (s: ProjectState) => ({ owner: { kind: 'page' as const, id: contactPage(s).id }, nodeId: contactSection(s).id });
+  /** The Contact section's row `i` (0 the email, 1 the number) given another text, as typing on the page saves it. */
+  const row = (s: ProjectState, i: number, value: string): EditOperation => ({
+    type: 'instance.setProp',
+    ...contact(s),
+    prop: 'items',
+    itemId: rows(contactSection(s), 'items')[i].id,
+    field: 'value',
+    value
+  });
+  const edited = (before: ProjectState, ...ops: EditOperation[]) => {
+    const after = apply(before, ...ops);
+    return { after, departed: departedDetails(before, after, ops) };
+  };
+  const mail = (target: string) => ({ type: 'email', target });
+
+  it('says where the old email address still shows, and takes the new one to each place that follows Site details', () => {
+    const before = site();
+    const { after, departed } = edited(before, row(before, 0, 'repairs@fernfield.co.za'));
+    // Only that row and its own link changed (#1352).
+    expect(details(after)[0]).toEqual(['repairs@fernfield.co.za', mail('repairs@fernfield.co.za')]);
+    expect(contactSection(after).props.actionLink).toEqual(mail(FLORIST.email));
+    expect(departed).toEqual([
+      { detail: 'email', from: FLORIST.email, spots: [expect.objectContaining(contact(before)), expect.objectContaining(contact(before))] }
+    ]);
+    const offer = detailOffer(after, departed[0])!;
+    expect(offer.to).toBe('repairs@fernfield.co.za');
+    expect(offer.still).toBe(`Other parts of “Contact” and the footer still use ${FLORIST.email}.`);
+    let s = apply(after, ...offer.operations);
+    for (const email of ['repairs@fernfield.co.za', 'later@fernfield.co.za']) {
+      expect(details(s)[0]).toEqual([email, mail(email)]);
+      expect(contactSection(s).props.actionLink).toEqual(mail(email));
+      expect(footerRows(s)[0]).toEqual([email, mail(email)]);
+      // The row edited follows Site details again, as every other place does: the next change reaches it too.
+      s = apply(s, identity({ email: 'later@fernfield.co.za' }));
+    }
+    expect(detailOffer(s, departed[0])).toBeNull();
+  });
+
+  it('offers a corrected number the same way, written as the author wrote it', () => {
+    const before = site();
+    const { after, departed } = edited(before, row(before, 1, '+27 (21) 555-0111'));
+    expect(departed.map((d) => d.detail)).toEqual(['telephone']);
+    const s = apply(after, ...detailOffer(after, departed[0])!.operations);
+    expect(details(s)[1]).toEqual(['+27 (21) 555-0111', { type: 'tel', target: '+27215550111' }]);
+    expect(footerRows(s)[1]).toEqual(['+27 (21) 555-0111', { type: 'tel', target: '+27215550111' }]);
+    expect(details(apply(s, identity({ telephone: '+27 21 555 0122' })))[1][0]).toBe('+27 21 555 0122');
+  });
+
+  it('offers the number of a call button, keeping the words around it', () => {
+    const start = site();
+    const before = apply(start, ...callAction(start, 'Call +27 21 555 0199', '+27215550199'));
+    const { after, departed } = edited(before, ...callAction(before, 'Ring us on +27 21 555 0111', '+27215550111'));
+    const offer = detailOffer(after, departed[0])!;
+    expect(offer.to).toBe('+27 21 555 0111');
+    const s = apply(after, ...offer.operations);
+    expect(action(s)).toEqual(['Ring us on +27 21 555 0111', { type: 'tel', target: '+27215550111' }]);
+    expect(action(apply(s, identity({ telephone: '+27 21 555 0122' })))).toEqual([
+      'Ring us on +27 21 555 0122',
+      { type: 'tel', target: '+27215550122' }
+    ]);
+  });
+
+  it('offers what a button’s link alone was changed to, keeping the subject it adds', () => {
+    const before = site();
+    const target = 'repairs@fernfield.co.za?subject=Repairs';
+    const { after, departed } = edited(before, {
+      type: 'instance.setProp',
+      ...contact(before),
+      prop: 'actionLink',
+      value: mail(target)
+    } as EditOperation);
+    const offer = detailOffer(after, departed[0])!;
+    expect(offer.to).toBe('repairs@fernfield.co.za');
+    const s = apply(after, ...offer.operations);
+    expect(contactSection(s).props.actionLink).toEqual(mail(target));
+    expect(details(s)[0]).toEqual(['repairs@fernfield.co.za', mail('repairs@fernfield.co.za')]);
+    // The button follows Site details again too.
+    expect(contactSection(apply(s, identity({ email: 'later@fernfield.co.za' }))).props.actionLink).toEqual(
+      mail('later@fernfield.co.za?subject=Repairs')
+    );
+  });
+
+  it('changes nothing of the place edited but that it follows Site details: its words, its link, its length', () => {
+    const start = apply(business(), identity({ telephone: '020 7946 0018' }));
+    const link = (target: string): EditOperation =>
+      ({ ...row(start, 1, ''), field: 'link', value: { type: 'tel', target } }) as EditOperation;
+    // A link of its own, which dials the number typed with its country code, is left as it is.
+    let before = apply(start, link('+442079460020'));
+    let edit = edited(before, row(before, 1, '020 7946 0020'));
+    let s = apply(edit.after, ...detailOffer(edit.after, edit.departed[0])!.operations);
+    expect(details(s)[1]).toEqual(['020 7946 0020', { type: 'tel', target: '+442079460020' }]);
+    expect(footerRows(s)[1][0]).toBe('020 7946 0020');
+    expect(details(apply(s, identity({ telephone: '020 7946 0033' })))[1][0]).toBe('020 7946 0033');
+
+    // Words given to a button that already dialled the new number stay.
+    const florist = site();
+    before = apply(florist, ...callAction(florist, '+27 21 555 0199', '+27215550111'));
+    edit = edited(before, callAction(before, 'Call +27 21 555 0111', '')[0]);
+    s = apply(edit.after, ...detailOffer(edit.after, edit.departed[0])!.operations);
+    expect(action(s)).toEqual(['Call +27 21 555 0111', { type: 'tel', target: '+27215550111' }]);
+    expect(action(apply(s, identity({ telephone: '+27 21 555 0122' })))[0]).toBe('Call +27 21 555 0122');
+  });
+
+  it('never needs room for the old value where the new one fits', () => {
+    let before = site();
+    before = structuredClone(apply(before, ...callAction(before, '+27215550199', '+27215550199')));
+    (before.components[contactSection(before).definitionId].properties.actionLabel as { maxLength?: number }).maxLength = 12;
+    const { after, departed } = edited(before, ...callAction(before, '+27215550111', '+27215550111'));
+    const s = apply(after, ...detailOffer(after, departed[0])!.operations);
+    expect(action(s)).toEqual(['+27215550111', { type: 'tel', target: '+27215550111' }]);
+    expect(s.site.identity?.telephone).toBe('+27215550111');
+  });
+
+  it('takes a short number from a button’s words as they write it', () => {
+    const start = apply(business(), identity({ telephone: '116 000' }));
+    const before = apply(start, ...callAction(start, 'Call 116 000', '116000'));
+    const { after, departed } = edited(before, ...callAction(before, 'Call 116 117', '116117'));
+    const offer = detailOffer(after, departed[0])!;
+    expect(offer.to).toBe('116 117');
+    const s = apply(after, ...offer.operations);
+    expect(action(s)[0]).toBe('Call 116 117');
+    expect(action(apply(s, identity({ telephone: '116 000' })))).toEqual(['Call 116 000', { type: 'tel', target: '116000' }]);
+  });
+
+  it('takes a number with a bracketed zero from a button’s words, which its link leaves out', () => {
+    const start = site();
+    const before = apply(start, ...callAction(start, 'Call +27 21 555 0199', '+27215550199'));
+    const { after, departed } = edited(before, ...callAction(before, 'Call +44 (0)20 7946 0020', '+442079460020'));
+    const offer = detailOffer(after, departed[0])!;
+    expect(offer.to).toBe('+44 (0)20 7946 0020');
+    const s = apply(after, ...offer.operations);
+    expect(action(s)).toEqual(['Call +44 (0)20 7946 0020', { type: 'tel', target: '+442079460020' }]);
+    expect(action(apply(s, identity({ telephone: '+27 21 555 0122' })))).toEqual([
+      'Call +27 21 555 0122',
+      { type: 'tel', target: '+27215550122' }
+    ]);
+  });
+
+  it('brings a button’s words along when only its link was given the new number', () => {
+    const start = site();
+    const before = apply(start, ...callAction(start, 'Call +27 21 555 0199 today', '+27215550199'));
+    const { after, departed } = edited(before, callAction(before, '', '+27215550111')[1]);
+    expect(action(after)[0]).toBe('Call +27 21 555 0199 today');
+    const offer = detailOffer(after, departed[0])!;
+    const s = apply(after, ...offer.operations);
+    expect(action(s)).toEqual([`Call ${offer.to} today`, { type: 'tel', target: '+27215550111' }]);
+    expect(action(apply(s, identity({ telephone: '+27 21 555 0122' })))[0]).toBe('Call +27 21 555 0122 today');
+    expect(footerRows(s)[1]).toEqual([offer.to, { type: 'tel', target: '+27215550111' }]);
+    // Words that showed another number, the catalogue's sample even, never followed the site's.
+    const other = apply(start, ...callAction(start, `Call ${SAMPLE_CONTACT.phone}`, '+27215550199'));
+    const moved = edited(other, callAction(other, '', '+27215550111')[1]);
+    const adopted = apply(moved.after, ...detailOffer(moved.after, moved.departed[0])!.operations);
+    expect(action(adopted)).toEqual([`Call ${SAMPLE_CONTACT.phone}`, { type: 'tel', target: '+27215550111' }]);
+  });
+
+  it('offers the address a link was given after its words became a label', () => {
+    const before = site();
+    const words = edited(before, row(before, 0, 'Email'));
+    expect(detailOffer(words.after, words.departed[0])!.to).toBeNull();
+    const link = edited(words.after, {
+      ...row(words.after, 0, ''),
+      field: 'link',
+      value: mail('repairs@fernfield.co.za')
+    } as EditOperation);
+    // In either order of the edits: a label is never taken for an address half typed.
+    const joined = { ...words.departed[0], spots: [...link.departed[0].spots, ...words.departed[0].spots] };
+    const offer = detailOffer(link.after, joined)!;
+    expect(offer.to).toBe('repairs@fernfield.co.za');
+    expect(detailOffer(link.after, { ...joined, spots: [...joined.spots].reverse() })!.to).toBe('repairs@fernfield.co.za');
+    const s = apply(link.after, ...offer.operations);
+    expect(details(s)[0]).toEqual(['Email', mail('repairs@fernfield.co.za')]);
+    expect(details(apply(s, identity({ email: 'later@fernfield.co.za' })))[0]).toEqual(['Email', mail('later@fernfield.co.za')]);
+  });
+
+  it('notices a value put back to a design default that shows another address', () => {
+    const before = structuredClone(site());
+    const node = contactSection(before);
+    before.components[node.definitionId].properties.actionLink.default = mail('default@fernfield.co.za') as never;
+    const { departed } = edited(before, { type: 'instance.resetProp', ...contact(before), prop: 'actionLink' });
+    expect(departed).toEqual([{ detail: 'email', from: FLORIST.email, spots: [{ ...contact(before), key: 'actionLink' }] }]);
+  });
+
+  it('reads a number among a button’s words as a change of Site details would', () => {
+    // Words kept with a link of the author's own never followed the site's number.
+    let kept = apply(business(), identity({ telephone: '+27 21 555 0199' }));
+    kept = apply(kept, ...callAction(kept, 'Call +44 20 7946 0018', '+442079460018'));
+    kept = apply(kept, identity({ telephone: '+44 20 7946 0018' }));
+    kept = apply(kept, callAction(kept, 'Ring +44 20 7946 0018', '+442079460018')[0]);
+    expect(edited(kept, callAction(kept, 'Ring +44 20 7946 0099', '')[0]).departed).toEqual([]);
+    // Nor did the words of an hours note that mentions it.
+    const note = 'By appointment, call +27 21 555 0199';
+    let hours = apply(business(), identity({ kind: 'LocalBusiness', telephone: '+27 21 555 0199', hoursNote: note }));
+    hours = apply(hours, ...callAction(hours, note, '+27215550199'));
+    const { departed } = edited(hours, ...callAction(hours, 'Call +27 21 555 0111', '+27215550111'));
+    expect(departed.flatMap((d) => d.spots.map((p) => p.key))).toEqual(['actionLink']);
+  });
+
+  it('leaves the places with a value of their own alone', () => {
+    const start = site();
+    const own = rows(footer(start), 'contact')[0];
+    const press = { label: 'press@fernfield.co.za', link: mail('press@fernfield.co.za') };
+    const before = apply(start, {
+      type: 'instance.setProp',
+      owner: { kind: 'shell', id: 'footer' },
+      nodeId: footer(start).id,
+      prop: 'contact',
+      itemId: own.id,
+      value: press
+    } as EditOperation);
+    const { after, departed } = edited(before, row(before, 0, 'repairs@fernfield.co.za'));
+    const offer = detailOffer(after, departed[0])!;
+    expect(offer.still).toBe(`Other parts of “Contact” still use ${FLORIST.email}.`);
+    expect(footerRows(apply(after, ...offer.operations))[0]).toEqual([press.label, press.link]);
+  });
+
+  it('follows an address still being typed to its end, and offers none that is not whole', () => {
+    const before = site();
+    const { after: half, departed } = edited(before, row(before, 0, 'repairs@'));
+    expect(detailOffer(half, departed[0])).toMatchObject({ to: null, operations: [] });
+    // Nor the address typed before it, which the link beside it still opens.
+    const whole = edited(before, row(before, 0, 'first@fernfield.co.za'));
+    for (const text of ['second@', 'second@fernfield', '']) {
+      const again = apply(whole.after, row(whole.after, 0, text));
+      expect(details(again)[0]).toEqual([text, mail('first@fernfield.co.za')]);
+      expect(detailOffer(again, whole.departed[0]), text).toMatchObject({ to: null, operations: [] });
+    }
+    const next = edited(half, row(half, 0, 'repairs@fernfield.co.za'));
+    // The row had stopped following already: the first edit's departure still tells what to offer.
+    expect(next.departed).toEqual([]);
+    const s = apply(next.after, ...detailOffer(next.after, departed[0])!.operations);
+    expect(details(s)[0]).toEqual(['repairs@fernfield.co.za', mail('repairs@fernfield.co.za')]);
+    expect(contactSection(s).props.actionLink).toEqual(mail('repairs@fernfield.co.za'));
+  });
+
+  it('has nothing to offer once the edit is undone, Site details changes, or nothing else shows the old value', () => {
+    const before = site();
+    const { after, departed } = edited(before, row(before, 0, 'repairs@fernfield.co.za'));
+    expect(detailOffer(before, departed[0])).toBeNull();
+    expect(detailOffer(apply(after, identity({ email: 'new@fernfield.co.za' })), departed[0])).toBeNull();
+    const email = rows(footer(after), 'contact')[0];
+    const alone = apply(
+      after,
+      { type: 'instance.setProp', ...contact(after), prop: 'actionLink', value: { type: 'none', target: '' } } as EditOperation,
+      { type: 'instance.listRemove', owner: { kind: 'shell', id: 'footer' }, nodeId: footer(after).id, prop: 'contact', itemId: email.id }
+    );
+    expect(detailOffer(alone, departed[0])).toBeNull();
+  });
+
+  it('notices no departure where none was made: the same number respaced, a place of its own, another field', () => {
+    const before = site();
+    expect(edited(before, row(before, 1, '+27 (21) 555-0199')).departed).toEqual([]);
+    const own = apply(before, row(before, 0, 'repairs@fernfield.co.za'));
+    expect(edited(own, row(own, 0, 'other@fernfield.co.za')).departed).toEqual([]);
+    expect(edited(before, { ...row(before, 0, 'Write to us'), field: 'label' } as EditOperation).departed).toEqual([]);
+    expect(edited(before, identity({ email: 'new@fernfield.co.za' })).departed).toEqual([]);
+    // Nothing in Site details yet: the sample is replaced as it always was.
+    const samples = business();
+    expect(edited(samples, row(samples, 0, 'repairs@fernfield.co.za')).departed).toEqual([]);
+  });
+});
+
 describe('the links a visitor gets from each way of giving an email address (#6362)', () => {
   it('changes one contact method alone, or every sample through Site details, which leaves that method its own', () => {
     const start = business();
@@ -1143,6 +1942,62 @@ describe('maps that show the site’s place (#2124)', () => {
     expect(place(map(s))).toEqual(['4 Bree Street, Cape Town', '-33.9205', '18.4185']);
   });
 
+  it('leaves a map behind with the address when it is cleared, and moves it to the new one when asked (#6841)', () => {
+    const { s, map } = insertMap(apply(business(), identity(PLACE)), 'media.map');
+    const cleared = apply(s, identity({ address: null }));
+    expect(place(map(cleared))).toEqual(place(map(s)));
+    expect(clearedPlaces(cleared).map((p) => p.prop)).toEqual(['contact', 'items', 'address']);
+    const moved = { address: '9 Long Street, Cape Town', geo: { latitude: -33.9249, longitude: 18.4173 } };
+    let t = apply(cleared, identity(moved));
+    expect(place(map(t))).toEqual(place(map(s)));
+    t = apply(t, reconnect('address'));
+    expect(place(map(t))).toEqual(['9 Long Street, Cape Town', '-33.9249', '18.4173']);
+    expect(clearedDetailNotes(t)).toEqual({});
+    // It follows again, and the old address given back does the same by itself.
+    expect(place(map(apply(t, identity({ address: '1 Adderley Street, Cape Town' }))))[0]).toBe('1 Adderley Street, Cape Town');
+    const back = apply(cleared, identity({ address: PLACE.address }), identity({ address: '1 Adderley Street, Cape Town' }));
+    expect(place(map(back))[0]).toBe('1 Adderley Street, Cape Town');
+
+    // Given back with another position, it moves to that one; another design of map is left behind as this one was.
+    const pinned = apply(cleared, identity({ address: PLACE.address, geo: moved.geo }));
+    expect(place(map(pinned))).toEqual([PLACE.address, '-33.9249', '18.4173']);
+    expect(clearedDetailNotes(pinned)).toEqual({});
+    const compact = apply(cleared, {
+      type: 'instance.swapComponent',
+      owner: { kind: 'page', id: contactPage(cleared).id },
+      nodeId: map(cleared).id,
+      componentId: 'block.map',
+      allowDrops: true
+    } as EditOperation);
+    const at = (s: ProjectState) => place(contactPage(s).nodes[map(cleared).id] as InstanceNode);
+    expect(at(compact)).toEqual(place(map(s)));
+    expect(at(apply(compact, identity(moved), reconnect('address')))).toEqual([moved.address, '-33.9249', '18.4173']);
+
+    // Given back with no position, it keeps its old pin and waits: the next address and position move it when asked.
+    let waits = apply(cleared, identity({ geo: null }), identity({ address: PLACE.address }));
+    expect(place(map(waits))).toEqual(place(map(s)));
+    waits = apply(waits, identity(moved));
+    expect(clearedDetailNotes(waits).address).toMatchObject({ text: `“${PLACE.address}” is still in “Contact”.` });
+    expect(place(map(apply(waits, reconnect('address'))))).toEqual([moved.address, '-33.9249', '18.4173']);
+
+    // With the position gone too, the new address would stand beside the old pin: the map is named, and left to the author.
+    let u = apply(cleared, identity({ geo: null }), identity({ address: moved.address }), reconnect('address'));
+    expect(place(map(u))).toEqual(place(map(s)));
+    expect(clearedDetailNotes(u).address).toEqual({
+      text: `“${PLACE.address}” is still in “Contact”. Change it there.`,
+      places: [{ words: '“Contact”', place: expect.objectContaining({ prop: 'address', value: PLACE.address }) }]
+    });
+    // An edit of its place makes it the author's.
+    u = apply(u, {
+      type: 'instance.setProp',
+      owner: { kind: 'page', id: contactPage(u).id },
+      nodeId: map(u).id,
+      prop: 'latitude',
+      value: '-33.9'
+    } as EditOperation);
+    expect(clearedDetailNotes(u)).toEqual({});
+  });
+
   it('leaves maps where they are when the site’s position goes past the edge of a web map, as when it is cleared', () => {
     const { s: placedMap, map } = insertMap(apply(business(), identity(PLACE)), 'media.map');
     let s = apply(placedMap, identity({ address: '1 Pole Road', geo: { latitude: 86, longitude: 18 } }));
@@ -1191,7 +2046,7 @@ describe('what the editor says about where a detail shows', () => {
     expect(publisherDetailNotes(s0).email).toBe('Replaces the sample email address in the footer and “Contact”.');
     expect(publisherDetailNotes(s0).openingHours).toBe('Replaces the sample opening hours in “Contact”.');
     let s = apply(s0, identity(FLORIST));
-    expect(publisherDetailNotes(s).email).toBe('Shown in the footer and “Contact”, which change with it.');
+    expect(publisherDetailNotes(s).email).toBe('Shown in the footer and “Contact”. Changing it here changes it there too.');
     const about = Object.values(s.pages).find((p) => p.route === '/about/')!;
     // A section placed with the sample shows the site's detail instead; one that still shows it (written in by hand)
     // is named apart.
@@ -1201,21 +2056,23 @@ describe('what the editor says about where a detail shows', () => {
       componentId: 'cta.banner',
       newNodeId: 'n_write'
     } as EditOperation);
-    expect(publisherDetailNotes(s).email).toBe('Shown in the footer, “About” and “Contact”, which change with it.');
+    expect(publisherDetailNotes(s).email).toBe('Shown in the footer, “About” and “Contact”. Changing it here changes it there too.');
     const banner = s.pages[about.id].nodes.n_write as InstanceNode;
     expect(banner.props.primaryLink).toEqual({ type: 'email', target: 'orders@fernfield.co.za' });
     s.pages[about.id].nodes[banner.id] = {
       ...banner,
       props: { ...banner.props, primaryLink: { type: 'email', target: SAMPLE_CONTACT.email } }
     };
-    expect(publisherDetailNotes(s).email).toBe('Shown in the footer and “Contact”, which change with it. The sample is still in “About”.');
+    expect(publisherDetailNotes(s).email).toBe(
+      'Shown in the footer and “Contact”. Changing it here changes it there too. The sample is still in “About”.'
+    );
     // Sending the site's email again replaces the sample left behind.
     s = apply(s, identity({ email: 'orders@fernfield.co.za' }));
     expect((s.pages[about.id].nodes.n_write as InstanceNode).props.primaryLink).toEqual({
       type: 'email',
       target: 'orders@fernfield.co.za'
     });
-    // A detail nothing shows has no note.
+    // A detail no page takes from here says who reads it.
     const bare = business();
     const none = apply(
       bare,
@@ -1228,7 +2085,16 @@ describe('what the editor says about where a detail shows', () => {
       } as EditOperation,
       { type: 'node.remove', owner: { kind: 'page', id: contactPage(bare).id }, nodeId: contactSection(bare).id } as EditOperation
     );
-    expect(publisherDetailNotes(none).address).toBeUndefined();
+    expect(publisherDetailNotes(none).address).toBe(
+      'Tells search engines and AI answer engines the publisher’s address. No page takes its address from here.'
+    );
+    const whole = apply(none, identity({ kind: 'LocalBusiness', address: '4 Bree Street, Cape Town' }));
+    expect(publisherDetailNotes(whole).address).toBe(publisherDetailNotes(none).address);
+    // Given its parts, the address search engines read is theirs, not this line.
+    const parts = apply(none, identity({ kind: 'LocalBusiness', address: '4 Bree Street, Cape Town', streetAddress: '4 Bree Street' }));
+    expect(publisherDetailNotes(parts).address).toBe(
+      'Search engines and AI answer engines are told the address parts below instead. No page takes its address from here.'
+    );
   });
 
   it('says beside a field whether it shows the site’s detail, a sample, or its own', () => {
@@ -1255,9 +2121,204 @@ describe('what the editor says about where a detail shows', () => {
     expect(placeNote(kept)).toBe(
       "Opens an email address of its own, the same as the site's for now. Changing the site's in Site details leaves it."
     );
-    expect(publisherDetailNotes(s).email).toBe(
-      'Shown in the footer and “Contact”, which change with it. “Contact” keeps its own, which stays when it changes.'
+    expect(publisherDetailNotes(s).email).toBe('Shown in the footer and “Contact”. Changing it here changes it there too.');
+    expect(ownNote(s, 'email')).toBe(
+      `“${contactSection(s).props.actionLabel ?? s.components[contactSection(s).definitionId].properties.actionLabel.default}” on “Contact” writes to press@fernfield.co.za. Changing Email here won’t change that link.`
     );
+    // Words of the author's own that match for now are named in the same terms.
+    s = apply(
+      s,
+      { type: 'instance.setProp', owner: page, nodeId: contactSection(s).id, prop: 'actionLabel', value: 'news@fernfield.co.za' },
+      identity({ email: 'news@fernfield.co.za' })
+    );
+    expect(publisherDetailNotes(s).email).toContain(
+      '“Contact” has its own email address, the same for now. Changing it here won’t change that one.'
+    );
+  });
+});
+
+/** The note under Telephone or Email on links of their own, as it reads. */
+const ownNote = (s: ProjectState, detail: 'telephone' | 'email') => {
+  const note = ownLinksNote(ownContactLinks(s), detail);
+  return (
+    note &&
+    [...note.links.map((l) => `${l.name} ${note.verb} ${l.opens}.`), ...(note.more ? [`${note.more}.`] : []), note.closing].join(' ')
+  );
+};
+
+describe('what Telephone and Email say of links with their own number or address (#6856)', () => {
+  const blank = () => createStarterState('blank', 'Corner Shop', false);
+  const home = (s: ProjectState) => ({ kind: 'page' as const, id: s.site.homePageId });
+  const hero = (s: ProjectState, primaryLabel: string, primaryLink: LinkValue, id = 'n_hero', owner: OwnerRef = home(s)) =>
+    apply(s, {
+      type: 'node.insert',
+      owner,
+      componentId: 'hero.centered',
+      newNodeId: id,
+      props: { primaryLabel, primaryLink }
+    } as EditOperation);
+  const tel = (target: string): LinkValue => ({ type: 'tel', target });
+  const dialled = (s: ProjectState, id = 'n_hero') => (s.pages[s.site.homePageId].nodes[id] as InstanceNode).props.primaryLink;
+
+  it('names the call button and its number while it matches the site’s and once the two differ', () => {
+    let s = apply(hero(blank(), 'Call to book', tel('+27 21 555 0146')), identity({ kind: 'LocalBusiness', telephone: '+27 21 555 0100' }));
+    s = apply(s, identity({ telephone: '+27 21 555 0146' }));
+    const note = `“Call to book” on “Home” dials ${(dialled(s) as LinkValue).target}. Changing Telephone here won’t change that link.`;
+    expect((dialled(s) as LinkValue).target.replace(/\s/g, '')).toBe(s.site.identity!.telephone!.replace(/\s/g, ''));
+    expect(ownNote(s, 'telephone')).toBe(note);
+    s = apply(s, identity({ telephone: '+27 21 555 0157' }));
+    expect(ownNote(s, 'telephone')).toBe(note);
+    expect(ownContactLinks(s)[0].place).toEqual({ kind: 'prop', owner: home(s), nodeId: 'n_hero', prop: 'primaryLink' });
+    expect((dialled(s) as LinkValue).target.replace(/\s/g, '')).toBe('+27215550146');
+    expect(publisherDetailNotes(s).telephone).toBe(
+      'Tells search engines and AI answer engines the publisher’s telephone number. No page takes its telephone number from here.'
+    );
+    expect(ownNote(s, 'email')).toBeUndefined();
+  });
+
+  it('says an email button the same way, without the subject it adds', () => {
+    const s = apply(hero(blank(), 'Email us', { type: 'email', target: 'book@shop.test?subject=Hi' }), identity({ email: 'hi@shop.test' }));
+    expect((dialled(s) as LinkValue).target).toBe('book@shop.test?subject=Hi');
+    expect(ownNote(s, 'email')).toBe('“Email us” on “Home” writes to book@shop.test. Changing Email here won’t change that link.');
+  });
+
+  it('leaves out a link that follows the site’s number, and one that shows the sample it will replace', () => {
+    // The first number the site is given is the button's too, which it follows from then on.
+    let s = apply(hero(blank(), 'Call to book', tel('+27 21 555 0146')), identity({ telephone: '+27 21 555 0146' }));
+    expect(ownNote(s, 'telephone')).toBeUndefined();
+    s = apply(s, identity({ telephone: '+27 21 555 0157' }));
+    expect((dialled(s) as LinkValue).target.replace(/\s/g, '')).toBe('+27215550157');
+    expect(ownNote(s, 'telephone')).toBeUndefined();
+    expect(ownNote(hero(blank(), 'Call', tel(SAMPLE_CONTACT.phone)), 'telephone')).toBeUndefined();
+    (s.pages[s.site.homePageId].nodes.n_hero as InstanceNode).props.primaryLink = tel(SAMPLE_CONTACT.phone);
+    expect(ownNote(s, 'telephone')).toBeUndefined();
+  });
+
+  it('leaves out a button whose words were emptied, which the page no longer shows', () => {
+    expect(ownNote(hero(blank(), '', tel('+27215550146')), 'telephone')).toBeUndefined();
+    const s = hero(blank(), '  ', tel('+27215550146'));
+    expect(ownNote(s, 'telephone')).toBeUndefined();
+    // So too in a design that leaves the button out by its words, which it then reads twice.
+    const def = s.components[(s.pages[s.site.homePageId].nodes.n_hero as InstanceNode).definitionId];
+    def.kind = 'managed';
+    def.tree = {
+      rootIds: ['n_call'],
+      nodes: {
+        n_call: {
+          id: 'n_call',
+          kind: 'link',
+          label: { $prop: 'primaryLabel' },
+          link: { $prop: 'primaryLink' },
+          appearance: 'primary',
+          when: { $prop: 'primaryLabel' }
+        } as GraphNode
+      }
+    };
+    expect(ownNote(s, 'telephone')).toBeUndefined();
+    (s.pages[s.site.homePageId].nodes.n_hero as InstanceNode).props.primaryLabel = 'Call to book';
+    expect(ownNote(s, 'telephone')).toBe('“Call to book” on “Home” dials +27215550146. Changing Telephone here won’t change that link.');
+    // Two labels for one destination: which of them shows is the design's choice, so neither names it.
+    def.tree.nodes.n_other = { ...def.tree.nodes.n_call, id: 'n_other', label: { $prop: 'secondaryLabel' } } as GraphNode;
+    (s.pages[s.site.homePageId].nodes.n_hero as InstanceNode).props.secondaryLabel = 'Ring us';
+    expect(ownNote(s, 'telephone')).toBe('A call link on “Home” dials +27215550146. Changing Telephone here won’t change that link.');
+  });
+
+  it('names a link in a section’s rich text, before the site has a number', () => {
+    const s = hero(blank(), '', { type: 'none', target: '' });
+    const node = s.pages[s.site.homePageId].nodes.n_hero as InstanceNode;
+    s.components[node.definitionId].properties.body = { type: 'richtext', label: 'Body', default: [], codeForm: 'blocks' };
+    node.props.body = [{ type: 'p', spans: [{ text: 'Ring Ann', link: tel('+27215550199') }] }];
+    expect(ownContactLinks(s).map((l) => [l.name, l.opens, l.place.prop])).toEqual([['“Ring Ann” on “Home”', '+27215550199', 'body']]);
+    // A code component given its text as strings shows the words alone.
+    s.components[node.definitionId].properties.body = { type: 'richtext', label: 'Body', default: [] };
+    expect(ownContactLinks(s)).toEqual([]);
+  });
+
+  it('names links in plain buttons and in words, which never follow even while they match', () => {
+    const s = apply(blank(), identity({ telephone: '+27 21 555 0146' }));
+    const page = s.pages[s.site.homePageId];
+    page.nodes.n_button = {
+      id: 'n_button',
+      kind: 'link',
+      label: '+27 21 555 0146',
+      link: tel('+27215550146'),
+      appearance: 'primary'
+    } as GraphNode;
+    page.nodes.n_words = {
+      id: 'n_words',
+      kind: 'text',
+      tag: 'div',
+      rich: true,
+      text: [
+        {
+          type: 'p',
+          spans: [
+            { text: 'Or ' },
+            { text: 'call ', link: tel('+27215550199') },
+            { text: 'Ann', strong: true, link: tel('+27215550199') },
+            { text: 'Ben', link: tel('+27215550146') },
+            { text: ' or ' },
+            { text: 'Ben again', link: tel('+27215550146') }
+          ]
+        }
+      ]
+    } as GraphNode;
+    page.nodes.n_title = { id: 'n_title', kind: 'text', tag: 'h2', text: 'Ring the shop', link: tel('+27215550146') } as GraphNode;
+    page.nodes.n_box = { id: 'n_box', kind: 'element', tag: 'div', children: ['n_button'] } as unknown as GraphNode;
+    page.rootIds.push('n_box', 'n_words', 'n_title');
+    const names = () => ownContactLinks(s).map((l) => `${l.name} ${l.opens} ${l.place.prop}`);
+    const words = [
+      '“call Ann” on “Home” +27215550199 text',
+      '“Ben” on “Home” +27215550146 text',
+      '“Ben again” on “Home” +27215550146 text',
+      '“Ring the shop” on “Home” +27215550146 link'
+    ];
+    const button = 'A call link on “Home” +27215550146 link';
+    expect(names()).toEqual([button, ...words]);
+    // Hidden at every size, itself or by what holds it, a button dials nothing; hidden at one, it still does.
+    page.nodes.n_button.styles = { base: { hidden: true } } as GraphNode['styles'];
+    expect(names()).toEqual(words);
+    page.nodes.n_button.styles = { phone: { hidden: true } } as GraphNode['styles'];
+    expect(names()).toEqual([button, ...words]);
+    page.nodes.n_button.styles = {};
+    page.nodes.n_box.styles = { base: { hidden: true } } as GraphNode['styles'];
+    expect(names()).toEqual(words);
+  });
+
+  it('names three and offers the rest', () => {
+    let s = blank();
+    for (let i = 1; i <= 4; i++) s = hero(s, `Call ${i}`, tel(`+2721555010${i}`), `n_${i}`);
+    const start = '“Call 1” on “Home” dials +27215550101. “Call 2” on “Home” dials +27215550102. “Call 3” on “Home” dials +27215550103.';
+    const end = 'Changing Telephone here won’t change those links.';
+    expect(ownNote(s, 'telephone')).toBe(`${start} Show 1 more call link. ${end}`);
+    s = hero(s, 'Call 5', tel('+27215550105'), 'n_5');
+    expect(ownNote(s, 'telephone')).toBe(`${start} Show 2 more call links. ${end}`);
+    const all = ownLinksNote(ownContactLinks(s), 'telephone', Infinity)!;
+    expect(all.links).toHaveLength(5);
+    expect(all.more).toBeUndefined();
+  });
+
+  it('finds a list’s links in the shared footer, at the item’s own field', () => {
+    let s = apply(business(), identity(FLORIST));
+    const node = footer(s);
+    const items = rows(node, 'contact');
+    const at = items.findIndex((i) => (i.link as LinkValue).type === 'tel');
+    s = apply(s, {
+      type: 'instance.setProp',
+      owner: { kind: 'shell', id: 'footer' },
+      nodeId: node.id,
+      prop: 'contact',
+      value: items.map((i, n) => (n === at ? { ...i, label: 'Orders line', link: tel('+27215550177') } : i))
+    } as EditOperation);
+    expect(ownNote(s, 'telephone')).toBe('“Orders line” in the footer dials +27215550177. Changing Telephone here won’t change that link.');
+    expect(ownContactLinks(s)[0].place).toEqual({
+      kind: 'prop',
+      owner: { kind: 'shell', id: 'footer' },
+      nodeId: node.id,
+      prop: 'contact',
+      itemId: items[at].id,
+      field: 'link'
+    });
   });
 });
 
@@ -1381,5 +2442,22 @@ describe('what the AI’s checks count as changed', () => {
     const card = visibleReach([identity({ openingHours: ['Sa 09:00-12:00'], kind: 'LocalBusiness' })], designed);
     expect(card.shared).toBe(true);
     expect(card.components.size).toBe(1);
+  });
+});
+
+describe('the link offered for words that are the site’s own email or phone (#6868)', () => {
+  const site = apply(business(), identity(FLORIST)).site;
+
+  it('opens the detail the words are, shown as Site details has it', () => {
+    expect(siteContactLink(site, 'email', ' Orders@FernField.co.za ')).toEqual({ shown: FLORIST.email, target: FLORIST.email });
+    expect(siteContactLink(site, 'tel', '+27 (21) 555-0199')).toEqual({ shown: FLORIST.telephone, target: '+27215550199' });
+  });
+
+  it('offers nothing for a label, another address, the other kind, or a detail the site has not got', () => {
+    expect(siteContactLink(site, 'email', 'Email us')).toBeNull();
+    expect(siteContactLink(site, 'email', 'press@fernfield.co.za')).toBeNull();
+    expect(siteContactLink(site, 'email', FLORIST.telephone)).toBeNull();
+    expect(siteContactLink(site, 'tel', FLORIST.email)).toBeNull();
+    expect(siteContactLink(business().site, 'email', SAMPLE_CONTACT.email)).toBeNull();
   });
 });

@@ -24,7 +24,15 @@ import {
 } from '@agent/help-tools';
 import { serializeResult, stamp, type ToolOutcome } from '@agent/result';
 import type { CanonicalItem } from '@agent/types';
-import { HELP_SOURCE_REF_MAX, helpSource, type HelpSource } from '@shared/help-docs/ref';
+import {
+  HELP_REF_MAX,
+  HELP_SOURCE_REF_MAX,
+  HELP_SOURCES_MAX,
+  helpSource,
+  parseHelpRef,
+  storedHelpSources,
+  type HelpSource
+} from '@shared/help-docs/ref';
 import { readHelpSection } from '@shared/help-docs/reader';
 import { searchHelp } from '@shared/help-docs/search';
 import type { HelpReadResult, HelpSearchHit } from '@shared/help-docs/types';
@@ -326,11 +334,45 @@ describe('the sources an answer cites', () => {
     expect(outcomes.reduce<HelpSource[]>(citeHelp, [])).toEqual([]);
   });
 
+  it('never advertises a citation longer than Studio Help can open', () => {
+    const article = 'help#';
+    const longest = article + 'a'.repeat(HELP_SOURCE_REF_MAX - article.length);
+    expect(HELP_SOURCE_REF_MAX).toBe(HELP_REF_MAX);
+    expect(parseHelpRef(longest)).not.toBeNull();
+    expect(helpSource(longest)).toEqual({ ref: longest });
+    expect(helpSource(longest + 'b')).toBeNull();
+    expect(helpSource('a'.repeat(256))).toBeNull();
+  });
+
   it('are references, and short enough to keep', () => {
     expect(helpSource(EXISTING)).toEqual({ ref: EXISTING });
     expect(helpSource('a'.repeat(HELP_SOURCE_REF_MAX))).not.toBeNull();
     for (const bad of ['', 'https://example.com', `help:${EXISTING}`, 'a'.repeat(HELP_SOURCE_REF_MAX + 1)])
       expect(helpSource(bad)).toBeNull();
+  });
+
+  it('are read back from a stored answer as references alone, each once and no more than an answer cites (#5815)', () => {
+    expect(storedHelpSources([{ ref: EXISTING }])).toEqual([{ ref: EXISTING }]);
+    // Fresh objects, with nothing else a file put beside the reference.
+    const stored = { ref: EXISTING, label: 'Open anything', href: 'https://example.com' };
+    const kept = storedHelpSources([stored]);
+    expect(kept).toEqual([{ ref: EXISTING }]);
+    expect(Object.keys(kept[0])).toEqual(['ref']);
+    expect(kept[0]).not.toBe(stored);
+    expect(stored).toEqual({ ref: EXISTING, label: 'Open anything', href: 'https://example.com' });
+    for (const raw of [undefined, null, 'importing.wordpress', { ref: EXISTING }, 7, [null, 1, 'x', [], [{ ref: EXISTING }]]])
+      expect(storedHelpSources(raw)).toEqual([]);
+    const forged = ['', 'javascript:alert(1)', `help:${EXISTING}`, 'https://example.com', 'Importing.WordPress', 'a#b#c', 'a'.repeat(201)];
+    expect(storedHelpSources(forged.map((ref) => ({ ref })))).toEqual([]);
+    expect(storedHelpSources([{ ref: EXISTING }, { ref: EXISTING }, { ref: 'importing.wordpress' }])).toEqual([
+      { ref: EXISTING },
+      { ref: 'importing.wordpress' }
+    ]);
+    const many = Array.from({ length: 50 }, (_, i) => ({ ref: `guide.page#part-${i}` }));
+    expect(storedHelpSources(many)).toEqual(many.slice(0, HELP_SOURCES_MAX));
+    // Only so many entries are looked at: a long list of junk hides nothing after it.
+    const junk = Array.from({ length: HELP_SOURCES_MAX * 4 - 1 }, () => ({ ref: 'Not A Ref' }));
+    expect(storedHelpSources([...junk, { ref: EXISTING }, { ref: 'importing.wordpress' }])).toEqual([{ ref: EXISTING }]);
   });
 });
 
@@ -378,6 +420,18 @@ describe('the Help tools’ arguments', () => {
     // An optional field sent empty is one left out.
     expect(await editor.read({ section, topic: null, part: null })).toMatchObject({ ok: true });
     expect(await editor.read({ section: '', topic: 'blog' })).toMatchObject({ ok: true });
+  });
+
+  it.each([false, true])('distinguishes a scoped draft assignment from a live editing role (short = %s)', (short) => {
+    const answer = builderHelp(state, 'sharing', short);
+    expect(answer).toMatch(/replace.+existing.+asset library/);
+    expect(answer).toContain('empty slots');
+    expect(answer).toContain('Contributor links…');
+    expect(answer).toContain('What they can write');
+    expect(answer).toMatch(/drafts for review/);
+    expect(answer).toMatch(/cannot restrict a page assignment to one section or field/i);
+    expect(answer).toMatch(/live roles apply to the whole project/i);
+    expect(answer).toMatch(/only the host can edit published entries/i);
   });
 
   it('keep every project topic, answered from the project as it is then, whatever Help finds', async () => {

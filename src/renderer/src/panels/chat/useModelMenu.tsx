@@ -1,13 +1,14 @@
 import { useEffect, useRef } from 'react';
-import { ChevronDown, Cpu, Settings2 } from 'lucide-react';
+import { ChevronDown, Cpu, KeyRound, Settings2, Sparkles } from 'lucide-react';
 import type { ProviderId } from '@shared/api';
-import { api, getState, refreshProviders, saveSettings, setState, toast } from '../../store';
+import { api, getState, refreshProviders, saveSettings, setState, toast, useStore } from '../../store';
 import { recipientText } from '../../lib/chatRecipient';
-import { localStudentName } from '@shared/ai-students';
+import { localStudentName, STUDIO_ONE } from '@shared/ai-students';
 import { fullModelId, providerLabel, remoteServerHost, turnModelText } from '@shared/turn-model';
 import { SITEORIGIN_AI_MODEL } from '@shared/siteorigin-ai';
-import { localServerKey } from '@shared/local';
+import { localServerKey, localUntouched } from '@shared/local';
 import { modelPickerRows, type ModelPickerRow } from '../../lib/modelPicker';
+import { nothingFits, recommendedSize } from '../../lib/editor-models';
 import { deviceChat, defaultPatch, ROUTED_CHAT, sameChatModel, storePick, type ChatModel } from '../../lib/chatModel';
 import type { MenuItem } from '../../components/ui';
 import { Tooltip } from '../../components/Tooltip';
@@ -18,14 +19,34 @@ import type { RunStripParts } from './runStripParts';
 
 /** The menu that picks this conversation’s model, and the buttons that open it. */
 export function useModelMenu(chat: { state: ChatState; model: ChatModelState; recipient: ChatRecipient; strip: RunStripParts }) {
-  const { providers, modelMenu, sending, localListing, setLocalListing, listingSeq, focusComposer } = chat.state;
-  const { chatModel, routed, pinned, device, defaultModel, chatSettings } = chat.model;
+  const { providers, modelMenu, setupMenu, aiSetup, sending, localListing, setLocalListing, listingSeq, focusComposer } = chat.state;
+  const { recovery, configured, settingUp, freeTier, chatModel, routed, pinned, device, editorModels, defaultModel, chatSettings } =
+    chat.model;
   const { inFlight, pending, setServerModel, probeSeq, next, localBaseURL } = chat.recipient;
   const { runModelShown } = chat.strip;
 
   const openSettings = () => setState({ modal: { kind: 'settings', tab: 'ai' } });
   /** Settings at one provider's setup: its key, or the local server. */
   const openProviderSettings = (p: ProviderId) => setState({ modal: { kind: 'settings', tab: 'ai', provider: p } });
+  /** Settings where this chat can be set up to send: at its own offline model while that is missing (#6980). */
+  const openSetup = () => {
+    const at = recovery?.action?.at;
+    if (!at) return openSettings();
+    recovering.current = getState().conversation?.id ?? null;
+    setState({ modal: { kind: 'settings', tab: 'ai', editorModel: at } });
+  };
+  // The model came back while Settings was open, and what opened them has gone from the chat: once they close, the
+  // author goes on in that conversation's message box.
+  const recovering = useRef<string | null>(null);
+  const inSettings = useStore((s) => s.modal?.kind === 'settings');
+  useEffect(() => {
+    if (inSettings || !recovering.current) return;
+    const id = recovering.current;
+    recovering.current = null;
+    if (configured && getState().conversation?.id === id && !getState().modal) focusComposer();
+    // Only as Settings close: the model becoming ready later leaves the focus where it is.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inSettings]);
   /**
    * This conversation's model (#3393): a pick here changes no other chat and not the default (Make default, or Settings,
    * does). It is kept with the conversation's ID, and a local one with its server.
@@ -68,6 +89,34 @@ export function useModelMenu(chat: { state: ChatState; model: ChatModelState; re
     storePick(now.conversation.id, pick);
     focusComposer();
   };
+  /** Connect to send offers the setup's own two choices first (#6837), not only Settings, where a key is asked for. */
+  const offersSetup = settingUp && !!freeTier && !freeTier.comingSoon;
+  const setupOffered = useRef(offersSetup);
+  setupOffered.current = offersSetup;
+  const setupItems = (el: HTMLElement): MenuItem[] => [
+    {
+      label: 'Set up free SiteOrigin AI',
+      icon: <Sparkles />,
+      // Its confirm step, in the setup above or under the conversation, a frame later, once the menu has let go of focus:
+      // for this conversation only, if it is still set up there. The draft stays, and nothing is sent.
+      onSelect: () => {
+        const { conversation, snapshot } = getState();
+        requestAnimationFrame(() => {
+          const now = getState();
+          if (!setupOffered.current || now.conversation?.id !== conversation?.id) return;
+          if (now.snapshot?.workspaceKey !== snapshot?.workspaceKey) return;
+          aiSetup.current?.confirmFree(el);
+        });
+      }
+    },
+    // The setup's own two choices, named and going where the setup's buttons go.
+    { label: 'Use your own API key', icon: <KeyRound />, onSelect: () => setState({ modal: { kind: 'ai-setup', step: 'key' } }) }
+  ];
+  const connectToSend = (el: HTMLElement, focusLast = false) => {
+    if (!offersSetup) return openSetup();
+    // Read as it draws: with nothing to offer any more (a provider set up meanwhile), it closes.
+    setupMenu.openAt(el, () => (setupOffered.current ? setupItems(el) : []), 'Set up AI to send', { focusLast, above: true });
+  };
   /** Make this conversation's model the one new chats start with. */
   const makeDefault = async (m: ChatModel, label: string) => {
     const ai = getState().settings?.ai;
@@ -80,8 +129,28 @@ export function useModelMenu(chat: { state: ChatState; model: ChatModelState; re
     }
   };
   // What the open model menu reads each time Chat renders, so its rows follow the local server's answer and a send.
-  const pickerSource = useRef({ providers, ai: chatSettings, chatModel, defaultModel, localListing, sending, inFlight, device });
-  pickerSource.current = { providers, ai: chatSettings, chatModel, defaultModel, localListing, sending, inFlight, device };
+  const pickerSource = useRef({
+    providers,
+    ai: chatSettings,
+    chatModel,
+    defaultModel,
+    localListing,
+    sending,
+    inFlight,
+    device,
+    editorModels
+  });
+  pickerSource.current = {
+    providers,
+    ai: chatSettings,
+    chatModel,
+    defaultModel,
+    localListing,
+    sending,
+    inFlight,
+    device,
+    editorModels
+  };
   const modelItems = () => {
     const {
       providers: list,
@@ -90,10 +159,14 @@ export function useModelMenu(chat: { state: ChatState; model: ChatModelState; re
       defaultModel: def,
       localListing: local,
       device: ready,
+      editorModels: deviceStatus,
       sending: busy,
       inFlight: running
     } = pickerSource.current;
     if (!ai) return [];
+    const hasDevicePlatform = !!deviceStatus?.platform;
+    const savedServer = localServerKey(ai.local.baseURL);
+    const localServerLabel = hasDevicePlatform && !remoteServerHost(savedServer) ? 'Local model server' : null;
     // The model the running request went to, which may differ from the next message's: a fact, not a choice.
     const thisRequest: MenuItem[] = running
       ? [{ heading: 'This request' }, { id: 'running', label: turnModelText(running), info: true }, { separator: true }]
@@ -104,16 +177,60 @@ export function useModelMenu(chat: { state: ChatState; model: ChatModelState; re
     // A provider that can't take a message is one row under its own heading after the ones that can, named once, with
     // the step that sets it up in the words Settings' Providers list uses (#3393).
     const unready = new Set(rows.filter((r) => r.kind === 'setup').map((r) => r.provider));
-    const setup: MenuItem[] = rows
-      .filter((r): r is Extract<ModelPickerRow, { kind: 'setup' }> => r.kind === 'setup')
-      .map((row) => ({
+    const setup: MenuItem[] = [];
+    if (hasDevicePlatform && !ready && deviceStatus) {
+      const selectedPrecision = ai.editorPrecision ?? 'q6';
+      const selectedInstalled = deviceStatus.models.find(
+        (m) => m.phase === 'installed' && m.target === ai.editorModel && m.precision === selectedPrecision
+      );
+      const anyInstalled = selectedInstalled ?? deviceStatus.models.find((m) => m.phase === 'installed');
+      const downloading = deviceStatus.models.find((m) => m.phase === 'downloading' || m.phase === 'verifying' || m.phase === 'loading');
+      const target =
+        anyInstalled?.target ?? downloading?.target ?? recommendedSize(deviceStatus) ?? deviceStatus.recommended ?? 'local-0.8b';
+      const noRoom = nothingFits(deviceStatus);
+      const reason = anyInstalled
+        ? `${localStudentName(anyInstalled.target)} downloaded`
+        : downloading
+          ? `Downloading ${localStudentName(downloading.target)}`
+          : noRoom
+            ? 'Needs more free space to download'
+            : 'Built-in offline model';
+      const action = selectedInstalled
+        ? 'Start'
+        : anyInstalled
+          ? 'Choose'
+          : downloading
+            ? 'View'
+            : deviceStatus.downloads && !noRoom
+              ? 'Download'
+              : 'Settings';
+      setup.push({
+        id: 's-studio-one',
+        label: `SiteOrigin ${STUDIO_ONE}`,
+        description: reason,
+        action,
+        ariaLabel: `SiteOrigin ${STUDIO_ONE}, ${reason}: ${action}`,
+        onSelect: () => setState({ modal: { kind: 'settings', tab: 'ai', editorModel: target } })
+      });
+    }
+    for (const row of rows.filter((r): r is Extract<ModelPickerRow, { kind: 'setup' }> => r.kind === 'setup')) {
+      const label = row.provider === 'local' && localServerLabel ? localServerLabel : row.label;
+      const reason =
+        row.provider === 'local' &&
+        localServerLabel &&
+        localUntouched(ai.local) &&
+        (row.reason === 'Not answering' || row.reason === 'Not set up')
+          ? 'Ollama, LM Studio or llama.cpp'
+          : row.reason;
+      setup.push({
         id: `s-${row.provider}`,
-        label: row.label,
-        description: row.reason,
+        label,
+        description: reason,
         action: row.action,
-        ariaLabel: `${row.label}, ${row.reason}: ${row.action}`,
+        ariaLabel: `${label}, ${reason}: ${row.action}`,
         onSelect: () => openProviderSettings(row.provider)
-      }));
+      });
+    }
     const items: MenuItem[] = rows
       .filter((r) => r.kind !== 'setup' && !(r.kind === 'heading' && unready.has(r.provider)))
       .map((row): MenuItem => {
@@ -129,7 +246,11 @@ export function useModelMenu(chat: { state: ChatState; model: ChatModelState; re
             disabled: busy || undefined,
             onSelect: () => chooseChat({ ...ROUTED_CHAT })
           };
-        if (row.kind === 'heading') return { id: `h-${row.provider}`, heading: row.label };
+        if (row.kind === 'heading')
+          return {
+            id: `h-${row.provider}`,
+            heading: row.provider === 'local' && localServerLabel ? localServerLabel : row.label
+          };
         if (row.kind === 'info') return { id: `i-${row.provider}`, label: row.label, info: true };
         if (row.kind === 'setup') return { id: `s-${row.provider}`, label: row.label };
         return {
@@ -154,7 +275,7 @@ export function useModelMenu(chat: { state: ChatState; model: ChatModelState; re
       const label = localStudentName(ready);
       items.splice(rows[0]?.kind === 'routing' ? 1 : 0, 0, {
         id: 'device',
-        label,
+        label: STUDIO_ONE,
         description: 'On this computer only',
         ariaLabel: `${label} on this computer only`,
         checked: mine?.onDevice === ready,
@@ -240,6 +361,14 @@ export function useModelMenu(chat: { state: ChatState; model: ChatModelState; re
     </button>
   );
   // A routed chat (#3866) is named Automatic: routing chooses each request's model, which its turn then says.
+  // The menu and button use the short name. The tooltip and accessible name identify the loaded size.
+  const buttonLabel = () => {
+    if (routed) return 'Automatic';
+    if (pinned) return STUDIO_ONE;
+    if (!next) return '';
+    if (!next.id) return providerLabel(next.provider, next.localServer);
+    return `${remoteServerHost(next.localServer) ? 'Remote: ' : ''}${next.label}`;
+  };
   const modelButton = next ? (
     <Tooltip
       label="Change this chat’s model"
@@ -264,22 +393,14 @@ export function useModelMenu(chat: { state: ChatState; model: ChatModelState; re
         <span className="label">
           {/* Shown while the run strip names the running turn's model, so the two are told apart. */}
           {pending && runModelShown ? 'Next: ' : ''}
-          {/* A server on another machine says so even where the model alone has the room. */}
-          {/* The free tier is shown by the name it was chosen by (#6137); its model is in the tooltip and the menu. */}
-          {routed
-            ? 'Automatic'
-            : next.provider === 'siteorigin'
-              ? providerLabel(next.provider, next.localServer)
-              : next.id
-                ? `${remoteServerHost(next.localServer) ? 'Remote: ' : ''}${next.label}`
-                : providerLabel(next.provider, next.localServer)}
+          {buttonLabel()}
         </span>
         <ChevronDown className="caret" aria-hidden="true" />
       </button>
     </Tooltip>
   ) : null;
 
-  return { openSettings, openProviderSettings, useFreeTier, connectedModelButton, modelButton };
+  return { openSettings, openSetup, openProviderSettings, useFreeTier, offersSetup, connectToSend, connectedModelButton, modelButton };
 }
 
 export type ModelMenu = ReturnType<typeof useModelMenu>;

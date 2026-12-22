@@ -2,6 +2,7 @@
 import type { CanvasConversation } from '../lib/canvas-branch';
 import type { OpenRetry } from '../lib/damaged-project';
 import type { ContentPicked, ContentScope } from '../lib/content-scope';
+import type { HostingProviderId } from '@shared/hosting';
 import type { PostSort } from '../lib/posts';
 import type {
   AppSettings,
@@ -40,7 +41,7 @@ import type { AssetSort } from '@shared/asset-order';
 import type { SerpView } from '../lib/serp-page';
 import type { ColumnGridSettings, SiteGrid } from '../lib/column-grid';
 import type { ChatDraftSettings, ChatDrafts, ChatImages, ChatScreenshots, ChatTextFiles } from '../lib/chatDrafts';
-import type { ChatQueue } from '../lib/chatQueue';
+import type { ChatQueue } from '../lib/chat-queue-state';
 import type { ChatModel } from '../lib/chatModel';
 import type { RevealedItem, TypedText } from '../lib/reveal';
 import type { AltReviewRecord } from '../lib/alt-review-saved';
@@ -52,6 +53,7 @@ import type { SlotTarget } from '@shared/slot-target';
 import type { PostRef } from '../lib/posts';
 import type { CanvasDraftOffer } from '../lib/canvas-drafts';
 import type { PreviewPanels } from '../lib/preview-panels';
+import type { PageRoom } from '../lib/page-room';
 import type { FocusWriting } from '../lib/focus-writing';
 import type { ContentRequest, ContentReturn } from '../lib/entry-source';
 import type { ImportPlatformId } from '@shared/import-routes';
@@ -62,11 +64,11 @@ import type { DestinationRunView } from '../lib/destination-run';
 import type { PagePlaces } from '../lib/page-place';
 import type { TemplateMode } from '@shared/template-view';
 import type { DefinitionMode } from '@shared/studio';
-import type { ClearedHours } from '@engine/business-details';
 import type { ChatFocusRequest } from '../lib/page-start';
 import type { ChatCodeAdd, ChatCodeFocus } from '../lib/chatCodeHandoff';
 import type { RelayClock } from '../lib/live-session';
 import type { ShopView } from '@shared/shop-view';
+import type { CompletedResponsiveCheck } from '@shared/responsive-check';
 import type {
   ComparisonList,
   PostTextAt,
@@ -86,7 +88,8 @@ import type {
   HeldEdit,
   UnsentCard,
   AiOutcome,
-  RenameOffer
+  RenameOffer,
+  DetailDepartureOffer
 } from './types';
 
 export interface State {
@@ -440,6 +443,13 @@ export interface State {
    */
   previewPanels: PreviewPanels | null;
   /**
+   * Hide sidebar and fit page (#6781, lib/page-room): the sidebar's list and the zoom it put away to fit the page beside the
+   * Inspector, while it shows. Never saved.
+   */
+  pageRoom: PageRoom | null;
+  /** The Inspector stepped aside as Insert opened in a window too narrow for the page beside both (#6781, lib/page-room). */
+  insertTookDock: boolean;
+  /**
    * The widths the sidebar and the right side were given (lib/layout fits them to the window when it is too small for
    * both). The right side has one width, whichever of the AI, the Inspector and Site styles shows (#3021).
    */
@@ -641,6 +651,11 @@ export interface State {
    * selects; the base design when null or when it names another component or an option that no longer exists.
    */
   variantStyle: { definitionId: string; axis: string; variant: string } | null;
+  /**
+   * The option Style was styling when the preview showed another option of its choice, which takes Style back to the
+   * base design (#6873): the Inspector says so, and offers it again, until Style styles something else. Never saved.
+   */
+  variantStyleLeft: { definitionId: string; axis: string; variant: string } | null;
   conversation: Conversation | null;
   /**
    * The requests going in the open project, by run ID (#5167), each with the conversation it was filed in ('' once its
@@ -670,6 +685,8 @@ export interface State {
   runSaveable: boolean;
   /** The request running is capturing the client review edition it asked for, its changes kept (#1984): Stop undoes nothing. */
   runCapturing: boolean;
+  /** The request running was stopped, and what it finished is being checked and kept (#6943): only Stop and undo is left to press. */
+  runKeeping: boolean;
   /** Unsent messages per conversation of the open project (see lib/chatDrafts). */
   chatDrafts: ChatDrafts;
   /** A question left unsent stays read-only even after another chat has edited the site. */
@@ -778,6 +795,11 @@ export interface State {
   keptSamples: string[];
   /** A Public URL the author keeps though the site is published at another address (LocalWorkspaceState.keptPublicUrl). */
   keptPublicUrl: { url: string; live: string } | null;
+  /**
+   * The destination chosen in Publish while the project `workspaceKey` has nowhere to publish yet (#6835), so going to
+   * change something (the Public URL, say) and back shows the same one.
+   */
+  publishChoice: { workspaceKey: string; destination: HostingProviderId | 'git' } | null;
   /** Sample content Project health named that the author chose to keep as it is (LocalWorkspaceState.keptSampleContent). */
   keptSampleContent: string[];
   /** The image replacements whose alt text checks are unfinished, oldest first (LocalWorkspaceState.altReviews, lib/alt-review). */
@@ -791,26 +813,45 @@ export interface State {
    */
   sampleKeep: { keys: string[]; text: string; workspaceKey: string; back?: SampleSpot; undone?: string } | null;
   /**
-   * The opening hours cleared from Site details in this opening of the project, with the places that followed them
-   * (#6528): Site details goes on naming those that still say them. Each is looked for in the project as it is now, so
-   * hours put back, or edited away on the page, say nothing.
-   */
-  clearedHours: { cleared: ClearedHours[]; workspaceKey: string } | null;
-  /**
-   * The last change to Project health's rules made while it was open (#4553), for the Undo its footer offers in place of
-   * a notice's, which can't be reached past the dialog: what it says, the History step its Undo takes back (none once
-   * an Undo was refused, when the text says why), and the opening it was made in.
+   * The last change to Project health's rules made while it was open (#4553), or a page or a collection's entries
+   * retired from its sample content (#6940), for the Undo its footer offers in place of a notice's, which can't be
+   * reached past the dialog: what it says, the History step its Undo takes back (none once an Undo was refused, when the
+   * text says why), and the opening it was made in.
    */
   healthRuleReceipt: { text: string; entryId?: string; revision?: number; workspaceKey: string } | null;
   /**
    * Where the author is in Project health's sample content, so leaving it to rewrite a field and coming back carries
    * on there: the places they opened, and the item they last went to (its place, its key, its position in the place).
    */
-  sampleReview: { workspaceKey: string; open: string[]; at: (SampleSpot & { placeIndex?: number }) | null } | null;
+  sampleReview: {
+    workspaceKey: string;
+    open: string[];
+    /** `retired`: its place's page was deleted or made a draft from a dialog (#6940), so the review carries on past it. */
+    at: (SampleSpot & { placeIndex?: number; retired?: true }) | null;
+  } | null;
+  /**
+   * Where the author left Project health to fix something (#6777), so reopening it offers to carry on from there: the
+   * section, the item's place among its rows, what it is known by (to tell whether it is still listed), and its words and
+   * the place it is listed under, to say. Gone once Project health is closed on purpose, or carried on from.
+   */
+  healthResume: {
+    workspaceKey: string;
+    group: string;
+    index: number;
+    text: string;
+    words: string;
+    place?: string;
+    /** The way out it was left by, by its label: one page of several the finding is on. */
+    via?: string;
+  } | null;
+  /** The last responsive layout check completed in this opening (#6983), for Project health to list again when reopened. */
+  responsiveCheck: CompletedResponsiveCheck | null;
   /** This project's Get started list (shared/first-steps), or null for a project that has none. */
   firstSteps: FirstStepsRecord | null;
   /** This project's Personalize with AI card (#4996): closed for good, and the answers kept for a retry. */
   personalize: PersonalizeRecord | null;
+  /** The opening whose Personalize with AI brief the author asked to see (#6816), until the card takes the request. */
+  personalizeAsked: string | null;
   /** A field to bring into view and focus once its component shows in the Inspector ("Open in inspector"). */
   inspectorFocus: InspectorFocus | null;
   /** Typed edits made while the AI was working (see HeldEdit). */
@@ -836,6 +877,8 @@ export interface State {
   styleCopy: (StyleCopy & { opening: string }) | null;
   /** The labels a rename left behind, offered until the author updates or keeps them. Never saved. */
   renameOffer: RenameOffer | null;
+  /** The contact details changed in one place only, at most one of each, until the author answers (DetailOffers). Never saved. */
+  detailDepartures: DetailDepartureOffer[];
   /**
    * What Copy last took, for the menus that offer Paste (kept by lib/clipboard). Never saved. Content copied from a page
    * (`element`) pastes in the opening it was copied in (`opening`); a component (#3467) in the project it was copied in

@@ -14,7 +14,7 @@
  */
 import { z } from 'zod';
 import { HELP_SEARCH_LIMIT, type HelpReadResult, type HelpSearchHit, type HelpSearchQuery } from '@shared/help-docs/types';
-import { helpSource, type HelpSource } from '@shared/help-docs/ref';
+import { HELP_SOURCES_MAX, helpSource, type HelpSource } from '@shared/help-docs/ref';
 import type { EditorLocale } from '@shared/i18n/locales';
 import { estimateTokens } from '@shared/tokens';
 import { toolError, type ToolOutcome } from './result';
@@ -59,8 +59,6 @@ export const HELP_READ_TOKENS = 900;
 const PART_TOKENS = 600;
 /** How many different searches one run may make, so it can't hold more than this many times ten sections. */
 export const HELP_RUN_SEARCHES = 6;
-/** The most sections one answer cites. */
-export const HELP_SOURCES_MAX = 3;
 const QUERY_MAX = 120;
 /** The longest title or heading, in characters. */
 const LABEL_MAX = 80;
@@ -101,7 +99,7 @@ export const SEARCH_ARGS = z.strictObject({
 });
 const SECTION = z.string().trim().min(1).max(24).describe(`A section's ID, exactly as ${SEARCH_HELP} gave it in this request.`);
 const PART = z.number().int().min(1).optional().describe('A long section’s next part: the nextPart its last read gave.');
-const SECTION_ARGS = z.strictObject({ section: SECTION, part: PART });
+export const SECTION_ARGS = z.strictObject({ section: SECTION, part: PART });
 
 /**
  * read_builder_help's arguments. With topics it is one object of optional fields, checked here to name exactly one of

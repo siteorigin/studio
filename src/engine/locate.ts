@@ -7,6 +7,7 @@ import { itemActionHidden } from './item-actions';
 import { displayName } from './tree';
 import { pageShowing, partName, showsPart } from '@shared/page-shell';
 import { collectionHasBody, collectionKind, entryNoun, hasArchivePages, hasDetailPages, isSyncedCollection } from '@shared/collections';
+import { contentModeOn } from '@shared/content-mode';
 import { hasDarkPalette } from '@shared/color-scheme';
 import { articleProblem, richTextToPlain } from '@shared/richtext';
 import { agentDiscovery } from '@shared/llms';
@@ -314,7 +315,8 @@ export function locateField(state: ProjectState, target: FieldTarget, currentPag
 
 type SiteField = Extract<EditorDestination, { kind: 'site' }>['field'];
 type PageField = Extract<EditorDestination, { kind: 'pageSeo' }>['field'];
-type EntryField = Extract<EditorDestination, { kind: 'entry' }>['field'];
+/** The fields the assistant locates: not the entry's pictures, which only a finding leads to. */
+type EntryField = Exclude<Extract<EditorDestination, { kind: 'entry' }>['field'], 'featuredImage' | 'socialImage'>;
 
 /** An image setting's value as the editor names it: the library image's name, or none. */
 const imageNamed = (state: ProjectState, id: unknown) => (typeof id === 'string' && id ? (has(state.assets.assets, id)?.name ?? id) : null);
@@ -446,12 +448,43 @@ const clipped = (v: string) => {
   return chars.length > VALUE_CHARS ? `${chars.slice(0, VALUE_CHARS).join('')}…` : v;
 };
 
+/** A chat link is only useful if the placement still offers the control. */
+export function stylePlacement(state: ProjectState, dest: Extract<LocatedDestination, { kind: 'style' }>) {
+  const page = dest.owner.kind === 'page' && has(state.pages, dest.owner.id);
+  const node = page && has(page.nodes, dest.nodeId);
+  const def = node && node.kind === 'instance' && has(state.components, node.definitionId);
+  if (!page || !node || node.kind !== 'instance' || !def || contentModeOn(state) || node.locked) return;
+  return { page, node, parts: def.parts };
+}
+
 /**
  * Find any place the AI can point the author to, by the labels the editor shows on the way to it: a site setting or
  * colour in Site settings or Site styles, a page's own setting in the Inspector, a field of a collection entry in its writer, or a
  * placed component's content field (see locateField). It is found by IDs, so it is reported gone once it is.
  */
 export function locate(state: ProjectState, dest: LocatedDestination, currentPageId?: string | null): LocatedPlace {
+  if (dest.kind === 'style') {
+    const placement = stylePlacement(state, dest);
+    if (!placement) return { ok: false, message: 'Select an editable component on a page to open its Appearance controls.' };
+    const { page, node, parts } = placement;
+    const partId = dest.partId ?? 'root';
+    const part = has(parts, partId);
+    const label = dest.prop === 'color' ? 'Text color' : 'Background';
+    if (!part?.styleControls?.includes(dest.prop)) {
+      const available = Object.keys(parts).filter((k) => parts[k].styleControls?.includes(dest.prop));
+      return {
+        ok: false,
+        message: `${label} is unavailable on that part.`,
+        ...(available.length ? { hint: 'Choose one of these part IDs: ' + available.join(', ') + '.' } : {})
+      };
+    }
+    return {
+      ok: true,
+      path: [page.title, displayName(state, node), part.label, 'All sizes', 'Appearance', label],
+      value: node.overrides?.[partId]?.base?.[dest.prop] ?? null,
+      description: 'This is the All sizes override on this placement. A blank override uses the design. Other sizes can have overrides.'
+    };
+  }
   if (dest.kind === 'site') {
     if (!SITE_FIELDS.includes(dest.field))
       return { ok: false, message: 'Site settings have no such setting.', hint: `Its settings: ${SITE_FIELDS.join(', ')}.` };
@@ -466,7 +499,11 @@ export function locate(state: ProjectState, dest: LocatedDestination, currentPag
   if (dest.kind === 'colors') {
     const dual = hasDarkPalette(state.tokens);
     if (dest.scheme === 'dark' && !dual)
-      return { ok: false, message: 'The site has only one palette: it has no dark colors.', hint: 'Use scheme "light".' };
+      return {
+        ok: false,
+        message: 'This site uses one palette. There is no separate dark palette.',
+        hint: 'Use scheme "light" for the single palette, even when its background is dark.'
+      };
     const palette = dual ? [dest.scheme === 'dark' ? 'Dark colors' : 'Light colors'] : [];
     const colors = effectiveTokens(state, dest.scheme).filter((t) => t.group === 'color');
     if (dest.token === undefined) return { ok: true, path: ['Site styles', 'Colors', ...palette], value: null };
@@ -570,7 +607,7 @@ export function locate(state: ProjectState, dest: LocatedDestination, currentPag
       canonical: seo.canonical ?? '',
       structuredType: ENTRY_STRUCTURED_TYPE_LABELS[entryType(collection.settings, entry)]
     };
-    return { ok: true, path: [...head, ...at], value: values[dest.field] };
+    return { ok: true, path: [...head, ...at], value: has(values, dest.field) };
   }
   const { kind: _kind, ...target } = dest;
   const found = locateField(state, target, currentPageId);
@@ -587,6 +624,19 @@ export function isLocatedDestination(v: unknown): v is LocatedDestination {
   if (!v || typeof v !== 'object') return false;
   const d = v as Record<string, unknown>;
   switch (d.kind) {
+    case 'style': {
+      const owner = record(d.owner);
+      return (
+        owner.kind === 'page' &&
+        isText(owner.id) &&
+        isText(d.nodeId) &&
+        (d.partId === undefined || isText(d.partId)) &&
+        (d.prop === 'background' || d.prop === 'color') &&
+        d.itemId === undefined &&
+        d.scope === undefined &&
+        d.state === undefined
+      );
+    }
     case 'site':
       return SITE_FIELDS.includes(d.field as SiteField);
     case 'colors':

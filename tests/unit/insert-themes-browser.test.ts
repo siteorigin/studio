@@ -25,8 +25,9 @@ const ENTRY = [
   "import { createElement as h } from 'react';",
   "import { createRoot } from 'react-dom/client';",
   "import { flushSync } from 'react-dom';",
-  `import { InsertPanel } from ${renderer('panels/InsertPanel')};`,
+  `import { InsertPanel, LivePreview } from ${renderer('panels/InsertPanel')};`,
   `import { useStore } from ${renderer('store')};`,
+  `import { setStandInSink, standInReport } from ${renderer('lib/stand-ins')};`,
   `import { keepViewValid } from ${JSON.stringify(resolve('src/shared/model'))};`,
   `import { applyOperations } from ${JSON.stringify(resolve('src/pipeline/apply'))};`,
   `import { registerPacks } from ${JSON.stringify(resolve('src/catalogue/index'))};`,
@@ -34,6 +35,15 @@ const ENTRY = [
   "const root = createRoot(document.getElementById('root'));",
   'window.view = () => useStore.getState().snapshot.state;',
   'window.store = useStore;',
+  'window.showEarly = () => setStandInSink({',
+  '  show(id, entries) { queueMicrotask(() => standInReport(id, entries.map((_, i) => i))); return true; },',
+  '  clear() {}, handoff() {}',
+  '});',
+  'window.live = () => {',
+  "  flushSync(() => useStore.setState({runtime:{state:'ready',url:'http://preview.insert.test'},viewport:1280}));",
+  "  flushSync(() => root.render(h(LivePreview,{spec:{definitionId:'photo'},fallback:h('span',null,'Picture')})));",
+  '};',
+  'window.stopLive = () => flushSync(() => root.unmount());',
   'window.sent = [];',
   'window.engineApply = async ({ operations }) => {',
   '  window.sent.push(...operations);',
@@ -53,7 +63,9 @@ const ENTRY = [
 const BRIDGE = `
   const any = (path) => new Proxy(function () {}, {
     get: (_, key) => (key === 'then' || typeof key === 'symbol' ? undefined : any(path ? path + '.' + key : key)),
-    apply: (_, __, args) => (path === 'project.apply' ? window.engineApply(args[0]) : new Promise(() => {}))
+    apply: (_, __, args) => (path === 'project.apply' ? window.engineApply(args[0])
+    : path === 'project.prepareComponentPreview' ? Promise.resolve({ok:true, key:'photo', path:'/photo'})
+    : path === 'project.releaseComponentPreview' ? Promise.resolve(window.released = args[0]) : new Promise(() => {}))
   });
   window.builder = any('');
 `;
@@ -130,31 +142,179 @@ describe.skipIf(!browserInstalled)('components from every installed theme in Ins
     await page.evaluate((state) => (globalThis as unknown as { show: (s: unknown) => void }).show(state), s as unknown);
   };
   const panel = () => page.locator('#dock-panel-insert');
-  const picker = () => panel().getByRole('combobox', { name: 'Sections from' });
+  const category = () => panel().getByRole('combobox', { name: 'Category' });
   const heads = () => panel().locator('.insert-head').allTextContents();
+  const elementsTab = () => panel().getByRole('tab', { name: 'Elements' }).click();
   const state = () => page.evaluate(() => (globalThis as unknown as { view: () => ProjectState }).view());
 
-  it('offers no theme choice while the site’s is the only theme, and leaves development fixtures out', async () => {
+  const tile = (name: string) =>
+    panel()
+      .locator('.insert-tile.basic')
+      .filter({ has: page.locator('strong', { hasText: name }) });
+  /** A click on a Stack and one on a Button before the new Stack, shown selected on the page, has finished saving. */
+  const buttonInNewStack = async () => {
+    await show();
+    await page.evaluate(`(() => {
+      window.showEarly();
+      const apply = window.engineApply;
+      window.engineApply = async (batch) => {
+        window.engineApply = apply;
+        await new Promise(resolve => window.finishStack = resolve);
+        return apply(batch);
+      };
+    })()`);
+    await elementsTab();
+    await tile('Stack').click();
+    await page.waitForFunction('!!window.finishStack && !!window.store.getState().selection');
+    const stack = await page.evaluate<string>('window.store.getState().selection.nodeId');
+    expect((await state()).pages[s.site.homePageId].nodes[stack]).toBeUndefined();
+    await tile('Button').click();
+    return stack;
+  };
+
+  it('adds a Button inside the Stack selected on the page while its save was on the way', async () => {
+    const stack = await buttonInNewStack();
+    // A repeated press while both are still on the way must not add a second button.
+    await tile('Button').click();
+    await page.evaluate('window.finishStack()');
+    // Wait in the page. Repeatedly serializing the whole project while both saves render can take longer
+    // than the two inserts together on Windows.
+    await page.waitForFunction(`Object.values(window.view().pages[window.view().site.homePageId].nodes).some(n => n.kind === 'link')`);
+    const pageState = (await state()).pages[s.site.homePageId];
+    const inner = pageState.nodes[stack];
+    expect(inner.kind).toBe('element');
+    expect(inner.kind === 'element' && inner.children.map((id) => pageState.nodes[id].kind)).toEqual(['link']);
+    expect(inner.kind === 'element' && inner.children[0]).toBe(await page.evaluate('window.store.getState().selection.nodeId'));
+  });
+
+  it('drops the waiting Button when the author moves on before the Stack is saved', async () => {
+    const stack = await buttonInNewStack();
+    await page.evaluate('window.store.setState({ selection: null }); window.finishStack()');
+    await page.waitForFunction('(id) => !!window.view().pages[window.view().site.homePageId].nodes[id]', stack);
+    await page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))');
+    expect(Object.values((await state()).pages[s.site.homePageId].nodes).filter((n) => n.kind === 'link')).toEqual([]);
+  });
+
+  const showLive = async () => {
+    await page.addStyleTag({
+      content:
+        readFileSync('src/renderer/src/panels/InsertPanel.css', 'utf8') +
+        '\n:root { --panel-2:#eceff4; --r-sm:6px; } * {transition:none!important}'
+    });
+    await page.route('http://preview.insert.test/**', (r) =>
+      r.fulfill({
+        contentType: 'text/html',
+        body: `<!doctype html><style>html{background:#f00}</style>
+      <script>
+        window.issue=(type,payload)=>parent.postMessage({ type,payload,protocolVersion:1,sessionId:window.name,navigationId:'live.0',revision:0 },'*')
+        window.ids=[]
+        window.addEventListener('message',e=>{
+          if(e.data.type==='inspect')window.ids.push(e.data.payload.requestId)
+        });
+        window.reply=(id,height=500)=>issue('inspectResult',{requestId:id,report:{preview:{bounds:{y:0,height}}}});
+        issue('ready',{path:'/photo',preview:{mounted:true}})
+      </script>`
+      })
+    );
+    await page.evaluate('window.live()');
+    const preview = page.locator('.insert-live');
+    const iframe = preview.locator('iframe');
+    const content = await (await iframe.elementHandle())!.contentFrame();
+    await content!.waitForFunction('window.ids?.length > 0');
+    return { preview, iframe, content: content! };
+  };
+
+  it('keeps a live preview drawing behind its sketch until the current measurement arrives', async () => {
+    const { preview, iframe, content } = await showLive();
+    // A hidden iframe can lose the animation frames needed to finish measuring it.
+    expect(await page.evaluate("getComputedStyle(document.querySelector('.insert-live iframe')).visibility")).toBe('visible');
+    expect(await iframe.getAttribute('tabindex')).toBe('-1');
+    expect(await page.evaluate("getComputedStyle(document.querySelector('.insert-live iframe')).pointerEvents")).toBe('none');
+    const drawing = async () => (await preview.screenshot()).toString('base64');
+    const sketch = await drawing();
+    await content.evaluate("document.documentElement.style.background='#0f0';reply('earlier')");
+    expect(await preview.getAttribute('data-preview-state')).toBe('loading');
+    expect((await drawing()) === sketch).toBe(true);
+    await content.evaluate('reply(window.ids.at(-1))');
+    await page.waitForSelector('.insert-live[data-preview-state="ready"]');
+    expect(await preview.locator('.insert-live-wait').count()).toBe(0);
+    expect((await drawing()) === sketch).toBe(false);
+    await page.evaluate('window.stopLive()');
+    await expect.poll(() => page.evaluate('window.released')).toBe('photo');
+  });
+
+  it('finishes a slow live measurement even when more measurements came due', async () => {
+    await page.clock.install();
+    const { preview, content } = await showLive();
+    const requests = () => content.evaluate('window.ids.length');
+    await page.clock.runFor(2400);
+    // All four polls and both later sizes came due during the one request.
+    expect(await requests()).toBe(1);
+    await content.evaluate('reply(window.ids[0])');
+    await expect.poll(() => preview.getAttribute('data-preview-state')).toBe('ready');
+    await expect.poll(requests).toBe(2);
+    await content.evaluate('reply(window.ids[1])');
+    await page.clock.runFor(2500);
+    expect(await requests()).toBe(2);
+  });
+
+  it('retries a lost measurement and still ignores that request’s late reply', async () => {
+    await page.clock.install();
+    const { preview, content } = await showLive();
+    await page.clock.runFor(9200);
+    await expect.poll(() => content.evaluate('window.ids.length')).toBe(2);
+    await content.evaluate('reply(window.ids[0])');
+    await page.clock.runFor(300);
+    expect(await preview.getAttribute('data-preview-state')).toBe('loading');
+    await content.evaluate('reply(window.ids[1])');
+    await expect.poll(() => preview.getAttribute('data-preview-state')).toBe('ready');
+  });
+
+  it('still takes the final size when an earlier follow-up never answered and polling has stopped', async () => {
+    await page.clock.install();
+    const { preview, content } = await showLive();
+    const requests = () => content.evaluate('window.ids.length');
+    const height = () => page.evaluate<string>('document.querySelector(".insert-live").style.height');
+    await content.evaluate('reply(window.ids[0])');
+    await expect.poll(() => preview.getAttribute('data-preview-state')).toBe('ready');
+    expect(await height()).toBe('129px');
+    // The first size stopped the poll. The 700 ms request is lost and the 1800 ms one has to wait for it.
+    await page.clock.runFor(2400);
+    await expect.poll(requests).toBe(2);
+    await page.clock.runFor(6800);
+    await expect.poll(requests).toBe(3);
+    await content.evaluate('reply(window.ids[2], 100)');
+    await expect.poll(height).toBe('56px');
+    await content.evaluate('reply(window.ids[1])');
+    await page.clock.runFor(10_000);
+    expect(await height()).toBe('56px');
+    expect(await requests()).toBe(3);
+  });
+
+  it('offers only the site’s theme’s categories while it is the only theme, and leaves development fixtures out', async () => {
     await show(false);
     await expect.poll(() => panel().locator('.insert-head').count()).toBeGreaterThan(0);
-    expect(await picker().count()).toBe(0);
+    expect(await category().locator('option').first().textContent()).toBe('All sections');
+    expect((await category().locator('option').allTextContents()).some((h) => / from /.test(h) && !/^Patterns/.test(h))).toBe(false);
     expect((await heads()).some((h) => / from /.test(h) && !/^Patterns/.test(h))).toBe(false);
   });
 
-  it('browses the site’s theme by default, then another theme, or every theme', async () => {
+  it('lists every installed theme’s categories in the one menu, the site’s first, and shows one chosen alone (#6828)', async () => {
     await show();
-    await expect.poll(() => picker().count()).toBe(1);
-    expect(await picker().inputValue()).toBe('');
-    expect(await heads()).toContain('Heroes & intros');
-    expect(await heads()).not.toContain('Heroes & intros from Aurora');
-    await picker().selectOption({ label: 'Aurora' });
-    await expect.poll(heads).toContain('Heroes & intros from Aurora');
-    expect(await heads()).not.toContain('Heroes & intros');
-    await picker().selectOption({ label: 'All themes' });
+    await expect.poll(heads).toEqual(expect.arrayContaining(['Heroes & intros', 'Heroes & intros from Aurora']));
+    const all = await heads();
+    expect(all.indexOf('Heroes & intros')).toBeLessThan(all.indexOf('Heroes & intros from Aurora'));
+    expect(await category().inputValue()).toBe('');
+    await category().selectOption({ label: 'Heroes & intros from Aurora' });
+    // The menu names the category, so its heading is left to screen readers.
+    await expect.poll(() => panel().locator('.insert-body .insert-group').count()).toBe(1);
+    expect(await heads()).toEqual([]);
+    expect(await panel().locator('.insert-body .insert-group h4.sr-only').textContent()).toBe('Heroes & intros from Aurora');
+    await category().selectOption({ label: 'All sections' });
     await expect.poll(heads).toEqual(expect.arrayContaining(['Heroes & intros', 'Heroes & intros from Aurora']));
   });
 
-  it('leads with the ready-made sections, not the leaf blocks, while a page-level position is the target (#4046)', async () => {
+  it('lists the ready-made sections under Sections and the themes’ blocks under Elements (#4046, #6828)', async () => {
     await show();
     await expect.poll(() => panel().locator('.insert-group').count()).toBeGreaterThan(0);
     const order = () =>
@@ -166,18 +326,28 @@ describe.skipIf(!browserInstalled)('components from every installed theme in Ins
             return d.group ?? d.kind;
           })
         );
+    expect((await order()).every((g) => g === 'section')).toBe(true);
+    await elementsTab();
+    await expect.poll(order).toContain('blocks');
     const groups = await order();
-    expect(groups).toContain('blocks');
-    expect(groups.indexOf('blocks')).toBeGreaterThan(groups.indexOf('section'));
-    expect(groups[0]).toBe('section');
+    expect(groups.indexOf('blocks')).toBeGreaterThan(groups.indexOf('basics'));
+    expect(groups).not.toContain('section');
     expect(await heads()).toContain('Blocks');
-    const strip = panel().locator('.insert-where-next');
-    await expect.poll(async () => (await strip.innerText()).replace(/\s+/g, ' ').trim()).toMatch(/^Sections? (go|goes) /i);
+  });
+
+  it('opens a block’s Manage menu on a right-click under Elements, as a section picture’s does', async () => {
+    await show();
+    await elementsTab();
+    const block = panel().locator('.insert-group[data-group="blocks"] .insert-tile').first();
+    await block.waitFor();
+    await block.click({ button: 'right' });
+    await expect.poll(() => page.getByRole('menu').count()).toBe(1);
+    expect(await page.getByRole('menu').getAttribute('aria-label')).toMatch(/^Manage /);
   });
 
   it('finds both themes’ designs of one name in search, each named by its theme, and places the other theme’s from it', async () => {
     await show();
-    await panel().getByRole('combobox', { name: 'Search items to add' }).fill(hero);
+    await panel().getByRole('combobox', { name: 'Search sections and elements' }).fill(hero);
     const rows = panel().locator('[role="option"]', { hasText: hero });
     // Each named by its theme: the other's in its group, the site's beside its group.
     await expect
@@ -188,8 +358,9 @@ describe.skipIf(!browserInstalled)('components from every installed theme in Ins
           expect.stringContaining('Heroes & intros from Foundation')
         ])
       );
-    // The theme choice gives way to search, which reaches every theme.
-    expect(await picker().count()).toBe(0);
+    // The tabs and the category menu give way to search, which reaches every theme and both tabs.
+    expect(await category().count()).toBe(0);
+    expect(await panel().getByRole('tab').count()).toBe(0);
     await rows.filter({ hasText: 'from Aurora' }).first().click();
     await expect.poll(async () => Object.keys((await state()).components)).toContain(`${ALT}.hero.split`);
     const sent = await page.evaluate(() => (globalThis as unknown as { sent: Array<Record<string, unknown>> }).sent);
@@ -201,60 +372,9 @@ describe.skipIf(!browserInstalled)('components from every installed theme in Ins
     expect(home.rootIds.map((id) => (home.nodes[id] as InstanceNode).definitionId)).toContain(`${ALT}.hero.split`);
   });
 
-  type Store = { store: { getState: () => { modal: unknown }; setState: (p: unknown) => void } };
-  const search = () => panel().getByRole('combobox', { name: 'Search items to add' });
-  const codeRow = () => panel().getByRole('option', { name: /^New code component/ });
-  const modal = () => page.evaluate(() => (globalThis as unknown as Store).store.getState().modal);
-  const developer = () =>
-    page.evaluate(() => (globalThis as unknown as Store).store.setState({ settings: { developerMode: true, ai: { enabled: true } } }));
+  const search = () => panel().getByRole('combobox', { name: 'Search sections and elements' });
 
-  it('offers New code component to a search for code in Developer mode, after what can be inserted (#4120)', async () => {
-    await show();
-    await search().fill('code');
-    await expect.poll(() => panel().locator('[role="option"]').count()).toBeGreaterThan(0);
-    expect(await codeRow().count()).toBe(0);
-
-    await developer();
-    await expect.poll(() => codeRow().count()).toBe(1);
-    const options = panel().locator('[role="option"]');
-    const count = await options.count();
-    expect(count).toBeGreaterThan(1);
-    expect(await options.last().getAttribute('data-key')).toBe('new');
-    // Enter's default stays the first insert.
-    expect(await options.first().getAttribute('aria-selected')).toBe('true');
-    expect(await codeRow().getAttribute('aria-selected')).toBe('false');
-    for (let i = 1; i < count; i++) await search().press('ArrowDown');
-    await expect.poll(() => codeRow().getAttribute('aria-selected')).toBe('true');
-    expect(await search().getAttribute('aria-activedescendant')).toBe(await codeRow().getAttribute('id'));
-    await search().press('Enter');
-    expect(await modal()).toEqual({ kind: 'new-code' });
-    expect(await page.evaluate(() => (globalThis as unknown as { sent: unknown[] }).sent)).toEqual([]);
-  });
-
-  it('opens the code editor from the only result by pointer, and from Enter (#4120)', async () => {
-    await show();
-    await developer();
-    // Only a search for it offers it.
-    await search().fill('hero');
-    await expect.poll(() => panel().locator('[role="option"]').count()).toBeGreaterThan(0);
-    expect(await codeRow().count()).toBe(0);
-    await search().fill('new code component');
-    await expect.poll(() => codeRow().getAttribute('aria-selected')).toBe('true');
-    expect(await search().getAttribute('aria-expanded')).toBe('true');
-    await codeRow().click();
-    expect(await modal()).toEqual({ kind: 'new-code' });
-    await page.evaluate(() => (globalThis as unknown as Store).store.setState({ modal: null }));
-    await search().press('Enter');
-    expect(await modal()).toEqual({ kind: 'new-code' });
-    // A read-only project writes none.
-    await page.evaluate(() => {
-      const { store } = globalThis as unknown as { store: { setState: (f: (s: { snapshot: object }) => object) => void } };
-      store.setState((s) => ({ modal: null, snapshot: { ...s.snapshot, readOnly: { reason: 'Held.' } } }));
-    });
-    await expect.poll(() => codeRow().count()).toBe(0);
-  });
-
-  it('offers a Shop section first for "shop", and adds the highlighted result from a click on the line naming it, as Enter does (#5303)', async () => {
+  it('offers a Shop section first for "shop", and Enter adds the highlighted result, shown first when scrolled out of view (#5303)', async () => {
     await show();
     await search().fill('shop');
     const first = panel().locator('[role="option"]').first();
@@ -263,26 +383,8 @@ describe.skipIf(!browserInstalled)('components from every installed theme in Ins
     const key = (await first.getAttribute('data-key'))!;
     const componentId = key.replace(/^s:(?:[^:]+:)?/, '');
     expect(componentId).toMatch(/^shop\./);
-    const name = (await first.getAttribute('aria-label')) ?? (await first.innerText());
-    const strip = panel().locator('.insert-where-next');
-    await expect.poll(() => strip.getAttribute('class')).toContain('go');
-    // A button named for what it adds and where, out of the tab order: Enter in search is the keyboard's way.
-    expect(await strip.evaluate((el) => (el as unknown as { tagName: string }).tagName)).toBe('BUTTON');
-    expect(await strip.getAttribute('tabindex')).toBe('-1');
-    const label = (await strip.getAttribute('aria-label'))!;
-    expect(label).toMatch(/^Add /);
-    expect(name.toLowerCase()).toContain(
-      label
-        .slice(4)
-        .split(/ (?:at|in|after|before|into|on) /)[0]
-        .toLowerCase()
-    );
-    expect(label).not.toContain(' goes ');
-    // The name says what the strip shows: the result, and where it goes ("Add Product grid at the end of Home").
-    const squash = (t: string) => t.replace(/[\s↵]+/g, '').toLowerCase();
-    expect(squash(label)).toBe(squash(`Add ${await strip.innerText()}`));
     const sent = () => page.evaluate(() => (globalThis as unknown as { sent: Array<Record<string, unknown>> }).sent);
-    // Scrolled out of view, the highlighted result is shown first, as Enter shows it, and the next click adds it.
+    // Scrolled out of view, the highlighted result is shown first, and the next Enter adds it.
     await page.evaluate(`(() => {
       const body = document.querySelector('#dock-panel-insert .insert-body');
       body.style.height = '120px';
@@ -296,20 +398,15 @@ describe.skipIf(!browserInstalled)('components from every installed theme in Ins
       return box.top < body.top - 1 || box.bottom > body.bottom + 1;
     })()`;
     expect(await page.evaluate(outOfView)).toBe(true);
-    await strip.click();
+    await search().press('Enter');
     await expect.poll(() => page.evaluate(outOfView)).toBe(false);
     expect(await sent()).toEqual([]);
-    await strip.click();
+    await search().press('Enter');
     await expect.poll(sent).toEqual([expect.objectContaining({ type: 'node.insert', componentId })]);
     // The cursor stays in search, so typing carries on.
     expect(
       await search().evaluate((el) => el === (globalThis as unknown as { document: { activeElement: unknown } }).document.activeElement)
     ).toBe(true);
-    // Nothing to add, nothing to click: a search with no results leaves the line inert.
-    await search().fill('zzzz-nothing');
-    await expect.poll(() => strip.getAttribute('class')).not.toContain('go');
-    await strip.dispatchEvent('click');
-    expect(await sent()).toHaveLength(1);
   });
 
   // A narrow sidebar (#5226): two-up section tiles left a name 66-74px, so "Testimonials" broke to "Testimonial / s" and
@@ -360,41 +457,31 @@ describe.skipIf(!browserInstalled)('components from every installed theme in Ins
       });
     });
 
-    it('lists section tiles one to a row, so no name splits inside a word, and two to a row when wider', async () => {
+    it('lists section pictures one to a row at any width, each name on one line', async () => {
       await width(200);
       await show();
       await expect.poll(() => tiles().count()).toBeGreaterThan(0);
       await expect.poll(narrow).toBe(1);
-      const one = await grids();
-      expect(one.length).toBeGreaterThan(0);
-      for (const g of one) {
-        expect(g.tracks).toBe(1);
-        expect(g.cells.every((n) => n === 1)).toBe(true);
+      for (const w of [200, 320]) {
+        await width(w);
+        const shown = await grids();
+        expect(shown.length).toBeGreaterThan(0);
+        for (const g of shown) {
+          expect(g.tracks).toBe(1);
+          expect(g.cells.every((n) => n === 1)).toBe(true);
+        }
+        expect(await split()).toEqual([]);
       }
-      const names = await tiles().locator('.insert-label strong').allTextContents();
-      expect(names.some((n) => /\S{10,}/.test(n))).toBe(true);
-      expect(await split()).toEqual([]);
-      // Narrow runs up to INSERT_NARROW_MAX (232px) itself.
-      await width(232);
-      await expect.poll(async () => (await grids()).every((g) => g.tracks === 1)).toBe(true);
-      expect(await narrow()).toBe(1);
-
-      await width(240);
-      await expect.poll(narrow).toBe(0);
-      for (const g of await grids()) {
-        expect(g.tracks).toBe(2);
-        // Every row but a group's last holds two tiles, so the arrow keys step the rows the eye sees.
-        expect(g.cells.slice(0, -1).every((n) => n === 2)).toBe(true);
-      }
-      expect((await grids()).some((g) => g.cells[0] === 2)).toBe(true);
     });
 
-    it('keeps focus on the tile it was on, in view, as the sidebar narrows and widens again', async () => {
+    it('keeps focus on the element it was on, in view, as the sidebar narrows and widens again', async () => {
       await width(320);
       await show();
-      await expect.poll(() => tiles().count()).toBeGreaterThan(1);
+      await elementsTab();
+      const basics = '.insert-group[data-group="basics"]';
+      await expect.poll(() => panel().locator(`${basics} .insert-tile.basic`).count()).toBeGreaterThan(1);
       // The last tile in a row's second column: one tile to a row moves it furthest down the list.
-      const second = panel().locator('.insert-group[data-kind="section"] [role="gridcell"]:nth-child(2) > .insert-tile.section').last();
+      const second = panel().locator(`${basics} [role="gridcell"]:nth-child(2) > .insert-tile.basic`).last();
       const key = await second.getAttribute('data-key');
       await second.focus();
       const focusedKey = () => inPage<string | null>(`document.activeElement?.getAttribute('data-key') ?? null`);
@@ -416,21 +503,158 @@ describe.skipIf(!browserInstalled)('components from every installed theme in Ins
       await expect.poll(focusedKey).toBe(key);
     });
 
-    it('keeps every tile inside the panel in Variants', async () => {
+    it.each(['light', 'dark'] as const)('cuts nothing off at 200px, on either tab, in %s (#6828)', async (appearance) => {
       await width(200);
+      await inPage<void>(`document.documentElement.dataset.appearance = '${appearance}'`);
       await show();
-      await panel().getByRole('button', { name: 'Variants' }).click();
-      await expect.poll(() => panel().locator('.insert-grid.banded').count()).toBeGreaterThan(0);
-      await expect.poll(narrow).toBe(1);
-      const over = await inPage<number>(
-        `(() => {
-          const right = document.querySelector('#dock-panel-insert').getBoundingClientRect().right;
-          return [...document.querySelectorAll('#dock-panel-insert .insert-grid.banded .insert-tile, #dock-panel-insert .insert-band')]
-            .filter((el) => el.getBoundingClientRect().right > right + 0.5 || (el.matches('.insert-band') && el.scrollWidth > el.clientWidth)).length;
-        })()`
-      );
-      expect(over).toBe(0);
-      for (const g of await grids()) expect(g.tracks).toBe(1);
+      await expect.poll(() => tiles().count()).toBeGreaterThan(0);
+      // What reaches past the panel's edge, and the words of the title, tabs and menu cut short.
+      const over = () =>
+        inPage<string[]>(
+          `(() => {
+            const right = document.querySelector('#dock-panel-insert').getBoundingClientRect().right;
+            const parts = '.insert-title h3, .insert-search, .insert-tabs .tab, .insert-category, .insert-tile, .insert-head';
+            return [...document.querySelectorAll('#dock-panel-insert :is(' + parts + ')')]
+              .filter((el) => el.getBoundingClientRect().right > right + 0.5 || (!el.matches('.insert-tile, .insert-search') && el.scrollWidth > el.clientWidth + 1))
+              .map((el) => el.className + ': ' + (el.textContent ?? '').trim().slice(0, 30));
+          })()`
+        );
+      expect(await over()).toEqual([]);
+      await elementsTab();
+      await expect.poll(() => panel().locator('.insert-tile.basic').count()).toBeGreaterThan(0);
+      expect(await over()).toEqual([]);
     });
+
+    // One 14px edge on both sides: search, the category menu and the tiles end together, whether scrollbars overlay
+    // the list (macOS) or take room beside it.
+    it.each(['overlay', 'classic'] as const)(
+      'lines search and the category menu up with the tiles, with %s scrollbars (#6828)',
+      async (bars) => {
+        await width(280);
+        if (bars === 'classic')
+          await page.addStyleTag({
+            content:
+              '#dock-panel-insert :is(.insert-body, .insert-edge) { scrollbar-width: auto !important; scrollbar-color: auto !important; } #dock-panel-insert ::-webkit-scrollbar { width: 11px; } #dock-panel-insert ::-webkit-scrollbar-thumb { background: #888; }'
+          });
+        await show();
+        await expect.poll(() => tiles().count()).toBeGreaterThan(0);
+        const rights = () =>
+          inPage<number[]>(
+            `['.insert-search', '.insert-category', '.insert-tile.section'].map((s) =>
+            Math.round(document.querySelector('#dock-panel-insert ' + s).getBoundingClientRect().right))`
+          );
+        const lefts = () =>
+          inPage<number[]>(
+            `['.insert-search', '.insert-category', '.insert-tile.section'].map((s) =>
+            Math.round(document.querySelector('#dock-panel-insert ' + s).getBoundingClientRect().left - document.querySelector('#dock-panel-insert').getBoundingClientRect().left))`
+          );
+        const [search, menu, tile] = await rights();
+        expect(menu).toBe(search);
+        expect(tile).toBe(search);
+        expect(await lefts()).toEqual([14, 14, 14]);
+        const gutter = await inPage<number>(
+          `(() => { const b = document.querySelector('#dock-panel-insert .insert-body'); return b.offsetWidth - b.clientWidth; })()`
+        );
+        if (bars === 'classic') expect(gutter).toBeGreaterThan(0);
+        const panelRight = await inPage<number>(`Math.round(document.querySelector('#dock-panel-insert').getBoundingClientRect().right)`);
+        expect(panelRight - tile).toBe(14 + gutter);
+      }
+    );
+
+    // The cards' plain blocks are a softer gray than the ink of a sketch with no name beside it, which the + popover
+    // keeps (quick-insert-layouts-browser.test.ts).
+    it.each([
+      ['light', 320, 55, 78],
+      ['dark', 320, 40, 62],
+      ['light', 200, 55, 78]
+    ] as const)(
+      'draws the plain blocks of the column layout cards in the softer gray, in %s in a %ipx sidebar (#7036)',
+      async (appearance, sidebar, soft, firm) => {
+        await width(sidebar);
+        await inPage<void>(`document.documentElement.dataset.appearance = '${appearance}'`);
+        await show();
+        await elementsTab();
+        const card = '#dock-panel-insert .insert-tile.layout';
+        await expect.poll(() => page.locator(card).count()).toBe(10);
+        await expect.poll(narrow).toBe(sidebar === 200 ? 1 : 0);
+
+        const colour = (css: string) =>
+          inPage<string>(
+            `(() => { const p = document.createElement('i'); p.style.cssText = 'forced-color-adjust: none; color: ${css}'; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; })()`
+          );
+        const text = (share: number) => `color-mix(in srgb, var(--text-3) ${share}%, var(--panel-2))`;
+        const ink = await colour(text(firm));
+        const quiet = await colour(text(soft));
+        const strong = await colour(`color-mix(in srgb, ${text(firm)} 70%, var(--text))`);
+        const lit = await colour('color-mix(in srgb, var(--accent) 80%, var(--panel-2))');
+        const off = await colour('var(--disabled-ink)');
+        /** Every colour the marks `selector` finds are filled and edged with. */
+        const paint = (selector: string) =>
+          inPage<{ count: number; fills: string[]; edges: string[] }>(
+            `(() => {
+              const marks = [...document.querySelectorAll(${JSON.stringify(selector)})].map((el) => getComputedStyle(el));
+              return {
+                count: marks.length,
+                fills: [...new Set(marks.map((m) => m.backgroundColor))],
+                edges: [...new Set(marks.map((m) => m.boxShadow.replace(/ 0px 0px 0px 1px inset$/, '')))]
+              };
+            })()`
+          );
+        const both = (count: number, c: string) => ({ count, fills: [c], edges: [c] });
+        const plain = `${card} > .layout-sketch:not(.empty) > i:not(.pinned)`;
+        const at = (id: string) => `${card}[data-key="e:${id}"]`;
+
+        // Ten cards' plain blocks, Row's three items and the twelve ticks, edge and fill alike.
+        expect(await paint(plain)).toEqual(both(34, quiet));
+        expect(await paint(`${at('row')} i`)).toEqual(both(3, quiet));
+        expect(await paint(`${at('grid-12')} i.track`)).toEqual(both(12, quiet));
+        // The pinned block and the empty Grid's places keep the firm ink.
+        const pinned = `${at('sidebar-4-8')} i.pinned`;
+        expect((await paint(pinned)).edges).toEqual([strong]);
+        expect(await inPage<string>(`getComputedStyle(document.querySelector('${pinned}')).backgroundImage`)).toContain(strong);
+        expect(
+          await inPage<string[]>(
+            `[...new Set([...document.querySelectorAll('${at('grid')} i')].map((i) => getComputedStyle(i).outlineColor))]`
+          )
+        ).toEqual([strong]);
+
+        // Under the pointer, then the keyboard, a card takes the accent's ink, and gives it back.
+        await page.locator(at('columns-2')).hover();
+        await expect.poll(() => paint(`${at('columns-2')} i`)).toEqual(both(2, lit));
+        await page.mouse.move(890, 990);
+        await expect.poll(() => paint(`${at('columns-2')} i`)).toEqual(both(2, quiet));
+        await panel().locator('.insert-search input').focus();
+        await page.keyboard.press('ArrowDown');
+        await expect.poll(() => inPage<boolean>(`document.activeElement.matches('${at('columns-2')}:focus-visible')`)).toBe(true);
+        expect(await paint(`${at('columns-2')} i`)).toEqual(both(2, lit));
+        await inPage<void>('document.activeElement.blur()');
+
+        // Refused, as the panel draws it: an outline in the unavailable ink, with nothing inside, under the pointer too.
+        await inPage<void>(
+          `(() => { const c = document.querySelector('${at('columns-3')}'); c.dataset.refused = ''; c.querySelector('.layout-sketch').classList.add('off'); })()`
+        );
+        const refused = { count: 3, fills: ['rgba(0, 0, 0, 0)'], edges: [off] };
+        expect(await paint(`${at('columns-3')} i`)).toEqual(refused);
+        await page.locator(at('columns-3')).hover({ force: true });
+        expect(await paint(`${at('columns-3')} i`)).toEqual(refused);
+        await page.mouse.move(890, 990);
+
+        // Forced colours draw the marks in the system's text colour.
+        await page.emulateMedia({ forcedColors: 'active' });
+        expect(await paint(`${at('row')} i`)).toEqual(both(3, await colour('CanvasText')));
+        await page.emulateMedia({ forcedColors: 'none' });
+
+        // Search's small sketches keep the ink, and the highlighted result the accent's.
+        await panel().locator('.insert-search input').fill('columns');
+        const result = '#dock-panel-insert .insert-result';
+        const sketch = '.layout-sketch:not(.empty) > i:not(.pinned)';
+        await expect.poll(() => page.locator(`${result} .layout-sketch`).count()).toBeGreaterThan(1);
+        const rest = await paint(`${result}:not(.active) ${sketch}`);
+        expect(rest.count).toBeGreaterThan(0);
+        expect(rest).toEqual(both(rest.count, ink));
+        const active = await paint(`${result}.active ${sketch}`);
+        expect(active).toEqual(both(2, lit));
+      }
+    );
   });
 });

@@ -32,5 +32,15 @@ export default {
   'blocked.viewAs': '以其他角色查看编辑器时无法执行。请先返回你自己的编辑器。',
   'blocked.busy': '此项目中有另一个导入正在进行。请关闭帮助查看，待其完成后再试。',
   'blocked.unsaved': '你正在编写的条目有一项更改无法保存。请关闭帮助查看旁边的提示，然后重试。',
-  'blocked.dialog': '请先关闭另一个对话框，然后重试。'
+  'blocked.dialog': '请先关闭另一个对话框，然后重试。',
+  'sources.label': '来自 Studio 帮助',
+  'sources.read': '在 Studio 帮助中阅读',
+  'answer.blocked.busy': '此项目中有另一个导入正在进行。待其完成后再试。',
+  'answer.blocked.unsaved': '你正在编写的条目有一项更改无法保存。请查看旁边的提示，然后重试。',
+  'category.start': '开始创建并编辑网站',
+  'category.ai': 'AI 与离线工作',
+  'category.content': '内容、表单与商店',
+  'category.deliver': '历史版本、共享与发布',
+  'category.more': '更多指南',
+  'toc.label': '本指南内容'
 } satisfies Translation<typeof english>;

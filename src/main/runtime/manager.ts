@@ -13,6 +13,7 @@ import type { WebsiteTools } from '@shared/api';
 import { SERVER_HOST_VARIABLE, type ServerHost } from '@shared/deploy-target';
 import { envNameProblem, isPublicEnvName } from '@shared/endpoint-env';
 import {
+  PREVIEW_RELOAD_WAIT_MS,
   PREVIEW_START_LABELS,
   PREVIEW_START_STEPS,
   PREVIEW_STEP_LIMIT_MS,
@@ -21,7 +22,7 @@ import {
   type PreviewStartMark,
   type PreviewStartStep
 } from '@shared/preview-start';
-import { safeJoin, sha } from '../project/fsutil';
+import { publicationTempPrefix, safeJoin, sha } from '../project/fsutil';
 import { trace } from '../trace';
 import { maskSecrets, statesFailure, type BuildErrorInfo } from '../../runtime/build-diagnostics';
 import { CREATE_PARTS, formatMs, formatParts, type CreatePartTime } from '../../runtime/create-timing';
@@ -74,7 +75,7 @@ export type RuntimeStatus =
  * How long a save waits for the preview to say it holds its updates (after showing the save before, see
  * src/runtime/worker.ts CATCH_UP_MS) before it goes ahead without.
  */
-export const HOLD_ACK_MS = 1000;
+export const HOLD_ACK_MS = PREVIEW_RELOAD_WAIT_MS + 400;
 
 function workerPath(): string {
   return join(dirname(fileURLToPath(import.meta.url)), 'runtime-worker.js');
@@ -2593,6 +2594,7 @@ export class DevServer {
       proc.postMessage({
         type: 'start',
         dir: this.dir,
+        publicationTempPrefix,
         tools: toolsRun(this.dir),
         ...(toolsLocation(this.dir).placement === 'external'
           ? { compileCache: mainCodeCacheDir(app.getPath('userData'), mainCodeBuild(app.getVersion())) }

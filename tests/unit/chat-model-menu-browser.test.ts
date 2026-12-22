@@ -4,7 +4,7 @@
  * not set up opens Settings at its setup.
  * The real Chat panel and store run in a real browser over a fake preload bridge that records what it is asked.
  */
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright';
 import { build, type Rolldown } from 'vite';
@@ -45,6 +45,7 @@ const ENTRY = [
   "import { flushSync } from 'react-dom';",
   `import { Chat } from ${src('renderer/src/panels/Chat')};`,
   `import { useStore, variationsKey } from ${src('renderer/src/store')};`,
+  `import { writePageWithAi } from ${src('renderer/src/lib/actions')};`,
   "const time = '2026-11-27T00:00:00.000Z';",
   'window.mount = (state, providers, provider) => {',
   "  const settings = { ai: { provider, models: { openai: 'gpt-a', anthropic: 'claude-a', local: '' }, local: { baseURL: 'http://127.0.0.1:9/v1', allowRemote: false, toolMode: 'native', contextWindow: null, modelsByServer: {} }, sendOnEnter: true, setupAcknowledged: true }, developerMode: false };",
@@ -57,7 +58,7 @@ const ENTRY = [
   '  }));',
   "  flushSync(() => createRoot(document.getElementById('root')).render(h(Chat)));",
   '};',
-  'window.so = { shots: (list) => useStore.setState({ chatScreenshots: { c_m: list } }), arm: () => useStore.setState((s) => ({ chatVariations: variationsKey(s) })), armed: () => useStore.getState().chatVariations !== null, draft: (text) => useStore.setState((s) => ({ chatDrafts: { ...s.chatDrafts, c_m: text } })), mode: (chatMode) => useStore.setState({ chatMode }), running: (conversationId) => useStore.setState({ runStatus: "running", activeRunId: "run_1", runConversationId: conversationId }), sendOnEnter: (on) => useStore.setState((s) => ({ settings: { ...s.settings, ai: { ...s.settings.ai, sendOnEnter: on } } })), modal: () => useStore.getState().modal, provider: () => useStore.getState().settings.ai.provider, variationsStage: () => useStore.getState().designVariations, toasts: () => useStore.getState().toasts.map((t) => t.text), providers: (list) => { window.bridge.providers = list; useStore.setState({ providers: list }); } };'
+  'window.so = { patch: (p) => useStore.setState(p), write: () => { useStore.setState({ chatDrafts: {} }); writePageWithAi(useStore.getState().pageId); }, show: (id, messages) => useStore.setState({ conversation: { id, title: "Models", createdAt: time, messages } }), drafted: () => useStore.getState().chatDrafts.c_m, shots: (list) => useStore.setState({ chatScreenshots: { c_m: list } }), arm: () => useStore.setState((s) => ({ chatVariations: variationsKey(s) })), armed: () => useStore.getState().chatVariations !== null, draft: (text) => useStore.setState((s) => ({ chatDrafts: { ...s.chatDrafts, c_m: text } })), mode: (chatMode) => useStore.setState({ chatMode }), running: (conversationId) => useStore.setState({ runStatus: "running", activeRunId: "run_1", runConversationId: conversationId }), sendOnEnter: (on) => useStore.setState((s) => ({ settings: { ...s.settings, ai: { ...s.settings.ai, sendOnEnter: on } } })), picks: () => useStore.getState().chatModels, modal: () => useStore.getState().modal, provider: () => useStore.getState().settings.ai.provider, variationsStage: () => useStore.getState().designVariations, toasts: () => useStore.getState().toasts.map((t) => t.text), providers: (list) => { window.bridge.providers = list; useStore.setState({ providers: list }); } };'
 ].join('\n');
 
 /**
@@ -65,7 +66,7 @@ const ENTRY = [
  * applies them; sends and model lists are recorded. Anything else answers a promise of nothing.
  */
 const BRIDGE = `
-  window.bridge = { calls: [], waiting: [], localModels: { ok: true, models: ['first-model'], server: 'http://127.0.0.1:9/v1' } };
+  window.bridge = { calls: [], waiting: [], heard: {}, localModels: { ok: true, models: ['first-model'], server: 'http://127.0.0.1:9/v1' } };
   const b = window.bridge;
   b.release = () => b.waiting.splice(0).forEach((go) => go());
   const answers = {
@@ -77,6 +78,7 @@ const BRIDGE = `
       else done(b.settings);
     })),
     'app.getSettings': () => b.settings,
+    'app.editorModels': () => b.editorModels,
     'ai.providers': () => b.providers,
     'ai.localModels': () => b.localModels,
     'ai.send': () => ({ ok: true, runId: 'run_1' }),
@@ -86,7 +88,10 @@ const BRIDGE = `
   const any = (path) => new Proxy(function () {}, {
     get: (_, key) => (key === 'then' || typeof key === 'symbol' ? undefined : key === 'platform' ? 'darwin' : any(path ? path + '.' + key : key)),
     apply: (_, __, args) => {
-      if (path === 'on') return () => {};
+      if (path === 'on') {
+        (b.heard[args[0]] ??= []).push(args[1]);
+        return () => {};
+      }
       b.calls.push([path, ...args]);
       return Promise.resolve(answers[path] ? answers[path](...args) : undefined);
     }
@@ -342,7 +347,7 @@ describe.skipIf(!browserInstalled)('the composer’s model menu (#954)', { timeo
       configured: true,
       source: null,
       storage: 'local-file',
-      models: [{ id: 'siteorigin-qwen4-35b-a3b', label: 'Qwen 4 35B-A3B' }]
+      models: [{ id: 'siteorigin-qwen4-35b-a3b', label: 'Studio Two' }]
     };
     await mount([free, hosted('openai', true), hosted('anthropic', true)], 'openai');
     await modelButton('GPT A, OpenAI').click();
@@ -357,7 +362,7 @@ describe.skipIf(!browserInstalled)('the composer’s model menu (#954)', { timeo
     // While the chat routes, no one model is ticked in its menu.
     await modelButton('Automatic').click();
     expect(await automatic.getAttribute('aria-checked')).toBe('true');
-    expect(await page.getByRole('menuitemradio', { name: 'Qwen 4 35B-A3B, SiteOrigin AI', exact: true }).getAttribute('aria-checked')).toBe(
+    expect(await page.getByRole('menuitemradio', { name: 'Studio Two, SiteOrigin AI', exact: true }).getAttribute('aria-checked')).toBe(
       'false'
     );
     await page.keyboard.press('Escape');
@@ -448,13 +453,13 @@ describe.skipIf(!browserInstalled)('the composer’s model menu (#954)', { timeo
       configured: true,
       source: null,
       storage: 'local-file',
-      models: [{ id: 'siteorigin-qwen4-35b-a3b', label: 'Qwen 4 35B-A3B' }],
+      models: [{ id: 'siteorigin-qwen4-35b-a3b', label: 'Studio Two' }],
       disclosure: 'SiteOrigin receives your messages.'
     };
     await mount([free, hosted('openai', false), hosted('anthropic', false), local(false)], 'openai');
     // Offered to everyone, it is not a provider set up: the chat leads with setting one up, the free tier first.
     await page.getByRole('heading', { name: 'Set up the AI assistant', exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Use your own key or local model', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Use your own API key', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Set up free SiteOrigin AI', exact: true }).click();
     // Confirmed in place, after what it receives: the button is described by that, then by what choosing does.
     await page.getByRole('heading', { name: 'Use free SiteOrigin AI?', exact: true }).waitFor();
@@ -471,7 +476,8 @@ describe.skipIf(!browserInstalled)('the composer’s model menu (#954)', { timeo
     expect(await calls('app.setSettings')).toEqual([]);
     await use.click();
     // This chat's pick, kept for when it is reopened; the default other chats and the code editor use is left alone.
-    await modelButton('Qwen 4 35B-A3B, SiteOrigin AI').waitFor();
+    await modelButton('Studio Two, SiteOrigin AI').waitFor();
+    expect((await modelButton('Studio Two, SiteOrigin AI').innerText()).trim()).toBe('Studio Two');
     expect(await calls('app.setSettings')).toEqual([]);
     expect(await page.evaluate('so.provider()')).toBe('openai');
     expect(await page.evaluate(() => Object.values(localStorage).map((v) => JSON.parse(v)))).toContainEqual({
@@ -481,6 +487,410 @@ describe.skipIf(!browserInstalled)('the composer’s model menu (#954)', { timeo
     await page.getByRole('textbox', { name: 'Message', exact: true }).press('Enter');
     await expect.poll(async () => (await calls('ai.send')).length).toBe(1);
     expect((await calls('ai.send'))[0][3]).toEqual({ provider: 'siteorigin', model: 'siteorigin-qwen4-35b-a3b' });
+  });
+
+  async function stylePanel() {
+    for (const file of ['styles/tokens.css', 'styles/reset.css', 'styles/primitives.css', 'panels/Chat.css'])
+      await page.addStyleTag({ content: readFileSync(resolve('src/renderer/src', file), 'utf8') });
+    await page.addStyleTag({ content: 'body { margin: 0 } #root { width: 320px; height: 600px }' });
+  }
+
+  describe('Connect to send… on a draft written before AI is set up (#6837)', () => {
+    const free: ProviderStatus = {
+      id: 'siteorigin',
+      label: 'SiteOrigin AI',
+      configured: true,
+      source: null,
+      storage: 'local-file',
+      models: [{ id: 'siteorigin-qwen4-35b-a3b', label: 'Qwen 4 35B-A3B' }],
+      disclosure: 'SiteOrigin receives your messages.'
+    };
+    const REQUEST = 'Write a page for my bike repair shop';
+    const time = '2026-11-27T00:00:00.000Z';
+    const earlier = [
+      { id: 'm_u', role: 'user', text: 'Which pages are there?', time, runId: 'r_1' },
+      { id: 'm_a', role: 'assistant', text: 'Only Home.', time, runId: 'r_1', activities: [] }
+    ];
+    const box = () => page.getByRole('textbox', { name: 'Message', exact: true });
+    const connect = () => page.getByRole('button', { name: 'Connect to send…', exact: true });
+    const choices = () => page.getByRole('menu', { name: 'Set up AI to send', exact: true });
+    const confirmStep = () => page.getByRole('heading', { name: 'Use free SiteOrigin AI?', exact: true });
+    const hasFocus = (el: Locator) => expect.poll(() => el.and(page.locator(':focus')).count()).toBe(1);
+    const show = (id: string, messages: object[]) =>
+      page.evaluate(([i, m]) => (globalThis as unknown as { so: { show(...a: unknown[]): void } }).so.show(i, m), [id, messages] as const);
+    const unset = [free, hosted('openai', false), hosted('anthropic', false), local(false)];
+    const patch = (p: object) => page.evaluate((x) => (globalThis as unknown as { so: { patch(p: object): void } }).so.patch(x), p);
+    const setProviders = (list: ProviderStatus[]) => page.evaluate(`so.providers(${JSON.stringify(list)})`);
+    /** Write with AI with no provider: the message box it forces open, with a request typed in it. */
+    const write = async (providers: ProviderStatus[], messages: object[] = []) => {
+      await mount(providers, 'openai');
+      await show('c_m', messages);
+      await page.evaluate('so.write()');
+      await hasFocus(box());
+      await box().fill(REQUEST);
+    };
+    const pick = async (name: string) => {
+      await connect().click();
+      await choices().getByRole('menuitem', { name, exact: true }).click();
+      await expect.poll(() => choices().count()).toBe(0);
+    };
+    const FREE = 'Set up free SiteOrigin AI';
+    const OWN = 'Use your own API key';
+
+    for (const [where, messages, place] of [
+      ['an empty chat', [], '.chat-empty'],
+      ['a conversation with messages', earlier, '.chat-connect']
+    ] as const)
+      it(`offers the setup’s two choices, and keeps the draft through them, in ${where}`, async () => {
+        await write(unset, [...messages]);
+        const setup = page.locator(place);
+        await setup.getByRole('button', { name: FREE, exact: true }).waitFor();
+        expect(await connect().getAttribute('aria-haspopup')).toBe('menu');
+        await connect().click();
+        await expect.poll(() => choices().getByRole('menuitem').allInnerTexts()).toEqual([FREE, OWN]);
+        // Escape leaves everything as it was.
+        await page.keyboard.press('Escape');
+        await hasFocus(connect());
+        // The free choice is confirmed in the chat, after what it receives; Back returns to the button it came from.
+        await pick(FREE);
+        await hasFocus(setup.getByRole('heading', { name: 'Use free SiteOrigin AI?', exact: true }));
+        await setup.getByText('SiteOrigin receives your messages.', { exact: true }).waitFor();
+        expect(await box().inputValue()).toBe(REQUEST);
+        await setup.getByRole('button', { name: 'Back', exact: true }).click();
+        await hasFocus(connect());
+        expect(await confirmStep().count()).toBe(0);
+        // From the keyboard, confirmed: the request waits in the box, and only Send sends it.
+        await page.keyboard.press('ArrowUp');
+        await hasFocus(choices().getByRole('menuitem', { name: OWN, exact: true }));
+        await page.keyboard.press('Escape');
+        await hasFocus(connect());
+        await page.keyboard.press('ArrowDown');
+        await hasFocus(choices().getByRole('menuitem', { name: FREE, exact: true }));
+        await page.keyboard.press('Enter');
+        await hasFocus(confirmStep());
+        await setup.getByRole('button', { name: 'Use free SiteOrigin AI', exact: true }).click();
+        await hasFocus(box());
+        expect(await confirmStep().count()).toBe(0);
+        await modelButton('Qwen 4 35B-A3B, SiteOrigin AI').waitFor();
+        expect(await box().inputValue()).toBe(REQUEST);
+        expect(await modal()).toBeNull();
+        for (const path of ['ai.send', 'ai.testProvider', 'app.setSettings']) expect(await calls(path)).toEqual([]);
+        await page.getByRole('button', { name: 'Send', exact: true }).click();
+        await expect.poll(async () => (await calls('ai.send')).length).toBe(1);
+        const [sent] = await calls('ai.send');
+        expect(sent[0]).toBe(REQUEST);
+        // About this page, as an edit: only a question names its mode.
+        expect(sent[1]).toMatchObject({ scope: 'page' });
+        expect(sent[1]).not.toHaveProperty('mode', 'ask');
+        expect(sent[3]).toEqual({ provider: 'siteorigin', model: 'siteorigin-qwen4-35b-a3b' });
+      });
+
+    it('goes to the key setup in one step for your own provider', async () => {
+      await write(unset);
+      await pick(OWN);
+      expect(await modal()).toEqual({ kind: 'ai-setup', step: 'key' });
+      expect(await confirmStep().count()).toBe(0);
+      expect(await box().inputValue()).toBe(REQUEST);
+    });
+
+    it('offers the same setup under a conversation with no message box open', async () => {
+      await mount(unset, 'openai');
+      await show('c_m', earlier);
+      const strip = page.locator('.chat-connect');
+      await strip.getByRole('button', { name: FREE, exact: true }).click();
+      await hasFocus(confirmStep());
+      await strip.getByRole('button', { name: 'Back', exact: true }).click();
+      await hasFocus(strip.getByRole('button', { name: FREE, exact: true }));
+      await strip.getByRole('button', { name: OWN, exact: true }).click();
+      expect(await modal()).toEqual({ kind: 'ai-setup', step: 'key' });
+    });
+
+    it('returns to the confirm step already open, and puts it away with the conversation', async () => {
+      for (const messages of [[], earlier]) {
+        await write(unset, messages);
+        await page.getByRole('button', { name: FREE, exact: true }).click();
+        await hasFocus(confirmStep());
+        await box().focus();
+        await pick(FREE);
+        await hasFocus(confirmStep());
+        // Back goes to the last control that asked for it.
+        await page.keyboard.press('Escape');
+        await hasFocus(connect());
+        await pick(FREE);
+        await hasFocus(confirmStep());
+        await show('c_other', messages);
+        await expect.poll(() => confirmStep().count()).toBe(0);
+        expect(await page.evaluate('so.drafted()')).toBe(REQUEST);
+        await context.close();
+      }
+    });
+
+    it('closes its menu once another provider is set up, and never confirms in a conversation opened since', async () => {
+      await write(unset);
+      await connect().click();
+      await choices().waitFor();
+      await setProviders([free, hosted('openai', false), hosted('anthropic', true), local(false)]);
+      await expect.poll(() => choices().count()).toBe(0);
+      await setProviders(unset);
+      // The conversation changes in the frame between the choice and its confirm step.
+      await connect().click();
+      await choices().waitFor();
+      await page.evaluate(
+        "[...document.querySelectorAll('[role=menuitem]')].find((r) => r.textContent === 'Set up free SiteOrigin AI').click(); so.show('c_other', [])"
+      );
+      await expect.poll(() => choices().count()).toBe(0);
+      await page.evaluate('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))');
+      expect(await confirmStep().count()).toBe(0);
+    });
+
+    it('opens Settings at once where the free tier isn’t offered, or there is another model to choose', async () => {
+      for (const [providers, heading, unloaded] of [
+        [[hosted('openai', false), hosted('anthropic', false)], 'Set up the AI assistant', false],
+        [[free, hosted('openai', false), hosted('anthropic', true)], 'Choose another model', false],
+        // This chat's model runs on this computer and isn't loaded.
+        [unset, 'Local model unavailable', true]
+      ] as const) {
+        await write([...providers]);
+        if (unloaded) await patch({ chatModels: { c_m: { provider: 'local', id: 'local-2b', onDevice: 'local-2b' } } });
+        await page.getByRole('heading', { name: heading, exact: true }).waitFor();
+        expect(await connect().getAttribute('aria-haspopup')).toBeNull();
+        await connect().click();
+        expect(await choices().count()).toBe(0);
+        expect(await modal()).toEqual({ kind: 'settings', tab: 'ai' });
+        expect(await box().inputValue()).toBe(REQUEST);
+        await context.close();
+      }
+    });
+
+    it('keeps the conversation, the box and the confirm step in a short panel', async () => {
+      await write(
+        [{ ...free, serviceCheck: { ok: false, cause: 'quota', message: 'Used up for now.' } }, hosted('openai', false)],
+        earlier
+      );
+      await stylePanel();
+      await box().fill(`${REQUEST}\n`.repeat(8));
+      await pick(FREE);
+      await hasFocus(confirmStep());
+      const size = async (css: string) => (await page.locator(css).boundingBox())!;
+      const [log, composer, strip] = [await size('.chat-log'), await size('.composer'), await size('.chat-connect')];
+      expect(log.height).toBeGreaterThan(71);
+      expect(composer.y).toBeGreaterThanOrEqual(log.y + log.height);
+      expect(strip.y).toBeGreaterThanOrEqual(composer.y + composer.height);
+      expect(strip.y + strip.height).toBeLessThanOrEqual(600);
+      // What doesn't fit is scrolled to.
+      const use = page.getByRole('button', { name: 'Use free SiteOrigin AI', exact: true });
+      await page.locator('.chat-connect').hover();
+      await page.mouse.wheel(0, 1000);
+      await expect
+        .poll(async () => (await use.boundingBox())!.y + (await use.boundingBox())!.height)
+        .toBeLessThanOrEqual(strip.y + strip.height);
+      // Shorter still, the conversation gives way before the setup leaves the panel.
+      const shorter = 600 - Math.round(log.height + strip.height - 96 - 30);
+      await page.addStyleTag({ content: `#root { height: ${shorter}px }` });
+      const last = await size('.chat-connect');
+      expect((await size('.chat-log')).height).toBeLessThan(71);
+      expect(last.height).toBeGreaterThanOrEqual(90);
+      expect(last.y + last.height).toBeLessThanOrEqual(shorter);
+    });
+  });
+
+  describe('a chat whose offline model is missing (#6980)', () => {
+    const DRAFT = 'Which pages need images?';
+    const PINNED = { provider: 'local', id: 'siteorigin-qwen3.5-2b', onDevice: 'local-2b' };
+    const row = (target: string, phase: string) => ({
+      target,
+      phase,
+      precision: 'q6',
+      memoryBytes: 3 * 1024 ** 3,
+      version: 'test',
+      bytes: 1000,
+      received: 0
+    });
+    let sequence = 0;
+    const status = (phase: string, active: string | null = null, small = 'available') => ({
+      sequence: ++sequence,
+      platform: 'darwin-arm64',
+      downloads: true,
+      memory: { total: 1, available: 1 },
+      recommended: null,
+      active,
+      performance: 'auto',
+      resolvedPerformance: 'balanced',
+      memoryTarget: 0,
+      recommendedPrecision: 'q6',
+      activePrecision: active ? 'q6' : null,
+      models: [row('local-2b', phase), row('local-0.8b', small)]
+    });
+    const tell = (s: object) =>
+      page.evaluate((next) => {
+        const { bridge } = globalThis as unknown as { bridge: { editorModels: unknown; heard: Record<string, ((s: unknown) => void)[]> } };
+        bridge.editorModels = next;
+        for (const hear of bridge.heard['app:editorModels'] ?? []) hear(next);
+      }, s);
+    const returning = async (messages: object[], first: object, pick: object = PINNED) => {
+      await mount([hosted('openai', true)], 'openai');
+      await tell(first);
+      await page.evaluate(
+        ([list, pick]) => {
+          const { so, bridge } = globalThis as unknown as {
+            so: { show(id: string, m: unknown): void; patch(p: object): void };
+            bridge: { settings: { ai: object } };
+          };
+          so.show('c_m', list);
+          so.patch({ chatModels: { c_m: pick }, settings: { ...bridge.settings, ai: { ...bridge.settings.ai, editorModel: 'local-2b' } } });
+        },
+        [messages, pick] as const
+      );
+    };
+    const earlier = [
+      { id: 'm1', role: 'user', text: 'Hello', time: '2026-11-27T00:00:00.000Z' },
+      { id: 'm2', role: 'assistant', text: 'Hi.', time: '2026-11-27T00:00:00.000Z' }
+    ];
+    const box = () => page.locator('.composer textarea');
+    const says = (text: string) => page.getByText(text, { exact: true }).waitFor();
+
+    it('keeps download progress and time in the sidebar through verification, startup and attachment', async () => {
+      const downloading = (received: number, lastByteAt = Date.now(), secondsLeft?: number) => {
+        const s = status('downloading');
+        Object.assign(s.models[0], { bytes: 3_500_000_000, received, transfer: { lastByteAt, secondsLeft } });
+        return s;
+      };
+      await returning(earlier, downloading(0));
+      await stylePanel();
+      await says('Estimating download time…');
+      await tell(downloading(820_000_000, Date.now(), 270));
+      await says('820 MB of 3.5 GB');
+      await says('23%');
+      await says('About 5 minutes left to download.');
+      const estimate = downloading(820_000_000, Date.now(), 270);
+      Object.assign(estimate.models[0], { estimatedReadyAt: Date.now() + 360_000 });
+      await tell(estimate);
+      await says('About 6 minutes until you can chat.');
+      const bar = page.getByRole('progressbar', { name: 'Download progress for Studio One Standard' });
+      expect(await bar.getAttribute('value')).toBe('820000000');
+      expect(await page.locator('.chat-log').getByRole('progressbar').count()).toBe(0);
+      await tell(downloading(820_000_000, Date.now() - 16_000, 270));
+      await says('Waiting for the connection…');
+      await tell(downloading(3_500_000_000));
+      await says('Studio still needs to check the files and start the model.');
+      const verifying = status('verifying');
+      Object.assign(verifying.models[0], { estimatedReadyAt: Date.now() + 25_000 });
+      await tell(verifying);
+      await says('100% downloaded. Studio checks the files before the model can start.');
+      await says('Less than a minute until you can chat.');
+      expect(await bar.count()).toBe(0);
+      await tell(status('loading'));
+      await says('Starting Studio One Standard… You can continue this chat when it’s ready.');
+      expect(await page.getByText(/until you can chat/).count()).toBe(0);
+      expect(await page.getByText('Studio One Standard is ready.').count()).toBe(0);
+      await tell(status('ready', 'local-2b'));
+      await says('Studio One Standard is ready.');
+      await expect.poll(() => box().inputValue()).toBe(DRAFT);
+      expect(await calls('ai.send')).toEqual([]);
+    });
+
+    it('gives a short draft several lines and keeps local model controls together without changing the draft', async () => {
+      await returning(earlier, status('ready', 'local-2b'));
+      await stylePanel();
+      await expect.poll(() => box().inputValue()).toBe(DRAFT);
+      const options = page.getByRole('button', { name: /^Model options/ });
+      await options.waitFor();
+      const thinking = page.getByRole('switch', { name: 'Thinking', exact: true });
+      expect(await thinking.count()).toBe(0);
+      expect((await box().boundingBox())!.height).toBeGreaterThanOrEqual(78);
+      for (const width of [280, 300, 360, 480]) {
+        await page.evaluate(`document.getElementById('root').style.width = '${width}px'`);
+        const row = page.locator('.composer-model-row');
+        const name = row.locator('.composer-model .label');
+        const files = page.getByRole('button', { name: 'Attach files', exact: true });
+        expect((await name.boundingBox())!.width).toBeGreaterThanOrEqual(40);
+        expect((await files.boundingBox())!.y).toBeGreaterThan((await options.boundingBox())!.y);
+        for (const area of [row, page.locator('.composer-foot')]) {
+          const clipped = await area.evaluate((el) => {
+            const { scrollWidth, clientWidth } = el as unknown as { scrollWidth: number; clientWidth: number };
+            return scrollWidth > clientWidth;
+          });
+          expect(clipped, 'composer controls at ' + width).toBe(false);
+        }
+      }
+      await options.focus();
+      await options.press('Space');
+      await thinking.waitFor();
+      await options.click();
+      expect(await thinking.count()).toBe(0);
+      expect(await box().inputValue()).toBe(DRAFT);
+      expect(await calls('ai.send')).toEqual([]);
+    });
+
+    it.each([
+      ['with messages', earlier],
+      ['with none', []]
+    ])('leads to the named size and comes back with its draft unsent, %s', async (_, messages) => {
+      await returning(messages, status('available'));
+      await says('Studio One Standard isn’t on this computer. Download it to continue this chat.');
+      expect(await page.getByText(/Wait for it/).count()).toBe(0);
+      await page.getByRole('button', { name: 'Choose another model' }).waitFor();
+      await page.getByRole('button', { name: 'Download Studio One Standard', exact: true }).click();
+      expect(await modal()).toEqual({ kind: 'settings', tab: 'ai', editorModel: 'local-2b' });
+      await page.evaluate('so.patch({ modal: null })');
+
+      await tell(status('downloading'));
+      await says('Downloading Studio One Standard…');
+      await page.getByRole('button', { name: 'Manage download', exact: true }).click();
+      expect(await modal()).toEqual({ kind: 'settings', tab: 'ai', editorModel: 'local-2b' });
+      await page.evaluate('so.patch({ modal: null })');
+      await tell(status('loading'));
+      await says('Starting Studio One Standard… You can continue this chat when it’s ready.');
+      // Another size being ready is not this chat's.
+      await tell(status('installed', 'local-0.8b', 'ready'));
+      await page.getByRole('button', { name: 'Start Studio One Standard', exact: true }).focus();
+      expect(await box().count()).toBe(0);
+
+      await tell(status('ready', 'local-2b'));
+      await expect.poll(() => box().inputValue()).toBe(DRAFT);
+      // The keyboard was on a button that went: it goes on in the message box.
+      await expect.poll(() => box().and(page.locator(':focus')).count()).toBe(1);
+      await modelButton('Studio One Standard on this computer').waitFor();
+      expect(await page.evaluate('so.drafted()')).toBe(DRAFT);
+      for (const path of ['ai.send', 'app.setSettings', 'app.changeEditorModel']) expect(await calls(path)).toEqual([]);
+    });
+
+    it('keeps its own size beside another default, and goes on in the message box once Settings close', async () => {
+      const small = { provider: 'local', id: 'siteorigin-qwen3.5-0.8b', onDevice: 'local-0.8b' };
+      const pins = () => page.evaluate('JSON.stringify(so.picks())');
+      await returning(earlier, status('ready', 'local-2b'), small);
+      const pinned = await pins();
+      expect(JSON.parse(pinned as string)).toEqual({ c_m: small });
+      await page.getByRole('button', { name: 'Download Studio One Small', exact: true }).click();
+      expect(await modal()).toEqual({ kind: 'settings', tab: 'ai', editorModel: 'local-0.8b' });
+      // Downloaded in Settings, it still isn't the size they start, and then it is.
+      await tell(status('ready', 'local-2b', 'installed'));
+      await says('Studio One Small is downloaded but not in use. Choose Use for new chats in Settings to start it.');
+      expect(await box().count()).toBe(0);
+      await tell(status('installed', 'local-0.8b', 'ready'));
+      await modelButton('Studio One Small on this computer').waitFor();
+      await page.evaluate('document.activeElement?.blur(); so.patch({ modal: null })');
+      await expect.poll(() => box().and(page.locator(':focus')).count()).toBe(1);
+      expect(await pins()).toBe(pinned);
+      expect(await box().inputValue()).toBe(DRAFT);
+      expect(await calls('ai.send')).toEqual([]);
+      // Only the author's Send sends it, to the size this chat was kept on.
+      await page.getByRole('button', { name: 'Send', exact: true }).click();
+      await expect.poll(async () => (await calls('ai.send')).length).toBe(1);
+      const [sent] = await calls('ai.send');
+      expect(sent[0]).toBe(DRAFT);
+      expect(JSON.stringify(sent)).toContain('local-0.8b');
+    });
+
+    it('offers no download it can’t make, and keeps the choice of another model', async () => {
+      await returning(earlier, { ...status('available'), downloads: false });
+      await says("Studio One Standard can't be downloaded here. Choose another model to continue this chat.");
+      expect(await page.getByRole('button', { name: /Studio One Standard|offline models/ }).count()).toBe(0);
+      await page.getByRole('button', { name: 'Choose another model' }).click();
+      await page.getByRole('menuitemradio', { name: /^GPT B/ }).click();
+      await expect.poll(() => box().inputValue()).toBe(DRAFT);
+      expect(await calls('ai.send')).toEqual([]);
+    });
   });
 
   it('answers what happens to files and images from Attach files, in the Chat guide’s Context topic (#6137)', async () => {
@@ -500,7 +910,7 @@ describe.skipIf(!browserInstalled)('the composer’s model menu (#954)', { timeo
       configured: true,
       source: null,
       storage: 'local-file',
-      models: [{ id: 'siteorigin-qwen4-35b-a3b', label: 'Qwen 4 35B-A3B' }],
+      models: [{ id: 'siteorigin-qwen4-35b-a3b', label: 'Studio Two' }],
       serviceCheck: { ok: false, cause: 'quota', message: 'Your free SiteOrigin AI allowance is used up for now.' }
     };
     await mount([free, hosted('openai', false), hosted('anthropic', false), local(false)], 'openai');

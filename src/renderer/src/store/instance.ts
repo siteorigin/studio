@@ -23,11 +23,12 @@ import { postInspectorHost } from '../lib/post-inspector-host';
 import type { PostRef } from '../lib/posts';
 import { chosenLeftTab, previewPutsPanelsAway } from '../lib/preview-panels';
 import { asksForPanel } from '../lib/focus-writing';
+import { insertRoomFollows, pageRoomFollows } from '../lib/page-room';
 import { perfCount, perfOn, perfSelector } from '../lib/perf';
 import type { TemplateMode } from '@shared/template-view';
 import type { LeftTab } from './types';
 import type { State } from './state';
-import { StoreViewContext, overlay } from './overlay';
+import { StoreViewContext, overlay, type StoreView } from './overlay';
 
 /** The image order is this person's choice on this computer, kept across projects and restarts. */
 const ASSET_SORT_KEY = 'siteorigin.assetSort';
@@ -193,6 +194,8 @@ const live = create<State>((set) => ({
   focusWriting: null,
   dockSteppedAside: false,
   previewPanels: null,
+  pageRoom: null,
+  insertTookDock: false,
   leftWidth: PANEL_DEFAULTS.left,
   rightWidth: PANEL_DEFAULTS.right,
   styleScope: 'base',
@@ -248,6 +251,7 @@ const live = create<State>((set) => ({
   definitionMode: null,
   templateMode: null,
   variantStyle: null,
+  variantStyleLeft: null,
   conversation: null,
   aiRuns: {},
   aiRunEnds: {},
@@ -257,6 +261,7 @@ const live = create<State>((set) => ({
   runConversationId: null,
   runSaveable: false,
   runCapturing: false,
+  runKeeping: false,
   chatDrafts: {},
   chatDraftSettings: {},
   chatDraftScopes: {},
@@ -288,15 +293,18 @@ const live = create<State>((set) => ({
   chatReveal: null,
   keptSamples: [],
   keptPublicUrl: null,
+  publishChoice: null,
   keptSampleContent: [],
   altReviews: [],
   carriedAlts: [],
   sampleKeep: null,
-  clearedHours: null,
   healthRuleReceipt: null,
   sampleReview: null,
+  healthResume: null,
+  responsiveCheck: null,
   firstSteps: null,
   personalize: null,
+  personalizeAsked: null,
   inspectorFocus: null,
   heldEdits: [],
   unsentTexts: [],
@@ -308,13 +316,22 @@ const live = create<State>((set) => ({
   serpView: savedSerpView(),
   styleCopy: null,
   renameOffer: null,
+  detailDepartures: [],
   copyNote: null,
   setState: (p) => set(slotFollows(oneSelection(p)))
 }));
 
+// A control can start or stop needing a value while keeping its focus and other local state.
+// Keep the hook in place but subscribe to nothing, and never call the selector, while disabled.
+const inactive: StoreView = { getState: live.getState, getInitialState: live.getInitialState, subscribe: () => () => {} };
+const absent = () => undefined;
+
 /** The part of the state `selector` picks, re-rendering when it changes, as the component's view of the store has it. */
-function useStoreView<T>(selector: (s: State) => T): T {
-  return useStoreOf(useContext(StoreViewContext) ?? live, perfOn ? perfSelector(selector) : selector);
+function useStoreView<T>(selector: (s: State) => T): T;
+function useStoreView<T>(selector: (s: State) => T, enabled: boolean): T | undefined;
+function useStoreView<T>(selector: (s: State) => T, enabled = true): T | undefined {
+  const view = useContext(StoreViewContext) ?? live;
+  return useStoreOf<StoreView, T | undefined>(enabled ? view : inactive, enabled ? (perfOn ? perfSelector(selector) : selector) : absent);
 }
 // Each change of the editor's state, for the performance harness (scripts/perf/README.md, the `canvas` scenario).
 if (perfOn)
@@ -586,6 +603,9 @@ export const setState = (p: Partial<State>) => {
   // A panel the author asks for while focus writing mode hides them all ends the mode, so it shows (#3028). Not a move
   // the window's room makes, nor a write that says what becomes of the mode itself.
   if (before.focusWriting && !('focusWriting' in p) && !layoutDriven && asksForPanel(p)) p = { ...p, focusWriting: null };
+  // Hide sidebar and fit page (#6781) ends as a list is asked for, or as the canvas stops being the page in Edit: settled
+  // before the panels are, so Preview puts away (and later gives back) the list it gives back.
+  p = pageRoomFollows(before, p, layoutDriven);
   p = withWorkspace(p);
   // A different view cancels a listing still waiting for its route. A project refresh repeats the editing page's ID
   // while publishing a new listing. Only a real change (or an explicit choice in choosePage) cancels the visit.
@@ -609,6 +629,23 @@ export const setState = (p: Partial<State>) => {
   // Compare sizes counts as a panel in a window without room for both side panels, it and the canvas (#5875).
   const compact = () => win && panelsCompact({ ...before, ...p });
   p = dockStepsAside(before, p, { fresh: 'screen' in p, layout: layoutDriven, compact: compact() });
+  // The Inspector steps aside as Insert opens in a window too narrow for the page beside both, and comes back as it
+  // closes (#6781): settled after the SEO view's and Site settings' own step aside, which it hands its claim to, and
+  // before Preview puts the panels away, so Preview records (and later gives back) the panels as the author has them.
+  // Not in a one-panel window, which already holds one of them.
+  if (win && !compact())
+    p = insertRoomFollows(before, p, {
+      layout: layoutDriven,
+      windowWidth: window.innerWidth,
+      fresh: 'screen' in p,
+      rightNamed: named.right
+    });
+  // A one-panel window meanwhile (Compare sizes, a narrowed window) holds the claim while Insert stays: the author
+  // naming the right side, or leaving Insert under the one-panel rules, ends it.
+  else if (before.insertTookDock && !('insertTookDock' in p)) {
+    const leftTab = 'leftTab' in p ? p.leftTab : before.leftTab;
+    if ((named.right && !layoutDriven) || (leftTab !== 'insert' && !before.previewPanels)) p = { ...p, insertTookDock: false };
+  }
   p = previewPutsPanelsAway(before, p, {
     fresh: 'screen' in p,
     layout: layoutDriven,

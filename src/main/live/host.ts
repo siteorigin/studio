@@ -14,7 +14,8 @@ import {
   type LiveRun,
   type LiveSpotlight,
   type LiveStartResult,
-  type RunStatus
+  type RunStatus,
+  type StopMode
 } from '@shared/api';
 import type { RunDelegation } from '@agent/orchestrator';
 import {
@@ -110,7 +111,8 @@ import {
 } from '@shared/live/relay-url';
 import { PreviewProxy, type LoopbackPreview } from './preview-proxy';
 import { editsElement, ElementLocks, HOST_EDITOR, type LockMoved } from './element-locks';
-import { holderName, LOCK_COMMAND_SCHEMA, type LockChanged, type LockHolder, type LockView } from '@shared/live/element-locks';
+import { holderName } from '@shared/live/lock-target';
+import { LOCK_COMMAND_SCHEMA, type LockChanged, type LockHolder, type LockView } from '@shared/live/element-locks';
 import { chunkJson, encodeWith, SnapshotWire } from './snapshot-wire';
 
 /**
@@ -141,8 +143,8 @@ export interface LiveHostAi {
     context: LiveAiContext,
     delegation: RunDelegation
   ): Promise<{ ok: boolean; runId?: string; message?: string }>;
-  /** Stop the request with this ID, if it is the one running; resolves once it has ended. */
-  stop(runId: string): Promise<unknown>;
+  /** Stop the request with this ID, if it is the one running, undoing its changes unless told to keep them; resolves once it has ended. */
+  stop(runId: string, how?: StopMode): Promise<unknown>;
   /** Answer the question the request is waiting on; false when it is not waiting on that one. */
   answer(runId: string, questionId: string, answer: LiveAiAnswerValue): boolean;
 }
@@ -468,6 +470,10 @@ interface Delegated {
   request: string;
   message: ChatMessage | null;
   status: RunStatus | null;
+  /** While it works (#6942): what its working time counts from, as its last status said. */
+  workingSince?: number;
+  /** It was stopped, and what it finished is being checked and kept (#6943). */
+  keeping?: boolean;
   /** The reply's text as the guest was last sent it. */
   sentReply: string;
   /**
@@ -2273,9 +2279,9 @@ export class LiveHostManager {
       const mine = run.delegated;
       if (!mine || mine.ended || mine.runId !== runId || mine.guestId !== guestId || mine.grant !== held)
         return refuse('INVALID_ARGUMENT', 'That AI request is not running.', false);
-      // Answered at once: the request's end, rolled back, reaches the guest as its turn does.
+      // Answered at once: the request's end, rolled back or kept (#6943), reaches the guest as its turn does.
       if (call.method === 'ai.stop') {
-        void ai.stop(runId).catch(() => undefined);
+        void ai.stop(runId, call.args[1]).catch(() => undefined);
         return answer({ ok: true, result: { stopped: true } });
       }
       // A guest answers with a picture only from those its question offered it: never another of the host's images,
@@ -2507,6 +2513,8 @@ export class LiveHostManager {
     }
     if (e.kind === 'status' && e.status) {
       mine.status = e.status;
+      mine.workingSince = e.workingSince;
+      mine.keeping = !!e.keeping;
       // How it ended goes with its last message, which says what it did: never a bare ending before it.
       if (LIVE_AI_TERMINAL.includes(e.status)) return;
     }
@@ -2528,14 +2536,30 @@ export class LiveHostManager {
   private sendTurnEvent(run: Run, guestId: string, payload: LiveAiTurnEvent): boolean {
     const conn = run.conn;
     if (run.phase !== 'active' || conn?.stage !== 'host') return false;
-    return this.sendOn(conn, { type: 'rpc:event', event: 'ai:turn', guestId, payload });
+    return this.sendOn(conn, { type: 'rpc:event', event: 'ai:turn', guestId, payload: this.timed(run, payload) });
+  }
+
+  /** A turn as it is sent, with how long its request has worked as of now (#6942), a resent one included. */
+  private timed(run: Run, payload: LiveAiTurnEvent): LiveAiTurnEvent {
+    const mine = run.delegated;
+    if (payload.kind !== 'turn' || payload.turn.result || mine?.runId !== payload.turn.runId || mine.workingSince === undefined)
+      return payload;
+    return { kind: 'turn', turn: { ...payload.turn, workingMs: Math.max(0, Date.now() - mine.workingSince) } };
   }
 
   /** The guest's request as it stands now, its reply as far as is safe to send (reply). Kept to send again. */
   private sendTurn(run: Run, mine: Delegated): void {
     // A guest the host no longer has is sent nothing more, nor is anything kept for it.
     if (!mine.message || !run.grants.has(mine.guestId)) return;
-    const turn = liveAiTurn(mine.request, mine.message, mine.status, (t) => this.scrub(t), mine.ask ? 'ask' : 'edit', mine.about);
+    const turn = liveAiTurn(
+      mine.request,
+      mine.message,
+      mine.status,
+      (t) => this.scrub(t),
+      mine.ask ? 'ask' : 'edit',
+      mine.about,
+      mine.keeping
+    );
     turn.reply = this.reply(mine.message.text ?? '', !!turn.result);
     run.lastTurns.set(mine.guestId, turn);
     if (this.sendTurnEvent(run, mine.guestId, { kind: 'turn', turn })) mine.sentReply = turn.reply;

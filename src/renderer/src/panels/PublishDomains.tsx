@@ -44,6 +44,7 @@ import {
   HOSTING_DOMAIN_SETTINGS,
   HOSTING_PROVIDER_LABELS,
   hostingDomainName,
+  isOwnHostAddress,
   isCloudHostingProvider,
   type HostingBinding,
   type HostingDnsRecord,
@@ -141,6 +142,8 @@ export interface PublishDomainsProps {
   onUseAsPublicUrl(url: string): void;
   /** A domain was removed from the target: refresh the target's live production address. */
   onDomainRemoved?(): void;
+  /** A check the author asked for has read the domains: what else is shown of the target's address is checked too. */
+  onChecked?(): void;
   /** Whether a domain removal is in flight, so Publish waits until it finishes and refreshes the live address. */
   onRemovingChange?(removing: boolean): void;
   /**
@@ -278,7 +281,8 @@ export function useHostingDomains(
   busy: boolean,
   writable: boolean,
   onRemoved?: () => void,
-  onRemovingChange?: (removing: boolean) => void
+  onRemovingChange?: (removing: boolean) => void,
+  onChecked?: () => void
 ): HostingDomainsState {
   const key = active && opening && binding ? `${opening}\n${binding.id}` : '';
   const provider: HostingProviderId = binding?.provider ?? 'netlify';
@@ -312,6 +316,8 @@ export function useHostingDomains(
   onRemovedRef.current = onRemoved;
   const onRemovingChangeRef = useRef(onRemovingChange);
   onRemovingChangeRef.current = onRemovingChange;
+  const onCheckedRef = useRef(onChecked);
+  onCheckedRef.current = onChecked;
   // Each read's number: one overtaken by a later read, add, or remove is dropped.
   const reads = useRef(0);
   const checkSeq = useRef(0);
@@ -484,6 +490,7 @@ export function useHostingDomains(
           }
           setDomains(list);
           setProblem('');
+          if (manualName !== null) onCheckedRef.current?.();
         }
       } finally {
         if (n === reads.current && e === epoch.current) {
@@ -1586,9 +1593,16 @@ export function PublishDomainsSection({
   onUseAsPublicUrl,
   onDomainRemoved,
   onRemovingChange,
+  onChecked,
   askedAddress,
-  onRevealable
-}: PublishDomainsProps & { hosting: Pick<HostingState, 'binding' | 'connections' | 'refused' | 'busy'>; disabled: boolean }) {
+  onRevealable,
+  publishedAddress
+}: PublishDomainsProps & {
+  hosting: Pick<HostingState, 'binding' | 'connections' | 'refused' | 'busy'>;
+  disabled: boolean;
+  /** Where the publish whose result is shown went live: said above even when the project couldn't record it. */
+  publishedAddress?: string;
+}) {
   const ids = useId();
   const sectionRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -1603,7 +1617,7 @@ export function PublishDomainsSection({
   const supported = reachable && !!connection?.capabilities.targets[binding!.kind]?.domains;
   const writable = !readOnly;
   const scopeKey = supported && opening && binding ? `${opening}\n${binding.id}` : '';
-  const state = useHostingDomains(opening, binding, supported, hosting.busy, writable, onDomainRemoved, onRemovingChange);
+  const state = useHostingDomains(opening, binding, supported, hosting.busy, writable, onDomainRemoved, onRemovingChange, onChecked);
   const hostLabel = binding ? HOSTING_PROVIDER_LABELS[binding.provider] : '';
   const provider: HostingProviderId = binding?.provider ?? 'netlify';
 
@@ -1966,10 +1980,12 @@ export function PublishDomainsSection({
     if (!name || binding.provider !== 'cloudflare' || binding.kind !== 'pages' || name.startsWith('www.')) return null;
     return hostingDomainName(`www.${name}`) === `www.${name}` ? `www.${name}` : null;
   };
-  const wwwOffered = wwwOf(hostingDomainName(typed));
+  // The free address shown above, typed or pasted back (#6869): the website has it, so there is nothing to add.
+  const ownAddress = isOwnHostAddress(typed, publishedAddress) || isOwnHostAddress(typed, binding.receipt?.url);
+  const wwwOffered = ownAddress ? null : wwwOf(hostingDomainName(typed));
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (off || !typed.trim()) return;
+    if (off || !typed.trim() || ownAddress) return;
     const name = hostingDomainName(typed);
     if (!name) return setProblem('Enter a domain you own, like yourbusiness.com or www.yourbusiness.com, without https:// or a path.');
     setProblem('');
@@ -2386,10 +2402,10 @@ export function PublishDomainsSection({
               value={typed}
               readOnly={mutating}
               aria-invalid={!!problem || (!!refusal && ADDRESS_REFUSED.has(refusal.code)) || undefined}
-              aria-describedby={problem ? `${ids}-problem` : refusal ? `${ids}-refusal` : undefined}
+              aria-describedby={ownAddress ? `${ids}-own` : problem ? `${ids}-problem` : refusal ? `${ids}-refusal` : undefined}
               onChange={(e) => (setTyped(e.target.value), setProblem(''), state.dismissFailure())}
             />
-            <button type="submit" className="btn" aria-disabled={off || !typed.trim() || undefined}>
+            <button type="submit" className="btn" aria-disabled={off || !typed.trim() || ownAddress || undefined}>
               {state.adding ? 'Adding…' : 'Add domain'}
             </button>
             {addingAnother && !state.adding && (
@@ -2414,6 +2430,11 @@ export function PublishDomainsSection({
                 <span>Also send {wwwOffered} here</span>
               </label>
             )}
+            {/* Always there while the field is, so it is heard as it fills. */}
+            <p className="publish-domain-hint publish-domain-own" id={`${ids}-own`} role="status" data-testid="publish-domain-own">
+              {ownAddress &&
+                'This is already your website’s address. You can share it now. Only add a domain here if you own a different one.'}
+            </p>
           </form>
         )}
         {problem && (

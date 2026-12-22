@@ -3,6 +3,7 @@ import { RESPONSIVE_SCOPES } from '@shared/responsive-scopes';
 import { dirname } from 'node:path';
 import { z } from 'zod';
 import type { ExportFormat, ExportNote, RecentExport } from '@shared/api';
+import type { ExportedForms } from '@shared/first-steps-record';
 import type { WebsitePrint } from './later-edits';
 import { readRegularFile } from './packs/files';
 import { atomicWrite, toJson } from './project/fsutil';
@@ -29,8 +30,15 @@ export interface WebsiteBaseline {
   format: ExportFormat;
   revision: number;
   print: WebsitePrint;
+  /** Where its contact and signup forms send (pipeline/visitor-action exportedPrints): none for a holding page (#6859). */
+  forms: ExportedForms;
   /** It delivered the holding page alone (Coming soon or Maintenance), so no post is in the files (#5709). */
   holding?: true;
+  /**
+   * Every export made before this time is missing a library file or endpoint it has (#6865): a change the exports'
+   * digests leave out, seen by then against the website export before it.
+   */
+  outdatedBefore?: string;
 }
 
 export interface ExportHistory {
@@ -91,7 +99,17 @@ const DESTINATION = z.discriminatedUnion('kind', [
     })
     .strict()
 ]);
-const NOTE = z.object({ message: z.string().max(20_000), destination: z.unknown().optional() });
+const WORDS = z.string().max(2000).optional();
+const NOTE = z.object({
+  message: z.string().max(20_000),
+  destination: z.unknown().optional(),
+  // A form note's words in parts (#5946), which say it briefly on an earlier export (#6865).
+  place: WORDS,
+  subject: WORDS,
+  cause: WORDS,
+  remedy: WORDS,
+  beforeSharing: z.literal(true).optional()
+});
 const EXPORT = z
   .object({
     kind: z.enum(['site', 'source']),
@@ -101,11 +119,23 @@ const EXPORT = z
     exportedAt: ISO,
     notes: z.array(z.unknown()).optional(),
     netlifyForms: z.boolean().optional(),
-    laterEdits: z.literal(true).optional()
+    laterEdits: z.literal(true).optional(),
+    privateNotes: z.literal(true).optional(),
+    publishedOnly: z.literal(true).optional(),
+    server: z.literal(true).optional(),
+    holding: z.literal(true).optional(),
+    sum: z.string().max(64).optional(),
+    sampleContacts: z.array(z.string().max(500)).max(50).optional()
   })
   .strict();
 const PART = z
-  .object({ h: z.string().max(64), n: z.string().max(2000).optional(), c: z.string().max(200).optional(), f: z.literal(true).optional() })
+  .object({
+    h: z.string().max(64),
+    n: z.string().max(2000).optional(),
+    c: z.string().max(200).optional(),
+    f: z.literal(true).optional(),
+    held: z.literal(true).optional()
+  })
   .strict();
 const WEBSITE = z
   .object({
@@ -114,7 +144,16 @@ const WEBSITE = z
     format: FORMAT,
     revision: z.number().int().nonnegative(),
     print: z.record(z.string().max(512), PART),
-    holding: z.literal(true).optional()
+    forms: z
+      .object({
+        contact: z.string().optional(),
+        signup: z.string().optional(),
+        host: z.literal('cloudflare').optional(),
+        reach: z.array(z.string()).optional()
+      })
+      .strict(),
+    holding: z.literal(true).optional(),
+    outdatedBefore: ISO.optional()
   })
   .strict();
 const FILE_SCHEMA = z.object({ exports: z.array(z.unknown()).max(KEPT_EXPORTS), website: z.unknown().optional() }).strict();
@@ -127,9 +166,18 @@ function readNotes(notes: readonly unknown[]): ExportNote[] {
   return notes.slice(0, KEPT_NOTES).flatMap((n): ExportNote[] => {
     const note = NOTE.safeParse(n);
     if (!note.success) return [];
-    const destination = note.data.destination === undefined ? null : DESTINATION.safeParse(note.data.destination);
+    const { message, destination: to, place, subject, cause, remedy, beforeSharing } = note.data;
+    const destination = to === undefined ? null : DESTINATION.safeParse(to);
     return [
-      { message: note.data.message, ...(destination?.success ? { destination: destination.data as ExportNote['destination'] } : {}) }
+      {
+        message,
+        ...(destination?.success ? { destination: destination.data as ExportNote['destination'] } : {}),
+        ...(place !== undefined ? { place } : {}),
+        ...(subject !== undefined ? { subject } : {}),
+        ...(cause !== undefined ? { cause } : {}),
+        ...(remedy !== undefined ? { remedy } : {}),
+        ...(beforeSharing ? { beforeSharing } : {})
+      }
     ];
   });
 }

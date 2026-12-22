@@ -42,6 +42,7 @@ class FakeWorker extends EventEmitter {
     // The preview holds a save's hot updates when asked (runtime/manager.ts hold), as the real one does, so no save waits
     // out HOLD_ACK_MS.
     if (m.type === 'hold') queueMicrotask(() => this.emit('message', { type: 'held', id: (m as { id?: string }).id }));
+    if (m.type === 'revision') queueMicrotask(() => this.emit('message', { ...m, type: 'published' }));
     if (m.type === 'stop') this.kill();
   }
   kill() {
@@ -62,6 +63,7 @@ vi.mock('electron', () => ({
     getAppPath: () => process.cwd()
   },
   BrowserWindow: class {},
+  nativeTheme: { shouldUseDarkColors: false },
   shell: { showItemInFolder: () => undefined },
   nativeImage: { createFromPath: () => ({ isEmpty: () => true }) },
   dialog: {
@@ -85,6 +87,7 @@ const { SCHEMA_VERSION } = await import('@shared/types');
 const { sha } = await import('../../src/main/project/fsutil');
 const { listThemes, registerPacks } = await import('@catalogue/index');
 const { installMissingTheme, missingThemeOffer } = await import('../../src/main/packs/missing-theme');
+const { HISTORY_BEHIND, HISTORY_UNREADABLE } = await import('../../src/main/project/session-shared');
 
 /** A theme catalogue that offers exactly the release a pin names. */
 const exactCatalogue = {
@@ -224,7 +227,178 @@ const inside = (dir: string, p: string) => {
 const stagingRoot = () => join(env.userData, 'preview-staging');
 const stages = () => (existsSync(stagingRoot()) ? readdirSync(stagingRoot()) : []);
 
+it('copies a saved page and its editor variant together before the next write can replace either', async () => {
+  const dir = await makeProject();
+  const { c } = controller();
+  const location = await import('../../src/main/project-location');
+  const deep = vi.spyOn(location, 'workingDirectoryTooLong').mockImplementation((path) => path === dir);
+  const stage = await import('../../src/main/runtime/stage');
+  const sync = stage.syncPreviewStage;
+  const mirror = vi.spyOn(stage, 'syncPreviewStage');
+  try {
+    expect((await c.trustAndOpen(dir)).ok).toBe(true);
+    await until(() => c.snapshot()?.runtime.state === 'ready', 'the preview');
+    await c.previewRevision();
+    const s = c.session!;
+    const order: string[] = [];
+    mirror.mockImplementationOnce(async (...args) => {
+      order.push('copying');
+      // A second command joins the writer queue while the mirror is reading the generated files.
+      void s.exclusive(async () => order.push('next command'));
+      const changed = await sync(...args);
+      order.push('copied');
+      return changed;
+    });
+    expect((await s.apply({ operations: [{ type: 'site.update', name: 'First save' }] }, { label: 'Rename' })).ok).toBe(true);
+    await until(() => order.length === 3, 'both commands and the preview copy');
+    expect(order).toEqual(['copying', 'copied', 'next command']);
+    expect(await c.previewRevision()).toBe(s.revision);
+  } finally {
+    mirror.mockRestore();
+    deep.mockRestore();
+  }
+}, 60_000);
+
+it.each([
+  { styles: 'current', expected: 1 },
+  { styles: 'out of date', expected: 2 }
+])(
+  'only reuses a component picture from a writable preview copy with matching styles ($styles)',
+  async ({ styles, expected }) => {
+    const dir = await makeProject();
+    const { c } = controller();
+    const location = await import('../../src/main/project-location');
+    const deep = vi.spyOn(location, 'workingDirectoryTooLong').mockImplementation((path) => path === dir);
+    try {
+      expect((await c.trustAndOpen(dir)).ok).toBe(true);
+      await until(() => c.snapshot()?.runtime.state === 'ready', 'the preview');
+      const stage = workers.at(-1)!.cwd;
+      expect(inside(stagingRoot(), stage)).toBe(true);
+      const session = c.session!;
+      const made = await session.apply(
+        {
+          operations: [
+            {
+              type: 'component.upsert',
+              name: 'Plain card',
+              properties: {},
+              nodes: [
+                { kind: 'element', tag: 'article', id: 'root', children: ['label'] },
+                { kind: 'text', tag: 'h3', id: 'label', text: 'Hello' }
+              ]
+            }
+          ]
+        },
+        { label: 'Make card' }
+      );
+      expect(made.ok).toBe(true);
+      const id = made.results![0].definitionId;
+      const capture = vi.fn(async () => {
+        // A picture of a card that uses no brand colours. Only the copy the preview serves can be behind.
+        if (styles === 'out of date') writeFileSync(join(stage, 'src/lib/siteorigin/styles/tokens.css'), '/* old */');
+        return { ok: true as const, png: Buffer.from('picture'), reads: [] };
+      });
+      c.thumbCapture = capture;
+      const first = await c.componentThumb(id, c.openingKey);
+      expect(first.state).toBe('ready');
+      const changed = await session.apply(
+        { operations: [{ type: 'token.set', tokenId: 'color.brand', value: '#1f7a5c' }] },
+        { label: 'Green' }
+      );
+      expect(changed.ok).toBe(true);
+      const second = await c.componentThumb(id, c.openingKey);
+      expect(second.state).toBe('ready');
+      expect(capture).toHaveBeenCalledTimes(expected);
+      if (styles === 'current') expect(second).toEqual(first);
+    } finally {
+      deep.mockRestore();
+    }
+  },
+  60_000
+);
+
+it.runIf(process.platform === 'win32')(
+  'previews a deeply nested Windows site from a short copy and saves edits in place',
+  async () => {
+    const dir = await makeProject(join(temp('projects'), 'Client work/Active websites/Autumn photography/'.repeat(6), 'Portfolio'));
+    const { c } = controller();
+    expect((await c.trustAndOpen(dir)).ok).toBe(true);
+    await until(() => c.snapshot()?.runtime.state === 'ready', 'the preview');
+    expect(c.session?.readOnly).toBeNull();
+    expect(c.session?.dir).toBe(dir);
+    expect(workers).toHaveLength(1);
+    const stage = workers[0].cwd;
+    expect(inside(stagingRoot(), stage)).toBe(true);
+    expect(stage.length).toBeLessThan(259);
+    const name = 'Autumn portfolio';
+    const edit = await c.session!.apply({ operations: [{ type: 'site.update', name }] }, { label: 'Rename the site' });
+    expect(edit.ok).toBe(true);
+    const title = (folder: string) => JSON.parse(readFileSync(join(folder, 'siteorigin/site.json'), 'utf8')).name;
+    await until(() => title(stage) === name, 'the preview to catch up with the edit');
+    await c.close();
+    expect(existsSync(stage)).toBe(false);
+    expect(title(dir)).toBe(name);
+  },
+  60_000
+);
+
 describe('a project another app is editing', () => {
+  it('keeps the read-only preview out of a profile with # and removes only its private copy', async () => {
+    env.userData = temp('user #1');
+    const dir = await makeProject();
+    lockByAnother(dir);
+    const before = snapshotTree(dir);
+    const { c } = controller();
+    expect((await c.trustAndOpen(dir)).ok).toBe(true);
+    await until(() => c.snapshot()?.runtime.state === 'ready', 'the preview');
+    const stage = workers[0].cwd;
+    expect(stage).not.toContain('#');
+    expect(inside(dir, stage)).toBe(false);
+    await c.close();
+    expect(existsSync(stage)).toBe(false);
+    expect(snapshotTree(dir)).toEqual(before);
+  });
+
+  it('can use a second temporary folder when the profile and the default one both contain #', async () => {
+    env.userData = temp('user #1');
+    const spare = temp('spare');
+    const dir = await makeProject();
+    lockByAnother(dir);
+    const before = snapshotTree(dir);
+    const { c } = controller();
+    // Node prefers TEMP on Windows and TMPDIR elsewhere. TMP can name another folder.
+    vi.stubEnv('TEMP', env.userData).stubEnv('TMPDIR', env.userData).stubEnv('TMP', spare);
+    try {
+      await c.trustAndOpen(dir);
+      await until(() => ['ready', 'unavailable'].includes(c.snapshot()?.runtime.state ?? ''), 'the preview');
+      expect(c.snapshot()?.runtime.state).toBe('ready');
+      expect(inside(spare, workers[0].cwd)).toBe(true);
+      await c.close();
+      expect(readdirSync(spare)).toEqual([]);
+      expect(snapshotTree(dir)).toEqual(before);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('explains an unusable temporary folder without asking to move the locked project', async () => {
+    env.userData = temp('user #1');
+    const dir = await makeProject();
+    lockByAnother(dir);
+    const before = snapshotTree(dir);
+    const { c } = controller();
+    vi.stubEnv('TEMP', env.userData).stubEnv('TMPDIR', env.userData).stubEnv('TMP', env.userData);
+    try {
+      await c.trustAndOpen(dir);
+      await until(() => c.snapshot()?.runtime.state === 'unavailable', 'the temporary folder advice');
+      expect(c.snapshot()?.runtime).toMatchObject({ message: expect.stringMatching(/temporary folder without/) });
+      expect(workers).toHaveLength(0);
+      expect(snapshotTree(dir)).toEqual(before);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('previews from a private copy and leaves the folder byte-identical', async () => {
     const dir = await makeProject();
     lockByAnother(dir);
@@ -900,5 +1074,50 @@ describe('a cloud drive’s conflict copies of what the app generates (#3438)', 
     await new Promise((r) => setTimeout(r, 300));
     await c.close();
     expect(snapshotTree(dir)).toEqual(before);
+  }, 60_000);
+});
+
+describe('a project whose History can’t be gone on from just now (#6424, #6532)', () => {
+  /** A project whose History's file holds `text`, and whose documents were last recorded after a list at revision 40. */
+  async function withList(text: string) {
+    const dir = await makeProject();
+    const local = join(dir, '.siteorigin');
+    mkdirSync(join(local, 'history'), { recursive: true });
+    const record = { revision: 40, listed: 40, awaited: null, removed: null, came: {}, applied: [], cli: null, docs: {} };
+    writeFileSync(join(local, 'saved-documents.json'), JSON.stringify(record));
+    writeFileSync(join(local, 'history', 'history.json'), text);
+    return { dir, list: join(local, 'history', 'history.json') };
+  }
+  const listAt = (revision: number) => JSON.stringify({ schemaVersion: SCHEMA_VERSION, entries: [], cursor: 0, revision });
+
+  it.each([
+    ['emptied', '', HISTORY_UNREADABLE],
+    ['an earlier list', listAt(12), HISTORY_BEHIND]
+  ])(
+    'opens read-only (%s), leaves its files as they were, and opens for editing once the list is back',
+    async (_how, text, reason) => {
+      const { dir, list } = await withList(text);
+      const before = snapshotTree(dir);
+      const { c } = controller();
+      expect((await c.trustAndOpen(dir)).ok).toBe(true);
+      expect(c.session?.readOnly).toEqual({ reason, preview: reason, canUnlock: false, lockToken: undefined });
+      expect(c.snapshot()?.runtime).toMatchObject({ state: 'unavailable', message: reason });
+      // Learnt only under the lock, so the project's own folder is written to and its lock let go again.
+      expect(snapshotTree(dir)).toEqual({ ...before, '.siteorigin': expect.objectContaining({ kind: 'dir' }) });
+      writeFileSync(list, listAt(40));
+      expect((await c.trustAndOpen(dir)).ok).toBe(true);
+      expect(c.session?.readOnly).toBeNull();
+    },
+    60_000
+  );
+
+  it('never says the project is open when a damaged document stops it opening at all', async () => {
+    const { dir } = await withList('');
+    writeFileSync(join(dir, 'siteorigin', 'site.json'), '{');
+    const { c } = controller();
+    const opened = await c.trustAndOpen(dir);
+    expect(opened).toMatchObject({ ok: false, damaged: { dir } });
+    expect((opened as { message: string }).message).not.toContain('read-only');
+    expect(c.session).toBeNull();
   }, 60_000);
 });

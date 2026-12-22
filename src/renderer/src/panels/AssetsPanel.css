@@ -6,7 +6,10 @@
    * Files can be dropped anywhere on the panel; the whole panel lights up while they are dragged over it.
    * Type: text is 12px or larger, row text on whole-pixel lines; the one exception is a chip (a short semibold word or number
    * in a filled chip, like the size chip), at the badge's 11px (primitives.css). */
+  /* The library's tools and lists end 14px from the panel's edge, the scrollbar's gutter (--gutter, measured: none on
+     macOS) included, so on Linux and Windows they keep their room and still end on one edge (#6827). */
   .asset-host {
+    --asset-end: max(0px, calc(14px - var(--gutter, 0px)));
     position: relative;
     flex: 1;
     min-height: 0;
@@ -16,7 +19,8 @@
   /* The head holds one labelled Add for every kind, empty or not (and, on Fonts, the Font library icon before it). Its
      words stay at every width: the kind it adds is what tells one tab's Add from another's. The title stays whole too, so
      the head is one line, closed up to fit it at the default width, and where the sidebar or the system's type leaves no
-     room Add takes a second line, on the same edge. The tabs below are the head's toolbar, so no gap between. */
+     room Add takes a second line, on the same edge. The tabs below are the head's toolbar, so no gap between, and the
+     panel's one line is under them rather than under the title (#6827); a host's toolbar takes that line the same way. */
   .side-panel .panel-head.asset-head {
     flex-wrap: wrap;
     gap: 4px 2px;
@@ -24,11 +28,13 @@
     min-height: 44px;
     margin-bottom: 0;
     padding-block: 6px;
-    padding-inline-end: 8px;
+  }
+  .side-panel .panel-head.asset-head:has(~ .asset-host > .asset-sections, ~ .asset-host .mh-tools) {
+    border-bottom-color: transparent;
   }
   .panel-head .asset-add {
     flex: none;
-    gap: 4px;
+    gap: 3px;
     margin-inline-start: auto;
     padding-block: 0;
     padding-inline: 5px 7px;
@@ -48,11 +54,9 @@
   .panel-head .asset-lib {
     flex: none;
   }
-  /* A narrow sidebar gives the head's words more of the line. */
-  .side-panel.narrow .panel-head.asset-head {
-    padding-inline-start: 12px;
-  }
-  .side-panel.narrow .panel-head.asset-head > .asset-lib {
+  /* The head's icon buttons are 24px wide, as a narrow sidebar already drew them, at the head's one 26px height, so the
+     15px title, Expand, Add from the web and Add images share the line at the default width with Linux's wider type too. */
+  .side-panel .panel-head.asset-head > .icon-btn {
     width: 24px;
   }
   /* Sized by its words, so the buttons wrap before it is cut. Only a title longer than a whole line (a media host's
@@ -61,16 +65,17 @@
     flex: 1 1 auto;
     min-width: 0;
   }
-  /* Images, Videos, Fonts, Documents and Audio, each its own view: a long grid never buries the others. All five are
-     whole at every width, down to the sidebar's narrowest: the tabs spread across the bar, their faces on the toolbar's
-     10px edge (the words on the head's 14px one), and close up and drop to 12px as the bar narrows. The longest word
-     gives way to its short form below 300px; the form not drawn is display:none, so the name is the word on screen. */
-  /* The bar's inset follows the sidebar's width (1px at its narrowest, 6px from about 220px), so wider system fonts
-     (Linux's) still fit all five at 200px. */
+  /* Images, Videos, Audio, Documents and Fonts, each its own view: a long grid never buries the others. All five are
+     whole at every width, down to the sidebar's narrowest: the tabs spread across the bar, the first one's word on the
+     panel's 14px edge, the title's (#6827), and close up and drop to 12px as the bar narrows. The longest word gives way
+     to its short form below 300px; the form not drawn is display:none, so the name is the word on screen. */
+  /* The bar's end inset follows the sidebar's width (1px at its narrowest, 10px from about 236px, so the last word ends
+     on the 14px edge too), so wider system fonts (Linux's) still fit all five at 200px. */
   .asset-sections.dock-tabs {
     height: 36px;
     gap: 0;
-    padding: 0 clamp(1px, calc((100% - 200px) / 4 + 1px), 6px);
+    padding-block: 0;
+    padding-inline: 10px clamp(1px, calc((100% - 200px) / 4 + 1px), 10px);
     justify-content: space-between;
     container-type: inline-size;
     overflow-x: auto;
@@ -88,6 +93,13 @@
     left: 4px;
     right: 4px;
     bottom: -4px;
+  }
+  /* The first tab keeps its 4px start at every width, so its word stays on the 14px edge as the others close up. */
+  .asset-sections .dock-tab:first-child {
+    padding-inline-start: 4px;
+  }
+  .asset-sections .dock-tab:first-child[aria-selected='true']::after {
+    inset-inline-start: 4px;
   }
   /* The bar can scroll (a last resort), so it clips: focus is drawn 2px in, as in any clipping container (tokens.css). */
   .asset-sections .dock-tab:focus-visible {
@@ -114,13 +126,14 @@
       right: 3px;
     }
   }
+  /* At the narrowest the words take the whole bar, the first one still starting on the 14px edge. */
   @container (max-width: 199px) {
     .asset-sections .dock-tab {
-      padding: 0 1px;
+      padding: 0;
     }
     .asset-sections .dock-tab[aria-selected='true']::after {
-      left: 1px;
-      right: 1px;
+      left: 0;
+      right: 0;
     }
   }
   /* Counts only where all five tabs can carry theirs with a clear gap (measured in AssetsPanel), so a busy library never
@@ -169,18 +182,24 @@
     line-height: 1.5;
     color: var(--text-2);
   }
-  /* Search and the filter stay put above the scrolling grid (as in Insert), aligned with it past the gutter, with a
-     divider so rows scrolled under them read as cut off rather than as stray captions. */
+  /* Search and the filter stay put above the scrolling grid (as in Insert), on the panel's 14px edge and aligned with the
+     grid past the gutter. Once the grid is scrolled a divider shows under them, so rows scrolled under them read as cut
+     off rather than as stray captions; at rest the tabs' rule is the panel's one line (#6827). */
   .asset-tools {
     flex: none;
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 6px 10px;
-    border-bottom: 1px solid var(--border);
+    padding-block: 6px;
+    padding-inline: 14px var(--asset-end);
+    border-bottom: 1px solid transparent;
     overflow: hidden;
     scrollbar-gutter: stable;
     scrollbar-width: thin;
+  }
+  .asset-tools:has(~ .panel-body[data-scrolled], ~ .asset-split > .asset-split-main > .panel-body[data-scrolled]),
+  .asset-replace-top:has(~ .asset-split > .asset-split-main > .panel-body[data-scrolled]) .asset-tools {
+    border-bottom-color: var(--border);
   }
   .asset-replace-top .asset-tools {
     padding-top: 0;
@@ -265,6 +284,79 @@
   .asset-order-label:has(+ .asset-series.active),
   .asset-order-label:has(+ .asset-format.active) {
     color: var(--text);
+  }
+  /* Assets' order and filters on one line (#6805): the order in words, the menu taking what Filter leaves it, and
+     Filter with how many are on. Too narrow for both, Filter goes under the order whole, never cutting either. */
+  .asset-sort-filter {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    min-width: 0;
+  }
+  .asset-sort-filter > .select {
+    flex: 1 1 auto;
+    width: auto;
+  }
+  .asset-filter-pair {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin-inline-start: auto;
+  }
+  .asset-filter {
+    gap: 4px;
+    padding-inline: 8px;
+    color: var(--text-2);
+  }
+  /* On, it is drawn as a series in force is: full ink, semibold, with the raised lift; never the accent. */
+  .asset-filter.active {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .asset-filter-count {
+    min-width: 16px;
+    height: 16px;
+    padding-inline: 4px;
+    border-radius: 8px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    font-size: 11px;
+    line-height: 14px;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+  .asset-filter-pop {
+    position: fixed;
+    z-index: var(--z-popover);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: min(240px, calc(100vw - 16px));
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
+    padding: 10px;
+    border-radius: var(--r-md);
+    background: var(--raised);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-md);
+  }
+  .asset-filter-pop:focus {
+    outline: none;
+  }
+  .asset-filter-title {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .asset-filter-reset {
+    align-self: flex-start;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .asset-filter-pop {
+      animation: fade-in 80ms ease-out;
+    }
   }
   .asset-format option,
   .asset-series option,
@@ -382,20 +474,23 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
     gap: 12px 8px;
-    padding: 10px 10px 16px;
+    padding-block: 10px 16px;
+    padding-inline: 14px var(--asset-end);
   }
   /* Smaller thumbnails: three to a row at the default width, pictures only (names are in each tile's tooltip). */
-  /* 75px is the narrowest a tile gets: wide enough for its widest short chip ("Original") whole. */
+  /* 75px is the narrowest a tile gets: wide enough for its widest short chip ("Original") whole. A 3px gap keeps three
+     to a row between the panel's 14px edges at the default width. */
   .asset-grid.compact {
     grid-template-columns: repeat(auto-fill, minmax(75px, 1fr));
-    gap: 6px;
+    gap: 3px;
   }
   /* List (#4637): a row an image, every row one fixed height, so the windowed grid's estimate for rows not yet drawn is
      exact and nothing moves as pictures load or a record gains its size. Widened over the canvas, rows take columns. */
   .asset-grid.list {
     grid-template-columns: minmax(0, 1fr);
     gap: 2px 12px;
-    padding: 8px 8px 16px;
+    padding-block: 8px 16px;
+    padding-inline: 14px var(--asset-end);
   }
   .side-panel.assets-wide .asset-grid.list {
     grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
@@ -857,7 +952,8 @@
    * The family carries what is shared (its name, whether the site uses it and where); each file carries what
    * tells it apart (style and alphabet, drawn in itself) and the corrections that apply to it alone. */
   .font-list {
-    margin: 10px 10px 16px;
+    margin-block: 10px 16px;
+    margin-inline: 14px var(--asset-end);
     container-type: inline-size;
   }
   .font-list-note {
@@ -1170,25 +1266,23 @@
     scrollbar-gutter: stable;
     scroll-padding-block: 4px;
   }
-  /* One height a row, whatever its words: the name drawn in its family on one line, what it is on the next. */
-  /* The two lines sit together in the middle of the row, so a detail reads with its own name, not the next one. */
+  /* One height a row, whatever its words: the family's name and kind in the app's type, then the specimen's headline
+   * drawn in the family, up to two lines, so every candidate is read in the same words (#6750). */
   .font-library-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    align-content: center;
-    column-gap: 6px;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
     row-gap: 2px;
     width: 100%;
-    height: 52px;
-    padding: 0 10px;
+    height: 70px;
+    padding: 4px 10px 0;
     border: 0;
     border-radius: var(--r-sm);
     background: none;
     color: var(--text);
     text-align: start;
   }
-  .font-library-row:hover:not(:disabled) {
+  .font-library-row:hover:not(:disabled, [aria-pressed='true']) {
     background: var(--hover);
   }
   /* The pick is marked as the app's selected rows are: the accent tint and a 1px accent ring, never a tint alone. */
@@ -1210,29 +1304,75 @@
   .font-library-row:focus-visible {
     outline-offset: -2px;
   }
+  /* The name is read first and never cut before its kind is: the kind gives way. */
+  .font-library-row-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    height: 18px;
+  }
   .font-library-name {
+    flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
-    font-size: 17px;
-    line-height: 24px;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 18px;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
   .font-library-row .badge {
+    flex: none;
     height: 18px;
   }
   .font-library-detail {
-    grid-column: 1 / -1;
+    flex: 1 1 0;
     min-width: 0;
     overflow: hidden;
     font-size: 12px;
-    line-height: 16px;
+    line-height: 18px;
     color: var(--text-2);
     white-space: nowrap;
     text-overflow: ellipsis;
     font-variant-numeric: tabular-nums;
   }
-  /* Its bar takes what is left under seven whole rows (430 − 7 × 52 − 6 × 2), so no row is cut across its letters. */
+  .font-library-row-pin {
+    flex: none;
+    width: 13px;
+    height: 13px;
+    color: var(--text-2);
+  }
+  .font-library-row-short {
+    flex: none;
+    width: 13px;
+    height: 13px;
+    color: var(--text-2);
+  }
+  /* Two lines kept for the words, so the name sits in the same place on every row whatever its words' length. */
+  .font-library-phrase {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    font-size: 19px;
+    line-height: 23px;
+    overflow-wrap: break-word;
+  }
+  /* Until its family is drawn the words wait, faint, rather than pass off the app's font as the family's. */
+  .font-library-phrase[data-loading] {
+    color: var(--text-3);
+  }
+  .font-library-phrase[data-unavailable] {
+    font-size: 12px;
+    line-height: 23px;
+    color: var(--text-2);
+  }
+  /* Above Show more, the list holds five whole rows (5 × 70 + 4 × 2), so none is sliced across its words at the bar. */
+  .font-library-column:has(> .font-library-more) .font-library-list {
+    flex: 0 1 358px;
+  }
+  /* Under the list, a bar for Show more: the rows above it scroll. */
   .font-library-more {
     flex: none;
     display: flex;
@@ -1301,7 +1441,7 @@
   }
   .font-library-head {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 8px;
     min-width: 0;
   }
@@ -1317,10 +1457,248 @@
   .font-library-head .badge {
     flex: none;
   }
+  .font-library-pin {
+    flex: none;
+    margin-inline-start: auto;
+  }
   .font-library-preview p {
     margin: 0;
   }
-  /* Two lines kept for the facts and description, so stepping through families doesn't move the specimen under them. */
+  /* The specimen: the site's own headline and paragraph, drawn in the family and typed over where they are drawn.
+   * It takes what the pane leaves and scrolls what does not fit, so the facts and note under it never move. */
+  .font-library-specimen {
+    flex: 1 1 0;
+    min-height: 150px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 10px 16px 16px;
+    border-radius: var(--r-md);
+    background: var(--panel-2);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-control) transparent;
+  }
+  .font-library-specimen-bar {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--text-2);
+  }
+  .font-library-specimen-bar .link-btn {
+    margin-inline-start: auto;
+    flex: none;
+  }
+  .font-library-face {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  /* The pinned family under the one shown, parted by a hairline, in the same words at the same sizes. */
+  .font-library-pinned {
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+  .font-library-face-name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 20px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 18px;
+    color: var(--text-2);
+  }
+  .font-library-face-name > svg {
+    width: 13px;
+    height: 13px;
+  }
+  .font-library-face-name > :is(.icon-btn, .link-btn) {
+    margin-inline-start: auto;
+  }
+  .font-library-face-name .link-btn {
+    font-weight: 400;
+  }
+  /* A family for another script: a line in that script, named, under the author's words. */
+  .font-library-script-sample {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .font-library-script-label {
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--text-2);
+  }
+  .font-library-script-sample > span + span {
+    font-size: 22px;
+    line-height: 32px;
+    color: var(--text);
+  }
+  /* Words drawn as they would be on the page: a headline, then body text. As fields they look like the words until
+   * pointed at or focused, when they show the edge of a field. */
+  .font-library-preview .font-library-sample,
+  .font-library-preview .font-library-body-sample {
+    display: block;
+    width: calc(100% + 12px);
+    margin: 0 -6px;
+    padding: 2px 6px;
+    border: 0;
+    border-radius: var(--r-sm);
+    background: none;
+    color: var(--text);
+    overflow-wrap: break-word;
+    resize: none;
+    field-sizing: content;
+  }
+  .font-library-sample {
+    font-size: 32px;
+    line-height: 40px;
+  }
+  /* Drawn, not typed in: the words keep the line breaks and spaces they were typed with, as in the field. */
+  p.font-library-sample,
+  p.font-library-body-sample {
+    white-space: pre-wrap;
+  }
+  .font-library-body-sample {
+    font-size: 16px;
+    line-height: 24px;
+  }
+  textarea.font-library-sample:hover:not(:disabled, :focus),
+  textarea.font-library-body-sample:hover:not(:disabled, :focus) {
+    box-shadow: inset 0 0 0 1px var(--border-control);
+  }
+  textarea.font-library-sample::placeholder,
+  textarea.font-library-body-sample::placeholder {
+    color: var(--text-3);
+  }
+  /* Compared, two faces share the pane: each steps down a size and keeps two lines of its paragraph, so both read
+   * whole without scrolling. */
+  /* Two whole faces, each name, headline and two lines of paragraph, fit the pane at the dialog's usual height. */
+  .font-library-preview[data-comparing] .font-library-specimen {
+    gap: 8px;
+    padding-block: 10px;
+  }
+  .font-library-preview[data-comparing] .font-library-pinned {
+    padding-top: 8px;
+  }
+  .font-library-preview[data-comparing] .font-library-face-name {
+    height: 18px;
+  }
+  .font-library-preview[data-comparing] .font-library-face {
+    gap: 4px;
+  }
+  .font-library-preview[data-comparing] .font-library-sample {
+    font-size: 24px;
+    line-height: 30px;
+  }
+  .font-library-preview[data-comparing] .font-library-body-sample {
+    font-size: 14px;
+    line-height: 20px;
+  }
+  /* The headlines take the same room, so the pinned family stays put as the one above it changes. */
+  /* Two lines whatever the words' length, so a longer headline in one face never moves the pinned one under it; a
+   * focused field scrolls to show the rest. */
+  .font-library-preview[data-comparing] .font-library-sample {
+    box-sizing: border-box;
+    min-height: 64px;
+    max-height: 64px;
+    overflow: hidden;
+  }
+  .font-library-preview[data-comparing] textarea.font-library-sample:focus {
+    overflow-y: auto;
+  }
+  .font-library-preview[data-comparing] .font-library-body-sample {
+    box-sizing: border-box;
+    min-height: 44px;
+    max-height: 44px;
+    overflow: hidden;
+  }
+  .font-library-preview[data-comparing] textarea.font-library-body-sample:focus {
+    overflow-y: auto;
+  }
+  .font-library-pinned-state {
+    min-height: 112px;
+  }
+  /* Shorter still, one of the words is compared at a time (headline first, a switch for the paragraph), then the
+   * headline steps down a size. */
+  .font-library-specimen {
+    container: font-specimen / size;
+  }
+  /* The switch for which words to compare shows only where the pane is too short for both. */
+  .font-library-compare-role {
+    display: none;
+  }
+  .font-library-face-name .segmented button {
+    height: 24px;
+    padding-inline: 8px;
+    font-size: 12px;
+  }
+  .font-library-face-label {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  @container font-specimen (max-height: 280px) {
+    .font-library-preview[data-comparing] .font-library-compare-role {
+      display: block;
+    }
+    /* Room for the switch's 24px targets. */
+    .font-library-preview[data-comparing] .font-library-face:not(.font-library-pinned) .font-library-face-name {
+      height: 24px;
+    }
+    .font-library-preview[data-compare-role='headline'] .font-library-body-sample:not(:focus),
+    .font-library-preview[data-compare-role='paragraph'] .font-library-sample:not(:focus) {
+      display: none;
+    }
+    .font-library-preview[data-compare-role='headline'] .font-library-pinned-state {
+      min-height: 64px;
+    }
+    .font-library-preview[data-compare-role='paragraph'] .font-library-pinned-state {
+      min-height: 44px;
+    }
+  }
+  @container font-specimen (max-height: 200px) {
+    /* The pane's heading already names the family shown; its switch and reset stay. */
+    .font-library-preview[data-comparing] .font-library-face:not(.font-library-pinned) .font-library-face-label {
+      display: none;
+    }
+    .font-library-preview[data-comparing] .font-library-face {
+      gap: 2px;
+    }
+    .font-library-preview[data-comparing] .font-library-pinned {
+      padding-top: 6px;
+    }
+    .font-library-preview[data-comparing] .font-library-sample {
+      min-height: 48px;
+      max-height: 48px;
+      font-size: 18px;
+      line-height: 22px;
+    }
+    .font-library-preview[data-compare-role='headline'] .font-library-pinned-state {
+      min-height: 48px;
+    }
+  }
+  .font-library-weights {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 18px;
+    font-size: 20px;
+    line-height: 28px;
+    color: var(--text);
+  }
+  /* Characters of the specimen's words the family hasn't, said rather than passed off as its own. */
+  .font-library-missing {
+    margin: 0;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--text-2);
+  }
+  /* What the family has, under its specimen, so facts arriving never move the words above them. */
   .font-library-about {
     display: flex;
     flex-direction: column;
@@ -1338,62 +1716,17 @@
   .font-library-facts .fact {
     white-space: nowrap;
   }
-  .font-library-facts .fact:has(> .font-library-scripts) {
+  .font-library-facts .fact:has(.font-library-scripts) {
     white-space: normal;
+  }
+  .font-library-facts .link-btn {
+    font-size: inherit;
   }
   .font-library-description {
     margin: 0;
     font-size: 13px;
     line-height: 18px;
     color: var(--text);
-  }
-  /* The specimen takes what the rest of the pane leaves and scrolls what does not fit, so growing words never push
-     the field they are typed in, or what is said about them, out of the pane (#5987). It keeps room for a line of
-     display type however short the window. */
-  .font-library-specimen {
-    flex: 1 1 0;
-    min-height: 110px;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    margin-top: 4px;
-    padding: 16px 16px 14px;
-    border-radius: var(--r-md);
-    background: var(--panel-2);
-    overflow-y: auto;
-    scrollbar-width: thin;
-    scrollbar-color: var(--border-control) transparent;
-  }
-  /* Too long for its room, it is a keyboard stop: its ring is drawn inside, clear of the pane's edge. */
-  .font-library-specimen:focus-visible {
-    outline-offset: -2px;
-  }
-  .font-library-sample {
-    font-size: 36px;
-    line-height: 44px;
-    color: var(--text);
-    overflow-wrap: break-word;
-  }
-  .font-library-weights {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 18px;
-    font-size: 20px;
-    line-height: 28px;
-    color: var(--text);
-  }
-  .font-library-body-sample {
-    font-size: 15px;
-    line-height: 24px;
-    color: var(--text);
-    overflow-wrap: break-word;
-  }
-  /* Characters of the author's words the family hasn't, said rather than passed off as its own. */
-  .font-library-missing {
-    margin: 0;
-    font-size: 12px;
-    line-height: 18px;
-    color: var(--text-2);
   }
   .font-library-preview-state {
     display: flex;
@@ -1402,65 +1735,6 @@
     font-size: 12px;
     line-height: 18px;
     color: var(--text-2);
-  }
-  /* Where even the shortest specimen leaves too little room (app zoom, a long name), the pane scrolls under the
-     words field and its warning, which hold to its bottom edge (#5987). */
-  .font-library-editor {
-    position: sticky;
-    bottom: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding-block-end: 3px;
-    background: var(--panel);
-  }
-  /* With no specimen to grow there is nothing to hold against, and held it could cover Try again. */
-  .font-library-preview:has(.font-library-preview-state) .font-library-editor {
-    position: static;
-  }
-  /* Shorter still (400% app zoom), the dialog reaches below the window, and so would the edge held to. */
-  @media (max-height: 320px) {
-    .font-library-editor {
-      position: static;
-    }
-  }
-  .font-library-words {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-top: 4px;
-  }
-  .font-library-words label {
-    flex: none;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--text-2);
-  }
-  .font-library-words-field {
-    position: relative;
-    flex: 1;
-    min-width: 0;
-  }
-  .font-library-words-field .input {
-    width: 100%;
-  }
-  /* Clear sits at the panel's end while the input runs the way its words do (`dir="auto"`), so the room for it
-     follows the panel's direction: a logical side on the input would follow the words away from it (#5988). */
-  .font-library-words-field.has-text:dir(ltr) .input {
-    padding-right: 28px; /* physical: where Clear is in a left-to-right panel */
-  }
-  .font-library-words-field.has-text:dir(rtl) .input {
-    padding-left: 28px; /* physical: where Clear is in a right-to-left panel */
-  }
-  .font-library-words-field .icon-btn {
-    position: absolute;
-    inset-inline-end: 1px;
-    top: 50%;
-    transform: translateY(-50%);
-    color: var(--text-3);
-  }
-  .font-library-words-field .icon-btn:hover:not(:disabled) {
-    color: var(--text);
   }
   .font-library-note {
     font-size: 12px;
@@ -1475,12 +1749,12 @@
     .font-library-preview {
       padding-inline-start: 0;
       border-inline-start: 0;
-      /* So the words field holds to the bottom of the dialog's body. */
       overflow: visible;
     }
-    /* The dialog's body scrolls here, and the specimen is as tall as its words. */
+    /* The dialog's body scrolls here, and the specimen is as tall as its words: no height to query. */
     .font-library-specimen {
       flex: 1 0 auto;
+      container-type: normal;
     }
   }
   /* Removing a used file: the choices are the app's option cards in a fieldset whose legend asks the question. */
@@ -1561,7 +1835,8 @@
   /* ---------- Documents: a row a document (name, kind and size, whether the site links to it), opening to its name,
    * where it is linked from, and what can be done with it. Notes and usage rows are the image details' own. */
   .doc-list {
-    margin: 10px 10px 16px;
+    margin-block: 10px 16px;
+    margin-inline: 14px var(--asset-end);
   }
   .doc-list > .doc-empty {
     padding: 0;
@@ -1748,66 +2023,197 @@
     overflow: visible;
     white-space: normal;
   }
-  /* What can be done, after a divider: a new version of the file, moving its links, removing it. */
-  .doc-actions {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 12px;
-    padding-top: 12px;
-    border-top: 1px solid var(--border);
-  }
+  /* The open row in two groups (#6872): the file itself (its name, player and Replace file…), then, past a divider, its
+     uses: where it plays or is linked from, another file to use there instead, and removing it. Each change sits with
+     what it acts on, so a new file for this one and another file in its place never read as one flow. */
   .doc-action {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     gap: 4px;
   }
-  .doc-move {
+  .doc-uses {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    align-self: stretch;
-    min-width: 0;
-  }
-  .doc-move-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 6px;
-  }
-  .doc-move-row .select {
-    min-width: 0;
-  }
-  /* At the sidebar's narrowest the select takes the whole line, so the chosen document is read in full before Move links. */
-  @container (max-width: 200px) {
-    .doc-move-row {
-      grid-template-columns: minmax(0, 1fr);
-      justify-items: start;
-    }
-    .doc-move-row .select {
-      justify-self: stretch;
-    }
-  }
-  .doc-remove {
-    align-self: stretch;
+    gap: 12px;
     padding-top: 12px;
     border-top: 1px solid var(--border);
   }
-  /* Alone in the actions (a missing file nothing links to), it takes the actions' divider rather than adding its own. */
-  .doc-remove:first-child {
-    padding-top: 0;
-    border-top: 0;
+  .doc-remove {
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+  /* Switching to another file: the places that switch, then the files to use there instead, as radio cards
+     (primitives.css .segmented.cards) whose chosen one plays, then a foot that stays in view with what will happen and
+     the switch. Names wrap in full, never cut: files of one kind often share their first words ("Canal House
+     interview, …"). */
+  .doc-choices {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .doc-choices legend {
+    margin-bottom: 6px;
+    padding: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  /* A search field like the tab's, narrowing only the files offered. */
+  .doc-choices-find {
+    margin: 0 0 6px;
+  }
+  .doc-choices-find .input {
+    width: 100%;
+  }
+  .doc-choices > .asset-why {
+    margin-bottom: 6px;
+  }
+  .doc-choices ul {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .doc-choice {
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--r-sm);
+    background: var(--raised);
+    box-shadow: inset 0 0 0 1px var(--border-control);
+    /* Kept clear of the foot below when brought into view: the foot's own height, measured as a choice is made. */
+    scroll-margin-block: 8px calc(var(--doc-foot, 132px) + 12px);
+  }
+  .doc-choice:hover:not(.on) {
+    background: color-mix(in srgb, var(--text) 5%, var(--raised));
+  }
+  .doc-choice.on {
+    padding-bottom: 4px;
+    box-shadow:
+      inset 0 0 0 1px var(--accent),
+      var(--shadow-sm);
+  }
+  /* The whole card shows keyboard focus, not only its small radio: arrowing moves the ring with the choice. */
+  .doc-choice:has(input:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .doc-choice input:focus-visible {
+    outline: none;
+  }
+  .doc-choice > label {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    align-items: start;
+    gap: 7px;
+    min-width: 0;
+    padding: 8px;
+  }
+  .doc-choice input {
+    margin: 1px 0 0;
+  }
+  .doc-choice > label > svg {
+    width: 14px;
+    height: 14px;
+    margin-top: 2px;
+    color: var(--text-2);
+  }
+  .doc-choice > label .doc-thumb {
+    margin-top: 1px;
+  }
+  /* At the narrowest sidebar a video's name and facts take the card's whole width, under its radio and still. */
+  @container (max-width: 180px) {
+    .doc-choice > label:has(.doc-thumb) > .doc-title {
+      grid-column: 1 / -1;
+    }
+  }
+  /* The chosen file's own player, as wide as its card allows: a narrower one drops its length and its track. */
+  .doc-choice > :is(.doc-audio, .doc-video) {
+    width: calc(100% - 4px);
+    margin-inline: 2px;
+  }
+  /* The places that switch, and how to change only one, past a hairline from the files to choose (a fieldset's own top
+     border would run through its legend). */
+  .doc-switch-scope {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  /* The foot: on the open row's own background, past a hairline, pinned to the bottom of the list while the choice
+     runs past it. It keeps the row's ring and bottom edge in sight. */
+  .doc-switch-foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0 -7px -9px;
+    padding: 10px 7px 9px;
+    border-top: 1px solid var(--border);
+    border-radius: 0 0 var(--r-sm) var(--r-sm);
+    background: var(--panel-2);
+    container-type: scroll-state;
+  }
+  /* Stuck over files still to come, the foot lets the one passing under it fade out, so a half-hidden card reads as
+     more below rather than broken (as the command menu's stuck headings do). */
+  .doc-switch-sum::before {
+    content: '';
+    position: absolute;
+    /* Above the foot's own top border, which stays as the line between the files and the decision. */
+    inset: auto 0 calc(100% + 1px);
+    height: 10px;
+    background: linear-gradient(transparent, var(--panel-2) 70%);
+    opacity: 0;
+    pointer-events: none;
+  }
+  @container scroll-state(stuck: bottom) {
+    .doc-switch-sum::before {
+      opacity: 1;
+    }
+  }
+  .doc-switch-sum b {
+    font-weight: 600;
+    color: var(--text);
+  }
+  /* The file that stays, named in the text's own colour so it reads as a name, after the bold one that plays instead. */
+  .doc-switch-sum .doc-from {
+    color: var(--text);
+  }
+  .doc-switch-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  /* Where the switch and Cancel don't fit side by side, each takes the foot's width, one under the other. */
+  @container (max-width: 240px) {
+    .doc-switch-actions > .btn {
+      flex: 1 1 100%;
+      justify-content: center;
+    }
+  }
+  /* At the narrowest the switch's label alone fills its button. */
+  @container (max-width: 180px) {
+    .doc-switch-actions > .btn > svg {
+      display: none;
+    }
   }
   .asset-host .panel-body.asset-body-empty {
     scrollbar-gutter: auto;
   }
-  /* Every empty kind, Images, Videos, Fonts, Documents and Audio, draws this one pattern at the same inset: its own file
+  /* Every empty kind, Images, Videos, Audio, Documents and Fonts, draws this one pattern at the same inset: its own file
      glyph, "Add …", how to add, the formats, then one sentence on where the files go next. */
   .asset-empty {
     display: flex;
     flex-direction: column;
     gap: 12px;
-    padding: 10px 10px 16px;
+    padding-block: 10px 16px;
+    padding-inline: 14px var(--asset-end);
   }
   .asset-empty > p {
     margin: 0 4px;
@@ -1952,14 +2358,23 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 5px 14px;
+    padding: 0 14px;
     border-top: 1px solid var(--border);
     background: var(--panel);
   }
+  /* Its 5px inset above and below is its content's (1px here and the 4px gap), so where the panel leaves it no room it
+     closes to the divider. */
+  .asset-storage::before,
+  .asset-storage::after {
+    content: '';
+    flex: none;
+    height: 1px;
+  }
   /* Unfolded, it never takes the room the files above need: a quarter of a short panel, more where there is more
-     (#5983), and it scrolls past that. */
+     (#5983), and it scrolls past that. In a panel far too short for all of it (under 160px), it gives its line up to
+     the images, which keep the 130px they need, and scrolls in what is left. */
   .asset-host > .asset-storage {
-    max-height: max(25%, 100% - 520px);
+    max-height: max(min(25%, 100% - 130px), 100% - 520px);
     overflow-y: auto;
   }
   .asset-storage > * {
@@ -2006,6 +2421,12 @@
   /* At the panel's edge, so its ring is drawn inside. */
   .asset-storage-toggle:focus-visible {
     outline-offset: -2px;
+  }
+  /* Review alt text (#6805) keeps the end of the total's line, with or without a total, so it never moves; Free follows
+     it there, or goes under the total. */
+  .asset-storage-head > .asset-review-alt {
+    margin-inline-start: auto;
+    padding-inline: 6px;
   }
   .asset-storage-total {
     margin-inline-start: 4px;
@@ -2579,20 +3000,50 @@
     gap: 6px;
     margin-top: 10px;
   }
+  /* An image's actions (#6805): placing it first, the whole width of the details, with where it goes right under it;
+     then the other four as one plain list of matching rows, aligned on the left, with the line about what the file's
+     tools reach right over the three it is about. */
   .asset-place {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
+    align-items: stretch;
     gap: 6px;
     margin-top: 14px;
   }
-  /* Using it with the AI is apart from placing it, under the line that says where the picture goes. */
-  .asset-place > .asset-to-chat {
-    margin-top: 4px;
+  .asset-place-btn {
+    width: 100%;
   }
-  /* What the file's tools reach, on a line of its own over them. */
+  /* Each row's icon and words line up with the text above it; the hover takes the gutter beside them. */
+  .asset-action {
+    justify-content: flex-start;
+    width: calc(100% + 16px);
+    height: auto;
+    min-height: 28px;
+    margin-inline: -8px;
+    padding-block: 4px;
+    padding-inline: 8px;
+    white-space: normal;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+  .asset-action svg {
+    flex: none;
+  }
+  .asset-edit-row {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    margin-top: 12px;
+  }
+  .asset-edit-row .asset-meta {
+    margin: 0;
+  }
   .asset-edit-row > .asset-edit-scope {
-    flex-basis: 100%;
+    margin-bottom: 2px;
+  }
+  .asset-edit-row > [data-testid='asset-edited'] {
+    margin-top: 4px;
   }
   .asset-place b {
     color: var(--text);
@@ -3078,7 +3529,7 @@
   .side-panel.assets-wide .asset-grid:not(.compact, .list) {
     grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
   }
-  /* The bar over the images: search and its buttons, then Sort, Format and Series as pairs sized to their values, then
+  /* The bar over the images: search and its buttons, then the order and Filter sized to their words, then
      the status filter, on one line where they fit; a line breaks between those groups, never inside one. What is not a
      control of the bar's own (the AI strip, the group's tools, the clean-up, the result line) takes a line of its own
      under it. */
@@ -3094,26 +3545,13 @@
     min-width: 260px;
     max-width: 300px;
   }
-  .side-panel.assets-wide .asset-order {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 14px;
+  /* In the images' bar, the order and Filter are one item of the band, sized to their words. */
+  .side-panel.assets-wide .asset-tools > .asset-sort-filter {
+    flex-wrap: nowrap;
   }
-  /* In the images' bar, each labelled pair is a part of the band itself, so Sort and Format share Search's line when the
-     Inspector leaves the panel too narrow for every filter on one (#5984). */
-  .side-panel.assets-wide .asset-tools > .asset-order {
-    display: contents;
-  }
-  .side-panel.assets-wide .asset-order-item {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-  .side-panel.assets-wide .asset-order .select {
+  .side-panel.assets-wide .asset-sort-filter > .select {
+    flex: none;
     width: auto;
-    max-width: 200px;
   }
   .side-panel.assets-wide .asset-tools > .segmented.full {
     display: inline-flex;

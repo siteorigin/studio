@@ -1,6 +1,6 @@
-import { Fragment } from 'react';
+import { Fragment, useLayoutEffect } from 'react';
 import { ArrowDown, CircleAlert, FileText, GitBranch, Globe, KeyRound, MousePointerClick, Settings2 } from 'lucide-react';
-import { setChatDraft } from '../../store';
+import { setChatDraft, setState, useStore } from '../../store';
 import { CompactionMarker } from './ContextMeter';
 import { openDesignVariations } from '../../lib/actions';
 import { reviewEntryId } from '../../lib/result';
@@ -9,6 +9,7 @@ import { previousUser } from './turn';
 import { sizeToFit, FOLLOW_PX, RevealContext, FindContext } from './layout';
 import { TranscriptFindBar } from './TranscriptFind';
 import { AiSetup } from './AiSetup';
+import { RecoveryActions } from './RecoveryActions';
 import { UserMessage, AssistantMessage } from './Messages';
 import { WIDENED_SAY, type Starters } from './useStarters';
 import type { OpenProject, ChatState } from './useChatState';
@@ -45,8 +46,9 @@ export function ChatLog(chat: {
   turns: ChatTurns;
 }) {
   const { snap } = chat;
+  const conversation = useStore((s) => s.conversation);
+  const msgs = conversation?.messages ?? [];
   const {
-    conversation,
     activeRunId,
     hasDraft,
     ctxChosen,
@@ -57,6 +59,7 @@ export function ChatLog(chat: {
     draftFirst,
     draftButton,
     setupId,
+    aiSetup,
     logRef,
     taRef,
     following,
@@ -76,7 +79,7 @@ export function ChatLog(chat: {
     history,
     focusComposer
   } = chat.state;
-  const { waitingForDevice, provider, configured, freeTier, notReady, msgs } = chat.model;
+  const { recovery, provider, configured, settingUp, freeTier, notReady } = chat.model;
   const { findOpen, findQuery, setFindQuery, findInput, findMatch, findHits, closeFind } = chat.shortcuts;
   const { runHere, waiting, asking, compactedAfter } = chat.run;
   const { pending, notice, noticeId, undoableId, resumable, retryable } = chat.recipient;
@@ -85,9 +88,15 @@ export function ChatLog(chat: {
   const { branched, comparing } = chat.tree;
   const { chosen, suggestions, starterWidens, remoteHost } = chat.target;
   const { scopeValue, scopeNow, editHeading, editDetail, pickMode } = chat.scopeChip;
-  const { openSettings, useFreeTier, connectedModelButton } = chat.models;
-  const { settingUp, draftLink } = chat.moves;
+  const { openSettings, openSetup, useFreeTier, connectedModelButton } = chat.models;
+  const { draftLink } = chat.moves;
   const { continuesSite, modelShown, previousRequest, recoverable } = chat.turns;
+
+  // useChatLayout handles all other changes, including opening a different conversation.
+  // Follow text that reaches only the log before the browser can report a change in scroll.
+  useLayoutEffect(() => {
+    if (conversation !== chat.state.conversation && logRef.current) keepEnd(logRef.current);
+  }, [conversation, chat.state.conversation, logRef, keepEnd]);
 
   return (
     <div className="chat-body">
@@ -140,6 +149,8 @@ export function ChatLog(chat: {
         aria-busy={chatBusy(runHere, waiting)}
         onScroll={(e) => {
           const el = e.currentTarget;
+          // Scrolled, the conversation's row above draws its edge (Chat.css).
+          el.toggleAttribute('data-scrolled', el.scrollTop > 0);
           const below = el.scrollHeight - el.scrollTop - el.clientHeight;
           const moved = el.scrollTop - Math.min(lastTop.current, el.scrollHeight - el.clientHeight);
           lastTop.current = el.scrollTop;
@@ -179,20 +190,26 @@ export function ChatLog(chat: {
           // a draft written before a provider is connected.
           <div className={`chat-empty${configured || draftFirst ? ' composing' : ''}`}>
             {settingUp ? (
-              // Nothing connected yet (#6137): two ways to start and nothing else. Billing, undo, examples and turning AI
+              // Nothing connected yet (#6137). Billing, undo, examples and turning AI
               // off are App settings' and the first reply's to say; what the free tier receives is said in its confirm step.
               <AiSetup
+                ref={aiSetup}
                 id={setupId}
                 title="Set up the AI assistant"
                 detail={
                   askOnly
-                    ? 'This project is open read-only. Ask how it works, with free SiteOrigin AI or your own model.'
-                    : 'Ask how your site works or describe a change, with free SiteOrigin AI or your own model.'
+                    ? 'This project is open read-only. Ask how it works, with your own API key.'
+                    : chat.model.offlineAvailable
+                      ? 'Ask how your site works or describe a change, with Studio One on this computer or your own API key.'
+                      : 'Ask how your site works or describe a change, with your own API key.'
                 }
                 freeTier={freeTier}
                 primary
                 onUseFree={useFreeTier}
-                onOwnKey={openSettings}
+                onOwnKey={() => setState({ modal: { kind: 'ai-setup', step: 'key' } })}
+                onOffline={
+                  chat.model.offlineAvailable && !askOnly ? () => setState({ modal: { kind: 'ai-setup', step: 'offline' } }) : undefined
+                }
                 resetKey={conversation?.id}
                 after={
                   hasDraft &&
@@ -217,25 +234,31 @@ export function ChatLog(chat: {
                 {!notReady && (
                   <div className="chat-empty-head">
                     <h3>
-                      {waitingForDevice
-                        ? 'Local model unavailable'
+                      {recovery
+                        ? recovery.busy
+                          ? 'While you wait'
+                          : 'Local model unavailable'
                         : !configured
                           ? 'Choose another model'
                           : askMode
                             ? 'Ask how your site works'
                             : editHeading}
                     </h3>
-                    <p>
-                      {waitingForDevice ??
-                        (!configured
-                          ? `${provider?.label ?? 'The provider picked for this conversation'} isn’t set up. Another provider is.`
-                          : askMode
-                            ? askOnly
-                              ? 'This project is open read-only. New questions and answers won’t be saved.'
-                              : 'The AI answers without changing anything.'
-                            : editDetail)}
+                    <p role={recovery && !recovery.busy ? 'status' : undefined}>
+                      {recovery?.busy
+                        ? askOnly
+                          ? 'Open Preview to try the links or see how the page looks on a phone.'
+                          : 'Double-click a heading to edit it, replace a sample photo in Inspect, or try your links in Preview.'
+                        : (recovery?.text ??
+                          (!configured
+                            ? `${provider?.label ?? 'The provider picked for this conversation'} isn’t set up. Another provider is.`
+                            : askMode
+                              ? askOnly
+                                ? 'This project is open read-only. New questions and answers won’t be saved.'
+                                : 'The AI answers without changing anything.'
+                              : editDetail))}
                     </p>
-                    {configured && !waitingForDevice && !askOnly && (
+                    {configured && !askOnly && (
                       <button type="button" className="link-btn" onClick={() => pickMode(askMode ? 'edit' : 'ask')}>
                         {askMode ? 'Switch to Edit' : 'Ask without making changes'}
                       </button>
@@ -243,15 +266,17 @@ export function ChatLog(chat: {
                     {draftLink}
                   </div>
                 )}
-                {!configured ? (
+                {recovery ? (
+                  <RecoveryActions className="chat-connect-start" recovery={recovery} state={chat.state} onOpen={openSetup}>
+                    {connectedModelButton(!recovery.action)}
+                  </RecoveryActions>
+                ) : !configured ? (
                   <div className="chat-connect-start">
                     {/* Another provider is set up already: switching to it is the way on, and leads; Settings follows. */}
                     {connectedModelButton(true)}
-                    {!waitingForDevice && (
-                      <button className="btn" onClick={openSettings}>
-                        <KeyRound /> Connect a provider
-                      </button>
-                    )}
+                    <button className="btn" onClick={openSettings}>
+                      <KeyRound /> Connect a provider
+                    </button>
                   </div>
                 ) : notReady ? (
                   <div className="chat-not-ready" role="status">
@@ -360,11 +385,11 @@ export function ChatLog(chat: {
                     onReview={onReviewTurn}
                     continueNote={configured && notice ? noticeId : undefined}
                     onContinue={m.id === resumable && !sending && configured ? onContinueTurn : undefined}
-                    // Continue sends the request it carries on with that request's own reach: said on the button when it is
-                    // the whole site and the composer, beside it, now says less.
-                    continueLabel={
+                    // Continue sends the request it carries on with that request's own reach: said beside it when it is the
+                    // whole site and the composer, below it, now says less.
+                    continueReach={
                       m.id === resumable && scopeValue !== 'site' && scopeValue !== 'wide' && continuesSite(m, previousUser(msgs, i))
-                        ? 'Continue whole-site edit'
+                        ? 'carries on across the whole site'
                         : undefined
                     }
                     onRetry={m.id === retryable && !sending && configured ? onRetryTurn : undefined}

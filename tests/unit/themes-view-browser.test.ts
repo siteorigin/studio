@@ -475,6 +475,147 @@ describe.skipIf(!browserInstalled)('The Themes view (#5145)', { timeout: 60_000 
     await themes().waitFor({ state: 'detached' });
   });
 
+  it('offers a shorter search that finds designs when every word together finds none, keeping the filters (#6818)', async () => {
+    await open({ catalogue: view([HARBOR, ...MANY]) });
+    await expect.poll(async () => (await cards()).length).toBe(kitNames.length + 2 + MANY_KITS);
+    const search = page.getByRole('combobox', { name: 'Search theme designs' });
+    const offered = () => page.getByRole('button', { name: /^Search for “/ }).allTextContents();
+    const hint = () => page.locator('.np-empty-hint').innerText();
+    const status = () => page.locator('.np-gallery .sr-only[role="status"]').innerText();
+    /** Every word of `query` has been searched alone, and the gallery has drawn what they found. */
+    const settled = async (query: string) => {
+      await expect
+        .poll(async () => {
+          const asked = new Set((await calls('app.searchDesigns')).map((c) => c[1]));
+          return query.split(' ').every((w) => asked.has(w));
+        })
+        .toBe(true);
+      await page.evaluate('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+    };
+    // Each word finds designs alone, never both together: each is offered, the last word first, with what it finds.
+    await search.fill('wedding photographer');
+    await expect.poll(cards).toEqual([]);
+    await expect
+      .poll(offered)
+      .toEqual(['Search for “photographer” 1 design, without “wedding”', 'Search for “wedding” 1 design, without “photographer”']);
+    expect(await page.getByRole('button', { name: 'Search for “wedding” 1 design, without “photographer”', exact: true }).count()).toBe(1);
+    expect(await hint()).toBe('Fewer of the words find designs.');
+    expect(await page.locator('.np-empty-elsewhere').count()).toBe(0);
+    // Said aloud with the count as they arrive, not only shown.
+    await expect.poll(status).toContain('Fewer of the words find designs.');
+    expect(await search.inputValue()).toBe('wedding photographer');
+    // One search offered says what it leaves out, and in the plural for more than one design.
+    await search.fill('qqqa travel');
+    await expect.poll(offered).toEqual(['Search for “travel”']);
+    expect(await hint()).toBe('Without “qqqa”, 2 designs match “travel”.');
+    // Within a theme chosen, what is offered is counted there, and the theme stays chosen.
+    await search.fill('');
+    await choose(themeFacet(), 'Cinder');
+    await search.fill('wedding photographer');
+    await expect.poll(offered).toEqual(['Search for “photographer”']);
+    expect(await hint()).toBe('Without “wedding”, 1 design matches “photographer”.');
+    expect(await search.inputValue()).toBe('wedding photographer');
+    await page.getByRole('button', { name: 'Search for “photographer”' }).press('Enter');
+    await expect.poll(cards).toEqual(['Photographer']);
+    expect(await search.inputValue()).toBe('photographer');
+    expect(await page.locator('.np-theme-facet .option-select-button').innerText()).toBe('Cinder');
+    await expect.poll(focused).toBe('Search theme designs');
+    // Words nothing holds: the empty gallery says so, with no search to offer once every word has been searched.
+    await search.fill('qqqa qqqb');
+    await expect.poll(() => page.getByText('No Cinder designs match “qqqa qqqb”.').count()).toBe(1);
+    await settled('qqqa qqqb');
+    expect(await offered()).toEqual([]);
+    // A search of several words that finds designs is shown as ever, with nothing offered.
+    await choose(themeFacet(), 'All themes');
+    await search.fill('wedding home');
+    await expect.poll(cards).toEqual(['Wedding']);
+    expect(await offered()).toEqual([]);
+  });
+
+  it('offers the kinds of site when a search finds nothing, keeping what was typed and the theme (#6927)', async () => {
+    await open({ catalogue: view([HARBOR, ...MANY]) });
+    await expect.poll(async () => (await cards()).length).toBe(kitNames.length + 2 + MANY_KITS);
+    const search = page.getByRole('combobox', { name: 'Search theme designs' });
+    const kinds = page.getByRole('group', { name: 'Browse by kind of site' });
+    const places = kinds.getByRole('button', { name: /^Places to eat, stay and visit / });
+    await choose(themeFacet(), 'Harbor');
+    // Not until each word has been searched alone, which is when it is known whether a shorter search helps.
+    await page.evaluate(`(() => {
+      const search = window.__search;
+      window.__unheld = () => { window.__search = search; };
+      window.__search = (...args) => {
+        const answer = search(...args);
+        return args[0] === 'qqqa' ? new Promise((done) => { window.__release = () => done(answer); }) : answer;
+      };
+    })()`);
+    await search.fill('qqqa bicycle');
+    await expect.poll(() => page.evaluate('typeof window.__release')).toBe('function');
+    expect(await page.locator('.np-empty').innerText()).toContain('No Harbor designs match “qqqa bicycle”.');
+    expect(await page.locator('.np-empty-elsewhere').count()).toBe(0);
+    await page.evaluate('window.__unheld(); window.__release()');
+    await kinds.waitFor();
+    // Counted within the theme chosen, without the search, which no design is said to match.
+    expect((await kinds.getByRole('button').allInnerTexts()).map((text) => text.replace(/\s+/g, ' '))).toEqual([
+      'Places to eat, stay and visit 2 designs'
+    ]);
+    expect(await page.locator('.np-empty-elsewhere').innerText()).toContain('words and photos are replaced with your own');
+    // Over an open project there is no design finder to ask.
+    expect(await page.getByRole('button', { name: 'Ask AI for designs' }).count()).toBe(0);
+    await places.click();
+    await expect.poll(cards).toEqual(['Café', 'Gallery']);
+    expect(await search.inputValue()).toBe('');
+    await expect.poll(focused).toBe('Search theme designs');
+    expect(await page.locator('.np-theme-facet .option-select-button').innerText()).toBe('Harbor');
+    expect(await page.locator('.np-set-aside span').innerText()).toBe('Browsing without your search for “qqqa bicycle”.');
+    // Kept while a design is looked at.
+    await card('Café').click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Restore search' }).click();
+    expect(await search.inputValue()).toBe('qqqa bicycle');
+    await expect.poll(cards).toEqual([]);
+    await expect.poll(() => page.locator('.np-kind-facet .option-select-button').innerText()).toBe('Any kind of site');
+    // Another search typed leaves the one set aside behind.
+    await places.click();
+    await search.fill('menu');
+    await expect.poll(cards).toEqual(['Café']);
+    await search.fill('');
+    expect(await page.getByRole('button', { name: 'Restore search' }).count()).toBe(0);
+    // Counted over the designs shown: On this computer has none of Harbor's to browse.
+    await search.fill('bicycle');
+    await kinds.waitFor();
+    const local = page.getByRole('button', { name: 'On this computer', exact: true });
+    await local.click();
+    await expect.poll(() => kinds.count()).toBe(0);
+    await local.click();
+    // The kind chosen before browsing another comes back with the search.
+    await search.fill('');
+    await choose(themeFacet(), 'All themes');
+    await choose(kindFacet(), 'Business and services');
+    await search.fill('bicycle');
+    await places.click();
+    await page.getByRole('button', { name: 'Restore search' }).click();
+    await expect.poll(() => page.locator('.np-kind-facet .option-select-button').innerText()).toBe('Business and services');
+    expect(await search.inputValue()).toBe('bicycle');
+  });
+
+  it('browses a kind in a gallery of a few designs, and keeps the search set aside while none are on offer (#6927)', async () => {
+    await open({ installed: [], catalogue: view([HARBOR]) });
+    await expect.poll(cards).toEqual(['Café', 'Gallery']);
+    const search = page.getByRole('combobox', { name: 'Search theme designs' });
+    await search.fill('bicycle');
+    await page.getByRole('button', { name: /^Places to eat, stay and visit/ }).click();
+    await expect.poll(cards).toEqual(['Café', 'Gallery']);
+    await page.getByRole('button', { name: /^Remove the kind of site filter/ }).waitFor();
+    const change = (next: ThemeCatalogueView) =>
+      page.evaluate(`window.__view = ${json(next)}; window.__listeners['theme-catalog:changed'].forEach((cb) => cb(window.__view))`);
+    await change(view([]));
+    await expect.poll(cards).toEqual([]);
+    await change(view([HARBOR]));
+    await page.getByRole('button', { name: 'Restore search' }).click();
+    expect(await search.inputValue()).toBe('bicycle');
+    await expect.poll(cards).toEqual([]);
+  });
+
   it('reads the catalogue again after the last view following changes has closed', async () => {
     const now = Date.now();
     const index = { sequence: 1, issuedAt: new Date(now - 1000).toISOString(), expiresAt: new Date(now + 60000).toISOString() };

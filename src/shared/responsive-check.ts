@@ -5,6 +5,7 @@
  * appeared at, and naming the element to show where the inspection could name one.
  */
 import { VIEWPORT_PRESETS, VIEWPORT_PRESET_NAMES } from './styles';
+import type { ElementRef } from './types';
 import type { InspectionChecks, InspectionIssue, InspectionRef } from './inspection';
 
 /** The widths a check measures, narrowest first. */
@@ -13,6 +14,17 @@ export type ResponsiveViewport = (typeof RESPONSIVE_VIEWPORTS)[number];
 
 export const responsiveWidth = (v: ResponsiveViewport): number => VIEWPORT_PRESETS[v];
 export const responsiveName = (v: ResponsiveViewport): string => VIEWPORT_PRESET_NAMES[v];
+
+/**
+ * The preview size a finding is shown at as if the author had chosen it (#6975): one found at Phone alone or Tablet
+ * alone, on an element the author can style, opens with that size styled alone, as the toolbar's preset does (a
+ * container width being edited stays). A finding at several widths, or with nothing to style, only changes the width.
+ */
+export function findingPreset(row: { viewports: readonly ResponsiveViewport[] }, editable: boolean): 'phone' | 'tablet' | null {
+  if (!editable || row.viewports.length !== 1) return null;
+  const [only] = row.viewports;
+  return only === 'phone' || only === 'tablet' ? only : null;
+}
 
 /**
  * The kinds of finding the check lists, and how a row leads with each. Others the inspection reports (an image with no
@@ -68,6 +80,21 @@ export type ResponsiveCheckResult =
   | { ok: true; pageId: string; widths: ResponsiveWidthResult[] }
   /** Not run, or stopped: the project closed, another check took its place, or the author called it off. */
   | { ok: false; message: string; stopped?: true };
+
+/** A check that measured its page, as the opening it was made in keeps it (#6983): what was asked for, and what it found. */
+export interface CompletedResponsiveCheck {
+  workspaceKey: string;
+  /** The page's ID, or the entry's whose page was measured. */
+  pageId: string;
+  /** The page as it was named then, for once it has gone: “the “Home” page”. */
+  name: string;
+  noun: string;
+  /** The project's revision the check was asked at. */
+  revision: number;
+  result: Extract<ResponsiveCheckResult, { ok: true }>;
+  /** The element each row (by its key) was found on, as the editor selected it then: one that no longer resolves so has gone. */
+  targets: Record<string, ElementRef>;
+}
 
 /** One width's report from the inspection, as the check lists it. */
 export function responsiveWidthResult(viewport: ResponsiveViewport, report: unknown): ResponsiveWidthResult {

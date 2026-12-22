@@ -1,22 +1,24 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { setState, shownRun, useStore, selectChatDraft, selectChatImages, variationsArmed } from '../../store';
+import { setState, shownRun, conversationForControls, useStore, selectChatDraft, selectChatImages, variationsArmed } from '../../store';
 import { hasChatDraft, screenshotsFor, textFilesFor } from '../../lib/chatDrafts';
 import type { LocalListing } from '../../lib/modelPicker';
 import { previewAddress } from '../../lib/preview-place';
 import { attachedCopyFor } from '../../lib/chatCopiedComponent';
 import { componentCopyHere } from '../../lib/clipboard';
 import { useMenu } from '../../components/ui';
+import type { AiSetupHandle } from './AiSetup';
 import { type TurnActions, requestBefore } from './turn';
 
 /**
  * What the AI panel reads from the store, the state and refs it keeps for itself, and the ways focus goes back to it.
  */
 export function useChatState() {
-  const conversation = useStore((s) => s.conversation);
   // The request running in this thread: what the panel shows, stops and answers. A request in another thread holds
   // the app all the same (nothing is sent meanwhile), and is shown there.
   const runStatus = useStore((s) => shownRun(s)?.status ?? null);
   const activeRunId = useStore((s) => shownRun(s)?.runId ?? null);
+  // Stopped, what it finished being checked and kept (#6943): its status still says what is going on.
+  const keeping = useStore((s) => !!shownRun(s)?.keeping);
   const busy = useStore((s) => !!s.runStatus);
   // The request as it runs, whichever thread it is in: one in another thread is shown, stopped and answered from
   // here too, each of which goes back to that thread (#1125).
@@ -44,6 +46,8 @@ export function useChatState() {
   // Capturing a client review edition, as the request that strip stops is.
   const appCapturing = useStore((s) => s.runCapturing);
   const elsewhereCapturing = asksRun ? !!asksRun.capturing : appCapturing;
+  const appKeeping = useStore((s) => s.runKeeping);
+  const elsewhereKeeping = asksRun ? !!asksRun.keeping : appKeeping;
   const appRunMode = useStore((s) => s.runMode);
   const anyRunMode = asksRun?.mode ?? appRunMode;
   const appRunThread = useStore((s) => s.runConversationId);
@@ -51,6 +55,9 @@ export function useChatState() {
   const anyRunId = asksRun?.runId ?? appRunId;
   // Each conversation keeps its own unsent message.
   const draft = useStore(selectChatDraft);
+  // A draft's length warning also counts the reply so far. With no draft only the log needs
+  // each piece. As soon as the run stops, all controls get the complete reply.
+  const conversation = useStore((s) => conversationForControls(s.conversation, !draft && runStatus === 'running' ? activeRunId : null));
   // ...and the library images attached to it, by asset ID.
   const images = useStore(selectChatImages);
   // ...and the text files attached to it as source copy (#1925), whole.
@@ -117,6 +124,8 @@ export function useChatState() {
   const draftFirst = draftBox !== null;
   const draftButton = useRef<HTMLButtonElement>(null);
   const setupId = useId();
+  /** The setup on screen, whose confirm step the composer's Connect to send opens (#6837). */
+  const aiSetup = useRef<AiSetupHandle>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   // Image files dragged over the composer from the desktop: it shows it takes them (#679), and how many drops are still
@@ -201,6 +210,7 @@ export function useChatState() {
   const scopeMenu = useMenu();
   const modeMenu = useMenu();
   const modelMenu = useMenu();
+  const setupMenu = useMenu();
   const [sending, setSending] = useState(false);
   // A model chosen in the composer is saved before the next message can go: sent sooner, it would still name the model
   // before, and the main process would refuse it as moved (#954).
@@ -257,6 +267,8 @@ export function useChatState() {
     asksElsewhereAll,
     anyRunStatus,
     elsewhereCapturing,
+    elsewhereKeeping,
+    keeping,
     anyRunMode,
     runThreadId,
     anyRunId,
@@ -305,6 +317,7 @@ export function useChatState() {
     draftFirst,
     draftButton,
     setupId,
+    aiSetup,
     logRef,
     taRef,
     fileOver,
@@ -348,6 +361,7 @@ export function useChatState() {
     scopeMenu,
     modeMenu,
     modelMenu,
+    setupMenu,
     sending,
     setSending,
     switching,

@@ -32,6 +32,16 @@ const ENTRY = [
   "import { createElement as h } from 'react';",
   "import { createRoot } from 'react-dom/client';",
   "import { flushSync } from 'react-dom';",
+  `import { useCanvasBranch } from ${src('renderer/src/panels/CanvasBranchStatus')};`,
+  `import { FormRoutingHost } from ${src('renderer/src/components/FormRoutingHost')};`,
+  "import { Profiler } from 'react';",
+  `window.mountHosts = () => {
+    window.draws = { branch: 0, routing: 0 };
+    const host = (id, child) => h(Profiler, {id,onRender:()=>window.draws[id]++}, h(child));
+    function Branch(){return h('strong',{id:'selected-branch'},useCanvasBranch()?.title)}
+    const root=createRoot(document.body.appendChild(document.createElement('aside')));
+    flushSync(()=>root.render(h('div',{},host('branch',Branch),host('routing',FormRoutingHost))));
+  };`,
   `import { Chat } from ${src('renderer/src/panels/Chat')};`,
   `import { applyAiEvent, getConfirm, pendingConfirms, stopAiRun, useStore } from ${src('renderer/src/store')};`,
   `import { trackApply } from ${src('renderer/src/lib/pending')};`,
@@ -122,6 +132,14 @@ const ENTRY = [
   '    useStore.setState({ snapshot: { ...snap, state: { ...snap.state, assets: { ...snap.state.assets, assets: { ...snap.state.assets.assets, a_photo1: photo, a_new1: added } } } } });',
   '  }),',
   '  chatImages: () => useStore.getState().chatImages,',
+  // The live turn as an edit at work, in its own thread or seen from another (#6943): stopped and kept so far with `keeping`.
+  '  editing: (status, more) => flushSync(() => {',
+  '    const conversation = useStore.getState().conversation;',
+  "    const messages = conversation.messages.map((m) => (m.id === 'm_q' ? { ...m, context: { ...m.context, mode: 'edit', scope: 'site' } } : m));",
+  "    useStore.setState({ chatMode: 'edit', conversation: { ...conversation, messages } });",
+  "    applyAiEvent({ runId: 'run_live', conversationId: 'c_r', kind: 'status', status, mode: 'edit', ...more });",
+  '  }),',
+  "  otherThread: () => flushSync(() => useStore.setState({ conversation: { id: 'c_other', title: 'Other', createdAt: time, messages: [] } })),",
   // The live turn, an edit, captures the client review edition it queued (#1984), then ends with it captured.
   '  capturing: () => flushSync(() => {',
   "    applyAiEvent({ runId: 'run_live', conversationId: 'c_r', kind: 'message', message: { ...useStore.getState().conversation.messages.at(-1), activities: [{ id: 'a1', label: 'Capturing the client review edition', status: 'running', tool: 'review_capture' }] } });",
@@ -183,13 +201,13 @@ const ENTRY = [
   "    applyAiEvent({ runId: 'run_live', conversationId: '', kind: 'status', status: 'completed', mode: 'edit' });",
   '  }),',
   // The live turn ends having retitled Home and changed a code component's code: History holds its step, and main lists
-  // each change as a row of its own (#4549).
-  '  changed: () => flushSync(() => {',
+  // each change as a row of its own (#4549). `described` adds a second change to Home's.
+  '  changed: (described) => flushSync(() => {',
   "    const text = 'Retitled Home and changed the banner.';",
   '    const home = window.state.site.homePageId;',
   "    window.homeKey = 'siteorigin/pages/' + home + '.json';",
   "    window.answers['project.aiTurnChanges'] = { state: 'found', entryId: 'h_live', runId: 'run_live', rows: [",
-  "      { key: window.homeKey, kind: 'page', name: 'Home', change: 'changed', changes: [{ owner: 'Home', property: 'Title', change: 'changed', before: 'Home', after: 'Welcome home' }], target: { label: 'Home', pageId: home } },",
+  "      { key: window.homeKey, kind: 'page', name: 'Home', change: 'changed', changes: [{ owner: 'Home', property: 'Title', change: 'changed', before: 'Home', after: 'Welcome home' }, ...(described ? [{ owner: 'Home', property: 'Description', change: 'changed', before: 'Old words', after: 'New words' }] : [])], target: { label: 'Home', pageId: home } },",
   "      { key: 'siteorigin/components/cmp_banner.json', kind: 'code', name: 'Banner', change: 'changed', changes: [{ owner: 'Banner', property: 'Code', change: 'changed' }], text: { before: 'one\\ntwo\\nthree\\n', after: 'one\\nTWO\\nthree\\nfour\\n' } }",
   '    ] };',
   '    const snap = useStore.getState().snapshot;',
@@ -273,6 +291,14 @@ async function bundle(): Promise<string> {
       {
         name: 'chat-renders',
         enforce: 'pre',
+        // Count the real composer separately from the log, without adding a counter to every edit in the app.
+        transform(code, id) {
+          if (!id.replaceAll('\\', '/').endsWith('/panels/chat/Composer.tsx')) return null;
+          return code.replace(
+            /(export function Composer\([\s\S]*?\) \{)/,
+            '$1\nglobalThis.composerRenders = (globalThis.composerRenders ?? 0) + 1;'
+          );
+        },
         resolveId: (id, importer) =>
           id === '\0entry' ? id : id.endsWith('.css') && importer && existsSync(resolve(dirname(importer), id)) ? '\0empty' : null,
         load: (id) => (id === '\0entry' ? ENTRY : id === '\0empty' ? '' : null)
@@ -351,6 +377,67 @@ describe.skipIf(!browserInstalled)('chat messages render only when they change (
       expect(await live()).toContain('Here is what I found.'.slice(0, at));
       expect((await renders()) - before).toBe(i + 1);
     }
+  });
+
+  it('updates the branch name and routing prompt on changes to them, without redrawing them for every word', async () => {
+    await page.evaluate(`so.patch({snapshot:{...so.state('snapshot'),designOwner:'c_r'}});
+      so.show({...so.conv(),title:'First',lineage:{parentId:'first',rootId:'first',parentTitle:'Parent'}});
+      window.mountHosts()`);
+    const title = page.locator('#selected-branch');
+    expect(await title.textContent()).toBe('First');
+    const draws = () => page.evaluate<{ branch: number; routing: number }>('window.draws');
+    const before = await draws();
+    expect(before.branch).toBeGreaterThan(0);
+    expect(before.routing).toBeGreaterThan(0);
+    await page.evaluate("so.stream('One'); so.stream(' two',3)");
+    expect(await live()).toContain('One two');
+    expect(await draws()).toEqual(before);
+    await page.evaluate("so.show({...so.conv(),title:'Second'})");
+    expect(await title.textContent()).toBe('Second');
+    await page.evaluate("so.patch({runStatus:'awaiting-input'})");
+    expect((await draws()).routing).toBeGreaterThan(before.routing);
+  });
+
+  it('updates each piece immediately without drawing the empty composer again', async () => {
+    await page.evaluate("so.stream('One')");
+    expect(await live()).toContain('One');
+    const controls = () => page.evaluate<number>('window.composerRenders');
+    const before = await controls();
+    expect(before).toBeGreaterThan(0);
+    const previous = await renders();
+    await page.evaluate("so.stream(' two',3)");
+    expect(await live()).toContain('One two');
+    expect(await renders()).toBe(previous + 1);
+    await page.evaluate("so.stream(' three',7)");
+    expect(await live()).toContain('One two three');
+    expect(await renders()).toBe(previous + 2);
+    expect(await controls()).toBe(before);
+    await page.evaluate('so.done()');
+    expect(await controls()).toBeGreaterThan(before);
+    expect(await live()).toContain('One two three');
+  });
+
+  it('uses the latest words with a draft and takes a replacement even when it starts over at the same length', async () => {
+    await page.evaluate("so.stream('One')");
+    await page.evaluate("so.stream(' two',3)");
+    const controls = () => page.evaluate<number>('window.composerRenders');
+    const before = await controls();
+    await page.evaluate("so.stream('A reply')");
+    expect(await live()).toContain('A reply');
+    expect(await controls()).toBeGreaterThan(before);
+    const box = page.getByRole('textbox', { name: 'Message', exact: true });
+    await box.fill('Can you explain?');
+    const typing = await controls();
+    await page.evaluate("so.stream(' follows',7)");
+    expect(await live()).toContain('A reply follows');
+    expect(await controls()).toBeGreaterThan(typing);
+    expect(await box.inputValue()).toBe('Can you explain?');
+    await box.fill('');
+    const empty = await controls();
+    await page.evaluate("so.stream(' here',15)");
+    expect(await live()).toContain('A reply follows here');
+    expect(await controls()).toBe(empty);
+    expect(await page.evaluate("so.conv().messages.find(m=>m.id==='m_live').text")).toBe('A reply follows here');
   });
 
   it('renders and reads only the blocks of a streaming reply still coming in (#4306)', async () => {
@@ -516,6 +603,50 @@ describe.skipIf(!browserInstalled)('chat messages render only when they change (
     expect(await page.evaluate('so.calls("project.exportReviewSheet")')).toEqual([['2026-11-29T10-00-00Z-0a1b2c3d']]);
   });
 
+  it('stops an edit and keeps its changes, or undoes them, each button saying which, and can still undo while it keeps (#6943)', async () => {
+    await page.evaluate("so.editing('running')");
+    const strip = page.locator('.run-strip[data-run-id="run_live"]');
+    const keep = strip.getByRole('button', { name: 'Stop and keep' });
+    const undo = strip.getByRole('button', { name: 'Stop and undo' });
+    await page.getByRole('textbox', { name: 'Message', exact: true }).fill('And the footer');
+    const steer = page.getByRole('button', { name: 'Steer', exact: true });
+    expect(await steer.isDisabled()).toBe(false);
+    for (const [button, says] of [
+      [keep, 'Stops this request and keeps its changes so far. If they have errors or break the preview, they are undone.'],
+      [undo, 'Stops this request and undoes its changes']
+    ] as const) {
+      await button.hover();
+      await expect.poll(() => page.locator('[role="tooltip"]').last().textContent()).toBe(says);
+    }
+    await keep.click();
+    expect(await page.evaluate("so.calls('ai.stop')")).toEqual([['run_live', 'keep']]);
+    // Checking what it keeps: Stop and keep leaves, Stop and undo stays, and nothing more is added to the request.
+    await page.evaluate("so.editing('validating', { keeping: true })");
+    await keep.waitFor({ state: 'detached' });
+    expect(await strip.locator('.run-phase').innerText()).toBe('Stopping and keeping changes');
+    expect(await steer.isDisabled()).toBe(true);
+    await undo.click();
+    expect(await page.evaluate("so.calls('ai.stop')")).toEqual([['run_live', 'keep'], ['run_live']]);
+    await page.evaluate("so.editing('stopping')");
+    expect(await strip.locator('.run-phase').innerText()).toBe('Stopping and undoing changes');
+    expect(await strip.getByRole('button').count()).toBe(0);
+  });
+
+  it('stops an edit in another conversation and keeps its changes, going back to it (#6943)', async () => {
+    await page.evaluate("so.editing('running')");
+    await page.evaluate('so.otherThread()');
+    const strip = page.locator('.run-strip.elsewhere');
+    const names = async () => (await strip.getByRole('button').allInnerTexts()).map((t) => t.trim());
+    expect(await names()).toEqual(['Go to conversation', 'Stop and keep', 'Stop and undo']);
+    await page.evaluate("so.editing('running', { keeping: true })");
+    expect(await strip.locator('.run-phase').innerText()).toBe('Stopping in another conversation');
+    expect(await names()).toEqual(['Go to conversation', 'Stop and undo']);
+    await page.evaluate("so.editing('running')");
+    await strip.getByRole('button', { name: 'Stop and keep' }).click();
+    expect(await page.evaluate("so.calls('ai.stop')")).toEqual([['run_live', 'keep']]);
+    await expect.poll(() => page.evaluate("so.calls('ai.openConversation')")).toEqual([['c_r']]);
+  });
+
   it('offers each file a turn made with its name, format, size and Save…, as an answer and on a card (#1926)', async () => {
     await page.evaluate('so.madeFile(false)');
     const live = page.locator('[data-message-id="m_live"]');
@@ -560,11 +691,27 @@ describe.skipIf(!browserInstalled)('chat messages render only when they change (
     expect(await live.getByRole('button', { name: /^(Undo|Keep)/ }).count()).toBe(0);
     expect(await list.getByText('Applied', { exact: true }).count()).toBe(0);
     expect(await list.getByRole('button', { name: 'Open Home' }).count()).toBe(1);
-    await list.getByRole('button', { name: /^Home Page changed/ }).click();
-    expect(await list.getByRole('list', { name: 'What changed in Home' }).innerText()).toContain('Welcome home');
+    // Home changed one thing, so its row says it ("Title: “Home” → “Welcome home”") with nothing more to open (#6772).
+    expect(await list.getByRole('button', { name: /^Home / }).count()).toBe(0);
+    expect(await list.getByRole('listitem').filter({ hasText: 'Welcome home' }).innerText()).toContain('Title: “Home” → “Welcome home”');
     // The original is no longer listed. No dead link.
     expect(await live.locator('[data-turn-original]').textContent()).toContain('another conversation');
     expect(await live.getByRole('button', { name: 'Open original chat' }).count()).toBe(0);
+  });
+
+  it('opens a change that changed several things to a line for each (#4549)', async () => {
+    await page.evaluate('so.changed(true)');
+    const list = page.locator('[data-message-id="m_live"]').getByRole('group', { name: '2 changes' });
+    const home = list.getByRole('button', { name: /^Home Page changed/ });
+    await home.waitFor();
+    expect(await home.getAttribute('aria-expanded')).toBe('false');
+    await home.click();
+    expect(await home.getAttribute('aria-expanded')).toBe('true');
+    expect(await list.getByRole('list', { name: 'What changed in Home' }).getByRole('listitem').allTextContents()).toEqual([
+      'Title: “Home” → “Welcome home”',
+      'Description: “Old words” → “New words”'
+    ]);
+    expect(errors).toEqual([]);
   });
 
   it('lists each change of a turn with its diff and counts, undoes one on its own, and asks to keep them when asked to (#4549)', async () => {
@@ -576,15 +723,16 @@ describe.skipIf(!browserInstalled)('chat messages render only when they change (
     const counts = list.locator('.turn-changes-head .turn-counts');
     expect(await counts.locator('[aria-hidden="true"]').textContent()).toBe('+3−2');
     expect(await counts.locator('.sr-only').textContent()).toBe('3 lines added, 2 lines taken out');
-    const home = list.getByRole('button', { name: /^Home Page changed/ });
+    // Home changed one thing only: its row says what, with nothing more to open (#6772). Banner's code opens to its lines.
+    const homeRow = list.getByRole('listitem').filter({ hasText: 'Welcome home' });
+    expect(await homeRow.innerText()).toContain('Title: “Home” → “Welcome home”');
+    expect(await list.getByRole('button', { name: /^Home / }).count()).toBe(0);
     const banner = list.getByRole('button', { name: /^Banner Code component changed/ });
-    expect(await home.getAttribute('aria-expanded')).toBe('false');
+    expect(await banner.getAttribute('aria-expanded')).toBe('false');
     expect(await list.getByText('Applied', { exact: true }).count()).toBe(2);
-    // Opened, a change shows what changed in it: a property's before and after, or its code line by line.
-    await home.click();
-    expect(await home.getAttribute('aria-expanded')).toBe('true');
-    expect(await list.getByRole('list', { name: 'What changed in Home' }).innerText()).toBe('Title: “Home” → “Welcome home”');
+    // Opened, a change shows what changed in it: its code line by line.
     await banner.click();
+    expect(await banner.getAttribute('aria-expanded')).toBe('true');
     const code = list.getByRole('list', { name: 'Code changes in Banner' });
     expect(await code.getByRole('listitem').allTextContents()).toEqual([
       '−Taken out, line 2: 2two',
@@ -595,9 +743,10 @@ describe.skipIf(!browserInstalled)('chat messages render only when they change (
     expect(await list.getByRole('button', { name: 'Open Home' }).count()).toBe(1);
     expect(await list.getByRole('button', { name: 'Open Home' }).innerText()).toBe('Open');
 
-    // The newest step's Undo all is History's own Undo; the bulk action sits over the list, not in the card's foot.
-    expect(await live.locator('.result-foot').getByRole('button', { name: 'Undo all' }).count()).toBe(0);
-    await list.getByRole('button', { name: 'Undo all' }).click();
+    // The newest step's Undo all is History's own Undo; it sits once, in the card's row of actions (#6772).
+    const foot = live.locator('.result-foot');
+    expect(await live.getByRole('button', { name: 'Undo all' }).count()).toBe(1);
+    await foot.getByRole('button', { name: 'Undo all' }).click();
     await expect.poll(() => page.evaluate('so.calls("ai.undoTurn")')).toEqual([['run_live']]);
 
     // Undo on one change takes back that change only, checked against History as it stands.
@@ -610,7 +759,6 @@ describe.skipIf(!browserInstalled)('chat messages render only when they change (
     await page.evaluate(
       `so.history({ id: 'h_undo', label: 'Undo AI change: Home', source: 'manual', revertsItems: { runId: 'run_live', keys: [window.homeKey] } })`
     );
-    const homeRow = list.getByRole('listitem').filter({ has: page.getByRole('button', { name: /^Home Page changed/ }) });
     await homeRow.getByText('Undone', { exact: true }).waitFor();
     expect(await homeRow.getByRole('button', { name: 'Undo Home' }).count()).toBe(0);
     expect(await list.getByRole('button', { name: 'Undo Banner' }).count()).toBe(1);
@@ -627,14 +775,14 @@ describe.skipIf(!browserInstalled)('chat messages render only when they change (
     // Asked to keep AI changes, the change not undone waits to be kept or undone, on every card at once.
     await page.evaluate('so.askToKeep(true)');
     expect(await list.getByRole('button', { name: 'Keep Banner' }).count()).toBe(1);
-    expect(await list.getByRole('button', { name: 'Keep all' }).count()).toBe(1);
+    expect(await foot.getByRole('button', { name: 'Keep all' }).count()).toBe(1);
     expect(await list.getByText('Applied', { exact: true }).count()).toBe(0);
     // One change keeps its own key; Keep all keeps whatever is not undone, in one write, as History stands on the card.
     await list.getByRole('button', { name: 'Keep Banner' }).click();
     await expect
       .poll(() => page.evaluate('so.calls("project.keepAiTurnChanges")'))
       .toEqual([['h_live', ['siteorigin/components/cmp_banner.json'], 'w', '3:h_live,h_later,h_undo']]);
-    await list.getByRole('button', { name: 'Keep all' }).click();
+    await foot.getByRole('button', { name: 'Keep all' }).click();
     await expect
       .poll(() => page.evaluate('so.calls("project.keepAiTurnChanges")'))
       .toEqual([
@@ -643,7 +791,7 @@ describe.skipIf(!browserInstalled)('chat messages render only when they change (
       ]);
     await page.evaluate(`so.history(null, ['siteorigin/components/cmp_banner.json'])`);
     await list.getByText('Kept', { exact: true }).waitFor();
-    expect(await list.getByRole('button', { name: /^Keep/ }).count()).toBe(0);
+    expect(await live.getByRole('button', { name: /^Keep/ }).count()).toBe(0);
     // Off again, nothing waits: a change not kept reads as applied.
     await page.evaluate('so.askToKeep(false)');
     expect(await list.getByText('Kept', { exact: true }).count()).toBe(1);
@@ -777,10 +925,37 @@ describe.skipIf(!browserInstalled)('chat messages render only when they change (
     expect(await page.evaluate<string>('so.draft()')).toBe('A');
   });
 
+  it('shows elapsed seconds and explains the gap between a failed step and the next one', async () => {
+    await page.evaluate(`
+      so.patch({ aiRuns: { run_live: { workingSince: Date.now() - 53000 } } });
+      const chat = so.conv();
+      const last = chat.messages.at(-1);
+      const failed = { id: 'step_a', label: 'Checking a section', status: 'error' };
+      so.show({ ...chat, messages: [...chat.messages.slice(0, -1), { ...last, activities: [failed] }] });
+    `);
+    const status = page.locator('.run-strip .run-phase');
+    expect(await status.innerText()).toContain('Still working after a failed step');
+    const timer = status.getByRole('timer');
+    expect(await timer.innerText()).toMatch(/^Working for 5\ds$/);
+    const first = await timer.innerText();
+    const before = await renders();
+    await expect.poll(() => timer.innerText(), { timeout: 3500, interval: 100 }).not.toEqual(first);
+    expect(await renders()).toBe(before);
+    await page.evaluate(`
+      const chat = so.conv();
+      const last = chat.messages.at(-1);
+      const next = { id: 'step_b', label: 'Reading a page', status: 'running' };
+      so.show({ ...chat, messages: [...chat.messages.slice(0, -1), { ...last, activities: [...last.activities, next] }] });
+      so.patch({ aiRuns: { run_live: {} } });
+    `);
+    expect(await status.innerText()).toBe('Reading a page');
+    expect(await timer.count()).toBe(0);
+  });
+
   it('shows another thread’s request as running elsewhere, stopped and answered by going back to its thread (#1124, #1125)', async () => {
     expect(await page.locator('.run-strip').getAttribute('data-run-id')).toBe('run_live');
     // In its own thread it is stopped by its ID: a request that ended meanwhile is not followed by another being stopped.
-    await page.getByRole('button', { name: /Stop/ }).click();
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
     expect(await page.evaluate("so.calls('ai.stop')")).toEqual([['run_live']]);
     await page.evaluate('so.elsewhere()');
     // The note says where the request is and that it waits for an answer; this thread has no answer box of its own.
@@ -1064,6 +1239,32 @@ describe.skipIf(!browserInstalled)('chat messages render only when they change (
     const layers = /^@layer [\w, ]+;$/m.exec(readFileSync(resolve('src/renderer/src/styles/index.css'), 'utf8'))?.[0] ?? '';
     await page.addStyleTag({ content: [layers, ...sheets].join('\n') });
   };
+
+  for (const width of [260, 300])
+    it(`keeps a paused edit's two stops whole under its words in a ${width}px chat (#6943)`, async () => {
+      await loadChatStyles();
+      await page.setViewportSize({ width, height: 800 });
+      await page.evaluate("so.ask(); so.editing('awaiting-input')");
+      const strip = page.locator('.run-strip.asking');
+      await strip.waitFor();
+      type Side = { left: number; right: number; top: number; bottom: number; cut: boolean };
+      const at = await page.evaluate<{ strip: number; phase: Side; keep: Side; undo: Side }>(`(() => {
+        const el = document.querySelector('.run-strip.asking');
+        const box = (s) => {
+          const n = el.querySelector(s);
+          const b = n.getBoundingClientRect();
+          return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, cut: n.scrollWidth > n.clientWidth + 0.5 };
+        };
+        return { strip: el.getBoundingClientRect().right, phase: box('.run-phase'), keep: box('.run-keep'), undo: box('.run-stop') };
+      })()`);
+      expect(await strip.locator('.run-phase').innerText()).toBe('Paused');
+      expect(at.phase.cut).toBe(false);
+      for (const stop of [at.keep, at.undo]) {
+        expect(stop.cut).toBe(false);
+        expect(stop.right).toBeLessThanOrEqual(at.strip + 0.5);
+        expect(stop.top).toBeGreaterThanOrEqual(at.phase.bottom - 0.5);
+      }
+    });
 
   // What each command does wraps in its column at the chat's narrowest rather than being cut short (#5432): the menu is
   // as wide as the composer, a little under the chat panel's 300px least and 320px default.
@@ -2390,6 +2591,43 @@ describe.skipIf(!browserInstalled)('chat messages render only when they change (
     expect(await page.evaluate("so.calls('ai.send')")).toEqual([]);
   });
 
+  it('shows the whole proposed story as plain text alongside the real removal list before approval', async () => {
+    await loadChatStyles();
+    await page.setViewportSize({ width: 280, height: 660 });
+    const sample = 'A long proposed paragraph including <b>markup</b> and ' + 'W'.repeat(140);
+    const question = {
+      text: 'Replace the text and remove 2 layers?',
+      own: true,
+      proposedCopy: [
+        { label: 'Paragraph', text: sample },
+        { label: 'Separate text', text: '' }
+      ],
+      detail: 'About, Name\nAbout, Role',
+      choices: ['Keep original text', 'Replace text']
+    };
+    await page.evaluate(`so.askWith(${JSON.stringify(question)})`);
+    const card = page.locator('.question-card');
+    await card.waitFor();
+    expect(await card.locator('.question-copy p').textContent()).toBe(sample);
+    expect(await card.locator('.question-copy b').count()).toBe(0);
+    expect(await card.locator('.question-copy em').textContent()).toBe('This text will be cleared.');
+    expect(await card.locator('.question-detail').isVisible()).toBe(false);
+    await card.locator('summary').press('Enter');
+    expect(await card.locator('.question-detail').isVisible()).toBe(true);
+    expect(await card.locator('.question-detail').textContent()).toBe(question.detail);
+    expect(
+      await page.evaluate<boolean>(`(() => {
+      const card = document.querySelector('.question-card');
+      return card.scrollWidth <= card.clientWidth;
+    })()`)
+    ).toBe(true);
+    const keep = card.getByRole('button', { name: 'Keep original text', exact: true });
+    await keep.focus();
+    await keep.press('Enter');
+    await page.waitForFunction("so.calls('ai.answer').length === 1");
+    expect(await page.evaluate("so.calls('ai.answer')")).toEqual([['run_live', 'q1', 'Keep original text']]);
+  });
+
   it('shows a described choice as its label over a muted line, and answers with the label in one click or key (#2537)', async () => {
     const question = {
       text: 'How should the case studies be set up?',
@@ -2456,6 +2694,34 @@ describe.skipIf(!browserInstalled)('chat messages render only when they change (
     await retry.click();
     await expect.poll(() => page.evaluate('so.draft()')).toBe('And the last one?');
     expect(await page.evaluate("so.calls('ai.send')")).toEqual([]);
+  });
+
+  it('keeps a failed replacement separate from the site and composer, with a plain copy action', async () => {
+    const text = '**Next steps**\n\n[Meet us](https://example.com/)';
+    await page.evaluate("so.ended('failed')");
+    await page.evaluate("so.setDraft('c_r', 'My next request')");
+    await page.evaluate(
+      `so.result({ status: 'failed', ask: false, summary: 'The project was restored.', replacementDraft: ${JSON.stringify(text)} })`
+    );
+    const card = page.locator('[data-message-id="m_live"] .result-card');
+    const draft = card.locator('.result-draft');
+    expect(await draft.locator('p').textContent()).toBe(text);
+    expect(await draft.locator('a, strong').count()).toBe(0);
+    expect(await draft.innerText()).toContain('wasn’t saved to the site');
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: async (value: string) => Object.assign(globalThis, { copiedDraft: value }) },
+        configurable: true
+      });
+    });
+    await draft.getByRole('button', { name: 'Copy draft' }).click();
+    expect(await page.evaluate('window.copiedDraft')).toBe(text);
+    expect(await page.evaluate('so.draft()')).toBe('My next request');
+    expect(await page.evaluate("so.calls('ai.send')")).toEqual([]);
+    for (const result of [{ status: 'failed', ask: true }, { status: 'cancelled' }, { status: 'completed' }, { status: 'conflicted' }]) {
+      await page.evaluate(`so.result({ ask: false, summary: 'Ended.', replacementDraft: 'Unexpected', ...${JSON.stringify(result)} })`);
+      expect(await draft.count()).toBe(0);
+    }
   });
 
   it('offers the billing page, not a rewrite of the request, when the account has no credit (#3388)', async () => {

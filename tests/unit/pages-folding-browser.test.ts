@@ -40,6 +40,8 @@ const BRIDGE = `
   const any = (path) => new Proxy(function () {}, {
     get: (_, key) => (key === 'then' || typeof key === 'symbol' ? undefined : any(path ? path + '.' + key : key)),
     apply: (_, __, args) => {
+      // No picture of a layout's section: the form shows its sketch.
+      if (path === 'app.packPreview') return Promise.resolve(null);
       if (path !== 'project.apply') return any('');
       window.calls.push(args[0]);
       const reorder = args[0].operations.find((o) => o.type === 'page.reorder');
@@ -618,8 +620,8 @@ describe.skipIf(!browserInstalled)('folding subpages in Pages (#2538)', { timeou
       }));
 
   const menuBoxes = (page: Page) => ({
-    header: page.getByRole('checkbox', { name: 'Add to header menu', exact: true }),
-    footer: page.getByRole('checkbox', { name: 'Add to footer links', exact: true })
+    header: page.getByRole('checkbox', { name: 'Header menu', exact: true }),
+    footer: page.getByRole('checkbox', { name: 'Footer links', exact: true })
   });
   const openNewPage = async (page: Page) => {
     await page.evaluate(`window.dispatchEvent(new Event('builder-add-page'))`);
@@ -652,7 +654,7 @@ describe.skipIf(!browserInstalled)('folding subpages in Pages (#2538)', { timeou
     withPanel(async (page) => {
       await openNewPage(page);
       const boxes = menuBoxes(page);
-      const inSection = page.getByRole('checkbox', { name: /Add to header menu/ });
+      const inSection = page.getByRole('checkbox', { name: 'Header menu', exact: true });
       await boxes.footer.uncheck();
       await page.getByLabel('Inside').selectOption(idOf('About'));
       expect(await boxes.footer.count()).toBe(0);

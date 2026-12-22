@@ -16,15 +16,20 @@ import {
   localEndpoint,
   localCheckRecorder,
   getKey,
-  savedAutoAlt
+  savedAutoAlt,
+  recentsToFind,
+  recentsToTeach
 } from '../settings';
 import { SiteOriginAdapter } from '@agent/siteorigin';
 import { SITEORIGIN_AI_MODEL } from '@shared/siteorigin-ai';
 import { localServerKey } from '@shared/local';
 import type { Recipient } from '@shared/turn-model';
+import type { OpenedAdapter } from '@agent/orchestrator-shared';
+import { bindDeviceAdviser } from '../device-advice';
 import type { FrontierProvider } from '@shared/ai-routing';
 import { type RouteOptions, offeredTiers } from '@agent/routing';
-import { onDeviceModels } from '../on-device';
+import { chatDevice, editorDevice, onDeviceModels, personalizeDevice } from '../on-device';
+import { studentModel } from '@shared/ai-students';
 import { LocalAdapter, openLocalAdapter, listedProblem, listLocalModels } from '@agent/local';
 import { modelCopyOfLibraryImage, coverCopyInWorker } from '../project/assets';
 import { createImageDescriber, SETTINGS_CHANGED } from '../image-describer';
@@ -32,6 +37,7 @@ import { createAutoAlt } from '../auto-alt';
 import { createBundledModel } from '../bundled-model';
 import { createPersonalizer } from '../personalize';
 import { createStartupChat } from '../startup-chat';
+import { startupProjectTool } from '../startup-project-tool';
 import { startupHelpTools } from '../startup-help-tools';
 import { MOVED as STARTUP_MODEL_MOVED } from '../startup-chat-model';
 import { designCoverTool } from '../startup-cover-tool';
@@ -92,6 +98,35 @@ export const siteOriginOptions = (signal?: AbortSignal) => {
   return { origin: siteOriginOrigin(), auth: siteOriginSession().auth, fetch: gated, onCheck: recordSiteOriginCheck };
 };
 
+/**
+ * Open only the adviser named at launch, with the opt-in session's separate credential.
+ */
+export async function teacherConsultant(signal?: AbortSignal) {
+  const endpoint = learning?.teacher ? learning.teacherConsultant : null;
+  const teacherLimits = learning?.teacherLimits;
+  if (!endpoint || !teacherLimits) return { error: 'This launch records no runs with frontier access.' };
+  const s = (await loadSettings()).settings.ai;
+  if (!aiFeaturesOn || !s.enabled || signal?.aborted) return { error: AI_OFF };
+  if (endpoint.host === 'openai') {
+    const { openAstraConsultant } = await import('@agent/openai');
+    return { adapter: openAstraConsultant(endpoint.key, teacherLimits, deadlineFetch), provider: 'openai' as const, model: endpoint.model };
+  }
+  const adapter = new LocalAdapter(
+    { baseURL: endpoint.baseURL, model: endpoint.model, apiKey: endpoint.key, allowRemote: true, toolMode: 'native' },
+    { fetch: deadlineFetch, teacherLimits }
+  );
+  return { adapter, provider: 'local' as const, model: endpoint.model, standIn: { host: endpoint.host, model: endpoint.model } };
+}
+
+/** A direct local edit can use only the author's saved OpenAI key, independent of routing and teaching. */
+export const deviceAdviser = (device: OpenedAdapter) =>
+  bindDeviceAdviser(device, {
+    editor: editorDevice,
+    allowed: () => !learning?.teacher && aiFeaturesOn && net.isOnline(),
+    readKey: async () => ((await aiFeaturesOff()) ? null : getKey('openai')),
+    fetch: deadlineFetch
+  });
+
 export async function orchestratorAdapter(signal?: AbortSignal) {
   return orchestratorDeps.adapter(signal);
 }
@@ -102,17 +137,18 @@ export const orchestratorDeps = {
     // Every request reaches a provider through here (chat, a collaborator's, a code fix): none while AI is off.
     if (!aiFeaturesOn || !s.enabled) return { error: AI_OFF, repair: 'settings' };
     // A teacher launch (#4919) sends only to its teacher, opened here and nowhere else, so only its runs teach
-    // (teacherFor). Not the Welcome chat, a code fix or a request for any other model: none of them would be recorded as
+    // (teacherFor). A code fix or a request for any other model cannot be recorded as
     // teaching, and an AI driving the launch is told so rather than having them answered by another model.
     const teaching = teacherRecipient();
     if (teaching) {
       const endpoint = learning?.teacherEndpoint;
-      if ('error' in teaching || !endpoint) return { error: 'error' in teaching ? teaching.error : TEACHER_ONLY };
+      const teacherLimits = learning?.teacherLimits;
+      if ('error' in teaching || !endpoint || !teacherLimits) return { error: 'error' in teaching ? teaching.error : TEACHER_ONLY };
       if (want?.provider !== 'local' || want.localServer !== teaching.localServer || want.model !== endpoint.model)
         return { error: TEACHER_ONLY };
       const adapter = new LocalAdapter(
         { baseURL: endpoint.baseURL, model: endpoint.model, apiKey: endpoint.key, allowRemote: true, toolMode: 'native' },
-        deadlineFetch ? { fetch: deadlineFetch } : {}
+        { fetch: deadlineFetch, teacherLimits }
       );
       return {
         adapter,
@@ -123,12 +159,18 @@ export const orchestratorDeps = {
       };
     }
     // The conversation's own model (#3393), or the default model for a request that names none.
+    // In particular, a code repair with the offline default must never fall through to a saved provider.
+    if (!want && !pinned && s.routing === 'fixed' && s.editorModel)
+      return editorDevice.forChat(s.editorModel, studentModel(s.editorModel), s.editorThinking !== false);
     const provider = want?.provider ?? s.provider;
     if (!provider) return { error: 'Choose an AI provider in Settings to use the assistant.', repair: 'settings' };
     // The free tier needs no key: its session is asked for by the first request, not here.
     if (provider === 'siteorigin') return { adapter: new SiteOriginAdapter(siteOriginOptions()), model: SITEORIGIN_AI_MODEL.id, provider };
     if (provider === 'local') {
-      if (want?.onDevice) return onDeviceModels.forChat(want.onDevice, want.model);
+      if (want?.onDevice) {
+        const device = pinned ? onDeviceModels : chatDevice();
+        return device.forChat(want.onDevice, want.model, want.deviceThinking);
+      }
       const epoch = localCheckEpoch();
       // The same reading of Settings as the provider: a model chosen meanwhile is the next request's. With none
       // chosen, the server's first model takes the request, and the turn says so.
@@ -189,14 +231,15 @@ export const orchestratorDeps = {
  * a local model loaded by SiteOrigin Studio, independent of any server in Settings; and
  * the frontier model Settings name for routing, once its provider has a key. Nothing is asked of any server here.
  */
-export async function routeOptions(): Promise<RouteOptions> {
+export async function routeOptions(editor = true): Promise<RouteOptions> {
   const s = (await loadSettings()).settings.ai;
   if (!aiFeaturesOn || !s.enabled) return offeredTiers({ on: false, local: null, frontier: { provider: null, model: null, key: false } });
   const key = s.frontier ? await getKey(s.frontier).catch(() => null) : null;
   return offeredTiers({
     on: true,
     offline: !net.isOnline(),
-    local: onDeviceModels.target,
+    local: editor ? chatDevice().target : onDeviceModels.target,
+    editorThinking: editor && !!editorDevice.target && s.editorThinking !== false,
     frontier: { provider: s.frontier, model: s.frontier ? s.models[s.frontier] : null, key: !!key }
   });
 }
@@ -205,9 +248,16 @@ export async function routeOptions(): Promise<RouteOptions> {
  * The model a request that names none goes to (#5169): the provider Settings name and, for a local server, its address
  * and the model chosen there (the server's first one when none is). Null while AI features are off or none is set up.
  */
-export async function defaultRecipient(): Promise<Recipient | null> {
+export async function defaultRecipient(editor = true): Promise<Recipient | null> {
   const s = (await loadSettings()).settings.ai;
   if (!aiFeaturesOn || !s.enabled || !s.provider) return null;
+  if (editor && s.routing === 'fixed' && s.editorModel)
+    return {
+      provider: 'local',
+      model: studentModel(s.editorModel),
+      onDevice: s.editorModel,
+      ...(s.editorThinking === false ? {} : { deviceThinking: true as const })
+    };
   // The model Settings name for it now, so a change in Settings meanwhile never redirects a request still waiting.
   if (s.provider !== 'local') return { provider: s.provider, model: s.models[s.provider] || null };
   const endpoint = await localEndpoint(s);
@@ -316,8 +366,8 @@ controller.autoAlt = autoAlt;
 export const refreshAutoAlt = () => void autoAlt.refresh().catch(() => undefined);
 
 /**
- * The model bundled with the app (#128): unavailable until the process that runs it attaches itself. Personalize with
- * AI (#4996) drafts with it alone, while AI features are on.
+ * The model bundled with the app (#128): unavailable until the process that runs it attaches itself. Welcome's
+ * chat runs on it.
  */
 export const bundledModel = createBundledModel();
 bundledModel.attach(onDeviceModels);
@@ -325,8 +375,11 @@ bundledModel.attach(onDeviceModels);
 if (automated && !app.isPackaged && process.env.SITEORIGIN_TEST_DEVICE === '1')
   (globalThis as Record<symbol, unknown>)[Symbol.for('siteorigin.test.device')] = onDeviceModels;
 bundledModel.subscribe((status) => controller.send('ai:bundledModel', status));
+/** Personalize with AI (#4996) drafts on this computer alone: with the offline editor, or the bundled model (#6993). */
+const personalizeModel = createBundledModel();
+personalizeModel.attach(personalizeDevice);
 export const personalizer = createPersonalizer({
-  model: bundledModel,
+  model: personalizeModel,
   aiOn: async () => !(await aiFeaturesOff()),
   progress: (p) => controller.send('ai:personalizeProgress', p)
 });
@@ -337,15 +390,23 @@ export const startupDesigns = async () => ({ view: await themeCatalogueService()
  * The startup chat (#5337): Welcome's assistant for choosing a design to start a new site from, with no project open.
  * The bundled model while it is ready, else the model Settings give the assistant, or the one chosen for it alone. A
  * model that can see pictures may also look at a design's cover (#5338), as the gallery shows it. Every model can look
- * in Studio Help (#5814).
+ * in Studio Help (#5814), and through the recent projects Welcome lists, to open one (#6720).
  */
 export const startupChat = createStartupChat({
   bundled: bundledModel,
+  teaching: () => {
+    const recipient = teacherRecipient();
+    if (!recipient) return null;
+    if ('error' in recipient) return recipient.error;
+    if (!learning?.teachesWelcome || !learning.teacherEndpoint) return TEACHER_ONLY;
+    const { host, model } = learning.teacherEndpoint;
+    return { recorder: learning, endpoint: { host, model }, projects: recentsToTeach };
+  },
   aiOn: async () => !(await aiFeaturesOff()),
   projectOpen: () => !!controller.session || controller.openingKey !== null || controller.remote.active,
   routing: async () => (await loadSettings()).settings.ai.routing,
-  defaultRecipient,
-  routes: routeOptions,
+  defaultRecipient: () => defaultRecipient(false),
+  routes: () => routeOptions(false),
   offline: () => !net.isOnline(),
   open: (want, signal) => orchestratorDeps.adapter(signal, want, true),
   localServer: async () => localServerKey((await localEndpoint((await loadSettings()).settings.ai)).baseURL),
@@ -364,7 +425,9 @@ export const startupChat = createStartupChat({
       cataloguePreviews: (sha256) => catalogueImagesService().previews(sha256),
       coverCopy: coverCopyInWorker
     }),
-    ...startupHelpTools({ help, locale: editorLocale })
+    ...startupHelpTools({ help, locale: editorLocale }),
+    // Welcome's recent projects, to find one by name and open it (#6720).
+    startupProjectTool({ projects: recentsToFind })
   ]
 });
 

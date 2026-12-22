@@ -10,7 +10,7 @@ import { placeGhost } from './ghost.js';
 import { handlePartsReport, handleRowsReport, layoutReport, spacingOf } from './spacing.js';
 import { marginCollapse } from './collapse.js';
 import { keepInView, sampleSelection } from './keep-in-view.js';
-import { nearbyBoxes, ownBoxes } from './nearby.js';
+import { marginNearby, nearbyBoxes, ownBoxes } from './nearby.js';
 import { retryScroll, settleShown } from './scroll-to.js';
 import { placeReveal, reconcileReveal, revealRoots } from './reveal.js';
 import { reconcileHidden } from './hidden-reveal.js';
@@ -116,12 +116,38 @@ function collapseOf(el) {
   }
 }
 
+/** On a button with no link while it is selected itself: the editor's rings are drawn around it, not its dashes. */
+export const UNLINKED_SELECTED = 'data-so-unlinked-selected';
+/**
+ * Marks the buttons with no link that the selection's rings are drawn around: one selected itself, or one that is all a
+ * code placement shows. One inside a larger selection keeps its dashes. `els` are the selected elements, `boxes` theirs.
+ */
+function markUnlinked(els, boxes) {
+  const want = new Set();
+  els.forEach((el, i) => {
+    const own = ownBoxOf(el);
+    // Through the prototype: a form's control named "hasAttribute" would hide the form's own.
+    if (!Element.prototype.hasAttribute.call(own, 'data-so-unlinked')) return;
+    if (own !== el) {
+      // A code placement showing more beside the button: its rings are around all of it.
+      const a = boxes[i];
+      const b = rectOf(own, true);
+      if (!a || !b || a.x !== b.x || a.y !== b.y || a.width !== b.width || a.height !== b.height) return;
+    }
+    want.add(own);
+  });
+  // Any other element with the mark: the last selection's, or a copy made of a marked one (a duplicate's stand-in).
+  for (const el of document.querySelectorAll(`[${UNLINKED_SELECTED}]`)) if (!want.has(el)) el.removeAttribute(UNLINKED_SELECTED);
+  for (const el of want) if (!el.hasAttribute(UNLINKED_SELECTED)) el.setAttribute(UNLINKED_SELECTED, '');
+}
+
 export function sendRects() {
   const t0 = bridge.timeRects ? performance.now() : 0;
   const selEls = bridge.selected ? findAll(bridge.selected) : [];
   // Only what the page shows: a selection in a closed disclosure's body has no box, rather than one over what follows
   // the disclosure (#6423).
   const selBoxes = selEls.map((el) => rectOf(el, true));
+  markUnlinked(selEls, selBoxes);
   sampleSelection(selEls, selBoxes);
   const sel = selBoxes.filter(Boolean);
   // Each selected element with no size (an empty container, a wrapper with nothing in it) is reported where it sits,
@@ -245,6 +271,10 @@ export function sendRects() {
   // picture still leaves it seen. Measured on its first box, as the grip and the spacing handles are.
   const selWords = bridge.mode === 'edit' && first >= 0 && bridge.selected.slot === undefined;
   const selNearby = selWords ? nearbyBoxes(selEls[first], selBoxes[first], false) : [];
+  // The lines its margin handles keep off (#6725): as far out as they reach, around the box they are drawn on (a code
+  // placement's root, from which its other roots are beside it too).
+  const rootBox = boxEl && boxEl !== selEls[first] ? rectOf(boxEl, true) : null;
+  const marginNear = selWords && box ? marginNearby(rootBox ? boxEl : selEls[first], rootBox || selBoxes[first], box.margin) : [];
   const selWithin = selWords ? ownBoxes(selEls[first], selBoxes[first], false) : [];
   const report = {
     selected: [...sel, ...anchors],
@@ -255,6 +285,7 @@ export function sendRects() {
     ...(nearby.length ? { nearby } : {}),
     ...(within.length ? { within } : {}),
     ...(selNearby.length ? { selNearby } : {}),
+    ...(marginNear.length ? { marginNearby: marginNear } : {}),
     ...(selWithin.length ? { selWithin } : {}),
     revealed: rev,
     spacing,
@@ -272,6 +303,8 @@ export function sendRects() {
       width: innerWidth,
       height: innerHeight,
       scrollY,
+      // How far down the page goes: a comparison of two pages follows one by how far through it is (#6763).
+      docHeight: document.documentElement.scrollHeight,
       ...(bridge.renderBroken ? { broken: true } : {}),
       // Where Design Variations put it to follow another artboard (#5175), not scrolled by the author here.
       ...(bridge.followedTo !== null && scrollY === bridge.followedTo ? { followed: true } : {})

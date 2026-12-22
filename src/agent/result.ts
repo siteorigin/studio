@@ -7,7 +7,7 @@ import type { DesignDirection, EditorOpening, FieldLocation } from '@shared/api'
 import type { HelpSource } from '@shared/help-docs/ref';
 import type { EditOperation, ToolError, ToolErrorCode } from '@shared/ops';
 import type { StartupBrief } from '@shared/startup-brief';
-import type { RecommendedDesign } from '@shared/startup-chat';
+import type { RecommendedDesign, StartupChatProject } from '@shared/startup-chat';
 import type { ToolImage } from './types';
 
 export type { ToolError, ToolErrorCode };
@@ -40,6 +40,11 @@ interface Landed {
   recommendations?: RecommendedDesign[];
   /** The brief recommend_designs was given beside them (#5341), as it may be kept. */
   startupBrief?: StartupBrief;
+  /**
+   * The projects find_projects found on Welcome's recent list (#6720), for the startup chat's answer to offer, and the
+   * one it is to open when the author asked for it and exactly one was found, its folder there.
+   */
+  foundProjects?: { found: StartupChatProject[]; open?: StartupChatProject };
   /** The page open_page resolved, for the editor to show (#1357). Nothing in the site changes. */
   openPage?: string;
   /** The entry, section or editor view open_in_editor resolved, for the editor to show (#1406). Nothing in the site changes. */
@@ -53,12 +58,16 @@ interface Landed {
   image?: ToolImage;
 }
 
+/** What a call that failed changed before it did, and left in the project: the fonts added ahead of a refused batch. */
+type LeftBehind = Pick<Landed, 'mutated' | 'ops' | 'results'>;
+
 /**
  * What a tool's handler returns. `content` is the tool's own fields on success, or the failure; either may name the
  * revision it reflects (a change names the one it made), and executeTool gives the rest the revision the call read.
  */
 export type ToolOutcome =
-  ({ ok: true; content: Record<string, unknown> } & Landed) | { ok: false; content: { revision?: number; error: ToolError } };
+  | ({ ok: true; content: Record<string, unknown> } & Landed)
+  | ({ ok: false; content: { revision?: number; error: ToolError } } & LeftBehind);
 
 /** An outcome whose content is the whole result the model sees; its `ok` is always the result's. */
 export interface ResultOutcome extends Landed {
@@ -89,13 +98,14 @@ const RECOVERABLE: Record<ToolErrorCode, boolean> = {
 export function toolError(
   code: ToolErrorCode,
   message: string,
-  opts: { details?: unknown; recoverable?: boolean; revision?: number } = {}
+  opts: { details?: unknown; recoverable?: boolean; revision?: number; author?: string } = {}
 ): Extract<ToolOutcome, { ok: false }> {
   const error: ToolError = {
     code,
     message,
     recoverable: opts.recoverable ?? RECOVERABLE[code],
-    ...(opts.details !== undefined ? { details: opts.details } : {})
+    ...(opts.details !== undefined ? { details: opts.details } : {}),
+    ...(opts.author !== undefined ? { author: opts.author } : {})
   };
   return { ok: false, content: { ...(opts.revision !== undefined ? { revision: opts.revision } : {}), error } };
 }
@@ -109,11 +119,18 @@ export function applyFailure(res: { revision: number; error?: ToolError }, also?
   return { ok: false, content: { revision: res.revision, error: also ? { ...error, message: `${error.message} ${also}` } : error } };
 }
 
+/** The failure `outcome` of a call whose changes `ops` had landed by then and stay: the run answers for them too. */
+export const leaving = (outcome: ToolOutcome, ops: EditOperation[]): ToolOutcome =>
+  ops.length ? { ...outcome, mutated: true, ops, results: ops.map(() => ({})) } : outcome;
+
 /** The outcome with its whole result: `revision` is the one the call read, where the outcome does not name its own. */
 export function stamp(outcome: ToolOutcome | ResultOutcome, revision: number): ResultOutcome {
   const { ok: _ok, revision: own, error, ...fields } = outcome.content as Record<string, unknown> & { error?: ToolError };
   const at = typeof own === 'number' ? own : revision;
-  if (!outcome.ok) return { ok: false, content: { ok: false, revision: at, error: error! } };
+  if (!outcome.ok) {
+    const left = outcome.mutated ? { mutated: true, ops: outcome.ops ?? [], results: outcome.results ?? [] } : {};
+    return { ok: false, content: { ok: false, revision: at, error: error! }, ...left };
+  }
   // The envelope's own fields are never a tool's: a tool's `error` or `ok` would contradict it.
   return { ...outcome, ok: true, content: { ok: true, revision: at, ...fields } };
 }
@@ -200,6 +217,10 @@ export function serializeResult(result: ToolResult | UnrevisedResult, tool = '',
     how = applied
       ? 'The change was applied: only this report of it was cut. Do not send the call again; read what it changed to see the rest.'
       : (MORE[tool] ?? 'Ask for less (one item or a narrower range) to see the rest.');
+    if (!applied && tool === 'read_project' && 'catalogue' in fields)
+      how = Array.isArray(fields.pages)
+        ? 'Read sections ["catalogue"] on its own for the theme index. Read the other sections separately.'
+        : 'Use search_components with specific keywords, then read_component with the matching ID. The ["catalogue"] section has no offset.';
   } else {
     const { details, ...error } = result.error;
     // What went wrong comes first, so a message too long to sit beside anything else keeps its start.

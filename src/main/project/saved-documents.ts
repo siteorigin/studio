@@ -27,6 +27,7 @@ import { HANDOVER_FILE } from '@shared/handover-note';
 import { TASKS_FILE } from '@shared/tasks';
 import { collectionPathOf } from './documents';
 import type { HistoryFile } from './session-types';
+import { sha } from './fsutil';
 
 /** The record's file in the project's local folder. */
 export const SAVED_DOCUMENTS_FILE = 'saved-documents.json';
@@ -66,8 +67,23 @@ export function isRecordedPath(path: string): boolean {
 export interface SavedDocuments {
   /** The project's revision as it was written. */
   revision: number;
-  /** The revision History's file was last written at as the record was written (HistoryFile.revision, #6532). */
-  listed: number;
+  /** The revision History's file was last written at as the record was written (HistoryFile.revision, #6532), or null for none. */
+  listed: number | null;
+  /**
+   * In a session that opened without History's file (#6424), the revision of the one that may come back, or null: found at
+   * just that revision it is the project's again, though the session has written later ones since.
+   */
+  awaited: number | null;
+  /**
+   * In a session that opened with no list any was known of, the recorded documents it removed, or null in any other: a list
+   * that comes tells of every other document missing, as one whose file had yet to come too.
+   */
+  removed: string[] | null;
+  /**
+   * The documents that records which came back in this one's place name, and the project has not: each with the hash of its
+   * text. Opening keeps that text as a saved copy once it is there (cameBack), and decides nothing else by it.
+   */
+  came: Record<string, string>;
   /** The IDs of History's applied steps as it was written, oldest first. */
   applied: string[];
   /** The siteorigin command-line tool's last change as it was written (its journal's last transaction), if any. */
@@ -81,12 +97,22 @@ export function savedDocumentsOf(
   hashes: ReadonlyMap<string, string>,
   history: HistoryFile,
   revision: number,
-  listed: number,
+  listed: number | null,
+  awaited: number | null,
+  removed: string[] | null,
+  came: Record<string, string>,
   cli: string | null
 ): SavedDocuments {
   const docs: Record<string, string> = {};
   for (const path of [...hashes.keys()].filter(isRecordedPath).sort()) docs[path] = hashes.get(path)!;
-  return { revision, listed, applied: history.entries.slice(0, history.cursor).map((e) => e.id), cli, docs };
+  return { revision, listed, awaited, removed, came, applied: history.entries.slice(0, history.cursor).map((e) => e.id), cli, docs };
+}
+
+/** `raw` as documents' paths, each with the hash of its text, or null when it is not that. */
+function hashesOf(raw: unknown): Record<string, string> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const good = Object.entries(raw).every(([path, hash]) => isRecordedPath(path) && typeof hash === 'string' && HASH.test(hash));
+  return good ? { ...(raw as Record<string, string>) } : null;
 }
 
 /** The record stored as `text`, or null when there is none or it is not one this app wrote. */
@@ -98,26 +124,77 @@ export function readSavedDocuments(text: string | null | undefined): SavedDocume
   } catch {
     return null;
   }
-  const { revision, listed, applied, cli, docs } = (raw ?? {}) as Partial<Record<keyof SavedDocuments, unknown>>;
-  for (const r of [revision, listed]) if (!Number.isSafeInteger(r) || (r as number) < 0) return null;
+  const { revision, listed, awaited, removed, came, applied, cli, docs } = (raw ?? {}) as Partial<Record<keyof SavedDocuments, unknown>>;
+  const whole = (r: unknown): r is number => Number.isSafeInteger(r) && (r as number) >= 0;
+  if (!whole(revision) || ![listed, awaited].every((r) => r === null || whole(r))) return null;
   if (!Array.isArray(applied) || !applied.every((id) => typeof id === 'string')) return null;
+  if (removed !== null && !(Array.isArray(removed) && removed.every((path) => typeof path === 'string'))) return null;
   if (cli !== null && typeof cli !== 'string') return null;
-  if (!docs || typeof docs !== 'object' || Array.isArray(docs)) return null;
-  const kept: Record<string, string> = {};
-  for (const [path, hash] of Object.entries(docs as Record<string, unknown>)) {
-    if (!isRecordedPath(path) || typeof hash !== 'string' || !HASH.test(hash)) return null;
-    kept[path] = hash;
-  }
-  return { revision: revision as number, listed: listed as number, applied: applied as string[], cli: cli as string | null, docs: kept };
+  const kept = hashesOf(docs);
+  const others = hashesOf(came);
+  if (!kept || !others) return null;
+  return {
+    revision,
+    listed: listed as number | null,
+    awaited: awaited as number | null,
+    removed: removed as string[] | null,
+    came: others,
+    applied: applied as string[],
+    cli: cli as string | null,
+    docs: kept
+  };
+}
+
+/**
+ * The revision of the latest list the project is known to have had, or -1 for none: the awaited one is, while an earlier
+ * list it took the place of is back instead of it.
+ */
+export function latestListed(record: SavedDocuments | null): number {
+  return Math.max(record?.listed ?? -1, record?.awaited ?? -1);
 }
 
 /**
  * Whether History's file, read as written at revision `listed` (historyRevision), is an earlier list than the one the
  * record was written after (#6532): one a sync has not caught up with yet, say. Every write of History's file records
- * the project's revision as it stands, which never goes back, so only an earlier list was written at an earlier one.
+ * the project's revision as it stands, which never goes back, so only an earlier list was written at an earlier one. The
+ * one a session that opened without a list was waiting for (`awaited`, #6424) is the project's whenever it comes back.
  */
 export function historyBehind(record: SavedDocuments | null, listed: number): boolean {
-  return !!record && listed < record.listed;
+  return listed < latestListed(record) && listed !== record?.listed && listed !== record?.awaited;
+}
+
+/**
+ * Whether it is one the project goes on from all the same though a later one is known: that one may come back in turn,
+ * at this opening or any after it, until a list later still is written.
+ */
+export function laterAwaited(record: SavedDocuments | null, listed: number): boolean {
+  return listed < latestListed(record) && !historyBehind(record, listed);
+}
+
+/** Whether `history`, at `revision`, is the very list the record was written beside: the same steps applied in it too. */
+export function listedBeside(record: SavedDocuments, history: HistoryFile, revision: number | null): boolean {
+  const applied = history.entries.slice(0, history.cursor).map((e) => e?.id);
+  return revision === record.listed && applied.length === record.applied.length && applied.every((id, i) => id === record.applied[i]);
+}
+
+/**
+ * Whether `history` has none of the steps the record was written after, in a record of a session no list was known of:
+ * it is another's then, whatever else came with it. One with a later save of the project's own has them, or most.
+ */
+export function strangerTo(record: SavedDocuments, history: HistoryFile): boolean {
+  const steps = new Set(history.entries.map((e) => e?.id));
+  return !!record.removed && steps.size > 0 && record.applied.length > 0 && !record.applied.some((id) => steps.has(id));
+}
+
+/**
+ * As expectedDocuments, for a list that knows nothing of the steps the record was written after (lost, and back since, or
+ * null for none there): those the record names, and where no list was known of before (`removed`), any other this one has.
+ */
+export function expectedBeside(record: SavedDocuments, history: HistoryFile | null): Map<string, string> {
+  const out = history && record.removed ? expectedDocuments(null, history) : new Map<string, string>();
+  for (const path of record.removed ?? []) out.delete(path);
+  for (const [path, hash] of Object.entries(record.docs)) out.set(path, hash);
+  return out;
 }
 
 /**
@@ -160,7 +237,35 @@ export function expectedDocuments(record: SavedDocuments | null, history: Histor
 /** The command-line tool's journal of changes, as far as this needs it (project-cli/transaction.ts readHistory). */
 export interface CliJournal {
   lastTransactionId: string | null;
-  entries: ReadonlyArray<{ id: string; files: ReadonlyArray<{ path: string; afterSha256: string | null }> }>;
+  entries: ReadonlyArray<{ id: string; files: ReadonlyArray<{ path: string; beforeSha256?: string | null; afterSha256: string | null }> }>;
+}
+
+/** The recorded documents the applied steps of `history` leave removed. */
+export function clearedBy(history: HistoryFile): Set<string> {
+  const out = new Set<string>();
+  for (const e of history.entries.slice(0, history.cursor))
+    for (const [path, d] of Object.entries(e?.docs ?? {})) {
+      if (d?.after === null && isRecordedPath(path)) out.add(path);
+      else out.delete(path);
+    }
+  return out;
+}
+
+/**
+ * Those of `came` (SavedDocuments) to keep a copy of where missing: all but any a step of `history` left removed, one undone made
+ * (Redo makes it again), or the command-line tool removed with that very text.
+ */
+export function cameBack(came: Readonly<Record<string, string>>, history: HistoryFile, journal: CliJournal | null): Map<string, string> {
+  const gone = clearedBy(history);
+  const undone = new Set<string>();
+  for (const e of history.entries.slice(history.cursor))
+    for (const [path, d] of Object.entries(e?.docs ?? {})) {
+      if (d?.before === null && !undone.has(path)) gone.add(path);
+      undone.add(path);
+    }
+  const texts = new Map<string, string | null>();
+  for (const e of journal?.entries ?? []) for (const f of e.files) if (f.afterSha256 === null) texts.set(f.path, f.beforeSha256 ?? null);
+  return new Map(Object.entries(came).filter(([path, hash]) => !gone.has(path) && texts.get(path) !== hash));
 }
 
 /**
@@ -257,4 +362,30 @@ export function missingNote(held: ReadonlyArray<{ path: string; text: string }>,
     );
   }
   return notes.join(' ');
+}
+
+/** The ID of the saved copy made of the text hashed `hash` of `path` (session-conflicts.ts saveCopies): the same each time. */
+export const copyId = (path: string, hash: string): string => sha(`${path}\n${hash}`).slice(0, 16);
+
+/**
+ * What opening says of the documents only a record that came back names (SavedDocuments.came): those it kept a saved copy
+ * of, and how many it could not yet (the text is not there, or can't be copied just now). Null for none.
+ */
+export function copiedNote(copied: ReadonlyArray<{ path: string; text: string }>, waiting: number): string | null {
+  const notes: string[] = [];
+  if (copied.length) {
+    const one = copied.length === 1;
+    const names = listed(copied.map((c) => nameOf(c.path, c.text)));
+    notes.push(
+      `${one ? `${opening(names)} is` : `${copied.length} documents SiteOrigin Studio had saved are`} not in the project folder${one ? ', though SiteOrigin Studio had saved it' : `: ${names}`}. ${one ? 'Its text is' : 'Their text is'} kept under Saved copies in Project health.`
+    );
+  }
+  if (waiting) {
+    const one = waiting === 1;
+    const which = copied.length ? (one ? 'Another document' : `${waiting} other documents`) : one ? 'A document' : `${waiting} documents`;
+    notes.push(
+      `${which} SiteOrigin Studio had saved ${one ? 'is' : 'are'} not in the project folder, and no copy of ${one ? 'its' : 'their'} text could be kept yet. SiteOrigin Studio tries again each time the project opens.`
+    );
+  }
+  return notes.join(' ') || null;
 }

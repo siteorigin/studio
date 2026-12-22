@@ -20,8 +20,9 @@ import {
 import { entryNoun, inSentence, postEntryNoun } from '@shared/collections';
 import { refKey, type ElementRef, type ProjectState } from '@shared/types';
 import { inDefinition, placementsOn, refExists, refLabel, studioRef, withoutSlot } from '@shared/model';
-import { NEW_STUDIO, type DefinitionMode } from '@shared/studio';
-import { postAt, type PostRef } from './posts';
+import type { DefinitionMode } from '@shared/studio';
+import { NEW_STUDIO } from '@shared/studio-view';
+import { postAt, type PostRef } from './post-view';
 import { previewPlace } from './preview-place';
 import { collectionPages, indexRowId } from './collection-pages';
 import { keepTemplateValid, type TemplateMode } from '@shared/template-view';
@@ -295,6 +296,19 @@ export function untouchedSite(state: ProjectState): boolean {
   let known = untouchedSites.get(state);
   if (known === undefined) untouchedSites.set(state, (known = isUntouchedStarterSite(state)));
   return known;
+}
+
+/**
+ * Whether the next edit starts from the whole site because the site is still as its starter made it (#3842): an edit
+ * with nothing selected, no grant already deciding it, and not about a page chosen in the SEO view. Studio One, chosen
+ * for the chat, starts on the page instead, with one small edit to it (#6981). Reads the site whole only when the rest
+ * holds.
+ */
+export function startsSiteWide(
+  state: ProjectState,
+  at: { ask: boolean; studioOne: boolean; granted: boolean; seoView: boolean; chosen: ChatEditScope; selected: boolean }
+): boolean {
+  return !at.ask && !at.studioOne && !at.granted && !at.seoView && at.chosen === 'selection' && !at.selected && untouchedSite(state);
 }
 
 /**

@@ -1,18 +1,23 @@
 /** One step's request to the model, its reply as it streams, and what follows a refusal or a failure. */
 import type { EscalationReason } from '@shared/ai-routing';
+import { isLocalStudent } from '@shared/ai-students';
 import { turnModelText } from '@shared/turn-model';
 import { attachedFileChars } from './attached-files';
+import { draftingView } from './section-edit';
 import { PICTURE_REFUSED, collapseOldestPart, dropPictures } from './budget';
 import { type CallContext, recordedStream } from './learning';
 import { teacherRefusal } from './teacher';
+import { offeredGroups } from './tool-groups';
+import { roomToFix } from './orchestrator-checks';
 import type { AdapterNote, CanonicalModelRequest, ModelEvent } from './types';
 import type { RunAttempt } from './orchestrator-attempt';
 import { diagnostics, heardSteers, requestMessage } from './orchestrator-context';
-import { type Leave, type Round, failForContext, revertAndFinish, stopAtLimit } from './orchestrator-ending';
+import { type Leave, type Round, failForContext, revertAndFinish, stopAsAsked, stopAtLimit } from './orchestrator-ending';
 import { dropRouted, runTools } from './orchestrator-groups';
 import { addActivity, changedHere, readRevision, readState } from './orchestrator-project';
 import { UNCHANGED, hasPrivateContext } from './orchestrator-prompts';
-import { LIMITS, RETRY_WAIT_CAP_MS, addUsage, sleep } from './orchestrator-shared';
+import { LIMITS, type ProviderRetryCode, RETRY_WAIT_CAP_MS, addUsage, providerRecovered, sleep } from './orchestrator-shared';
+import type { ChatActivity } from '@shared/api';
 import { type SentStep, foldForRefusal, narrowTools, restoreHistory } from './orchestrator-window';
 
 /** Why a request's model over the network was not asked (#5178). */
@@ -43,7 +48,7 @@ export async function streamStep(
   follow: (reply: StepReply) => Round | Promise<Round>
 ): Promise<Round> {
   const { budget, stableTools, stableSystem, tools, sentTools, sentSystem, taught } = step;
-  const { run, msg, ctl, signal, ad, label, teacher, limitMs, timeLimit, items, owner, deps } = attempt;
+  const { run, msg, ctl, signal, work, ad, label, teacher, limitMs, timeLimit, items, owner, deps } = attempt;
   // The frontier is asked once more as its first request goes out (#3866), whether routing chose it or handed the
   // request to it: one turned off, given another model or left without a key since is never sent the request.
   if (!attempt.frontierCleared && ctl.target?.tier === 'frontier') {
@@ -63,6 +68,11 @@ export async function streamStep(
     if (signal.aborted) throw new Error('Canceled');
     attempt.frontierCleared = true;
   }
+  // Nor is a Stop and keep (#6943) pressed since the step began: the model is asked nothing more.
+  if (attempt.keepAsked) {
+    await stopAsAsked(attempt);
+    return 'ended';
+  }
   // Stream one model turn with bounded retries for temporary provider errors. The time limit also ends a
   // reply in progress, so a server that keeps streaming cannot outlast it; Stop still means Stop.
   let done: Extract<ModelEvent, { type: 'done' }> | null = null;
@@ -76,21 +86,31 @@ export async function streamStep(
   let expired = false;
   const turn = new AbortController();
   const forwardStop = () => turn.abort();
-  signal.addEventListener('abort', forwardStop, { once: true });
+  work.addEventListener('abort', forwardStop, { once: true });
   const deadline = setTimeout(() => {
     expired = true;
     turn.abort();
   }, remaining());
+  // A provider retry still waiting to hear whether asking again worked (#6941): the model's first answer says it did.
+  let retrying: { step: ChatActivity; code: ProviderRetryCode; message: string } | null = null;
   try {
     for (let tries = 0; ; tries++) {
       let turnText = '';
       let err: Extract<ModelEvent, { type: 'error' }> | null = null;
       // Reasoning models spend part of the output budget thinking, so the adapter's full budget is used.
+      let view = items;
+      if (ad.onDevice && !teacher) {
+        const edit = sentTools.some((t) => t.name === 'rewrite_page_copy' || (t.name === 'edit_section' && attempt.current.literal));
+        const revise = attempt.reviseOption;
+        if (edit) view = draftingView(readState(attempt), items, attempt.userMsg.text, attempt.current.literal);
+        else if (revise && !sentTools.length && items.at(-1) === attempt.answerOnly)
+          view = items.map((item) => (item === revise.previous ? { ...revise.previous, text: revise.option } : item));
+      }
       const request: CanonicalModelRequest = {
         model: ad.model,
         system: sentSystem,
         stableSystem: taught?.system.stable ?? stableSystem,
-        items,
+        items: view,
         tools: sentTools,
         stableTools,
         maxOutputTokens: budget.maxOutputTokens
@@ -101,10 +121,11 @@ export async function streamStep(
         failed = { type: 'error', code: 'network', message: OFFLINE_RUN };
         break;
       }
+      attempt.turnRequest = ++attempt.requests;
       const learnCall: CallContext = {
         call: 'turn',
         provider: ad.provider,
-        requestIndex: ++attempt.requests,
+        requestIndex: attempt.turnRequest,
         step: attempt.turns,
         attempt: tries
       };
@@ -125,7 +146,7 @@ export async function streamStep(
           heardSteers(attempt);
         }
         if (signal.aborted) throw new Error('Canceled');
-        if (expired) break;
+        if (expired || attempt.keepAsked) break;
         if (ev.type === 'text') {
           // Within an attempt, the text before this piece is the one last sent (the same string), so the piece
           // goes as it is; the attempt's first piece is checked against what was sent.
@@ -138,27 +159,46 @@ export async function streamStep(
       }
       if (signal.aborted) throw new Error('Canceled');
       // A reply that finished in time is used; one cut off by the limit is not.
-      if (done) break;
-      if (expired) break;
+      if (done) {
+        // The provider answered in full, so the retry worked: its step says so, not the error it was retrying (#6941).
+        if (retrying) {
+          retrying.step.label = providerRecovered(retrying.code);
+          retrying.step.status = 'done';
+          retrying = null;
+          owner.emitMessage(run, msg);
+        }
+        break;
+      }
+      if (expired || attempt.keepAsked) break;
       if (!err || err.code === 'cancelled') throw new Error('Canceled');
       // The free SiteOrigin tier's wait is the service's own (#3865): asking again sooner only meets another refusal,
       // so it is waited out in full when the run has the time, and the run ends when it hasn't.
       const asked = ad.provider === 'siteorigin' ? err.retryAfterMs : undefined;
       const fits = asked === undefined || asked <= RETRY_WAIT_CAP_MS || asked < remaining();
-      if (['rate_limit', 'overloaded', 'network'].includes(err.code) && tries < LIMITS.providerRetries && fits) {
+      const hostLimited = teacher && err.code === 'rate_limit';
+      // One retry for a teacher timeout. A stalled request can consume minutes and still be billed.
+      const retries = teacher && err.stalled ? 1 : LIMITS.providerRetries;
+      if (!hostLimited && ['rate_limit', 'overloaded', 'network'].includes(err.code) && tries < retries && fits) {
         const wait = asked ?? Math.min(err.retryAfterMs ?? 1000 * 3 ** tries, RETRY_WAIT_CAP_MS);
-        const a = addActivity(
-          attempt,
-          wait > RETRY_WAIT_CAP_MS ? `${err.message} Retrying in ${Math.ceil(wait / 1000)} seconds…` : `${err.message} Retrying…`,
-          'provider'
-        );
+        const label =
+          wait > RETRY_WAIT_CAP_MS ? `${err.message} Retrying in ${Math.ceil(wait / 1000)} seconds…` : `${err.message} Retrying…`;
+        // One step for every retry until the provider answers: it is in progress while the run waits and asks again.
+        if (retrying) {
+          retrying.step.label = label;
+          owner.emitMessage(run, msg);
+        }
+        const a: ChatActivity = retrying?.step ?? addActivity(attempt, label, 'provider');
+        retrying = { step: a, code: err.code as ProviderRetryCode, message: err.message };
         await sleep(wait, turn.signal);
         if (signal.aborted) throw new Error('Canceled');
+        if (attempt.keepAsked) {
+          a.status = 'done';
+          break;
+        }
         if (expired || remaining() <= 0) {
           expired = true;
           break;
         }
-        a.status = 'done';
         continue;
       }
       failed = err;
@@ -166,7 +206,21 @@ export async function streamStep(
     }
   } finally {
     clearTimeout(deadline);
-    signal.removeEventListener('abort', forwardStop);
+    work.removeEventListener('abort', forwardStop);
+    // A retry the provider never answered did not work, whatever the run keeps or however it ends: its step says what
+    // went wrong, no longer that it is retrying.
+    if (retrying) {
+      retrying.step.status = 'error';
+      retrying.step.label = retrying.message;
+      owner.emitMessage(run, msg);
+    }
+  }
+  // Asked to stop and keep what is finished (#6943): a reply cut short, or one that asks for more, is let go. One that
+  // was the model's last word, whole, is judged as ever: the request may be finished.
+  if (attempt.keepAsked && (!done || done.toolCalls.length || done.stopReason === 'max_tokens' || done.stopReason === 'refusal')) {
+    if (done) attempt.usage = addUsage(attempt.usage, done.usage);
+    await stopAsAsked(attempt);
+    return 'ended';
   }
   if (expired && !done) {
     // Valid work so far is kept, as at any other limit.
@@ -258,7 +312,7 @@ export function judgeFailure(attempt: RunAttempt, step: SentStep, failed: ModelF
     return 'again';
   }
   // Then an older part of a post, page or file, one per refusal, which the model can read again (#1925).
-  if (tooLong && collapseOldestPart(items, readRevision(attempt))) {
+  if (tooLong && collapseOldestPart(items, readRevision(attempt), !!ad.onDevice || isLocalStudent(attempt.teacher))) {
     attempt.turns--;
     msg.text = attempt.finalText;
     owner.emitText(run, msg);
@@ -282,6 +336,43 @@ export function judgeFailure(attempt: RunAttempt, step: SentStep, failed: ModelF
   if (tooLong && failed.context) {
     return failForContext(attempt, sentSystem, sentTools, failed.message, failed.context);
   }
+  // Native parsing is atomic. No part of an invalid batch reached a tool. Give
+  // the local editor one fresh turn with its actual menu. Never echo the failed
+  // response, guess its arguments, open a group or retry a refused write here.
+  if (
+    ad.onDevice &&
+    !attempt.teacher &&
+    !tooLong &&
+    failed.code === 'invalid_request' &&
+    failed.malformed &&
+    !attempt.deviceReplyRetried &&
+    !attempt.declinedLocalChange &&
+    !attempt.declinedWrite &&
+    !attempt.blockNativeRetry &&
+    sentTools.length &&
+    roomToFix(attempt)
+  ) {
+    attempt.deviceReplyRetried = true;
+    const groups = offeredGroups(sentTools.find((t) => t.name === 'request_tools'));
+    // A new instruction ends the read grant. Only a fresh read can make these
+    // section tools available again, even though the revision did not change.
+    const names = sentTools
+      .map((t) => t.name)
+      .filter((name) => !['edit_section', 'rewrite_page_copy', 'add_section', 'move_section'].includes(name));
+    const advice = [
+      'The last tool call was invalid. Nothing from that response ran.',
+      'Use one listed tool with its exact arguments, or explain the limitation.',
+      'Available now: ' + names.join(', ') + '.'
+    ];
+    if (names.length < sentTools.length) advice.push('Read the page again with read_page before using section tools.');
+    if (groups.length) advice.push('Use request_tools to open a listed group before calling its tools.');
+    if (!attempt.ask && groups.includes('page_options')) advice.push('For draft or page settings, open page_options first.');
+    if (!attempt.ask && groups.includes('page_manage')) advice.push('For page removal, open page_manage first.');
+    msg.text = attempt.finalText;
+    owner.emitText(run, msg);
+    items.push({ kind: 'user', text: advice.join(' ') });
+    return 'again';
+  }
   // A rejected key, or a server or model that is not usable as set up, is fixed in AI settings; an account with
   // no credit, on the provider's billing page.
   // The free SiteOrigin tier has no key: a refused session is tested in Settings, and a used-up allowance waits
@@ -304,7 +395,11 @@ export function judgeFailure(attempt: RunAttempt, step: SentStep, failed: ModelF
   const said =
     failed.code === 'auth' && !free
       ? 'The AI provider rejected the API key. Update it in Settings.'
-      : `The AI request failed: ${failed.message}`;
+      : ad.onDevice && failed.malformed
+        ? attempt.ask
+          ? 'The assistant couldn’t finish looking that up. Select the item on the page and ask about one setting at a time.'
+          : 'The assistant sent an incomplete or invalid edit. Select one item and ask for just that change, or use Inspector to change it yourself.'
+        : `The AI request failed: ${failed.message}`;
   // A lower tier that stopped answering, answered with nothing usable, could not fit the request, or whose service
   // could not take it, hands it on (#3866).
   const escalate: EscalationReason | undefined = failed.stalled
@@ -323,14 +418,19 @@ export function judgeFailure(attempt: RunAttempt, step: SentStep, failed: ModelF
 export function takeReply(attempt: RunAttempt, done: ModelReply): Leave | null {
   const { msg, ask, items } = attempt;
   attempt.usage = addUsage(attempt.usage, done.usage);
-  if (done.stopReason === 'max_tokens' && !done.toolCalls.length) {
+  // A truncated stream disqualifies the entire recording, even after a successful retry.
+  // Preserve the usage and stop billing a guided batch for an unrecoverable attempt.
+  const guidedBatch = attempt.teacher === 'siteorigin' && attempt.run.teacherRunbook;
+  if (done.stopReason === 'max_tokens' && (guidedBatch || !done.toolCalls.length)) {
     // A cut-off turn is dropped from the history (an empty assistant message is invalid for some
     // providers) and the model is asked to redo it in smaller steps.
-    if (++attempt.truncations > LIMITS.truncationRetries) {
+    if (guidedBatch || ++attempt.truncations > LIMITS.truncationRetries) {
       return revertAndFinish(
         attempt,
         'failed',
-        'The model response was cut off before it finished, even in smaller steps.',
+        guidedBatch
+          ? 'The teacher response was cut off before it finished.'
+          : 'The model response was cut off before it finished, even in smaller steps.',
         'truncated',
         undefined,
         [],
@@ -338,6 +438,14 @@ export function takeReply(attempt: RunAttempt, done: ModelReply): Leave | null {
       );
     }
     msg.text = attempt.finalText;
+    if (attempt.ad.onDevice && !attempt.teacher && !ask) {
+      const text = attempt.mutated
+        ? 'Only the unfinished reply was cut off. Successful edits are already applied. Do not repeat them. If the work is complete, answer in one short sentence now. Otherwise do just the next missing step.'
+        : 'The last reply was cut off before any edits were applied. Do just the next step. Keep your answer short.';
+      items.push({ kind: 'user', text });
+      if (attempt.assignment) attempt.assignment.recovery = items.at(-1);
+      return 'again';
+    }
     items.push({
       kind: 'user',
       text: ask
@@ -346,7 +454,9 @@ export function takeReply(attempt: RunAttempt, done: ModelReply): Leave | null {
     });
     return 'again';
   }
-  attempt.truncations = 0;
+  // A paid teacher can repeatedly exhaust its entire reply budget, alternating with short reads.
+  // Bound retries across that attempt. Other chats reset the counter after a complete response.
+  if (!attempt.teacher) attempt.truncations = 0;
   // Once the model has answered what the author added, an answer kept from before it no longer fits what they
   // asked for, as after an answered question.
   if (attempt.steeredSince) {

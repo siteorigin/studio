@@ -2,6 +2,7 @@
  * The tools a run is offered (toolsForRun): chosen by what is selected or open, what the request asks for and what the
  * model can take.
  */
+import type { FrontierLevel } from './frontier-consult';
 import { z } from 'zod';
 import type { OwnerRef, ProjectState } from '@shared/types';
 import type { OperationType } from '@shared/ops';
@@ -17,12 +18,14 @@ import { collectionToolSchemas, UPSERT_PINNED_ENTRY_BRIEF, UPSERT_PINNED_ENTRY_D
 import { runsOnNode } from '@shared/deploy-target';
 import {
   partOperations,
+  selectedContainer,
   selectionHasList,
   selectionTakesBackground,
   selectionTools,
   selectionTakesScrollMotion,
   type SelectionTarget
 } from './selection';
+import type { SelectionFocus } from './selection-focus';
 import { definitionAbridged, definitionTools, type DefinitionTarget } from './definition';
 import type { ToolGroup } from './tool-groups';
 import { READ_HELP, SEARCH_HELP } from './help-tools';
@@ -39,6 +42,7 @@ import {
   WEBSITE_TOOLS,
   VARIATION_TOOLS,
   DESCRIBE_TOOLS,
+  CONSULT_TOOLS,
   ENDPOINT_TOOLS,
   ENDPOINT_READS,
   SHOPIFY_TOOLS,
@@ -98,6 +102,12 @@ export type ToolMode = 'selection' | 'page' | 'site' | 'definition' | 'source' |
 
 export interface RunTools {
   tools: ToolDefinition[];
+  /** One complete, narrowly requested change to the selection. */
+  selectionFocus?: SelectionFocus;
+  /** A first draft solely from the author’s facts about this page. */
+  freshDraft?: boolean;
+  /** Only one verified quoted replacement is available on this page. */
+  literal?: true;
   /** The full editor in on-demand groups. Operations use the same tool name in several groups. */
   progressive?: boolean;
   /**
@@ -105,6 +115,14 @@ export interface RunTools {
    * looks up how SiteOrigin Studio works (read_builder_help) rather than being told (orchestrator-prompts.ts).
    */
   lookup?: boolean;
+  /** Whole-page reads include measured tags and the resolved title and description. */
+  pageEvidence?: boolean;
+  /** A whole-site request can address an existing link via an explicit header or footer read. */
+  sharedLinks?: boolean;
+  /** A local edit just made the same successful lookup twice without a change. */
+  repeatedRead?: boolean;
+  /** Only schema and component validation fit this request. Do not suggest a project audit. */
+  documentValidationOnly?: boolean;
   operationGroups?: Readonly<Record<string, ToolGroup>>;
   /** selection: the selected element's tools. page: the page tool for one page. site: page and brand tools. definition: a component's own design, on a small model. source: a code component's own source, on any model. general: a selection they cannot cover, or a design on a larger model. ask: reading only. entry: one post, open in the Posts workspace. layout: one collection layout, open on the canvas. */
   mode: ToolMode;
@@ -112,6 +130,9 @@ export interface RunTools {
   focused: boolean;
   /** The run builds a new component, asked for from the Create component dialog. */
   task?: 'component' | 'rebuild';
+  /** The run may consult a frontier model (frontier-consult.ts), this much: its guidance says so. */
+  consult?: FrontierLevel;
+  adviceStep?: string;
   /** Make it my own (#3478): the theme component the run rebuilds, and the original as its instructions give it. */
   rebuild?: RebuildBrief;
   /** The request asks how to stop or recover (asksAboutStopping): a focused run is told only then. */
@@ -140,9 +161,8 @@ export interface RunTools {
 }
 
 /**
- * The tools a run is offered. A small model keeps validation's two document profiles: the preview and project profiles,
- * narrowing and paging through long lists would cost a window that small more than they give it (a 12,288-token one
- * has no room left for them).
+ * A focused edit keeps the two document checks. A read-only question with enough room may
+ * also page through the site's launch checks. Phone measurements stay in inspect_layout.
  */
 export function toolsForRun(
   opts: Parameters<typeof runTools>[0] & {
@@ -193,6 +213,11 @@ export function toolsForRun(
      * write_component_code is offered beside the code tools the run has (withCodeWriter).
      */
     codeWriter?: string;
+    /**
+     * The run has frontier access (frontier-consult.ts): consult_frontier is offered to an Edit run, whatever its reach,
+     * never to a question or a collaborator's run. Absent, the tool and its guidance are not sent at all.
+     */
+    consult?: FrontierLevel;
   }
 ): RunTools {
   const notes = opts.notesRequest;
@@ -202,11 +227,18 @@ export function toolsForRun(
   const lookup = base.mode === 'ask' && opts.openGroup && looksUp(opts.capabilities);
   const compactPage = !!opts.openGroup && opts.capabilities.toolSelection === 'compact' && (base.mode === 'page' || base.mode === 'site');
   const compactComponent = base.task === 'component' && usesComponentMenu(opts);
+  const compactContainer =
+    base.mode === 'selection' &&
+    opts.capabilities.toolSelection === 'compact' &&
+    opts.openGroup &&
+    opts.selection &&
+    selectedContainer(opts.state, opts.selection);
   const initial =
     progressive(opts) ||
     lookup ||
     compactPage ||
     compactComponent ||
+    compactContainer ||
     (base.mode === 'definition' && opts.capabilities.toolSelection === 'compact' && opts.openGroup && !opts.definitionTarget?.part)
       ? discloseTools(base, {
           open: (group) =>
@@ -292,9 +324,12 @@ export function toolsForRun(
   // edit itself unless the request is about speed (as Project health's Improve with AI is).
   const dropped = opts.delegated || (all.focused && all.mode !== 'ask' && !opts.performanceRequest);
   const run = {
-    ...withCodeWriter(
-      withShopifyTools(
-        withEndpointTools(dropped ? { ...all, tools: all.tools.filter((t) => t.name !== 'audit_performance') } : all, opts),
+    ...withConsult(
+      withCodeWriter(
+        withShopifyTools(
+          withEndpointTools(dropped ? { ...all, tools: all.tools.filter((t) => t.name !== 'audit_performance') } : all, opts),
+          opts
+        ),
         opts
       ),
       opts
@@ -302,16 +337,37 @@ export function toolsForRun(
     ...(opts.delegated ? {} : { developerMode: opts.codeEnabled !== false })
   };
   if (!run.focused || !run.tools.some((t) => t.name === 'validate_project')) return run;
-  const schema = z.toJSONSchema(z.object({ profile: VALIDATE_ARGS.shape.profile.unwrap().extract(['schema', 'component']).optional() }), {
-    unrepresentable: 'any',
-    io: 'input'
-  }) as Record<string, unknown>;
+  // A forced reduction after a context refusal cannot rely on the advertised window.
+  const audit =
+    run.mode === 'ask' &&
+    !opts.focused &&
+    !opts.delegated &&
+    opts.capabilities.toolCalling === 'native' &&
+    opts.capabilities.contextWindowTokens >= 20_480;
+  const description = audit
+    ? VALIDATE_FOCUSED_BRIEF +
+      ' Use "project" for a launch review. Use warningCountsByCode for totals. For details follow nextOffset with list and offset.'
+    : VALIDATE_FOCUSED_BRIEF;
+  const schema = z.toJSONSchema(
+    z.object(
+      audit
+        ? {
+            profile: VALIDATE_ARGS.shape.profile.unwrap().extract(['schema', 'component', 'project']).optional(),
+            list: VALIDATE_ARGS.shape.list.unwrap().exclude(['pages']).optional(),
+            offset: VALIDATE_ARGS.shape.offset
+          }
+        : { profile: VALIDATE_ARGS.shape.profile.unwrap().extract(['schema', 'component']).optional() }
+    ),
+    {
+      unrepresentable: 'any',
+      io: 'input'
+    }
+  ) as Record<string, unknown>;
   delete schema.$schema;
   return {
     ...run,
-    tools: run.tools.map((t) =>
-      t.name === 'validate_project' ? { ...t, description: VALIDATE_FOCUSED_BRIEF, brief: VALIDATE_FOCUSED_BRIEF, parameters: schema } : t
-    )
+    documentValidationOnly: !audit,
+    tools: run.tools.map((t) => (t.name === 'validate_project' ? { ...t, description, brief: description, parameters: schema } : t))
   };
 }
 
@@ -335,6 +391,12 @@ function withCodeWriter(run: RunTools, opts: { codeWriter?: string; delegated?: 
     tools: [...run.tools, codeWriterTool(!!patch, create, typeof pinned === 'string' ? pinned : undefined)],
     codeWriter: opts.codeWriter
   };
+}
+
+/** consult_frontier beside an Edit run's tools, last, when the run has frontier access (frontier-consult.ts). */
+function withConsult(run: RunTools, opts: { consult?: FrontierLevel; delegated?: boolean; ask?: boolean }): RunTools {
+  if (!opts.consult || opts.delegated || opts.ask || run.mode === 'ask') return run;
+  return { ...run, tools: [...run.tools, ...CONSULT_TOOLS.map(plainTool)], consult: opts.consult };
 }
 
 /**
@@ -749,6 +811,9 @@ function runTools(opts: {
     const micro = selectionTools(state, selection, {
       compact: compactStyles,
       simpleText: capabilities.toolSelection === 'compact',
+      // The full menu has room for paired actions too. A short, constrained
+      // schema without the compact profile keeps its existing property editor.
+      quickEdits: !focused,
       selectionFields: opts.selectionFields
     });
     // A part of a placement never changes its component; a small model's selection tools change the selected placement alone.
@@ -764,6 +829,16 @@ function runTools(opts: {
         mode: 'general',
         focused: false
       };
+    // Layout containers have children. Keep all their structural operations and project reads
+    // available on demand, with the same short style and copy tools as an individual element.
+    if (selectedContainer(state, selection)) {
+      const compact = capabilities.toolSelection === 'compact';
+      return {
+        tools: [...micro, ...mine(false), ...general, ...content, ...lists],
+        mode: compact ? 'selection' : 'general',
+        focused: compact && focused
+      };
+    }
     // An image can only be chosen by its asset ID, so a selection with one (a background image included), or a request that attached images, can
     // also look them up and ask the user to choose between them by sight.
     const assets =

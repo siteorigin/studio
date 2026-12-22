@@ -7,8 +7,10 @@
  * is only ever changed in Content's writer: nothing here edits one.
  */
 import type { ElementRef, ProjectState } from '@shared/types';
-import { hasArchivePages } from '@shared/collections';
-import { getState, setState, toast, type State } from '../store';
+import { hasArchivePages, inSentence } from '@shared/collections';
+import { entryFieldLabel } from '@shared/entry-fields';
+import { possessive } from './sources';
+import { getState, latestOwnRevision, setState, shownAt, toast, type State } from '../store';
 import { OPEN_ENTRY_NOT_SAVED, contentChoiceCount, noteContentChoice, openInContent, revealSection, selectPage } from './actions';
 import { entryNounLower, isReadOnlyCollection } from '@shared/content';
 import { returnTarget, sectionOf, shownEntryAt, type ContentRequest, type ContentReturn, type EntryAt } from './entry-source';
@@ -94,13 +96,31 @@ export function openSourceCollection(
   });
 }
 
-/** Open the entry an item on the page shows in Content's writer, from the section (and the item) it was asked from. */
-export function openEntryFrom(
+/**
+ * Open the entry an item on the page shows in Content's writer, from the section (and the item) it was asked from: at
+ * `field` when the item shows that one field of it (shownEntryField, #6933), its control in view and focused.
+ */
+export async function openEntryFrom(
   at: Pick<EntryAt, 'collection' | 'entry'>,
-  from: { section: ElementRef; item?: ElementRef }
+  from: { section: ElementRef; item?: ElementRef },
+  field?: string
 ): Promise<boolean> {
   const back = jumpOrigin(getState(), from);
-  return openInContent(at.collection.settings.id, at.entry.id, () => ({ contentReturn: back, contentRequest: null }));
+  const collectionId = at.collection.settings.id;
+  const ok = await openInContent(collectionId, at.entry.id, () => ({ contentReturn: back, contentRequest: null }));
+  // Loaded only when asked for: the Inspector's ways there are more than this module needs.
+  if (ok && field) (await import('./open-destination')).revealEntryField(collectionId, at.entry.id, field);
+  return ok;
+}
+
+/**
+ * What a way to an entry says (#6933): Edit ‹entry›, or View for one synced from its source, and the field it opens at
+ * when it opens at one ("Edit Tune-ups’ featured image").
+ */
+export function entryJumpLabel(at: Pick<EntryAt, 'collection' | 'entry'>, field?: string | null): string {
+  const verb = isReadOnlyCollection(at.collection) ? 'View' : 'Edit';
+  const title = entryTitle(at);
+  return field ? `${verb} ${possessive(title)} ${inSentence(entryFieldLabel(at.collection, field))}` : `${verb} ${title}`;
 }
 
 /**
@@ -160,6 +180,10 @@ export async function backFromContent(): Promise<boolean> {
     toast(OPEN_ENTRY_NOT_SAVED, 'error');
     return false;
   }
+  // The save can answer before project:changed removes a card from a filtered list. Look for it in
+  // the saved list. If the update never arrives, only the section is safe to select.
+  const origin = back.item && !(await shownAt(latestOwnRevision(back.opening), back.opening)) ? { ...back, item: undefined } : back;
+  if (!still()) return false;
   const state = getState().snapshot?.state;
   if (!state) return false;
   const v = back.view;
@@ -176,7 +200,7 @@ export async function backFromContent(): Promise<boolean> {
     return false;
   }
   if (v.kind === 'page') {
-    const target = returnTarget(state, back);
+    const target = returnTarget(state, origin);
     // Opening the page puts the writer away (selectPage); the target is scrolled to even when it is selected already.
     if (target) revealSection(v.pageId, target);
     else selectPage(v.pageId, null);
@@ -194,7 +218,7 @@ export async function backFromContent(): Promise<boolean> {
       : v.entryId && samples.some((e) => e.id === v.entryId)
         ? v.entryId
         : (samples[0]?.id ?? null);
-  const target = returnTarget(state, back, v.archive ? null : entryId);
+  const target = returnTarget(state, origin, v.archive ? null : entryId);
   setState({ leftTab: 'layers' });
   if (!kept)
     setState({

@@ -1,3 +1,4 @@
+import { tokenVarIndex } from '@shared/token-refs';
 import { variantOptions } from '@shared/variants';
 import type { NodeTree, OwnerRef, ProjectState, PropSchema, ResponsiveStyles, TokenDef } from '@shared/types';
 import { ELEMENT_DEFAULT_TAGS, isBinding } from '@shared/types';
@@ -318,7 +319,7 @@ export function cssVarTexts(state: ProjectState): CssVarText[] {
 // One CSS comment, as a pattern with one way to match it: its opener, then anything up to the first closer. Bounded,
 // so each `var(` the search starts from costs the same however long the text runs: a comment of a few words, as one
 // beside a variable's name is, and never thousands of characters.
-const CSS_COMMENT = String.raw`\/\*[^*]{0,400}\*{1,40}(?:[^/*][^*]{0,400}\*{1,40}){0,8}\/`;
+export const CSS_COMMENT = String.raw`\/\*[^*]{0,400}\*{1,40}(?:[^/*][^*]{0,400}\*{1,40}){0,8}\/`;
 
 /** Places CSS text names a token's variable. Pass `texts` from `cssVarTexts` when looking for several styles at once. */
 export function literalTokenUses(state: ProjectState, tokenId: string, texts: readonly CssVarText[] = cssVarTexts(state)): string[] {
@@ -469,19 +470,42 @@ export function tokenLoopIn(state: ProjectState, scheme: 'light' | 'dark'): { fr
     const own = dark && byId.get(id)?.group === 'color' && Object.hasOwn(dark, id) ? darkValue(dark[id]) : null;
     return own ?? light(id);
   };
-  // Tokens a walk has already shown lead to no loop: a later walk that reaches one stops there, so the whole check is
-  // linear. The first token found to loop is the same as walking every chain in full would find.
-  const clear = new Set<string>();
-  for (const t of declared) {
-    const path: string[] = [];
-    const at = new Map<string, number>();
-    for (let cur: string | null = t.id; cur && !clear.has(cur); cur = linkOf(value(cur), byId.get(cur)?.group)) {
-      const seen = at.get(cur);
-      if (seen !== undefined) return { from: t.id, loop: path.slice(seen) };
-      at.set(cur, path.length);
-      path.push(cur);
+  // Literal CSS can follow other styles too. CSS variables in fallbacks participate
+  // in the browser's cycle check even when the primary value is available.
+  const index = tokenVarIndex(declared);
+  const dependencies = (id: string) => {
+    const v = value(id);
+    const link = linkOf(v, byId.get(id)?.group);
+    if (link) return [link];
+    if (typeof v !== 'string' || !v.includes('--so-')) return [];
+    const edges: string[] = [];
+    for (const match of v.matchAll(/\bvar\(\s*(--so-[\w-]+)\s*[,)]/gi)) {
+      const target = index.get(match[1]);
+      if (target) edges.push(target.id);
     }
-    for (const id of path) clear.add(id);
+    return edges;
+  };
+  const clear = new Set<string>();
+  const path: string[] = [];
+  const at = new Map<string, number>();
+  function visit(id: string): string[] | null {
+    if (clear.has(id)) return null;
+    const seen = at.get(id);
+    if (seen !== undefined) return path.slice(seen);
+    at.set(id, path.length);
+    path.push(id);
+    for (const next of dependencies(id)) {
+      const loop = visit(next);
+      if (loop) return loop;
+    }
+    at.delete(id);
+    path.pop();
+    clear.add(id);
+    return null;
+  }
+  for (const t of declared) {
+    const loop = visit(t.id);
+    if (loop) return { from: t.id, loop };
   }
   return null;
 }

@@ -26,19 +26,20 @@ const ENTRY = [
   `import { CommandMenu } from ${renderer('panels/CommandMenu')};`,
   `import { SiteSettingsView } from ${renderer('panels/SiteSettings')};`,
   `import { ShareControl } from ${renderer('panels/SharePopover')};`,
+  `import { HelpReader } from ${renderer('components/StudioHelp')};`,
   `import { useStore } from ${renderer('store')};`,
   `import { registerPacks } from ${JSON.stringify(resolve('src/catalogue/index'))};`,
   'registerPacks(window.__packs);',
   'const state = window.__project;',
   "flushSync(() => useStore.setState({ screen: 'editor', modal: { kind: 'cmdk' }, dockOpen: false, keptSamples: [], snapshot: { state, revision: 1, workspaceKey: 'w1', conflicts: [], recentExports: [], diagnostics: [] } }));",
   // The test reads the store, and opens the menu again for the next search.
-  'window.__store = () => { const s = useStore.getState(); return { modal: s.modal, zoom: s.zoom, mode: s.mode, shareOpen: s.shareOpen, rightTab: s.rightTab, dockOpen: s.dockOpen, workspace: s.workspace, group: s.siteSettingsGroup, section: document.activeElement?.closest?.("[data-section]")?.dataset.section ?? null, focused: document.activeElement?.id || document.activeElement?.closest?.("[id]")?.id || null }; };',
-  "window.__reopen = () => flushSync(() => useStore.setState({ modal: { kind: 'cmdk' }, zoom: 'fit', fitScale: 63, mode: 'edit', shareOpen: false, rightTab: 'inspect', dockOpen: false, leftTab: 'pages', siteSettingsGroup: 'details' }));",
+  'window.__store = () => { const s = useStore.getState(); return { modal: s.modal, viewport: s.viewport, zoom: s.zoom, mode: s.mode, shareOpen: s.shareOpen, rightTab: s.rightTab, dockOpen: s.dockOpen, workspace: s.workspace, group: s.siteSettingsGroup, section: document.activeElement?.closest?.("[data-section]")?.dataset.section ?? null, focused: document.activeElement?.id || document.activeElement?.closest?.("[id]")?.id || null }; };',
+  "window.__reopen = () => flushSync(() => useStore.setState({ modal: { kind: 'cmdk' }, zoom: 'fit', fitScale: 63, viewport: 1280, styleScope: 'base', mode: 'edit', shareOpen: false, rightTab: 'inspect', dockOpen: false, leftTab: 'pages', siteSettingsGroup: 'details' }));",
   // What the project's history can step, as the main process says it (#4154).
   'window.__history = (history) => flushSync(() => useStore.setState((s) => ({ snapshot: { ...s.snapshot, history } })));',
   // Site settings, built once the menu opens it, so where a row lands can be read.
   "function Centre() { const on = useStore((s) => s.workspace === 'site'); return on ? h('div', { style: { height: '600px', display: 'flex' } }, h(SiteSettingsView, { shown: true })) : null; }",
-  "function Modals() { const kind = useStore((s) => s.modal?.kind); return kind === 'export' ? h(ExportModal) : kind === 'cmdk' ? h(CommandMenu) : null; }",
+  "function Modals() { const kind = useStore((s) => s.modal?.kind); return kind === 'export' ? h(ExportModal) : kind === 'cmdk' ? h(CommandMenu) : kind === 'help' ? h(HelpReader) : null; }",
   // The toolbar's Share button, at its compact size, with the popover it opens.
   "flushSync(() => createRoot(document.getElementById('root')).render(h('div', null, h(ShareControl, { compact: true }), h(Modals), h(Centre))));"
 ].join('\n');
@@ -56,7 +57,8 @@ const BRIDGE = `
     key === 'gitRemoteStatus' ? async () => ({ ok: true, remote: null })
     : key === 'gitPublicationAuthor' ? async () => ({ ok: true, saved: null, suggested: {} })
     : any('project.' + String(key)) });
-  window.builder = new Proxy({}, { get: (_, key) => (key === 'project' ? project : key === 'then' ? undefined : any(String(key))) });
+  const help = { list: async () => ({ status: 'ok', sections: [{ ref: 'help:a.one', article: 'a.one', anchor: null, articleTitle: 'First topic', heading: 'First topic', locale: 'en' }] }) };
+  window.builder = new Proxy({}, { get: (_, key) => (key === 'project' ? project : key === 'help' ? help : key === 'then' ? undefined : any(String(key))) });
 `;
 
 async function bundle(): Promise<{ script: string; styles: string; workers: Record<string, string> }> {
@@ -112,6 +114,7 @@ function withAccentedPages(state: ProjectState): ProjectState {
 
 type Seen = {
   modal: { kind: string; tab?: string; section?: string } | null;
+  viewport: number;
   zoom: number | 'fit';
   mode: string;
   shareOpen: boolean;
@@ -194,6 +197,14 @@ describe.skipIf(!browserInstalled)('Command menu search (#1809)', { timeout: 60_
     expect(errors).toEqual([]);
   });
 
+  it.each([
+    ['next narrower size', 834],
+    ['next wider size', 1920]
+  ] as const)('"%s" steps the preview from Desktop to %s, as its key does (#6985)', async (query, viewport) => {
+    expect((await pick(query)).viewport).toBe(viewport);
+    expect(errors).toEqual([]);
+  });
+
   it('names the keys of the canvas’s zoom and of the switch to Preview on their rows (#4198)', async () => {
     const keys = async (query: string, label: string) => {
       await page.evaluate('window.__reopen()');
@@ -210,6 +221,8 @@ describe.skipIf(!browserInstalled)('Command menu search (#1809)', { timeout: 60_
     expect(await keys('Zoom to fit', 'Zoom to fit the window')).toMatch(/1$/);
     expect(await keys('Zoom to 100', 'Zoom to 100%')).toMatch(/0$/);
     expect(await keys('Switch to preview', 'Switch to preview')).toMatch(/P$/);
+    expect(await keys('next narrower', 'Preview at the next narrower size')).toMatch(/H$/);
+    expect(await keys('next wider', 'Preview at the next wider size')).toMatch(/O$/);
     expect(errors).toEqual([]);
   });
 
@@ -355,6 +368,35 @@ describe.skipIf(!browserInstalled)('Command menu search (#1809)', { timeout: 60_
       expect((await pick(query)).modal).toEqual({ kind: 'settings', tab: 'shortcuts', focus: 'keyboard-shortcuts' });
     }
   );
+
+  // The manual is found by its name and by "help", apart from the AI chat's guide and the shortcuts (#6860).
+  it.each(['Studio Help', 'studio help', 'manual', 'documentation'])('"%s" opens Studio Help', async (query) => {
+    expect((await pick(query)).modal).toMatchObject({ kind: 'help' });
+    expect(errors).toEqual([]);
+  });
+
+  it('Studio Help opens ready to search, and closes back to what the menu was opened from', async () => {
+    // Any menu or dialog an earlier test left open is closed, so the button can take focus before the menu opens.
+    await page.evaluate('window.__reopen()');
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
+    const share = page.getByRole('button', { name: /Share/ });
+    await share.focus();
+    await pick('Studio Help');
+    const field = page.getByRole('dialog', { name: 'Studio Help' }).getByRole('searchbox');
+    await expect.poll(() => field.and(page.locator(':focus')).count()).toBe(1);
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog', { name: 'Studio Help' }).waitFor({ state: 'detached' });
+    await expect.poll(() => share.and(page.locator(':focus')).count()).toBe(1);
+    expect(errors).toEqual([]);
+  });
+
+  it('"help" lists Studio Help first, with the AI chat guide and Keyboard shortcuts beside it', async () => {
+    await page.evaluate('window.__reopen()');
+    await page.getByRole('combobox', { name: 'Search pages, sections, content and commands' }).fill('help');
+    await expect.poll(() => page.getByRole('option').first().textContent()).toContain('Studio Help');
+    for (const name of [/AI chat guide/, /Keyboard shortcuts/]) expect(await page.getByRole('option', { name }).count()).toBe(1);
+  });
 
   it('"OpenAI" opens Settings at the AI tab', async () => {
     expect((await pick('OpenAI')).modal).toEqual({ kind: 'settings', tab: 'ai' });

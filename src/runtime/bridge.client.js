@@ -10,7 +10,7 @@ import { bridge, measuring, parentWin, sessionId } from './bridge/state.js';
 import { installNavigation, reloadMissingPage, shownPath, shownAddress } from './bridge/navigation.js';
 import { layersPassStyle, MOVE_HIDDEN, send } from './bridge/dom.js';
 import { installGhost } from './bridge/ghost.js';
-import { scheduleRects } from './bridge/rects.js';
+import { scheduleRects, UNLINKED_SELECTED } from './bridge/rects.js';
 import { installKeepInView } from './bridge/keep-in-view.js';
 import { installScrollTo } from './bridge/scroll-to.js';
 import { settleDrafts } from './bridge/reveal.js';
@@ -34,6 +34,7 @@ import { installPageWatch } from './bridge/page-watch.js';
 import { installFileDrag } from './bridge/file-drag.js';
 import { hiddenWatched } from './bridge/hidden-reveal.js';
 import { installReporting, reportError, reportHistory, reportRenderErrors, retryRenderErrors } from './bridge/reporting.js';
+import { holdReload, holdUpdate } from './bridge/reload-hold.js';
 import { buildBroken, installViteOverlay, overlayAtReady, updateApplied, viteErrorReported } from './bridge/vite-overlay.js';
 import { EDITOR_FRAME_NAME } from '../shared/preview-frame.ts';
 
@@ -116,12 +117,15 @@ if (import.meta.hot) {
     // Vite draws its overlay for this error next (bridge/vite-overlay.js): it is not reported twice.
     viteErrorReported(file);
   });
+  // The whole page is about to load again: the editor says whether it does, or is being left (#6937).
+  import.meta.hot.on('vite:beforeFullReload', holdReload);
+  import.meta.hot.on('vite:beforeUpdate', holdUpdate);
   // An update of the file Vite's overlay named, applied with the overlay gone from the page: its error is mended (#4509).
   import.meta.hot.on('vite:afterUpdate', updateApplied);
 }
 
 const style = document.createElement('style');
-// A button with no destination is left out of the site: Edit shows it flagged so it can be fixed, Preview leaves it
+// A button with no destination is left out of the site: Edit shows it dashed so it can be fixed, Preview leaves it
 // out as visitors will see the page. A note only for the author (a video section with no video yet) is the same.
 // A placement's styles for a code component are important, so hiding takes the weight of an id no element has.
 style.textContent =
@@ -138,7 +142,10 @@ style.textContent =
   // A blog feed that lists nothing is left off the website (the theme's base styles); Edit shows it, to be changed.
   " html[data-so-editing] :is([class$='-blog-posts__root'], [class*='-blog-posts__root ']):not(:has(li)):not(#so-editor)," +
   " html[data-so-editing] :is([class$='-blog-featured__root'], [class*='-blog-featured__root ']):not(:has([class$='__card'], [class*='__card '])):not(#so-editor) { display: block; }" +
-  ' html[data-so-editing] [data-so-unlinked] { cursor: default; box-shadow: none; opacity: 0.6; outline: 2px dashed #d97706; outline-offset: 2px; }' +
+  // In its own colours and shadow, so it can be styled as it will look, and without the dashes while it is selected
+  // itself: the editor's rings are around it then, and the Inspector says it has no link (markUnlinked, rects.js).
+  ' html[data-so-editing] [data-so-unlinked] { cursor: default; }' +
+  ` html[data-so-editing] [data-so-unlinked]:where(:not([${UNLINKED_SELECTED}])) { outline: 2px dashed #d97706; outline-offset: 2px; }` +
   // An empty slot, where the author can put content: a labelled drop area, never part of the site, on a light
   // ground of its own so its words read on a dark section too.
   ' html[data-so-editing] [data-so-slot-empty] { cursor: default; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; box-sizing: border-box; min-height: 72px; padding: 12px 16px; border: 2px dashed rgba(100, 116, 139, 0.55); border-radius: 8px; background: #f8fafc; color: #475569; font: 13px/1.35 system-ui, -apple-system, sans-serif; text-align: center; }' +
@@ -148,10 +155,22 @@ style.textContent =
   // page without it.
   ' html[data-so-editing] [data-so-render-error] { display: block; box-sizing: border-box; margin: 8px; padding: 12px 16px; border: 2px dashed #dc2626; border-radius: 8px; background: #fef2f2; color: #7f1d1d; font: 13px/1.4 system-ui, -apple-system, sans-serif; text-align: start; overflow-wrap: anywhere; }' +
   ' html[data-so-editing] [data-so-render-error] strong { font-weight: 600; }' +
-  // An empty list of images (a Gallery or Carousel with none chosen yet): the same box, where the images will go, on a
-  // light ground of its own so its words read on a dark section too.
-  ' html[data-so-editing] [data-so-list-empty] { cursor: default; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; box-sizing: border-box; min-height: 160px; padding: 16px; border: 2px dashed rgba(100, 116, 139, 0.55); border-radius: 8px; background: #f8fafc; color: #475569; font: 14px/1.4 system-ui, -apple-system, sans-serif; text-align: center; }' +
-  ' html[data-so-editing] [data-so-list-empty] strong { font-weight: 600; } html[data-so-editing] [data-so-list-empty] span { max-width: 46ch; opacity: 0.8; }' +
+  // An empty media section (#6771, generator/media-cue.ts): a Video, Map or Embed with nothing to show yet, or a Gallery
+  // or Carousel with no images. Where the content will show and in its shape, on a light ground of its own so it reads on
+  // a dark section too: the kind drawn as Insert draws it, its name, how it is filled, and the button that opens that
+  // field. Sized to the box (container units), so it reads at the canvas's fit zoom and at a phone's width alike. A
+  // failed attempt turns its icon and edge to the warning colour.
+  ' html[data-so-editing] [data-so-media-cue] { container-type: inline-size; grid-area: 1 / 1; align-self: stretch; cursor: default; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; box-sizing: border-box; width: 100%; min-height: 220px; margin: 0; padding: 28px 24px; border: 2px dashed #94a3b8; border-radius: 12px; background: #f8fafc; color: #334155; text-align: center; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 16px; line-height: 1.45; letter-spacing: normal; text-transform: none; }' +
+  ' html[data-so-editing] [data-so-media-cue] > * { max-width: 36em; }' +
+  ' html[data-so-editing] [data-so-media-icon] { box-sizing: border-box; width: clamp(56px, 9cqi, 104px); height: auto; aspect-ratio: 1; margin: 0 0 clamp(10px, 1.5cqi, 20px); padding: clamp(12px, 2cqi, 23px); border-radius: 50%; background: #dbe7fb; color: #1d4ed8; }' +
+  ' html[data-so-editing] [data-so-media-label] { display: block; color: #0f172a; font-size: clamp(20px, 2.7cqi, 34px); font-weight: 650; line-height: 1.2; }' +
+  ' html[data-so-editing] [data-so-media-text] { display: block; margin-top: 0.4em; max-width: 30em; color: #334155; font-size: clamp(16px, 2cqi, 24px); text-wrap: balance; }' +
+  ' html[data-so-editing] [data-so-media-action] { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-height: clamp(44px, 5.4cqi, 66px); margin-top: clamp(14px, 2cqi, 26px); padding: 0 clamp(18px, 2.6cqi, 32px); border-radius: 8px; background: #2563eb; color: #ffffff; cursor: default; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: clamp(16px, 2cqi, 24px); font-weight: 600; line-height: 1.2; }' +
+  ' html[data-so-editing] [data-so-media-action]:hover { background: #1d4ed8; }' +
+  ' html[data-so-editing] [data-so-media-action]:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 3px; }' +
+  ' html[data-so-editing] [data-so-media-note] { display: block; margin-top: clamp(10px, 1.5cqi, 18px); color: #475569; font-size: clamp(14px, 1.75cqi, 21px); }' +
+  ' html[data-so-editing] [data-so-media-cue][data-so-media-problem] { border-color: #d97706; }' +
+  ' html[data-so-editing] [data-so-media-cue][data-so-media-problem] [data-so-media-icon] { background: #fdecc8; color: #92400e; }' +
   // An empty container (a Grid, Row or Stack with nothing in it yet): a dashed frame naming its kind, tall enough to
   // see and pick, with a grid's columns ruled in its gaps where its items will go. The label spans every column, so
   // even columns that fit as many as they can are all there. In the container's own colours, so it shows on a dark
@@ -262,6 +281,8 @@ if (parentWin === window && previewAtStart) {
 }
 
 if (!reloadMissingPage()) {
+  // After a full reload, the old document's revision acknowledgement cannot speak for the new one.
+  if (editorFrame && !measuring && import.meta.hot) import.meta.hot.send('siteorigin:loaded', sessionId);
   // With the port the editor asks on whether the page is still there (bridge/liveness).
   const liveness = livenessPort();
   const buildError = overlayAtReady();

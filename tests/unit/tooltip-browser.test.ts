@@ -16,7 +16,7 @@ const renderer = (path: string) => JSON.stringify(resolve('src/renderer/src', pa
 
 const ENTRY = [
   `import ${renderer('styles/index.css')};`,
-  "import { createElement as h, useState } from 'react';",
+  "import { createElement as h, Profiler, useState } from 'react';",
   "import { createRoot } from 'react-dom/client';",
   "import { createPortal, flushSync } from 'react-dom';",
   `import { Tooltip, TooltipProvider, TOOLTIP_DELAY, TOOLTIP_HANDOFF, pointerInFrame, untruncated } from ${renderer('components/Tooltip')};`,
@@ -62,11 +62,25 @@ const ENTRY = [
   '    createPortal(h("div", { style: { position: "fixed", right: "10px", top: "10px", zIndex: 99999 } }, h(Tooltip, { label: "Dismiss" }, button("dismiss", "Dismiss"))), document.body),',
   '    dialog && h(Modal, { title: "Commands", onClose: () => setDialog(false) }, h(Tooltip, { label: "Clear search" }, button("clear", "Clear search")), button("after", "After")));',
   '}',
+  // A field whose arrows highlight its options while the focus stays in it (Insert's search, #6831): the highlighted one
+  // says its words at once, and the others stay silent until the pointer moves or presses again.
+  'function Listbox() {',
+  '  const [active, setActive] = useState(0);',
+  '  const [keyed, setKeyed] = useState(false);',
+  '  const [typing, setTyping] = useState(false);',
+  '  const step = (e) => { if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return; e.preventDefault(); setActive((a) => Math.max(0, Math.min(2, a + (e.key === "ArrowDown" ? 1 : -1)))); setKeyed(true); };',
+  '  return h("div", { style: { position: "fixed", left: "300px", top: "300px", width: "160px" } },',
+  '    h("input", { id: "field", "aria-label": "Find", onFocus: () => setTyping(true), onBlur: () => setTyping(false), onKeyDown: step }),',
+  '    ["One", "Two", "Three"].map((name, i) => h(Tooltip, { key: name, side: "right", state: name + " in words", show: typing && keyed && i === active, silent: typing && keyed && i !== active },',
+  '      h("div", { id: "opt-" + i, role: "option", "aria-selected": i === active, style: { height: "24px" }, onMouseMove: () => { setKeyed(false); setActive(i); }, onMouseDown: (e) => { e.preventDefault(); setKeyed(false); } }, name))));',
+  '}',
+  'window.attachment = [];',
+  'const attached = (el) => { window.attachment.push(el.id); return () => window.attachment.push("detached"); };',
   'function Fixture() {',
   '  const menu = useMenu();',
   '  return h("div", { id: "scroller", style: { height: "100vh", overflow: "auto" } },',
   '    h("div", { style: { display: "flex", gap: "6px", padding: "120px 200px", height: "200vh", alignItems: "flex-start" } },',
-  '      h(Tooltip, { label: "Alpha" }, button("alpha", "Alpha", { "aria-describedby": "note" })),',
+  '      h(Tooltip, { label: "Alpha" }, button("alpha", "Alpha", { ref: attached, "aria-describedby": "note" })),',
   '      h(Tooltip, { label: "Beta" }, button("beta", "Beta")),',
   '      h(Tooltip, { label: "Show or hide the sidebar", shortcut: "toggleSidebar" }, button("sidebar", "Show or hide the sidebar")),',
   '      h(Tooltip, { label: "Publish", state: "Nothing has changed since the last publish." }, button("publish", "Publish", { disabled: true, onKeyDown: () => window.clicks.push("publish-key"), onPointerDown: () => window.clicks.push("publish-down") })),',
@@ -116,6 +130,7 @@ const ENTRY = [
   '    h("div", { id: "side", style: { position: "fixed", left: "0", bottom: "0", width: "120px", height: "100px", overflow: "auto" } }, h("div", { style: { height: "1000px" } }, "Side")),',
   // The preview frame: the pointer's moves inside it never reach the window (#3762).
   '    h("iframe", { id: "frame", srcDoc: "<p>Page</p>", style: { position: "fixed", left: "700px", bottom: "10px", width: "200px", height: "100px", border: "0" } }),',
+  '    h(Listbox),',
   '    menu.node);',
   '}',
   'const root = createRoot(document.getElementById("root"));',
@@ -126,6 +141,16 @@ const ENTRY = [
   'window.scrollPane = (id) => new Promise((done) => { const el = document.getElementById(id); el.addEventListener("scroll", () => done(), { once: true }); el.scrollBy(0, 40); });',
   'window.keyLook = () => { const s = getComputedStyle(document.querySelector(".tip .tip-key")); return { border: s.borderTopStyle, font: s.fontSize }; };',
   'window.ink = (q) => getComputedStyle(document.querySelector(q)).color;',
+  'window.redraw = (label, disabled = false) => {',
+  '  const child = button("updated", label, { style: { position: "absolute", left: 320, top: 240 }, disabled, onClick: () => window.clicks.push(label) });',
+  '  flushSync(() => root.render(h(TooltipProvider, null, h(Tooltip, { label }, child))));',
+  '};',
+  'window.mountOne = () => {',
+  '  window.commits = 0;',
+  '  const one = button("one", "One", { style: { position: "absolute", left: 320, top: 240 } });',
+  '  const tree = h(Profiler, { id: "one", onRender: () => window.commits++ }, h(Tooltip, { label: "One" }, one));',
+  '  flushSync(() => root.render(h(TooltipProvider, null, tree)));',
+  '};',
   'window.unmount = () => flushSync(() => root.render(null));',
   // Stand-ins for the editor's Escape (deselect, leave a workspace), on the window as the editor's are, added after the
   // tooltip's module has loaded as the editor's are when it mounts.
@@ -258,6 +283,62 @@ describe.skipIf(!browserInstalled)('the app tooltip', () => {
       w.mount();
     });
     await rest();
+  });
+
+  it('mounts a closed tooltip in one commit and positions it on the first keyboard focus', async () => {
+    await page.evaluate('window.mountOne()');
+    await wait(50);
+    expect(await page.evaluate('window.commits')).toBe(1);
+    await page.keyboard.press('Tab');
+    await wait(80);
+    expect(await activeId()).toBe('one');
+    expect(await tipText()).toBe('One');
+    const control = await centre('one');
+    const box = (await tip().boundingBox())!;
+    expect(Math.abs(box.x + box.width / 2 - control.x)).toBeLessThan(2);
+    expect(box.y).toBeGreaterThan(control.y);
+    await page.keyboard.press('Escape');
+    await wait(40);
+    expect(await tip().count()).toBe(0);
+    expect(await activeId()).toBe('one');
+  });
+
+  it('uses the latest control, handler and label after a closed or open tooltip redraws', async () => {
+    await page.evaluate('window.redraw("First")');
+    await page.evaluate('window.redraw("Second")');
+    const control = page.locator('#updated');
+    expect(await control.getAttribute('aria-label')).toBe('Second');
+    await page.evaluate('document.getElementById("updated").click()');
+    expect(await win('clicks')).toEqual(['Second']);
+    await hover('updated');
+    await wait(times.delay + 100);
+    expect(await tipText()).toBe('Second');
+    await page.evaluate('window.redraw("Third")');
+    await wait(50);
+    expect(await tipText()).toBe('Third');
+    await page.keyboard.press('Escape');
+    await wait(50);
+    await page.evaluate('window.redraw("Fourth",true)');
+    expect(await control.getAttribute('aria-disabled')).toBe('true');
+    await page.evaluate('document.getElementById("updated").click()');
+    expect(await win('clicks')).toEqual(['Second']);
+    await page.evaluate('window.redraw("Fifth")');
+    await page.evaluate('document.getElementById("updated").click()');
+    expect(await win('clicks')).toEqual(['Second', 'Fifth']);
+  });
+
+  it('keeps a stable control attached on redraw, and releases it once on removal', async () => {
+    await page.evaluate('window.attachment.length = 0');
+    await page.evaluate('window.mount()');
+    await hover('alpha');
+    await wait(times.delay + 50);
+    expect(await tipText()).toBe('Alpha');
+    await page.keyboard.press('Escape');
+    await wait(40);
+    expect(await tip().count()).toBe(0);
+    expect(await page.evaluate('window.attachment')).toEqual([]);
+    await page.evaluate('window.unmount()');
+    expect(await page.evaluate('window.attachment')).toEqual(['detached']);
   });
 
   it('leaves a nameless unavailable button natively disabled', async () => {
@@ -429,6 +510,43 @@ describe.skipIf(!browserInstalled)('the app tooltip', () => {
     await page.mouse.move((await centre('alpha')).x + 2, (await centre('alpha')).y, { steps: 2 });
     await wait(times.delay * 3);
     expect(await tip().count()).toBe(0);
+  });
+
+  it('shows the words of an option the arrows highlight at once, focus staying in its field, until Escape (#6831)', async () => {
+    await page.locator('#field').focus();
+    expect(await tip().count()).toBe(0);
+    await page.keyboard.press('ArrowDown');
+    expect(await tipText()).toBe('Two in words');
+    expect(await activeId()).toBe('field');
+    await page.keyboard.press('ArrowUp');
+    expect(await tipText()).toBe('One in words');
+    // Escape closes it and is the tooltip's alone; the highlight staying put brings nothing back.
+    await page.keyboard.press('Escape');
+    expect(await tip().count()).toBe(0);
+    expect(await win('escapes')).toBe(0);
+    await wait(times.delay * 2);
+    expect(await tip().count()).toBe(0);
+    // The next arrow shows the next option's.
+    await page.keyboard.press('ArrowDown');
+    expect(await tipText()).toBe('Two in words');
+    // Leaving the field takes it down.
+    await page.locator('#plain').focus();
+    expect(await tip().count()).toBe(0);
+  });
+
+  it("keeps the highlighted option's words over a pointer resting on another, until the pointer moves again (#6831)", async () => {
+    await page.locator('#field').focus();
+    // The pointer's wait starts on One, then the arrows move on before it is up.
+    await hover('opt-0');
+    await wait(times.delay - 100);
+    await page.keyboard.press('ArrowDown');
+    expect(await tipText()).toBe('Two in words');
+    await wait(times.delay * 3);
+    expect(await tipText()).toBe('Two in words');
+    // Moving again hands the list back to the pointer: Three's words show as a hover's do.
+    await hover('opt-2');
+    await wait(times.delay + 50);
+    expect(await tipText()).toBe('Three in words');
   });
 
   it('closes on scroll', async () => {

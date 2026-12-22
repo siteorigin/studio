@@ -31,7 +31,8 @@ const ENTRY = [
   'let revision = 0;',
   'window.palette = (previewScheme) => flushSync(() => useStore.setState({ previewScheme }));',
   "window.show = (state) => flushSync(() => useStore.setState({ screen: 'editor', snapshot: { state, revision: ++revision, workspaceKey: 'w1', conflicts: [], recentExports: [], diagnostics: [] } }));",
-  "window.mount = (state) => { window.show(state); flushSync(() => createRoot(document.getElementById('root')).render(h('div', { className: 'panel-body', style: { height: '860px', overflow: 'auto' } }, h(SiteStyles)))); };"
+  // Site styles open at Basics, the section these tests are about, as the panel remembers it (#6719).
+  "window.mount = (state) => { localStorage.setItem('site-styles:section', 'tok-basics'); window.show(state); flushSync(() => createRoot(document.getElementById('root')).render(h('div', { className: 'panel-body', style: { height: '860px', overflow: 'auto' } }, h(SiteStyles)))); };"
 ].join('\n');
 
 /** The preload bridge: every call answers nothing. */
@@ -138,7 +139,9 @@ describe.skipIf(!browserInstalled)('Site styles’ hover-colour notice (#2753)',
     await expect.poll(() => note().isVisible()).toBe(true);
     expect(await words().textContent()).toBe('On hover, buttons turn Brand (strong), a different hue.');
     await link().click();
-    await expect.poll(() => page.evaluate('!!document.activeElement?.closest(\'[data-token-id="color.brand-strong"]\')')).toBe(true);
+    // Its picker in Colors opens, at its value (#6742).
+    await expect.poll(() => page.evaluate('!!document.activeElement?.matches(".color-pop .color-pop-hex")')).toBe(true);
+    expect(await page.locator('[data-token-id="color.brand-strong"] [data-color-pick]').getAttribute('aria-expanded')).toBe('true');
   });
 
   it('clears once Brand (strong) matches the new hue or follows another colour', async () => {

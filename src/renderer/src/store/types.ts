@@ -1,4 +1,5 @@
 /** The editor store's types: the dialogs, held edits, notices and requests its state is made of. Nothing here runs. */
+import type { LocalStudent } from '@shared/ai-students';
 import type { RecordTable } from '@shared/record-table';
 import type {
   BackupPasswordAsk,
@@ -13,7 +14,7 @@ import type {
   SourceSettingsDraft
 } from '@shared/api';
 import type { LiveAiContext } from '@shared/live/ai';
-import type { EditOperation } from '@shared/ops';
+import type { DetailDeparture, EditOperation } from '@shared/ops';
 import type { ElementRef, OwnerRef } from '@shared/types';
 import type { ScreenshotRect } from '@shared/chat-screenshots';
 import type { ImportPlatformId, RouteWay } from '@shared/import-routes';
@@ -57,11 +58,15 @@ export interface NotesFocusRequest {
 }
 export type Modal =
   | null
+  /** Setting AI up (AiOnboarding): offered once on first run, and opened again from Welcome's rail and a chat's setup. */
+  | { kind: 'ai-setup'; step?: 'choose' | 'offline' | 'key' }
   | {
       kind: 'settings';
       tab?: string;
       provider?: ProviderId;
       focus?: 'developer-mode' | 'git-snapshots' | 'keyboard-shortcuts' | 'ai-features';
+      /** The offline editor's size to bring into view and focus, from Welcome's Offline editor row (#6979) or a chat that needs it back (#6980). */
+      editorModel?: LocalStudent;
     }
   | {
       kind: 'export';
@@ -120,12 +125,16 @@ export type Modal =
       /** The placement the author started from, chosen when the dialog opens. */ start?: { owner: OwnerRef; nodeId: string };
       workspaceKey?: string;
     }
-  /** `picked`: the only page chosen in Pages' Select mode, which ends once it is deleted. */
-  | { kind: 'delete-page'; pageId: string; picked?: true }
+  /**
+   * `picked`: the only page chosen in Pages' Select mode, which ends once it is deleted. `back`: asked from Project
+   * health's sample content (#6940), which it goes back to once deleted or kept.
+   */
+  | { kind: 'delete-page'; pageId: string; picked?: true; back?: 'samples' }
   // Pages chosen together in Pages' Select mode (#4654), in the opening they were chosen in.
   | { kind: 'delete-pages'; pageIds: string[]; opening: string }
-  // A page about to be made a draft while the website links to it (#6500): `label` names the step in History.
-  | { kind: 'draft-page'; pageId: string; label: string; opening: string }
+  // A page about to be made a draft while the website links to it (#6500): `label` names the step in History, and
+  // `back` says it was asked from Project health's sample content (#6940), which it goes back to.
+  | { kind: 'draft-page'; pageId: string; label: string; opening: string; back?: 'samples' }
   | { kind: 'set-home'; pageId: string }
   | { kind: 'add-translation'; pageId: string }
   | {
@@ -151,10 +160,14 @@ export type Modal =
       /** The name it opens with: what was searched for when nothing matched. */ name?: string;
     }
   | { kind: 'edit-definition'; ref: ElementRef }
-  | { kind: 'health'; section?: 'seo' | 'warnings' | 'samples' | 'updates' | 'wordpress-migration' }
+  | { kind: 'health'; section?: 'seo' | 'warnings' | 'samples' | 'contacts' | 'updates' | 'wordpress-migration' }
   | { kind: 'packages' }
   /** Studio Help (#5809): its topics, or the article `ref` names, at the section it names (`importing.wordpress#pictures`). */
-  | { kind: 'help'; ref?: string }
+  | {
+      kind: 'help';
+      ref?: string;
+      /** What focus goes back to, when what asked for Help is gone by then (the Command Menu's field). */ opener?: HTMLElement | null;
+    }
   | { kind: 'import-review'; id: number; opening: string; rows: ImportReviewRow[] }
   | {
       kind: 'import';
@@ -331,6 +344,13 @@ export interface RenameOffer {
   also?: string;
 }
 
+/**
+ * A contact detail an edit of the author's stopped a place from showing (#6839), to offer its new value to the rest of
+ * the site: in the opening it was made in, and at the revision that saved it (a snapshot older than that does not show
+ * it yet). Edits of the same detail made while it is open join it.
+ */
+export type DetailDepartureOffer = DetailDeparture & { opening: string; revision: number };
+
 /** A rename on its way, for the edit to carry if it is held (see renamePage): its offer, before it is saved. */
 export type PendingRename = Omit<RenameOffer, 'revision'> & {
   /** `route` comes from the offer this rename follows. Otherwise it is as the author saw it, until the save says. */
@@ -345,13 +365,15 @@ export interface Toast {
   history?: true;
   /** About a choice made in the workspace in front of the author: it goes once they leave that workspace (toastHere). */
   here?: true;
+  /** A manual action blocked by the current AI edit. Retired as soon as that block changes. */
+  aiBusy?: true;
   /** Says a live session's guests left notes (lib/note-notices.ts): gone for good once retired (`guestNotesRetired`). */
   guestNotes?: true;
   /** The fields whose typed value this error refused (see toastRefusal), each with that commit's place among the
    *  edits: a later save of the field retires it (retireRefusals). */
   refused?: Record<string, number>;
   /** A notice can outlive what its action is for, so the action is withdrawn once that has gone: `stops` names the
-   *  AI request a Stop AI is for, and `opening` the opening of the project whose content the action goes to; `live`
+   *  AI request its stop is for, and `opening` the opening of the project whose content the action goes to; `live`
    *  marks an Update live site (#3068), offered only while the store holds it (lib/publish-changes.ts takes it down). */
   action?: {
     label: string;
@@ -448,8 +470,8 @@ export interface InspectorFocus {
   prop: string;
   itemId?: string;
   field?: string;
-  /** Which of the field's controls to land on, when not its first: an image's description, or rich text's words. */
-  control?: 'alt' | 'text' | 'replace';
+  /** Which of the field's controls to land on, when not its first: an image's description, or rich text's words; `open` opens the first (field-reveal). */
+  control?: 'alt' | 'text' | 'replace' | 'open';
   /** The field's label, to say it has gone. */
   label: string;
 }

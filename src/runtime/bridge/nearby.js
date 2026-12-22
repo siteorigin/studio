@@ -6,6 +6,9 @@ import { bridge } from './state.js';
 
 /** How far above and below the element is looked, in the editor's pixels: the name, and the room the outline keeps. */
 const REACH = 30;
+/** How far past the selection a margin handle's press target can reach, in the editor's pixels, with little or no margin:
+ *  the padding grip just past its edge, the margin grip STACK beyond that, and half its target (SpacingHandles). */
+const HANDLE_REACH = 12 + 26 + 12 + 2;
 /** The most nodes looked at and boxes reported, since this runs on every frame of a hover. */
 const MAX_NODES = 200;
 const MAX_BOXES = 24;
@@ -16,10 +19,24 @@ const read = (proto, name) => Object.getOwnPropertyDescriptor(proto, name).get;
 let readers = null;
 
 /**
+ * The lines of text a selected box's margin handles keep off (#6725): around `el`, the element the handles are drawn
+ * on (a code placement's root, which its wrapper may be larger than, and beside its other roots), whose box is `box`,
+ * on each side as far out as its margin handle there reaches: at least HANDLE_REACH, and otherwise past its margin's
+ * outer edge (`margin`, in page pixels, as the spacing report measured it). Nearest lines first, so a long paragraph
+ * never fills the budget with its far ones. The outline and the grip read selNearby, measured as before, not these.
+ */
+export function marginNearby(el, box, margin) {
+  const reach = (px) => Math.max(REACH, HANDLE_REACH, Math.max(0, px) * bridge.chromeScale + 12 + 2);
+  return nearbyBoxes(el, box, false, { above: reach(margin.top), below: reach(margin.bottom) }, true);
+}
+
+/**
  * The boxes of the lines of text and the pictures around `el` (whose box is `box`) that show above or below it: from its
  * siblings and its ancestors' siblings, and what those hold. Never its own content. Without `pictures`, the text alone.
+ * `far`: how far above and below it is looked, in the editor's pixels, the same both ways or `{ above, below }`.
+ * `nearFirst`: each text's lines are read from the one nearest the element.
  */
-export function nearbyBoxes(el, box, pictures = true) {
+export function nearbyBoxes(el, box, pictures = true, far = REACH, nearFirst = false) {
   readers ??= {
     type: read(Node.prototype, 'nodeType'),
     name: read(Element.prototype, 'localName'),
@@ -30,9 +47,10 @@ export function nearbyBoxes(el, box, pictures = true) {
     next: read(Node.prototype, 'nextSibling')
   };
   const end = box.y + box.height;
-  const reach = REACH / bridge.chromeScale;
-  const from = Math.max(0, box.y - reach);
-  const to = Math.min(innerHeight, end + reach);
+  const above = (typeof far === 'number' ? far : far.above) / bridge.chromeScale;
+  const below = (typeof far === 'number' ? far : far.below) / bridge.chromeScale;
+  const from = Math.max(0, box.y - above);
+  const to = Math.min(innerHeight, end + below);
   const out = [];
   let left = MAX_NODES;
   const full = () => left <= 0 || out.length >= MAX_BOXES;
@@ -64,7 +82,8 @@ export function nearbyBoxes(el, box, pictures = true) {
     if (type === Node.TEXT_NODE) {
       if (node.data.trim()) {
         range.selectNodeContents(node);
-        for (const r of range.getClientRects()) {
+        const lines = [...range.getClientRects()];
+        for (const r of nearFirst && step === 'previous' ? lines.reverse() : lines) {
           if (out.length >= MAX_BOXES) break;
           add(r, clip);
         }
@@ -72,24 +91,24 @@ export function nearbyBoxes(el, box, pictures = true) {
       run(following, step, clip);
       continue;
     }
-    const style = type === Node.ELEMENT_NODE ? getComputedStyle(node) : null;
-    if (!style || style.display === 'none' || style.visibility !== 'visible' || style.opacity === '0') {
-      run(following, step, clip);
-      continue;
-    }
     run(following, step, clip);
+    if (type !== Node.ELEMENT_NODE) continue;
+    // Most siblings on a long page are beyond the name's reach. Look up their styles only if they can matter.
+    // A box with no height (including display:contents) can still have a child in reach.
+    const r = Element.prototype.getBoundingClientRect.call(node);
+    if (r.height && (r.bottom <= from || r.top >= to)) continue;
+    const style = getComputedStyle(node);
+    if (style.display === 'none' || style.visibility !== 'visible' || style.opacity === '0') continue;
     // A box placed out of the flow is not clipped by one that holds it only in the flow (not positioned itself).
     const placed = style.position === 'absolute' || style.position === 'fixed';
     let inner = placed && !clip.holds ? page : clip;
     if (style.display !== 'contents') {
-      const r = Element.prototype.getBoundingClientRect.call(node);
       if (PICTURES.has(readers.name.call(node))) {
         if (pictures) add(r, inner);
         continue;
       }
       // Text kept for screen readers alone, clipped to a pixel.
       if (r.width <= 1 && r.height <= 1 && style.overflow !== 'visible') continue;
-      if (r.height && (r.bottom <= from || r.top >= to)) continue;
       // A box that clips what it holds (a carousel's track) shows none of what is past its edges.
       const x = style.overflowX !== 'visible';
       const y = style.overflowY !== 'visible';

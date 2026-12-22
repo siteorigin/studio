@@ -15,9 +15,11 @@
  * `anything` here.
  */
 import type { BuilderApi, BuilderTestApi } from './api';
+import type { DarkColorValue } from './types';
 import { parseHelpRef } from './help-docs/ref';
 import { HELP_QUERY_MAX, HELP_SEARCH_LIMIT } from './help-docs/types';
 import { localContextWindow } from './local';
+import { EDITOR_MEMORY_TARGETS, EDITOR_PERFORMANCE, EDITOR_PRECISIONS } from './editor-models';
 import { EDITOR_LANGUAGES, EDITOR_LOCALES, type EditorLocale } from './i18n/locales';
 import { STOCK_ORIENTATIONS } from './stock-photos';
 import { VIEW_AS_ROLES } from './view-as';
@@ -67,6 +69,9 @@ export function oneOf<const T extends readonly (string | number | boolean)[]>(..
   const allowed = new Set<unknown>(values);
   return arg(`one of ${values.map((v) => JSON.stringify(v)).join(', ')}`, (v): v is T[number] => allowed.has(v));
 }
+
+/** What stopping an AI request does to its changes (StopMode). */
+const stopMode = oneOf('undo', 'keep');
 
 /** `a`, or null. */
 export function nullable<T>(a: Arg<T, false>): Arg<T | null, false> {
@@ -159,10 +164,18 @@ export type ApiPath = {
       : never;
 }[keyof Api & string];
 
-/** The method at a path. */
-export type ApiMethod<P extends ApiPath> = P extends `${infer N extends keyof Api & string}.${infer M}`
+/** The method at a path as exposed to the renderer. */
+type RendererMethod<P extends ApiPath> = P extends `${infer N extends keyof Api & string}.${infer M}`
   ? Api[N][M & keyof Api[N]]
   : Api[P & keyof Api];
+
+/** A dropped File crosses this channel only as the path obtained from Electron by the preload. */
+type FilePath<T> = T extends File ? string : T;
+export type ApiMethod<P extends ApiPath> = P extends 'ai.choosePageFolder'
+  ? RendererMethod<P> extends (...args: infer A) => infer R
+    ? (...args: { [K in keyof A]: FilePath<A[K]> }) => R
+    : never
+  : RendererMethod<P>;
 
 /** One channel: the method it answers, and its arguments' checks, in order. */
 export interface Channel<P extends ApiPath = ApiPath, A extends Args = Args> {
@@ -194,8 +207,15 @@ const branchPagePreview = shape({
   page: nullable(either(shape({ pageId: str, route: absent }), shape({ route: str, pageId: absent }))),
   handle: opt(str)
 });
-/** A page before and after a theme release (#6335, ThemeReleasePagesRequest): its operation is checked as an edit's is. */
-const themeReleasePages = shape({ operation: shape({ type: oneOf('theme.refresh') }), revision: int, pageId: nullable(str) });
+/**
+ * A page before and after a theme release (#6335) or a switch of theme (#6763), ThemeReleasePagesRequest: its operation
+ * is checked as an edit's is.
+ */
+const themeReleasePages = shape({
+  operation: shape({ type: oneOf('theme.refresh', 'theme.apply') }),
+  revision: int,
+  pageId: nullable(str)
+});
 /** History as the editor showed it (HistoryExpectation), with how many presses were sent together. */
 const historyExpectation = shape({
   workspaceKey: str,
@@ -271,21 +291,34 @@ const altReview = either(
 const briefAnswer = arg('an answer of at most 400 characters', (v): v is string => typeof v === 'string' && v.length <= 400);
 /** A contact detail given with Personalize with AI's brief (#5507), as long as the card lets it be (PERSONALIZE_CONTACT_MAX). */
 const contactAnswer = arg('a contact detail of at most 200 characters', (v): v is string => typeof v === 'string' && v.length <= 200);
+/** What Site details held for a contact detail given (#6974): at most as long as its longest, an address; null once changed. */
+const contactBase = arg(
+  'a contact detail of at most 300 characters, or null',
+  (v): v is string | null => v === null || (typeof v === 'string' && v.length <= 300)
+);
+const contactBases = shape({ email: opt(contactBase), phone: opt(contactBase), address: opt(contactBase) });
+/** What Site details held for each contact detail given, as Personalize last saw it (#6974). */
+const seenDetail = arg('a contact detail of at most 300 characters', (v): v is string => typeof v === 'string' && v.length <= 300);
+const contactSeen = shape({ email: opt(seenDetail), phone: opt(seenDetail), address: opt(seenDetail) });
 /** Get started's record of a project (FirstStepsRecord): main reads its `hidden`; the editor reads it all back. */
 const firstStepsRecord = shape({
   start: shape({
     themeId: str,
     colorIds: strings,
     colors: str,
+    madeDark: arg('a dark palette', (v): v is Record<string, DarkColorValue> => obj.is(v)),
     pages: strings,
     heading: opt(shape({ pageId: str, nodeId: str, prop: str, value: str })),
-    headings: strings
+    headings: strings,
+    sampleContacts: opt(bool)
   }),
   previewed: opt(bool),
   online: opt(bool),
   outcome: opt(oneOf('exported', 'pushed', 'live')),
   folded: opt(bool),
   hidden: opt(bool),
+  skipPage: opt(bool),
+  skipContact: opt(bool),
   visitor: opt(
     shape({
       goal: opt(oneOf('contact', 'signup')),
@@ -338,7 +371,9 @@ const localWorkspaceState = shape({
       next: opt(briefAnswer),
       email: opt(contactAnswer),
       phone: opt(contactAnswer),
-      address: opt(contactAnswer)
+      address: opt(contactAnswer),
+      contactBase: opt(contactBases),
+      contactSeen: opt(contactSeen)
     })
   ),
   // Main's alone (#5341): taken by the first request to the assistant, or removed by dismissStartupBrief.
@@ -419,6 +454,8 @@ const helpSearch = shape({
     )
   )
 });
+const editorTarget = oneOf('local-0.8b', 'local-2b', 'local-4b');
+const editorPrecision = oneOf(...EDITOR_PRECISIONS);
 /** A dictation model's quality tier (DictationTier). */
 const dictationTier = oneOf('fast', 'balanced', 'best');
 /** A Shopify store as the Shopify settings name it (ShopifyDraft). */
@@ -457,6 +494,9 @@ const webServerBinding = shape({
 const recipient = shape({
   provider: oneOf('siteorigin', 'openai', 'anthropic', 'local'),
   model: nullable(str),
+  onDevice: opt(editorTarget),
+  deviceAdvice: opt(oneOf('low', 'high')),
+  deviceThinking: opt(oneOf(true)),
   localServer: opt(nullable(str)),
   auto: opt(oneOf(true)),
   routed: opt(oneOf(true))
@@ -478,6 +518,11 @@ const settingsPatch = shape({
       enabled: opt(bool),
       provider: opt(oneOf('siteorigin', 'openai', 'anthropic', 'local')),
       routing: opt(oneOf('automatic', 'fixed')),
+      editorModel: opt(nullable(editorTarget)),
+      editorPrecision: opt(editorPrecision),
+      editorPerformance: opt(oneOf(...EDITOR_PERFORMANCE)),
+      editorMemoryTarget: opt(oneOf(...EDITOR_MEMORY_TARGETS)),
+      editorThinking: opt(bool),
       frontier: opt(nullable(oneOf('openai', 'anthropic'))),
       sendOnEnter: opt(bool),
       setupAcknowledged: opt(bool),
@@ -529,6 +574,13 @@ export const IPC = {
   'packs:remove': ch('app.removeTheme', str),
   'packs:reloadDev': ch('app.reloadDevThemes'),
   'app:getSettings': ch('app.getSettings'),
+  'app:editorModels': ch('app.editorModels'),
+  'app:changeEditorModel': ch(
+    'app.changeEditorModel',
+    editorTarget,
+    oneOf('download', 'pause', 'reload', 'unload', 'remove'),
+    editorPrecision
+  ),
   'app:editorLocale': ch('app.editorLocale'),
   'app:gitRuntime': ch('app.gitRuntime'),
   'app:credentialProtection': ch('app.credentialProtection'),
@@ -604,6 +656,7 @@ export const IPC = {
   'project:snapshot': ch('project.snapshot'),
   'project:feed': ch('project.feed'),
   'project:resync': ch('project.resync'),
+  'project:revision': ch('project.revision'),
   'project:reloadFromDisk': ch('project.reloadFromDisk'),
   'project:retrySave': ch('project.retrySave', str),
   'project:unfinishedSave': ch('project.unfinishedSave', str, int, bool),
@@ -821,7 +874,7 @@ export const IPC = {
   'project:stopEndpointRequest': ch('project.stopEndpointRequest', opt(str)),
   'project:shopifyCatalogue': ch(
     'project.shopifyCatalogue',
-    shape({ kind: oneOf('product', 'collection'), search: opt(str), after: opt(nullable(str)) }),
+    shape({ kind: oneOf('product', 'collection'), search: opt(str), after: opt(nullable(str)), ids: opt(arrayOf(str)) }),
     str,
     opt(str)
   ),
@@ -880,7 +933,7 @@ export const IPC = {
     'project.exportSource',
     opt(oneOf('folder', 'zip')),
     opt(shape({ workspaceKey: str, brief: bool, tasks: bool })),
-    opt(shape({ publishedOnly: opt(bool) }))
+    opt(shape({ publishedOnly: opt(bool), lockDesign: opt(bool) }))
   ),
   'project:exportStatic': ch(
     'project.exportStatic',
@@ -1092,6 +1145,7 @@ export const IPC = {
   'ai:tryVariations': ch('ai.tryVariations', str, chatContext, oneOf(2, 3), opt(str), opt(recipient)),
   'ai:branchDirections': ch('ai.branchDirections', str, str, str, strings, opt(recipient)),
   'ai:chooseTextFiles': ch('ai.chooseTextFiles'),
+  'ai:choosePageFolder': ch('ai.choosePageFolder', opt(str)),
   // The request's own checks are the handler's: readCaptureRequest reads the rectangles in full.
   'ai:captureScreenshot': ch('ai.captureScreenshot', anything, str),
   'ai:screenshot': ch('ai.screenshot', anything, str),
@@ -1099,11 +1153,11 @@ export const IPC = {
   'ai:captureFrame': ch('ai.captureFrame', anything, str),
   'ai:keepFrames': ch('ai.keepFrames', anything, str),
   'ai:saveGeneratedFile': ch('ai.saveGeneratedFile', str, str, str),
-  'ai:stop': ch('ai.stop', str),
+  'ai:stop': ch('ai.stop', str, opt(stopMode)),
   'ai:answer': ch('ai.answer', str, str, either(str, shape({ assetId: str }))),
   'ai:steer': ch('ai.steer', str, str),
   'ai:undoTurn': ch('ai.undoTurn', str),
-  'ai:fixCode': ch('ai.fixCode', str, opt(str)),
+  'ai:fixCode': ch('ai.fixCode', str, opt(obj)),
   'ai:cancelFix': ch('ai.cancelFix'),
   'ai:describeImage': ch(
     'ai.describeImage',
@@ -1166,7 +1220,7 @@ export const IPC = {
   'remote:elementLock': ch('remote.elementLock', str, obj),
   'remote:ai': ch('remote.ai', str),
   'remote:aiSend': ch('remote.aiSend', str, str, liveAiContext),
-  'remote:aiStop': ch('remote.aiStop', str, str),
+  'remote:aiStop': ch('remote.aiStop', str, str, opt(stopMode)),
   'remote:aiAnswer': ch('remote.aiAnswer', str, str, str, either(str, shape({ assetId: str }))),
   'remote:notes': ch('remote.notes', str),
   'remote:addNote': ch('remote.addNote', str, noteDraft),

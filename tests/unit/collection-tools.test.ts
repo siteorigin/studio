@@ -455,6 +455,12 @@ describe('collection tools for every model', () => {
     expect(JSON.stringify(after.body[1])).toContain('join us this spring.');
     expect({ ...after, body: undefined }).toEqual({ ...was, body: undefined });
     expect(entry(now(), 'en_winter')).toEqual(entry(before, 'en_winter'));
+    expect(r.content).not.toHaveProperty('movedFrom');
+    // A new title moves an address no export delivered, and says where it was (#6936).
+    const renamed = await tool(h, 'upsert_collection_entry', { collectionId: 'posts', entryId: 'en_spring', title: 'Open studio' });
+    expect(renamed.content).toMatchObject({ slug: 'open-studio', route: '/blog/open-studio/', movedFrom: '/blog/spring-open-studio/' });
+    const back = await tool(h, 'upsert_collection_entry', { collectionId: 'posts', entryId: 'en_spring', title: 'Spring open studio' });
+    expect(back.content).toMatchObject({ slug: 'spring-open-studio', movedFrom: '/blog/open-studio/' });
     // Categories replace its categories alone: its tags stay. An emptied excerpt is removed.
     await tool(h, 'upsert_collection_entry', { collectionId: 'posts', entryId: 'en_spring', categories: [], excerpt: '' });
     expect(entry(now(), 'en_spring').terms).toEqual({ tags: ['glaze'] });
@@ -1443,7 +1449,10 @@ describe('a request about one post', () => {
         { type: 'entry.update', collectionId: 'posts', entryId: 'en_spring', terms: { categories: ['events'] } }
       )
     ).toMatch(/Adding the category “Events”/);
-    expect(check({ type: 'entry.update', collectionId: 'posts', entryId: 'en_spring', slug: 'spring' })).toMatch(/new address/);
+    // Its own address, which changes nothing outside it (#6922); never another post's, nor a page's.
+    expect(check({ type: 'entry.update', collectionId: 'posts', entryId: 'en_spring', slug: 'spring' })).toBeNull();
+    expect(check({ type: 'entry.update', collectionId: 'posts', entryId: 'en_winter', slug: 'winter' })).toMatch(/outside the post/);
+    expect(check({ type: 'page.update', pageId: state.site.homePageId, route: '/start/' })).toMatch(/outside the post/);
     const home = state.site.homePageId;
     expect(
       check({
@@ -1509,9 +1518,7 @@ describe('a request about one post', () => {
       expect(check({ type: 'entry.create', collectionId: c.collectionId, title: 'New' })).toBe(
         `Creating a new ${c.noun} changes more than ${expectedLabel}.`
       );
-      expect(check({ type: 'entry.update', collectionId: c.collectionId, entryId: c.entryId, slug: 'renamed' })).toBe(
-        `A new address for ${expectedLabel} changes the site's addresses: more than the ${c.noun}.`
-      );
+      expect(check({ type: 'entry.update', collectionId: c.collectionId, entryId: c.entryId, slug: 'renamed' })).toBeNull();
       expect(check({ type: 'entry.update', collectionId: c.collectionId, entryId: c.entryId, linkTranslationTo: 'en_other' })).toBe(
         `Linking ${expectedLabel} to its translation changes the other version too: more than the ${c.noun}.`
       );
@@ -1686,7 +1693,12 @@ describe('the project lets a run reach a collection only through the post tool',
       { ...ai, collectionWrite: { kind: 'entry', collectionId: 'posts', entryId: 'en_spring' } }
     );
     expect(ok.error).toBeUndefined();
-    expect(entry(s.state, 'en_spring')).toMatchObject({ title: 'Spring', terms: { categories: ['news', 'events'], tags: ['glaze'] } });
+    // Its address, never exported, follows the new title under the entry's own grant (#6936).
+    expect(entry(s.state, 'en_spring')).toMatchObject({
+      title: 'Spring',
+      slug: 'spring',
+      terms: { categories: ['news', 'events'], tags: ['glaze'] }
+    });
     // A new address for the published post lands under the same grant, and its old one, which an export delivered,
     // keeps working (#1953, #3093).
     expect(await s.recordPublished(publishedState(s.state))).toBeNull();
@@ -1698,9 +1710,7 @@ describe('the project lets a run reach a collection only through the post tool',
     );
     expect(moved.error).toBeUndefined();
     expect(entry(s.state, 'en_spring').slug).toBe('spring-studio');
-    expect(s.state.site.redirects).toContainEqual(
-      expect.objectContaining({ entryId: 'en_spring', from: expect.stringMatching(/^\/blog\/spring-open-studio\/$/) })
-    );
+    expect(s.state.site.redirects).toContainEqual(expect.objectContaining({ entryId: 'en_spring', from: '/blog/spring/' }));
     await s.close();
   });
 });
@@ -2203,6 +2213,64 @@ describe('posts in an AI turn', () => {
     expect(entry(env.session.state, 'en_winter')).toEqual(entry(before, 'en_winter'));
     expect(env.session.state.collections.posts.settings).toEqual(before.collections.posts.settings);
     expect(env.session.state.pages).toEqual(before.pages);
+  });
+
+  it('changes an open post’s address without asking for more, and its old one keeps working only once visitors had it (#6922)', async () => {
+    const open = { post: { collectionId: 'posts', entryId: 'en_spring', title: 'Spring open studio' } };
+    for (const published of [true, false])
+      for (const caps of [{}, { toolCalling: 'constrained-json' as const, contextWindowTokens: 16000, maxOutputTokens: 2000 }]) {
+        const env = await setup(
+          [
+            () => [
+              call('u1', 'upsert_collection_entry', {
+                collectionId: 'posts',
+                entryId: 'en_spring',
+                title: 'Puncture repairs',
+                slug: 'puncture-repairs'
+              })
+            ],
+            () => finish('Changed the post. Its address is now /blog/puncture-repairs/.')
+          ],
+          caps
+        );
+        if (published) expect(await env.session.recordPublished(publishedState(env.session.state))).toBeNull();
+        const before = structuredClone(env.session.state);
+        await env.send('Turn this into Puncture repairs.', open);
+        const [first, second] = env.adapter.requests;
+        const upsert = first.tools.find((t) => t.name === 'upsert_collection_entry')!.parameters as { properties: object };
+        expect(upsert.properties).toHaveProperty('slug');
+        expect(upsert.properties).not.toHaveProperty('translationOf');
+        // Told to change the address itself, and to ask for what still reaches further.
+        expect(first.system).toMatch(/change its address: send slug[^\n]*without asking to widen/);
+        expect(first.system).toMatch(
+          /reply then gives the new address, the route in the result, and says which old addresses still lead there/
+        );
+        const asks = /Ask first with request_clarification \(widenScope: true\) for ([^\n]*)/.exec(first.system)![1];
+        expect(asks).not.toContain('address');
+        expect(asks).toContain('linking a translation');
+        // Nothing was asked; the result names the new address, and the old one only where it still leads there.
+        expect(env.events.flatMap((e) => e.message?.questions ?? [])).toEqual([]);
+        const content = result(second).replaceAll('\\', '');
+        expect(content).toContain('"route":"/blog/puncture-repairs/"');
+        if (published) expect(content).toContain('"oldAddresses":["/blog/spring-open-studio/"]');
+        else expect(content).not.toContain('oldAddresses');
+        const after = env.session.state;
+        expect(entry(after, 'en_spring')).toEqual({
+          ...entry(before, 'en_spring'),
+          title: 'Puncture repairs',
+          slug: 'puncture-repairs',
+          // Given, so a later title leaves it (#6936).
+          slugSet: true
+        });
+        // Where it was, said whether visitors had it or not.
+        expect(content).toContain('"movedFrom":"/blog/spring-open-studio/"');
+        expect(after.site.redirects ?? []).toEqual(published ? [{ from: '/blog/spring-open-studio/', entryId: 'en_spring' }] : []);
+        // Only that post changed: the other one still links to it, and no page or menu was written.
+        expect(entry(after, 'en_winter')).toEqual(entry(before, 'en_winter'));
+        expect(after.pages).toEqual(before.pages);
+        expect(after.collections.posts.settings).toEqual(before.collections.posts.settings);
+        await env.session.close();
+      }
   });
 
   it('finds library images from an open post with none attached, and sets the one the author picks (#1960)', async () => {

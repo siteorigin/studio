@@ -922,6 +922,10 @@ describe('the loaded context window', () => {
       [true, false]
     );
     expect(fn(second, 'validate_project').profile.enum).toEqual(['schema', 'component']);
+    expect(Object.keys(fn(second, 'validate_project'))).toEqual(['profile']);
+    const prompts = chatPosts().map((post) => (post.body.messages as Array<{ content: string }>)[0].content);
+    expect(prompts[0]).toContain('profile "project"');
+    expect(prompts[1]).not.toContain('profile "project"');
   });
 
   it('keeps the tools a run started with when the server reports a smaller window part way through', async () => {
@@ -2178,6 +2182,9 @@ describe('a model fine-tuned for SiteOrigin Studio (#3862)', () => {
     const full = await pageRun({ toolMode: 'native', contextWindow: 12_288 }, {});
     const lean = await pageRun({ toolMode: 'native', contextWindow: 12_288 }, minimal);
     expect(estimateTokens(lean.system)).toBeLessThanOrEqual(256);
+    expect(lean.system).toContain('samplePrices');
+    expect(lean.system).toContain('Mark each example visibly as a sample on the page');
+    expect(lean.system).toContain('tell the author to replace them');
     for (const text of GENERIC) {
       expect(full.system).toContain(text);
       expect(lean.system).not.toContain(text);

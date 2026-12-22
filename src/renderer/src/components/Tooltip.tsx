@@ -4,8 +4,11 @@ import {
   cloneElement,
   createContext,
   Fragment,
+  useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactElement,
@@ -251,6 +254,19 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     window.addEventListener(type, (e) => e.isTrusted && (pointerAt = { x: e.clientX, y: e.clientY }), true);
 }
 
+/**
+ * A tooltip `offset` that stands the bubble just past the sidebar's edge that faces the canvas, so the control it
+ * explains, and its neighbours in the sidebar, stay in view beside it: a Layers row's explanation (#6066), a column
+ * layout's shape in Insert (#6831). The editor mirrors right to left, the sidebar with it: its canvas side is then its
+ * left, where the bubble asked for on the right turns, with no room past the window's edge.
+ */
+export const pastSidebar = (control: HTMLElement) => {
+  const panel = control.closest('.side-panel')?.getBoundingClientRect();
+  if (!panel) return 6;
+  const box = control.getBoundingClientRect();
+  return Math.max(6, (control.matches(':dir(rtl)') ? box.left - panel.left : panel.right - box.right) + 10);
+};
+
 /** Closes the tooltip on screen and opens none until the pointer moves: what is under it changed, not the person. */
 export function holdTooltipsForPointer() {
   still = { ...pointerAt };
@@ -276,6 +292,10 @@ type ControlProps = {
   'aria-describedby'?: string;
   ref?: Ref<HTMLElement>;
 };
+
+// A new button or handler reaches Control directly. It needn't rebuild all the positioning and
+// trigger components in between on every keystroke in its panel.
+const CurrentControl = createContext<ReactElement<ControlProps> | null>(null);
 
 /** What an unavailable button no longer does: a press, from the pointer or the keyboard. */
 const ACTIVATION = ['onClick', 'onPointerDown', 'onPointerUp', 'onMouseDown', 'onMouseUp', 'onKeyDown', 'onKeyUp'];
@@ -310,6 +330,7 @@ export function Tooltip({
   alignOffset,
   skip,
   silent,
+  show,
   clipped = false,
   className,
   children
@@ -331,6 +352,11 @@ export function Tooltip({
   /** Nothing to show for now (a name that is not cut short): the control keeps its place and its description, and the tooltip stays shut. */
   silent?: boolean;
   /**
+   * Shown while true, as the keyboard's focus shows it, and closed when it turns false: an option a combobox's arrows
+   * highlight while the focus stays in its field. Left unset, the pointer and focus alone show it.
+   */
+  show?: boolean;
+  /**
    * For a name the control cuts short: the label shows only while it is cut, and never repeats it whole. A selector
    * names the parts of a control with several lines of words (a card's name, its reach): the bubble says whole each of
    * those the control cuts short as it opens, in place of `label`, and nothing it shows whole. A selector is enough on
@@ -341,68 +367,21 @@ export function Tooltip({
   className?: string;
   children: ReactElement<ControlProps>;
 }) {
-  return (
-    <TooltipProvider>
-      <Shown
-        label={label}
-        shortcut={shortcut}
-        hint={hint}
-        state={state}
-        side={side}
-        align={align}
-        offset={offset}
-        alignOffset={alignOffset}
-        skip={skip}
-        silent={silent}
-        clipped={clipped}
-        className={className}
-      >
-        {children}
-      </Shown>
-    </TooltipProvider>
-  );
-}
-
-function Shown({
-  label,
-  shortcut,
-  hint,
-  state,
-  side,
-  align,
-  offset,
-  alignOffset,
-  skip,
-  silent,
-  clipped,
-  className,
-  children
-}: {
-  label?: string;
-  shortcut?: ShortcutId;
-  hint?: string;
-  state?: string;
-  side: Side;
-  align: Align;
-  offset: number | ((control: HTMLElement) => number);
-  alignOffset?: (control: HTMLElement) => number;
-  skip?: (control: HTMLElement) => boolean;
-  silent?: boolean;
-  clipped: boolean | string;
-  className?: string;
-  children: ReactElement<ControlProps>;
-}) {
+  const shared = useContext(Shared);
   /** The words a selector's parts cut short, each whole, joined; empty when none is cut. */
-  const cutWords = (el: Element) =>
-    typeof clipped === 'string'
-      ? [...el.querySelectorAll(clipped)]
-          .filter(isClipped)
-          .map((e) => e.textContent?.trim() ?? '')
-          .filter(Boolean)
-          .join(', ')
-      : '';
+  const cutWords = useCallback(
+    (el: Element) =>
+      typeof clipped === 'string'
+        ? [...el.querySelectorAll(clipped)]
+            .filter(isClipped)
+            .map((e) => e.textContent?.trim() ?? '')
+            .filter(Boolean)
+            .join(', ')
+        : '',
+    [clipped]
+  );
   /** Whether the name is cut: anywhere in the control, or in the parts a selector names. */
-  const nameCut = (el: Element) => (typeof clipped === 'string' ? !!cutWords(el) : isClipped(el));
+  const nameCut = useCallback((el: Element) => (typeof clipped === 'string' ? !!cutWords(el) : isClipped(el)), [clipped, cutWords]);
   const [shownNow, setShown] = useState(false);
   /** Whether the name is cut short as the tooltip opens: a `clipped` control's name shows only then. */
   const [cut, setCut] = useState(false);
@@ -412,8 +391,11 @@ function Shown({
   const [apart, setApart] = useState(typeof offset === 'number' ? offset : 6);
   const shownRef = useRef(shownNow);
   shownRef.current = shownNow;
-  // Radix types its trigger as a button; the control can be any element that takes focus.
-  const trigger = useRef<HTMLButtonElement | null>(null);
+  /** Held open by `show`: it stays through the closes it didn't ask for (a scroll of the list it is in), as focus keeps it. */
+  const kept = useRef(!!show);
+  kept.current = !!show;
+  const trigger = useRef<HTMLElement | null>(null);
+  const anchor = useRef<(() => void) | null>(null);
   /** Pressed since the pointer came: nothing shows for the pointer until it leaves. */
   const pressed = useRef(false);
   /** Set while the keyboard's focus is opening it: a press earlier keeps away only the pointer's tooltip. */
@@ -438,24 +420,26 @@ function Shown({
   const me = entry.current;
   /** Stops watching the control while the pointer's delay runs; null when none does. */
   const pending = useRef<(() => void) | null>(null);
-  const settle = () => {
+  const settle = useCallback(() => {
     pending.current?.();
     pending.current = null;
-  };
+  }, []);
   /** Calls the delay off, through Radix, whose timer it is. */
-  const callOff = () => {
+  const callOff = useCallback(() => {
     if (!pending.current) return;
     settle();
     radixClose.current?.();
-  };
-  const askAi = useStore((s) => s.settings?.shortcuts?.askAi ?? DEFAULT_SHORTCUTS.askAi);
+  }, [settle]);
+  // Only Edit with AI has a configurable binding. The other controls need no store subscription.
+  const askAi = useStore((s) => s.settings?.shortcuts?.askAi, shortcut === 'askAi') ?? DEFAULT_SHORTCUTS.askAi;
   const keys: ControlShortcut | undefined = shortcut
     ? controlShortcut(shortcut, api.platform, askAi)
     : hint
       ? { keys: [shortcutLabel(hint, api.platform)], join: 'or', aria: ariaKeys(hint, api.platform === 'darwin') }
       : undefined;
   /** Words of its own to say, whatever the control shows: a name, keys or a state. */
-  const said = !!label || !!keys || !!state;
+  const detail = !!keys || !!state;
+  const said = !!label || detail;
   // A control with nothing to say right now (a reason that only sometimes applies) shows no bubble. A selector names
   // words the control shows itself and may cut short, so it has something to say whenever one of them is cut: that is
   // measured as it would open (`vetoed`), and a row named only by its title still says the title whole when cut.
@@ -490,7 +474,8 @@ function Shown({
 
   // Going silent while shown takes it down, through Radix, so its handoff timing hears of the close. So does having
   // nothing left to say, which would otherwise bring it back, unasked, when there is something again.
-  useEffect(() => {
+  // Close before paint, so a control going silent never leaves a bubble or consumes the next Escape.
+  useLayoutEffect(() => {
     if (!silent && !empty) return;
     callOff();
     if (shownRef.current) me.close();
@@ -506,7 +491,7 @@ function Shown({
     setCutText(cutWords(trigger.current));
     // It fits now and there is nothing else to say: nothing is left to show.
     if (!now && !state && !shortcut) me.close();
-  }, [label, state, shortcut, shownNow, clipped, me]);
+  }, [label, state, shortcut, shownNow, clipped, me, nameCut, cutWords]);
 
   // Its last words went while it was open (a seam collapsed under the keyboard's focus): it stays closed when words come back.
   // Radix already holds it shut (its open is `shownNow && !empty`), so this ends the app's own open state directly.
@@ -520,37 +505,83 @@ function Shown({
     if (shownNow && typeof offset === 'function' && trigger.current) setApart(offset(trigger.current));
   });
 
-  const change = (next: boolean) => {
-    const byFocus = focusing.current;
-    focusing.current = false;
-    settle();
-    const el = trigger.current;
-    if (next) {
-      if (vetoed(el)) return;
-      // Not while a button is held down elsewhere: a drag out of a tile passes over controls, and Escape is its own.
-      if (held && !byFocus && performance.now() - heldAt < HELD_LAPSE) return;
-      const isCut = !!el && nameCut(el);
-      // A name that fits is not repeated: with nothing else to say, nothing shows.
-      if (clipped && !isCut && !state && !keys) return;
-      setCut(isCut);
-      setCutText(el ? cutWords(el) : '');
-      setAlong((el && alignOffset?.(el)) || 0);
-      setApart(typeof offset === 'function' ? (el && offset(el)) || 6 : offset);
-      // Not over a press, nor while the control's own menu or popover is open.
-      if ((pressed.current && !byFocus) || popupOpen(el)) return;
-      // One at a time: a tooltip the keyboard's focus is keeping gives way to the one now asked for.
-      for (const other of [...open]) if (other !== me) other.close();
-      setShown(true);
+  /** Nothing to say, nothing more than the control shows (a `clipped` name that fits, with nothing else to say), or out of reach. */
+  const vetoed = useCallback(
+    (el: HTMLElement | null) => empty || (!!el && (unreachable(el) || !!skip?.(el) || (clipped && !detail && !nameCut(el)))),
+    [empty, skip, clipped, detail, nameCut]
+  );
+
+  const change = useCallback(
+    (next: boolean) => {
+      const byFocus = focusing.current;
+      focusing.current = false;
+      settle();
+      const el = trigger.current;
+      if (next) {
+        if (vetoed(el)) return;
+        // Not while a button is held down elsewhere: a drag out of a tile passes over controls, and Escape is its own.
+        if (held && !byFocus && performance.now() - heldAt < HELD_LAPSE) return;
+        const isCut = !!el && nameCut(el);
+        // A name that fits is not repeated: with nothing else to say, nothing shows.
+        if (clipped && !isCut && !detail) return;
+        setCut(isCut);
+        setCutText(el ? cutWords(el) : '');
+        setAlong((el && alignOffset?.(el)) || 0);
+        setApart(typeof offset === 'function' ? (el && offset(el)) || 6 : offset);
+        // Not over a press, nor while the control's own menu or popover is open.
+        if ((pressed.current && !byFocus) || popupOpen(el)) return;
+        // One at a time: a tooltip the keyboard's focus is keeping gives way to the one now asked for.
+        for (const other of [...open]) if (other !== me) other.close();
+        anchor.current?.();
+        setShown(true);
+        return;
+      }
+      // While the keyboard's focus is on the control, or its highlight (`show`), the pointer passing over and off it does
+      // not close it (WCAG 1.4.13), nor does a scroll of the list it is in.
+      if (!closing.current && !pressed.current && el && (kept.current || (el === document.activeElement && el.matches(':focus-visible'))))
+        return;
+      setShown(false);
+    },
+    [settle, vetoed, nameCut, clipped, detail, cutWords, alignOffset, offset, me]
+  );
+
+  // An option the arrows highlight shows its tooltip as the keyboard's focus would, and gives it up as they move on, in
+  // the same frame as the highlight. Not while it is silent or has nothing to say, nor over a press or a drag. The caller
+  // keeps the other options silent while the keyboard holds the highlight, so no pointer's wait or arrival elsewhere
+  // takes it over.
+  const changeRef = useRef(change);
+  changeRef.current = change;
+  useLayoutEffect(() => {
+    if (show === undefined) return;
+    if (!show) {
+      if (shownRef.current) me.close();
       return;
     }
-    // While the keyboard's focus is on the control, the pointer passing over and off it does not close it (WCAG 1.4.13).
-    if (!closing.current && !pressed.current && el && el === document.activeElement && el.matches(':focus-visible')) return;
-    setShown(false);
-  };
+    // A button down now, not one pressed on this control earlier and let go (that is the pointer's to keep quiet).
+    if (muted || (held && performance.now() - heldAt < HELD_LAPSE)) return;
+    settle();
+    focusing.current = true;
+    changeRef.current(true);
+  }, [show, muted, me, settle]);
 
-  /** Nothing to say, nothing more than the control shows (a `clipped` name that fits, with nothing else to say), or out of reach. */
-  const vetoed = (el: HTMLElement | null) =>
-    empty || (!!el && (unreachable(el) || !!skip?.(el) || (clipped && !state && !keys && !nameCut(el))));
+  // An option silent while the pointer moved onto it (another option's highlight held the keyboard's) speaks again where
+  // the pointer now rests: its wait starts as if the pointer had just moved there, as it would have, had it not been
+  // silent. Only for an option a highlight shows (`show` set): any other control waits for the pointer's next move.
+  const quietAt = useRef<{ x: number; y: number } | null>(null);
+  const highlighted = show !== undefined;
+  useEffect(() => {
+    if (muted) {
+      quietAt.current = { ...pointerAt };
+      return;
+    }
+    const was = quietAt.current;
+    quietAt.current = null;
+    const el = trigger.current;
+    if (!highlighted || !was || !el || still || (held && performance.now() - heldAt < HELD_LAPSE)) return;
+    if ((was.x === pointerAt.x && was.y === pointerAt.y) || !el.matches(':hover')) return;
+    const { x: clientX, y: clientY } = pointerAt;
+    el.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX, clientY, pointerType: 'mouse' }));
+  }, [muted, highlighted]);
 
   const own = children.props;
   // Only a button with something to say is kept focusable when unavailable; any other control keeps its native `disabled`.
@@ -576,116 +607,125 @@ function Shown({
   const lead = !name && !!state;
   const [first, ...more] = lead ? state.split('\n') : [];
 
-  return (
-    <Tip.Root open={shownNow && !empty} onOpenChange={change}>
-      <Tip.Trigger
-        asChild
-        ref={trigger}
-        // Focus shows the tooltip only when it is the keyboard's (Radix's own open is skipped when this prevents it).
-        onFocus={(e) => {
-          if (quiet || !e.currentTarget.matches(':focus-visible') || vetoed(e.currentTarget)) e.preventDefault();
-          else focusing.current = true;
-        }}
-        // Nothing to show here: Radix is never told the pointer came, so its shared delay is left as it was.
-        onPointerMove={(e) => {
-          if (still || (!shownRef.current && vetoed(e.currentTarget))) return e.preventDefault();
-          // Radix's delay starts here. Out of reach before it is up, the wait is called off through Radix: turned away
-          // only as it opened, it would leave Radix taking a tooltip as shown, and the next control's would not wait.
-          if (shownRef.current || pending.current || pressed.current) return;
-          pending.current = watchReach(e.currentTarget, callOff);
-        }}
-        onBlur={() => (focusing.current = false)}
-        // A press closes it, whether or not the control lets Radix hear it (a drag handle prevents the default).
-        onPointerDown={() => {
-          pressed.current = true;
-          if (shownRef.current) me.close();
-        }}
-        onPointerLeave={() => {
-          pressed.current = false;
-          settle();
-        }}
-        // A press (Enter, Space, or the pointer) closes it on purpose, keyboard focus or not: for the close Radix makes in
-        // this same handler, and no later one.
-        onClick={() => {
-          settle();
-          closing.current = true;
-          queueMicrotask(() => (closing.current = false));
-        }}
-        onPointerEnter={(e) => {
-          // Nothing to say (or nothing more than the control shows): the pointer's arrival changes nothing, and the
-          // tooltip another control holds stays.
-          if (e.pointerType === 'touch' || still || vetoed(e.currentTarget)) return;
-          // The pointer is on another control now: the last one's tooltip gives way at once, whatever Radix makes of
-          // the path the pointer took (it waits to see whether the pointer is on its way into that tooltip).
-          for (const other of [...open]) if (other !== me) other.close();
-          // Radix opens on a pointer move inside the control, and ignored the one that came straight from the last
-          // control. When that was the only one, the next frames ask again, so the handoff never waits for the pointer
-          // to stir.
-          const el = e.currentTarget;
-          const { clientX, clientY, pointerId, pointerType } = e;
-          let frames = 3;
-          const nudge = () => {
-            if (shownRef.current || pressed.current || !el.isConnected || !el.matches(':hover')) return;
-            el.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX, clientY, pointerId, pointerType }));
-            if (--frames) requestAnimationFrame(nudge);
-          };
-          requestAnimationFrame(nudge);
-        }}
+  // Keep the trigger mounted across opens and closes. The bubble has no exit animation, so the portal and
+  // its presence tracking only need to exist while the tooltip is open.
+  const visible = shownNow && !empty;
+  const bubble = visible && (
+    <Tip.Portal>
+      <Tip.Content
+        className={className ? `tip ${className}` : 'tip'}
+        side={side}
+        align={align}
+        sideOffset={typeof offset === 'function' ? apart : offset}
+        alignOffset={along}
+        collisionPadding={8}
+        aria-hidden
+        // The bubble stands in a portal but React still bubbles to the control's owner: a press on it is not one on a row.
+        onClick={stop}
+        onDoubleClick={stop}
+        onContextMenu={stop}
+        onPointerDown={stop}
+        onMouseDown={stop}
+        onKeyDown={stop}
       >
-        <Control control={control} closer={radixClose} silent={muted} />
-      </Tip.Trigger>
-      <Tip.Portal>
-        <Tip.Content
-          className={className ? `tip ${className}` : 'tip'}
-          side={side}
-          align={align}
-          sideOffset={typeof offset === 'function' ? apart : offset}
-          alignOffset={along}
-          collisionPadding={8}
-          aria-hidden
-          // The bubble stands in a portal but React still bubbles to the control's owner: a press on it is not one on a row.
-          onClick={stop}
-          onDoubleClick={stop}
-          onContextMenu={stop}
-          onPointerDown={stop}
-          onMouseDown={stop}
-          onKeyDown={stop}
-        >
-          {(name || lead || keys) && (
-            <span className="tip-main">
-              {name ? (
-                <span className="tip-name">{name}</span>
-              ) : (
-                lead && (
-                  <span className="tip-state tip-lead">
-                    {first}
-                    {more.length > 0 && (
-                      // A real break, so the lines stay lines in the text as well as on screen.
-                      <>
-                        <br />
-                        <span className="tip-more">{more.join('\n')}</span>
-                      </>
-                    )}
-                  </span>
-                )
-              )}
-              {keys && (
-                <span className="tip-keys">
-                  {keys.keys.map((k, i) => (
-                    <Fragment key={k}>
-                      {i > 0 && <span className="tip-join">{keys.join}</span>}
-                      <kbd className="tip-key">{k}</kbd>
-                    </Fragment>
-                  ))}
+        {(name || lead || keys) && (
+          <span className="tip-main">
+            {name ? (
+              <span className="tip-name">{name}</span>
+            ) : (
+              lead && (
+                <span className="tip-state tip-lead">
+                  {first}
+                  {more.length > 0 && (
+                    // A real break, so the lines stay lines in the text as well as on screen.
+                    <>
+                      <br />
+                      <span className="tip-more">{more.join('\n')}</span>
+                    </>
+                  )}
                 </span>
-              )}
-            </span>
-          )}
-          {state && !lead && <span className="tip-state">{state}</span>}
-        </Tip.Content>
-      </Tip.Portal>
-    </Tip.Root>
+              )
+            )}
+            {keys && (
+              <span className="tip-keys">
+                {keys.keys.map((k, i) => (
+                  <Fragment key={k}>
+                    {i > 0 && <span className="tip-join">{keys.join}</span>}
+                    <kbd className="tip-key">{k}</kbd>
+                  </Fragment>
+                ))}
+              </span>
+            )}
+          </span>
+        )}
+        {state && !lead && <span className="tip-state">{state}</span>}
+      </Tip.Content>
+    </Tip.Portal>
   );
+  const wrapped = useMemo(() => {
+    const tip = (
+      <Tip.Root open={visible} onOpenChange={change}>
+        <Tip.Trigger
+          asChild
+          // Focus shows the tooltip only when it is the keyboard's (Radix's own open is skipped when this prevents it).
+          onFocus={(e) => {
+            if (quiet || !e.currentTarget.matches(':focus-visible') || vetoed(e.currentTarget)) e.preventDefault();
+            else focusing.current = true;
+          }}
+          // Nothing to show here: Radix is never told the pointer came, so its shared delay is left as it was.
+          onPointerMove={(e) => {
+            if (still || (!shownRef.current && vetoed(e.currentTarget))) return e.preventDefault();
+            // Radix's delay starts here. Out of reach before it is up, the wait is called off through Radix: turned away
+            // only as it opened, it would leave Radix taking a tooltip as shown, and the next control's would not wait.
+            if (shownRef.current || pending.current || pressed.current) return;
+            pending.current = watchReach(e.currentTarget, callOff);
+          }}
+          onBlur={() => (focusing.current = false)}
+          // A press closes it, whether or not the control lets Radix hear it (a drag handle prevents the default).
+          onPointerDown={() => {
+            pressed.current = true;
+            if (shownRef.current) me.close();
+          }}
+          onPointerLeave={() => {
+            pressed.current = false;
+            settle();
+          }}
+          // A press (Enter, Space, or the pointer) closes it on purpose, keyboard focus or not: for the close Radix makes in
+          // this same handler, and no later one.
+          onClick={() => {
+            settle();
+            closing.current = true;
+            queueMicrotask(() => (closing.current = false));
+          }}
+          onPointerEnter={(e) => {
+            // Nothing to say (or nothing more than the control shows): the pointer's arrival changes nothing, and the
+            // tooltip another control holds stays.
+            if (e.pointerType === 'touch' || still || vetoed(e.currentTarget)) return;
+            // The pointer is on another control now: the last one's tooltip gives way at once, whatever Radix makes of
+            // the path the pointer took (it waits to see whether the pointer is on its way into that tooltip).
+            for (const other of [...open]) if (other !== me) other.close();
+            // Radix opens on a pointer move inside the control, and ignored the one that came straight from the last
+            // control. When that was the only one, the next frames ask again, so the handoff never waits for the pointer
+            // to stir.
+            const el = e.currentTarget;
+            const { clientX, clientY, pointerId, pointerType } = e;
+            let frames = 3;
+            const nudge = () => {
+              if (shownRef.current || pressed.current || !el.isConnected || !el.matches(':hover')) return;
+              el.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX, clientY, pointerId, pointerType }));
+              if (--frames) requestAnimationFrame(nudge);
+            };
+            requestAnimationFrame(nudge);
+          }}
+        >
+          <Control trigger={trigger} anchor={anchor} closer={radixClose} silent={muted} />
+        </Tip.Trigger>
+        {bubble}
+      </Tip.Root>
+    );
+    return shared ? tip : <TooltipProvider>{tip}</TooltipProvider>;
+  }, [shared, visible, change, vetoed, muted, callOff, me, settle, bubble]);
+  return <CurrentControl.Provider value={control}>{wrapped}</CurrentControl.Provider>;
 }
 
 type Handler = (...args: unknown[]) => void;
@@ -698,7 +738,8 @@ const stop = (e: SyntheticEvent) => e.stopPropagation();
  * Radix's click handler is its close, which `closer` keeps for the tooltip to close through.
  */
 function Control({
-  control,
+  trigger,
+  anchor,
   closer,
   silent,
   ref,
@@ -706,22 +747,25 @@ function Control({
   'data-state': _state,
   ...radix
 }: {
-  control: ReactElement<ControlProps>;
+  trigger: RefObject<HTMLElement | null>;
+  anchor: RefObject<(() => void) | null>;
   closer: RefObject<(() => void) | null>;
   silent?: boolean;
   ref?: Ref<HTMLElement>;
   'aria-describedby'?: string;
   'data-state'?: string;
 } & Record<string, unknown>) {
+  const control = useContext(CurrentControl)!;
   const radixClick = radix.onClick as Handler | undefined;
   closer.current = radixClick ? () => radixClick({ defaultPrevented: false }) : null;
   const own = control.props as Record<string, unknown>;
-  // Silent: the control is not Radix's to open, so it never starts a delay, an open or a handoff of its own.
+  // Silent: the control is not Radix's to open, so it never starts a delay, an open or a handoff of its own. The pointer
+  // leaving it still ends what an earlier hover began, so the next one starts afresh.
   const props: Record<string, unknown> = silent
-    ? Object.fromEntries(Object.entries(radix).filter(([name]) => !/^on[A-Z]/.test(name)))
+    ? Object.fromEntries(Object.entries(radix).filter(([name]) => name === 'onPointerLeave' || !/^on[A-Z]/.test(name)))
     : { ...radix };
   for (const [name, value] of Object.entries(own)) {
-    const theirs = silent ? undefined : radix[name];
+    const theirs = silent && name !== 'onPointerLeave' ? undefined : radix[name];
     // A prop the control leaves unset (an unavailable button's press handlers) leaves Radix's in place.
     if (value === undefined && theirs !== undefined) continue;
     // The control's own handler first, then Radix's, as Radix's Slot composes them; anything else is the control's.
@@ -731,7 +775,33 @@ function Control({
         : value;
   }
   props['aria-describedby'] = own['aria-describedby'];
-  props.ref = composeRefs(ref, own.ref as Ref<HTMLElement> | undefined);
+  // A new callback would detach and reattach the same element, including Radix’s anchor, on every draw.
+  const ownRef = own.ref as Ref<HTMLElement> | undefined;
+  // The control and its handlers are ready on mount. Giving Radix its anchor also sets state in both
+  // Tooltip and Popper. Do that only on the first open, with the open itself, not for every tile scrolled
+  // past. Keep it attached from then on, including if a new control takes this one's place.
+  const used = useRef(false);
+  props.ref = useMemo(() => {
+    let release: (() => void) | undefined;
+    const disconnect = () => {
+      anchor.current = null;
+      release?.();
+      release = undefined;
+    };
+    return composeRefs(
+      trigger,
+      (node) => {
+        if (!node) return disconnect();
+        anchor.current = () => {
+          used.current = true;
+          release ??= composeRefs(ref)(node);
+        };
+        if (used.current) anchor.current();
+        return disconnect;
+      },
+      ownRef
+    );
+  }, [ref, ownRef, trigger, anchor]);
   return cloneElement(control, props);
 }
 

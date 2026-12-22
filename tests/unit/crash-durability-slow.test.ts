@@ -5,6 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, sep } from 'node:path';
 import { createStarterState } from '@catalogue/starters';
 import { SCHEMA_VERSION } from '@shared/types';
+import { publicationTempPrefix } from '../../src/main/project/fsutil';
 import { ProjectSession } from '../../src/main/project/session';
 import type { EditOperation } from '@shared/ops';
 import { readFields } from '@shared/held';
@@ -123,12 +124,18 @@ async function eachCrashPoint(
 }
 
 const pageTitles = (s: ProjectSession) => Object.values(s.state.pages).map((p) => p.title);
+function stagedHere(name: string) {
+  return (
+    /^\.[0-9a-f]{12}\.tmp$/.test(name) ||
+    (name.startsWith(publicationTempPrefix) && /^[0-9a-f]{12}\.tmp$/.test(name.slice(publicationTempPrefix.length)))
+  );
+}
 function filesContaining(dir: string, text: string): string[] {
   if (!existsSync(dir)) return [];
   return (
     readdirSync(dir, { recursive: true, withFileTypes: true })
       // A write's own temporary file (hidden, never served) can be left by a crash; it is not a published file.
-      .filter((e) => e.isFile() && !/^\.[0-9a-f]{12}\.tmp$/.test(e.name))
+      .filter((e) => e.isFile() && !stagedHere(e.name))
       .map((e) => join(e.parentPath, e.name))
       .filter((f) => readFileSync(f, 'utf8').includes(text))
   );
@@ -1188,7 +1195,7 @@ describe('the revision (#3841)', () => {
     expect(persisted(dir)).toEqual({ state: s.revision - 1, history: s.revision });
   });
 
-  it('is not recorded early by History kept for a change from outside the app, when a crash stops its revision', async () => {
+  it('is the one History recorded for a change from outside the app, when a crash stops its own record', async () => {
     const { dir, s } = await make();
     // A change that records its revision with History first, so the one on disk is History's own.
     expect(
@@ -1203,13 +1210,13 @@ describe('the revision (#3841)', () => {
     await s.reloadFromDisk().catch(() => undefined);
     expect(c.crashed()).toBe(true);
     disarm?.();
-    // The change's History step reached the disk; the revision it is part of did not.
+    // The change's History step reached the disk, and its revision with it (#6532); state.json did not.
     expect(JSON.parse(readFileSync(join(dir, '.siteorigin', 'history', 'history.json'), 'utf8')).entries.at(-1)?.label).toBe(
       'External change'
     );
     const again = await reopen(dir);
     expect(again.state.site.name).toBe('From outside');
-    expect(again.revision).toBe(revision);
+    expect(again.revision).toBe(revision + 1);
   });
 
   it('reopens at the revision the last save left, whichever file recorded it', async () => {

@@ -400,6 +400,7 @@
     min-height: 0;
     display: flex;
     background: var(--canvas);
+    outline: none;
   }
   .post-live-page[hidden] {
     display: none;
@@ -1996,7 +1997,8 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
-    padding: 6px 6px 16px;
+    padding-block: 6px 16px;
+    padding-inline: 14px 8px;
   }
   .posts-scope-group {
     display: flex;
@@ -2054,7 +2056,7 @@
     color: var(--text-3);
   }
   .posts-note {
-    margin: 4px 12px;
+    margin: 4px 14px;
     font-size: 12px;
     color: var(--text-3);
   }
@@ -2063,10 +2065,10 @@
     flex: none;
     padding: 2px 0 6px;
   }
-  /* Find and the filters share the rows' 6px box edge on both sides. Find keeps 8px under it, so its focus ring clears
-     the tray. */
+  /* Find and the filters share the rows' box edge on both sides, the panel's 14px one (#6827). Find keeps 8px under it,
+     so its focus ring clears the tray. */
   .posts-panel .posts-find {
-    margin: 0 6px 8px;
+    margin: 0 14px 8px;
   }
   /* Once the list is scrolled under the collection's title (and its tools), a hairline says rows run on underneath (as
      Pages does under Find); its edge is always there, transparent at rest, so nothing shifts. */
@@ -2076,8 +2078,8 @@
   .posts-panel:not(.posts-index) > .panel-body.scrolled {
     border-top-color: var(--border);
   }
-  /* The list's scrollbar is a 6px thumb in a 6px gutter, and the list keeps no right padding of its own, so a row's box
-     sits 6px in from both sides of the sidebar, scrolling or not, with Find and the filters on the same edges. */
+  /* The list's scrollbar is a 6px thumb in a 6px gutter, and the list keeps 8px of right padding beside it, so a row's
+     box sits 14px in from both sides of the sidebar, scrolling or not, with Find and the filters on the same edges. */
   .posts-panel > .panel-body {
     scrollbar-width: auto;
     scrollbar-color: auto;
@@ -2095,7 +2097,7 @@
     background: var(--border-control) padding-box;
   }
   .posts-panel :is(.posts-list, .content-collections).list {
-    padding-inline-end: 0;
+    padding-inline: 14px 8px;
   }
   /* A category filter takes its own line when the status filter leaves it too little room. */
   .posts-filters {
@@ -2103,7 +2105,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 8px 6px;
-    padding: 0 6px;
+    padding: 0 14px;
   }
   /* The tray never runs past the sidebar: should its options not fit even with their counts under their labels (larger
      text spacing), whole options go to a second line of the same tray. */
@@ -2680,25 +2682,115 @@
   .post-picker-nomatch p {
     margin: 0;
   }
-  .post-picker-chosen {
+  /* The library beside the picture shown large (#6782): one size from opening, so choosing moves nothing, with the
+     pictures three to a row on the left and the chosen or pointed one, whole, over its fields on the right. */
+  .post-picker.split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(340px, 30vw, 400px);
+    gap: 18px;
+    height: min(600px, calc(100vh - 200px));
+    min-height: 360px;
+    margin-bottom: 4px;
+  }
+  .post-picker.split .post-picker-library {
+    min-height: 0;
+  }
+  .post-picker.split .post-picker-grid {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .post-picker.split .post-picker-nomatch {
+    flex: 1;
+    height: auto;
+  }
+  .post-picker-drop-hint {
+    margin-top: auto;
+  }
+  .post-picker-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 0;
+    overflow-y: auto;
+    margin-inline-end: -6px;
+    padding-inline-end: 6px;
+    scrollbar-width: thin;
+  }
+  .post-picker-detail > .field,
+  .post-picker-detail > .switch-row {
+    margin: 6px 0 0;
+  }
+  /* The picture large, at one height for the window's, so nothing moves between pictures: taller where there is room. */
+  .post-picker-detail {
+    --detail-h: 150px;
+  }
+  @media (min-height: 860px) {
+    .post-picker-detail {
+      --detail-h: 190px;
+    }
+  }
+  .post-picker-detail .pfit {
+    --pfit-h: var(--detail-h);
+    flex: none;
+  }
+  .post-picker-detail p {
     margin: 0;
-    min-width: 0;
-    padding: 7px 12px;
-    border-top: 1px solid var(--border);
-    background: var(--panel-2);
+  }
+  .post-picker-detail-label {
     color: var(--text-2);
     font-size: 12px;
-    line-height: 16px;
+    font-weight: 600;
+  }
+  /* The name, with the picture's size beside it in muted type. */
+  .post-picker-detail-name {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .post-picker-detail-name > :first-child {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .post-picker-chosen strong {
-    color: var(--text);
-    font-weight: 600;
+  .post-picker-detail-note {
+    min-height: 36px;
+    padding-bottom: 4px;
+    color: var(--text-2);
+    font-size: 12px;
+    line-height: 16px;
   }
-  .post-picker-chosen.none {
+  /* The picture to compare with, smaller here than beside the Inspector's library: the fields come under it. */
+  .post-picker-detail .post-picker-compare .pfit-thumb {
+    --thumb-h: 64px;
+  }
+  .post-picker-detail .post-picker-compare {
+    min-height: 75px;
+    margin-top: 0;
+    padding-top: 10px;
+  }
+  .post-picker-detail-size {
+    flex: none;
     color: var(--text-3);
+    font-size: 12px;
+    font-weight: 400;
+  }
+  .post-picker-detail-empty {
+    display: grid;
+    flex: none;
+    place-items: center;
+    height: var(--detail-h);
+    padding: 16px;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--r-sm);
+    color: var(--text-2);
+    font-size: 13px;
+    text-align: center;
   }
   .post-picker-lost {
     display: flex;

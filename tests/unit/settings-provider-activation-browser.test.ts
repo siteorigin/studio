@@ -10,6 +10,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { build, type Rolldown } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ProviderStatus } from '@shared/api';
+import type { EditorModelInfo, EditorModelStatus, EditorPrecision } from '@shared/editor-models';
 
 const browserInstalled = existsSync(chromium.executablePath());
 const SITE = 'http://settings-provider-activation.test';
@@ -30,7 +31,7 @@ const free = (serviceCheck?: ProviderStatus['serviceCheck']): ProviderStatus => 
   configured: true,
   source: null,
   storage: 'local-file',
-  models: [{ id: 'siteorigin-qwen4-35b-a3b', label: 'Qwen 4 35B-A3B' }],
+  models: [{ id: 'siteorigin-qwen4-35b-a3b', label: 'Studio Two' }],
   disclosure: 'SiteOrigin receives your messages.',
   ...(serviceCheck ? { serviceCheck } : {})
 });
@@ -44,6 +45,21 @@ const local = (check?: ProviderStatus['check']): ProviderStatus => ({
   ...(check ? { check } : {})
 });
 
+function profile(target: EditorModelInfo['target'], precision: EditorPrecision, phase: EditorModelInfo['phase']): EditorModelInfo {
+  const bytes = 1024 ** 3;
+  return {
+    target,
+    precision,
+    phase,
+    version: 'test',
+    bytes,
+    memoryBytes: 3 * bytes,
+    received: phase === 'available' ? 0 : phase === 'downloading' || phase === 'paused' ? bytes / 2 : bytes,
+    inMemory: phase === 'ready',
+    ...(phase === 'error' ? { error: 'Check your connection and try again.' } : {})
+  };
+}
+
 const ENTRY = [
   "import { createElement as h } from 'react';",
   "import { createRoot } from 'react-dom/client';",
@@ -52,13 +68,22 @@ const ENTRY = [
   `import { useStore } from ${src('renderer/src/store')};`,
   `import { hostAiProblem } from ${src('renderer/src/lib/live-session')};`,
   `import { ConfirmHost } from ${src('renderer/src/components/ConfirmDialog')};`,
-  'window.mount = (providers, provider, viewed, { enabled = true, baseURL = "http://127.0.0.1:9/v1", toolMode = "native", localModels, holdFirst = false } = {}) => {',
+  'window.mount = (providers, provider, viewed, { enabled = true, baseURL = "http://127.0.0.1:9/v1", toolMode = "native", localModels, holdFirst = false, offlinePhase, editorModel, ampleMemory = false, offlineStatus, editorPrecision } = {}) => {',
   '  window.bridge.held = holdFirst;',
   '  if (localModels) window.bridge.answers["ai.localModels"] = () => localModels;',
   "  const settings = { appearance: 'system', developerMode: false, externalEditor: { kind: 'system' }, gitSnapshots: false, liveRelayUrl: null, shortcuts: { askAi: 'Mod+J' }, ai: { provider, models: { siteorigin: 'siteorigin-qwen4-35b-a3b', openai: 'gpt-a', anthropic: 'claude-a', local: '' }, local: { baseURL, allowRemote: false, toolMode, contextWindow: null, modelsByServer: {} }, sendOnEnter: true, setupAcknowledged: false, ...(enabled ? {} : { enabled: false }) } };",
+  '  if (offlinePhase) {',
+  '    const target = "local-2b";',
+  '    const ready = offlinePhase === "ready";',
+  '    Object.assign(settings.ai, { enabled: true, editorModel: target, editorPrecision, routing: ready ? "fixed" : "automatic" });',
+  '    const installed = (target) => ({ target, precision: "q6", phase: "installed", inMemory: false, bytes: 1000, received: 1000, memoryBytes: 3 * 1024 ** 3, version: "test", canReload: false });',
+  '    const models = [{ ...installed(target), inMemory: ready, phase: offlinePhase, canReload: offlinePhase === "error" }, installed("local-0.8b"), installed("local-4b")];',
+  '    window.bridge.answers["app.editorModels"] = () => ({ sequence: 1, platform: "darwin-arm64", downloads: false, memory: { total: (ampleMemory ? 32 : 16) * 1024 ** 3, available: (ampleMemory ? 12 : 7) * 1024 ** 3 }, recommended: ampleMemory ? "local-4b" : target, recommendedPrecision: "q6", active: ready ? target : null, activePrecision: ready ? editorPrecision ?? "q6" : null, memoryTarget: 0, performance: "auto", resolvedPerformance: "balanced", models, ...offlineStatus });',
+  '    window.setReplyBusy = (busy) => flushSync(() => useStore.setState({ aiRuns: busy ? { active: {} } : {} }));',
+  '  }',
   '  window.bridge.settings = settings;',
   '  window.bridge.providers = providers;',
-  "  flushSync(() => useStore.setState({ settings, providers, modal: { kind: 'settings', tab: 'ai', ...(viewed ? { provider: viewed } : {}) } }));",
+  "  flushSync(() => useStore.setState({ settings, providers, modal: { kind: 'settings', tab: 'ai', ...(viewed ? { provider: viewed } : {}), ...(editorModel ? { editorModel } : {}) } }));",
   "  flushSync(() => createRoot(document.getElementById('root')).render(h('div', null, h(SettingsModal), h(ConfirmHost))));",
   '};',
   // What the Share menu says beside Allow AI editing, from the same store.
@@ -165,6 +190,11 @@ describe.skipIf(!browserInstalled)('the provider in use, from Settings (#1855)',
       baseURL?: string;
       toolMode?: string;
       holdFirst?: boolean;
+      offlinePhase?: 'installed' | 'error' | 'ready';
+      editorModel?: 'local-2b';
+      ampleMemory?: boolean;
+      offlineStatus?: Partial<EditorModelStatus>;
+      editorPrecision?: EditorPrecision;
       localModels?: { ok: boolean; models: string[]; message?: string; server?: string };
     } = {}
   ) => {
@@ -216,6 +246,242 @@ describe.skipIf(!browserInstalled)('the provider in use, from Settings (#1855)',
 
   beforeEach(() => {
     errors = [];
+  });
+
+  it.each(['installed', 'error'] as const)(
+    'restarts a selected offline model after %s without changing Automatic or downloading',
+    async (offlinePhase) => {
+      await mount([free(), hosted('openai', true)], 'openai', undefined, undefined, { offlinePhase });
+      const label = offlinePhase === 'installed' ? 'Start' : 'Reload';
+      await page.getByRole('button', { name: label + ' Studio One Standard', exact: true }).click();
+      const changes = () =>
+        page.evaluate('window.bridge.calls.filter(([key]) => ["app.setSettings", "app.changeEditorModel"].includes(key))');
+      await expect.poll(changes).toEqual([['app.changeEditorModel', 'local-2b', 'reload', 'q6']]);
+      expect(await defaultChoice()).toBe('Automatic routing');
+    }
+  );
+
+  it('opens at the offline model a chat asked for, with its action next (#6980)', async () => {
+    await mount([free(), hosted('openai', false)], 'openai', undefined, undefined, { offlinePhase: 'installed', editorModel: 'local-2b' });
+    const row = page.getByRole('group', { name: 'Studio One Standard', exact: true });
+    await expect.poll(() => row.and(page.locator(':focus')).count()).toBe(1);
+    await page.keyboard.press('Tab');
+    const start = page.getByRole('button', { name: 'Start Studio One Standard', exact: true });
+    expect(await start.and(page.locator(':focus')).count()).toBe(1);
+    // Nothing starts until it is pressed.
+    expect(await asked('app.changeEditorModel')).toBe(0);
+    expect(await asked('app.setSettings')).toBe(0);
+  });
+
+  it('shows available memory and keeps Free memory disabled during a reply', async () => {
+    await mount([free(), hosted('openai', true)], 'openai', undefined, undefined, { offlinePhase: 'ready' });
+    const freeMemory = page.getByRole('button', { name: 'Free memory used by Studio One Standard', exact: true });
+    await expect.poll(() => page.locator('.editor-model-memory').innerText()).toContain('16 GB of memory, with about 7 GB available');
+    await page.evaluate('window.setReplyBusy(true)');
+    expect(await freeMemory.isDisabled()).toBe(true);
+    await page.evaluate('window.setReplyBusy(false)');
+    await freeMemory.click();
+    await expect
+      .poll(() => page.evaluate('window.bridge.calls.filter(([key]) => ["app.setSettings", "app.changeEditorModel"].includes(key))'))
+      .toEqual([['app.changeEditorModel', 'local-2b', 'unload', 'q6']]);
+    expect(await defaultChoice()).toBe('Studio One');
+  });
+
+  it('offers all three sizes and switches new chats to the recommended 4B model without downloading it again', async () => {
+    await mount([free(), hosted('openai', true)], 'openai', undefined, undefined, { offlinePhase: 'ready', ampleMemory: true });
+    const rows = page.locator('[data-editor-model]');
+    await expect.poll(() => rows.count()).toBe(3);
+    expect((await rows.locator('.editor-model-title strong').allTextContents()).sort()).toEqual([
+      'Studio One Large',
+      'Studio One Small',
+      'Studio One Standard'
+    ]);
+    const large = page.locator('[data-editor-model="local-4b"]');
+    expect(await large.locator('.editor-model-title .badge').innerText()).toBe('Recommended');
+    await large.getByRole('button', { name: 'Use Studio One Large for new chats', exact: true }).click();
+    await expect.poll(() => page.evaluate('window.bridge.settings.ai.editorModel')).toBe('local-4b');
+    expect(await page.evaluate('window.bridge.settings.ai.editorPrecision')).toBe('q6');
+    expect(await page.evaluate('window.bridge.settings.ai.routing')).toBe('fixed');
+    expect(await asked('app.changeEditorModel')).toBe(0);
+    expect(await defaultChoice()).toBe('Studio One');
+  });
+
+  it('offers one download per size by default and previews only the available precisions without saving', async () => {
+    await mount([free()], 'openai', undefined, undefined, {
+      offlinePhase: 'ready',
+      offlineStatus: {
+        downloads: true,
+        recommended: 'local-4b',
+        recommendedPrecision: 'q4',
+        models: [
+          profile('local-4b', 'q8', 'available'),
+          profile('local-4b', 'q4', 'available'),
+          profile('local-2b', 'q6', 'ready'),
+          profile('local-0.8b', 'q4', 'available'),
+          profile('local-0.8b', 'q6', 'available')
+        ]
+      }
+    });
+    const rows = page.locator('[data-editor-model]');
+    await expect.poll(() => rows.count()).toBe(3);
+    expect(await Promise.all((await rows.all()).map((item) => item.getAttribute('data-precision')))).toEqual(['q6', 'q6', 'q4']);
+    const large = page.locator('[data-editor-model="local-4b"]');
+    expect(await large.locator('.editor-model-title .badge').innerText()).toBe('Recommended');
+    expect(await large.innerText()).toContain('About 3 GB of memory');
+    const precision = page.getByLabel('Precision for Studio One Large', { exact: true });
+    expect(await precision.isVisible()).toBe(false);
+    await page.locator('.editor-models summary').click();
+    expect(await precision.inputValue()).toBe('q4');
+    const small = page.getByLabel('Precision for Studio One Small', { exact: true });
+    expect(await small.inputValue()).toBe('q6');
+    await small.selectOption('q4');
+    expect(await page.locator('[data-editor-model="local-0.8b"]').getAttribute('data-precision')).toBe('q4');
+    expect(await precision.inputValue()).toBe('q4');
+    expect(await Promise.all((await precision.locator('option').all()).map((option) => option.getAttribute('value')))).toEqual([
+      'q4',
+      'q8'
+    ]);
+    await precision.selectOption('q8');
+    expect(await large.getAttribute('data-precision')).toBe('q8');
+    expect(await large.locator('.editor-model-title .badge').count()).toBe(0);
+    expect(await asked('app.setSettings')).toBe(0);
+    expect(await asked('app.changeEditorModel')).toBe(0);
+    await large.getByRole('button', { name: /^Download Studio One Large/ }).click();
+    await expect
+      .poll(() => page.evaluate('bridge.calls.filter(([k]) => k === "app.changeEditorModel")'))
+      .toEqual([['app.changeEditorModel', 'local-4b', 'download', 'q8']]);
+  });
+
+  it('offers the recommended smaller download even with another precision active and advanced options closed', async () => {
+    await mount([free()], 'openai', undefined, undefined, {
+      offlinePhase: 'ready',
+      editorPrecision: 'q8',
+      offlineStatus: {
+        downloads: true,
+        recommendedPrecision: 'q4',
+        memoryTarget: 3,
+        models: [profile('local-2b', 'q4', 'available'), profile('local-2b', 'q6', 'available'), profile('local-2b', 'q8', 'ready')]
+      }
+    });
+    const row = page.locator('[data-editor-model="local-2b"]');
+    await expect.poll(() => row.getAttribute('data-precision')).toBe('q8');
+    const suggestion = page.getByRole('button', { name: 'Preview the recommended 4-bit version of Studio One Standard' });
+    expect(await suggestion.isVisible()).toBe(true);
+    await suggestion.click();
+    expect(await row.getAttribute('data-precision')).toBe('q4');
+    expect(await suggestion.isVisible()).toBe(false);
+    expect(await row.locator('[data-editor-precision="q4"] .editor-model-size').innerText()).toContain('download');
+    expect(await row.locator('[data-editor-precision="q8"] .editor-model-size').innerText()).toContain('on disk');
+    expect(await row.getByRole('button', { name: /^Free memory/ }).isVisible()).toBe(true);
+    expect(await asked('app.changeEditorModel')).toBe(0);
+    expect(await asked('app.setSettings')).toBe(0);
+  });
+
+  it('keeps the active and paused copies reachable while choosing another installed precision of the same size', async () => {
+    await mount([free()], 'openai', undefined, undefined, {
+      offlinePhase: 'ready',
+      editorPrecision: 'q8',
+      offlineStatus: {
+        downloads: true,
+        models: [profile('local-2b', 'q4', 'installed'), profile('local-2b', 'q6', 'paused'), profile('local-2b', 'q8', 'ready')]
+      }
+    });
+    const row = page.locator('[data-editor-model="local-2b"]');
+    await page.locator('.editor-models summary').click();
+    const precision = page.getByLabel('Precision for Studio One Standard', { exact: true });
+    expect(await precision.inputValue()).toBe('q8');
+    await precision.selectOption('q4');
+    await page.locator('.editor-models summary').click();
+    expect(
+      await row
+        .locator('[data-editor-precision="q8"]')
+        .getByRole('button', { name: /^Free memory/ })
+        .isVisible()
+    ).toBe(true);
+    await row
+      .locator('[data-editor-precision="q6"]')
+      .getByRole('button', { name: /^Resume/ })
+      .click();
+    await expect
+      .poll(() => page.evaluate('bridge.calls.filter(([k]) => k === "app.changeEditorModel")'))
+      .toEqual([['app.changeEditorModel', 'local-2b', 'download', 'q6']]);
+    await row
+      .locator('[data-editor-precision="q4"]')
+      .getByRole('button', { name: /^Use Studio One Standard/ })
+      .click();
+    await expect
+      .poll(() => page.evaluate('bridge.calls.filter(([k]) => k === "app.setSettings")'))
+      .toEqual([
+        ['app.setSettings', { ai: { editorModel: 'local-2b', editorPrecision: 'q4', routing: 'fixed', setupAcknowledged: true } }]
+      ]);
+  });
+
+  it('does not hide a download or another error when viewing a different precision', async () => {
+    await mount([free()], 'openai', undefined, undefined, {
+      offlinePhase: 'ready',
+      offlineStatus: {
+        downloads: true,
+        models: [
+          profile('local-2b', 'q6', 'ready'),
+          profile('local-4b', 'q4', 'error'),
+          profile('local-4b', 'q6', 'downloading'),
+          profile('local-4b', 'q8', 'available')
+        ]
+      }
+    });
+    await page.locator('.editor-models summary').click();
+    expect(await page.getByLabel('Working memory', { exact: true }).isDisabled()).toBe(true);
+    await page.getByLabel('Precision for Studio One Large', { exact: true }).selectOption('q8');
+    const row = page.locator('[data-editor-model="local-4b"]');
+    expect(await row.getByRole('alert').innerText()).toContain('Check your connection');
+    expect(await row.getByRole('button', { name: /^Repair/ }).isDisabled()).toBe(true);
+    // The 6-bit download still shows while the 8-bit one is viewed, beside the stopped 4-bit one's bar.
+    expect(await row.getByRole('progressbar', { name: /6-bit/ }).isVisible()).toBe(true);
+    await row.getByRole('button', { name: /^Pause/ }).click();
+    await expect
+      .poll(() => page.evaluate('bridge.calls.filter(([k]) => k === "app.changeEditorModel")'))
+      .toEqual([['app.changeEditorModel', 'local-4b', 'pause', 'q6']]);
+  });
+
+  it.each(['darwin-arm64', 'linux-x64', 'win32-x64'] as const)(
+    'changes working memory separately on %s only when idle',
+    async (platform) => {
+      await mount([free()], 'openai', undefined, undefined, { offlinePhase: 'ready', offlineStatus: { platform } });
+      await page.locator('.editor-models summary').click();
+      const target = page.getByLabel('Memory target', { exact: true });
+      expect(await target.inputValue()).toBe('0');
+      const memory = page.getByLabel('Working memory', { exact: true });
+      expect(await memory.inputValue()).toBe('auto');
+      expect(await memory.locator('option:checked').innerText()).toContain('Balanced');
+      expect(await page.locator('.editor-models details').innerText()).toContain(platform === 'darwin-arm64' ? 'chunks' : 'batches');
+      await page.evaluate('window.setReplyBusy(true)');
+      expect(await memory.isDisabled()).toBe(true);
+      expect(await target.isDisabled()).toBe(true);
+      await page.evaluate('window.setReplyBusy(false)');
+      await memory.selectOption('compact');
+      await expect
+        .poll(() => page.evaluate('bridge.calls.filter(([k]) => k === "app.setSettings")'))
+        .toEqual([['app.setSettings', { ai: { editorPerformance: 'compact' } }]]);
+      await target.selectOption('2');
+      await expect.poll(() => page.evaluate('window.bridge.settings.ai.editorMemoryTarget')).toBe(2);
+      expect(await page.locator('.editor-models').innerText()).toContain('Above your memory target.');
+      expect(await asked('app.changeEditorModel')).toBe(0);
+      expect(await defaultChoice()).toBe('Studio One');
+    }
+  );
+
+  it('protects a Studio One reply from a change of default and opens the choice again when idle', async () => {
+    await mount([free(), hosted('openai', true)], 'openai', undefined, undefined, { offlinePhase: 'ready' });
+    const picker = page.locator('#settings-default-model-select');
+    await expect.poll(defaultChoice).toBe('Studio One');
+    await page.evaluate('window.setReplyBusy(true)');
+    expect(await picker.isDisabled()).toBe(true);
+    expect(await defaultChoice()).toBe('Studio One');
+    await page.evaluate('window.setReplyBusy(false)');
+    expect(await picker.isEnabled()).toBe(true);
+    await picker.selectOption({ label: (await defaultOption('Studio Two').innerText()).trim() });
+    await expect.poll(providerWrites).toEqual(['siteorigin']);
+    expect(await page.evaluate('window.bridge.settings.ai.editorModel')).toBeNull();
   });
   afterEach(async () => {
     await context?.close();

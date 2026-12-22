@@ -3,7 +3,21 @@
 // ---------------------------------------------------------------------------
 
 import { bridge } from './state.js';
-import { chainFrom, commandHeld, eventTarget, pinChain, pointedAt, sameDesc, send, textBindAt, typeableRichAt } from './dom.js';
+import {
+  chainFrom,
+  commandHeld,
+  eventTarget,
+  followPointer,
+  frameAt,
+  pinChain,
+  pointedAt,
+  pointerLeft,
+  reachAgain,
+  sameDesc,
+  send,
+  textBindAt,
+  typeableRichAt
+} from './dom.js';
 import { scheduleRects } from './rects.js';
 import { toggleOverlayShown } from './overlays.js';
 import { declineHidden } from './hidden-reveal.js';
@@ -45,12 +59,14 @@ export function installEditMode() {
   document.addEventListener(
     'mousemove',
     (e) => {
+      // Text covered by another text's link is reached before it is pressed, while text is edited too.
+      const target = followPointer(e);
       if (bridge.mode !== 'edit' || bridge.editing) return;
       // Report what is under the pointer; the editor decides what that hover means (what a click would
       // select) and sends it back with `track`, which is what gets outlined. While the pointer stays on the
       // same element nothing is reported, so the elements around it are only looked at once it reaches another.
       // A part a code component's author marked counts as an element of its own, so moving between two parts is news.
-      const at = pointedAt(eventTarget(e));
+      const at = pointedAt(frameAt(target, e.clientX, e.clientY));
       const el = at ? at.el : null;
       const next = at ? at.desc : null;
       // Another element with the same descriptor is news too: the same part of a component placed in another list item
@@ -66,7 +82,24 @@ export function installEditMode() {
     },
     true
   );
+  // So it is where the pointer stayed put: let go after a drag, over text the page rendered again under it (the browser
+  // tells of the element now there, with no move), or over a page that scrolled.
+  // Presses are read as pointer events: Edit cancels those, so the browser sends no mousedown or mouseup for them.
+  for (const t of ['pointerdown', 'pointerup', 'mouseover'])
+    document.addEventListener(t, (e) => void (e.pointerType !== 'touch' && followPointer(e)), true);
+  let scrolled = 0;
+  document.addEventListener(
+    'scroll',
+    () => {
+      scrolled ||= requestAnimationFrame(() => {
+        scrolled = 0;
+        reachAgain();
+      });
+    },
+    { capture: true, passive: true }
+  );
   document.documentElement.addEventListener('mouseleave', () => {
+    pointerLeft();
     bridge.pointerAt = null;
     bridge.pointerEl = null;
     bridge.hovered = null;
@@ -101,6 +134,18 @@ export function installEditMode() {
         e.stopPropagation();
         if (bridge.editing) commitEdit();
         send('openShopifySettings', {});
+        return;
+      }
+      // An empty media section's own button (#6771: a Video, Map, Embed or a list of images with nothing chosen yet), in
+      // the editor-only placeholder where its content will show: it selects the section and opens the field that fills it.
+      const mediaAction = e.target.closest && e.target.closest('[data-so-media-action]');
+      if (mediaAction && bridge.mode === 'edit') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (bridge.editing) commitEdit();
+        const prop = String(mediaAction.getAttribute('data-so-media-action') || '').slice(0, 100);
+        const control = mediaAction.getAttribute('data-so-media-control') === 'replace' ? 'replace' : 'open';
+        send('mediaAction', { chain: chainFrom(eventTarget(e), true), prop, control });
         return;
       }
       // Its way to what visitors see without a store (#6474): the editor shows the shop that way, and selects nothing.
@@ -217,8 +262,9 @@ export function installEditMode() {
       e.stopPropagation();
       // In Comment pin mode each click has dropped its pin: nothing is edited (#4547).
       if (bridge.comment) return;
-      // The shop section's way to its store is a button, with no text to edit: each of its clicks has answered.
-      if (e.target.closest && e.target.closest('[data-so-shopify-settings], [data-so-shop-view]')) return;
+      // The shop section's way to its store, and an empty media section's button, have no text to edit: each of their
+      // clicks has answered.
+      if (e.target.closest && e.target.closest('[data-so-shopify-settings], [data-so-shop-view], [data-so-media-action]')) return;
       // The embedded frame under the pointer, as a click picks it: its chain, and no text of what is behind it.
       const target = eventTarget(e);
       bridge.pendingHit = { id: String(++hitCount), target: new WeakRef(target), at: textAt(e.clientX, e.clientY) };
@@ -320,9 +366,14 @@ export function installEditMode() {
           e.stopPropagation();
           return;
         }
-        // A tap on a shop section's way to its store is let through to the click it makes (#4224): a cancelled touch
-        // makes none.
-        if (t === 'touchstart' && e.target.closest && e.target.closest('[data-so-shopify-settings], [data-so-shop-view]')) return;
+        // A tap on a shop section's way to its store (#4224), or on an empty media section's button (#6771), is let through
+        // to the click it makes: a cancelled touch makes none.
+        if (
+          t === 'touchstart' &&
+          e.target.closest &&
+          e.target.closest('[data-so-shopify-settings], [data-so-shop-view], [data-so-media-action]')
+        )
+          return;
         if (bridge.mode === 'edit' && !(bridge.editing && bridge.editing.el.contains(e.target))) e.preventDefault();
       },
       { capture: true, passive: false }

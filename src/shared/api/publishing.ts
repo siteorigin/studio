@@ -45,6 +45,11 @@ export interface ExportNote {
    * the site, or each form's own. Without it, the dialog says to open each form and make the remedy.
    */
   remedySeveral?: string;
+  /**
+   * Said before anything else worth checking, with its warning mark, wherever the export is shown (#6865): what changes
+   * who can open the website, which the author needs to know before the files go to anyone.
+   */
+  beforeSharing?: true;
 }
 
 /** A page of a delivered website, at its address on the website (under the base path) and with its title, and why. */
@@ -93,6 +98,13 @@ export interface ExportResult {
   warnings: string[];
   /** The warnings again, with where to fix the ones that can be fixed in the editor. Absent from older results. */
   notes?: ExportNote[];
+  /**
+   * What an editable project export holds and leaves out (#6865): statements said under its file, never notes to
+   * review, so the result's own message stays a short verdict.
+   */
+  contents?: string[];
+  /** An editable project with the published content only (#2140), told apart from a complete one wherever it is shown. */
+  publishedOnly?: true;
   /** A failed website build: a report of everything it said, for the author to read and copy into a support request. */
   details?: string;
   revision?: number;
@@ -102,8 +114,10 @@ export interface ExportResult {
    * never one of the warnings, which are what the author may need to fix.
    */
   hosting?: string;
-  /** The short form of `hosting` for a website (#4115): shown first, with `hosting` itself one click away. */
-  hostingSummary?: string;
+  /** A website export for Cloudflare Pages: its files carry a _worker.js that only Pages runs (#6840). */
+  pagesWorker?: true;
+  /** A static website export of a password protected site or pages whose files check no password (#6840). */
+  passwordUnchecked?: true;
   /** The library image the export stopped for, so the author can open it in Assets. */
   assetId?: string;
   /** The page a failed website build was working on, so the author can open it to fix it. */
@@ -119,7 +133,7 @@ export interface ExportResult {
   basePath?: string;
   /** A review build's pages, with their titles, from the snapshot it was built from: what a review edition can capture. */
   pages?: ReviewPage[];
-  /** A review build of a website built as a Node.js server (shared/deploy-target.ts): served by starting it. */
+  /** A website built as a Node.js server (shared/deploy-target.ts), exported or built for review: served by starting it. */
   nodeServer?: boolean;
   /** The author called the website export off before its files were put in place (#1891): nothing was delivered or recorded. */
   cancelled?: boolean;
@@ -170,12 +184,25 @@ export interface RecentExport {
   notes?: ExportNote[];
   /** An editable project that carries the project brief or to-do list, at its author's word (#2194). */
   privateNotes?: true;
+  /** An editable project with the published content only (#2140): a handoff, not the complete project. */
+  publishedOnly?: true;
   /** A website that sends forms through Netlify Forms, which its preview cannot deliver (#1875). */
   netlifyForms?: boolean;
   /** Website content edited while it was built is missing from it (#1892, ExportResult.laterEdits). */
   laterEdits?: true;
   /** What the browser check left to do on this website, as ExportResult's, updated as its pages are checked again. */
   browserCheck?: ExportBrowserCheck;
+  /** A website exported as a Node.js server, started where it is published, not uploaded as it is (#6865). */
+  server?: true;
+  /** A website with the holding page alone (Coming soon or Maintenance), not the site's pages (#6865). */
+  holding?: true;
+  /** The starter's sample contact details its website shows, which the author hadn't kept on purpose (#6865). */
+  sampleContacts?: string[];
+  /**
+   * The website it holds, as a digest (websiteSum in main): an export whose digest is no longer the website's has
+   * changes since it was made (ProjectSnapshot.outdatedExports).
+   */
+  sum?: string;
 }
 
 /**
@@ -223,6 +250,13 @@ export interface PublishStatus extends PublishedSince {
      * record of what was delivered there, or a later delivery it doesn't describe).
      */
     entries?: Record<string, 'new' | 'changed' | 'removed'>;
+    /**
+     * The preview kept for this target (#3882, #6991): its own address at the host, to share, and when the host made it.
+     * Not the live site, which it leaves as it is; there before the first publish live too. `state`: whether the website
+     * has changed since the deployment `deployId` was built (#6977), `unknown` while that can't be compared. `same` is no
+     * promise that it would build the same, which only publishing the preview live checks.
+     */
+    preview?: { url: string; createdAt: string; deployId?: string; state?: 'same' | 'changes' | 'unknown' };
   } & PublishedSince;
   /** When it was last published there (ISO 8601): absent before the first. */
   publishedAt?: string;
@@ -274,6 +308,8 @@ export interface WebsiteChanges {
   pages: Array<{ id: string; title: string; added?: true; removed?: true }>;
   entries: Array<{ id: string; title: string; collectionId: string; added?: true; removed?: true }>;
   shared: UnexportedSharedPart[];
+  /** The delivery compared with served only the holding page (Coming soon or Maintenance), so visitors had no page or post of it (#6976). */
+  wasHeld?: true;
 }
 
 /** A named destination's state (#4559), as the toolbar's Publish menu lists it after Production. */

@@ -2,7 +2,7 @@
 // A style chosen in the Inspector, shown before its save (see lib/style-preview in the editor)
 // ---------------------------------------------------------------------------
 
-import { bridge } from './state.js';
+import { bridge, measuring } from './state.js';
 import { leftBehind } from './navigation.js';
 import { CODE_ROOT_CLASS, findAll, PART_CLASS, partOwner } from './dom.js';
 import { scheduleRects } from './rects.js';
@@ -102,7 +102,9 @@ const STYLE_PREVIEW_PROPS = new Set([
   '--so-btn-bg',
   '--so-btn-bg-hover',
   // A clip shape dragged in the Inspector's shape editor.
-  'clip-path'
+  'clip-path',
+  // A picture's focus, dragged or stepped in the Inspector (#6935).
+  'object-position'
 ]);
 /** The starting values a shift's rule has beneath every rule (styleFallbackCss): both axes at zero. */
 const STYLE_BASE_PROPS = new Set(['--_so-translate-x', '--_so-translate-y']);
@@ -144,7 +146,12 @@ const STYLE_FETCHES = /\b(url|image|image-set|cross-fade|element)\s*\(/i;
 const STYLE_PREVIEW_VALUE = /^[a-zA-Z0-9 #%.,()+\-*/_]+$/;
 /** OpenType features and variable axes (#4527), as shared/font-features writes them: quoted four-letter tags and numbers. */
 const FONT_SETTINGS_VALUE = /^(normal|"[A-Za-z0-9]{4}" -?\d+(\.\d+)?(, "[A-Za-z0-9]{4}" -?\d+(\.\d+)?)*)$/;
-const FONT_SETTINGS_PROPS = new Set(['font-feature-settings', 'font-variation-settings']);
+// A text style supplies both settings by token, even when the fallback wins. Match only the form
+// styleToCss writes for each property. Dropping one would withhold the whole style until the save.
+const FONT_SETTINGS_TOKEN = new Map([
+  ['font-feature-settings', /^var\(--so-text-[a-z0-9-]+-features, normal\)$/],
+  ['font-variation-settings', /^var\(--so-text-[a-z0-9-]+-variations, normal\)$/]
+]);
 /** The class the saved rule names: a page element's, or a placement's override of one of its parts. */
 const STYLE_CLASS = /^so-[A-Za-z0-9_-]{1,300}$/;
 /**
@@ -177,7 +184,8 @@ function validStyleDecls(decls, props, max) {
     const layer = props === STYLE_PREVIEW_PROPS && typeof prop === 'string' && STYLE_LAYER_VARIABLE.test(prop);
     if (!(layer || props.has(prop)) || typeof value !== 'string') return null;
     if (value.length > (layer ? STYLE_LAYER_MAX : (STYLE_VALUE_MAX[prop] ?? 300))) return null;
-    if (!(FONT_SETTINGS_PROPS.has(prop) ? FONT_SETTINGS_VALUE : STYLE_PREVIEW_VALUE).test(value)) return null;
+    const settings = FONT_SETTINGS_TOKEN.get(prop);
+    if (settings ? !FONT_SETTINGS_VALUE.test(value) && !settings.test(value) : !STYLE_PREVIEW_VALUE.test(value)) return null;
     // A comment would carry on past the value, over the rest of the rule.
     if (value.includes('/*') || value.includes('*/') || STYLE_FETCHES.test(value)) return null;
     if (window.CSS && CSS.supports && !CSS.supports(prop, value)) return null;
@@ -284,7 +292,8 @@ function showStyle(id, seq, m) {
   const list = validStyleDecls(m.decls, STYLE_PREVIEW_PROPS, 12);
   const base = validStyleDecls(m.base ?? [], STYLE_BASE_PROPS, 2);
   const times = Number(m.times);
-  // Only at the width the pick was judged at (another size's own style may win there), and only in Edit.
+  // Only at the width the pick was judged at (another size's own style may win there), and only in Edit or on a
+  // measuring frame, which shows the page as visitors see it and is sent picks only by Compare sizes (#6935).
   const media = m.media;
   const fits = typeof media === 'string' && SPACING_MEDIA.test(media) && matchMedia(media).matches;
   if (
@@ -303,7 +312,7 @@ function showStyle(id, seq, m) {
     typeof desc.ctx !== 'string' ||
     typeof desc.node !== 'string' ||
     (desc.part !== undefined && (typeof desc.part !== 'string' || !desc.part || desc.items || desc.partItem)) ||
-    bridge.mode !== 'edit'
+    (bridge.mode !== 'edit' && !measuring)
   )
     return;
   const el = document.createElement('style');

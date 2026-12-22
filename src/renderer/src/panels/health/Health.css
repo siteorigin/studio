@@ -255,12 +255,217 @@
      shape of the confirmation badge. Group titles carry their count in the same hue. Problems sit in a card with a
      red-tinted ring, warnings in a plain raised card, and the quiet groups (notes, updates, saved copies, the website
      tools) flat on the panel, so the eye reaches what blocks work first and a healthy row never competes with it. */
+  /* The overview beside the list (#6777), as Settings lays out its sections: a quiet column on the app's ground that
+     stays put, and the list beside it that scrolls on its own. The dialog takes the room for both; the header keeps its
+     rule, since the list scrolls under it. */
+  .modal:has(.health-layout) {
+    width: min(1080px, calc(100vw - 48px));
+    min-height: min(560px, max(240px, calc(100vh - 32px - max(32px, var(--toast-band, 0px)))));
+  }
+  .modal:has(.health-layout) > .modal-head {
+    border-bottom: 1px solid var(--border);
+  }
+  .modal:has(.health-layout) > .modal-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+  .health-layout {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .health-nav {
+    display: flex;
+    flex-direction: column;
+    flex: none;
+    gap: 16px;
+    width: 216px;
+    padding: 14px 10px;
+    overflow-y: auto;
+    border-inline-end: 1px solid var(--border);
+    background: var(--bg);
+  }
+  .health-nav ul {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .health-nav-title {
+    margin: 0 0 4px;
+    padding: 0 10px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 16px;
+    color: var(--text-2);
+  }
+  .health-nav-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 32px;
+    padding-block: 5px;
+    padding-inline: 10px 8px;
+    border: 0;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 13px;
+    text-decoration: none;
+    font-weight: 500;
+    text-align: start;
+  }
+  .health-nav-item > svg {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: var(--text-3);
+  }
+  /* A list that needs fixing says so in its glyph's hue too, as its heading's count does. */
+  .health-nav-item.danger > svg {
+    color: var(--red);
+  }
+  .health-nav-item.warn > svg {
+    color: var(--amber);
+  }
+  .health-nav-label {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .health-nav-item .health-count {
+    flex: none;
+  }
+  .health-nav-item.danger .health-count {
+    background: var(--red-soft);
+    color: var(--red-ink);
+  }
+  .health-nav-item.warn .health-count {
+    background: var(--amber-soft);
+    color: var(--amber);
+  }
+  /* On the selection's tint a count's own tint falls short of its ink's contrast: the raised surface holds it. */
+  .health-nav-item[aria-current] .health-count,
+  .health-nav-item:hover .health-count {
+    background: var(--raised);
+  }
+  .health-nav-item:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  /* The section being read: Settings' open section, the accent's tint and ring, and its name in full weight. */
+  .health-nav-item[aria-current] {
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-weight: 600;
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .health-nav-item:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 0;
+  }
+  /* Focused, the section being read keeps its ring inside the house outline, as Settings' open section does. */
+  .health-nav-item[aria-current]:focus-visible {
+    box-shadow:
+      inset 0 0 0 3px var(--accent-soft),
+      inset 0 0 0 4px var(--accent);
+  }
+  .health-nav-empty {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0;
+    padding: 5px 10px;
+    font-size: 13px;
+    color: var(--text-2);
+  }
+  .health-nav-empty > svg {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: var(--green);
+  }
   .health-body {
     display: flex;
     flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
     gap: 18px;
+    padding: 16px 20px 20px;
+    overflow-y: auto;
     /* No word left alone on a line of its own, in any of the dialog's prose. */
     text-wrap: pretty;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .health-body {
+      scroll-behavior: smooth;
+    }
+  }
+  /* A narrow window (or a zoomed one) has no room for both side by side: the overview runs along the top, its groups
+     one after another, and scrolls sideways. */
+  @media (max-width: 1000px) {
+    .health-layout {
+      flex-direction: column;
+    }
+    .health-nav {
+      flex-direction: row;
+      width: auto;
+      padding: 8px 10px;
+      overflow-x: auto;
+      overflow-y: hidden;
+      border-inline-end: 0;
+      border-bottom: 1px solid var(--border);
+    }
+    /* More sections past the strip's end: its edge fades, so the next group reads as there to scroll to. */
+    .health-nav.more-after {
+      mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
+    }
+    /* A link brought into view (the one marked, or focused) stops clear of the fade. */
+    .health-nav {
+      scroll-padding-inline: 12px 56px;
+    }
+    .health-nav-group {
+      display: flex;
+      flex: none;
+      align-items: center;
+      gap: 4px;
+    }
+    .health-nav ul {
+      flex-direction: row;
+    }
+    .health-nav-title {
+      margin: 0;
+      white-space: nowrap;
+    }
+    .health-nav-item {
+      white-space: nowrap;
+    }
+  }
+  @media (forced-colors: active) {
+    .health-row.arrived {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+    .health-nav-item[aria-current] {
+      forced-color-adjust: none;
+      background: SelectedItem;
+      color: SelectedItemText;
+      box-shadow: none;
+    }
+    .health-nav-item[aria-current] > svg {
+      color: SelectedItemText;
+    }
+    .health-nav-item[aria-current]:focus-visible {
+      outline: 2px solid CanvasText;
+      outline-offset: 0;
+    }
   }
   .health-summary {
     display: flex;
@@ -297,6 +502,11 @@
   .health-summary.warn .health-badge {
     background: var(--amber-soft);
     color: var(--amber);
+  }
+  /* Nothing wrong, but lists still to review: a neutral face, so green means there is nothing left to check. */
+  .health-summary.review .health-badge {
+    background: var(--active);
+    color: var(--text-2);
   }
   .health-summary.busy .health-badge {
     background: var(--accent-soft);
@@ -336,103 +546,34 @@
     font-weight: 500;
     color: var(--text);
   }
-  /* With several lists, the summary leads to each: a control, so it takes the 3:1 control edge. */
-  .health-jumps {
+  /* The next step (#6777): the dialog's one primary action, under the line that says what comes after it, with a note
+     beside it when it carries on where the author left off. */
+  .health-next {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    /* Clipped at its own edge, with just the room a focus ring takes (2px + 2px): a rule that wraps to a line's start
-       lies past that edge and is cut away. Its lines run 5px into the summary's padding, the room the rule's spacing
-       takes after the last check, so that spacing never wraps a check that fits onto a line of its own. */
-    overflow: clip;
-    margin-block: -4px;
-    margin-inline: -4px -9px;
-    padding: 4px;
-  }
-  .health-jump {
-    display: inline-flex;
     align-items: center;
-    gap: 5px;
-    height: 24px;
-    padding: 0 8px;
-    border-radius: var(--r-sm);
-    border: 1px solid var(--border-control);
-    background: var(--raised);
-    color: var(--text);
-    font-size: 12px;
-    font-weight: 500;
-    transition: background 120ms;
+    gap: 6px 12px;
+    min-width: 0;
   }
-  /* A light hover fill, so the control edge holds 3:1 against it as well as against the summary around it. */
-  /* An opaque step from the resting fill, so the edge holds 3:1 against it in both themes. */
-  .health-jump:hover {
-    background: color-mix(in srgb, var(--raised), var(--text) 4%);
+  /* Where the summary's next step took the author: tinted and ringed until they move on, so arriving shows even when the
+     row was already in view. A ring all the way round, never a partial border on a rounded shape. */
+  .health-row.arrived {
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent);
   }
-  /* What is there for reference or recovery (notes, reports, updates, saved copies, the tools): after the lists to
-     check, quieter, with no edge of their own, set off by a rule. */
-  .health-jumps-more {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 2px;
+  /* Its tint darkens what is behind the row's controls, as a tinted note does (tokens.css). */
+  .health-row.arrived .btn:not(.btn-primary):not(.btn-ghost) {
+    border-color: var(--border-control-tinted);
   }
-  /* The rule sits in the gap before them, widened by the last check's margin; wrapped, they start flush with the row. */
-  .health-jump:has(+ .health-jumps-more.after) {
-    margin-inline-end: 5px;
+  @media (prefers-reduced-motion: no-preference) {
+    .health-row {
+      transition:
+        background-color 0.2s ease,
+        box-shadow 0.2s ease;
+    }
   }
-  .health-jumps-more.after {
-    position: relative;
-  }
-  .health-jumps-more.after::before {
-    content: '';
-    position: absolute;
-    top: 4px;
-    bottom: 4px;
-    inset-inline-start: -6px;
-    border-inline-start: 1px solid var(--border-strong);
-  }
-  .health-jump.quiet {
-    border-color: transparent;
-    background: transparent;
-    color: var(--text-2);
-    padding: 0 6px;
-  }
-  .health-jump.quiet:hover {
-    background: var(--hover);
-    color: var(--text);
-  }
-  .health-jump:focus-visible {
-    outline: 2px solid var(--focus);
-    outline-offset: 2px;
-  }
-  .health-jump svg {
-    width: 13px;
-    height: 13px;
-    flex: none;
-  }
-  /* One family: how urgent a list is is said by its heading and rows, never by its way there. The count is the
-     heading's own count face, in neutral ink. */
-  .health-jump-count {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 18px;
-    height: 16px;
-    padding: 0 5px;
-    border-radius: var(--r-xs);
-    background: var(--active);
-    color: var(--text-2);
-    font-size: 11px;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
-  .health-jump svg.health-jump-go {
-    width: 12px;
-    height: 12px;
-    margin-inline-end: -2px;
-    color: var(--text-3);
-  }
-  .health-jump:hover svg.health-jump-go {
+  /* What comes after the next step: quieter than the item it starts with. */
+  .health-summary-text p.health-after {
     color: var(--text-2);
   }
   .health-callout {
@@ -888,11 +1029,12 @@
     border-color: var(--border-strong);
   }
   /* Text shown only to compare keeps the step from its frame that a choice's text has from its card. */
-  :is(.health-choice.view-only, .versions.attempted, .health-below > .versions) .code-view {
+  :is(.health-choice.view-only, .versions.attempted, .health-below > .versions:not(.conflict-merge)) .code-view {
     background: var(--panel-2);
   }
-  /* Two versions merged difference by difference (#4624), under the whole-file choices: each difference with both sides
-     beside each other and the picks under them, then the merged file and the choice that uses it. */
+  /* Two versions merged difference by difference (#4624, #6862), under the whole-file choices: the tally, then each
+     difference with its two sides as the cards that choose them and Both under them, then the page after the merge and
+     the choice that writes it. The fold's body fills the card, so nothing moves as the picks change. */
   .versions.conflict-merge {
     grid-template-columns: minmax(0, 1fr);
     padding: 9px 10px 10px;
@@ -900,58 +1042,353 @@
     border-radius: var(--r-md);
     background: var(--panel-2);
   }
+  .conflict-merge > .health-details > .health-details-body {
+    align-items: stretch;
+  }
+  /* The count in the fold's name is for when it is closed: open, the tally under it says the same. */
+  .conflict-merge > .health-details[open] > summary .health-fold-aside {
+    display: none;
+  }
   .conflict-merge-body {
     display: grid;
-    gap: 10px;
+    gap: 8px;
+    margin-top: 2px;
+  }
+  .merge-tally {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--text-2);
+    text-wrap: pretty;
   }
   .merge-hunks {
     display: grid;
-    gap: 8px;
     margin: 0;
     padding: 0;
     list-style: none;
   }
+  .merge-hunks > li + li {
+    border-top: 1px solid var(--border);
+  }
+  /* A difference: its number and what it changes, with "Not chosen yet" at the end until it is, then the two sides, then
+     Both where it is offered. The legend is floated, so it lays out as the grid's head row rather than on the
+     fieldset's edge, and the status is in it, so a screen reader entering the group hears it. */
   .merge-hunk {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 6px;
     min-width: 0;
     margin: 0;
-    padding: 8px 10px 10px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-sm);
+    padding: 9px 0 10px;
+    border: 0;
   }
-  .merge-hunk legend {
-    padding-inline: 4px;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-2);
-  }
-  .merge-sides {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 8px;
-  }
-  .merge-picks {
+  .merge-hunk > legend {
+    float: inline-start;
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 14px;
+    align-items: baseline;
+    gap: 0 8px;
+    padding: 0;
     font-size: 12px;
+    line-height: 18px;
+  }
+  .merge-hunk-number {
+    font-weight: 500;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .merge-hunk-name {
+    font-weight: 600;
     color: var(--text);
   }
-  .merge-picks-label {
+  .merge-hunk-status {
+    margin-inline-start: auto;
+    font-size: 12px;
+    line-height: 18px;
+    font-weight: 500;
+    color: var(--text-2);
+  }
+  .merge-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  /* A side of a difference, as the choice that keeps it: the radio and the side's name, then its words. Not chosen
+     yet, both sides sit level on the raised face. Chosen, the side kept takes the house picked-option ring (as Site
+     styles' theme options do) and says Used; the side left out steps back to the panel, dashed, and says so. */
+  .merge-option {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    padding: 7px 10px 8px;
+    border-radius: var(--r-sm);
+    background: var(--raised);
+    box-shadow: 0 0 0 1px var(--border-control);
+  }
+  .merge-hunks:not(.held) .merge-option:hover:not(.used) {
+    box-shadow: 0 0 0 1px var(--text-3);
+  }
+  .merge-option.used {
+    box-shadow: 0 0 0 1.5px var(--accent);
+  }
+  .merge-option.left-out {
+    background: transparent;
+    box-shadow: none;
+    outline: 1px dashed var(--border-control);
+    outline-offset: -1px;
+  }
+  /* The radio is the shared one; focus is drawn round the whole card instead. */
+  .merge-option input:focus-visible {
+    outline: none;
+  }
+  .merge-option:has(input:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .merge-option-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 12px;
+    line-height: 18px;
+  }
+  .merge-option-name {
     font-weight: 600;
     color: var(--text-2);
   }
-  .merge-picks label {
+  .merge-option.used .merge-option-name {
+    color: var(--text);
+  }
+  .merge-option-state {
     display: inline-flex;
     align-items: center;
+    gap: 3px;
+    margin-inline-start: auto;
+    font-weight: 500;
+    white-space: nowrap;
+    color: var(--text-2);
+  }
+  .merge-option.used .merge-option-state {
+    font-weight: 600;
+    color: var(--accent-text);
+  }
+  .merge-option-state svg {
+    width: 13px;
+    height: 13px;
+  }
+  /* The side's words: a field's text in the editor's own type, or its lines as code, under the name. */
+  .merge-option-value {
+    display: block;
+    padding-inline-start: 24px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--text);
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+  }
+  .merge-option-value.empty,
+  .merge-option-none {
+    font-style: italic;
+    color: var(--text-2);
+  }
+  .merge-option-none {
+    display: block;
+    padding-inline-start: 24px;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .merge-option-code {
+    display: block;
+    padding-inline-start: 24px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: var(--text);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .merge-option-line {
+    display: block;
+    padding-inline-start: calc(var(--indent, 0ch) + 2ch);
+    text-indent: calc(-1 * (var(--indent, 0ch) + 2ch));
+  }
+  /* Several fields on a side: each by its name in the label type, then its words. */
+  .merge-fields {
+    display: grid;
+    gap: 2px;
+    padding-inline-start: 24px;
+  }
+  .merge-field {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+  }
+  /* The field's name in the comparison's own field-label type (.version-fields dt), so it reads as a label, not a word. */
+  .merge-field-name {
+    flex: none;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+  .merge-fields .merge-option-value {
+    padding-inline-start: 0;
+  }
+  .merge-option.left-out :is(.merge-option-value, .merge-option-code) {
+    color: var(--text-2);
+  }
+  /* Under the pair, between the two cards, so it reads as a choice of both rather than a kind of the left one. */
+  .merge-both {
+    justify-self: center;
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding-inline: 10px 4px;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--text);
+  }
+  .merge-hunk-error {
+    margin: 0;
+    padding-inline-start: calc(10px + 18px);
+  }
+  .merge-hunk-error::before {
+    inset-inline-start: 10px;
+  }
+  /* The page after the merge: each difference's surviving words beside where they came from, the whole merged file
+     on request, then the choice that writes it. */
+  .merge-result {
+    display: grid;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-strong);
+  }
+  .merge-result-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .merge-result-title {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 18px;
+    color: var(--text);
+  }
+  .merge-result-head .version-next {
+    height: 24px;
+    margin-block: -3px;
+    margin-inline: 0 -4px;
+    padding: 0 6px;
+    border-radius: var(--r-sm);
+  }
+  .merge-outcome {
+    display: grid;
+    grid-template-columns: fit-content(22ch) minmax(0, 1fr) 15rem;
+    margin: 0;
+    border-radius: var(--r-sm);
+    background: var(--raised);
+    box-shadow: 0 0 0 1px var(--border);
+  }
+  .merge-outcome > div {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: baseline;
+    column-gap: 14px;
+    padding: 6px 10px;
+  }
+  .merge-outcome > div + div {
+    border-top: 1px solid var(--border);
+  }
+  .merge-outcome dt {
+    display: flex;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-2);
+    overflow-wrap: anywhere;
+  }
+  /* The difference's number, in the legend's muted figures, so two Headings are told apart and found above. */
+  .merge-outcome-number {
+    min-width: 1ch;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-3);
+  }
+  .merge-outcome dd {
+    margin: 0;
+    min-width: 0;
+  }
+  .merge-outcome-words {
+    display: grid;
+    gap: 2px;
+  }
+  .merge-outcome-words :is(.merge-option-value, .merge-option-code, .merge-option-none, .merge-fields) {
+    padding-inline-start: 0;
+  }
+  .merge-outcome-source {
+    font-size: 12px;
+    color: var(--text-2);
+    text-wrap: pretty;
+  }
+  .merge-outcome > div.unchosen .merge-outcome-source {
+    font-style: italic;
+  }
+  .merge-file {
+    display: grid;
+    gap: 4px;
+  }
+  /* The merged file in the comparison panes' own code type, not a fold's quieter preformatted text. */
+  .merge-file .code-view {
+    position: relative;
+    display: block;
+    height: auto;
+    max-height: min(calc(16lh + 16px), 44vh);
+    padding: 8px 0;
+    border-radius: var(--r-md);
+    font-size: 12px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--text);
+    background: var(--raised);
+  }
+  .merge-file .code-view:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .merge-file-whole {
+    justify-self: end;
+    height: 24px;
+    padding: 0 6px;
+    border-radius: var(--r-sm);
+  }
+  .merge-file-marker {
+    margin-top: 2px;
+    background: var(--hover);
+    color: var(--text-2);
+  }
+  .merge-file-marker.default {
+    font-style: italic;
+  }
+  .merge-commit {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
     gap: 6px;
   }
-  .merge-choice {
-    background: transparent;
-    border: 0;
-    padding: 0;
+  .merge-commit > span {
+    max-width: 72ch;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--text-2);
+    text-wrap: pretty;
+  }
+  .merge-commit > span.field-error {
+    color: var(--red);
   }
   /* What an AI request tried to save, to look at only: framed like the other version with no choice of its own. */
   .versions.attempted {
@@ -1214,11 +1651,6 @@
     border-color: transparent;
     color: var(--on-accent);
   }
-  @media (prefers-reduced-motion: reduce) {
-    .health-jump {
-      transition: none;
-    }
-  }
   @media (forced-colors: active) {
     .health-badge,
     .health-count {
@@ -1264,6 +1696,22 @@
     .version-fold {
       border-block: 1px solid GrayText;
     }
+    /* A merge's sides: chosen, a thick Highlight edge; left out, a dashed one; not chosen yet, a plain one. */
+    .merge-option,
+    .merge-outcome {
+      box-shadow: none;
+      border: 1px solid CanvasText;
+    }
+    .merge-option.used {
+      box-shadow: none;
+      border: 2px solid Highlight;
+      padding: 6px 9px 7px;
+    }
+    /* Left out is not unavailable: dashed in the text colour, never GrayText, which says disabled. */
+    .merge-option.left-out {
+      outline: none;
+      border: 1px dashed CanvasText;
+    }
   }
 
   /* ---------- Sample content: the author's to replace or keep, after everything that needs fixing ----------
@@ -1294,7 +1742,8 @@
   }
   .sample-area-head {
     position: sticky;
-    top: -4px;
+    /* Flush with the top of the list it scrolls in, past that list's own top padding. */
+    top: -16px;
     z-index: 2;
     display: flex;
     align-items: center;
@@ -1355,6 +1804,29 @@
   .sample-area-head > .btn {
     flex: none;
   }
+  /* A page's or a collection's way to retire what the starter put there (#6940), above its sections: what it is, in
+     small muted type, then its actions, wrapping under it in a narrow dialog. */
+  .sample-retire {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .sample-retire-note {
+    flex: 1 1 260px;
+    margin: 0;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--text-2);
+  }
+  .sample-retire-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
   .sample-section + .sample-section {
     border-top: 1px solid var(--border);
   }
@@ -1366,7 +1838,7 @@
      apart in lighter ink (left out when an item below already says them). */
   .sample-section > h5 {
     position: sticky;
-    top: calc(var(--sample-head-h, 38px) - 4px);
+    top: calc(var(--sample-head-h, 38px) - 16px);
     z-index: 1;
     margin: 0;
     padding-block: 6px;

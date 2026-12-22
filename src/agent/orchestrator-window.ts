@@ -1,10 +1,14 @@
 /** Fitting a step's request to the model's window: what shrinks first, what goes, and when nothing more can (#1925). */
+import { isLocalStudent } from '@shared/ai-students';
 import { autoCompactAt } from '@shared/context-usage';
 import { type EarlierSummary, compactionBoundary, readCompactions, summarizeEarlier } from '@shared/earlier-summary';
 import { attachedFileChars } from './attached-files';
 import { type BudgetResult, MIN_OUTPUT_TOKENS, applyContextBudget, estimateRequestTokens } from './budget';
 import { pageGlance } from './context';
 import { teacherNote, teacherTools, withTeacherNote } from './teacher';
+import { repeatedProjectReads } from './read-guard';
+import { repeatedStyleEdits } from './teacher-runbook';
+import { LIMITS } from './orchestrator-shared';
 import { TOOL_GROUPS, offeredGroups } from './tool-groups';
 import { MUTATING_TOOLS, type RunTools, decodedArguments } from './tools';
 import type { ContextOverflow, ModelCapabilities, ToolDefinition } from './types';
@@ -75,6 +79,7 @@ export function fit(attempt: RunAttempt, step: Pick<FittedStep, 'system' | 'tool
     argumentsOf: decodedArguments,
     revision: readRevision(attempt),
     evictParts,
+    device: !!attempt.ad.onDevice || isLocalStudent(teacher),
     // A teacher's (#4919) is fitted as its target's request, which replays none of the teacher's provider data.
     replay: !teacher
   });
@@ -138,7 +143,10 @@ export function fitStep(attempt: RunAttempt): FittedStep | null {
   // Nothing chosen, a small window compacts at its default (#5306).
   const setting: number | 'off' | null | undefined = attempt.compactRetry ? attempt.compactRetry.setting : run.compactAt;
   attempt.compactRetry = null;
-  const compactAt = setting !== undefined ? autoCompactAt(setting, caps.contextWindowTokens) : null;
+  const compactAt =
+    setting !== undefined
+      ? autoCompactAt(setting, caps.contextWindowTokens, !!attempt.ad.onDevice || isLocalStudent(attempt.teacher))
+      : null;
   const compacts = () =>
     !!compactAt &&
     caps.contextWindowTokens > 0 &&
@@ -157,7 +165,7 @@ export function fitStep(attempt: RunAttempt): FittedStep | null {
   const routable = attempt.turns === 1 && !attempt.routerAsked && !compacts();
   if (setting !== undefined) {
     run.compactAt = undefined;
-    const threshold = autoCompactAt(setting, caps.contextWindowTokens);
+    const threshold = compactAt;
     if (threshold && caps.contextWindowTokens > 0)
       compactFirst(attempt, threshold, caps.contextWindowTokens, () =>
         estimateRequestTokens(system, tools, items, caps.toolCalling === 'constrained-json', !!caps.sharedSchemas, !teacher)
@@ -339,7 +347,16 @@ export function addressStep(attempt: RunAttempt, step: FittedStep): SentStep {
     ? {
         system: withTeacherNote(
           systemSplit(readState(attempt), attempt.current, destination, constrainedJson, attempt.briefShown, mentioned, false),
-          run.teacherNote
+          run.teacherNote,
+          teacher === 'siteorigin' && run.teacherRunbook
+            ? {
+                mode: attempt.ask ? 'ask' : 'edit',
+                tools: sentTools,
+                nearLimit: attempt.turns >= LIMITS.modelTurns * 0.8 || attempt.toolCalls >= LIMITS.toolCalls * 0.8,
+                repeatedRead: !attempt.ask && repeatedProjectReads(attempt.items) >= 2,
+                repeatedStyle: !attempt.ask && repeatedStyleEdits(attempt.items)
+              }
+            : undefined
         ),
         note: teacherNote(
           teacher,
@@ -384,7 +401,8 @@ export function endIfTooLong(attempt: RunAttempt, step: SentStep): Promise<void>
       isMutation: (n) => MUTATING_TOOLS.has(n as never) && !NOTE_WRITES.has(n),
       argumentsOf: decodedArguments,
       revision: readRevision(attempt),
-      evictParts: true
+      evictParts: true,
+      device: isLocalStudent(teacher)
     });
     if (teaching.overflow && actual.contextWindowKnown) {
       if (changedHere(attempt)) return stopAtLimit(attempt, "the teacher's context limit", 'context limit');

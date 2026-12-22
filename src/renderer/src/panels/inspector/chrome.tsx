@@ -10,6 +10,7 @@ import {
   Lock,
   LockOpen,
   CircleAlert,
+  CircleArrowRight,
   UserPen
 } from 'lucide-react';
 import type { ProjectState, InstanceNode, GraphNode, ElementRef, PropSchema, ComponentDefinition } from '@shared/types';
@@ -21,13 +22,14 @@ import { useStore } from '../../store';
 import { CutTip } from '../../components/CutTip';
 import { SiteDetailsNote } from '../../components/LinkedText';
 import { SITE_DETAILS_CONTROLS } from '../../lib/site-settings';
-import { Section as PanelSection } from '../../components/ui';
+import { FieldWarning, Section as PanelSection } from '../../components/ui';
 import { contentMode } from '../../lib/content-mode';
 import type { ContentLanguage } from '../../lib/content-language';
 import { isHeadingLevel, isMotionProp } from '../../lib/component-contract';
 import { announce } from './reveal';
-import { holderName, type LockHolder } from '@shared/live/element-locks';
-import { displacedFocus, takeOverElement } from '../../lib/element-lock';
+import { holderName } from '@shared/live/lock-target';
+import type { LockHolder } from '@shared/live/element-locks';
+import { displacedFocus, heldBy, takeOverElement } from '../../lib/element-lock';
 
 /**
  * The Inspector's sections that change only the site's design (its styles, a design's choices, columns, a page's
@@ -299,17 +301,25 @@ export function Scope({ tone, icon, children, aside }: { tone: Tone; icon: React
 /**
  * Setup problems that stop something working on the site, between the header and the sections, so a closed Content
  * can't hide them. The strip is always mounted, so a problem that appears while the panel is open is announced.
+ * `said` is announced with them: a warning shown at its field alone, which a closed Content leaves out.
  */
-export function Problems({ children }: { children: ReactNode }) {
+export function Problems({ children, said: warned = '' }: { children?: ReactNode; said?: string }) {
   const rows = Children.toArray(children);
   const [all, setAll] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const said = useRef<string | null>(null);
+  const said = useRef({ problems: '', warned: false });
+  const held = useStore(heldBy);
   // Said through the Inspector's lasting status line, so a problem is heard when its selection arrives, not only
-  // when it appears while the panel is already open. Each selection says its problems once; leaving clears them.
+  // when it appears while the panel is already open. Each selection says its problems once, and its warning once until
+  // that is put right, however its words change; leaving clears them. Someone else's hold on it (EditLockNotice) is
+  // what is said while it lasts, as nothing can be put right here then.
   useEffect(() => {
-    const text = [...(ref.current?.querySelectorAll('.grow') ?? [])].map((el) => el.textContent ?? '').join(' ');
-    if (text !== said.current) announce((said.current = text));
+    if (held) return;
+    const problems = [...(ref.current?.querySelectorAll('.grow') ?? [])].map((el) => el.textContent ?? '').join(' ');
+    const last = said.current;
+    if (problems === last.problems && !!warned === last.warned) return;
+    said.current = { problems, warned: !!warned };
+    announce([problems !== last.problems && problems, !last.warned && warned].filter(Boolean).join(' '));
   });
   useEffect(() => () => announce(''), []);
   // Many broken list items would push Content out of view: the first stays, the rest are one click away.
@@ -326,15 +336,91 @@ export function Problems({ children }: { children: ReactNode }) {
   );
 }
 
-/** One problem: what visitors will experience, then what is missing, with a way to the field when it is here. */
-export function Problem({ children, onGo, go = 'Go to field' }: { children: ReactNode; onGo?: () => void; go?: string }) {
+/**
+ * One problem: what visitors will experience, then what is missing, with a way to the field when it is here. `todo` is
+ * the calm kind (#6771): a step not taken yet, such as a Video just inserted with no video, never an attempt that
+ * failed, which stays `danger`.
+ */
+export function Problem({
+  children,
+  onGo,
+  go = 'Go to field',
+  tone = 'danger'
+}: {
+  children: ReactNode;
+  onGo?: () => void;
+  go?: string;
+  tone?: 'danger' | 'todo';
+}) {
   return (
-    <div className="insp-scope danger">
-      <CircleAlert />
+    <div className={`insp-scope ${tone}`}>
+      {tone === 'todo' ? <CircleArrowRight /> : <CircleAlert />}
       <span className="grow">{children}</span>
       {onGo && (
         <button className="insp-mini" onClick={onGo}>
           {go}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** A button whose chosen destination doesn't work, named where a whole section is selected; `children` says who sets it. */
+export function BrokenLink({
+  label,
+  where,
+  children,
+  onGo,
+  go = 'Choose another link'
+}: {
+  label?: string;
+  where?: string;
+  children?: ReactNode;
+  onGo?: () => void;
+  go?: string;
+}) {
+  return (
+    <Problem onGo={onGo} go={go}>
+      <strong>
+        {label ? `The “${label}” button’s link${where ? ` in ${where}` : ''} doesn’t work.` : 'This button’s link doesn’t work.'}
+      </strong>{' '}
+      Visitors won’t see it.{children && <> {children}</>}
+    </Problem>
+  );
+}
+
+/**
+ * In Content, for buttons with no link that have no Link field here, in one note: their `design` sets it (with the way
+ * there, when it can be edited), the collection they show does (`entry`: the entry's own field, or which field the list takes it from), or a rule of the component keeps the field out
+ * (`hidden`). `labels` names them where a whole section is selected.
+ */
+export function LinkSetElsewhere({
+  labels,
+  by,
+  noun,
+  onEdit
+}: {
+  labels?: string[];
+  by: 'design' | 'entry' | 'hidden';
+  noun: string;
+  onEdit?: () => void;
+}) {
+  const many = labels && labels.length > 1;
+  const until = {
+    design: many ? `they have links in the ${noun}’s design` : `it has a link in the ${noun}’s design`,
+    entry: many ? 'their collection gives them links' : 'its collection gives it a link',
+    hidden: many ? 'they have links' : 'it has a link'
+  }[by];
+  return (
+    <div className="field">
+      <div className="field-hint">
+        <FieldWarning>
+          Visitors won’t see {many ? `${labels.length} buttons` : labels?.length ? `“${labels[0]}”` : 'this button'} until {until}.
+        </FieldWarning>
+      </div>
+      {onEdit && by === 'design' && (
+        <button type="button" className="btn btn-sm insp-inline-btn" onClick={onEdit}>
+          Edit everywhere…
         </button>
       )}
     </div>

@@ -2,6 +2,7 @@ import './SourceModal.css';
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -18,7 +19,7 @@ import { ariaKeys, commandHeld } from './canvas/shortcut-text';
 import { Field, Modal, Spinner, Tabs } from '../components/ui';
 import { Tooltip } from '../components/Tooltip';
 import { insert, insertPlan } from '../lib/actions';
-import { prepareCodeForSave } from '../lib/code';
+import { codeFixRecipient, prepareCodeForSave } from '../lib/code';
 import { useAddPackage, type AddPackage, type AddingPackage } from '../lib/add-package';
 import { missingPackageOf } from '@shared/code-workspace';
 import { CodeEditor, type CodeEditorHandle } from '../components/CodeEditor';
@@ -307,8 +308,6 @@ export function useFocusKeeper(
   fallback: () => void
 ) {
   const last = useRef<HTMLElement | null>(null);
-  const restore = useRef(fallback);
-  restore.current = fallback;
   useEffect(() => {
     const dialog = inside.current?.closest('.modal');
     if (!dialog) return;
@@ -316,17 +315,15 @@ export function useFocusKeeper(
     dialog.addEventListener('focusin', onIn);
     return () => dialog.removeEventListener('focusin', onIn);
   }, [inside]);
-  useEffect(() => {
-    const t = setTimeout(() => {
-      // A control that disables itself can stay the active element, so disabled counts as gone too.
-      const usable = (el: Element | null) => !!el && el !== document.body && el.isConnected && !(el as HTMLButtonElement).disabled;
-      const was = last.current;
-      if (!alive() || !was || usable(document.activeElement) || usable(was)) return;
-      const problem = list.current?.querySelector<HTMLElement>('button.code-problem');
-      if (problem) problem.focus();
-      else restore.current();
-    });
-    return () => clearTimeout(t);
+  useLayoutEffect(() => {
+    // Restore focus in the same commit. Even a zero-delay timer can leave a quick Ctrl+S after taking a fix
+    // on the document body, outside both the code editor and the dialog's shortcut handler.
+    const usable = (el: Element | null) => !!el && el !== document.body && el.isConnected && !(el as HTMLButtonElement).disabled;
+    const was = last.current;
+    if (!alive() || !was || usable(document.activeElement) || usable(was)) return;
+    const problem = list.current?.querySelector<HTMLElement>('button.code-problem');
+    if (problem) problem.focus();
+    else fallback();
   });
 }
 
@@ -407,10 +404,7 @@ export function ComponentSourceEditor({
 }) {
   const def = useStore((s) => s.snapshot?.state.components[definitionId]);
   const developer = useStore((s) => !!s.settings?.developerMode);
-  // Fixed by the AI only while AI features are on (#3385) and its provider is set up.
-  const canFix = useStore(
-    (s) => s.settings?.ai?.enabled !== false && !!s.providers.find((p) => p.id === s.settings?.ai.provider)?.configured
-  );
+  const canFix = !!useStore(codeFixRecipient);
   const [src, setSrc] = useState<{ source: string; hash: string; path: string; editable: boolean } | null>(null);
   // The file was edited outside the app into code with errors, so it was not loaded: what shows is the version that
   // last loaded, and saving waits for the file to be put right rather than write over the edit (#1533).
@@ -566,7 +560,7 @@ export function ComponentSourceEditor({
   }, [savedSource, codeDirty]); // eslint-disable-line react-hooks/exhaustive-deps
   const dirty = !!src && (codeDirty || propsDirty || typing);
   // A fix the author asked the AI for: offered to look at, never saved by itself (#4118).
-  const aiFix = useAiCodeFix(code, alive, definitionId);
+  const aiFix = useAiCodeFix(code, alive, manifest);
   const toldCode = useRef(onCodeDirty);
   toldCode.current = onCodeDirty;
   useEffect(() => toldCode.current?.(codeDirty), [codeDirty]);
@@ -1270,10 +1264,7 @@ export function NewCodeComponentModal() {
   const discarding = useRef<Promise<boolean | null> | null>(null);
   const latest = useRef({ close: () => {}, create: () => {}, request: () => {} });
   useSaveKey(body, () => latest.current.request());
-  // Fixed by the AI only while AI features are on (#3385) and its provider is set up.
-  const canFix = useStore(
-    (s) => s.settings?.ai?.enabled !== false && !!s.providers.find((p) => p.id === s.settings?.ai.provider)?.configured
-  );
+  const canFix = !!useStore(codeFixRecipient);
   const [liveErrors, setLiveErrors] = useState(0);
   const [liveLine, setLiveLine] = useState<number | undefined>();
   const [liveChecking, setLiveChecking] = useState(true);
@@ -1283,7 +1274,8 @@ export function NewCodeComponentModal() {
   const [reveal, setReveal] = useState<{ key: string; focus: 'default' | 'remove'; at: number } | null>(null);
   const alive = useAlive();
   // A fix the author asked the AI for: offered to look at, never created by itself (#4118).
-  const aiFix = useAiCodeFix(source, alive);
+  const manifest: SourceManifest = { properties: propertiesFromRows(rows) };
+  const aiFix = useAiCodeFix(source, alive, manifest);
   const shownTab = tab === 'reference' && !developer ? 'source' : tab;
   const tabNow = useRef(shownTab);
   tabNow.current = shownTab;
@@ -1309,7 +1301,6 @@ export function NewCodeComponentModal() {
   const [typing, setTyping] = useState(false);
   const propsChanged = typing || hiddenEdits(rows) || JSON.stringify(propertiesFromRows(rows)) !== initialProps;
   // The code is checked against the properties it will be created with.
-  const manifest: SourceManifest = { properties: propertiesFromRows(rows) };
   const unsaved = sourceChanged || !!name.trim() || propsChanged;
   // Leaving the project (closing the window, quitting) asks about it too.
   useEffect(() => {

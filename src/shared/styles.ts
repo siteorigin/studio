@@ -1,4 +1,5 @@
 import { isVariableCss } from './part-variables';
+import { cssLiteralProblem } from './css-literals';
 import { isFocusValue } from './focus';
 import { normalSettings } from './font-features';
 import { HEX_COLOR_RE, isNamedColor } from './color-names';
@@ -282,22 +283,37 @@ export function withRadiusCorners(list: string[]): string[] {
   return [...list.slice(0, at + 1), ...RADIUS_CORNERS.filter((c) => !list.includes(c)), ...list.slice(at + 1)];
 }
 
+/** Border's four sides, each its own property drawn over Border. Logical like the corners. */
+export const BORDER_SIDES = ['borderBlockStart', 'borderBlockEnd', 'borderInlineStart', 'borderInlineEnd'];
+/** A shorthand whose parts are each their own property, written after it in one rule: Border's sides, Corner radius's corners. */
+export type PartShorthand = 'border' | 'radius';
+export const SHORTHAND_PARTS: Readonly<Record<PartShorthand, readonly string[]>> = { border: BORDER_SIDES, radius: RADIUS_CORNERS };
+/** The shorthand a side or corner is drawn by when it has no value of its own: Border for a side, Corner radius for a corner. */
+export const partShorthand = (id: string): PartShorthand | null =>
+  RADIUS_CORNERS.includes(id) ? 'radius' : BORDER_SIDES.includes(id) ? 'border' : null;
+
 /**
- * Rules with each Corner radius also given to the corners its rule leaves alone, as the one CSS shorthand sets them,
- * so a corner can be looked up through the cascade like any property. A corner `beside` sets in the same rule (a
- * design's original under its changes) keeps it.
+ * Rules with each `short` (Border or Corner radius) also given to the parts its rule leaves alone, as the one CSS
+ * shorthand sets them, so a side or corner can be looked up through the cascade like any property. A part `beside` sets
+ * in the same rule (a design's original under its changes) keeps it.
  */
-export function cornerRules(styles: ResponsiveStyles | undefined, beside?: ResponsiveStyles): ResponsiveStyles | undefined {
+export function partRules(
+  styles: ResponsiveStyles | undefined,
+  beside: ResponsiveStyles | undefined,
+  short: PartShorthand
+): ResponsiveStyles | undefined {
   if (!styles) return styles;
   return Object.fromEntries(
     Object.entries(styles).map(([key, rule]) => {
-      if (rule?.radius === undefined) return [key, rule];
+      if (rule?.[short] === undefined) return [key, rule];
       const kept = (beside as Record<string, StyleProps | undefined> | undefined)?.[key];
-      const given = RADIUS_CORNERS.filter((c) => rule[c] === undefined && kept?.[c] === undefined);
-      return [key, { ...rule, ...Object.fromEntries(given.map((c) => [c, rule.radius!])) }];
+      const given = SHORTHAND_PARTS[short].filter((c) => rule[c] === undefined && kept?.[c] === undefined);
+      return [key, { ...rule, ...Object.fromEntries(given.map((c) => [c, rule[short]!])) }];
     })
   ) as ResponsiveStyles;
 }
+/** Rules with each Corner radius also given to the corners its rule leaves alone (see partRules). */
+export const cornerRules = (styles: ResponsiveStyles | undefined, beside?: ResponsiveStyles) => partRules(styles, beside, 'radius');
 
 export const STYLE_PROPS: StylePropDef[] = [
   {
@@ -948,11 +964,13 @@ export const STYLE_PROPS: StylePropDef[] = [
   edge('borderBlockEnd', 'Border bottom', 'appearance', 'border', 'border', '1px solid #ddd'),
   edge('borderInlineStart', 'Border left', 'appearance', 'border', 'border', '1px solid #ddd'),
   edge('borderInlineEnd', 'Border right', 'appearance', 'border', 'border', '1px solid #ddd'),
-  { id: 'radius', label: 'Corner radius', group: 'appearance', kind: 'length', tokenGroup: 'radius', placeholder: '8px' },
-  edge('radiusStartStart', 'Top left corner', 'appearance', 'length', 'radius', '8px'),
-  edge('radiusStartEnd', 'Top right corner', 'appearance', 'length', 'radius', '8px'),
-  edge('radiusEndStart', 'Bottom left corner', 'appearance', 'length', 'radius', '8px'),
-  edge('radiusEndEnd', 'Bottom right corner', 'appearance', 'length', 'radius', '8px'),
+  // Corner radius and each corner's own are typed straight into their fields, which show the value rather than "Custom"
+  // (#6836); their site styles are on each field's connect button.
+  { id: 'radius', label: 'Corner radius', group: 'appearance', kind: 'length', tokenGroup: 'radius', placeholder: '8px', fieldFirst: true },
+  { ...edge('radiusStartStart', 'Top left corner', 'appearance', 'length', 'radius', '8px'), fieldFirst: true },
+  { ...edge('radiusStartEnd', 'Top right corner', 'appearance', 'length', 'radius', '8px'), fieldFirst: true },
+  { ...edge('radiusEndStart', 'Bottom left corner', 'appearance', 'length', 'radius', '8px'), fieldFirst: true },
+  { ...edge('radiusEndEnd', 'Bottom right corner', 'appearance', 'length', 'radius', '8px'), fieldFirst: true },
   { id: 'shadow', label: 'Shadow', group: 'appearance', kind: 'shadow', tokenGroup: 'shadow', options: [{ value: 'none', label: 'None' }] },
   { id: 'opacity', label: 'Opacity', group: 'appearance', kind: 'number', min: 0, max: 1, step: 0.05 },
   {
@@ -1311,7 +1329,12 @@ export const STYLE_CONTROL_LABELS: Record<string, string> = {
   layout: 'Arrange',
   fontSize: 'Text size',
   customCss: 'Extra CSS',
-  hidden: 'Visibility'
+  hidden: 'Visibility',
+  // A side named as the corners are, its place first: "Top border" beside "Top right corner".
+  borderBlockStart: 'Top border',
+  borderBlockEnd: 'Bottom border',
+  borderInlineStart: 'Left border',
+  borderInlineEnd: 'Right border'
 };
 /** A style control as the Inspector names it: its own name, else the shared label, else its ID. */
 export const styleControlLabel = (id: string): string =>
@@ -1534,9 +1557,10 @@ export function styleSetFor(node: { kind: string; rich?: boolean }): string[] | 
         'aspectRatio',
         'objectFit',
         'objectPosition',
+        // Corner radius and Border together, so the box's shape is read and edited in one place (#6836).
         ...RADII,
-        'shadow',
         ...borders,
+        'shadow',
         ...margins,
         'opacity',
         ...effects,
@@ -2541,7 +2565,7 @@ const CUSTOM_CSS_PROPS = new Set(
     'padding-inline padding-inline-end padding-inline-start place-content place-items place-self rotate row-gap scale ' +
     'text-align text-decoration text-decoration-color text-decoration-line text-decoration-style text-decoration-thickness ' +
     'text-indent text-overflow text-shadow text-transform text-underline-offset text-wrap transform transform-origin transition ' +
-    'transition-behavior transition-delay transition-duration transition-property transition-timing-function translate vertical-align ' +
+    'transition-behavior transition-delay transition-duration transition-property transition-timing-function translate unicode-bidi vertical-align ' +
     'white-space width word-break word-spacing writing-mode'
   ).split(' ')
 );
@@ -2609,8 +2633,13 @@ export function parseCustomCss(text: string): { decls: string[]; error: string |
       !functionsAllowed(value, CUSTOM_CSS_FUNCTIONS)
     )
       return bad(`The value of ${prop} is not allowed in custom CSS.`);
+    const literalProblem = cssLiteralProblem(prop, value);
+    if (literalProblem) return bad(literalProblem);
     // These can load a resource, so a variable (whose value is set elsewhere) cannot stand in for their value.
-    if (prop === 'background-image' && !isValidGradient(value)) return bad('background-image in custom CSS must be a gradient.');
+    if (prop === 'background-image' && value !== 'none' && !isValidGradient(value))
+      return bad('background-image in custom CSS must be none or a gradient.');
+    // A paragraph of posted text may determine its own direction. Never force a reading order on the visitor.
+    if (prop === 'unicode-bidi' && value !== 'plaintext' && value !== 'normal') return bad('Use plaintext or normal for unicode-bidi.');
     if (NO_VARIABLE_PROPS.has(prop) && /var\(/i.test(value)) return bad(`The value of ${prop} cannot use var() in custom CSS.`);
     decls.push(`${prop}: ${value}`);
   }
@@ -2894,6 +2923,32 @@ export const STRICT_COLOR_PROPS: ReadonlySet<string> = new Set(['outlineColor', 
 /** A strict colour, or the variable the generator writes for a rule that follows a component's colour property. */
 const isEmittedColor = (value: string) => /^var\(--_so-prop-[a-zA-Z0-9_-]+\)$/.test(value) || isStrictColor(value);
 
+/** A border shorthand has at most one width, line style and color, in any order.
+ * A CSS variable may supply any of those or the entire shorthand. The Inspector's
+ * parseBorder covers only the subset its individual controls can edit. */
+function borderLiteral(s: string): boolean {
+  if (CSS_WIDE.has(s.toLowerCase())) return true;
+  const parts = splitTop(s, (ch) => /\s/.test(ch));
+  if (!parts.length || parts.length > 3) return false;
+  const used = new Set<string>();
+  for (const part of parts) {
+    if (/^var\(\s*--[\w-]+\s*[,)]/i.test(part) && wholeCall(part)) continue;
+    let kind: string;
+    if (/^(none|hidden|dotted|dashed|solid|double|groove|ridge|inset|outset)$/i.test(part)) kind = 'line';
+    else if (
+      /^(thin|medium|thick)$/i.test(part) ||
+      (!part.includes('%') &&
+        (isTokenLength(part, { negative: false }) || (/^(?:min|max|clamp|calc)\(/i.test(part) && wholeCall(part) && /var\(/i.test(part))))
+    )
+      kind = 'width';
+    else if (isColorText(part) || (/^(?:color|light-dark|hwb)\(/i.test(part) && wholeCall(part))) kind = 'color';
+    else return false;
+    if (used.has(kind)) return false;
+    used.add(kind);
+  }
+  return true;
+}
+
 /** Validate a literal style value. Returns an error message or null. */
 export function validateStyleValue(propId: string, value: StyleValue): string | null {
   const def = Object.hasOwn(STYLE_PROP_MAP, propId) ? STYLE_PROP_MAP[propId] : undefined;
@@ -2942,6 +2997,12 @@ export function validateStyleValue(propId: string, value: StyleValue): string | 
     if (!isSafeCssValue(s)) return colorError(s);
   }
   if (!isSafeCssValue(s)) return `Invalid characters in ${def.label}.`;
+  if ((def.kind === 'border' || def.kind === 'shadow' || def.kind === 'font') && /^(?:border|shadow|font)\.[a-z0-9-]+$/i.test(s))
+    return `Use { "token": "${s}" } for a site style. A token ID by itself is invalid CSS.`;
+  if (def.kind === 'shadow' || def.kind === 'border') {
+    const error = cssLiteralProblem(propId, s);
+    if (error) return error;
+  }
   switch (def.kind) {
     case 'boolean':
       return typeof value === 'boolean' ? null : `${def.label} must be true or false.`;
@@ -3033,8 +3094,10 @@ export function validateStyleValue(propId: string, value: StyleValue): string | 
       return TEXT_TOKEN_RE.test(s)
         ? null
         : `${def.label} must be a text token reference such as { "token": "text.h2" }, not "${s.slice(0, 40)}".`;
-    case 'shadow':
     case 'border':
+      if (s.length >= 200) return `${def.label} value is too long.`;
+      return borderLiteral(s) ? null : `${def.label} needs a CSS border such as 1px solid #ddd, none or a border token reference.`;
+    case 'shadow':
     case 'font':
       return s.length < 200 ? null : `${def.label} value is too long.`;
     case 'fontFeatures':
@@ -3056,6 +3119,11 @@ function cssValue(v: StyleValue): string {
 
 /** Fixed-grammar properties: a hand-edited document that breaks the grammar writes nothing. */
 const CHECKED_AT_OUTPUT = new Set([
+  'border',
+  'borderInlineStart',
+  'borderInlineEnd',
+  'borderBlockStart',
+  'borderBlockEnd',
   'aspectRatio',
   'containerType',
   'gridTemplate',
@@ -3639,6 +3707,15 @@ export function presetForWidth(width: number): ViewportPreset | null {
   return (Object.keys(VIEWPORT_PRESETS) as ViewportPreset[]).find((p) => VIEWPORT_PRESETS[p] === width) ?? null;
 }
 
+/** The nearest preset narrower or wider than `width`, a custom one too, or null past the narrowest or widest. */
+export function neighbourPreset(width: number, direction: 'narrower' | 'wider'): ViewportPreset | null {
+  // VIEWPORT_PRESETS is written widest first.
+  const sizes = Object.keys(VIEWPORT_PRESETS) as ViewportPreset[];
+  return (
+    (direction === 'narrower' ? sizes.find((p) => VIEWPORT_PRESETS[p] < width) : sizes.findLast((p) => VIEWPORT_PRESETS[p] > width)) ?? null
+  );
+}
+
 // ---------------------------------------------------------------------------
 // The cascade the generated CSS gives one element
 // ---------------------------------------------------------------------------
@@ -3938,10 +4015,10 @@ export function styleWinnerInRange(
 export function cascadeStyles(layers: StyleLayer[]): ResponsiveStyles {
   const { winners, beats } = cascadeOf(layers);
   const values = (list: CascadeDecl[]) => Object.fromEntries(list.map((d) => [d.prop, d.value]));
-  // A corner a Corner radius beats is left out: the shorthand alone sets that corner there.
+  // A side a Border beats, or a corner a Corner radius beats, is left out: the shorthand alone sets it there (#6836).
   const unbeaten = (list: CascadeDecl[]) => {
-    const whole = list.find((d) => d.prop === 'radius');
-    return list.filter((d) => !whole || !RADIUS_CORNERS.includes(d.prop) || !beats(whole, d));
+    const wholes = list.filter((d): d is CascadeDecl & { prop: PartShorthand } => Object.hasOwn(SHORTHAND_PARTS, d.prop));
+    return list.filter((d) => !wholes.some((whole) => SHORTHAND_PARTS[whole.prop].includes(d.prop) && beats(whole, d)));
   };
   const out: ResponsiveStyles = {};
   const shown = new Set<CascadeDecl>();
@@ -4005,7 +4082,7 @@ const SHORTHANDS: Record<string, string[]> = {
   paddingBlock: ['paddingBlockStart', 'paddingBlockEnd'],
   paddingInline: ['paddingInlineStart', 'paddingInlineEnd'],
   marginInline: ['marginInlineStart', 'marginInlineEnd'],
-  border: ['borderBlockStart', 'borderBlockEnd', 'borderInlineStart', 'borderInlineEnd'],
+  border: BORDER_SIDES,
   radius: RADIUS_CORNERS,
   gridArea: ['columnStart', 'columnSpan', 'rowSpan']
 };
@@ -4288,7 +4365,9 @@ export function flattenStyles(layers: StyleLayer[], opts: FlattenOptions = {}): 
         const v = displayOf(styleToCss('layout', d.value));
         if (v) candidates.push({ d, order: styleDeclOrder('layout'), value: v });
       } else if (d.prop === 'customCss' && typeof d.value === 'string') {
-        const v = displayOf(parseCustomCss(d.value).decls);
+        // A browser ignores a bad display value. For the cascade only, check each declaration
+        // separately, so it cannot erase a valid display earlier in the same rule.
+        const v = displayOf(d.value.split(';').flatMap((part) => parseCustomCss(part).decls));
         if (v) candidates.push({ d: tabletAndUpAgain(d), order: styleDeclOrder('customCss'), value: v });
       } else if (d.prop === 'hidden' && d.value === false) {
         // The display a show writes: the layout the layers give it, or what the theme gives its kind of element.

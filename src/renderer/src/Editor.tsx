@@ -1,5 +1,6 @@
 import './Editor.css';
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { AiOnboarding } from './components/AiOnboarding';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type UIEvent } from 'react';
 import {
   EXTERNAL_SOURCE_REFUSED,
   type DifferentProject,
@@ -81,6 +82,7 @@ import { waitingPreview } from './lib/posts';
 import { useDueEntriesNotice } from './lib/due-entries';
 import { followSmallWindowEdits, keepingPages } from './lib/small-window-pages';
 import { entriesInSentence, entryNounLower } from '@shared/content';
+import { layoutStepOut } from '@shared/breadcrumb';
 import { withoutSlot } from '@shared/model';
 import { HealthModal, StatusBar } from './panels/StatusBar';
 import { PagesPanel } from './panels/PagesPanel';
@@ -95,7 +97,8 @@ import { InsertPanel } from './panels/InsertPanel';
 import { AssetsPanel } from './panels/AssetsPanel';
 import { ComponentsPanel } from './panels/ComponentsPanel';
 import { closeComponentPreview, componentPreviewShown } from './lib/component-open';
-import { everyPlacement } from './lib/component-reach';
+import { everyPlacement, lookName, lookReach, placementsReached } from './lib/component-reach';
+import { styledLookHere } from './lib/component-contract';
 import { assetsCollapsing, assetsExpandedShown } from './lib/asset-view';
 import { designVariationsShown } from './lib/design-variations';
 import { DesignVariations } from './panels/DesignVariations';
@@ -227,7 +230,7 @@ import { watchWindowDrops } from './lib/window-drop';
 import { chosenIn, forgetHandedPath, takeHandedPaths } from './lib/folder-handoff';
 import { shortcutLabel } from './lib/shortcut-keys';
 import { askAiHint, isAskAiKey } from './lib/ask-ai-key';
-import { canvasCommandKey, hasCommandModifier } from '@shared/shortcuts';
+import { canvasCommandKey, hasCommandModifier, type ShortcutChord } from '@shared/shortcuts';
 import { commandHeld } from './panels/canvas/shortcut-text';
 import { canvasKeyFree, runCanvasCommand } from './lib/canvas-commands';
 import { openCursorChat } from './lib/live-cursor';
@@ -289,6 +292,15 @@ const PREVIEW_HELD_MENU: ReadonlySet<string> = new Set([
 
 /** The Inspector brought forward, as its rail button does: a field in it gone back to while another view has its place
  *  (lib/hideable usePanelReveal). Site styles is shown by name (openSiteStyles), so its own rules apply. */
+/**
+ * A right-column view's own scroller (the Inspector's fields, an open Site styles section's pane) says when it is
+ * scrolled, so the fixed row over it draws its edge only then and the column head's rule is the one line at rest
+ * (#6827). Scroll events don't bubble: the view listens for them on the way down.
+ */
+const markScrolledBody = (e: UIEvent<HTMLElement>) => {
+  const body = e.target;
+  if (body instanceof HTMLElement && body.classList.contains('panel-body')) body.toggleAttribute('data-scrolled', body.scrollTop > 0);
+};
 const showInspector = () => setState({ rightTab: 'inspect', dockOpen: true });
 /** The post the writer holds, written again: a field in it gone back to while the writer is put away. */
 const showWriter = () => {
@@ -304,7 +316,7 @@ const showSeoView = () => void openSeoView();
  * from a field and from Component Studio's board too. Edit with AI is matched on its own binding, and F6 by its own
  * listener; Settings' Cmd/Ctrl+, is the menu's accelerator there.
  */
-export function editorWideKey(k: { key: string; meta: boolean; ctrl: boolean; shift: boolean }, mac: boolean): boolean {
+export function editorWideKey(k: ShortcutChord, mac: boolean): boolean {
   const key = k.key.toLowerCase();
   return (
     hasCommandModifier(k, mac) &&
@@ -563,7 +575,9 @@ export function handleShortcut(key: string, mod: boolean, shift: boolean, askAi 
       setState({
         selection: { owner: sel.owner, instancePath: sel.instancePath.slice(0, -1), nodeId: sel.instancePath[sel.instancePath.length - 1] }
       });
-    } else if (s.selection) setState({ selection: null });
+    }
+    // An element of a collection's layout steps out one layer at a time, through the wrappers a click passes over (#6945).
+    else if (s.selection) setState({ selection: s.snapshot ? layoutStepOut(s.snapshot.state, s.selection) : null });
     // While Component Studio previews, Escape is the visitor's (it closes the component's drawer or dialog): it never
     // ends the studio.
     else if (s.definitionMode) {
@@ -1323,10 +1337,8 @@ export function Editor() {
       if (mod && e.altKey && e.key.toLowerCase() === 'g') return;
       // Back and Forward through the visitor's journey in Preview, as a browser's keys do, outside text fields and
       // never for a key a control already used (a panel divider takes Alt+Left and Alt+Right to resize).
-      const dir = visitorStepKey(
-        { key: e.key, meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey },
-        api.platform === 'darwin'
-      );
+      const chord = { key: e.key, code: e.code, meta: e.metaKey, ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey };
+      const dir = visitorStepKey(chord, api.platform === 'darwin');
       if (dir && getState().mode === 'preview' && !canvasCovered(activeWorkspace(getState())) && !isTyping(e) && !e.defaultPrevented) {
         e.preventDefault();
         if (!getState().leaving) stepVisitor(dir);
@@ -1335,10 +1347,7 @@ export function Editor() {
       // The canvas's zoom and the switch between Edit and Preview (#4198), from anywhere in the editor but text being
       // typed (a field, the code editor) and a key a control already used. Covered by another workspace, the canvas
       // takes none of them, and the key goes on.
-      const canvasCommand = canvasCommandKey(
-        { key: e.key, code: e.code, meta: e.metaKey, ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey },
-        api.platform === 'darwin'
-      );
+      const canvasCommand = canvasCommandKey(chord, api.platform === 'darwin');
       if (canvasCommand) {
         if (canvasKeyFree(e) && runCanvasCommand(canvasCommand, e.repeat)) e.preventDefault();
         return;
@@ -1346,13 +1355,7 @@ export function Editor() {
       // Cursor chat (#4646): `/` with the pointer on the page opens a remark beside it, in a live session the others are
       // shown it in. Never from text being typed, a menu or a dialog of the editor's (nor over one), nor held down; when
       // nothing opens, the key goes on.
-      if (
-        isCursorChatKey({ key: e.key, meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey }) &&
-        !e.repeat &&
-        cursorChatKeyFree(e) &&
-        !getState().modal &&
-        openCursorChat()
-      ) {
+      if (isCursorChatKey(chord) && !e.repeat && cursorChatKeyFree(e) && !getState().modal && openCursorChat()) {
         e.preventDefault();
         return;
       }
@@ -1368,8 +1371,8 @@ export function Editor() {
         !e.isComposing &&
         e.keyCode !== 229 &&
         focusedSurface(e.target as HTMLElement) !== 'text';
-      const askAi = isAskAiKey({ key: e.key, code: e.code, meta: e.metaKey, ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey });
-      const editorWide = editorWideKey({ key: e.key, meta: e.metaKey, ctrl: e.ctrlKey, shift: e.shiftKey }, api.platform === 'darwin');
+      const askAi = isAskAiKey(chord);
+      const editorWide = editorWideKey(chord, api.platform === 'darwin');
       // The panel shortcuts (Cmd/Ctrl+\ and Shift+Cmd/Ctrl+\) and Edit with AI type nothing, so they work from a field too.
       // Escape in a checkbox or other button-like input (or a closed select of the SEO view or Site settings, whose open
       // list keeps the key) is no typing: it leaves the SEO view or Site settings all the same. Held down, it acts once,
@@ -1419,6 +1422,14 @@ export function Editor() {
           e.key === 'Escape' &&
           e.target instanceof HTMLSelectElement &&
           !!e.target.closest('[data-testid="template-strip"], [data-testid="studio-board"], [data-testid="component-preview"]')
+        ) &&
+        // Nor in the design options a theme component shown from the Components tab offers in the Inspector (#6838),
+        // radio rows that take no typing: Escape closes it from there as from its own bar.
+        !(
+          e.key === 'Escape' &&
+          e.target instanceof HTMLInputElement &&
+          e.target.type === 'radio' &&
+          !!e.target.closest('.insp-component-preview')
         ) &&
         // Nor in Design Variations' own controls (#5175): its switches, its width and backdrop, its closed page picker.
         !(
@@ -1808,6 +1819,20 @@ export function Editor() {
   const defTemplate = useStore((s) =>
     s.definitionMode && s.snapshot ? templateKindOf(s.snapshot.state, s.definitionMode.definitionId) : null
   );
+  // While Style styles one option of the component (#6873), who a style change reaches, as the Inspector says it.
+  const defLook = useStore((s) => {
+    const dm = s.definitionMode;
+    const st = s.snapshot?.state;
+    const v = s.variantStyle;
+    if (!dm || !st || v?.definitionId !== dm.definitionId || !Object.hasOwn(st.components, dm.definitionId)) return null;
+    const def = st.components[dm.definitionId];
+    // Only while the Inspector's selection takes the option's styles, as its header says: one that can't is styled
+    // on the base design. The rest of the band says who other changes reach, which the Inspector's header also says.
+    const look = styledLookHere(def, v, s.selection);
+    if (!look) return null;
+    const r = lookReach(st, def, look);
+    return `Styling ${lookName(def, look)} only. Style changes reach ${placementsReached(r.showing, r.of, r.maybe)}.`;
+  });
   const defInfo = defName ? { name: defName, uses: defUses, places: defPlaces, template: defTemplate } : null;
   // Component Studio shows the component on its own (see lib/studio); a project component edited on a page can open there.
   const studio = useStore((s) => !!s.definitionMode?.studio);
@@ -1882,13 +1907,15 @@ export function Editor() {
             {/* Design changes reach every placement; what a placement keeps of its own (what it fills in, a part
                 restyled there) is said once, by the Inspector beside the fields. */}
             <span>
-              {defInfo.template
-                ? `Design changes reach every ${defInfo.template} page of the store.`
-                : defInfo.uses === 0
-                  ? 'Not placed anywhere yet. Design changes reach wherever you add it.'
-                  : defInfo.uses === 1
-                    ? `Design changes reach its one placement, on ${defInfo.places}.`
-                    : `Design changes apply to ${everyPlacement(defInfo.uses)} on ${defInfo.places}.`}
+              {defLook && !defInfo.template
+                ? defLook
+                : defInfo.template
+                  ? `Design changes reach every ${defInfo.template} page of the store.`
+                  : defInfo.uses === 0
+                    ? 'Not placed anywhere yet. Design changes reach wherever you add it.'
+                    : defInfo.uses === 1
+                      ? `Design changes reach its one placement, on ${defInfo.places}.`
+                      : `Design changes reach ${everyPlacement(defInfo.uses)} on ${defInfo.places}.`}
             </span>
           </p>
           {!studio && studied?.owner === 'project' && (
@@ -2180,6 +2207,7 @@ export function Editor() {
               role="region"
               aria-label={dockViews[v].label}
               hidden={dockView !== v}
+              onScrollCapture={markScrolledBody}
             >
               {/* The column's one head, the same for every view (the AI's below): its name, level with the sidebar's. */}
               <div className="col-head">
@@ -2215,7 +2243,17 @@ export function Editor() {
                     ) : (
                       <span className="ai-run-mark" aria-hidden="true" />
                     )}
-                    {aiRun.label}
+                    {/* Shorter words while it waits: the whole sentence is cut off in the column at its narrowest (#6769). */}
+                    {aiRun.phase === 'asking' ? (
+                      <>
+                        <span className="col-status-words" aria-hidden="true">
+                          Waiting for you
+                        </span>
+                        <span className="sr-only">{aiRun.label}</span>
+                      </>
+                    ) : (
+                      <span className="col-status-words">{aiRun.label}</span>
+                    )}
                   </span>
                 )}
                 {/* The working notes the AI reads on every request (#2897), in Site settings' Project group, and the
@@ -2262,6 +2300,7 @@ export function Editor() {
       </div>
       <StatusBar />
       {modal?.kind === 'settings' && <SettingsModal />}
+      {modal?.kind === 'ai-setup' && <AiOnboarding />}
       {modal?.kind === 'help' && <HelpReader start={modal.ref} here={PROJECT_HELP} />}
       {modal?.kind === 'export' && <ExportModal />}
       {modal?.kind === 'client-review' && modal.opening === opening && <ClientReviewDialog opening={modal.opening} opener={modal.opener} />}
@@ -2322,8 +2361,10 @@ export function Editor() {
       {modal?.kind === 'switch-placements' && (
         <SwitchPlacementsModal from={modal.from} to={modal.to} start={modal.start} openedIn={modal.workspaceKey} />
       )}
-      {modal?.kind === 'delete-page' && <DeletePageModal pageId={modal.pageId} picking={modal.picked} />}
-      {modal?.kind === 'draft-page' && <DraftPageModal pageId={modal.pageId} label={modal.label} opening={modal.opening} />}
+      {modal?.kind === 'delete-page' && <DeletePageModal pageId={modal.pageId} picking={modal.picked} back={modal.back} />}
+      {modal?.kind === 'draft-page' && (
+        <DraftPageModal pageId={modal.pageId} label={modal.label} opening={modal.opening} back={modal.back} />
+      )}
       {modal?.kind === 'delete-pages' && <DeletePagesModal pageIds={modal.pageIds} opening={modal.opening} />}
       {modal?.kind === 'set-home' && <SetHomeModal pageId={modal.pageId} />}
       {modal?.kind === 'add-translation' && <AddTranslationModal pageId={modal.pageId} />}

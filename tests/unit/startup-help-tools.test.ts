@@ -14,8 +14,6 @@ import type { AgentModelAdapter, CanonicalModelRequest, ModelCapabilities, Model
 import { designInventory, type DesignInventory } from '@catalogue/design-inventory';
 import { getTheme } from '@catalogue/index';
 import type { ThemeCatalogueView } from '@catalogue/theme-catalogue';
-import { compileHelp } from '@shared/help-docs/bundle';
-import { readHelpCorpus } from '@shared/help-docs/corpus';
 import { readHelpSection } from '@shared/help-docs/reader';
 import { searchHelp } from '@shared/help-docs/search';
 import type { HelpReadResult } from '@shared/help-docs/types';
@@ -24,20 +22,12 @@ import { createBundledModel, type BundledModelRuntime } from '../../src/main/bun
 import { createStartupChat, MAX_TOOL_CALLS } from '../../src/main/startup-chat';
 import { startupHelpTools } from '../../src/main/startup-help-tools';
 // The article the app ships, so what Welcome answers from is what an author can read.
-import WORDPRESS from '../../documentation/en/importing/wordpress.md?raw';
-import VERSIONS from '../../documentation/en/history/versions.md?raw';
+import { HELP } from './helpers/english-help';
 
 const NEW = 'importing.wordpress#new-project';
 const EXISTING = 'importing.wordpress#existing-project';
 const NEW_HEADING = 'Start a new project from WordPress';
 const EXISTING_HEADING = 'Import into this project';
-
-const corpus = readHelpCorpus([
-  { path: 'en/importing/wordpress.md', source: WORDPRESS },
-  { path: 'en/history/versions.md', source: VERSIONS }
-]);
-if (corpus.problems.length) throw new Error(`The articles have problems: ${JSON.stringify(corpus.problems)}`);
-const HELP = compileHelp(corpus);
 
 const manual = () =>
   ({
@@ -459,10 +449,13 @@ describe('a run that ends while Help is being read', () => {
 
 describe('the instructions a question is answered by', () => {
   it('send it to the manual alone, and ask for no brief, search or recommendation', () => {
-    const [, how, design] = STARTUP_SYSTEM_PROMPT.split('\n');
+    const [, projects, how, design] = STARTUP_SYSTEM_PROMPT.split('\n');
     for (const name of [SEARCH_HELP, READ_HELP]) expect(how).toContain(name);
     expect(how).toMatch(/Unless they ask for a design too, stop there: ask nothing about the site, and search or recommend no designs/);
-    expect(how).toMatch(/never say you opened, imported or changed anything/);
+    expect(how).toMatch(/never say you imported or changed anything/);
+    // A project to get back to is found on Welcome's list, never looked for in Help (#6720).
+    expect(projects).toMatch(/^To open a project they already have/);
+    expect(projects).toMatch(/Never look in Help for this/);
     expect(how).toMatch(/new project, unless they ask about a project they already have/);
     expect(how).toMatch(/never make up steps/);
     expect(design).toMatch(/^To choose a design/);

@@ -35,12 +35,24 @@ import {
 import { elementKind, LEVEL, Section } from './chrome';
 import { DefaultField } from './definition-parts';
 import { nodeAlive } from './edits';
+import { NO_LINK_NOTE } from '../../lib/unlinked';
 import { selectAndFocus } from './reveal';
 
 const FIELD_NAME: Record<ContentField, string> = { text: 'text', label: 'button text', link: 'link', image: 'image', icon: 'icon' };
 
 /** The content a node of the design holds: defaults each placement fills in, values fixed in the design, per-item notes. */
-export function DesignContentSection({ state, def, node }: { state: ProjectState; def: ComponentDefinition; node: GraphNode }) {
+export function DesignContentSection({
+  state,
+  def,
+  node,
+  noLink
+}: {
+  state: ProjectState;
+  def: ComponentDefinition;
+  node: GraphNode;
+  /** The node is a button with no link chosen yet, which every placement leaves out. */
+  noLink?: boolean;
+}) {
   const iconId = useId();
   const fields = designContent(def, node);
   // A container's own tag waits under Advanced (#4942), unless it needs putting right; a default each placement
@@ -94,7 +106,7 @@ export function DesignContentSection({ state, def, node }: { state: ProjectState
           ? 'Filled in on each placement'
           : `Each ${list?.itemLabel.toLowerCase() ?? 'item'}`;
   return (
-    <Section title="Content" id="def-content" level={LEVEL} scope={scope}>
+    <Section title="Content" id="def-content" level={LEVEL} scope={scope} closedScope={noLink ? 'No link' : undefined}>
       {inside.length > 0 && (
         <div className="field">
           <div className="field-label">Inside {holder}</div>
@@ -266,7 +278,9 @@ export function DesignContentSection({ state, def, node }: { state: ProjectState
               state={state}
               label={kind}
               kindId={`${node.id}-def-link-kind`}
+              words={node.kind === 'link' && typeof node.label === 'string' ? node.label : undefined}
               everywhere
+              warning={noLink ? NO_LINK_NOTE : undefined}
             />
             {hint && <div className="field-hint">{hint}</div>}
           </div>

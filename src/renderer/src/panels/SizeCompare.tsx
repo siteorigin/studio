@@ -23,16 +23,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { CircleAlert, Crosshair, Eye, Monitor, Pencil, Smartphone, Tablet, X } from 'lucide-react';
 import { acceptMessage, newSessionId, postToFrame, staleFor, viewAfter, type FrameView } from '@shared/bridge';
-import type { BridgeDesc } from '@shared/model';
+import { descOf, type BridgeDesc } from '@shared/model';
 import { MEASURING_SESSION_PREFIX } from '@shared/measuring-frame';
 import { shownView } from '@shared/template-view';
 import { hasDarkPalette, type PaletteScheme } from '@shared/color-scheme';
-import { api, previewSize, setState, useStore } from '../store';
+import { api, getState, previewSize, setState, useStore } from '../store';
 import { Spinner } from '../components/ui';
 import { Tooltip } from '../components/Tooltip';
 import { COMPARE_SETTLE_MS, compareGridPaneCap, compareLayout, compareTarget, sizeOnCanvas, type CompareCard } from '../lib/size-compare';
 import { comparePick, onShowCompareSelection, showCompareSelection, useCompareSelection } from '../lib/compare-pick';
 import { commentModeOn } from '../lib/comment-pins';
+import { addStylePreviewPage } from '../lib/style-preview';
 import { shownDockView } from '../lib/right-rail';
 import { rectList, sameRects, type FrameRect } from '../lib/payload';
 import './SizeCompare.css';
@@ -366,6 +367,9 @@ function CompareFrame({
   const view = useRef<FrameView | null>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
+  // Retry (#6984): the number of tries at this size's page. A try loads this frame alone, so the other sizes keep the
+  // place the author found in them, and the selection and editing scope are untouched.
+  const [attempt, setAttempt] = useState(0);
   const scale = useRef(card.scale);
   scale.current = card.scale;
   const height = useRef(card.pageHeight);
@@ -466,7 +470,22 @@ function CompareFrame({
     };
     // card.size is the card's own, which keys it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [origin, session]);
+  }, [origin, session, attempt]);
+
+  // A try started from the keyboard hands focus back to the button if the page fails again, so another try is a key away.
+  const refocus = useRef(false);
+  const retry = (e: { detail: number }) => {
+    refocus.current = e.detail === 0;
+    view.current = null;
+    edges.current = { top: true, bottom: false };
+    asks.current.clear();
+    showUntil.current = -Infinity;
+    setBoxes([]);
+    setAbsent(false);
+    setReady(false);
+    setFailed(false);
+    setAttempt((n) => n + 1);
+  };
 
   // Brings the selection into view on this page, as Layers shows it on the canvas (the copy this width shows, clear of a
   // header that stays at the top, from its top when it is taller than the frame). Where the page now is, after, is
@@ -502,6 +521,33 @@ function CompareFrame({
     showUntil.current = -Infinity;
     if (view.current) postToFrame(el.current, origin, session, 'track', { selected: want.current }, view.current);
   }, [wantKey, origin, session]);
+
+  // A picture's focus chosen in the Inspector shows here before its save, as on the canvas (lib/style-preview, #6935):
+  // only on the page the canvas shows now, and only in Edit.
+  useEffect(() => {
+    if (!pickable || !ready || failed) return;
+    const send = (payload: Record<string, unknown>) =>
+      postToFrame(
+        el.current,
+        origin,
+        session,
+        'stylePreview',
+        { ...payload, navigationId: view.current?.navigationId ?? '' },
+        view.current
+      );
+    return addStylePreviewPage(card.size, {
+      show: (id, seq, pick, media) => {
+        const s = getState();
+        const state = s.snapshot?.state;
+        if (!view.current || !state || s.definitionMode) return false;
+        const { ref, decls, base, times, important, cls, edge, rule } = pick;
+        send({ id, seq, desc: descOf(state, ref), decls, base, times, important, cls, edge, rule, media });
+        return true;
+      },
+      handoff: (id, seq, revision) => send({ id, seq, handoff: revision }),
+      clear: (id, seq) => send({ id, seq, clear: true })
+    });
+  }, [origin, session, card.size, pickable, ready, failed]);
 
   // In Edit, a press on the page asks it what is there, at the page's own scale: the canvas picks it (#5506). Each press
   // of a double-click is asked about, then the double-click, as the canvas's own page reports them.
@@ -580,6 +626,7 @@ function CompareFrame({
       data-pickable={(pickable && ready && !failed) || undefined}
     >
       <iframe
+        key={attempt}
         ref={el}
         name={session}
         title={`${card.name} preview`}
@@ -634,6 +681,21 @@ function CompareFrame({
           <span>
             <span className="sr-only">{card.name}: </span>The page did not load at this size.
           </span>
+          <button
+            type="button"
+            className="size-compare-retry"
+            // A press never takes focus from the canvas, whose text being edited would end on the blur.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={retry}
+            ref={(b) => {
+              if (b && refocus.current) {
+                refocus.current = false;
+                b.focus();
+              }
+            }}
+          >
+            Try again<span className="sr-only"> at {card.name}</span>
+          </button>
         </p>
       ) : (
         !ready && (

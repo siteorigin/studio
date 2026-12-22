@@ -97,7 +97,7 @@ import {
   shellLocalize,
   shellUnlocalize
 } from '@engine/apply-pages';
-import { pageDuplicate, pageRemove } from './page-edits';
+import { pageDuplicate, pageRemove, pointDraftLinks } from './page-edits';
 import { pageIds } from '@generator/checks';
 import {
   ROOT_IS_COMPONENT,
@@ -252,8 +252,11 @@ function applyOne(state: ProjectState, op: EditOperation, ctx: ApplyContext): Op
   switch (op.type) {
     case 'page.create':
       return pageCreate(state, op);
-    case 'page.update':
-      return pageUpdate(state, op, ctx);
+    case 'page.update': {
+      const done = pageUpdate(state, op, ctx);
+      pointDraftLinks(state, op, ctx.reviewBaseline);
+      return done;
+    }
     case 'page.duplicate':
       return pageDuplicate(state, op);
     case 'page.reorder': {
@@ -657,7 +660,7 @@ function applyOne(state: ProjectState, op: EditOperation, ctx: ApplyContext): Op
     }
     case 'collection.update': {
       const before = own(state.collections, op.collectionId)?.settings.name;
-      const made = collectionUpdate(state, op, ctx.entryAddressesAtStart, ctx.archivesAtStart);
+      const made = collectionUpdate(state, op, ctx.entryAddressesAtStart, ctx.archivesAtStart, ctx.reviewBaseline);
       const after = state.collections[op.collectionId].settings.name;
       if (before !== undefined && after !== before)
         relabelIndexLinks(state, op.collectionId, indexNavLabel(op.collectionId, before), indexNavLabel(op.collectionId, after));
@@ -678,7 +681,7 @@ function applyOne(state: ProjectState, op: EditOperation, ctx: ApplyContext): Op
     case 'entry.create':
       return entryCreate(state, op, ctx.sourceSync, { guest: ctx.guest });
     case 'entry.update':
-      return entryUpdate(state, op, ctx.entryAddressesAtStart, ctx.sourceSync);
+      return entryUpdate(state, op, ctx.entryAddressesAtStart, ctx.sourceSync, { guest: ctx.guest || ctx.editorial });
     case 'entry.reorder':
       return entryReorder(state, op, ctx.sourceSync);
     case 'entry.remove':

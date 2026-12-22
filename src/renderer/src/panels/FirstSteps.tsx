@@ -12,16 +12,17 @@ import {
   type Heading,
   type VisitorGoal
 } from '@shared/first-steps';
+import { holdingMode } from '@shared/site-visibility';
 import { visitorSetUp, type VisitorRoute } from '@pipeline/visitor-action';
-import { isSampleFinding } from '@pipeline/sample-content';
 import { getState, saveLocal, setState, toast, useStore } from '../store';
 import { openSection } from '../components/ui';
 import { leaveStudio, openSiteStyles, selectPage, setMode } from '../lib/actions';
 import { openEditorDestination } from '../lib/open-destination';
-import { openInsertSearch } from '../lib/insert-focus';
+import { openInsertOn } from '../lib/insert-focus';
 import { contentMode } from '../lib/content-mode';
 import { shownFirstSteps } from '../lib/first-steps-shown';
-import { healthDiagnostics } from '../lib/sample-review';
+import { useMadeDark } from '../lib/first-steps-made-dark';
+import { samplesLeft, unkeptSamples } from '../lib/sample-review';
 import { keepingPages } from '../lib/small-window-pages';
 import { headingCodeText, headingElement, headingRef, headingScope, requestHeadingEdit } from '../lib/first-heading';
 import { sameRef, type ElementRef } from '@shared/types';
@@ -29,6 +30,7 @@ import type { ProjectSnapshot } from '@shared/api';
 import { activeWorkspace, canvasCovered } from '../lib/workspace';
 import { platformKeys } from './CopyPaste';
 import { Tooltip } from '../components/Tooltip';
+import { useScheduleTick } from '../lib/schedule-tick';
 import { noteLiveDestinations, routeFor } from '../lib/visitor-route';
 import { VisitorRoutePanel, visitorStepHint, visitorStepTitle } from './VisitorRoute';
 
@@ -38,14 +40,16 @@ import { VisitorRoutePanel, visitorStepHint, visitorStepTitle } from './VisitorR
  * (shared/first-steps), never by hand. The list folds to its heading, and Hide puts it away for good: in this project,
  * and for the projects made after it. It is not a tour: nothing points at the editor or waits on the author.
  * Content mode shows only the steps it allows, and counts only those (#4957). A site that shows a contact or signup
- * form has a route to make it work in place of adding a page (#5878, VisitorRoute), which opens under its step. Under
+ * form has a route to make it work in place of adding a page (#5878, VisitorRoute), which opens under its step. One whose
+ * starter came with sample contact details has its own to add (#6855), where Project health reviews them. Under
  * the steps, while the website still shows sample content, is a way to its review in Project health (#6367): no step of
  * its own, so it is never counted, ticked or asked for.
  */
 
 const STEPS: Record<FirstStepId, { title: string; hint: string }> = {
   heading: { title: 'Rewrite the main heading', hint: 'Type your own words over the heading on your home page.' },
-  style: { title: 'Choose your brand color', hint: 'Opens Site styles at Brand color.' },
+  style: { title: 'Choose your brand color', hint: 'In Site styles on the right, use the Brand color swatch.' },
+  contact: { title: 'Add your contact details', hint: 'Opens the starter’s details still on your site, to replace or keep each one.' },
   page: { title: 'Add a page', hint: 'Opens the new page form above your pages.' },
   visitors: { title: visitorStepTitle(null), hint: 'Shows every place your form appears, and whether each one can send.' },
   preview: { title: 'Preview your site', hint: 'Shows the site as visitors see it, with working links.' },
@@ -80,12 +84,14 @@ function useVisitorRoute(
   const provider = useStore((s) => s.snapshot?.publishStatus?.hostTarget?.provider);
   const url = useStore((s) => s.snapshot?.publishStatus?.hostTarget?.url);
   const checkFailed = useStore((s) => s.snapshot?.publishStatus?.hostTarget?.checkFailed);
+  const exported = useStore((s) => s.snapshot?.exportedForms);
+  const clock = useScheduleTick();
   return useMemo(
     () =>
       record && !record.hidden && state && !content
-        ? routeFor(state, record.visitor, record.outcome, provider ? { provider, url, checkFailed } : null)
+        ? routeFor(state, record.visitor, record.outcome, provider ? { provider, url, checkFailed } : null, exported)
         : null,
-    [record, state, content, provider, url, checkFailed]
+    [record, state, content, provider, url, checkFailed, exported, clock]
   );
 }
 
@@ -97,11 +103,30 @@ const offersRoute = (route: VisitorRoute | null, record: FirstStepsRecord | null
 const formsStep = (route: VisitorRoute | null, record: FirstStepsRecord | null) =>
   !route?.goals.length ? null : record?.visitor?.dismissed ? 'dismissed' : 'offer';
 
-/** A live test the owner still has to send and confirm: the list stays open for it rather than folding itself. */
-const awaitsTest = (route: VisitorRoute | null) => !!route && ['unpublished', 'live', 'unverified', 'changed'].includes(route.stage);
+/** A test the owner still has to send and confirm, or to publish or export again for: the list stays open for it rather than folding itself. */
+const awaitsTest = (route: VisitorRoute | null) =>
+  !!route && ['unpublished', 'unexported', 'live', 'unverified', 'changed'].includes(route.stage);
 
-/** How many steps there are, in words: the list shows two to five. */
-const COUNT_WORDS = ['no', 'one', 'two', 'three', 'four', 'five'];
+/** The contact details step as the shown steps take it (shownFirstSteps): null where the starter came with none (#6855). */
+const contactStep = (record: FirstStepsRecord | null) =>
+  !record?.start.sampleContacts ? null : record.skipContact ? 'dismissed' : 'offer';
+
+/**
+ * Whether none of the starter's contact details is left to review (#6855): each replaced or kept on purpose, or their
+ * check turned off in Project health. Worked out only while the list asks for them.
+ */
+function useContactSettled(): boolean {
+  return useStore(
+    (s) =>
+      !!s.snapshot &&
+      !s.firstSteps?.hidden &&
+      contactStep(s.firstSteps) === 'offer' &&
+      !unkeptSamples(s.snapshot.state, s.keptSamples).length
+  );
+}
+
+/** How many steps there are, in words: the list shows two to six. */
+const COUNT_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six'];
 
 /** Change this project's record, in the editor and its workspace file. */
 function update(patch: Partial<FirstStepsRecord>) {
@@ -111,6 +136,52 @@ function update(patch: Partial<FirstStepsRecord>) {
   saveLocal({ firstSteps: next });
   setState({ firstSteps: next });
 }
+
+/**
+ * Skip adding a page (#6819): this site's pages are enough, a one-page site most often, so the list stops asking for one
+ * without ticking it. Pages can still be added from the Pages view.
+ */
+function skipAddingPage() {
+  const opening = getState().snapshot?.workspaceKey;
+  update({ skipPage: true });
+  toast(`Get started won’t ask for a new page. You can still add one from Pages.`, 'info', {
+    label: 'Undo',
+    opening,
+    run: () => update({ skipPage: undefined })
+  });
+}
+
+/** Add a page offered in the list again, from the command menu (#6819): the list opens in Pages to show it. */
+export function restorePageStep() {
+  update({ skipPage: undefined, folded: false });
+  setState({ leftTab: 'pages' });
+}
+
+/**
+ * Skip adding contact details (#6855): the list stops asking without ticking the step. The starter's details stay listed
+ * in Project health and the export's review until they are replaced or kept.
+ */
+function skipAddingContact() {
+  const opening = getState().snapshot?.workspaceKey;
+  update({ skipContact: true });
+  toast(`Get started won’t ask for your contact details. The starter’s stay listed in Project health.`, 'info', {
+    label: 'Undo',
+    opening,
+    run: () => update({ skipContact: undefined })
+  });
+}
+
+/** Add your contact details offered in the list again, from the command menu (#6855): the list opens in Pages to show it. */
+export function restoreContactStep() {
+  update({ skipContact: undefined, folded: false });
+  setState({ leftTab: 'pages' });
+}
+
+/** The steps the owner can leave out, and the button that does. */
+const SKIPS: Partial<Record<FirstStepId, { label: string; run: () => void }>> = {
+  contact: { label: 'Skip adding contact details', run: skipAddingContact },
+  page: { label: 'Skip adding a page', run: skipAddingPage }
+};
 
 /** Edit again, for a step taken in Preview: what Edit selects again leaves the list showing. */
 function backToEdit() {
@@ -173,6 +244,7 @@ function stepOpen(id: FirstStepId, s: ReturnType<typeof getState>, selected: Ele
   if (id === 'style') return s.dockOpen && s.rightTab === 'styles';
   if (id === 'preview') return s.mode === 'preview';
   if (id === 'publish') return s.modal?.kind === 'export';
+  if (id === 'contact') return s.modal?.kind === 'health';
   if (id === 'heading') return entryId ? s.post?.entryId === entryId : !!selected && sameRef(s.selection, selected);
   return null;
 }
@@ -188,10 +260,11 @@ function go(id: FirstStepId) {
     // page's own Add a section does. A read-only project takes no new section, and only opens the page.
     backToEdit();
     selectPage(snap.state.site.homePageId, null);
-    if (!snap.readOnly) openInsertSearch();
+    if (!snap.readOnly) openInsertOn('sections');
     return;
   }
   if (id === 'style') return openColors();
+  if (id === 'contact') return setState({ modal: { kind: 'health', section: 'contacts' } });
   if (id === 'page') {
     backToEdit();
     return void window.dispatchEvent(new Event('builder-add-page'));
@@ -227,7 +300,8 @@ export function useFirstStepsTracking() {
           !canvasCovered(activeWorkspace(s))
         )
           update({ previewed: true });
-        if (!r.outcome && s.snapshot?.recentExports.some((e) => e.kind === 'site')) update({ online: true, outcome: 'exported' });
+        if (!r.outcome && (s.snapshot?.exportedForms || s.snapshot?.recentExports.some((e) => e.kind === 'site')))
+          update({ online: true, outcome: 'exported' });
         // What the live site's forms send to, whenever the host is up to date with the project (#5878).
         if (s.snapshot?.publishStatus?.hostTarget?.state === 'live') noteLiveDestinations();
       }),
@@ -248,18 +322,46 @@ export function noteSitePublished(opening: string | undefined, outcome: Exclude<
   if (!r.online || next !== r.outcome) update({ online: true, outcome: next });
 }
 
-/** What the finished list says is left, by how far the site got. */
-function doneText(outcome: FirstStepsOutcome | undefined, steps: number): string {
+/** The finished list's heading: how far the site got, which the count beside it does not say. `short` is what a
+ *  narrow sidebar has room for beside the count and Hide (FirstSteps.css). */
+function doneTitle(outcome: FirstStepsOutcome | undefined): { full: string; short: string } {
+  if (outcome === 'live') return { full: 'Site online', short: 'Site online' };
+  if (outcome === 'pushed') return { full: 'Pushed to Git', short: 'In Git' };
+  if (outcome === 'exported') return { full: 'Files exported', short: 'Exported' };
+  return { full: 'All set', short: 'All set' };
+}
+
+/**
+ * What the finished list says is left, by how far the site got: what still stands between it and visitors first.
+ * `stale` is an export whose files don't have the form the route follows as it is now (#6859).
+ */
+function doneText(outcome: FirstStepsOutcome | undefined, steps: number, stale: boolean): string {
   const all = `You’ve done all ${COUNT_WORDS[steps]} steps`;
-  if (outcome === 'live') return `${all}, and your site is online.`;
-  if (outcome === 'pushed')
-    return `${all}. Your site is in its Git repository: connect a host that builds from it so visitors can reach it.`;
-  return `${all}. Your site’s files are exported: upload them to a host so visitors can reach it.`;
+  if (outcome === 'live') return `${all}, and visitors can reach your site.`;
+  if (outcome === 'pushed') return `Connect a host that builds from your Git repository so visitors can reach your site. ${all}.`;
+  if (stale) return `Export your site again before you upload its files to a host. ${all}.`;
+  if (outcome === 'exported') return `Upload your site’s files to a host so visitors can reach it. ${all}.`;
+  // Every step shown is done and none of them published (Content mode leaves publishing out): nothing is owed.
+  return `${all}.`;
+}
+
+/** The finished heading, in its short words in a narrow sidebar: whichever shows is the one read, so a spoken command
+ *  can name what is on screen. */
+function DoneTitle({ outcome }: { outcome: FirstStepsOutcome | undefined }) {
+  const { full, short } = doneTitle(outcome);
+  if (full === short) return <>{full}</>;
+  return (
+    <>
+      <span className="gs-title-full">{full}</span>
+      <span className="gs-title-short">{short}</span>
+    </>
+  );
 }
 
 /** Show Get started again (the command menu): here, and for the projects made after this one. */
 export function showGetStarted() {
   // The route to the site's form comes back with it, if the owner put it away (#5878).
+  // A skipped Add a page stays skipped (#6819): a list finished without it shows finished. Bring back Add a page does that.
   const visitor = getState().firstSteps?.visitor;
   update({ hidden: false, folded: false, ...(visitor?.dismissed ? { visitor: { ...visitor, dismissed: undefined } } : {}) });
   setState({ leftTab: 'pages' });
@@ -276,9 +378,17 @@ export function GetStartedStatus() {
   const opening = useStore((s) => s.snapshot?.workspaceKey);
   const content = useStore((s) => contentMode(s.snapshot));
   const route = useVisitorRoute(record, state, content);
-  const done = record && !record.hidden && state ? firstStepsDone(state, record, !!route && visitorSetUp(route.stage)) : null;
+  const madeDark = useMadeDark(state);
+  const contactDone = useContactSettled();
+  const done =
+    record && !record.hidden && state ? firstStepsDone(state, record, !!route && visitorSetUp(route.stage), madeDark, contactDone) : null;
   const forms = formsStep(route, record);
-  const shown = useMemo(() => (state ? shownFirstSteps(state, content, forms) : []), [state, content, forms]);
+  const skipped = !!record?.skipPage;
+  const contact = contactStep(record);
+  const shown = useMemo(
+    () => (state ? shownFirstSteps(state, content, forms, skipped, contact) : []),
+    [state, content, forms, skipped, contact]
+  );
   const steps = done ? shown : [];
   const [said, setSaid] = useState('');
   const last = useRef<{ opening?: string; done: Record<FirstStepId, boolean> } | null>(null);
@@ -306,17 +416,8 @@ export function GetStartedStatus() {
   );
 }
 
-/** How much sample content Project health lists for the author to replace or keep: none in a project open read-only. */
-function useSamplesLeft(): number {
-  return useStore((s) =>
-    s.firstSteps && !s.firstSteps.hidden && s.snapshot && !s.snapshot.readOnly
-      ? healthDiagnostics(s.snapshot.state, s.snapshot.diagnostics, s.keptSamples).filter(isSampleFinding).length
-      : 0
-  );
-}
-
 /** The way to the sample content review, which carries on where the author left it (HealthModal). */
-function SampleReviewRow({ count, id }: { count: number; id: string }) {
+function SampleReviewRow({ id }: { id: string }) {
   return (
     <div className="gs-samples">
       <button
@@ -329,12 +430,12 @@ function SampleReviewRow({ count, id }: { count: number; id: string }) {
         <span className="gs-samples-icon" aria-hidden="true">
           <SquarePen />
         </span>
-        <span className="gs-step-text">
+        <span className="gs-step-text gs-samples-text">
           <span id={id} className="gs-step-title">
             Review sample content
           </span>
-          <span id={`${id}-hint`} className="gs-step-hint">
-            Optional. {count === 1 ? '1 sample item' : `${count} sample items`} to replace or keep.
+          <span id={`${id}-hint`} className="gs-samples-hint">
+            Replace sample text and photos before publishing.
           </span>
         </span>
         <ChevronRight className="gs-step-go" aria-hidden="true" />
@@ -350,18 +451,27 @@ export function FirstSteps() {
   const held = useStore((s) => !!s.snapshot?.readOnly);
   const content = useStore((s) => contentMode(s.snapshot));
   const listId = useId();
-  const samples = useSamplesLeft();
+  const samples = useStore((s) => (s.firstSteps && !s.firstSteps.hidden ? samplesLeft(s.snapshot, s.keptSamples) : 0));
   const route = useVisitorRoute(record, state, content);
   const visitors = offersRoute(route, record);
-  const done = record && state ? firstStepsDone(state, record, !!route && visitorSetUp(route.stage)) : null;
+  const madeDark = useMadeDark(state);
+  const contactDone = useContactSettled();
+  const done = record && state ? firstStepsDone(state, record, !!route && visitorSetUp(route.stage), madeDark, contactDone) : null;
   const forms = formsStep(route, record);
-  const shown = useMemo(() => (state ? shownFirstSteps(state, content, forms) : []), [state, content, forms]);
+  const skipped = !!record?.skipPage;
+  const contact = contactStep(record);
+  const shown = useMemo(
+    () => (state ? shownFirstSteps(state, content, forms, skipped, contact) : []),
+    [state, content, forms, skipped, contact]
+  );
   const steps = done ? shown : [];
   const count = done ? steps.filter((id) => done[id]).length : 0;
   const allDone = !!done && steps.every((id) => done[id]);
   // Folded as the author left it or, until they choose, once the site has grown past its start (#5315); kept open while
-  // a live test of the form waits for the owner (#5878).
-  const folded = !!record && !!state && firstStepsFolded(state, record, visitors && awaitsTest(route));
+  // a live test of the form waits for the owner (#5878), or a site already out still shows the starter's contact details
+  // (#6855).
+  const unreachable = !!record?.online && steps.includes('contact') && !contactDone;
+  const folded = !!record && !!state && firstStepsFolded(state, record, (visitors && awaitsTest(route)) || unreachable);
   // The route under its step, opened from it (#5878).
   const [routeOpen, setRouteOpen] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -377,12 +487,12 @@ export function FirstSteps() {
     to?.scrollIntoView({ block: 'nearest' });
   }, [allDone]);
   // Content mode turned on or off takes controls with it (a step, or Hide this list), as does the last sample item
-  // replaced or kept (the way to their review), and the list folding itself takes them all: focus that was on one of
+  // replaced or kept (the way to their review) or the last contact detail (its step's Skip), and the list folding itself takes them all: focus that was on one of
   // them goes to the heading. Read as the list is drawn again, while the control is still there.
   const cardRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const focusWasHere = !!cardRef.current?.contains(document.activeElement);
-  const shownKey = `${steps.join()}${samples ? ':samples' : ''}${folded ? ':folded' : ''}`;
+  const shownKey = `${steps.join()}${samples ? ':samples' : ''}${folded ? ':folded' : ''}${allDone ? ':done' : ''}${contactDone ? ':contact' : ''}`;
   useLayoutEffect(() => {
     const active = document.activeElement;
     // A control taken away leaves focus on the page; one folded away is still focused until the browser notices.
@@ -453,10 +563,11 @@ export function FirstSteps() {
           {folded ? <ChevronRight aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
           <span className="get-started-label">
             <span id={`${listId}-title`} className="get-started-title">
-              {all ? 'All set' : 'Get started'}
+              {all ? <DoneTitle outcome={record.outcome} /> : 'Get started'}
             </span>
             <span className="get-started-count">
-              {/* "0 of 5", or "0/5" in a narrow sidebar (FirstSteps.css), read as "0 of 5" either way. */}
+              {/* The one measure of progress: "0 of 5", or "0/5" in a narrow sidebar (FirstSteps.css), read as "0 of 5"
+                  either way. The ticks say which; no meter repeats it. */}
               {count}
               <span className="gs-count-of"> of </span>
               <span className="gs-count-slash" aria-hidden="true">
@@ -474,20 +585,28 @@ export function FirstSteps() {
           </Tooltip>
         )}
       </div>
-      <div className="get-started-meter" aria-hidden="true">
-        <span style={{ width: `${(count / steps.length) * 100}%` }} />
-      </div>
       <div ref={bodyRef} id={`${listId}-body`} className="get-started-body" hidden={folded}>
         {all ? (
           <div className="get-started-done">
             {/* A website export or a push to a repository ticks the step too, but neither puts the site where visitors
                 can reach it: said, so nobody sends a client to a site that was never deployed. */}
-            <p>{doneText(record.outcome, steps.length)} Hiding this list also hides it in new projects.</p>
+            <p>{doneText(record.outcome, steps.length, visitors && route.stage === 'unexported' && !holdingMode(state!.site))}</p>
             {/* What is left of the form's route once every step is done: a real test from the live site, confirmed. */}
             {visitors && <VisitorRoutePanel route={route} id={`${listId}-route`} held={held} dismissable={false} />}
-            <button ref={closeRef} type="button" className="btn btn-sm get-started-close" onClick={hide}>
-              Hide this list
-            </button>
+            <div className="get-started-close-row">
+              <button
+                ref={closeRef}
+                type="button"
+                className="btn btn-sm get-started-close"
+                onClick={hide}
+                aria-describedby={`${listId}-close-note`}
+              >
+                Hide this list
+              </button>
+              <span id={`${listId}-close-note`} className="get-started-close-note">
+                Also hides it in new projects.
+              </span>
+            </div>
           </div>
         ) : (
           <ol className="get-started-list">
@@ -495,6 +614,7 @@ export function FirstSteps() {
               const isDone = done[id];
               const isNext = id === next;
               const isRoute = id === 'visitors' && visitors;
+              const skip = SKIPS[id];
               // What a heading that isn't one text on the page is made of is said whenever the step can be taken (#6420).
               const lead = id === 'heading' && !isDone ? headingTarget(state!) : undefined;
               const hinted = isNext || (!!lead && !!headingScope(state!, lead));
@@ -508,7 +628,7 @@ export function FirstSteps() {
                       setUnderway(id);
                       go(id);
                     }}
-                    disabled={id === 'page' && held}
+                    disabled={(id === 'page' || id === 'contact') && held}
                     aria-labelledby={`${listId}-${id}`}
                     aria-describedby={hinted ? `${listId}-${id}-hint` : undefined}
                     {...(isRoute ? { 'aria-expanded': routeOpen, 'aria-controls': `${listId}-route` } : {})}
@@ -534,12 +654,19 @@ export function FirstSteps() {
                     )}
                   </button>
                   {isRoute && routeOpen && <VisitorRoutePanel route={route} id={`${listId}-route`} held={held} dismissable />}
+                  {/* A site whose pages are enough, a one-page site most often, can finish without another (#6819), and one
+                      that gives no contact details without those (#6855). */}
+                  {skip && !isDone && !held && (
+                    <button type="button" className="btn btn-ghost btn-sm gs-skip" onClick={skip.run}>
+                      {skip.label}
+                    </button>
+                  )}
                 </li>
               );
             })}
           </ol>
         )}
-        {samples > 0 && <SampleReviewRow count={samples} id={`${listId}-samples`} />}
+        {samples > 0 && <SampleReviewRow id={`${listId}-samples`} />}
       </div>
     </section>
   );

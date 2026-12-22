@@ -53,6 +53,10 @@ export const COMPONENT_CHECK: ToolName = 'inspect_component';
 
 /** Tools that take a revision or hash the model read earlier: only one of these can run per turn. */
 export const REVISION_BOUND_TOOLS = new Set<ToolName>([
+  'edit_section',
+  'rewrite_page_copy',
+  'add_section',
+  'move_section',
   'apply_operations',
   'apply_source_patch',
   'write_component_code',
@@ -131,8 +135,14 @@ export const DESCRIBE_TOOLS: ToolName[] = ['describe_image'];
 export const VARIATION_TOOLS: ToolName[] = ['inspect_variation'];
 /** A component's code written by the frontier model (#4923): offered by toolsForRun to a hosted run that may hand it on. */
 const CODE_WRITER_TOOLS: ToolName[] = ['write_component_code'];
+/** A question to a frontier model: offered by toolsForRun to a hosted run with frontier access (frontier-consult.ts). */
+export const CONSULT_TOOLS: ToolName[] = ['consult_frontier'];
 /** Offered by task mode (see toolsForRun), never as part of the general set. */
 export const TASK_TOOLS = new Set<ToolName>([
+  'edit_section',
+  'rewrite_page_copy',
+  'add_section',
+  'move_section',
   'read_builder_help',
   'search_builder_help',
   ...MACRO_TOOLS,
@@ -154,6 +164,7 @@ export const TASK_TOOLS = new Set<ToolName>([
   ...DESCRIBE_TOOLS,
   ...VARIATION_TOOLS,
   ...CODE_WRITER_TOOLS,
+  ...CONSULT_TOOLS,
   'locate_field',
   'open_page',
   'request_tools',
@@ -219,6 +230,9 @@ export const MUTATING_TOOLS = new Set<ToolName>([
   'update_theme_component',
   'update_theme_release',
   'set_selected_style',
+  'set_selected_button',
+  'set_selected_colors',
+  'stack_selected_grid',
   'set_selected_text',
   'update_selected_props',
   'edit_selected_list',

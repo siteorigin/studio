@@ -11,12 +11,14 @@ import type { ChatState } from './useChatState';
 import type { ChatModelState } from './useChatModel';
 import type { ChatRun } from './useChatRun';
 import type { ChatRecipient } from './useChatRecipient';
+import { StopAndKeep } from './StopAndKeep';
 import type { MessageTarget } from './messageTarget';
 import type { RunStripParts } from './runStripParts';
 import type { ModelMenu } from './useModelMenu';
 import type { AnswersAndFiles } from './answersAndFiles';
 import type { ChatQueueActions } from './useChatQueue';
 import type { ConversationMoves } from './useConversationMoves';
+import { RunWorkingFor } from '../../components/WorkingFor';
 
 /**
  * What stands between the log and the message box: the run strips, warnings, a request waiting to be sent and the
@@ -34,14 +36,25 @@ export function ChatNotices(chat: {
   followUps: ChatQueueActions;
   moves: ConversationMoves;
 }) {
-  const { conversation, busy, asksRun, anyRunStatus, elsewhereCapturing, anyRunMode, runThreadId, anyRunId, sending, clearingHistory } =
-    chat.state;
+  const {
+    conversation,
+    busy,
+    asksRun,
+    anyRunStatus,
+    elsewhereCapturing,
+    elsewhereKeeping,
+    anyRunMode,
+    runThreadId,
+    anyRunId,
+    sending,
+    clearingHistory
+  } = chat.state;
   const { provider, configured } = chat.model;
   const { runHere, running, asking, reviewing } = chat.run;
   const { notice, noticeId, headroomId } = chat.recipient;
   const { localModel, headroom } = chat.target;
   const { stripAsking, stopRun, runStrip } = chat.strip;
-  const { openSettings } = chat.models;
+  const { openSettings, openSetup } = chat.models;
   const { chipRef } = chat.files;
   const { queue, steerQueued, sendQueued, resumeQueue, editQueued, removeQueued, sendNowState, resumeState, handed, sendHanded } =
     chat.followUps;
@@ -64,14 +77,18 @@ export function ChatNotices(chat: {
               <Spinner key={anyRunStatus === 'stopping' ? 'stopping' : 'working'} decorative />
             )}
           </span>
-          <span className="run-phase" role="status">
-            {anyRunStatus === 'awaiting-input'
-              ? reviewing && !asksRun
-                ? 'The AI is waiting on the review that is open'
-                : 'The AI needs your answer in another conversation'
-              : anyRunStatus === 'stopping'
-                ? 'Stopping in another conversation'
-                : 'Working in another conversation'}
+          <span className="run-phase">
+            {/* The status alone is said: the working time beside it changes by itself (#6942). */}
+            <span role="status">
+              {anyRunStatus === 'awaiting-input'
+                ? reviewing && !asksRun
+                  ? 'The AI is waiting on the review that is open'
+                  : 'The AI needs your answer in another conversation'
+                : anyRunStatus === 'stopping' || elsewhereKeeping
+                  ? 'Stopping in another conversation'
+                  : 'Working in another conversation'}
+            </span>
+            <RunWorkingFor runId={anyRunId} />
           </span>
           <span className="run-actions">
             {/* Not while the form-routing review is open over the chat: that question is answered there (#1322). */}
@@ -83,6 +100,16 @@ export function ChatNotices(chat: {
               >
                 {anyRunStatus === 'awaiting-input' ? 'Answer' : 'Go to conversation'}
               </button>
+            )}
+            {anyRunStatus !== 'stopping' && anyRunMode !== 'ask' && !elsewhereCapturing && !elsewhereKeeping && (
+              <StopAndKeep
+                that
+                onStop={() => {
+                  const id = runThreadId;
+                  if (anyRunId) stopRun(anyRunId, 'keep');
+                  toRunThread(id);
+                }}
+              />
             )}
             {anyRunStatus !== 'stopping' && (
               <Tooltip
@@ -133,7 +160,7 @@ export function ChatNotices(chat: {
                 <button
                   className="link"
                   disabled={configured && (running || sending || !conversation)}
-                  onClick={configured ? () => sendHanded(handed) : openSettings}
+                  onClick={configured ? () => sendHanded(handed) : openSetup}
                 >
                   {configured ? 'Send' : 'Connect AI to send'}
                 </button>
@@ -231,7 +258,7 @@ export function ChatNotices(chat: {
           {notice.leavesComputer ? <TriangleAlert /> : <Info />}
           <span>
             <span id={noticeId}>{switchNoticeText(notice)}</span>{' '}
-            <Tooltip state="Starts a new conversation with your unsent message, without the earlier ones">
+            <Tooltip side="top" state="Starts a new conversation with your unsent message, without the earlier ones">
               <button className="link" disabled={clearingHistory || sending} onClick={startFresh}>
                 Start fresh
               </button>
@@ -259,7 +286,7 @@ export function ChatNotices(chat: {
                   !notice && (
                     <>
                       {' '}
-                      <Tooltip state="Starts a new conversation with your unsent message, without the earlier ones">
+                      <Tooltip side="top" state="Starts a new conversation with your unsent message, without the earlier ones">
                         <button className="link" disabled={clearingHistory || sending} onClick={startFresh}>
                           Start fresh
                         </button>

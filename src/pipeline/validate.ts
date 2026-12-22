@@ -39,6 +39,7 @@ import type {
   ProjectState,
   PropSchema,
   ResponsiveStyles,
+  StyleProps,
   ScalarPropSchema,
   StyleTokenRef,
   StyleValue
@@ -46,10 +47,14 @@ import type {
 import {
   STYLE_PROP_MAP,
   containerStyleError,
+  isPositiveLength,
   isStateStyleProp,
   isStylePropRef,
+  isTokenLength,
   linkShapeError,
   linkedValueError,
+  parseCustomCss,
+  splitTop,
   stateStyleError,
   styleBindingProblem,
   validateStyleValue
@@ -136,7 +141,7 @@ import {
 import { isCarouselTrack } from '@engine/card-links';
 import {
   apacheRuleMessage,
-  EXCESS_RULES_MESSAGE,
+  excessRulesMessage,
   excessHostRules,
   overlongHostRules,
   overlongRuleMessage,
@@ -177,6 +182,7 @@ import { collectionIndexRoutes, archivePages } from '@shared/archives';
 import { choosesFontAtRunTime, declaresFonts, fontFamilies, installedFonts, siteHasFamily, usedPackFonts } from '@catalogue/fonts';
 import { FONT_DISPLAYS, fontStacksIn, isFontDisplay, projectFontFamilies } from '@shared/fonts';
 import { codeNeeds } from '@engine/definitions';
+import { ofFrozen } from '@shared/frozen';
 import { contentFieldHolding, type ContentField } from '@engine/content-field';
 import { collectionSourceProblems, loopMembers } from '@engine/collection-sources';
 import { formDestinationLookup, formPlacing } from '@engine/form-destinations';
@@ -742,7 +748,7 @@ function siteDiagnostics(state: ProjectState): Diagnostic[] {
     out.push({ severity: 'warning', code: 'REDIRECT_TOO_LONG', message: overlongRuleMessage(from), site: redirectPlace(from) });
   // More rules than Cloudflare Pages reads (#3101): one finding for the whole list, fixed under Redirects.
   if (excessHostRules(published) !== null)
-    out.push({ severity: 'warning', code: 'REDIRECT_TOO_MANY_RULES', message: EXCESS_RULES_MESSAGE, site: 'redirect:' });
+    out.push({ severity: 'warning', code: 'REDIRECT_TOO_MANY_RULES', message: excessRulesMessage(), site: 'redirect:' });
   for (const from of unwrittenApacheRules(published))
     out.push({ severity: 'warning', code: 'REDIRECT_UNWRITTEN', message: apacheRuleMessage(from), site: redirectPlace(from) });
   // Collections and their entries hold addresses of their own, in the same namespace.
@@ -2362,9 +2368,14 @@ function renderedDefinitions(state: ProjectState): Set<string> {
   ]);
 }
 
+// Code can name any other component by its file. Keep the matches for each component we reach only
+// while the whole table is immutable and unchanged, including the file names of possible new targets.
+const codeImports = new WeakMap<ProjectState['components'], Map<string, string[]>>();
+
 /** The definitions `trees` render: those placed in them, those their designs place, and the code components their code imports. */
 export function definitionsRenderedBy(state: ProjectState, trees: readonly NodeTree[]): Set<string> {
   const out = new Set<string>();
+  const imports = ofFrozen(codeImports, state.components, () => new Map<string, string[]>());
   const queue = trees.flatMap((t) => Object.values(t.nodes).flatMap((n) => (n.kind === 'instance' ? [n.definitionId] : [])));
   while (queue.length) {
     const id = queue.pop()!;
@@ -2372,7 +2383,15 @@ export function definitionsRenderedBy(state: ProjectState, trees: readonly NodeT
     if (!def || out.has(id)) continue;
     out.add(id);
     if (def.tree) for (const n of Object.values(def.tree.nodes)) if (n.kind === 'instance') queue.push(n.definitionId);
-    if (def.kind === 'code') for (const other of Object.values(state.components)) if (codeNeeds(state, def, other.id)) queue.push(other.id);
+    if (def.kind === 'code') {
+      let needs = imports.get(id);
+      if (!needs) {
+        needs = [];
+        for (const other of Object.values(state.components)) if (codeNeeds(state, def, other.id)) needs.push(other.id);
+        imports.set(id, needs);
+      }
+      for (const other of needs) queue.push(other);
+    }
   }
   return out;
 }
@@ -3239,7 +3258,7 @@ function outlineDiagnostics(
   }
   if (review.extraTitles) {
     // The Heading 1s shown where another is: at a size with one title only, a Heading 1 is that size's title.
-    const titles = review.titles.map((i) => outline[i]).filter((h) => (h.sizes ?? SCREEN_SIZES).some((z) => review.overlaps.includes(z)));
+    const titles = review.clashing.map((i) => outline[i]);
     const names = listed([...new Set(titles.map(headingName))]);
     const flagged = outline[review.extra[0] ?? review.titles[0]];
     // Named by size wherever the titles involved show at different sizes, even when together they overlap at every size:
@@ -3262,6 +3281,15 @@ function outlineDiagnostics(
         severity: 'warning',
         code: 'HEADING_MULTIPLE_H1',
         message: `${label}: ${lead}, so screen readers announce more than one page title there. Check in Preview which heading titles the page ${at}, and make the others Heading 2 where that leaves every size a title, unless they are meant to be titles.`,
+        owner,
+        nodeId: flagged.nodeId
+      });
+    } else if (titles.length > 1 && titles.some((h) => h.conditions?.length)) {
+      // Shown for some entries only: one that is the only title on another entry's page keeps its level there.
+      out.push({
+        severity: 'warning',
+        code: 'HEADING_MULTIPLE_H1',
+        message: `${label}: more than one Heading 1 can show on one entry’s page (${names}), so screen readers announce more than one page title there. Check in Preview which heading titles each entry’s page, and make the others Heading 2 where that leaves every entry a title, unless they are meant to be titles.`,
         owner,
         nodeId: flagged.nodeId
       });
@@ -3362,38 +3390,134 @@ const duplicateItemMessage = (where: string, schema: { label: string; itemLabel?
 const nodeLabel = (n: GraphNode) =>
   n.name ? `“${n.name}”` : n.kind === 'link' ? 'a button' : n.kind === 'instance' ? 'a nested component' : `a ${n.kind} element`;
 
+/** What sizes a query container to its content: its own width, or the horizontal stack, vertical stack or grid it sits in. */
+export type ContainerCollapse = 'fit' | 'row' | 'stack' | 'grid';
+
+/** What a visitor may see of a query container sized to its content and why, in plain words, then the setting that gives it room. */
+const collapseMessage = (n: GraphNode, why: ContainerCollapse) => {
+  const [but, fix] = {
+    fit: ['it is set to be only as wide as its content', 'Give it a Width other than Fit content so it takes the room around it.'],
+    row: [
+      'the row it sits in only gives it as much width as its content',
+      'Let it take its share of the row by giving it a Width and setting Grow to 1 on it.'
+    ],
+    stack: [
+      'the stack it sits in lines its items up at their own width instead of stretching them',
+      'Let it take the full width of the stack by setting Align self to Stretch on it.'
+    ],
+    grid: ['the grid it sits in has a column only as wide as its content', 'Hold the column open by setting a Min width on it.']
+  }[why];
+  return `${n.name ? `“${n.name}”` : 'a box'} can squeeze down until its text has no room: it sizes what’s inside it by its own width, but ${but}. ${fix}`;
+};
+
+/** The box whose layout places `n`: a repeat lays out no box of its own, so it is the one around it. */
+export function layoutParent(n: GraphNode, parentOf: ReadonlyMap<string, GraphNode>): GraphNode | undefined {
+  let parent = parentOf.get(n.id);
+  for (let hops = 0; parent?.kind === 'repeat' && hops < 50; hops++) parent = parentOf.get(parent.id);
+  return parent;
+}
+
+/** Each node's parent in its tree, the top-level ones having none. */
+export const parentNodes = (tree: NodeTree): Map<string, GraphNode> =>
+  new Map(Object.values(tree.nodes).flatMap((p) => childLists(p).flatMap((l) => l.ids.map((c) => [c, p] as const))));
+
+/**
+ * A width or flex basis in custom CSS that is room of its own: a length above zero, or math on lengths. A site
+ * token's variable stands for a length. Never a keyword (auto, max-content), which leaves the width to the content.
+ */
+function givesRoom(value: string): boolean {
+  const length = value.toLowerCase().replace(/var\([^)]*\)/g, '1px');
+  return isPositiveLength(length) || (length.includes('(') && isTokenLength(length));
+}
+
+/** A flex factor as written: a signed number, or math on numbers alone. */
+const isFactor = (value: string) => !/[a-z%]/i.test(value.replace(/(calc|min|max|clamp)\(/gi, '('));
+/** Whether a factor can be above zero. Math is not worked out: any digit but 0 in it counts. */
+const grows = (value: string) => isFactor(value) && !value.startsWith('-') && /[1-9]/.test(value);
+
+/** What a `flex` shorthand sets: whether it grows the box, and whether its basis is room (null: auto, the width's). */
+function flexParts(value: string): { grow: boolean; basis: boolean | null } {
+  const word = value.toLowerCase();
+  if (word === 'auto') return { grow: true, basis: null };
+  if (/^(none|initial|inherit|unset|revert|revert-layer)$/.test(word)) return { grow: false, basis: null };
+  const parts = splitTop(value, (ch) => ch === ' ');
+  // Factors are grow, then shrink, then a basis of 0; anything else is the basis. Left out: grow 1, basis 0.
+  const numbers = parts.filter(isFactor);
+  const basis = parts.find((p) => !numbers.includes(p)) ?? numbers[2] ?? '0';
+  return { grow: !numbers.length || grows(numbers[0]), basis: basis.toLowerCase() === 'auto' ? null : givesRoom(basis) };
+}
+
+/**
+ * What holds one style rule's box open, as its declarations end up: its custom CSS is written after its style
+ * properties, and a later declaration replaces an earlier one.
+ */
+function roomOf(r: StyleProps) {
+  const zero = (v: unknown) => ['0', '0px'].includes(String(v).trim());
+  const room = {
+    fit: r.width === 'fit',
+    width: r.width !== undefined && r.width !== 'auto' && r.width !== 'fit',
+    minWidth: r.minWidth !== undefined && r.minWidth !== 'auto' && !zero(r.minWidth),
+    grow: Number(r.flexGrow) > 0,
+    basis: null as boolean | null
+  };
+  for (const decl of typeof r.customCss === 'string' ? parseCustomCss(r.customCss).decls : []) {
+    const at = decl.indexOf(': ');
+    const prop = decl.slice(0, at);
+    const value = decl.slice(at + 2);
+    if (prop === 'width') {
+      room.width = givesRoom(value);
+      room.fit = /^(min-content|max-content|fit-content)/i.test(value);
+    } else if (prop === 'min-width') room.minWidth = givesRoom(value);
+    else if (prop === 'flex-grow') room.grow = grows(value);
+    else if (prop === 'flex-basis') room.basis = /^(auto|initial|unset|revert|revert-layer)$/i.test(value) ? null : givesRoom(value);
+    else if (prop === 'flex') Object.assign(room, flexParts(value));
+  }
+  return room;
+}
+
 /**
  * Why an element that is a query container (`containerType: inline-size`) at some size may get no width, or null. A
  * query container's content never widens it, so it is as narrow as its padding wherever its width comes from its
  * content: its own width fits its content; it sits in a horizontal stack with no grow or width of its own, or in a
  * vertical stack that aligns its items rather than stretching them, with no width of its own; or in a grid with a
- * column sized by its content (auto, min-content, max-content, fit-content). A repeat lays out no box of its own, so
- * the parent is the one around it. Read across every size the rules name: a warning, not a proof.
+ * column sized by its content (auto, min-content, max-content, fit-content). Read across every size the rules name: a
+ * warning, not a proof.
  */
-function queryContainerCollapse(n: GraphNode & { kind: 'element' }, parentOf: Map<string, GraphNode>): string | null {
+export function queryContainerCollapse(
+  n: GraphNode & { kind: 'element' },
+  parentOf: ReadonlyMap<string, GraphNode>
+): ContainerCollapse | null {
   const resting = (styles: ResponsiveStyles | undefined) =>
     Object.entries(styles ?? {}).flatMap(([k, v]) => (parseStyleScopeKey(k)?.state || !v || typeof v !== 'object' ? [] : [v]));
   const own = resting(n.styles);
   if (!own.some((r) => r.containerType === 'inline-size')) return null;
-  if (own.some((r) => r.width === 'fit')) return 'that fits its content';
-  let parent = parentOf.get(n.id);
-  for (let hops = 0; parent?.kind === 'repeat' && hops < 50; hops++) parent = parentOf.get(parent.id);
-  if (parent?.kind !== 'element') return null;
-  const around = resting(parent.styles);
-  const width = own.some(
-    (r) =>
-      (r.width !== undefined && r.width !== 'auto' && r.width !== 'fit') ||
-      (r.minWidth !== undefined && r.minWidth !== 'auto' && String(r.minWidth).trim() !== '0' && String(r.minWidth).trim() !== '0px')
+  const rooms = own.map(roomOf);
+  const parent = layoutParent(n, parentOf);
+  const around = parent?.kind === 'element' ? resting(parent.styles) : [];
+  const row = around.some((r) => r.layout === 'row');
+  // Custom CSS can turn the parent into a column at some size, where grow and basis size the height: the box
+  // then needs a width of its own at that size.
+  const turnedWithoutWidth = Object.entries(parent?.kind === 'element' ? (parent.styles ?? {}) : {}).some(
+    ([key, r]) =>
+      !parseStyleScopeKey(key)?.state &&
+      typeof r?.customCss === 'string' &&
+      parseCustomCss(r.customCss).decls.some((d) => /^flex-(direction|flow): .*column/i.test(d)) &&
+      !roomOf(n.styles?.[key as keyof ResponsiveStyles] ?? {}).width
   );
-  if (around.some((r) => r.layout === 'row') && !width && !own.some((r) => Number(r.flexGrow) > 0))
-    return 'in a horizontal stack that sizes it to its content';
+  // A minimum width holds a box that fits its content open anywhere; grow or a basis does in a horizontal stack.
+  const minimum = rooms.some((r) => r.minWidth);
+  if (rooms.some((r) => r.fit) && !minimum && !(row && !turnedWithoutWidth && rooms.some((r) => r.grow || r.basis))) return 'fit';
+  if (parent?.kind !== 'element') return null;
+  const width = minimum || rooms.some((r) => r.width);
+  // Flex sizes the width in a horizontal stack only (in a vertical one, the height), where a basis replaces the width.
+  if (row && !minimum && !rooms.some((r) => r.grow || (r.basis ?? r.width))) return 'row';
   if (
     around.some((r) => r.layout === 'stack') &&
     around.some((r) => typeof r.align === 'string' && r.align !== 'stretch') &&
     !width &&
     !own.some((r) => r.alignSelf === 'stretch')
   )
-    return 'in a vertical stack that aligns its items instead of stretching them';
+    return 'stack';
   // A column sized by its content, not an as-many-as-fit preset (auto-fit, auto-fill), whose columns share the room.
   if (
     around.some((r) => r.layout === 'grid') &&
@@ -3402,7 +3526,7 @@ function queryContainerCollapse(n: GraphNode & { kind: 'element' }, parentOf: Ma
     ) &&
     !width
   )
-    return 'in a grid with a column sized by its content, where it may sit';
+    return 'grid';
   return null;
 }
 
@@ -3983,7 +4107,7 @@ function nodeStructure(
   const { state } = styles;
   const out: Diagnostic[] = [];
   const checkStyles = styleChecker(styles, out);
-  const parentOf = new Map(Object.values(tree.nodes).flatMap((p) => childLists(p).flatMap((l) => l.ids.map((c) => [c, p] as const))));
+  const parentOf = parentNodes(tree);
   const inLoop = loopMembers(tree);
   for (const n of Object.values(tree.nodes)) {
     const collapse = n.kind === 'element' ? queryContainerCollapse(n, parentOf) : null;
@@ -3991,7 +4115,7 @@ function nodeStructure(
       out.push({
         severity: 'warning',
         code: 'CONTAINER_COLLAPSE',
-        message: `${label}: ${nodeLabel(n)} is a query container ${collapse}, so it can shrink to nothing: a query container's width never comes from what is inside it. Give it a width (or Grow in a horizontal stack), or set Query container to None.`,
+        message: `${label}: ${collapseMessage(n, collapse)}`,
         owner,
         nodeId: n.id,
         site: `${n.id}|containerType`

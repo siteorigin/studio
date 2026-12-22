@@ -238,9 +238,11 @@ await win.keyboard.type('On the mudflats');
 await textStyle('Heading 2');
 await body.getByRole('heading', { level: 2, name: 'On the mudflats' }).waitFor();
 assert.equal(await body.locator('hr').count(), 0, 'the words replaced the rule');
+// Everything deleted, a heading first, leaves an empty paragraph and the writer's blank prompt (#6921).
 await win.keyboard.press(`${MOD}+a`);
 await win.keyboard.press('Backspace');
-await textStyle('Paragraph');
+await eventually(async () => assert.equal(await body.evaluate((el) => el.innerHTML), '<p><br></p>', 'an empty paragraph is left'));
+assert.equal(await body.getAttribute('data-empty'), '', 'the blank prompt shows');
 await body.click();
 await win.keyboard.type('The first firing of the year.');
 await win.keyboard.press('Enter');
@@ -404,7 +406,7 @@ assert.equal(entryFile(entryId).body.filter((b) => b.type === 'image').length, 1
 await win.keyboard.press(`${MOD}+Shift+z`);
 await eventually(async () => assert.match(await body.innerText(), /See you soon\./, 'Redo brings them back'), 20000);
 const history = (await snapshot()).history.entries.filter((e) => e.applied).map((e) => e.label);
-assert.ok(history.includes('Edit post text'), `the text edits are project history: ${history.join(', ')}`);
+assert.ok(history.includes(`Edit post text (${entryFile(entryId).title})`), `the text edits are project history: ${history.join(', ')}`);
 
 step('saved as a draft, previewed in the site');
 await barAction(/^Save draft/);
@@ -415,6 +417,61 @@ await eventually(
   async () => assert.equal(await frame.locator('body').evaluate(() => location.pathname), path, 'the canvas shows the post'),
   60000
 );
+// Its address changed, changed back and its collection's with it, while it is shown (#6937): the page stays as it was
+// until the new address is ready, so the frame never reports, nor loads, a page that is not found.
+const reported = () => win.evaluate(() => window.__reported);
+await win.evaluate(() => {
+  window.__reported = [];
+  window.addEventListener('message', (e) => {
+    const session = String(e.data?.sessionId);
+    const live = session.startsWith('so-measure-live-');
+    if (e.data?.type === 'ready' && (live || !session.startsWith('so-measure-')))
+      window.__reported.push({ path: e.data.payload.path, status: e.data.payload.status, live });
+  });
+});
+const failedLoads = [];
+const watchLoads = (r) => {
+  if (r.request().isNavigationRequest() && r.status() >= 400) failedLoads.push(`${r.status()} ${new URL(r.url()).pathname}`);
+};
+win.on('response', watchLoads);
+const settings = (await snapshot()).state.collections.posts.settings;
+const change = async (operation, label) => {
+  const r = await win.evaluate(([o, l]) => window.builder.project.apply({ operations: [o] }, { label: l }), [operation, label]);
+  assert.equal(r.ok, true, `${label}: ${JSON.stringify(r.error)}`);
+};
+const slugTo = (slug) => change({ type: 'entry.update', collectionId: 'posts', entryId, slug }, 'Change address');
+const shownAt = (to, live = false) =>
+  eventually(
+    async () =>
+      assert.equal(
+        (await reported()).findLast((r) => r.live === live)?.path,
+        to,
+        `${live ? 'the writer' : 'the canvas'} shows the post at its new address`
+      ),
+    60000
+  );
+const noneMissing = async () => {
+  assert.deepEqual(failedLoads, [], 'no address was loaded before it was served, or after it was gone');
+  assert.deepEqual(
+    (await reported()).filter((r) => r.status >= 400),
+    [],
+    'no frame ever reported a page that is not found'
+  );
+};
+const stepBack = async (which) => assert.equal((await win.evaluate((w) => window.builder.project[w](), which)).ok, true, which);
+await slugTo('the-kiln-opens');
+await shownAt('/blog/the-kiln-opens/');
+await stepBack('undo');
+await shownAt(path);
+await stepBack('redo');
+await shownAt('/blog/the-kiln-opens/');
+await change({ type: 'collection.update', collectionId: 'posts', route: '/journal/' }, 'Change collection address');
+await shownAt('/journal/the-kiln-opens/');
+await change({ type: 'collection.update', collectionId: 'posts', route: settings.route }, 'Change collection address back');
+await shownAt('/blog/the-kiln-opens/');
+await slugTo(route);
+await shownAt(path);
+await noneMissing();
 // The previewed post is what the toolbar and the Inspector name (#578), and the canvas's width is the author's again.
 await eventually(async () => assert.equal(await placeShown.innerText(), 'Opening the kiln', 'the toolbar names the previewed post'));
 // Preview gives the post the window's width, as it does a page (#4051): both side panels are put away, the rails stay.
@@ -517,6 +574,23 @@ await eventually(async () =>
     'and the canvas’s controls gone with the canvas'
   )
 );
+
+step('the post’s address changed while it is written on its own page (#6937)');
+const writingMode = win.getByRole('radiogroup', { name: 'Writing mode', exact: true });
+await writingMode.getByRole('radio', { name: 'Live writing', exact: true }).click();
+await shownAt(path, true);
+await slugTo('the-kiln-opens');
+await shownAt('/blog/the-kiln-opens/', true);
+await stepBack('undo');
+await shownAt(path, true);
+await eventually(async () =>
+  assert.equal(await win.getByTestId('post-live-frame').getAttribute('aria-busy'), null, 'the page can be written on again')
+);
+await noneMissing();
+win.off('response', watchLoads);
+await writingMode.getByRole('radio', { name: 'Write', exact: true }).click();
+await eventually(async () => assert.equal(await win.locator('.post-live-page').count(), 0, 'Write shows again'));
+
 await win.locator('.post-details:not(.post-seo, .post-translations) .section-head').click();
 const date = win.getByLabel('Publication date');
 
@@ -613,7 +687,8 @@ await eventually(() => assert.equal(featuredNow(), null, 'Remove clears the feat
 await eventually(async () =>
   assert.equal(await featured.locator('.insp-image-name').innerText(), 'No image chosen', 'the picker shows none')
 );
-const featuredSteps = (await snapshot()).history.entries.filter((e) => e.applied && e.label === 'Change featured image').length;
+const featuredLabel = `Change featured image (${entryFile(entryId).title})`;
+const featuredSteps = (await snapshot()).history.entries.filter((e) => e.applied && e.label === featuredLabel).length;
 assert.equal(featuredSteps, 3, 'choosing, importing and removing are each an undo step');
 // The app header's Undo: the writer's toolbar leaves it to the header.
 await win.locator('.toolbar [aria-label^="Undo"]').first().click();

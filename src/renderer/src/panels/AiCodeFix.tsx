@@ -1,6 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
-import { fixCodeWithAi, type AiFix } from '../lib/code';
+import { codeFixRecipient, fixCodeWithAi, type AiFix } from '../lib/code';
+import { useStore } from '../store';
+import { useEditorModels } from '../lib/editor-models';
+import type { SourceManifest } from '@shared/api';
 import { FIX_LINES_SHOWN, fixLines } from '../lib/conflict-versions';
 import { Tooltip } from '../components/Tooltip';
 
@@ -15,7 +18,7 @@ const sameCode = (a: string, b: string) => a.replace(/\r\n?/g, '\n') === b.repla
  * never saved. The answer belongs to the code that was sent: one that arrives after the code changed is dropped, and
  * any later change to the code drops the answer shown (an Undo back to the same text does not bring it back).
  */
-export function useAiCodeFix(code: string, alive: () => boolean, definitionId?: string) {
+export function useAiCodeFix(code: string, alive: () => boolean, manifest?: SourceManifest) {
   const [fixing, setFixing] = useState(false);
   const [answer, setAnswer] = useState<{ from: string; fix: AiFix } | null>(null);
   // Set the moment a fix is asked for, so a save pressed before the next render still sees it.
@@ -41,7 +44,7 @@ export function useAiCodeFix(code: string, alive: () => boolean, definitionId?: 
     setAnswer(null);
     setFixing(true);
     try {
-      const fix = await fixCodeWithAi(from, definitionId);
+      const fix = await fixCodeWithAi(from, manifest);
       // Closed, stopped, or the code changed meanwhile (a Properties action, a newer version taken): nothing to offer.
       if (!alive() || (!fix.ok && fix.cancelled) || edits.current !== at) return;
       setAnswerAt(at);
@@ -67,9 +70,23 @@ export function useAiCodeFix(code: string, alive: () => boolean, definitionId?: 
 
 /** The footer's way to ask the AI for a fix, marked as the AI's, and saying where the code goes. */
 export function AiFixButton({ fixing, disabled, onClick }: { fixing: boolean; disabled: boolean; onClick: () => void }) {
+  const recipient = useStore(codeFixRecipient);
+  const local = !!recipient && recipient !== 'provider';
+  const status = useEditorModels(local);
+  const waiting = local && status?.active !== recipient;
+  const note = waiting
+    ? 'Start the selected Studio One model in App settings under Downloads to suggest a fix.'
+    : local
+      ? 'Uses Studio One on this computer. You see its fix before anything is saved.'
+      : 'Sends this code to your AI provider. You see its fix before anything is saved.';
   return (
-    <Tooltip state="Sends this code to your AI provider. You see its fix before anything is saved." side="top">
-      <button className="btn code-ai-fix-btn" disabled={disabled} aria-disabled={fixing || undefined} onClick={() => !fixing && onClick()}>
+    <Tooltip state={note} side="top">
+      <button
+        className="btn code-ai-fix-btn"
+        disabled={disabled || waiting}
+        aria-disabled={fixing || undefined}
+        onClick={() => !fixing && onClick()}
+      >
         <Sparkles aria-hidden="true" />
         {fixing ? 'Fixing…' : 'Fix with AI'}
       </button>

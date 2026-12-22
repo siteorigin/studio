@@ -1,7 +1,7 @@
 /** The questions a run asks the author: the model's own, and the app's before a change only the author may allow. */
 import { FORM_ROUTING_PROPS } from '@engine/form-destinations';
 import { type FormRoutingGrant, type FormRoutingReview, formRoutingPrompt, formRoutingQuestion } from '@engine/form-routing';
-import { type ChatImageRef, type FormRoutingPrompt, type RunStatus, TYPED_YES } from '@shared/api';
+import { type ChatImageRef, type ChatQuestion, type FormRoutingPrompt, type RunStatus, TYPED_YES } from '@shared/api';
 import { maskMentions } from '@shared/chat-mentions';
 import { newId } from '@shared/ids';
 import { withoutNoteFeedback } from '@shared/live/notes';
@@ -28,14 +28,14 @@ export function askUser(
   images?: ChatImageRef[],
   resume: RunStatus = 'running',
   routing?: FormRoutingPrompt,
-  own?: { detail?: string },
+  own?: { detail?: string; preview?: string; proposedCopy?: ChatQuestion['proposedCopy'] },
   descriptions?: (string | null)[]
 ) {
-  const { run, msg, signal, session, ask, webPages, requestText, ctx, indent, requestItem, owner } = attempt;
+  const { run, msg, work, session, ask, webPages, requestText, ctx, indent, requestItem, owner } = attempt;
 
   return new Promise<string>((resolve) => {
     // Stopped before the question could be shown: there is nothing to wait for.
-    if (signal.aborted) return resolve(STOPPED_ANSWER);
+    if (work.aborted) return resolve(STOPPED_ANSWER);
     attempt.activeMs += Date.now() - attempt.lastResume;
     // A question can never be granted more: nothing in it may change.
     const widen = !ask && !!widenScope && attempt.authority.kind !== 'site';
@@ -53,6 +53,7 @@ export function askUser(
     const id = newId('q');
     run.pendingQuestion = {
       id,
+      ...(!widen && own?.preview ? { preview: own.preview } : {}),
       // Once the run let go of the project to restore a saved version (#1947), there is no run for a held edit to be saved into;
       // the app's own question (#1964, #1974) holds no edits of the author's to save: it allows exactly what it describes.
       saveable: !routing && !attempt.restored && !own,
@@ -60,8 +61,8 @@ export function askUser(
       edits: [],
       resolve: (a) => {
         attempt.lastResume = Date.now();
-        // Stop settles the question too; the run is stopping, not working again.
-        if (signal.aborted) return resolve(a);
+        // Stop settles the question too, either way; the run is stopping, not working again.
+        if (work.aborted) return resolve(a);
         owner.setStatus(run, resume);
         // An address the author typed as their answer is one they named; a choice offered is the model's own words.
         const typed = typedAnswer(msg.questions?.find((q) => q.id === id));
@@ -99,6 +100,7 @@ export function askUser(
       ...(!widen && images?.length ? { images } : {}),
       ...(!widen && routing ? { formRouting: routing } : {}),
       ...(!widen && own ? { own: true } : {}),
+      ...(!widen && own?.proposedCopy ? { proposedCopy: own.proposedCopy } : {}),
       ...(!widen && own?.detail ? { detail: own.detail } : {})
     });
     run.learn?.({ type: 'question', question: msg.questions.at(-1) });
@@ -121,7 +123,7 @@ export async function approveRouting(
   review: FormRoutingReview,
   send: (grant: FormRoutingGrant) => ReturnType<RunSession['apply']>
 ) {
-  const { run, signal, session } = attempt;
+  const { run, work, session } = attempt;
 
   const site = {
     headCode: review.headCode,
@@ -142,7 +144,7 @@ export async function approveRouting(
     run.status === 'awaiting-input' ? 'running' : run.status,
     formRoutingPrompt(review.changes, site)
   );
-  if (signal.aborted) return refused(attempt, 'CANCELLED', 'Canceled', false);
+  if (work.aborted) return refused(attempt, 'CANCELLED', 'Canceled', false);
   if (answer !== allow && !TYPED_YES.test(answer)) {
     const kept = [
       review.changes.length ? 'where the contact form sends its messages' : '',
@@ -200,7 +202,7 @@ export async function confirmWrite(
   what: string,
   must = confirmsWrite(attempt, g)
 ): Promise<string | null> {
-  const { run, signal } = attempt;
+  const { run, work } = attempt;
 
   if (!must) return null;
   const answer = await askUser(
@@ -213,7 +215,7 @@ export async function confirmWrite(
     undefined,
     {}
   );
-  if (answer === yes && !signal.aborted) return null;
+  if (answer === yes && !work.aborted) return null;
   attempt.declinedWrite = true;
   const typed = answer !== WRITE_NO && answer !== STOPPED_ANSWER && answer.trim() ? ` They answered: "${answer.trim()}".` : '';
   return `the author did not confirm ${what}, so nothing was done.${typed} Act on their answer, and never do it without their "${yes}".`;

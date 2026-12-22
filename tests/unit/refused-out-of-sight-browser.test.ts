@@ -190,8 +190,12 @@ describe.skipIf(!browserInstalled)('refused text out of sight leads back to its 
   const refuseBrand = async () => {
     await route('openSiteStyles()');
     await poll(dockShows).toBe('Site styles');
-    const tab = page!.locator('#dock-panel-styles #site-styles-tab-tok-basics');
-    if ((await tab.getAttribute('aria-selected')) !== 'true') await tab.click();
+    // Basics, chosen from the list of kinds of style (#6719), back to the list first if another is open.
+    if (!(await page!.locator('#dock-panel-styles #site-styles-section-tok-basics').isVisible())) {
+      const back = page!.locator('#dock-panel-styles .ss-section:not([hidden]) .ss-back');
+      if (await back.count()) await back.click();
+      await page!.locator('#dock-panel-styles #site-styles-row-tok-basics').click();
+    }
     const saved = await brandSaved();
     await brand().fill(TYPED);
     await brand().press('Tab');
@@ -232,6 +236,22 @@ describe.skipIf(!browserInstalled)('refused text out of sight leads back to its 
     await question().getByRole('button', { name: 'Keep editing' }).click();
     await poll(() => page!.evaluate('window.__left')).toBe(false);
     await expectBackOnBrand(saved);
+  });
+
+  it('opens Basics again for Keep editing when Site styles shows another of its sections (#6719)', async () => {
+    await open();
+    const saved = await refuseBrand();
+    // Back to the list, then Colors: Basics, with Brand's text in it, is out of sight inside the panel.
+    await page!.locator('#dock-panel-styles #site-styles-back-tok-basics').click();
+    await page!.locator('#dock-panel-styles #site-styles-row-tok-color').click();
+    await poll(() => page!.locator('#dock-panel-styles #site-styles-section-tok-color').isVisible()).toBe(true);
+    expect(await brand().isVisible()).toBe(false);
+    expect(await brand().inputValue()).toBe(TYPED);
+    await page!.evaluate('window.__leave()');
+    await question().getByRole('button', { name: 'Keep editing' }).click();
+    await poll(() => page!.evaluate('window.__left')).toBe(false);
+    await expectBackOnBrand(saved);
+    expect(await page!.locator('#dock-panel-styles #site-styles-section-tok-color').isVisible()).toBe(false);
   });
 
   it('reaches Brand when the right panel was hidden altogether', async () => {
@@ -280,6 +300,39 @@ describe.skipIf(!browserInstalled)('refused text out of sight leads back to its 
     await go.click();
     await poll(() => page!.locator('.modal').count()).toBe(0);
     await expectBackOnBrand(saved);
+  });
+
+  it('says in Publish, before anything is started, that Brand can’t be saved, and leads to it (#6842)', async () => {
+    await open();
+    const saved = await refuseBrand();
+    await closeStylesForContact();
+    const show = () => page!.evaluate(`window.__set({ modal: { kind: 'export' } })`);
+    await show();
+    const modal = page!.locator('.modal');
+    const note = modal.getByTestId('export-blocked-unsaved');
+    const go = modal.getByRole('button', { name: 'Go to the field' });
+    await note.waitFor();
+    expect(await note.innerText()).toContain('What you typed in Brand color value can’t be saved.');
+    expect(await go.count()).toBe(1);
+    // On Export files too, until the export it stops says it there, with the one way back.
+    await modal.getByRole('tab', { name: 'Export files' }).click();
+    expect(await note.isVisible()).toBe(true);
+    await page!.locator('.export-card:not(.secondary)').click();
+    await modal.locator('.export-failure').waitFor();
+    expect(await note.count()).toBe(0);
+    expect(await go.count()).toBe(1);
+    // The export it stopped is no reason for the checks to give the all-clear either.
+    expect(await modal.innerText()).not.toMatch(/only optional|don’t prevent|nothing left/i);
+    await modal.getByRole('tab', { name: 'Publish to web' }).click();
+    await note.getByRole('button', { name: 'Go to the field' }).click();
+    await poll(() => modal.count()).toBe(0);
+    await expectBackOnBrand(saved);
+    // Put back, nothing stands in the way.
+    await brand().press('Escape');
+    await poll(drafting).toBe(0);
+    await show();
+    await modal.getByTestId('publish-readiness').waitFor({ state: 'attached' });
+    expect(await note.count()).toBe(0);
   });
 
   it('opens a page’s settings again at an Address it refused, once another page was selected', async () => {

@@ -47,9 +47,9 @@
   .style-scope + .field {
     margin-top: 10px;
   }
-  /* The sizes are the app's segmented control (primitives.css .segmented, #2988) in the toolbar's ringed look, All
-     sizes in words and the three screen sizes as the toolbar draws them; one size chosen takes the narrowed accent
-     there. The two menus follow at the row's end, flush with the property values' column. */
+  /* The sizes are the app's segmented control (primitives.css .segmented, #2988) drawn as the toolbar's, All
+     sizes in words and the three screen sizes as the toolbar draws them, with the size trays' light edge and heavier
+     chosen glyph (.segmented.sizes). The two menus follow at the row's end, flush with the property values' column. */
   .style-scope-row > .segmented {
     flex: none;
     margin-inline-end: auto;
@@ -96,6 +96,9 @@
     height: 12px;
     stroke-width: 2.33;
   }
+  .style-scope-row > .segmented button[aria-label^='Phone'][aria-checked='true'] svg {
+    stroke-width: 3.5;
+  }
   .style-scope-row > .segmented .seg-label {
     position: relative;
   }
@@ -131,22 +134,28 @@
   :where(.editor.defining) .style-scope-dot {
     background: var(--plum);
   }
-  /* A badge's cutout: a 1.5px halo in the colour of what it sits on, so a dot over a chosen option's ring corner reads
-     as a dot on the ring, never as a swollen corner. --dot-halo follows the surface under it. */
+  /* A chosen option's dark face is light enough to need a paler plum (forced colours draw the dot in its control's own
+     ink, below). */
+  @media (forced-colors: none) {
+    :where(:root[data-appearance='dark'] .editor.defining) .segmented button[aria-checked='true'] .style-scope-dot {
+      background: color-mix(in srgb, var(--plum) 72%, var(--text));
+    }
+  }
+  /* A badge's cutout: a 1.5px halo in the colour of what it sits on, so a dot over a chosen option's glyph reads
+     as a dot of its own. --dot-halo follows the surface under it. */
   .style-scope-row .style-scope-dot {
     box-shadow: 0 0 0 1.5px var(--dot-halo, var(--panel));
   }
   .style-scope-row > .segmented {
-    --dot-halo: var(--seg-tray-ringed);
+    --dot-halo: var(--seg-tray);
   }
   .style-scope-row > .segmented button[aria-checked='true'] {
-    --dot-halo: var(--raised);
+    --dot-halo: var(--seg-chosen);
   }
-  .style-scope-row > .segmented.narrowed button[aria-checked='true'],
   .style-scope-menu.on {
     --dot-halo: color-mix(in srgb, var(--accent) 12%, var(--raised));
   }
-  .editor.defining :is(.style-scope-row > .segmented.narrowed button[aria-checked='true'], .style-scope-menu.on) {
+  .editor.defining .style-scope-menu.on {
     --dot-halo: color-mix(in srgb, var(--plum) 12%, var(--raised));
   }
   .style-scope-menu {
@@ -159,8 +168,8 @@
     --dot-halo: var(--bg);
   }
   /* Container width and State: quiet menu buttons beside the sizes, as Zoom sits beside the toolbar's (Toolbar.css): a
-     glyph or a word and a chevron on no frame, so the framed tray leads the row. A choice made takes the narrowed
-     accent the sizes take, and names itself (State: the state's name; Container width: the line under the row). */
+     glyph or a word and a chevron on no frame, so the framed tray leads the row. A choice made takes the
+     accent, and names itself (State: the state's name; Container width: the line under the row). */
   .style-scope-menu {
     position: relative;
     flex: none;
@@ -178,6 +187,12 @@
     font-size: 12px;
     font-weight: 500;
     white-space: nowrap;
+  }
+  /* More style options shows its dots alone, so it is a square of the row's height with the dots in the middle. */
+  .style-scope-more {
+    justify-content: center;
+    width: 28px;
+    padding-inline: 0;
   }
   .style-scope-menu > svg:first-child {
     width: 15px;
@@ -268,7 +283,8 @@
   .editor.defining .style-scope-link {
     color: var(--plum);
   }
-  /* Groups are separated by a straight rule; a group with more options than it shows opens from its heading. */
+  /* Groups are separated by a straight rule; a group that shows no rows opens from its heading, and
+     one that shows some offers the rest under them. */
   .style-group {
     display: flex;
     flex-direction: column;
@@ -339,7 +355,7 @@
     font-weight: 600;
     color: var(--text);
   }
-  /* A group whose header offers actions (Layout's quick restructuring) keeps its name and count on the left. */
+  /* A group whose header offers actions (Layout's quick restructuring) keeps its name on the left. */
   .style-group-head {
     display: flex;
     align-items: center;
@@ -372,24 +388,14 @@
   .style-group-toggle:hover {
     background: var(--hover);
   }
-  /* One idea, one pair of words: a closed group counts its options and its chevron points into it; a group showing its
-     common rows counts the rest ("4 more") and its chevron points down to where they open; once open, "Fewer" (or the
-     chevron alone, for a group that shows nothing closed) and the chevron turned back. */
-  .style-group-count {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--text-2);
-  }
-  .style-group-count svg {
+  .style-group-toggle svg {
     width: 14px;
     height: 14px;
     flex: none;
+    color: var(--text-2);
     transition: transform 120ms;
   }
-  .style-group-toggle[aria-expanded='true'] .style-group-count svg {
+  .style-group-toggle[aria-expanded='true'] svg {
     transform: rotate(90deg);
   }
   .style-row {
@@ -413,6 +419,177 @@
     margin-block: 0;
     margin-inline: -12px 6px;
     background: var(--border-strong);
+  }
+  /* A side of Border or a corner of Corner radius is led by where it sits on the box (#6836), in place of the rule. */
+  .style-row.is-side.has-glyph > .style-label {
+    align-items: flex-start;
+    gap: 0;
+    padding-block-start: 5px;
+    padding-inline-start: 0;
+  }
+  /* The glyph takes the room the rule and its indent took; a reset gives the name a little more, so "Bottom left" and
+     its reset share a line in the narrowest dock. A longer name wraps under its own first line, beside the glyph. */
+  .style-row.has-glyph .reset-dot {
+    margin-block: -5px;
+  }
+  .style-row.is-side.has-glyph > .style-label::before {
+    content: none;
+  }
+  .style-label > .part-glyph {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    margin-block-start: 1.5px;
+    margin-inline-end: 4px;
+  }
+  /* The box around a glyph's part, one faint outline the part is drawn over. */
+  .part-glyph-box {
+    stroke: currentColor;
+    opacity: 0.3;
+  }
+  /* What follows a shorthand, in one line that lists it (#6836): indented as its sides are. */
+  /* Its chevron sits in the column of the parts' glyphs, its words on their names' edge. It closes its pair's block: what
+     it lists opens above it, so its chevron turns up. */
+  .style-pair-toggle {
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+    min-height: 24px;
+    padding-block: 4px;
+    padding-inline: 0 6px;
+    line-height: 16px;
+    border: 0;
+    border-radius: var(--r-sm);
+    background: none;
+    color: var(--text-2);
+    font-size: 12px;
+    text-align: start;
+  }
+  .style-pair-toggle:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  /* Two short lines balance, and the shorthand's name stays whole. */
+  .style-pair-toggle > span {
+    text-wrap: balance;
+  }
+  /* Where every part that follows is listed already, the line only says so: its words stay on the same edge. */
+  .style-pair-toggle.is-told {
+    margin: 0;
+  }
+  .style-pair-toggle.is-told:hover {
+    background: none;
+    color: var(--text-2);
+  }
+  /* The same line under a group's rows shows the rest of the group (#7024), its chevron on the rows' labels' edge. */
+  .style-group-more {
+    align-self: flex-start;
+    margin-block-start: 2px;
+  }
+  .style-pair-mark {
+    flex: none;
+    width: 12px;
+  }
+  /* A summary that wraps keeps its chevron on its first line. */
+  .style-pair-toggle svg {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    margin-block-start: 2px;
+    color: var(--text-3);
+    transition: transform 120ms;
+  }
+  .style-pair-toggle[aria-expanded='true'] svg {
+    transform: rotate(-90deg);
+  }
+  .style-pair-parts {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .style-pair-parts:empty {
+    display: none;
+  }
+  /* The box's sides and corners where they sit, around the shape they make (#6836), on the page's left and right as the
+     Position box's are. Every part is a quiet field to press; one with its own value reads full strength in a firmer
+     ring, tinted where it is set here as a changed control is; one following its shorthand reads muted. */
+  .shape-map {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: 26px 40px 26px;
+    gap: 4px 6px;
+    align-items: center;
+    direction: ltr;
+  }
+  .shape-part {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    height: 26px;
+    padding: 0 7px;
+    border: 0;
+    border-radius: var(--r-sm);
+    background: none;
+    color: var(--text-3);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  /* Each part that opens its row has a control's edge, as the fields under it do: its value in the placeholder's tone
+     while it follows, in full ink with a firmer edge where it has its own. */
+  button.shape-part {
+    box-shadow: inset 0 0 0 1px var(--border-control);
+  }
+  .shape-part > span:not(.color-chip) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .shape-part > .part-glyph,
+  .shape-part > .color-chip {
+    flex: none;
+  }
+  .shape-part-swatch {
+    width: 10px;
+    height: 10px;
+  }
+  .shape-part.at-center {
+    justify-content: center;
+  }
+  .shape-part.at-end {
+    justify-content: flex-end;
+  }
+  button.shape-part:hover {
+    background: var(--hover);
+    color: var(--text-2);
+  }
+  button.shape-part:active {
+    background: var(--active);
+  }
+  .shape-part.is-own,
+  .shape-part.is-unlike {
+    color: var(--text);
+    font-weight: 500;
+  }
+  button.shape-part.is-own {
+    box-shadow: inset 0 0 0 1px var(--text-3);
+  }
+  .shape-part.is-set {
+    background: color-mix(in srgb, var(--accent) 10%, var(--raised));
+  }
+  button.shape-part.is-set:hover {
+    background: color-mix(in srgb, var(--accent) 16%, var(--raised));
+  }
+  :where(:root[data-appearance='dark']) .shape-part.is-set {
+    background: color-mix(in srgb, var(--accent) 7%, var(--raised));
+  }
+  button.shape-part.is-set:active {
+    background: color-mix(in srgb, var(--accent) 22%, var(--raised));
+  }
+  .shape-map-box {
+    justify-self: center;
+    max-width: 100%;
   }
   .style-row > .style-label {
     font-size: 12px;
@@ -499,6 +676,8 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+    /* A long line (where an option overrides the value) never ends on one word alone, as field hints don't. */
+    text-wrap: pretty;
   }
   /* The source indicator (#4605): opens every rule behind the value, in cascade order. Quiet, in the source's own type. */
   .style-source .style-provenance {
@@ -735,6 +914,17 @@
     background: var(--hover);
     outline: 2px solid var(--focus);
     outline-offset: -2px;
+  }
+  /* Retain native option names, pointer preview, keyboard navigation and the current checkmark. */
+  .style-select.style-pick option.style-color-option::before {
+    content: '';
+    flex: none;
+    width: 14px;
+    height: 14px;
+    background-color: var(--option-color);
+    border-radius: var(--r-xs);
+    box-shadow: inset 0 0 0 1px var(--border-control);
+    forced-color-adjust: none;
   }
   .style-select.style-pick option:checked {
     font-weight: 600;
@@ -1001,8 +1191,47 @@
     padding-inline-end: 4px;
     font-size: 12px;
   }
+  /* The way from an open line to its settings by keyboard (#6844): out of sight until it has focus, then over the
+     line's name and summary. */
+  .style-layer-head {
+    position: relative;
+  }
+  .style-layer-skip:not(:focus-visible) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    border: 0;
+  }
+  .style-layer-skip:focus-visible {
+    position: absolute;
+    z-index: 1;
+    inset-block-start: 50%;
+    inset-inline-start: 28px;
+    translate: 0 -50%;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--border-control);
+    border-radius: var(--r-sm);
+    background: var(--raised);
+    box-shadow: var(--shadow-sm);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+  }
+  /* Under it, the line's name and summary step out of sight, so no end of a long summary shows beside it. */
+  .style-layer-head:has(> .style-layer-skip:focus-visible) .style-layer-text {
+    visibility: hidden;
+  }
   .style-layer.is-open > .style-layer-head {
     background: var(--accent-soft);
+    /* On the tint, a pressed toggle's ring (a hidden layer's eye) takes the tinted edge, which keeps 3:1 against it. */
+    --border-control: var(--border-control-tinted);
   }
   .style-layer:first-child > .style-layer-head {
     border-start-start-radius: inherit;
@@ -1153,6 +1382,40 @@
   .style-custom > .font-select-group {
     flex: 1 0 100%;
   }
+  /* A border's parts take the row's whole width under its name (#6836), set in from the label's edge as a side's name
+     is: Width and Line share a line, and a colour's name and a whole CSS value read in full at the narrowest dock. The
+     row is measured so the parts can reach back across the label rail (the same rail as --style-rail). */
+  .style-row:has(> .style-control > .style-custom.is-wide) {
+    container-type: inline-size;
+  }
+  .style-custom.is-wide {
+    flex: none;
+    box-sizing: border-box;
+    width: 100cqw;
+    margin-inline-start: calc(-1 * (clamp(100px, calc(100px + (100cqw - 268px) * 1.2), 118px) + 8px));
+    padding-inline-start: 16px;
+  }
+  /* A side's parts sit a step further in than the side's own name, so the sides are found down one edge and Border's
+     parts are not read as a side's. Their names are quieter than any row's. */
+  .style-row.is-side .style-custom.is-wide {
+    padding-inline-start: 32px;
+  }
+  .style-custom.is-wide .style-piece-name {
+    color: var(--text-3);
+  }
+  .style-piece-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    gap: 6px 12px;
+  }
+  .style-piece-pair > .style-custom-error {
+    grid-column: 1 / -1;
+  }
+  /* Line's name is short: its field takes the rest of its half. */
+  .style-piece-pair > .style-piece:last-child > .style-piece-name {
+    flex: none;
+  }
   /* A border's or shadow's parts (#4178): one to a row, each readable at the dock's width. */
   .style-pieces {
     display: flex;
@@ -1178,6 +1441,10 @@
     width: 0;
     min-width: 0;
   }
+  /* A value longer than its field ends in an ellipsis at rest rather than a glyph cut in half. */
+  .style-piece-css > input.input {
+    text-overflow: ellipsis;
+  }
   .style-piece-name {
     flex: 0 0 40px;
     font-size: 12px;
@@ -1191,6 +1458,14 @@
     flex: 0 0 40px;
     display: flex;
     justify-content: center;
+  }
+  /* A border's colour is named like its other parts, its swatch then beside its list. */
+  .style-piece-color.is-named > .style-piece-name {
+    display: block;
+  }
+  .style-piece-color.is-named > .style-piece-name + span {
+    display: flex;
+    flex: none;
   }
   .style-piece-check {
     display: flex;
@@ -1249,53 +1524,211 @@
     font-size: 12px;
     color: var(--text-2);
   }
-  /* A transform stack (#4600): the filter's layer list, each layer's axes a text field over a slider, and a scale's
-     link between X and Y at the end of its axes. */
+  /* A transform stack (#4600, #6844): read as a sequence, as background layers are (#5952). It takes the row's whole
+     width under its name (the .style-layers rule above): the order it applies in, said once; the stack's perspective;
+     one numbered line a layer, its name over what it does; and the open layer's axes under the stack. */
+  /* Its notes (what shows through, the order it applies in, what perspective does) read as the Inspector's other
+     notes do, one size and colour, close together. */
+  .style-transform > .style-custom-hint + .style-custom-hint {
+    margin-top: -4px;
+  }
   .style-transform-perspective {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    font-size: 12px;
-  }
-  .style-transform-axes {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-width: 0;
-  }
-  .style-transform-axis {
     display: flex;
     flex-direction: column;
     gap: 2px;
     min-width: 0;
   }
-  .style-transform-range-tip {
-    display: block;
+
+  /* A layer's place in the order, where a background layer has its thumbnail. */
+  .style-transform-step {
+    flex: none;
+    display: grid;
+    place-items: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 3px;
+    border-radius: var(--r-sm);
+    background: var(--active);
+    color: var(--text-2);
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .style-transform .style-layer-toggle {
+    gap: 8px;
+  }
+  .style-transform .style-layer-kind {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .style-transform-hidden {
+    height: 16px;
+    padding: 0 5px;
+  }
+  /* A hidden layer says so on its line: its name and what it does step back, its controls stay as they are. */
+  .style-transform .style-layer.is-hidden .style-layer-kind,
+  .style-transform .style-layer.is-hidden .style-layer-summary {
+    color: var(--text-3);
+  }
+  .style-transform .style-layer.is-hidden .style-transform-step {
+    background: none;
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+    color: var(--text-3);
+  }
+  .style-transform-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
     min-width: 0;
   }
-  .style-transform-range {
-    width: 100%;
-    margin: 0;
-    accent-color: var(--accent);
+  .style-transform-detail-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 24px;
   }
+  .style-transform-detail-head > .style-layer-detail-title {
+    flex: 1;
+    min-width: 0;
+  }
+  .style-transform-place {
+    font-weight: 400;
+    color: var(--text-2);
+  }
+  /* An axis on one line: its name (which drags it), its text, and its slider taking the rest. */
+  .style-transform-axis {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 2px;
+    min-width: 0;
+  }
+  .style-transform-axis > .style-piece {
+    flex: 0 0 auto;
+  }
+  .style-transform-axis > .style-piece > .style-piece-name {
+    flex-basis: 14px;
+  }
+  .style-transform-axis > .style-piece > .input {
+    flex: none;
+    width: 84px;
+  }
+  .style-transform-perspective .style-transform-axis > .style-piece > .style-piece-name {
+    flex-basis: 72px;
+  }
+  .style-transform-range-tip {
+    display: block;
+    flex: 1 1 60px;
+    min-width: 48px;
+  }
+  /* An expression the slider can't read takes the line's room; its slider stays, off, beside it. */
+  .style-transform-axis.is-expression > .style-piece {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .style-transform-axis.is-expression > .style-piece > .input {
+    flex: 1;
+    width: auto;
+  }
+  .style-transform-axis.is-expression > .style-transform-range-tip {
+    flex: 0 0 48px;
+  }
+  .style-transform-axis > .style-custom-error {
+    flex: 1 0 100%;
+  }
+  /* Drawn as the entry range is (Inspector.css): a 4px rail with the 3:1 control edge, its filled part in the accent,
+     and a ringed thumb, quieter than the browser's own and easier to see the ends of. */
+  .style-transform-range {
+    display: block;
+    width: 100%;
+    height: 22px;
+    margin: 0;
+    background: transparent;
+    appearance: none;
+    --rail: var(--accent);
+    /* Where the fill starts and ends, measured to the thumb's centre (7px in from each end at the ends). */
+    --from: calc(7px + (100% - 14px) * var(--lo, 0));
+    --to: calc(7px + (100% - 14px) * var(--hi, 0));
+  }
+  /* Where the axis does nothing, when that is inside the rail (0 on a turn or a shift, 1 on a scale): a short mark
+     across it, so which way and how far reads even where the thumb covers the fill. */
+  .style-transform-range.has-rest {
+    background: linear-gradient(var(--border-control), var(--border-control)) no-repeat;
+    /* Taller than the thumb, so it shows above and below it at a small turn either way. */
+    background-size: 2px 20px;
+    background-position: calc(7px + (100% - 14px) * var(--rest) - 1px) center;
+  }
+  .style-transform-range::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(
+      to right,
+      var(--border-control) var(--from),
+      var(--rail) var(--from) var(--to),
+      var(--border-control) var(--to)
+    );
+  }
+  .style-transform-range::-webkit-slider-thumb {
+    width: 14px;
+    height: 14px;
+    margin-top: -5px;
+    border: 2px solid var(--rail);
+    border-radius: 50%;
+    background: var(--raised);
+    box-shadow: var(--shadow-sm);
+    appearance: none;
+  }
+  .style-transform-range:focus-visible {
+    outline: none;
+  }
+  .style-transform-range:focus-visible::-webkit-slider-thumb {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  /* A hidden layer's sliders, and a stack showing through from elsewhere: neutral, still 3:1, still working. */
+  .style-transform-detail.is-hidden .style-transform-range,
+  .style-transform.is-inherited .style-transform-range {
+    --rail: var(--text-3);
+  }
+  /* Off for an expression: drawn as unavailable, never faded. */
   .style-transform-range:disabled {
-    opacity: 0.4;
+    --rail: var(--disabled-ink);
+  }
+  .style-transform-range:disabled::-webkit-slider-runnable-track {
+    background: var(--disabled-fill);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+  }
+  .style-transform-range:disabled::-webkit-slider-thumb {
+    visibility: hidden;
   }
   .style-transform-link {
-    align-self: flex-end;
+    flex: none;
   }
-  /* An origin (#4600): a 3×3 pad of the box's corners, edges and middle beside its Left and Top. */
+  .style-transform-add {
+    width: 100%;
+  }
+  /* An origin (#4600): a 3×3 pad of the box's corners, edges and middle beside its Left and Top. It takes the row's
+     whole width under its name, as the stack above it does (#6844), so each target is 24px and each number has room. */
+  .style-row:has(> .style-control > .style-origin) > :is(.style-control, .style-source) {
+    grid-column: 1 / -1;
+  }
+  .style-row:has(> .style-control > .style-origin) {
+    margin-bottom: 6px;
+  }
   .style-origin {
     display: flex;
     align-items: flex-start;
-    gap: 10px;
+    /* With the 34px names below, Left and Top start on the quick fields' column (116px in). */
+    gap: 12px;
     flex: 1;
     min-width: 0;
   }
   .style-origin-pad {
     display: grid;
-    grid-template-columns: repeat(3, 20px);
-    grid-template-rows: repeat(3, 20px);
+    grid-template-columns: repeat(3, 24px);
+    grid-template-rows: repeat(3, 24px);
     flex: none;
     border: 1px solid var(--border-control);
     border-radius: 4px;
@@ -1317,8 +1750,8 @@
     background: var(--text-2);
   }
   .style-origin-dot.is-on > span {
-    width: 8px;
-    height: 8px;
+    width: 10px;
+    height: 10px;
     background: var(--accent);
   }
   .style-origin-dot.is-on.is-inherited > span {
@@ -1333,8 +1766,16 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    flex: 1;
+    flex: 0 1 auto;
     min-width: 0;
+    padding-block-start: 6px;
+  }
+  .style-origin-fields > .style-piece > .style-piece-name {
+    flex-basis: 34px;
+  }
+  .style-origin-fields > .style-piece > .input {
+    flex: none;
+    width: 64px;
   }
   /* An easing (#4524): the row names it beside its curve, and opens a popover of presets beside a graph to drag. */
   .style-easing {
@@ -2426,7 +2867,8 @@
     min-height: 28px;
     align-items: center;
     gap: 6px;
-    padding: 2px 6px 2px 2px;
+    padding-block: 2px;
+    padding-inline: 2px 6px;
     border: 0;
     border-radius: var(--r-sm);
     background: none;

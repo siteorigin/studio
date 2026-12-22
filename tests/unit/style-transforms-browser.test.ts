@@ -112,7 +112,7 @@ describe.skipIf(!browserInstalled)('Transform stack and origin pad (#4600)', { t
     await page.goto(`${SITE}/`);
     await page.locator('[data-group="motion"]').waitFor();
     // Every row of the group, the ones kept behind it included.
-    const more = page.locator('[data-group="motion"] .style-group-toggle');
+    const more = page.locator('[data-group="motion"] :is(.style-group-toggle, .style-group-more)');
     if ((await more.count()) && (await more.getAttribute('aria-expanded')) === 'false') await more.click();
   };
   afterEach(async () => {
@@ -239,7 +239,8 @@ describe.skipIf(!browserInstalled)('Transform stack and origin pad (#4600)', { t
     await page.keyboard.up('ArrowRight');
     expect(await sets()).toEqual([]);
     expect(await page.evaluate('window.ends')).toEqual(['transform']);
-    expect(await page.getByRole('textbox', { name: 'Move X' }).inputValue()).toBe('0px');
+    await expect.poll(() => page.getByRole('textbox', { name: 'Move X' }).inputValue()).toBe('0px');
+    expect(await sets()).toEqual([]);
   });
 
   it('keeps every quick nudge while the saves before it are on their way', async () => {

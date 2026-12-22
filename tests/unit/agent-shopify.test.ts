@@ -512,6 +512,31 @@ describe('what a model is offered', () => {
   });
 });
 
+describe('Shopify status in the project overview', () => {
+  it('shows just the configured mode when the host offers the shop, without querying the store', async () => {
+    for (const [connection, mode] of [
+      [undefined, 'none'],
+      [CANDLES, 'demo'],
+      [LIVE, 'live']
+    ] as const) {
+      const { s } = await project({ connection });
+      const { sh, calls } = fakeShop(s);
+      const { host } = toolHost(s, sh);
+      const result = await call(host, 'read_project', {});
+      expect(result.content).toMatchObject({ shopifyConfiguration: mode });
+      const text = JSON.stringify(result.content);
+      if (connection) {
+        expect(text).not.toContain(connection.shopDomain);
+        expect(text).not.toContain(connection.connectionId);
+      }
+      expect(text).not.toContain(LIVE.publicToken!);
+      expect((await call(toolHost(s, undefined).host, 'read_project', {})).content).not.toHaveProperty('shopifyConfiguration');
+      expect((await call(host, 'read_project', { sections: ['catalogue'] })).content).not.toHaveProperty('shopifyConfiguration');
+      expect(calls).toHaveLength(0);
+    }
+  });
+});
+
 describe('connecting a demo store', () => {
   it('asks the author in the app’s words, tests the demo, and connects it as the run’s change', async () => {
     const { s } = await project();
@@ -1356,7 +1381,7 @@ describe('the Shopify tools’ host in the main process', () => {
   async function mainHost(
     s: ProjectSession,
     fetch: typeof globalThis.fetch,
-    over: { blocked?: string | null; signal?: AbortSignal; stillAllowed?: () => boolean } = {}
+    over: { blocked?: string | null; signal?: AbortSignal; reads?: AbortSignal; stillAllowed?: () => boolean } = {}
   ) {
     await s.beginRun('run_shop');
     const restarts: number[] = [];
@@ -1366,6 +1391,7 @@ describe('the Shopify tools’ host in the main process', () => {
       session: s,
       runId: 'run_shop',
       signal: over.signal ?? new AbortController().signal,
+      ...(over.reads ? { reads: over.reads } : {}),
       blocked: async () => over.blocked ?? null,
       stillAllowed: over.stillAllowed ?? (() => true),
       track: (a) => (tracked.add(a), made.push(a), () => tracked.delete(a)),
@@ -1584,6 +1610,25 @@ describe('the Shopify tools’ host in the main process', () => {
     expect(tracked.size).toBe(1);
     stop.abort();
     expect(await pending).toMatchObject({ ok: false, canceled: true });
+    expect(tracked.size).toBe(0);
+  });
+
+  it('calls off only what reads the store when the run stops and keeps its changes (#6943)', async () => {
+    const { s } = await project({ connection: CANDLES });
+    const reads = new AbortController();
+    const hung = shopifyFetch({ '*': hang });
+    const { h, tracked } = await mainHost(s, hung.fetch, { reads: reads.signal });
+    const asked = { connectionId: CANDLES.connectionId };
+    const pending = [
+      h.catalogue({ kind: 'product', first: 8, ...asked }),
+      h.lookup({ kind: 'product', handle: 'deep-orange-soy-candle', ...asked })
+    ];
+    const testing = h.testDemo('coffee.mock.shop');
+    await new Promise((res) => setTimeout(res, 20));
+    expect(tracked.size).toBe(3);
+    reads.abort();
+    for (const r of await Promise.all(pending)) expect(r).toEqual({ ok: false, message: 'Canceled.' });
+    expect(await testing).toMatchObject({ ok: false, canceled: true });
     expect(tracked.size).toBe(0);
   });
 

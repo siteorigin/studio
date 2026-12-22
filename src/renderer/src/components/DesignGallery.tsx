@@ -28,7 +28,10 @@ import {
 } from 'react';
 import {
   ArrowRight,
+  Bookmark,
   Check,
+  ChevronLeft,
+  ChevronRight,
   CloudOff,
   Columns2,
   FileArchive,
@@ -38,6 +41,7 @@ import {
   RefreshCw,
   SearchX,
   Smartphone,
+  Sparkles,
   X
 } from 'lucide-react';
 import type { SiteType } from '@catalogue/content';
@@ -51,19 +55,23 @@ import {
   designInstalled,
   filterGallery,
   galleryFacetCounts,
+  gallerySiteTypes,
   galleryTagSuggestions,
   themeContentFacts,
   type Design,
   type DesignKit,
   type DesignTheme,
   type GalleryControls,
-  type GalleryMatches
+  type GalleryMatches,
+  type ShorterSearch
 } from '../lib/design-gallery';
 import { GalleryFacet, GallerySearch } from './GalleryFinder';
+import type { GalleryRecovery } from '../lib/design-gallery-state';
 import type { DesignSort } from '../lib/design-order';
 import type { StyleFont } from '@catalogue/site-look';
 import { formatBytes } from '../lib/storage';
 import { useNearView } from '../lib/near-view';
+import { rowStep } from '../lib/row-keys';
 import { useI18n } from '../lib/i18n';
 import { DesignGrid, useDesignGrid } from './DesignGrid';
 import { DisclosureMark } from './Disclosure';
@@ -78,6 +86,9 @@ import {
   type ShownVariation
 } from './KitCoverPreview';
 import { StarterPicture } from './StarterPicture';
+import { findTheme } from '@catalogue/index';
+import { openingSections } from '@catalogue/opening-sections';
+import { Tooltip } from './Tooltip';
 import { Facts, Segmented, Spinner, type SegmentedOption } from './ui';
 import './DesignGallery.css';
 
@@ -213,6 +224,21 @@ export function DesignPicture({
   return (
     <KitCoverCard className="starter-art cover" pages={covers} lead={lead} variation={named} fallback={none} open={open} flick={flick} />
   );
+}
+
+/** "Centered hero, Split hero or Screenshot hero". */
+const anyOf = new Intl.ListFormat('en-GB', { type: 'disjunction' });
+
+/**
+ * What New project's picture of the blank site shows, in words: its one empty page, and the theme's opening sections
+ * the canvas offers on it in the style chosen (catalogue/opening-sections).
+ */
+function blankDescription(themeId: string, variation?: string): string {
+  const pack = findTheme(themeId);
+  const names = pack ? openingSections(pack, { variation }).map((s) => s.name) : [];
+  return names.length
+    ? `One empty Home page with your header and footer. On the canvas, start it from a ${anyOf.format(names)}, or leave it empty.`
+    : 'One empty Home page with your header and footer. Its first section is added on the canvas.';
 }
 
 /** How long a pointer rests on a card before the list of its design's pictures is asked for: not one it just crosses. */
@@ -386,6 +412,30 @@ export function CoverNew({ id }: { id: string }) {
       New
       <span className="sr-only">, </span>
     </span>
+  );
+}
+
+/**
+ * Saves a design from its card, or takes it off the saved ones (#6987): a button beside the card's own, on the corner of
+ * its picture that New leaves free. Shown on the card under the pointer or keyboard, and always on one saved.
+ */
+function SaveToggle({ design, saved, onToggle }: { design: Design; saved: boolean; onToggle: () => void }) {
+  return (
+    <Tooltip label={saved ? 'Remove from saved designs' : 'Save design'}>
+      <button
+        type="button"
+        className="design-save"
+        aria-pressed={saved}
+        aria-label={`Save ${design.kit.name} from ${design.theme.name}`}
+        onClick={onToggle}
+        // A key held down presses once, rather than saving and removing in turn.
+        onKeyDown={(e) => {
+          if (e.repeat && e.key === 'Enter') e.preventDefault();
+        }}
+      >
+        <Bookmark aria-hidden="true" />
+      </button>
+    </Tooltip>
   );
 }
 
@@ -628,7 +678,7 @@ function GalleryNotice({
  * pressed on it keeps its place while the answer comes.
  */
 /** Try again, for a catalogue out of reach; `large` where it is the gallery's one way on (no design to show). */
-function RetryButton({ notice, onRetry, large }: { notice: ProjectThemeNotice; onRetry: () => void; large?: boolean }) {
+export function RetryButton({ notice, onRetry, large }: { notice: ProjectThemeNotice; onRetry: () => void; large?: boolean }) {
   const offline = useOffline();
   if (offline || notice.kind === 'online' || !notice.canRetry) return null;
   const checking = notice.checking;
@@ -717,6 +767,12 @@ export function DesignSortFacet({
 
 const designCount = (n: number) => (n === 1 ? '1 design' : `${n} designs`);
 
+/** Words named in a sentence, each in quotes: “a”, “b” and “c”. */
+function quoted(words: readonly string[]): string {
+  const each = words.map((w) => `“${w}”`);
+  return each.length > 1 ? `${each.slice(0, -1).join(', ')} and ${each[each.length - 1]}` : (each[0] ?? '');
+}
+
 /**
  * The gallery: a search, the kinds of site to filter by, the designs found as cards, and the starting points that are
  * no design, a blank site and, in development, the showcase. A card opens its design's preview. A container that sorts
@@ -749,7 +805,11 @@ export function DesignGallery({
   sort,
   fresh,
   matches = null,
-  fileElsewhere = false
+  shorter = [],
+  recovery,
+  onAskForDesigns,
+  fileElsewhere = false,
+  shortlist
 }: {
   grid: ReturnType<typeof useDesignGrid>;
   searching: boolean;
@@ -786,8 +846,16 @@ export function DesignGallery({
   fresh?: ReadonlySet<string>;
   /** What the search found, by design: what each choice of the filters is counted against. */
   matches?: GalleryMatches | null;
+  /** Searches with fewer of the words typed that find designs, when all of them together find none (#6818). */
+  shorter?: readonly ShorterSearch[];
+  /** The ways on from a search that finds nothing and has no shorter one (#6927). */
+  recovery?: GalleryRecovery;
+  /** Where the AI design finder can be reached: asks it for designs for the words searched (#6927). */
+  onAskForDesigns?: (query: string) => void;
   /** The host offers a theme file itself (the Themes view's Manage themes menu): the gallery doesn't. */
   fileElsewhere?: boolean;
+  /** Where designs can be saved to come back to (New project, #6987): those saved, by key, and a card's Save pressed. */
+  shortlist?: { saved: ReadonlySet<string>; toggle: (design: Design) => void };
 }) {
   const { t } = useI18n('welcome');
   const localLabel = useI18n('settings').t('downloads.localOnly');
@@ -849,6 +917,15 @@ export function DesignGallery({
       <span>{part ? `${found.length} of ${whole}` : designCount(whole)}</span>
     </span>
   );
+  // What the shorter searches offered for a search that found nothing find (#6818): shown over them, and said aloud with
+  // the count, so arriving once the words have been searched alone they are heard as well as seen.
+  const shorterText = !found.length
+    ? shorter.length === 1
+      ? `Without ${quoted(shorter[0].dropped)}, ${designCount(shorter[0].count)} ${shorter[0].count === 1 ? 'matches' : 'match'} “${shorter[0].query}”.`
+      : shorter.length
+        ? 'Fewer of the words find designs.'
+        : ''
+    : '';
   // How many designs each choice of a filter leaves, the other filters and the search applied (galleryFacetCounts).
   const counts = useMemo(() => galleryFacetCounts(designs, { type, theme, matches }), [designs, type, theme, matches]);
   // The catalogue's tags that finish the words typed, among the designs the filters leave.
@@ -857,10 +934,16 @@ export function DesignGallery({
     [controls.search, designs, type, theme, query]
   );
   const kinds = controls.types && types.length > 0;
+  // A search that finds nothing, with no shorter one to offer (#6927): the kinds of site holding designs, counted with
+  // the theme and On this computer kept and the search left out, since that is what browsing one shows.
+  const elsewhere = !!query.trim() && !!recovery && !recovery.checking && shorter.length === 0;
+  const browsable = useMemo(() => galleryFacetCounts(designs, { type: null, theme, matches: null }).kinds, [designs, theme]);
+  const browseKinds = gallerySiteTypes(designs).filter((id) => browsable.get(id));
   // A choice that would leave no design is listed, and says so, but isn't chosen (the one chosen always can be).
   const kindOptions = [
     { value: '', label: 'Any kind of site', status: designCount(counts.kinds.get(null) ?? 0) },
-    ...types.map((id) => {
+    // With the kind browsed from an empty search (#6927), which may be one the filter leaves out.
+    ...(type && !types.includes(type) ? [...types, type] : types).map((id) => {
       const n = counts.kinds.get(id) ?? 0;
       return !n && type !== id
         ? { value: id as string, label: t(`siteType.${id}`), detail: 'No matches', disabled: true }
@@ -911,7 +994,7 @@ export function DesignGallery({
                 query={query}
                 onQuery={onQuery}
                 suggestions={suggestions}
-                placeholder="Try bakery, plumber or wedding"
+                placeholder="Search designs"
                 controls={`${uid}-designs`}
                 searchRef={searchRef}
               />
@@ -1021,11 +1104,27 @@ export function DesignGallery({
         empty={whole === 0}
       />
       <div className="sr-only" role="status">
-        {notice && narrowed && !searching ? `${countText} found.` : ''}
+        {notice && narrowed && !searching ? `${countText} found.${shorterText ? ` ${shorterText}` : ''}` : ''}
       </div>
       <span className="sr-only" id={`${uid}-opens-preview`}>
         {t('designs.opensPreview')}
       </span>
+      {/* The search set aside to browse a kind of site (#6927) is kept, one press from coming back. */}
+      {recovery?.aside && !query && (
+        <div className="np-set-aside">
+          <span>Browsing without your search for “{recovery.aside}”.</span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              recovery.restore();
+              searchRef.current?.focus();
+            }}
+          >
+            Restore search
+          </button>
+        </div>
+      )}
       {found.length > 0 ? (
         <DesignGrid
           grid={grid}
@@ -1037,47 +1136,50 @@ export function DesignGallery({
           id={`${uid}-designs`}
         >
           {(d, i) => (
-            <DesignCard
-              theme={d.theme}
-              starter={d.kit.id}
-              variation={d.kit.variation}
-              className="design-card"
-              data-design={d.key}
-              aria-labelledby={`${uid}-${i}-name`}
-              aria-describedby={[
-                marks.fresh && fresh?.has(d.key) ? `${uid}-${i}-new` : '',
-                `${uid}-${i}-theme`,
-                showcase ? `${uid}-${i}-about ${uid}-${i}-styles` : '',
-                // The visible Preview cue is hidden from a screen reader, so what a card does is said as Home's cards say it.
-                `${uid}-opens-preview`
-              ]
-                .filter(Boolean)
-                .join(' ')}
-              onClick={() => onOpen(d)}
-              // A key held down on what focus came from (Show all designs) doesn't open the card focus moved to.
-              onKeyDown={(e) => {
-                if (e.repeat && e.key === 'Enter') e.preventDefault();
-              }}
-            >
-              {marks.fresh && fresh?.has(d.key) && <CoverNew id={`${uid}-${i}-new`} />}
-              <span className="design-copy">
-                {/* What a click does, beside the name, as Home's cards say it: a card opens a preview, it makes nothing. */}
-                <span className="design-name-row">
-                  <DesignName name={d.kit.name} id={`${uid}-${i}-name`} newId={`${uid}-${i}-new`} />
-                  <span className="design-go" aria-hidden="true">
-                    <span className="design-go-label">{t('designs.preview')}</span>
-                    <ArrowRight />
+            <>
+              <DesignCard
+                theme={d.theme}
+                starter={d.kit.id}
+                variation={d.kit.variation}
+                className="design-card"
+                data-design={d.key}
+                aria-labelledby={`${uid}-${i}-name`}
+                aria-describedby={[
+                  marks.fresh && fresh?.has(d.key) ? `${uid}-${i}-new` : '',
+                  `${uid}-${i}-theme`,
+                  showcase ? `${uid}-${i}-about ${uid}-${i}-styles` : '',
+                  // The visible Preview cue is hidden from a screen reader, so what a card does is said as Home's cards say it.
+                  `${uid}-opens-preview`
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                onClick={() => onOpen(d)}
+                // A key held down on what focus came from (Show all designs) doesn't open the card focus moved to.
+                onKeyDown={(e) => {
+                  if (e.repeat && e.key === 'Enter') e.preventDefault();
+                }}
+              >
+                {marks.fresh && fresh?.has(d.key) && <CoverNew id={`${uid}-${i}-new`} />}
+                <span className="design-copy">
+                  {/* What a click does, beside the name, as Home's cards say it: a card opens a preview, it makes nothing. */}
+                  <span className="design-name-row">
+                    <DesignName name={d.kit.name} id={`${uid}-${i}-name`} newId={`${uid}-${i}-new`} />
+                    <span className="design-go" aria-hidden="true">
+                      <span className="design-go-label">{t('designs.preview')}</span>
+                      <ArrowRight />
+                    </span>
                   </span>
+                  <ThemeLine theme={d.theme} id={`${uid}-${i}-theme`} mark={marks.installed} pages={d.kit.pages.length} />
+                  {showcase && d.kit.description && (
+                    <span className="design-about" id={`${uid}-${i}-about`}>
+                      {d.kit.description}
+                    </span>
+                  )}
+                  {showcase && <DesignStyles design={d} id={`${uid}-${i}-styles`} />}
                 </span>
-                <ThemeLine theme={d.theme} id={`${uid}-${i}-theme`} mark={marks.installed} pages={d.kit.pages.length} />
-                {showcase && d.kit.description && (
-                  <span className="design-about" id={`${uid}-${i}-about`}>
-                    {d.kit.description}
-                  </span>
-                )}
-                {showcase && <DesignStyles design={d} id={`${uid}-${i}-styles`} />}
-              </span>
-            </DesignCard>
+              </DesignCard>
+              {shortlist && <SaveToggle design={d} saved={shortlist.saved.has(d.key)} onToggle={() => shortlist.toggle(d)} />}
+            </>
           )}
         </DesignGrid>
       ) : searching ? (
@@ -1093,6 +1195,69 @@ export function DesignGallery({
             {query.trim() ? <> match “{query.trim()}”</> : null}
             {local ? ' on this computer' : ''}.
           </p>
+          {/* Some of the words find designs (#6818): each search offered names the words it keeps and leaves out, and
+              keeps the filters, so what it finds is said for what it is, never as a match for the words left out. */}
+          {shorter.length > 0 && (
+            <div className="np-empty-shorter">
+              <p className="np-empty-hint" id={`${uid}-shorter`}>
+                {shorterText}
+              </p>
+              <div className="np-empty-actions">
+                {shorter.map((s) => (
+                  <button
+                    key={s.query}
+                    type="button"
+                    className="btn"
+                    aria-describedby={shorter.length === 1 ? `${uid}-shorter` : undefined}
+                    onClick={() => {
+                      // Focus goes back to the search, which now holds the words chosen, as the designs it finds come.
+                      onQuery(s.query);
+                      searchRef.current?.focus();
+                    }}
+                  >
+                    Search for “{s.query}”{shorter.length > 1 && ' '}
+                    {shorter.length > 1 && (
+                      <span className="np-empty-count">{`${designCount(s.count)}, without ${quoted(s.dropped)}`}</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {elsewhere && (
+            <div className="np-empty-elsewhere">
+              <p className="np-empty-hint">
+                A design’s words and photos are replaced with your own, so one made for a different business is a fair starting point.
+              </p>
+              {browseKinds.length > 0 && (
+                <div className="np-empty-kinds" role="group" aria-labelledby={`${uid}-browse`}>
+                  <p className="np-empty-hint" id={`${uid}-browse`}>
+                    Browse by kind of site
+                  </p>
+                  <div className="np-empty-actions">
+                    {browseKinds.map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className="btn"
+                        onClick={() => {
+                          recovery.browse(id);
+                          searchRef.current?.focus();
+                        }}
+                      >
+                        {t(`siteType.${id}`)} <span className="np-empty-count">{designCount(browsable.get(id)!)}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {onAskForDesigns && (
+                <button type="button" className="btn" onClick={() => onAskForDesigns(query.trim())}>
+                  <Sparkles aria-hidden="true" /> Ask AI for designs
+                </button>
+              )}
+            </div>
+          )}
           <div className="np-empty-actions">
             {/* Only On this computer taken off: the kind, theme and search chosen stay, now over every design. */}
             {local && (type || theme || query.trim()) && (
@@ -1265,7 +1430,8 @@ export function DesignPreview({
   blankAs,
   place,
   onPlace,
-  openOn
+  openOn,
+  steps
 }: {
   theme: DesignTheme;
   starter: StarterId;
@@ -1315,6 +1481,9 @@ export function DesignPreview({
    *  page and device it was left on. Without them the preview keeps its own. */
   place?: PreviewPlace;
   onPlace?: (place: PreviewPlace) => void;
+  /** Where the design stands among the results it was opened from, and the way to the ones either side (#6988): absent,
+   *  there are no others to go to. */
+  steps?: { position: number; count: number; onPrevious?: () => void; onNext?: () => void };
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const { t } = useI18n('welcome');
@@ -1697,8 +1866,15 @@ export function DesignPreview({
           : 'Once downloaded, it stays on this computer for later projects.'}
     </p>
   );
+  // The blank site's picture is hidden from a screen reader: what it shows is said to one in words.
+  const blankSaid = blank ? blankDescription(theme.id, drawnIn) : null;
   const stage = (
     <div className="np-stage">
+      {blankSaid && (
+        <p id={`${uid}-blank-said`} className="sr-only">
+          {blankSaid}
+        </p>
+      )}
       {staged ? (
         // Keyed by the design and its style, so another's pages are shown at once, never held under its name.
         <KitStage
@@ -1826,6 +2002,51 @@ export function DesignPreview({
     const style = was.style ? styleGroup.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]') : null;
     (style ?? headingRef.current)?.focus();
   }, [aside, headingRef]);
+  // Said once a step has been taken, whichever control the focus is on: not as a preview opens, whose name is read then.
+  const [stepped, setStepped] = useState(false);
+  const step = (by: 1 | -1) => {
+    const go = by > 0 ? steps?.onNext : steps?.onPrevious;
+    if (!go) return;
+    setStepped(true);
+    go();
+  };
+  // Arrows step from the design's name, where a preview opens, and from the steps themselves. Everywhere else in the
+  // preview they are another control's: the page, the device, the styles, a page that scrolls.
+  const stepsRef = useRef<HTMLDivElement>(null);
+  const onStepKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!steps || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.target !== headingRef.current && !stepsRef.current?.contains(e.target as Node)) return;
+    const by = rowStep(e.key, e.currentTarget);
+    if (!by) return;
+    e.preventDefault();
+    if (!e.repeat) step(by);
+  };
+  // The steps gone (the other results no longer on offer) under the focus: it goes to the design's name.
+  const stepping = !!steps;
+  useLayoutEffect(() => {
+    if (stepping) return;
+    const was = held.current?.el;
+    const doc = rootRef.current?.ownerDocument;
+    if (was && !was.isConnected && doc && (!doc.activeElement || doc.activeElement === doc.body)) headingRef.current?.focus();
+  }, [stepping, headingRef]);
+  const stepButton = (label: string, by: 1 | -1, go: (() => void) | undefined) => (
+    <Tooltip label={label}>
+      {/* At either end it stays in place and focusable, unavailable (Tooltip.tsx), so the focus keeps its place. */}
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label={label}
+        disabled={!go}
+        // A key held down takes one step.
+        onKeyDown={(e) => {
+          if (e.repeat && e.key === 'Enter') e.preventDefault();
+        }}
+        onClick={() => step(by)}
+      >
+        {by > 0 ? <ChevronRight aria-hidden="true" /> : <ChevronLeft aria-hidden="true" />}
+      </button>
+    </Tooltip>
+  );
   return (
     <div
       className="np-preview"
@@ -1834,6 +2055,7 @@ export function DesignPreview({
       onFocus={(e) => {
         held.current = { el: e.target, style: !!styleGroup.current?.contains(e.target) };
       }}
+      onKeyDown={onStepKey}
     >
       <div
         ref={barRef}
@@ -1843,8 +2065,38 @@ export function DesignPreview({
       >
         <div className="np-stage-start">
           {actions?.leading && <span className="np-stage-actions no-drag">{actions.leading}</span>}
+          {/* Before the name, so a longer name or another design's pages never move them from under the pointer. */}
+          {steps && (
+            <div
+              ref={stepsRef}
+              id={`${uid}-steps`}
+              className="np-stage-steps no-drag"
+              role="group"
+              aria-label={t('designs.position', { position: steps.position, total: steps.count })}
+            >
+              {stepButton(t('designs.previous'), -1, steps.onPrevious)}
+              <span
+                className="np-stage-position"
+                aria-hidden="true"
+                data-most={t('designs.place', { position: steps.count, total: steps.count })}
+              >
+                <span>{t('designs.place', { position: steps.position, total: steps.count })}</span>
+              </span>
+              {stepButton(t('designs.next'), 1, steps.onNext)}
+            </div>
+          )}
+          {steps && (
+            <span className="sr-only" role="status">
+              {stepped ? t('designs.stepped', { design: name, theme: theme.name, position: steps.position, total: steps.count }) : ''}
+            </span>
+          )}
           <div className="np-stage-name">
-            <h3 ref={headingRef} tabIndex={-1} className="np-preview-title">
+            <h3
+              ref={headingRef}
+              tabIndex={-1}
+              className="np-preview-title"
+              aria-describedby={blankSaid ? `${uid}-blank-said` : steps ? `${uid}-steps` : undefined}
+            >
               {name}
             </h3>
             {/* Beside the panel, whether the theme is installed is said in its section there. */}
@@ -1877,7 +2129,6 @@ export function DesignPreview({
                 options={devices}
                 onChange={setDevice}
                 describedBy={devicesNote ? `${uid}-devices-note` : undefined}
-                ringed
               />
               {devicesNote && (
                 <span id={`${uid}-devices-note`} className="sr-only">

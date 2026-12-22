@@ -18,7 +18,7 @@ import { createServer } from 'node:http';
 import { isAbsolute, join, resolve } from 'node:path';
 import { chromium } from 'playwright';
 import sharp from 'sharp';
-import { MOD, answerChoosers, createProject, launch, scratch, showRightPanel } from '../harness.mjs';
+import { MOD, answerChoosers, createProject, launch, scratch, showRightPanel, showStylesSection } from '../harness.mjs';
 
 if (process.env.DESIGN_CAPTURE !== '1') {
   console.log('disclosures capture: set DESIGN_CAPTURE=1 to run');
@@ -597,7 +597,7 @@ await attempt('import-disclosure', async () => {
 
 // ---- 14. Site styles: the refused theme pack, with why it couldn't be loaded under a fold ----
 await attempt('ss-packs-refused', async () => {
-  await showRightPanel(win, 'styles');
+  await showStylesSection(win, 'tok-basics');
   const note = win.locator('#dock-panel-styles .ss-packs-refused').first();
   await note.waitFor({ timeout: 20000 });
   const whyFold = note.locator('details').first();
@@ -613,30 +613,15 @@ await attempt('ss-packs-refused', async () => {
   await openInspector();
 });
 
-// ---- 19. Site styles: whole-row folds, a colour's details and a text style ----
+// ---- 19. Site styles: a text style's whole-row fold (a colour's details are in its picker, #6742) ----
 /** Open the Styles section whose head reads `name` when it is closed, so its rows are on screen. */
 async function openStylesSection(name) {
   const head = win.locator('#dock-panel-styles .section-head', { hasText: name }).first();
   if ((await head.getAttribute('aria-expanded')) === 'false') await head.click();
   await pause(300);
 }
-await attempt(['ss-color-row', 'ss-text-row'], async () => {
+await attempt(['ss-text-row'], async () => {
   await showRightPanel(win, 'styles');
-  await openStylesSection(/^Colou?rs/);
-  const color = win
-    .locator('#dock-panel-styles .ss-color[data-token-id]')
-    .filter({ has: win.locator('.ss-disclose') })
-    .first();
-  await color.waitFor({ timeout: 20000 });
-  const colorToggle = color.locator('.ss-disclose');
-  await fold('ss-color-row', {
-    fold: color,
-    toggle: colorToggle,
-    isOpen: async () => (await colorToggle.getAttribute('aria-expanded')) === 'true',
-    content: win.locator(`[id="${await colorToggle.getAttribute('aria-controls')}"]`),
-    context: color.locator('xpath=..')
-  });
-  await colorToggle.click();
   await openStylesSection(/^Text/);
   const text = win.locator('#dock-panel-styles .ss-text-head').first();
   await text.waitFor({ timeout: 20000 });

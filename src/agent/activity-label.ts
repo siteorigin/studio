@@ -214,6 +214,8 @@ const LABELS: { [K in ToolName]: (args: Args, ctx: LabelContext) => string } = {
     const name = typeof a.definitionId === 'string' ? componentName(state, a.definitionId) : text(a.name, 60);
     return name ? `Having a frontier model write the ${name} code` : 'Having a frontier model write component code';
   },
+  // A question a hosted run asks a frontier model (frontier-consult.ts).
+  consult_frontier: () => 'Asking a frontier model for advice',
   import_remote_image: (a) => {
     // Its site alone: an address can be long, and can hold more than its name.
     const host = typeof a.url === 'string' && URL.canParse(a.url) ? text(new URL(a.url).hostname, 60) : '';
@@ -311,6 +313,10 @@ const LABELS: { [K in ToolName]: (args: Args, ctx: LabelContext) => string } = {
   list_notes: () => 'Reading the pinned notes',
   pin_note: () => 'Pinning a note',
   resolve_notes: () => 'Resolving pinned notes',
+  rewrite_page_copy: () => 'Rewriting page text',
+  edit_section: () => 'Editing a section',
+  add_section: () => 'Adding a section',
+  move_section: () => 'Moving a section',
   upsert_page_with_sections: (a) => (text(a.title) ? `Building the ${text(a.title)} page` : 'Building a page'),
   update_site_brand: () => 'Updating the site brand',
   update_page_seo: (a, { state }) => `Updating search settings for ${pageTitle(state, a.pageId) ?? 'a page'}`,
@@ -472,6 +478,9 @@ const LABELS: { [K in ToolName]: (args: Args, ctx: LabelContext) => string } = {
     const what = n === 1 ? 'the latest change' : `the latest ${n} changes`;
     return a.direction === 'redo' ? `Redoing ${what.replace('latest', 'latest undone')}` : `Undoing ${what}`;
   },
+  set_selected_button: () => 'Linking a button',
+  stack_selected_grid: () => 'Stacking the selected grid',
+  set_selected_colors: () => 'Changing the section colors',
   set_selected_style: () => 'Styling the selection',
   set_selected_text: () => 'Changing the selected text',
   update_selected_props: () => 'Updating the selection',

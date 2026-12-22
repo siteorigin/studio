@@ -188,8 +188,21 @@ export function Canvas() {
   const { keepAddFocus, reorder, insertDrop, imageDrop, adding } = drops;
   const { boardShown, studioDef, studioScheme, themeShown, initialSrc, leavingFrame } = load;
   const { scrollView, size, measureScrollView } = pane;
-  const { formsShown, forms, shownForms, practice, setPractice, lastSend, liveRequest, liveTest, practiceFolded, setPracticeFolded } =
-    sends;
+  const {
+    formsShown,
+    forms,
+    shownForms,
+    practice,
+    setPractice,
+    lastSend,
+    liveRequest,
+    liveTest,
+    practiceFolded,
+    setPracticeFolded,
+    marked,
+    markForm,
+    practiceAside
+  } = sends;
   const { foot, footRef, practiceMax, footRoom } = bars;
   const { elided, addressOpen, address } = visitor;
   const { measureLabels, measureEmptyCard, labelW, editScope, layoutSaid, layoutBand, frameH, nudge } = layout;
@@ -328,6 +341,7 @@ export function Canvas() {
               outlines={outlines}
               controls={controls}
               strip={strip}
+              hovers={hovers}
             />
           </div>
           {frameNode}
@@ -436,6 +450,9 @@ export function Canvas() {
             onFold={setPracticeFolded}
             maxHeight={practiceMax}
             previewOrigin={origin}
+            marked={marked}
+            onMark={markForm}
+            aside={practiceAside}
           />
         )}
         <AiAtWorkCard ai={ai} bars={bars} />

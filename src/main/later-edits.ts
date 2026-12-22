@@ -1,11 +1,12 @@
-import { entryAuthorIds, entryByline } from '@shared/authors';
+import { entryAuthorIds, entryByline, projectAuthors } from '@shared/authors';
 import { createHash } from 'node:crypto';
 import { publishedState, websiteRedirects } from '@engine/published-state';
-import { eachStateDay } from '@shared/generation-day';
+import { eachStateDay, inGenerationDay } from '@shared/generation-day';
 import { holderName } from '@shared/redirects';
 import { holdingMode } from '@shared/site-visibility';
+import { runsOnNode } from '@shared/deploy-target';
 import type { UnexportedChanges, WebsiteChanges } from '@shared/api';
-import type { AssetRecord, CollectionDoc, ComponentDefinition, ProjectState } from '@shared/types';
+import type { AssetRecord, AuthorProfile, CollectionDoc, ComponentDefinition, EntryDoc, ProjectState } from '@shared/types';
 import type { EndpointDigest } from './project/endpoints';
 
 /**
@@ -31,6 +32,8 @@ export interface PrintedPart {
   c?: string;
   /** A font, which the website's styles offer whether or not anything uses it (shared/fonts). */
   f?: true;
+  /** Said of the site's part: visitors got the holding page (Coming soon or Maintenance) in place of the pages and entries. */
+  held?: true;
 }
 
 /** Digests of documents already worked out, by the document: an edit makes a new one, so unchanged parts are never read twice. */
@@ -88,12 +91,35 @@ const assetPart = ({
 /** A collection's settings as their part: without who new posts are credited to (#4327), which no page shows. */
 const settingsPart = ({ defaultAuthorId: _defaultAuthorId, ...own }: CollectionDoc) => (void _defaultAuthorId, own);
 
+/** What an entry's pages and its author's archive say of an author it credits besides the name, which its byline has. */
+const creditPart = ({ name: _name, retired: _retired, imported: _imported, ...shown }: AuthorProfile) => (
+  void [_name, _retired, _imported],
+  shown
+);
+
+/** The authors of the directory `entry` credits, as its pages show them (creditPart). */
+function creditParts(state: ProjectState, entry: EntryDoc): unknown[] {
+  const authors = projectAuthors(state);
+  return entryAuthorIds(entry).flatMap((id) => (Object.hasOwn(authors, id) ? [creditPart(authors[id])] : []));
+}
+
 /** Kept for each state on one day, while its scheduled entries stay as they are on the website (#5504): one whose time comes is in it. */
 const prints = eachStateDay<WebsitePrint>();
 
 /** The print of the website `state` would build now (see WebsitePrint). */
 export function websitePrint(state: ProjectState): WebsitePrint {
   return prints(state, () => printOf(state));
+}
+
+/** Each state's print for the last day and moment asked (websitePrintFor), so asking again never puts out the one for now. */
+const printsThen = new WeakMap<ProjectState, { day: string; at: number; print: WebsitePrint }>();
+
+/** The print of the website `state` would build for `day` and the moment `at`: a preview's (#6977), as publishing it live builds it. */
+export function websitePrintFor(state: ProjectState, day: string, at: number): WebsitePrint {
+  let hit = printsThen.get(state);
+  if (hit?.day !== day || hit.at !== at)
+    printsThen.set(state, (hit = { day, at, print: inGenerationDay(day, () => websitePrint(state), at) }));
+  return hit.print;
 }
 
 function printOf(state: ProjectState): WebsitePrint {
@@ -113,8 +139,11 @@ function printOf(state: ProjectState): WebsitePrint {
     };
     for (const [eid, entry] of Object.entries(entries ?? {}))
       print[`entry:${eid}`] = {
-        // An entry crediting an author of the directory reads their name now (#4327): renamed, its page reads otherwise.
-        h: entryAuthorIds(entry).length ? digest(JSON.stringify([entry, entryByline(live, entry)])) : digest(entry),
+        // An entry crediting an author of the directory reads their name and profile now (#4327, #4333): either changed,
+        // its page or their archive reads otherwise.
+        h: entryAuthorIds(entry).length
+          ? digest(JSON.stringify([entry, entryByline(live, entry), creditParts(live, entry)]))
+          : digest(entry),
         n: typeof entry?.title === 'string' ? entry.title : eid,
         c: cid
       };
@@ -126,12 +155,18 @@ function printOf(state: ProjectState): WebsitePrint {
   // publishedState works them out only once the site has a draft, so a first draft made meanwhile would otherwise
   // change how the same ones read.
   // Nor the sample shop (#5045), which only the editor shows: changing it changes nothing of the website's.
-  const { shell, redirects: _redirects, shopSamples: _samples, ...site } = live.site;
+  // A site made static again says so where it once said nothing, and builds the same: only Node.js is told apart.
+  const { shell, redirects: _redirects, shopSamples: _samples, deployTarget: _target, ...site } = live.site;
   void _redirects;
   void _samples;
+  void _target;
   print.header = { h: digest(shell.header) };
   print.footer = { h: digest(shell.footer) };
-  print.site = { h: digest(JSON.stringify({ ...site, redirects: state.site.redirects ?? [] })) };
+  const target = runsOnNode(live.site) ? { deployTarget: 'node' } : {};
+  print.site = {
+    h: digest(JSON.stringify({ ...site, ...target, redirects: state.site.redirects ?? [] })),
+    ...(holdingMode(state.site) ? { held: true as const } : {})
+  };
   print.styles = { h: digest(JSON.stringify({ tokens: live.tokens, themeLock: live.themeLock })) };
   const { assets, ...library } = live.assets;
   print.library = { h: digest(JSON.stringify(library)) };
@@ -163,7 +198,7 @@ const TAKEN = 'taken:';
 
 /** A print without what only follows from the rest of it and the day: what tells whether two prints are of the same project. */
 export const websiteParts = (print: WebsitePrint): WebsitePrint =>
-  Object.fromEntries(Object.entries(print).filter(([key]) => !key.startsWith(TAKEN)));
+  Object.fromEntries(Object.entries(print).flatMap(([key, { held: _held, ...part }]) => (key.startsWith(TAKEN) ? [] : [[key, part]])));
 
 const ENDPOINT = 'endpoint:';
 
@@ -199,6 +234,23 @@ export function changedParts(then: WebsitePrint, now: WebsitePrint): string[] {
     if (key.startsWith('asset:') ? asset(a, b) : a?.h !== b?.h) changed.push(key);
   }
   return changed;
+}
+
+/**
+ * A digest of a delivered website's print, for telling whether an earlier export still has the website as it is now
+ * (#6865) without keeping its whole print: the same for two prints changedParts finds no change between. Library files
+ * count by content once the website uses them (a font always), as there; what a later export takes over, and the
+ * project's own endpoint files (read only while a website export is kept), are left to the latest website export's
+ * own comparison (unexportedChanges).
+ */
+export function websiteSum(print: WebsitePrint): string {
+  const hash = createHash('sha256');
+  for (const key of Object.keys(print).sort()) {
+    const part = print[key];
+    if (key.startsWith(TAKEN) || key.startsWith(ENDPOINT) || (key.startsWith('asset:') && !part.f)) continue;
+    hash.update(`${key}\n${part.h}\n`);
+  }
+  return hash.digest('base64').slice(0, 22);
 }
 
 /**
@@ -243,7 +295,7 @@ export function unexportedChanges(then: WebsitePrint, now: WebsitePrint): Websit
         ...(!has.has(route) ? { removed: true as const } : !had.has(route) ? { added: true as const } : {})
       });
   }
-  return { pages, entries, shared };
+  return { pages, entries, shared, ...(then.site?.held ? { wasHeld: true as const } : {}) };
 }
 
 /**

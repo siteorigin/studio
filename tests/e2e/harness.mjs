@@ -1,8 +1,8 @@
 // Shared setup for the end-to-end scripts: scratch folders, launching the built app, the platform
 // shortcut modifier and polling assertions.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { execFile, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { desktopInMain, findMenuNode, invokeMenuInMain, menuTreeInMain } from '../driver/desktop.ts';
@@ -11,6 +11,33 @@ import { previewLocatorPoint } from '../driver/act.ts';
 
 /** The primary shortcut modifier: Cmd on macOS, Ctrl on Windows and Linux. */
 export const MOD = process.platform === 'darwin' ? 'Meta' : 'Control';
+
+/** Run the local tsx CLI directly. The Windows shell otherwise splits a theme's file name at the first space. */
+export function studioThemeFile(work, version = '1.0.0', look = '') {
+  const file = join(work, `Studio ${version}.sopack`);
+  const cli = join('node_modules', 'tsx', 'dist', 'cli.mjs');
+  const made = spawnSync(
+    process.execPath,
+    [cli, '--tsconfig', 'tsconfig.node.json', 'tests/e2e/fixtures/data-theme.ts', file, 'studio', 'Studio', version, look],
+    { encoding: 'utf8', windowsHide: true, timeout: 120000 }
+  );
+  assert.equal(made.status, 0, `Studio ${version} is made: ${made.error?.message ?? made.stderr}`);
+  return file;
+}
+
+/** Make a ZIP independently of the app. Windows ships bsdtar, which picks ZIP from the extension with -a. */
+export function zipFixture(dir, file) {
+  const windows = process.platform === 'win32';
+  const result = spawnSync(windows ? 'tar.exe' : 'zip', windows ? ['-acf', file, ...readdirSync(dir)] : ['-rq', file, '.'], {
+    cwd: dir,
+    windowsHide: true,
+    encoding: 'utf8'
+  });
+  if (!windows && result.error?.code === 'ENOENT') return false;
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, `making the ZIP file: ${result.stderr}`);
+  return true;
+}
 
 /**
  * Scratch folders for one script run. WORK is a fresh folder created for this run inside $WORK (or the OS
@@ -133,6 +160,11 @@ export async function createProject(win, opts) {
   }
   // The selection bridge loads after hydration; clicks before it is ready are lost.
   await frame.locator('html[data-so-editing]').waitFor({ state: 'attached', timeout: 30000 });
+  // The starter's picture can still cover an inert frame when the bridge first answers. Let Chromium paint
+  // the live frame before sending input, or a real click can land on the iframe element instead of its page.
+  await win
+    .locator('.canvas[data-frame="ready"] .frame-wrap:not([inert]) iframe')
+    .evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))), undefined, { timeout: 30000 });
   return frame;
 }
 
@@ -204,12 +236,21 @@ export function processCommands() {
 export const processesNaming = async (dir) =>
   [...(await processCommands())].filter(([, c]) => c.includes(dir)).map(([pid, c]) => `${pid} ${c}`);
 
+/** At laptop Fit sizes the canvas hides handles that would cover neighbouring text (#5922). */
+export async function zoomForHandles(win, zoom) {
+  await win.locator('.toolbar .zoom-btn').click();
+  await win.getByRole('menuitemradio', { name: '75%' }).click();
+  await eventually(async () => assert.ok(Math.abs((await zoom()) - 0.75) < 0.001));
+}
+
 /** Aim within the scaled preview. Playwright's locator actions omit the canvas scale across the process boundary. */
 export async function previewPoint(win, locator, position = null) {
   const iframe = win.locator('.frame-box iframe');
   let attempts = 0;
   return eventually(async () => {
-    const point = await previewLocatorPoint(iframe, locator, position, !position && attempts++ === 1);
+    // A late scroll restoration can put the heading back under a sticky header after we have centred it.
+    // Keep checking the actual hit, centring again on a miss unless an exact position was requested.
+    const point = await previewLocatorPoint(iframe, locator, position, !position && attempts++ > 0);
     assert.ok(point, `Preview target is not under the pointer: ${locator}`);
     return point;
   });
@@ -291,6 +332,20 @@ export async function showRightPanel(win, view) {
   const button = win.locator(`.rail-right [data-rail="${view}"]`);
   if ((await button.getAttribute('aria-pressed')) !== 'true') await button.click();
   await win.locator(`#dock-panel-${view}`).waitFor();
+}
+
+/**
+ * Shows one section of Site styles (`tok-basics`, `tok-color`, …), as a person would (#6719): the panel itself first,
+ * then, unless that section already shows, back to the list of kinds of style and its row there.
+ */
+export async function showStylesSection(win, id) {
+  await showRightPanel(win, 'styles');
+  const section = win.locator(`#dock-panel-styles #site-styles-section-${id}`);
+  if (await section.isVisible()) return;
+  const back = win.locator('#dock-panel-styles .ss-section:not([hidden]) .ss-back');
+  if (await back.count()) await back.click();
+  await win.locator(`#dock-panel-styles #site-styles-row-${id}`).click();
+  await section.waitFor();
 }
 
 /** A script that works in the Inspector shows it first, as a person would. */

@@ -572,6 +572,8 @@ describe.skipIf(!browserInstalled)('New project’s gallery and naming step (#49
     // A search at any number of designs (#5146): focus starts in it, over the catalogue's default first.
     await expect.poll(focused).toBe('Search theme designs');
     expect(await page.getByRole('combobox', { name: 'Search theme designs' }).count()).toBe(1);
+    // The field names no example word: whatever themes and filters are on, none is sure to find a design (#6834).
+    expect(await page.getByRole('combobox', { name: 'Search theme designs' }).getAttribute('placeholder')).toBe('Search designs');
     // The Sort's orders, read from its list (once focus has been seen to start in the search).
     await sortFacet().click();
     expect(await page.getByRole('listbox', { name: 'Sort' }).locator('.option-select-name').allInnerTexts()).toEqual(['Hot', 'Name']);
@@ -610,6 +612,15 @@ describe.skipIf(!browserInstalled)('New project’s gallery and naming step (#49
     await search.fill('no such design');
     await expect.poll(cards).toEqual([]);
     expect(await page.getByText('No designs match “no such design”.').count()).toBe(1);
+    // With no shorter search, the kinds of site that hold designs keep what was typed (#6927). New project has no
+    // design finder to ask.
+    await search.fill('qqqa');
+    expect(await page.getByRole('button', { name: 'Ask AI for designs' }).count()).toBe(0);
+    await page.getByRole('button', { name: /^Places to eat, stay and visit \d/ }).press('Enter');
+    await expect.poll(() => shown('kind')).toBe('Places to eat, stay and visit');
+    await page.getByRole('button', { name: 'Restore search' }).click();
+    expect(await search.inputValue()).toBe('qqqa');
+    await expect.poll(cards).toEqual([]);
     await page.getByRole('button', { name: 'Show all designs' }).click();
     await expect.poll(cards).toHaveLength(kitNames.length + 2 + MORE.length);
     // A theme narrows them to its own, and All themes shows them all again.
@@ -659,8 +670,8 @@ describe.skipIf(!browserInstalled)('New project’s gallery and naming step (#49
     expect(layout.rows).toBeGreaterThan(1);
   });
 
-  it('keeps its 960px dialog’s card pictures a desktop screen’s 16:10, and a drawn preview as large as its stage fits it (#5142, #5147, #5152)', async () => {
-    await open();
+  it('keeps its 960px dialog’s card pictures a desktop screen’s 16:10, the blank page as large as its stage fits it, and the drawn showcase a card’s size (#5142, #5147, #5152, #6759)', async () => {
+    await open({ dev: true });
     const arts = await page.evaluate<{ width: number; height: number }[]>(
       `[...document.querySelectorAll('.design-card')].map((c) => { const r = c.firstElementChild.getBoundingClientRect(); return { width: r.width, height: r.height }; })`
     );
@@ -669,22 +680,25 @@ describe.skipIf(!browserInstalled)('New project’s gallery and naming step (#49
       expect(a.width).toBeGreaterThan(200);
       expect(Math.abs(a.height - (a.width * 10) / 16)).toBeLessThan(0.5);
     }
-    await page.getByRole('button', { name: 'Start from a blank site' }).click();
-    await page.getByRole('heading', { name: 'Blank site' }).waitFor();
-    const preview = await page.evaluate<{
-      width: number;
-      height: number;
-      stageWidth: number;
-      stageHeight: number;
-      above: number;
-      below: number;
-      sideways: boolean;
-    }>(`(() => {
+    const staged = () =>
+      page.evaluate<{
+        drawn: number;
+        width: number;
+        height: number;
+        stageWidth: number;
+        stageHeight: number;
+        above: number;
+        below: number;
+        sideways: boolean;
+      }>(`(() => {
       const stage = document.querySelector('.np-stage');
       const room = stage.getBoundingClientRect();
-      const box = stage.firstElementChild.getBoundingClientRect();
+      // The picture: the only thing on the stage but what it shows said in words, for a screen reader.
+      const drawn = [...stage.children].filter((c) => !c.classList.contains('sr-only'));
+      const box = drawn[0].getBoundingClientRect();
       const body = document.querySelector('.modal-body');
       return {
+        drawn: drawn.length,
         width: box.width,
         height: box.height,
         stageWidth: stage.clientWidth,
@@ -694,12 +708,27 @@ describe.skipIf(!browserInstalled)('New project’s gallery and naming step (#49
         sideways: body.scrollWidth > body.clientWidth
       };
     })()`);
-    // A drawn page is a card's picture (#5209): a card's size, in the middle of the stage, never stretched over it.
-    expect(preview.width).toBeCloseTo(300, 0);
-    expect(Math.abs(preview.height - preview.width / 1.6)).toBeLessThanOrEqual(1);
-    expect(preview.height).toBeLessThanOrEqual(preview.stageHeight + 1);
-    expect(Math.abs(preview.above - preview.below)).toBeLessThanOrEqual(2);
-    expect(preview.sideways).toBe(false);
+    const fits = (preview: Awaited<ReturnType<typeof staged>>) => {
+      expect(preview.drawn).toBe(1);
+      expect(Math.abs(preview.height - preview.width / 1.6)).toBeLessThanOrEqual(1);
+      expect(preview.height).toBeLessThanOrEqual(preview.stageHeight + 1);
+      expect(Math.abs(preview.above - preview.below)).toBeLessThanOrEqual(2);
+      expect(preview.sideways).toBe(false);
+    };
+    await page.getByRole('button', { name: 'Start from a blank site' }).click();
+    await page.getByRole('heading', { name: 'Blank site' }).waitFor();
+    // The blank site's one page fills the stage, so the room its first section goes in reads (#6759).
+    const blank = await staged();
+    fits(blank);
+    expect(blank.width).toBeCloseTo(Math.min(blank.stageWidth, blank.stageHeight * 1.6), 0);
+    expect(blank.width).toBeGreaterThan(400);
+    await page.getByRole('button', { name: 'Back to designs' }).click();
+    await page.getByRole('button', { name: 'Component showcase' }).click();
+    await page.getByRole('heading', { name: 'Component showcase' }).waitFor();
+    // Any other drawn page is a card's picture (#5209): a card's size, in the middle of the stage, never stretched over it.
+    const showcase = await staged();
+    fits(showcase);
+    expect(showcase.width).toBeCloseTo(300, 0);
   });
 
   it('brings the design’s details into view as they are opened, under the bar that stays at the top (#5216)', async () => {
@@ -859,7 +888,10 @@ describe.skipIf(!browserInstalled)('New project’s gallery and naming step (#49
     expect(await style.getByRole('radio', { name: 'Night' }).getAttribute('aria-checked')).toBe('true');
     expect(await chosenStyle('Night').count()).toBe(1);
     await expect.poll(alts).toEqual(['Café home on a desktop in night', 'Café home on a phone in night']);
-    expect((await calls('app.catalogueImage')).map((c) => c[1])).toEqual(expect.arrayContaining([HASH(15), HASH(16), HASH(17), HASH(18)]));
+    // Home's two as they are shown, and Menu's fetched behind them once the stage has been laid out.
+    await expect
+      .poll(async () => (await calls('app.catalogueImage')).map((c) => c[1]))
+      .toEqual(expect.arrayContaining([HASH(15), HASH(16), HASH(17), HASH(18)]));
     // Another page chosen stays chosen as the style changes back, in the theme's own style again, drawn from what the
     // stage fetched as it opened: nothing is asked for again.
     const asked = (await calls('app.catalogueImage')).length;
@@ -910,6 +942,301 @@ describe.skipIf(!browserInstalled)('New project’s gallery and naming step (#49
     await page.getByRole('heading', { name: 'Café' }).waitFor();
     expect(await page.locator('.np-stage .np-sheet').count()).toBe(0);
     await expect.poll(() => page.locator('.kit-stage-pane').count()).toBeGreaterThan(0);
+  });
+
+  describe('steps through the results from a preview (#6988)', () => {
+    // Three themes' designs one search finds, offered out of their names' order, and one it doesn't.
+    const inn = (id: string, name: string, n: number) =>
+      entry(id, `${name} House`, [{ id: 'site', name, types: ['hospitality'], tags: ['lodging'] }], n);
+    const INNS = [inn('third', 'Cedar', 21), inn('first', 'Alder', 22), inn('second', 'Birch', 23)];
+    /** `theme` with no picture of any page on a phone. */
+    const desktopOnly = (theme: ThemeCatalogueEntry): ThemeCatalogueEntry => ({
+      ...theme,
+      releases: theme.releases.map((r) => ({
+        ...r,
+        offers: { ...r.offers, covers: r.offers.covers!.filter((c) => c.viewport === 'desktop') }
+      }))
+    });
+    const search = () => page.getByRole('combobox', { name: 'Search theme designs' });
+    const steps = () => page.locator('.np-stage-steps');
+    const previous = () => page.getByRole('button', { name: 'Previous design' });
+    const next = () => page.getByRole('button', { name: 'Next design' });
+    const heading = (name: string) => page.getByRole('heading', { name, exact: true });
+    const focusedCard = () => page.locator('.design-card:focus strong').allInnerTexts();
+    const settled = () => page.evaluate('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+    const unavailable = (button: ReturnType<typeof next>) => button.getAttribute('aria-disabled');
+    const alts = () =>
+      page.evaluate<string[]>(
+        `[...document.querySelectorAll('.kit-stage-layer:not([data-hidden]) img')].map((i) => i.getAttribute('alt'))`
+      );
+    const find = async (themes: ThemeCatalogueEntry[]) => {
+      await open({ installed: [], catalogue: view([HARBOR, ...themes]) });
+      await search().fill('lodging');
+      await expect.poll(async () => (await cards()).length).toBe(3);
+      await choose(sortFacet(), 'Name');
+      await expect.poll(cards).toEqual(['Alder', 'Birch', 'Cedar']);
+    };
+
+    it('goes on to the next theme’s design in the gallery’s order, uses that one, and goes back to its card', async () => {
+      await find(INNS);
+      await card('Birch').click();
+      await heading('Birch').waitFor();
+      expect(await steps().getAttribute('aria-label')).toBe('Design 2 of 3');
+      expect(await page.locator('.np-stage-position > span').innerText()).toBe('2 of 3');
+      // On a phone, on another page and in another style: the phone goes along, the page and the style are Birch's own.
+      await device('Phone').click();
+      await page.getByRole('combobox', { name: 'Page' }).selectOption('menu');
+      await page.getByRole('radiogroup', { name: 'Style' }).getByRole('radio', { name: 'Night' }).click();
+      await expect.poll(alts).toEqual(['Birch menu on a phone in night']);
+      const at = await next().boundingBox();
+      const said = () => page.locator('.np-stage-start > [role="status"]').textContent();
+      expect(await said()).toBe('');
+      await previous().click();
+      await heading('Alder').waitFor();
+      expect(await page.locator('.np-stage-position > span').innerText()).toBe('1 of 3');
+      expect(await unavailable(previous())).toBe('true');
+      await next().click();
+      await heading('Birch').waitFor();
+      await next().click();
+      await heading('Cedar').waitFor();
+      expect(await page.locator('.np-stage-position > span').innerText()).toBe('3 of 3');
+      expect(await steps().getAttribute('aria-label')).toBe('Design 3 of 3');
+      await expect.poll(alts).toEqual(['Cedar home on a phone']);
+      expect(await device('Phone').getAttribute('aria-checked')).toBe('true');
+      expect(await chosenStyle('Cedar House default').count()).toBe(1);
+      expect(await said()).toBe('Cedar from Cedar House, design 3 of 3');
+      // At the end, Next stays where it was, unavailable, with the focus still on it.
+      expect(await next().boundingBox()).toEqual(at);
+      expect(await unavailable(next())).toBe('true');
+      expect(await unavailable(previous())).toBeNull();
+      await expect.poll(focused).toBe('Next design');
+      await page.getByRole('button', { name: 'Use this design' }).click();
+      await page.locator('#new-project-name').waitFor();
+      expect(await page.locator('.np-summary-name').innerText()).toBe('Cedar');
+      // Back from naming the site finds it as it was, its steps included.
+      await page.getByRole('button', { name: 'Back', exact: true }).click();
+      await heading('Cedar').waitFor();
+      expect(await steps().getAttribute('aria-label')).toBe('Design 3 of 3');
+      await page.getByRole('button', { name: 'Back to designs' }).click();
+      await expect.poll(focusedCard).toEqual(['Cedar']);
+      expect(await search().inputValue()).toBe('lodging');
+      expect(await cards()).toEqual(['Alder', 'Birch', 'Cedar']);
+    });
+
+    it('steps by the arrow keys from the design’s name, and leaves them to the controls that use them', async () => {
+      await find(INNS);
+      await card('Birch').click();
+      await heading('Birch').waitFor();
+      await expect.poll(focused).toBe('Birch');
+      await page.keyboard.press('ArrowLeft');
+      await heading('Alder').waitFor();
+      // Stopped at the first.
+      await page.keyboard.press('ArrowLeft');
+      expect(await heading('Alder').count()).toBe(1);
+      await page.keyboard.press('ArrowRight');
+      await heading('Birch').waitFor();
+      await next().focus();
+      await page.keyboard.press('Enter');
+      await heading('Cedar').waitFor();
+      await page.keyboard.press('ArrowLeft');
+      await heading('Birch').waitFor();
+      // The device and the styles keep their own arrows.
+      await device('Desktop').focus();
+      await page.keyboard.press('ArrowRight');
+      expect(await device('Phone').getAttribute('aria-checked')).toBe('true');
+      await page.getByRole('radiogroup', { name: 'Style' }).getByRole('radio', { checked: true }).focus();
+      await page.keyboard.press('ArrowRight');
+      await expect.poll(() => chosenStyle('Night').count()).toBe(1);
+      expect(await heading('Birch').count()).toBe(1);
+    });
+
+    it('takes one step for a key held down, none with a modifier, and goes the way the arrows point right to left', async () => {
+      await find(INNS);
+      await card('Alder').click();
+      await heading('Alder').waitFor();
+      await expect.poll(focused).toBe('Alder');
+      await page.keyboard.press('Shift+ArrowRight');
+      await page.keyboard.press('Alt+ArrowRight');
+      await page.keyboard.down('ArrowRight');
+      await page.keyboard.down('ArrowRight');
+      await page.keyboard.up('ArrowRight');
+      await settled();
+      expect(await heading('Birch').count()).toBe(1);
+      await previous().click();
+      await heading('Alder').waitFor();
+      await next().focus();
+      await page.keyboard.down('Enter');
+      await page.keyboard.down('Enter');
+      await page.keyboard.up('Enter');
+      await settled();
+      expect(await heading('Birch').count()).toBe(1);
+      await page.evaluate(`document.documentElement.dir = 'rtl'`);
+      await page.keyboard.press('ArrowLeft');
+      await heading('Cedar').waitFor();
+      expect((await next().boundingBox())!.x).toBeLessThan((await previous().boundingBox())!.x);
+    });
+
+    it('follows a design of the same theme chosen in the preview while it is one of the results', async () => {
+      await open({ installed: [], catalogue: view([HARBOR, ...INNS]) });
+      await expect.poll(async () => (await cards()).length).toBe(5);
+      const more = (name: string) =>
+        page.getByRole('group', { name: 'More designs from Harbor' }).getByRole('button', { name, exact: true });
+      const order = await cards();
+      await card('Café').click();
+      await heading('Café').waitFor();
+      await details();
+      await more('Gallery').click();
+      await heading('Gallery').waitFor();
+      expect(await steps().getAttribute('aria-label')).toBe(`Design ${order.indexOf('Gallery') + 1} of 5`);
+      await page.getByRole('button', { name: 'Back to designs' }).click();
+      await expect.poll(focusedCard).toEqual(['Gallery']);
+      // One the search doesn't find has no steps, and Back goes to the card it was come to from.
+      await search().fill('coffee');
+      await expect.poll(cards).toEqual(['Café']);
+      await card('Café').click();
+      await details();
+      await more('Gallery').click();
+      await heading('Gallery').waitFor();
+      expect(await steps().count()).toBe(0);
+      await page.getByRole('button', { name: 'Back to designs' }).click();
+      await expect.poll(focusedCard).toEqual(['Café']);
+      // A blank site started from the gallery is come to from no results, nor are the designs chosen from it.
+      await search().fill('');
+      await expect.poll(async () => (await cards()).length).toBe(5);
+      await card('Café').click();
+      await steps().waitFor();
+      await page.getByRole('button', { name: 'Back to designs' }).click();
+      await page.getByRole('button', { name: /^Start from a blank site/ }).click();
+      await heading('Blank site').waitFor();
+      await details();
+      await page.locator('.np-more-card').first().click();
+      await heading('Blank site').waitFor({ state: 'detached' });
+      expect(await steps().count()).toBe(0);
+    });
+
+    /** The catalogue changed to `themes` under the preview, the search of it held until `window.__release()`. */
+    const change = async (themes: ThemeCatalogueEntry[], harbor = HARBOR) => {
+      await page.evaluate(`(() => {
+        const search = window.__search;
+        window.__search = (...args) => new Promise((done) => {
+          window.__release = () => { window.__search = search; window.__release = null; done(search(...args)); };
+        });
+        window.__view = ${JSON.stringify(view([harbor, ...themes]))};
+        window.__emit('theme-catalog:changed', window.__view);
+      })()`);
+      await expect.poll(() => page.evaluate('typeof window.__release')).toBe('function');
+    };
+
+    it('waits for a changed catalogue to be searched again, then steps only to what the search still finds', async () => {
+      await find(INNS);
+      await card('Alder').click();
+      await heading('Alder').waitFor();
+      await next().focus();
+      // Birch is no longer for lodging, and another theme's design is.
+      const changed = entry('second', 'Birch House', [{ id: 'site', name: 'Birch', types: ['hospitality'] }], 23);
+      await change([INNS[0], INNS[1], changed, inn('fourth', 'Aspen', 24)]);
+      expect(await unavailable(next())).toBe('true');
+      await expect.poll(focused).toBe('Next design');
+      await page.keyboard.press('Enter');
+      expect(await heading('Alder').count()).toBe(1);
+      await page.evaluate('window.__release()');
+      await expect.poll(() => steps().getAttribute('aria-label')).toBe('Design 1 of 2');
+      await next().click();
+      await heading('Cedar').waitFor();
+      // With every other result gone the steps go, and the focus on them goes to the design's name.
+      await previous().focus();
+      await change([INNS[0]]);
+      await page.evaluate('window.__release()');
+      await expect.poll(() => steps().count()).toBe(0);
+      await expect.poll(focused).toBe('Cedar');
+    });
+
+    it('goes back to the card opened when the design on show was none of the results, while they are searched again', async () => {
+      await open({ installed: [], catalogue: view([HARBOR, ...INNS]) });
+      await search().fill('coffee');
+      await expect.poll(cards).toEqual(['Café']);
+      await card('Café').click();
+      await details();
+      await page.getByRole('group', { name: 'More designs from Harbor' }).getByRole('button', { name: 'Gallery', exact: true }).click();
+      await heading('Gallery').waitFor();
+      await change(INNS);
+      await page.getByRole('button', { name: 'Back to designs' }).click();
+      await page.locator('.np-gallery[aria-busy="true"]').waitFor();
+      await page.evaluate('window.__release()');
+      await expect.poll(focusedCard).toEqual(['Café']);
+      // Once the search is known to find it too, Back goes to its own card.
+      await card('Café').click();
+      await details();
+      await page.getByRole('group', { name: 'More designs from Harbor' }).getByRole('button', { name: 'Gallery', exact: true }).click();
+      await heading('Gallery').waitFor();
+      const both = entry(
+        'harbor',
+        'Harbor',
+        [
+          { id: 'cafe', name: 'Café', types: ['hospitality'], tags: ['coffee'] },
+          { id: 'gallery', name: 'Gallery', types: ['portfolio'], tags: ['coffee'] }
+        ],
+        1
+      );
+      await change(INNS, both);
+      await page.evaluate('window.__release()');
+      await settled();
+      await page.getByRole('button', { name: 'Back to designs' }).click();
+      await expect.poll(cards).toEqual(['Café', 'Gallery']);
+      await expect.poll(focusedCard).toEqual(['Gallery']);
+    });
+
+    it('steps through a redesign in its own order, the theme chosen for it first', async () => {
+      await open({
+        installed: [],
+        catalogue: view(INNS),
+        props: { redesign: { themeId: 'second', opening: 'w1' } },
+        title: 'Redesign with another theme'
+      });
+      await expect.poll(async () => (await cards()).length).toBe(3);
+      const order = await cards();
+      expect(order[0]).toBe('Birch');
+      await card('Birch').click();
+      for (const name of order.slice(1)) {
+        await next().click();
+        await heading(name).waitFor();
+      }
+      expect(await unavailable(next())).toBe('true');
+    });
+
+    it('keeps the phone chosen past a design with no picture on one', async () => {
+      await find([INNS[0], INNS[1], desktopOnly(INNS[2])]);
+      await card('Alder').click();
+      await heading('Alder').waitFor();
+      await device('Phone').click();
+      await next().click();
+      await heading('Birch').waitFor();
+      await expect.poll(alts).toEqual(['Birch home on a desktop']);
+      await next().click();
+      await heading('Cedar').waitFor();
+      await expect.poll(alts).toEqual(['Cedar home on a phone']);
+    });
+
+    it('offers no steps from a lone result or a blank site', async () => {
+      await find(INNS);
+      await search().fill('Birch');
+      await expect.poll(cards).toEqual(['Birch']);
+      await card('Birch').click();
+      await heading('Birch').waitFor();
+      expect(await steps().count()).toBe(0);
+      await page.keyboard.press('ArrowRight');
+      expect(await heading('Birch').count()).toBe(1);
+      // A blank site, opened after a design that had them, is none of the results.
+      await page.getByRole('button', { name: 'Back to designs' }).click();
+      await search().fill('lodging');
+      await expect.poll(async () => (await cards()).length).toBe(3);
+      await card('Birch').click();
+      await steps().waitFor();
+      await details();
+      await page.getByRole('button', { name: 'Blank site', exact: true }).click();
+      await heading('Blank site').waitFor();
+      expect(await steps().count()).toBe(0);
+    });
   });
 
   it('redraws an installed design’s pages in the style chosen from what the catalogue lists of its release, and shows a style without covers by its specimen (#5133, #5209)', async () => {
@@ -1881,6 +2208,17 @@ describe.skipIf(!browserInstalled)('New project’s gallery and naming step (#49
       await page.getByRole('button', { name: 'Back to designs' }).click();
       await expect.poll(() => page.locator('.design-card:focus strong').allInnerTexts()).toEqual([name]);
       expect((await placed()).on).toContain(name);
+
+      // Stepped from it to designs whose cards are past those drawn round it (#6988): back on the last one's card.
+      await card(name).click();
+      const far = Number(name.slice(4)) + 40;
+      for (let n = far - 39; n <= far; n++) {
+        await page.getByRole('button', { name: 'Next design' }).click();
+        await page.getByRole('heading', { name: `Kit ${n}`, exact: true }).waitFor();
+      }
+      await page.getByRole('button', { name: 'Back to designs' }).click();
+      await expect.poll(() => page.locator('.design-card:focus strong').allInnerTexts()).toEqual([`Kit ${far}`]);
+      expect((await placed()).on).toContain(`Kit ${far}`);
     });
 
     it('asks main four at a time, and drops the asks of the cards scrolled past before they went out', async () => {
@@ -2179,5 +2517,278 @@ describe.skipIf(!browserInstalled)('New project’s gallery and naming step (#49
     await page.getByRole('textbox', { name: 'Site name' }).waitFor();
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await expect.poll(() => page.evaluate(`!!window.__closed`)).toBe(true);
+  });
+
+  describe('saved designs (#6987)', () => {
+    const saveOf = (name: string) => page.getByRole('button', { name: `Save ${name}`, exact: true });
+    const savedButton = () => page.getByRole('button', { name: /^Saved designs/ });
+    const tile = (name: string) => page.locator('.np-saved-list > li').filter({ has: page.locator('strong', { hasText: name }) });
+    const why = (name: string) => tile(name).locator('.np-saved-why').innerText();
+    const savedNames = () => page.locator('.np-saved-list strong').allInnerTexts();
+    const search = () => page.getByPlaceholder('Search designs');
+    /** Harbor's next release, in place of the one offered: the Café kit alone, and another style than Night. */
+    const harborNext: ThemeCatalogueEntry = {
+      ...HARBOR,
+      releases: [
+        {
+          ...HARBOR.releases[0],
+          version: '1.1.0',
+          digest: 'e'.repeat(64),
+          offers: {
+            ...HARBOR.releases[0].offers,
+            styleVariations: [{ id: 'dusk', name: 'Dusk', swatches: ['#402020'] }],
+            siteKits: HARBOR.releases[0].offers.siteKits.filter((k) => k.id === 'cafe'),
+            covers: HARBOR.releases[0].offers.covers.filter((c) => !c.variation)
+          }
+        }
+      ]
+    };
+
+    it('saves designs across two searches by pointer, keyboard and preview, and finds them once reopened, one kit gone', async () => {
+      await open({ catalogue: view([HARBOR, ...MORE]) });
+      expect(await savedButton().count()).toBe(0);
+      // Two kits of one theme in one search: the first by pointer, the second by keyboard.
+      await search().fill('harbor');
+      await expect.poll(cards).toEqual(expect.arrayContaining(['Café', 'Gallery']));
+      await expect.poll(async () => (await cards()).length).toBe(2);
+      await card('Café').hover();
+      const cafe = saveOf('Café from Harbor');
+      expect(await cafe.getAttribute('aria-pressed')).toBe('false');
+      await cafe.click();
+      expect(await cafe.getAttribute('aria-pressed')).toBe('true');
+      // Pressed again it is taken off, and the button to the saved designs goes with the last one.
+      await cafe.click();
+      expect(await cafe.getAttribute('aria-pressed')).toBe('false');
+      expect(await savedButton().count()).toBe(0);
+      await cafe.click();
+      await card('Gallery').focus();
+      await page.keyboard.press('Tab');
+      expect(await focused()).toBe('Save Gallery from Harbor');
+      await page.keyboard.press('Space');
+      expect(await saveOf('Gallery from Harbor').getAttribute('aria-pressed')).toBe('true');
+      // Saving opened nothing.
+      expect(await page.getByPlaceholder('Search designs').inputValue()).toBe('harbor');
+      // A third in another search, from its preview, in the style chosen there.
+      await search().fill('Site 1');
+      await card('Site 1').click();
+      await page.getByRole('radio', { name: 'Night', exact: true }).click();
+      await page.getByRole('button', { name: 'Save design', exact: true }).click();
+      await page.getByRole('button', { name: 'Saved', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Back to designs' }).click();
+      expect(await savedButton().innerText()).toBe('Saved designs (3)');
+      // All together while the second search is still on, which Back finds as it was.
+      await savedButton().click();
+      expect(await savedNames()).toEqual(['Café', 'Gallery', 'Site 1']);
+      expect(await page.locator('.np-saved-list .design-card').count()).toBe(3);
+      await page.getByRole('button', { name: 'Back to all designs' }).click();
+      expect(await search().inputValue()).toBe('Site 1');
+      expect(await focused()).toBe('Saved designs (3)');
+
+      // Closed, and opened again once Harbor has a newer release without the Gallery kit.
+      await page.evaluate(`window.__view = ${json(view([harborNext, ...MORE]))}; window.__reopen()`);
+      await savedButton().click();
+      await expect.poll(savedNames).toEqual(['Café', 'Gallery', 'Site 1']);
+      expect(await focused()).toBe('Saved designs');
+      await expect.poll(() => why('Gallery')).toBe('Version 1.0.0 is no longer available. No other version can be used now.');
+      expect(await tile('Gallery').getByRole('button').allInnerTexts()).toEqual(['Remove']);
+      // The other kit isn't opened at the new release unasked: it says so, and the author chooses.
+      expect(await why('Café')).toBe('Version 1.0.0 is no longer available. Version 1.1.0 can be used instead, and its pages may differ.');
+      await tile('Café').getByRole('button', { name: 'Preview version 1.1.0' }).click();
+      await page.getByRole('heading', { name: 'Café', exact: true }).waitFor();
+      // What was saved stays as it was until the author saves this one.
+      await page.getByRole('button', { name: 'Save this version' }).click();
+      await page.getByRole('button', { name: 'Saved', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Back to saved designs' }).click();
+      await expect.poll(() => tile('Café').locator('.np-saved-why').count()).toBe(0);
+
+      // The one still offered as it was opens in the style it was saved in.
+      await tile('Site 1').locator('.design-card').click();
+      await page.getByRole('heading', { name: 'Site 1', exact: true }).waitFor();
+      expect(await page.getByRole('radio', { name: 'Night', exact: true }).getAttribute('aria-checked')).toBe('true');
+      await page.getByRole('button', { name: 'Back to saved designs' }).click();
+      await expect.poll(() => page.locator('.design-card:focus strong').allInnerTexts()).toEqual(['Site 1']);
+
+      // Removed by keyboard, one at a time, the focus staying in the list and then on its heading.
+      await tile('Gallery').getByRole('button', { name: 'Remove Gallery from Harbor' }).focus();
+      // Held down, the key takes one away, not the next one the focus moves to.
+      await page.keyboard.down('Enter');
+      await page.keyboard.down('Enter');
+      await page.keyboard.up('Enter');
+      await expect.poll(savedNames).toEqual(['Café', 'Site 1']);
+      expect(await focused()).toBe('Remove Site 1 from Theme 1');
+      await page.keyboard.press('Enter');
+      expect(await focused()).toBe('Remove Café from Harbor');
+      await page.keyboard.press('Enter');
+      await expect.poll(savedNames).toEqual([]);
+      expect(await focused()).toBe('Saved designs');
+      await page.getByRole('button', { name: 'Back to all designs' }).click();
+      expect(await savedButton().count()).toBe(0);
+      // None of it installed a theme or made a project.
+      expect(await calls('app.installCatalogueTheme')).toEqual([]);
+      expect(await calls('projects.create')).toEqual([]);
+    });
+
+    it('says a saved style another version lacks, and saves another style or takes it back from the preview', async () => {
+      await open({ catalogue: view([HARBOR]) });
+      await card('Café').click();
+      await page.getByRole('radio', { name: 'Night', exact: true }).click();
+      await page.getByRole('button', { name: 'Save design', exact: true }).click();
+      // Another style looked at isn't the one saved, until it is saved in its place.
+      await page.getByRole('radio', { name: 'Harbor default', exact: true }).click();
+      await page.getByRole('button', { name: 'Save this style' }).click();
+      await page.getByRole('button', { name: 'Saved', exact: true }).waitFor();
+      await page.getByRole('radio', { name: 'Night', exact: true }).click();
+      await page.getByRole('button', { name: 'Back to designs' }).click();
+      await savedButton().click();
+      expect(await tile('Café').locator('.design-theme-name').innerText()).toBe('Harbor theme');
+      await tile('Café').locator('.design-card').click();
+      await page.getByRole('radio', { name: 'Harbor default', exact: true, checked: true }).waitFor();
+      await page.getByRole('radio', { name: 'Night', exact: true }).click();
+      await page.getByRole('button', { name: 'Save this style' }).click();
+      await page.evaluate(`window.__view = ${json(view([harborNext]))}; window.__reopen()`);
+      await savedButton().click();
+      await expect
+        .poll(() => why('Café'))
+        .toBe(
+          'Version 1.0.0 is no longer available. Version 1.1.0 can be used instead, and its pages may differ. It doesn’t have the Night style.'
+        );
+      expect(await tile('Café').locator('.design-theme-name').innerText()).toBe('Harbor theme, Night style');
+      await tile('Café').getByRole('button', { name: 'Preview version 1.1.0' }).click();
+      await page.getByRole('button', { name: 'Save this version' }).click();
+      await page.getByRole('button', { name: 'Saved', exact: true }).click();
+      await page.getByRole('button', { name: 'Save design', exact: true }).waitFor();
+      // Removed there, it is gone from the list it was opened from.
+      await page.getByRole('button', { name: 'Back to saved designs' }).click();
+      expect(await savedNames()).toEqual([]);
+      expect(await focused()).toBe('Saved designs');
+    });
+
+    it('never calls a saved design gone while there is no catalogue to look in, and finds it once there is', async () => {
+      await open({ catalogue: view([HARBOR]) });
+      await card('Café').hover();
+      await saveOf('Café from Harbor').click();
+      const none = view([], { state: 'unavailable', reason: 'The theme catalog could not be reached.', index: null, canCheck: true });
+      await page.evaluate(`window.__view = ${json(none)}; window.__reopen()`);
+      await savedButton().click();
+      const offline = 'The copy of version 1.0.0 you saved isn’t on this computer, and there’s no current theme catalog to look for it in.';
+      await expect.poll(() => why('Café')).toBe(offline);
+      await page.evaluate('window.__holdCheck = true');
+      await page.getByRole('button', { name: 'Try again' }).focus();
+      await page.keyboard.press('Enter');
+      // The button keeps its place, and the focus, until the answer comes.
+      await expect.poll(() => why('Café')).toContain('Checking that this design is still available…');
+      expect(await focused()).toBe('Checking…');
+      await page.evaluate(`window.__answerCheck(${json(view([HARBOR]))})`);
+      await expect.poll(() => tile('Café').locator('.design-card').count()).toBe(1);
+      await expect.poll(focused).toBe('Saved designs');
+      await page
+        .locator('.np-saved [role="status"]')
+        .filter({ hasText: '1 of 1 saved designs can be previewed as saved.' })
+        .waitFor({ state: 'attached' });
+      // A card that goes from under the focus, with nothing in its place, never hands it to Remove.
+      await tile('Café').locator('.design-card').focus();
+      await page.evaluate(`window.__emit('theme-catalog:changed', ${json(view([]))})`);
+      await expect.poll(() => why('Café')).toBe('Version 1.0.0 is no longer available. No other version can be used now.');
+      expect(await focused()).toBe('Saved designs');
+      // A saved copy of the catalogue that doesn't list it can't say it is gone, and can still be checked.
+      const stale = view([], { state: 'stale', reason: OFFLINE, canCheck: true } as Partial<ThemeCatalogueView>);
+      await page.evaluate(`window.__emit('theme-catalog:changed', ${json(stale)})`);
+      await expect.poll(() => why('Café')).toBe(offline);
+      await page.getByRole('button', { name: 'Try again' }).waitFor();
+
+      // Opened from the results, a design steps through them; the same one opened from here is on its own.
+      const next = page.getByRole('button', { name: 'Next design' });
+      await page.evaluate(`window.__emit('theme-catalog:changed', ${json(view([HARBOR]))})`);
+      await page.getByRole('button', { name: 'Back to all designs' }).click();
+      await card('Café').click();
+      await next.waitFor();
+      await page.getByRole('button', { name: 'Back to designs' }).click();
+      await savedButton().click();
+      await tile('Café').locator('.design-card').click();
+      await page.getByRole('heading', { name: 'Café', exact: true }).waitFor();
+      expect(await next.count()).toBe(0);
+      // Lost under its preview, it is back in the list, which says why, the focus on the heading and not on Remove.
+      await page.evaluate(`window.__emit('theme-catalog:changed', ${json(view([]))})`);
+      await expect.poll(() => why('Café')).toBe('Version 1.0.0 is no longer available. No other version can be used now.');
+      expect(await focused()).toBe('Saved designs');
+      expect(await savedNames()).toEqual(['Café']);
+    });
+
+    it('opens and makes the very release saved while a newer one is offered, and holds its preview through a check', async () => {
+      await open({ catalogue: view([HARBOR]) });
+      await card('Café').hover();
+      await saveOf('Café from Harbor').click();
+      // Both are listed: the gallery shows the newer, the saved one stays what it was.
+      const both = { ...HARBOR, releases: [...harborNext.releases, ...HARBOR.releases] };
+      await page.evaluate(`window.__view = ${json(view([both], { canCheck: true }))}; window.__checkView = null; window.__reopen()`);
+      await savedButton().click();
+      await tile('Café').locator('.design-card').click();
+      await page.getByRole('radio', { name: 'Night', exact: true }).waitFor();
+      // The copy it is listed in expires while a check that may bring it back is under way.
+      await page.evaluate('window.__holdCheck = true; window.dispatchEvent(new Event("online"))');
+      await expect.poll(() => page.evaluate('!!window.__answerCheck')).toBe(true);
+      const expired = view([], { state: 'expired', reason: 'The theme catalog has expired.', index: null, canCheck: true });
+      await page.evaluate(`window.__emit('theme-catalog:changed', ${json(expired)})`);
+      await page.getByText('Checking that this design is still available…').waitFor();
+      // Main says what it found to every window, then answers the one that asked.
+      const back = json(view([both]));
+      await page.evaluate(`window.__emit('theme-catalog:changed', ${back}); window.__answerCheck(${back})`);
+      await page.getByRole('heading', { name: 'Café', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Use this design' }).click();
+      await page.getByRole('textbox', { name: 'Site name' }).fill('Harbor Lane');
+      await page.getByRole('button', { name: 'Create project' }).click();
+      await expect.poll(async () => (await calls('app.installCatalogueTheme')).length).toBe(1);
+      expect((await calls('app.installCatalogueTheme'))[0][1]).toMatchObject({ theme: 'harbor', version: '1.0.0', digest: 'd'.repeat(64) });
+    });
+
+    it('steps through each card and its Save with Tab in a long gallery, and comes back to it where it was', async () => {
+      await open({ installed: [], catalogue: view(largeCatalogue().themes) });
+      const body = "document.querySelector('.modal-body')";
+      // What has the focus, by the place of its card in the whole list, and whether it is the card or its Save.
+      const at = () =>
+        page.evaluate<string>(`(() => {
+          const el = document.activeElement, li = el.closest('li');
+          return (li ? li.getAttribute('aria-posinset') : '?') + (el.className === 'design-save' ? ' save' : ' card');
+        })()`);
+      const press = async (key: string) => {
+        await page.keyboard.press(key);
+        return at();
+      };
+      await page.locator('[aria-posinset="1"] .design-card').focus();
+      // Far enough that the cards reached weren't in the page at the start.
+      const drawn = await page.locator('.design-grid > li').count();
+      expect(drawn).toBeLessThan(50);
+      const steps: string[] = [];
+      for (let i = 0; i < 100; i++) steps.push(await press('Tab'));
+      expect(steps).toEqual(Array.from({ length: 100 }, (_, i) => `${Math.floor((i + 1) / 2) + 1} ${i % 2 ? 'card' : 'save'}`));
+      expect(await press('Shift+Tab')).toBe('50 save');
+      expect(await press('Shift+Tab')).toBe('50 card');
+      expect(await press('Home')).toBe('1 card');
+      expect(await press('Shift+Tab')).not.toContain('save');
+      await page.locator('[aria-posinset="1"] .design-save').focus();
+      await page.keyboard.press('Space');
+
+      await page.evaluate(`${body}.scrollTop = ${body}.scrollHeight / 2`);
+      const frames = 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))';
+      await page.evaluate(frames);
+      const top = await page.evaluate<number>(`${body}.scrollTop`);
+      expect(top).toBeGreaterThan(2000);
+      await savedButton().click();
+      await page.getByRole('button', { name: 'Back to all designs' }).click();
+      await expect.poll(() => page.evaluate<number>(`${body}.scrollTop`)).toBe(top);
+      await page.evaluate(frames);
+      expect(await page.evaluate<number>(`${body}.scrollTop`)).toBe(top);
+      expect(await focused()).toBe('Saved designs (1)');
+      // With the last one removed there, the gallery is still where it was.
+      await savedButton().click();
+      await page.getByRole('button', { name: /^Remove / }).click();
+      await page.getByRole('button', { name: 'Back to all designs' }).click();
+      await expect.poll(() => page.evaluate<number>(`${body}.scrollTop`)).toBe(top);
+      await page.evaluate(frames);
+      expect(await page.evaluate<number>(`${body}.scrollTop`)).toBe(top);
+      // The focus is in the footer, where the button was, and not on the search scrolled out of sight.
+      expect(await page.evaluate<boolean>("!!document.activeElement.closest('.modal-foot')")).toBe(true);
+      expect(await focused()).toBe('Start from a blank site');
+    });
   });
 });

@@ -363,6 +363,8 @@ export function readField(state: ProjectState, op: EditOperation): FieldRead | n
       return found(read);
     }
     case 'site.update': {
+      // Giving the pages a detail's new value is a button's press, never typed: a gesture.
+      if (op.reconnectDetails !== undefined) return null;
       const keys = SITE_FIELDS.filter((k) => (op as Record<string, unknown>)[k] !== undefined);
       const fields: Record<string, unknown> = Object.fromEntries(
         keys.map((k) => [k, (state.site as unknown as Record<string, unknown>)[k]])
@@ -1195,7 +1197,7 @@ export function heldPrompt(
     save?: 'failed' | 'unfinished' | 'blocked';
   },
   aiBusy: boolean,
-  phase: 'working' | 'asking' | 'checking' | 'stopping' | null = null,
+  phase: 'working' | 'asking' | 'checking' | 'stopping' | 'keeping' | null = null,
   /** The AI waits for an answer its held edits can be saved beside, without stopping it (#1281). */
   saveable = false
 ): { message: string; actions: HeldAction[] } {
@@ -1279,6 +1281,9 @@ export function heldPrompt(
   // While the AI waits for an answer, nothing moves under the edit: it can be saved now, unless the request changed
   // what it writes (`waitsForEnd`), when it waits for the request to end as it would while the AI works.
   const now: HeldAction[] = aiBusy && phase === 'asking' && saveable && !h.waitsForEnd && h.cause !== 'elsewhere' ? ['save-now'] : [];
+  // Stopped, what it finished being checked and kept (#6943): applying this now would undo what the author keeps.
+  if (aiBusy && phase === 'keeping')
+    return { message: 'Not saved yet: the AI is stopping and its changes are being checked, then kept.', actions: ['discard'] };
   if (aiBusy)
     return {
       message: `Not saved yet: the AI is ${phase === 'asking' ? 'waiting for your answer' : phase === 'stopping' ? 'stopping' : 'working'}.${h.note ? ` ${h.note}` : ''}`,

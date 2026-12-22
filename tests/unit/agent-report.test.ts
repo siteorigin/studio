@@ -208,6 +208,27 @@ describe('change descriptions', () => {
     ]);
   });
 
+  it('reports the changed link without listing the unchanged properties echoed in the same section write', () => {
+    const { state, pageId } = project();
+    const owner = { kind: 'page' as const, id: state.site.homePageId };
+    const nodeId = state.pages[owner.id].rootIds[0];
+    const hero = state.pages[owner.id].nodes[nodeId] as InstanceNode;
+    const { changes, after } = run(state, [
+      () => [
+        { type: 'instance.setProp', owner, nodeId, prop: 'heading', value: hero.props.heading },
+        { type: 'instance.setProp', owner, nodeId, prop: 'primaryLabel', value: hero.props.primaryLabel },
+        { type: 'instance.setProp', owner, nodeId, prop: 'primaryLink', value: { type: 'page', target: pageId } }
+      ]
+    ]);
+    expect(changes.map((c) => c.label)).toEqual(['Changed the primary button link of Split hero on Home']);
+    expect(changes[0]).toMatchObject({ pageId: owner.id, nodeId, operations: ['instance.setProp'] });
+    const updated = after.pages[owner.id].nodes[nodeId] as InstanceNode;
+    const again = run(after, [
+      () => [{ type: 'instance.setProp', owner, nodeId, prop: 'primaryLink', value: structuredClone(updated.props.primaryLink) }]
+    ]);
+    expect(again.changes).toEqual([]);
+  });
+
   it('describes properties by their labels, and shared header edits with a link to the element', () => {
     const { state } = project();
     const header = { kind: 'shell' as const, id: 'header' };
@@ -589,9 +610,10 @@ describe('change descriptions', () => {
     const { state } = project();
     const header = { kind: 'shell' as const, id: 'header' };
     const nav = state.site.shell.header.rootIds[0];
-    const { changes } = run(state, [
-      () => [{ type: 'instance.setProp', owner: header, nodeId: nav, prop: 'ctaLabel', value: 'Book a call' }]
-    ]);
+    const value = 'Request a quote';
+    expect((state.site.shell.header.nodes[nav] as InstanceNode).props.ctaLabel).not.toBe(value);
+    const { changes, after } = run(state, [() => [{ type: 'instance.setProp', owner: header, nodeId: nav, prop: 'ctaLabel', value }]]);
+    expect((after.site.shell.header.nodes[nav] as InstanceNode).props.ctaLabel).toBe(value);
     // Not "… of Header on the shared header": the element is the header.
     expect(changes[0].label).toMatch(/^Changed the .+ of the shared header$/);
     expect(changes[0]).toMatchObject({ owner: header, nodeId: nav });
@@ -998,8 +1020,8 @@ describe('check results', () => {
       report: { issues: [], images: { total: 1, loaded: 1, failed: 0, unverified: 0 } }
     });
     expect(log.checks(state)).toEqual([
-      { status: 'pass', text: 'Fits the screen at phone width on Home.' },
-      { status: 'pass', text: 'The image loads at phone width on Home.' }
+      { status: 'pass', text: 'Fits the screen at phone width on Home.', pageId: home, viewport: 'phone' },
+      { status: 'pass', text: 'The image loads at phone width on Home.', pageId: home, viewport: 'phone' }
     ]);
     // A later check that could not run replaces an earlier pass (with a report): the final state is unknown.
     log.record(home, 'desktop', true, { viewport: 'desktop', report: { issues: [] } });
@@ -1040,7 +1062,12 @@ describe('check results', () => {
       { status: 'unverified', text: "Couldn't check the layout at phone width on /about/team/marcus-lee/." },
       { status: 'unverified', text: "Couldn't check the layout at phone width." },
       { status: 'unverified', text: "Couldn't check the layout at that width." },
-      { status: 'unverified', text: `Couldn't check the layout at phone width on ${state.pages[about].title}.` }
+      {
+        status: 'unverified',
+        text: `Couldn't check the layout at phone width on ${state.pages[about].title}.`,
+        pageId: about,
+        viewport: 'phone'
+      }
     ]);
   });
 
@@ -1056,12 +1083,19 @@ describe('check results', () => {
     // The broken image was replaced afterwards: the failure no longer describes the page.
     log.invalidate(new Set([home]));
     expect(log.checks(state)).toEqual([
-      { status: 'unverified', text: `Fits the screen at phone width on ${state.pages[home].title}, before later changes.` },
       {
         status: 'unverified',
-        text: `An image failed to load at phone width on ${state.pages[home].title} (old.jpg), before later changes.`
+        text: `Fits the screen at phone width on ${state.pages[home].title}, before later changes.`,
+        pageId: home,
+        viewport: 'phone'
       },
-      { status: 'pass', text: `Fits the screen at phone width on ${state.pages[about].title}.` }
+      {
+        status: 'unverified',
+        text: `An image failed to load at phone width on ${state.pages[home].title} (old.jpg), before later changes.`,
+        pageId: home,
+        viewport: 'phone'
+      },
+      { status: 'pass', text: `Fits the screen at phone width on ${state.pages[about].title}.`, pageId: about, viewport: 'phone' }
     ]);
     // Checked again: the latest result stands.
     log.record(home, 'phone', true, {
@@ -1245,6 +1279,16 @@ describe('changes to a collection, its layouts and its entries (#1963)', () => {
     expect(changes).toEqual([]);
   });
 
+  it('says an entry moved only when its own address did, not as its collection moves (#6936)', () => {
+    const { changes } = run(journal(), [
+      () => [
+        { type: 'entry.update', collectionId: 'journal', entryId: 'en_first', excerpt: 'Short.' },
+        { type: 'collection.update', collectionId: 'journal', route: '/notes/' }
+      ]
+    ]);
+    expect(changes.filter((c) => c.label.includes('First note')).map((c) => c.label)).toEqual(['Changed the entry “First note”']);
+  });
+
   it('links entry, collection and project component changes to what they changed', () => {
     const start = journal();
     const { changes, after } = run(start, [
@@ -1260,6 +1304,10 @@ describe('changes to a collection, its layouts and its entries (#1963)', () => {
     expect(second).toMatchObject({ collectionId: 'journal', entryId: made.id });
     expect(changes.find((c) => c.label.includes('First note'))).toMatchObject({ collectionId: 'journal', entryId: 'en_first' });
     expect(changes.find((c) => c.label.startsWith('Changed the settings'))).toMatchObject({ collectionId: 'journal' });
+    // Its address, never exported, followed the new title, and the change says where it is now (#6936).
+    expect(changes.filter((c) => c.label.includes('First note')).map((c) => c.label)).toEqual([
+      'Changed the entry “First note, revised” and moved it to /journal/first-note-revised/'
+    ]);
     const promo = changes.find((c) => c.label.includes('Promo'))!;
     expect(after.components[promo.definitionId!]).toMatchObject({ name: 'Promo', owner: 'project' });
     expect(promo.owner).toEqual({ kind: 'component', id: promo.definitionId });

@@ -19,7 +19,8 @@ import { asksForCollection, executeTool, toolsForRun, type ToolHost } from '@age
 import { checkAuthority, requestAuthority, type Authority, type AuthorityGrants } from '@agent/scope';
 import { findForbiddenShapes, toStrictSchema } from '@agent/strict-schema';
 import { envelopeSchema } from '@agent/constrained';
-import { collectionsSummary, layoutGlance, projectSummary } from '@agent/context';
+import { collectionsSummary, compactNode, layoutGlance, projectSummary } from '@agent/context';
+import { selectionTools } from '@agent/selection';
 import { collectionGrantRefusal } from '@shared/collection-grant';
 import { ProjectSession } from '../../src/main/project/session';
 
@@ -266,6 +267,138 @@ describe('define_collection', () => {
       }).tools.filter((t) => downstream.includes(t.name));
     expect(populated(now())).toEqual(populated(s));
     expect(populated(team())).toEqual(populated(s));
+  });
+
+  it('names the actual invalid field settings, including false and zero, so a correction can omit them', async () => {
+    const { h, now } = host(studio());
+    const before = now();
+    const define = (settings: Record<string, unknown>) =>
+      tool(h, 'define_collection', {
+        action: 'create',
+        collectionId: 'team',
+        name: 'Team',
+        singularName: 'Member',
+        kind: 'structured',
+        pages: { detail: false, archive: false },
+        fields: [
+          { name: 'role', type: 'string' },
+          { name: 'notes', type: 'string', ...settings }
+        ]
+      });
+    const extras = {
+      collection: 'team',
+      multiple: false,
+      min: 0,
+      max: 3,
+      titleField: 'title',
+      itemLabel: 'Note',
+      cells: [{ name: 'title', type: 'string' }]
+    };
+    for (const [key, value] of Object.entries(extras)) {
+      const result = await define({ [key]: value });
+      const field = `fields[1].${key}`;
+      expect(result.content).toMatchObject({
+        ok: false,
+        error: { code: 'VALIDATION_FAILED', message: expect.stringContaining(field), details: { fields: [{ field }] } }
+      });
+      expect(now()).toBe(before);
+    }
+    const both = await define({ collection: 'team', multiple: false });
+    expect(both.content).toMatchObject({
+      error: { details: { fields: [{ field: 'fields[1].collection' }, { field: 'fields[1].multiple' }] } }
+    });
+    expect(now()).toBe(before);
+    expect((await define({})).ok).toBe(true);
+    expect(now().collections.team.settings.fields.notes.type).toBe('string');
+  });
+
+  it('defines a numeric range independently of row counts, reports the bounds and protects existing values', async () => {
+    const { h, now } = host(team());
+    const add = (range: Record<string, number>, type = 'number', name = 'width') =>
+      tool(h, 'define_collection', { action: 'update', collectionId: 'team', fields: [{ name, type, numberRange: range }] });
+    const before = now();
+    expect((await add({ min: 2, max: 1 })).ok).toBe(false);
+    expect((await add({})).ok).toBe(false);
+    expect((await add({ min: 0 }, 'string')).ok).toBe(false);
+    expect((await add({ min: 0 }, 'list')).ok).toBe(false);
+    expect(now()).toBe(before);
+    const numberRange = { min: 0, max: 1000 };
+    expect((await add(numberRange)).ok).toBe(true);
+    expect(now().collections.team.settings.fields.width).toMatchObject({ type: 'number', default: 0, ...numberRange });
+    expect(projectSummary(now(), 1).collections?.find((c) => c.id === 'team')?.fields).toContainEqual(
+      expect.objectContaining({ name: 'width', numberRange })
+    );
+    const write = (value: number) =>
+      tool(h, 'upsert_collection_entry', {
+        collectionId: 'team',
+        entryId: 'en_ana',
+        values: [{ field: 'width', value }]
+      });
+    expect((await write(1000)).ok).toBe(true);
+    const stored = now();
+    expect((await write(1001)).ok).toBe(false);
+    expect((await write(-1)).ok).toBe(false);
+    expect((await add({ max: 42 })).ok).toBe(false);
+    expect(now()).toBe(stored);
+    expect((await add(numberRange)).ok).toBe(true);
+    expect((await add({ min: -5.5, max: 5.5 }, 'number', 'offset')).ok).toBe(true);
+    expect(now().collections.team.settings.fields.offset).toMatchObject({ min: -5.5, max: 5.5 });
+  });
+
+  it('distinguishes a numeric list cell limit from the number of rows', async () => {
+    const { h, now } = host(team());
+    const add = (max: number, type = 'number') =>
+      tool(h, 'define_collection', {
+        action: 'update',
+        collectionId: 'team',
+        fields: [
+          {
+            name: 'stages',
+            type: 'list',
+            max: 5,
+            cells: [{ name: 'hours', type, numberRange: { min: 0, max } }]
+          }
+        ]
+      });
+    expect((await add(200, 'string')).ok).toBe(false);
+    expect((await add(200)).ok).toBe(true);
+    expect(now().collections.team.settings.fields.stages).toMatchObject({
+      max: 5,
+      fields: { hours: { type: 'number', min: 0, max: 200 } }
+    });
+    expect(projectSummary(now(), 1).collections?.find((c) => c.id === 'team')?.fields).toContainEqual(
+      expect.objectContaining({
+        name: 'stages',
+        max: 5,
+        cells: [expect.objectContaining({ name: 'hours', numberRange: { min: 0, max: 200 } })]
+      })
+    );
+    const before = now();
+    expect((await add(120)).ok).toBe(false);
+    expect(now()).toBe(before);
+  });
+
+  it('points to multiple when changing the number of entries in an existing reference', async () => {
+    const { h, now } = host(team());
+    const update = (settings: Record<string, unknown>) =>
+      tool(h, 'define_collection', {
+        action: 'update',
+        collectionId: 'team',
+        fields: [{ name: 'manager', type: 'reference', ...settings }]
+      });
+    expect((await update({ collection: 'team' })).ok).toBe(true);
+    const before = now();
+    const change = await update({ multiple: true });
+    expect(change.content).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('fields[0].multiple'), details: { fields: [{ field: 'fields[0].multiple' }] } }
+    });
+    expect(now()).toBe(before);
+    expect((await update({ collection: 'other' })).content).toMatchObject({
+      ok: false,
+      error: { details: { fields: [{ field: 'fields[0].collection' }] } }
+    });
+    expect(now()).toBe(before);
   });
 
   it('creates a structured collection with custom fields and groupings, and refuses a mistyped action', async () => {
@@ -1039,6 +1172,40 @@ describe('upsert_collection_entry with custom fields and groupings', () => {
     expect(now().collections.team.entries.en_ana).toMatchObject({ values: { role: 'Kiln lead' }, terms: { departments: ['studio'] } });
   });
 
+  it('writes and reads a custom picture description or decorative flag without changing the library', async () => {
+    const s = applyOperations(team(), [
+      {
+        type: 'collection.update',
+        collectionId: 'team',
+        fields: {
+          ...structuredClone(team().collections.team.settings.fields),
+          photo: { type: 'image', label: 'Photo' },
+          episode: { type: 'audio', label: 'Episode' }
+        }
+      }
+    ] as EditOperation[]).state;
+    const { h, now } = host(s);
+    const who = { collectionId: 'team', entryId: 'en_ana' };
+    const set = (value: unknown, field = 'photo') => tool(h, 'upsert_collection_entry', { ...who, values: [{ field, value }] });
+    const photo = { assetId: ANA.id, alt: 'Ana turns the rim of the bowl' };
+    expect((await set(photo)).ok).toBe(true);
+    expect(now().collections.team.entries.en_ana.values.photo).toEqual(photo);
+    expect((await tool(h, 'read_collection_entry', { ...who, field: 'photo' })).content).toMatchObject({ value: photo });
+    expect((await set({ assetId: ANA.id, decorative: true })).ok).toBe(true);
+    expect(now().collections.team.entries.en_ana.values.photo).toEqual({ ...photo, decorative: true });
+    expect((await set({ assetId: ANA.id, alt: '', decorative: false })).ok).toBe(true);
+    expect(now().collections.team.entries.en_ana.values.photo).toEqual({ assetId: ANA.id, alt: '' });
+    expect(now().assets.assets[ANA.id].altSuggestion).toBe('Ana smiling');
+    const before = now();
+    expect((await set({ ...photo, assetId: 'a_missing' })).ok).toBe(false);
+    expect((await set({ ...photo, caption: 'A gallery only field' })).ok).toBe(false);
+    expect((await set({ ...photo, assetId: '   ' })).ok).toBe(false);
+    expect((await set({ url: 'https://example.com/photo.jpg' })).ok).toBe(false);
+    expect((await set(photo, 'episode')).ok).toBe(false);
+    expect((await set(photo, 'role')).ok).toBe(false);
+    expect(now()).toBe(before);
+  });
+
   it('writes every kind of custom value, and reads long text and links back as they can be written', async () => {
     const s = applyOperations(team(), [
       {
@@ -1449,6 +1616,92 @@ describe('upsert_collection_entry with custom fields and groupings', () => {
 });
 
 describe('connect_collection_list', () => {
+  async function connectedGrid() {
+    const { h, now } = host(team());
+    const owner = { kind: 'page' as const, id: now().site.homePageId };
+    const nodeId = homeGrid(now());
+    const connect = await tool(h, 'connect_collection_list', {
+      owner,
+      nodeId,
+      prop: 'items',
+      query: { collectionId: 'team' },
+      fields: [{ itemField: 'title', entryField: 'title' }]
+    });
+    expect(connect.ok, JSON.stringify(connect.content)).toBe(true);
+    const grid = now().pages[owner.id].nodes[nodeId] as InstanceNode;
+    const items = grid.props.items as Array<{ id: string; title: string }>;
+    expect(items.length).toBeGreaterThan(1);
+    const target = { owner, nodeId };
+    h.selection = () => target;
+    return { h: { ...h, deviceSections: { canMove: true } }, now, grid, items, target };
+  }
+
+  it('describes the collection in place of the inactive manual list in reads and tool schemas', async () => {
+    const { h, now, grid, target, items } = await connectedGrid();
+    const whole = await tool(h, 'read_page', { pageId: target.owner.id });
+    const section = await tool(h, 'read_page', { pageId: target.owner.id, nodeId: grid.id });
+    const inspected = await tool(h, 'inspect_element', target);
+    if (!whole.content.ok || !section.content.ok || !inspected.content.ok) throw Error('Expected successful page and element reads');
+    const { sections } = whole.content;
+    const displayed = [sections.find((node: { id: string }) => node.id === grid.id), section.content.node, inspected.content.node];
+    for (const node of displayed) {
+      expect(node.listSources.items).toEqual(grid.listSources!.items);
+      expect(node.props).not.toHaveProperty('items');
+      expect(node.itemOrder).toBeUndefined();
+    }
+    const direct = await tool(h, 'inspect_element', { ...target, prop: 'items', itemId: items[0].id, field: 'title' });
+    expect(direct).toMatchObject({ ok: false, content: { error: { message: expect.stringMatching(/collection/) } } });
+    const tools = selectionTools(now(), target)!;
+    expect(tools.map((x) => x.name)).not.toContain('edit_selected_list');
+    expect(tools.find((x) => x.name === 'update_selected_props')!.parameters).not.toHaveProperty('properties.props.properties.items');
+  });
+
+  it.each(['edit_selected_list', 'update_selected_props', 'upsert_page_with_sections'])(
+    '%s refuses a write to inactive items and leaves the collection and all manual values alone',
+    async (name) => {
+      const { h, now, grid, items } = await connectedGrid();
+      const before = structuredClone(now());
+      const props = { items: items.map((item, i) => (i ? item : { ...item, title: 'Changed' })) };
+      const componentId = now().components[grid.definitionId].componentId;
+      const args =
+        name === 'edit_selected_list'
+          ? { prop: 'items', action: 'update', itemId: items[0].id, fields: { title: 'Changed' } }
+          : name === 'update_selected_props'
+            ? { props }
+            : { slug: '/', sections: [{ componentId, props }] };
+      const result = await tool(h, name, args);
+      expect(result, JSON.stringify(result.content)).toMatchObject({
+        ok: false,
+        content: { error: { message: expect.stringMatching(/collection/) } }
+      });
+      expect(now()).toEqual(before);
+    }
+  );
+
+  it('refuses a missing destination and reports the actual zero-based index and position after a move', async () => {
+    const { h, now } = host(studio());
+    const owner = { kind: 'page' as const, id: now().site.homePageId };
+    const nodeId = homeGrid(now());
+    h.selection = () => ({ owner, nodeId });
+    const rows = () => ((now().pages[owner.id].nodes[nodeId] as InstanceNode).props.items as { id: string }[]).map((i) => i.id);
+    const ids = rows();
+    const move = { prop: 'items', action: 'move', itemId: ids[0] };
+    const revision = h.revision();
+    for (const args of [
+      { ...move, index: ids.length },
+      { prop: 'items', action: 'insert', index: ids.length + 1, fields: { title: 'Last' } }
+    ])
+      expect(await tool(h, 'edit_selected_list', args)).toMatchObject({ ok: false });
+    expect(await tool(h, 'edit_selected_list', { ...move, index: 0 })).toMatchObject({
+      ok: true,
+      content: { changed: false, index: 0, position: 1 }
+    });
+    expect(h.revision()).toBe(revision);
+    expect(rows()).toEqual(ids);
+    expect(await tool(h, 'edit_selected_list', { ...move, index: 1 })).toMatchObject({ ok: true, content: { index: 1, position: 2 } });
+    expect(rows()).toEqual([ids[1], ids[0], ...ids.slice(2)]);
+  });
+
   it("connects a placed section's list to a collection, and is the assistant's only way to do it", async () => {
     const { h, now } = host(team());
     const owner = { kind: 'page', id: now().site.homePageId };
@@ -2171,6 +2424,93 @@ describe("a whole-site request and a collection's own layouts (#1408)", () => {
       ok: false,
       error: { code: 'INVALID_ARGUMENT', message: expect.stringMatching(/no entry pages of its own/) }
     });
+  });
+
+  it('points from pageIndex to collection routes without miscounting them as ordinary pages', async () => {
+    const { h } = host(listings());
+    const search = { sections: ['pageIndex'], pageQuery: '/properties/' };
+    const scope = expect.stringMatching(/ordinary pages only.*read_project.*read_collection_entry/i);
+    for (const args of [search, { sections: ['pageIndex'] }]) {
+      const index = await tool(h, 'read_project', args);
+      expect(index.content).toMatchObject({ pageIndex: { scope } });
+    }
+    expect((await tool(h, 'read_project', search)).content).toMatchObject({ pageIndex: { total: 0, items: [] } });
+    expect((await tool(h, 'read_project', {})).content).toMatchObject({ collections: [{ id: 'listings', route: '/properties/' }] });
+    expect((await tool(h, 'read_collection_entry', { collectionId: 'listings', entryId: 'en_loft' })).content).toMatchObject({
+      route: '/properties/harbour-loft/'
+    });
+    expect((await tool(host(studio()).h, 'read_project', search)).content).not.toHaveProperty('pageIndex.scope');
+  });
+
+  it('shows icon, divider and button settings in full and focused layout reads', async () => {
+    const state = listings();
+    const owner = { kind: 'template', id: 'listings' } as const;
+    const styles = { base: { color: '#294278' } };
+    state.collections.listings.settings.template = {
+      rootIds: ['section'],
+      nodes: {
+        section: { id: 'section', kind: 'element', tag: 'section', children: ['symbol', 'rule', 'cta'] },
+        symbol: { id: 'symbol', kind: 'icon', icon: 'home', ariaLabel: 'Home', styles },
+        rule: { id: 'rule', kind: 'divider', shape: 'icon', icon: 'star', styles },
+        cta: {
+          id: 'cta',
+          kind: 'link',
+          link: { type: 'none', target: '' },
+          label: 'Visit',
+          appearance: 'primary',
+          icon: 'arrow-right',
+          iconPosition: 'end',
+          ariaLabel: { $entry: 'title' },
+          styles
+        }
+      }
+    };
+    const expected = [
+      { id: 'symbol', kind: 'icon', icon: 'home', ariaLabel: 'Home', styles },
+      { id: 'rule', kind: 'divider', shape: 'icon', icon: 'star', styles },
+      { id: 'cta', kind: 'button', icon: 'arrow-right', iconPosition: 'end', ariaLabel: { $entry: 'title' }, styles }
+    ];
+    const h: ToolHost = { ...host(state).h, siteWide: () => true };
+    const result = await tool(h, 'read_layout', { owner });
+    expect(result.content).toHaveProperty('ok', true);
+    expect(result.content).toMatchObject({ ok: true, sections: [{ children: expected }] });
+    for (const node of expected)
+      expect((await tool(h, 'read_layout', { owner, nodeId: node.id })).content).toMatchObject({ ok: true, node });
+  });
+
+  it('returns the index loop, card and row bindings on start and on whole and focused layout reads', async () => {
+    const session = await open(listings());
+    const h = sessionHost(session);
+    const owner = { kind: 'archive', id: 'listings' } as const;
+    const started = await tool(h, 'edit_collection_layout', { owner, expectedRevision: h.revision(), action: 'start' });
+    const tree = session.state.collections.listings.settings.archiveTemplate!;
+    const loop = Object.values(tree.nodes).find((n) => n.kind === 'repeat')!;
+    const title = expect.objectContaining({ kind: 'text', text: { $item: 'title' }, link: { $item: 'entryLink' } });
+    const card = expect.objectContaining({ id: loop.children[0], tag: 'article', children: expect.arrayContaining([title]) });
+    const expected = { id: loop.id, kind: 'repeat', list: { $archive: true }, children: [card] };
+    const whole = {
+      owner,
+      layout: expect.stringMatching(
+        /supplies the H1 and any enabled browse controls above.*Controls require entries and usable options.*custom loop renders nothing.*ready-made index adds the archiveEmpty message/
+      ),
+      sections: [{ children: [{ children: [expected] }] }]
+    };
+    expect(started.content).toMatchObject(whole);
+    expect((await tool(h, 'read_layout', { owner })).content).toMatchObject(whole);
+    const entry = await tool(h, 'read_layout', { owner: { kind: 'template', id: 'listings' } });
+    expect(entry.content).toMatchObject({ ok: true, layout: expect.not.stringMatching(/supplies the H1/) });
+    const focused = await tool(h, 'read_layout', { owner, nodeId: loop.id });
+    expect(focused.content).toMatchObject({ owner, node: expected });
+    expect(JSON.stringify(focused.content)).toContain('"when":{"$item":"field.price"}');
+    expect(JSON.stringify(focused.content)).toContain('"text":{"$item":"field.price"}');
+    // At the depth limit, every omitted subtree can still be requested by ID.
+    for (const id of [loop.id, loop.children[0]]) {
+      const node = tree.nodes[id];
+      if (node.kind !== 'element' && node.kind !== 'repeat') throw new Error('Expected a card or loop');
+      const limited = compactNode(session.state, tree, id, 5);
+      expect(limited).not.toHaveProperty('children');
+      expect(limited.childIds).toEqual(node.children);
+    }
   });
 
   it('starts the index layout of a collection, changes it, and never starts it twice', async () => {

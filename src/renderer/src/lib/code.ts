@@ -8,10 +8,13 @@ export type SaveOutcome =
 /** Said when AI features are on but no provider is set up, after the errors a save was refused on. */
 export const CONNECT_AI_ADVICE = 'Connect an AI provider in App settings to have the AI suggest fixes for problems like these.';
 
-/** Whether the AI can be asked to fix code: AI features on (#3385) and its provider set up. */
-export function aiCanFix(): boolean {
-  const s = getState();
-  return s.settings?.ai?.enabled !== false && !!s.providers.find((p) => p.id === s.settings?.ai.provider)?.configured;
+/** A code repair has no chat pick. Match orchestratorAdapter's default recipient,
+ * including a fixed offline editor even when no provider key was saved. */
+export function codeFixRecipient(s: ReturnType<typeof getState>) {
+  const ai = s.settings?.ai;
+  if (!ai || ai.enabled === false) return null;
+  if (ai.routing === 'fixed' && ai.editorModel) return ai.editorModel;
+  return s.providers.some((p) => p.id === ai.provider && p.configured) ? 'provider' : null;
 }
 
 /**
@@ -37,7 +40,7 @@ export async function prepareCodeForSave(
     return { ok: true, source, warnings: problems.map((p) => (p.line ? `Line ${p.line}: ` : '') + p.message), props: check.props };
   const s = getState();
   // With AI features off (#3385) nothing suggests setting a provider up; with one set up, Fix with AI is offered beside Save.
-  const advise = s.settings?.ai?.enabled !== false && !aiCanFix();
+  const advise = s.settings?.ai?.enabled !== false && !codeFixRecipient(s);
   return { ok: false, problems: advise ? [...check.errors, CONNECT_AI_ADVICE] : check.errors };
 }
 
@@ -45,8 +48,8 @@ export async function prepareCodeForSave(
 export type AiFix = { ok: true; source: string; explanation: string } | { ok: false; cancelled?: boolean; message: string };
 
 /** Asks the code-fixing agent for a fix of `source`. It changes nothing: the caller shows the fix and the author chooses. */
-export async function fixCodeWithAi(source: string, definitionId?: string): Promise<AiFix> {
-  const fix = await api.ai.fixCode(source, definitionId);
+export async function fixCodeWithAi(source: string, manifest?: SourceManifest): Promise<AiFix> {
+  const fix = await api.ai.fixCode(source, manifest);
   if (fix.cancelled) return { ok: false, cancelled: true, message: fix.message ?? 'Canceled' };
   if (fix.ok && fix.source) return { ok: true, source: fix.source, explanation: fix.explanation ?? '' };
   return { ok: false, message: fix.message || 'The AI did not return a fix.' };

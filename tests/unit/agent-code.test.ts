@@ -1,5 +1,5 @@
 /** Developer mode, code components, source patches, theme code and Component Studio, driven through the scripted agent harness (helpers/agent-harness.ts). */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type ChatContext, type ChatMessage } from '@shared/api';
@@ -14,7 +14,10 @@ import { authorityFor, checkAuthority, partReach, requestedAuthority, type Autho
 import { type EditOperation } from '@shared/ops';
 import type { InstanceNode, ListItem, ProjectState } from '@shared/types';
 import { subtreeIds } from '@engine/tree';
-import { applyOperations } from '@pipeline/apply';
+import { applyOperations, sourceHash } from '@pipeline/apply';
+import { applySourcePatch } from '@agent/code-tools';
+import type { ToolHost } from '@agent/tool-host';
+import { propertiesHash } from '@shared/ops';
 import { developerModeReason } from '@pipeline/developer-mode';
 import { diagnosticKey, validateState } from '@pipeline/validate';
 import { managedStarter } from './fixtures/agent-designs';
@@ -22,6 +25,36 @@ import { MAX_COMPONENT_SOURCE } from '@shared/code-workspace';
 import { setup, call, finish, useTempDirs } from './helpers/agent-harness';
 
 useTempDirs();
+
+it('refuses ambiguous or empty component patches before applying, and accepts a property-only correction', async () => {
+  const source = '<p>Note</p>';
+  const state = {
+    components: { c: { id: 'c', name: 'Note', source, kind: 'code', owner: 'project', properties: {} } }
+  } as unknown as ProjectState;
+  const apply = vi.fn(async () => ({ ok: true, revision: 5 }));
+  const host = { revision: () => 4, apply, compileAll: async () => [] } as unknown as ToolHost;
+  const patch = (opts: Partial<Parameters<typeof applySourcePatch>[0]>) =>
+    applySourcePatch(
+      { definitionId: 'c', expectedRevision: 4, expectedHash: sourceHash(source), scope: { kind: 'component', targetIds: ['c'] }, ...opts },
+      state,
+      host,
+      'p'
+    );
+  for (const opts of [
+    {},
+    { edits: [] },
+    { source: '  ' },
+    { edits: [{ find: source, replace: '' }] },
+    { source, edits: [{ find: 'Note', replace: 'Other' }] }
+  ]) {
+    expect(await patch(opts)).toMatchObject({ ok: false, content: { error: { code: 'INVALID_ARGUMENT', recoverable: true } } });
+  }
+  expect(apply).not.toHaveBeenCalled();
+  expect(
+    await patch({ properties: { title: { type: 'string', label: 'Title', default: 'Note' } }, expectedPropertiesHash: propertiesHash({}) })
+  ).toMatchObject({ ok: true });
+  expect(apply).toHaveBeenCalledTimes(1);
+});
 
 describe('Developer mode and code components (#132)', () => {
   const batch = (operations: unknown[]) => ({ expectedRevision: 0, operations });
@@ -703,7 +736,8 @@ describe('a code component part reaches the text its code marks inside it (#1416
       .reverse()
       .find((e) => e.kind === 'message' && e.message?.activities?.length)
       ?.message?.activities?.find((a) => a.tool === 'apply_operations');
-    expect(step).toMatchObject({ status: 'error', detail: plainFailure(refused.error.code) });
+    expect(step).toMatchObject({ status: 'error', detail: plainFailure(refused.error.code, true, true) });
+    expect(step?.detail).toMatch(/None of it was applied\.$/);
     expect(refused.error.message).toMatch(/notknown/);
     expect(step?.detail).not.toBe(refused.error.message);
     expect(step?.detail).not.toMatch(/notknown|node\.copy|repair|\.\./);

@@ -4,9 +4,10 @@
  * route prefix plus its slug, and those addresses share one namespace with the pages and the old page addresses kept
  * working, so nothing here lets two of them claim the same address.
  */
+import { isFrozenThrough } from './frozen';
 import type { Collection, CollectionKind, EntryDoc, ProjectState, SiteRedirect } from './types';
 import { addressKey, addressSlug, isDeviceName, numberedSlug, validateRoute, validateSegment } from './routes';
-import { addressesLeft } from './published';
+import { addressesLeft, entryWasDelivered, publishedArchiveAt, publishedOwnerAt } from './published';
 import { atScheduleMoment, isScheduledEntry, scheduleClock, scheduleNow } from './generation-day';
 
 export { isScheduledEntry, scheduleClock, schedulesEntries } from './generation-day';
@@ -181,6 +182,43 @@ export function entryRoute(collection: Collection, entry: EntryDoc): string | un
   return prefix === undefined ? undefined : `${prefix}${entry.slug}/`;
 }
 
+/** What an entry titled `title` is given as its slug before any numbering: a slug of its title, or "entry". */
+export const titleSlugStem = (title: string): string => addressSlug(title) || 'entry';
+
+/** Whether `slug` is one the title `title` gives an entry: its stem, or its stem numbered ("brand-strategy-2"). */
+export function slugFromTitle(slug: string, title: string): boolean {
+  const stem = titleSlugStem(title);
+  if (slug === stem) return true;
+  const n = /-(\d{1,5})$/.exec(slug);
+  return !!n && Number(n[1]) >= 2 && numberedSlug(stem, Number(n[1])) === slug;
+}
+
+/**
+ * Whether renaming `entry` moves its address with its title (#6936): its slug is still the one its title gave it (no
+ * operation set it), no export has delivered the entry at any address nor anything at the address it has now, and it
+ * came from no other site or source, so no visitor has ever had the address it would leave. Its source keeps a synced
+ * entry's slug, and an import the one the old site gave it.
+ */
+export function entrySlugFollowsTitle(state: Pick<ProjectState, 'published'>, collection: Collection, entry: EntryDoc): boolean {
+  return (
+    entrySlugMayFollow(state, collection, entry) &&
+    typeof entry.slug === 'string' &&
+    typeof entry.title === 'string' &&
+    slugFromTitle(entry.slug, entry.title)
+  );
+}
+
+/**
+ * entrySlugFollowsTitle without its title: whether a title giving `entry` its slug would make it follow (a batch's
+ * earlier operation can give it one).
+ */
+export function entrySlugMayFollow(state: Pick<ProjectState, 'published'>, collection: Collection, entry: EntryDoc): boolean {
+  if (isSyncedCollection(collection.settings) || entry.imported !== undefined || entry.slugSet === true) return false;
+  if (entryWasDelivered(state, entry.id)) return false;
+  const route = entryRoute(collection, entry);
+  return route === undefined || (publishedOwnerAt(state, route) === undefined && publishedArchiveAt(state, route) === undefined);
+}
+
 /** How many entries of a collection carry each title, counted once for a whole picker. */
 export function entryTitleCounts(collection: Collection): Map<string, number> {
   const counts = new Map<string, number>();
@@ -308,12 +346,24 @@ export function isEntryPath(collection: Collection, entry: EntryDoc): boolean {
   return typeof entry?.slug === 'string' && !validateSegment(entry.slug) && !validateRoute(`${prefix}${entry.slug}/`);
 }
 
+// The address list includes drafts and scheduled entries, so it depends only on the documents, never the clock.
+// Only session states frozen throughout can be reused. Drafts and the views that track a generated file's reads
+// must still make every read. The list and its records are private, each caller can reorder or annotate its own.
+const addresses = new WeakMap<ProjectState, SiteEntry[]>();
+
 /**
  * The entries the site has a page for, drafts included (as draft pages are, until the website leaves them out): the
  * collections by ID, and each one's entries in its own order. An entry at an address the site cannot have (a slug or
  * prefix edited by hand), or at one a page or an earlier entry holds, has none, so no two files share a place.
  */
 export function siteEntries(state: ProjectState): SiteEntry[] {
+  if (!isFrozenThrough(state)) return collectEntries(state);
+  let entries = addresses.get(state);
+  if (!entries) addresses.set(state, (entries = collectEntries(state)));
+  return entries.map(({ collection, entry, route }) => ({ collection, entry, route }));
+}
+
+function collectEntries(state: ProjectState): SiteEntry[] {
   countWalk?.();
   // A page whose address a hand edit damaged holds none (validation names it).
   const used = new Set(Object.values(state.pages).flatMap((p) => (typeof p?.route === 'string' ? [p.route.toLowerCase()] : [])));

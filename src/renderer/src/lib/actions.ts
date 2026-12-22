@@ -29,6 +29,7 @@ import {
   openThread,
   openConversationAfterEdits,
   EditsNotSaved,
+  shownAt,
   shownRun,
   SAID_ELSEWHERE,
   setEditorOpener,
@@ -536,7 +537,9 @@ type EditorPlace = Pick<ReturnType<typeof getState>, 'snapshot' | 'selection' | 
  * they are in what Layers shows (the page open, or the component being edited everywhere). An Undo can bring back a
  * page whose layers were selected while another page is open: they are not acted on from there.
  */
-export function liveGroup(s: EditorPlace = getState()): Group | null {
+export function liveGroup(
+  s: Omit<EditorPlace, 'snapshot'> & { snapshot: Pick<ProjectSnapshot, 'state'> | null } = getState()
+): Group | null {
   const set = s.layerSet;
   if (!set || !s.snapshot) return null;
   const shown = s.definitionMode
@@ -1145,6 +1148,16 @@ export function insertPlan(
 }
 
 /**
+ * On Windows the save can answer before project:changed arrives. Keep the insert pending until the editor has
+ * its revision, so the panel can find the new element and offer Undo when it hears the result.
+ */
+async function commitInsertion(ops: EditOperation[], label: string, expectedRevision?: number) {
+  const result = await commitOps(ops, label, undefined, expectedRevision);
+  if (result?.ok && !(await shownAt(result.revision, result.workspaceKey))) return null;
+  return result;
+}
+
+/**
  * Insert `spec` where its tile says (see insertPlan), as one change, and select it. Resolves to the history entry the
  * change made, for an Undo beside it, once it has landed. `tile`: the Insert tile it was added from, which then takes
  * Delete and Copy for it (see claimForInsert). `checked`: the place was said beside the button (the Components tab's
@@ -1190,7 +1203,7 @@ export async function insert(
   const done = await saveWithStandIns(
     st,
     ops,
-    () => commitOps(ops, `Insert ${label} ${placeWords(st, at.owner)}`, undefined, checked ? planned?.revision : undefined),
+    () => commitInsertion(ops, `Insert ${label} ${placeWords(st, at.owner)}`, checked ? planned?.revision : undefined),
     (shown) => {
       const d = shownDesc(shown, ref.nodeId);
       const s = getState();
@@ -1229,7 +1242,12 @@ export async function insert(
  * one change, with the sample pictures they show added to the library in it (#4055), and the first of them selected.
  * Resolves to the history entry the change made.
  */
-export async function insertPattern(packId: string, patternId: string, label: string): Promise<string | undefined> {
+export async function insertPattern(
+  packId: string,
+  patternId: string,
+  label: string,
+  selected?: (ref: ElementRef) => void
+): Promise<string | undefined> {
   const snap = getState().snapshot;
   const at = insertionPoint('section', getState().selection, snap, undefined, getState().slotTarget);
   if (!snap || !at) return;
@@ -1249,7 +1267,7 @@ export async function insertPattern(packId: string, patternId: string, label: st
     patternId,
     ...(packId === snap.state.site.themeId ? {} : { packId })
   };
-  const done = await commitOps([op], `Insert ${label} ${placeWords(snap.state, at.owner)}`).finally(watch.stop);
+  const done = await commitInsertion([op], `Insert ${label} ${placeWords(snap.state, at.owner)}`).finally(watch.stop);
   if (done?.samplePicturesProblem) toast(`The pattern’s sample pictures couldn’t be added: ${done.samplePicturesProblem}`, 'info');
   const first = done?.ok ? (done.results?.[0]?.nodeId as string | undefined) : undefined;
   if (!first || !watch.still() || getState().snapshot?.workspaceKey !== done?.workspaceKey) return done?.entryId;
@@ -1257,6 +1275,7 @@ export async function insertPattern(packId: string, patternId: string, label: st
   const now = getState();
   if (now.mode === 'edit' && now.pageId === from.pageId && now.templateMode === from.templateMode) markArrival(ref);
   setState({ selection: ref, ...placedPanel(getState()) });
+  selected?.(ref);
   return done?.entryId;
 }
 
@@ -1273,13 +1292,14 @@ export async function insertHere(
   role: InsertRole,
   at: InsertAt,
   snap: ProjectSnapshot,
-  tile?: unknown
+  tile?: unknown,
+  onSelected?: (ref: ElementRef) => void
 ): Promise<boolean> {
   // Named here, so what is selected is the thing inserted (or a new Grid's first column), not the last node the
   // change made.
   const named = newId('n');
   const ops = insertOps(at, spec, role, named);
-  return insertMade(ops, named, insertSelection(ops, named), name, role, at, snap, { tile });
+  return insertMade(ops, named, insertSelection(ops, named), name, role, at, snap, { tile, onSelected });
 }
 
 /**
@@ -1298,7 +1318,13 @@ export async function insertMade(
   role: InsertRole,
   at: InsertAt,
   snap: ProjectSnapshot,
-  { tile, note = '', studio = false, onStale }: { tile?: unknown; note?: string; studio?: boolean; onStale?: () => void } = {}
+  {
+    tile,
+    note = '',
+    studio = false,
+    onStale,
+    onSelected
+  }: { tile?: unknown; note?: string; studio?: boolean; onStale?: () => void; onSelected?: (ref: ElementRef) => void } = {}
 ): Promise<boolean> {
   if (getState().snapshot?.workspaceKey !== snap.workspaceKey) return false;
   const w = whereFor(snap.state, at, role);
@@ -1355,6 +1381,7 @@ export async function insertMade(
     if (!early) markArrival(ref);
     setState({ selection: ref, ...placedPanel(now) });
     claimForInsert(tile, ref);
+    onSelected?.(ref);
   }
   toast(`Added ${name}${w ? ` ${whereText(w)}` : ''}.${note ? ` ${note}` : ''}`, 'info', undoAction(r));
   return true;
@@ -2903,8 +2930,17 @@ export function showStudioVariant(definitionId: string, axis: string, option: st
   const dm = s.definitionMode;
   if (!dm?.studio || dm.definitionId !== definitionId) return;
   const look = s.variantStyle;
-  if (look?.definitionId === definitionId && look.axis === axis && look.variant !== option) setState({ variantStyle: null });
+  if (look?.definitionId === definitionId && look.axis === axis && look.variant !== option) leaveStyledLook();
   setStudioView({ variants: { ...dm.studio.variants, [axis]: option } });
+}
+
+/**
+ * The preview leaves the option Style styles (#6873): Style goes back to the base design, and the Inspector says why,
+ * offering that option again (variantStyleLeft).
+ */
+export function leaveStyledLook() {
+  const look = getState().variantStyle;
+  if (look) setState({ variantStyle: null, variantStyleLeft: look });
 }
 
 /**

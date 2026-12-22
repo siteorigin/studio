@@ -1199,8 +1199,10 @@ export interface InstanceNode extends NodeBase {
    * the site is renamed, although that text says the site's name. The author wrote it before the site took the same
    * name (see shared/site-name.ts). For any placement, `detail:` and a field (`detail:actionLink`,
    * `detail:items[i1].value`): a value of the author's own that keeps it when the site's business details change,
-   * although it shows the site's (see engine/business-details.ts). Editing the property gives it up. An editor that
-   * drops it only lets the text follow the next change, so it needs no new document version.
+   * although it shows the site's (see engine/business-details.ts). `cleared:` and a field: a value that followed a
+   * business detail until it was cleared from the site, which Site details offers the detail's next value. Editing the
+   * property gives either up. An editor that drops one only lets the text follow the next change, or leaves it out of
+   * that offer, so it needs no new document version.
    */
   keepsText?: string[];
   /**
@@ -1579,7 +1581,15 @@ export interface OutlineRepeat extends OutlineNodeBase {
   list: string;
   children: OutlineNode[];
 }
-export type OutlineNode = OutlineElement | OutlineText | OutlineRich | OutlineLink | OutlineRepeat;
+/**
+ * Where the markup shows what a placement puts in one of the component's declared slots (`{@render slot_x?.()}`): the
+ * slot's own content, read in place, and nothing while it has none.
+ */
+export interface OutlineSlot extends OutlineNodeBase {
+  kind: 'slot';
+  slot: string;
+}
+export type OutlineNode = OutlineElement | OutlineText | OutlineRich | OutlineLink | OutlineRepeat | OutlineSlot;
 /**
  * A code section's outline (ComponentDefinition.outline). With `buttonsOnly`, it stands for the section's buttons
  * alone, for a section the Markdown copies write another way (a comparison table): only the check for buttons with
@@ -2720,11 +2730,10 @@ export interface ProjectManifest {
   starterParts?: Record<string, string>;
   /**
    * Each collection entry the kit made, by ID, with what it said and showed as the kit made it (shared/starter-entries.ts):
-   * while one still does, and the website includes it, Project health offers it for review with the sample content
-   * (#6443). A change made elsewhere that rewrites it (a picture replaced everywhere, a field removed) adds how it reads
-   * then to the marks it has.
+   * while any of that is left, and the website includes it, Project health offers it for review with the sample content
+   * (#6443, #6931).
    */
-  starterEntries?: Record<string, string[]>;
+  starterEntries?: Record<string, StarterEntryMarks>;
   /**
    * The whole site as its starter (blank included) made it (see starterSiteMark): while the site is still exactly that,
    * the AI composer's first request with nothing selected reaches the whole site without asking first (#3842).
@@ -3112,6 +3121,11 @@ export interface SourceConfig {
   region?: StoryblokRegion;
   /** Storyblok (#5366): only the stories whose full slug starts with this ("blog/"). Absent: every story. */
   startsWith?: string;
+  /**
+   * Storyblok (#5682): the references to other stories it reads as those stories, each the block and the field holding
+   * it, comma-separated ("post.authors,post.categories"), sent as `resolve_relations`. Absent: each is the story's UUID.
+   */
+  resolveRelations?: string;
   /** Sanity. */
   projectId?: string;
   dataset?: string;
@@ -3437,6 +3451,17 @@ export interface CollectionBrowse {
   sort?: string[];
 }
 
+/** What a site's kit made of an entry, as marks (shared/starter-entries.ts). */
+export interface StarterEntryMarks {
+  /**
+   * The whole entry: as the kit made it, then as it read each time a change made elsewhere rewrote it untouched (a
+   * picture replaced everywhere, a field removed).
+   */
+  whole: string[];
+  /** Each line, paragraph and picture the kit wrote in it, by field: what tells the kit's from the author's once it is edited. */
+  pieces: string[];
+}
+
 /** One entry of a collection: `siteorigin/collections/<collectionId>/entries/<id>.json`. */
 export interface EntryDoc {
   schemaVersion: number;
@@ -3444,6 +3469,11 @@ export interface EntryDoc {
   id: string;
   /** The last segment of its address: one lowercase segment, unique among the site's addresses. */
   slug: string;
+  /**
+   * Its slug was given by an operation (the author, the assistant, a theme's sample or an import chose it), not made
+   * from its title: a new title never moves it (#6936). Absent, the slug is the one its title gave it.
+   */
+  slugSet?: true;
   title: string;
   /** Publication date, a calendar day written YYYY-MM-DD. It may be in the past (a backdated piece). */
   publishedAt: string;

@@ -14,7 +14,7 @@ import { _electron as electron } from 'playwright';
 import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MOD, eventually, openAppSettings } from '../harness.mjs';
+import { MOD, eventually, openAppSettings, showStylesSection } from '../harness.mjs';
 import { buildSite, SITE_NAME } from './readme-site.mjs';
 
 if (process.env.DESIGN_CAPTURE !== '1') {
@@ -417,25 +417,22 @@ await dockTab('Site styles');
 await win.locator('.dock').waitFor();
 const dockWidth = (await win.locator('.dock').boundingBox()).width;
 await setDockWidth(460);
-await win.locator('#dock-panel-styles .ss-color').first().waitFor();
-const jump = win.locator('#dock-panel-styles [role="tab"]', { hasText: 'Colors' });
-if (await jump.isVisible().catch(() => false)) await jump.click();
+await showStylesSection(win, 'tok-color');
+await win.locator('#site-styles-panel-tok-color .ss-color-row').first().waitFor();
 await pause(600);
-// Down to the palette's contrast verdict, so the dock is the subject and the canvas the proof.
-const verdict = await win.evaluate(() => {
-  const el = [...document.querySelectorAll('#dock-panel-styles *')].find(
-    (e) => e.children.length === 0 && /Every color pair in this preview is readable/.test(e.textContent)
-  );
-  el?.setAttribute('data-readme-verdict', '');
-  return !!el;
-});
+// The palette's contrast verdict reads, and the list says nothing about contrast (#6742).
+const verdict = await win.evaluate(
+  () =>
+    !!document.querySelector('#site-styles-panel-tok-color .ss-palette-contrast .ss-verdict.pass') &&
+    !document.querySelector('#site-styles-panel-tok-color .ss-color-warn')
+);
 if (!verdict) throw new Error('Site styles did not show its contrast verdict; refusing to write');
 await bareCanvas(true);
-await shot('site-styles', '#dock-panel-styles .ss-color', {
+await shot('site-styles', '#site-styles-panel-tok-color .ss-color-row', {
   crop: async () => {
     const b = await below('.canvas')();
-    // Down to the end of Brand and accent, so the palette's verdict and the brand colours are the subject.
-    const end = await textBox('#dock-panel-styles', /^Backgrounds$/);
+    // Down to the end of Brand, so the palette's verdict and the brand colours are the subject.
+    const end = await textBox('#dock-panel-styles', /^Page$/);
     return { ...b, height: end.y - 14 - b.y };
   }
 });

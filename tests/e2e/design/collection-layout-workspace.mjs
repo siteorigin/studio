@@ -143,14 +143,10 @@ async function showWith(entry) {
 }
 const clearSelection = async () => {
   await win.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
-  await win.keyboard.press('Escape');
-  await win
-    .locator('.ov-chip')
-    .waitFor({ state: 'detached', timeout: 4000 })
-    .catch(async () => {
-      const box = await win.locator('.canvas-scroll').boundingBox();
-      await win.mouse.click(box.x + 8, box.y + box.height - 8);
-    });
+  // Beside the page: Escape would only step out to the layer around the selection.
+  const box = await win.locator('.canvas-scroll').boundingBox();
+  await win.mouse.click(box.x + 8, box.y + box.height - 8);
+  await win.locator('.ov-chip').waitFor({ state: 'detached', timeout: 4000 });
   await pause(400);
 };
 /** Select the element on the page showing `text`, as a click on the page does, and wait for the Inspector to name it. */
@@ -207,8 +203,8 @@ await pause(900);
 // 4. Its Excerpt selected on the short post and made conditional (shown only where the entry has one), then on the
 //    illustrated story.
 await selectText(plain.excerpt, 'Excerpt');
-const when = win.locator('[data-testid="entry-field-when"]');
-await when.selectOption({ label: (await when.locator('option').allTextContents()).find((t) => /with an excerpt/i.test(t)) });
+// Choosing the field alone shows it only where the entry has one (#6854).
+await win.locator('[data-testid="entry-field-when"]').selectOption('excerpt');
 await pause(1500);
 await shot('excerpt-plain', inspectorNames('Excerpt'), { themes: LIGHT });
 await clearSelection();

@@ -6,7 +6,7 @@ import { CANVAS_DRAFT, reportRefused } from '../../lib/pending';
 import { holdRevealedItem } from '../prop-editors/use-revealed-item';
 import { standInReport } from '../../lib/stand-ins';
 import { frameReady, scrollMotionJumpLeft, settleScrollMotionJump, visitorMovedOn } from '../../lib/scroll-motion-preview';
-import { clickTargetIn, clickedListItem } from '@shared/model';
+import { clickTargetIn, clickedListItem, treeFor } from '@shared/model';
 import type { ElementRef } from '@shared/types';
 import { refKey, sameRef } from '@shared/types';
 import {
@@ -15,6 +15,7 @@ import {
   commitDraft,
   getOverlay,
   getState,
+  inspectorFocusRequest,
   markDraft,
   queryKey,
   setOverlay,
@@ -91,13 +92,22 @@ import {
 import type { KeptFrame } from '@shared/kept-page';
 import { pointerPickOnPage } from '../../lib/inspector-focus';
 import { keyboardLeavesPage } from '../../lib/clip-keys';
-import { formSendOf, formsOf, sendSettled, type FormSend, type PracticeResult, type PreviewForm } from '../../lib/form-practice';
+import {
+  formMarkedOf,
+  formSendOf,
+  formsOf,
+  sendSettled,
+  type FormMarked,
+  type FormSend,
+  type PracticeResult,
+  type PreviewForm
+} from '../../lib/form-practice';
 import { noteFormPractised, previewAt } from '../../lib/visitor-route';
 import { isRemoteShell, loadedRevision, shellRole } from '../../lib/remote-session';
 import { canvasPickPanel, clickPickPanel, doubleClickPanel, pickOpensDock, rightSideKey } from '../../lib/right-rail';
 import { forgetPressOnHeading, notePressOnHeading, noteTypingBegun, pressBeginsHeadingEdit, teachesTyping } from '../../lib/first-heading';
-import { contentJumpsOffered, entryTitle, openEntryFrom, sectionOf } from '../../lib/collection-jumps';
-import { codeTextEntry, entryAt } from '../../lib/entry-source';
+import { contentJumpsOffered, entryJumpLabel, entryTitle, openEntryFrom, sectionOf } from '../../lib/collection-jumps';
+import { codeTextEntry, entryAt, shownFieldOf } from '../../lib/entry-source';
 import { dropPin } from '../../lib/comment-pins';
 import { isReadOnlyCollection } from '@shared/content';
 import { shownView, viewKey, type ShownView } from '@shared/template-view';
@@ -105,7 +115,7 @@ import { closeCursorChat, slashOnPage } from '../../lib/live-cursor';
 import { addressPath, frameEntry, movedOn, observe, type FrameEntry, type VisitorHistory } from '../../lib/preview-history';
 import { perfCount, perfMark, perfOn, perfWork } from '../../lib/perf';
 import { copyEditing, copyGrant } from '../../lib/copy-only';
-import { leavingForPage, visitWanted, visitWantedReload } from './navigation';
+import { leavingForPage, visitWanted, visitWantedMoved, visitWantedReload } from './navigation';
 import { editDescKey, frameTextFocus, type PendingTextEdit, type TypeHint } from './inline-edit-state';
 import {
   canvasDraftCommitted,
@@ -125,6 +135,7 @@ import { commentModeOn } from '../../lib/comment-pins';
 import { switchShopView } from '../../lib/shop-view';
 import { isShopView } from '@shared/shop-view';
 import { VIEWPORT_PRESETS } from '@shared/styles';
+import { pageReported } from '../../lib/page-reports';
 
 /** No text or pictures reported around the hovered element. */
 const NO_NEARBY: ReturnType<typeof rectList> = [];
@@ -228,9 +239,11 @@ export interface BridgeContext {
   // The canvas's state setters.
   setApplied: Dispatch<SetStateAction<number>>;
   setArrival: Dispatch<SetStateAction<{ key: string; n: number } | null>>;
-  setForms: Dispatch<SetStateAction<PreviewForm[]>>;
+  setForms: (forms: PreviewForm[]) => void;
+  /** The page's report on the form it rings for a real test (#6852). */
+  noteMarked: (report: FormMarked) => void;
   setFormsView: Dispatch<SetStateAction<number>>;
-  setLastSend: Dispatch<SetStateAction<FormSend | null>>;
+  setLastSend: (send: FormSend | null) => void;
   setPaged: (paged: string | null) => void;
   setReady: Dispatch<SetStateAction<boolean>>;
   setRetrying: Dispatch<SetStateAction<boolean>>;
@@ -275,6 +288,8 @@ export interface BridgeContext {
   pick: (chain: BridgeDesc[], deep: boolean, hovering?: boolean) => ElementRef | null;
   post: (type: string, payload?: unknown) => void;
   recoverRoute: (route: string, revision: number, openingSession: string) => void;
+  /** The frame's page is about to load again for a change, unless the editor is taking it to another (#6937). */
+  reloadHeld: (navigationId: string) => Promise<void>;
   resolveHover: () => void;
   setFrameError: (m: string | null) => void;
   setJourney: (h: VisitorHistory) => void;
@@ -292,7 +307,7 @@ export interface BridgeContext {
   syncTrack: () => void;
   syncTypedText: () => void;
   viewNow: () => FrameView | null;
-  visit: (path: string, fullReload?: boolean) => boolean;
+  visit: (path: string, fullReload?: boolean, whenServed?: boolean) => boolean;
   visitorAt: (at: FrameEntry) => void;
   /** The page reported where the pointer is, or that it left (#4645): for the others in a live session. */
   shareCursorAt: (p: Record<string, unknown>) => void;
@@ -407,6 +422,7 @@ export function useBridgeMessages(ctx: BridgeContext): void {
       setApplied,
       setArrival,
       setForms,
+      noteMarked,
       setFormsView,
       setLastSend,
       setPaged,
@@ -438,6 +454,7 @@ export function useBridgeMessages(ctx: BridgeContext): void {
       pick,
       post,
       recoverRoute,
+      reloadHeld,
       resolveHover,
       setFrameError,
       setJourney,
@@ -553,13 +570,15 @@ export function useBridgeMessages(ctx: BridgeContext): void {
         // A card or row showing one entry of a collection shows that entry's words, changed only in Content's writer (#3018).
         const title = entryTitle(shownEntry);
         const synced = isReadOnlyCollection(shownEntry.collection);
+        // Words that are one field of the entry (its title, its excerpt) open the writer at that field (#6933).
+        const field = shownFieldOf(st, ref, shownEntry, sample);
         toast(
           `This shows “${title}” from ${shownEntry.collection.settings.name}${synced ? ', which is synced from its source' : ''}, so it is changed in the entry.`,
           'info',
           contentJumpsOffered(s)
             ? {
-                label: `${synced ? 'View' : 'Edit'} ${title}`,
-                run: () => void openEntryFrom(shownEntry, { section: sectionOf(st, ref), item: ref })
+                label: entryJumpLabel(shownEntry, field),
+                run: () => void openEntryFrom(shownEntry, { section: sectionOf(st, ref), item: ref }, field)
               }
             : undefined
         );
@@ -834,7 +853,7 @@ export function useBridgeMessages(ctx: BridgeContext): void {
             if (!pendingForShown) {
               nav.current.request = null;
               // An address visitAddress opened (a post previewed) is opened again in the new frame.
-              if (visitWanted) visit(visitWanted, visitWantedReload);
+              if (visitWanted) visit(visitWanted, visitWantedReload, visitWantedMoved);
               else if (viewKey(s)) openShownPage();
               else {
                 syncPage(path);
@@ -844,7 +863,15 @@ export function useBridgeMessages(ctx: BridgeContext): void {
           } else if (request) {
             // A new document loaded while the editor's request was on its way (the request's own fallback, or a
             // visitor's link): the request still stands, and goes to the new document if it is not there already.
-            if (samePath(path, request.path)) {
+            // Sent there once the preview said it serves it, so an error is no answer yet: its recovery loads it again. A
+            // guest's frame goes unchecked, and an error under Vite's overlay is build recovery's.
+            const notYet = request.unsent === false && brokenPage && !buildError && !isRemoteShell(s) && samePath(path, request.path);
+            if (request.unsent || notYet) {
+              // The preview does not serve it yet, so a page there already came from before the change: what is on its
+              // way goes there once it does (#6937).
+              frameAt.current = null;
+              setState({ frameReady: false });
+            } else if (samePath(path, request.path)) {
               nav.current.request = null;
               noteSitePreviewAt(path);
             } else {
@@ -866,6 +893,10 @@ export function useBridgeMessages(ctx: BridgeContext): void {
           if (!nav.current.request && !s.definitionMode?.studio) noteCanvasAt(path, p.address, brokenPage);
           break;
         }
+        // The preview server asked the page to load again for a change (#6937): whether it does is the editor's to say.
+        case 'reloadHeld':
+          void reloadHeld(m.navigationId);
+          break;
         case 'history': {
           if (showsStudio() || s.definitionMode?.studio) break;
           const at = frameEntry(p);
@@ -1061,6 +1092,7 @@ export function useBridgeMessages(ctx: BridgeContext): void {
             within: kept ? was.within : sameRects(rectList(p.within), was.within ?? NO_NEARBY),
             selNearby: sameRects(rectList(p.selNearby), was.selNearby ?? NO_NEARBY),
             selWithin: sameRects(rectList(p.selWithin), was.selWithin ?? NO_NEARBY),
+            marginNearby: sameRects(rectList(p.marginNearby), was.marginNearby ?? NO_NEARBY),
             front: p.front === true
           };
           const remeasured =
@@ -1079,6 +1111,7 @@ export function useBridgeMessages(ctx: BridgeContext): void {
             (next.within ?? NO_NEARBY) !== (was.within ?? NO_NEARBY) ||
             next.selNearby !== (was.selNearby ?? NO_NEARBY) ||
             next.selWithin !== (was.selWithin ?? NO_NEARBY) ||
+            next.marginNearby !== (was.marginNearby ?? NO_NEARBY) ||
             next.front !== !!was.front
           )
             measured.rects = next;
@@ -1127,6 +1160,8 @@ export function useBridgeMessages(ctx: BridgeContext): void {
             setArrival({ key: refKey(s.selection), n: ++arrivals.current });
           const area = emptyAreaOf(p.empty);
           if (JSON.stringify(area) !== JSON.stringify(getOverlay().empty)) measured.empty = area;
+          // What was measured on the page by request (Insert's click destination, #6828) may have moved with it.
+          pageReported();
           // Kept only when it changes: the page reports every frame while it scrolls.
           const sp = spacingOf(p.spacing);
           const seen = JSON.stringify(sp);
@@ -1143,6 +1178,9 @@ export function useBridgeMessages(ctx: BridgeContext): void {
               ? { key: queryKey(sel), width: qw }
               : null;
           if (JSON.stringify(query) !== JSON.stringify(getOverlay().queryWidth)) measured.queryWidth = query;
+          const tall = (p.viewport as { height?: unknown } | undefined)?.height;
+          const pageHeight = typeof tall === 'number' && Number.isFinite(tall) && tall > 0 ? tall : null;
+          if (pageHeight !== getOverlay().pageHeight) measured.pageHeight = pageHeight;
           if (Object.keys(measured).length) setOverlay(measured);
           // Kept only when it changes, with the selection it was found in.
           const texts = { desc: JSON.stringify(p.selectedDesc ?? null), texts: selectedTextsOf(p.selectedTexts) };
@@ -1510,6 +1548,39 @@ export function useBridgeMessages(ctx: BridgeContext): void {
           void switchShopView(p.view);
           break;
         }
+        case 'mediaAction': {
+          // An empty media section's own button on the canvas (#6771, the editor-only placeholder a Video, Map, Embed or a
+          // list of images shows until it has content): the section, selected, with the Inspector open on the field that
+          // fills it, opened as the button promised (a choice's list shown, Choose images pressed). Only while the canvas is the
+          // page in view, and only for a field the section has.
+          if (!st || !s.frameReady || leavingForPage() || canvasCovered(activeWorkspace(s))) break;
+          const prop = typeof p.prop === 'string' ? p.prop.slice(0, 100) : '';
+          // An address that failed is selected to be typed over; otherwise the field's choice opens.
+          const control = p.control === 'replace' ? 'replace' : 'open';
+          const at = pick(chainOf(p.chain), false);
+          const opening = s.snapshot?.workspaceKey;
+          if (!at || !prop || !opening || at.instancePath.length || at.partId) break;
+          const node = treeFor(st, at.owner)?.nodes[at.nodeId];
+          const def = node?.kind === 'instance' ? st.components[node.definitionId] : undefined;
+          const schema = def?.properties[prop];
+          if (!schema) break;
+          pagePick();
+          selectOnPage(at);
+          setState({
+            mode: 'edit',
+            rightTab: 'inspect',
+            dockOpen: true,
+            inspectorFocus: inspectorFocusRequest({
+              opening,
+              owner: at.owner,
+              nodeId: at.nodeId,
+              prop,
+              control,
+              label: schema.label ?? prop
+            })
+          });
+          break;
+        }
         case 'openShopifySettings': {
           // A shop section's way to the store the site lacks (#4224, generator/commerce/ShopNote.svelte): Site settings >
           // Shopify store, where Project health's finding about it leads too. Only while the canvas is the page in view.
@@ -1605,6 +1676,11 @@ export function useBridgeMessages(ctx: BridgeContext): void {
         case 'forms':
           setForms(formsOf(p.forms));
           break;
+        case 'formMarked': {
+          const report = formMarkedOf(p);
+          if (report) noteMarked(report);
+          break;
+        }
         case 'formResult': {
           const send = formSendOf(p);
           // A live test's reports count only for the test the editor asked for.

@@ -189,7 +189,7 @@ describe('exporting the editable project with published content only (#2140)', (
     const out = join(temp('out'), 'handoff');
     const r = await c.exportSourceTo(out, 'folder', undefined, { publishedOnly: true });
     expect(r.ok, r.message).toBe(true);
-    expect(r.message).toContain('drafts, unused library files and the originals of cropped or rotated images were left out');
+    expect(r.contents?.join(' ')).toContain('Drafts, unused library files and the originals of cropped or rotated images were left out');
 
     // No draft page, its generated route, or a word of the draft entry anywhere in the handoff.
     expect(existsSync(join(out, 'siteorigin/pages/pg_winter01.json'))).toBe(false);
@@ -400,8 +400,8 @@ describe('exporting the editable project with published content only (#2140)', (
     const out = join(temp('out'), 'handoff');
     const r = await c.exportSourceTo(out, 'folder', { brief: true, tasks: true }, { publishedOnly: true });
     expect(r.ok, r.message).toBe(true);
-    expect(r.message).toContain('drafts, unused library files and the originals of cropped or rotated images were left out');
-    expect(r.message).toContain('The project brief and to-do list are included: anyone with this copy can read them.');
+    expect(r.contents?.join(' ')).toContain('Drafts, unused library files and the originals of cropped or rotated images were left out');
+    expect(r.contents).toContain('The project brief and to-do list are included: anyone with this copy can read them.');
     expect(existsSync(join(out, 'siteorigin/pages/pg_winter01.json'))).toBe(false);
     expect(c.snapshot()!.recentExports[0]).toMatchObject({ privateNotes: true });
     const successor = await open(out);
@@ -422,6 +422,14 @@ describe('exporting the editable project with published content only (#2140)', (
     // The design it was asked for on (#5406), as a whole count.
     expect(sourceExportOptions({ publishedOnly: true, designSeen: 3 })).toEqual({ publishedOnly: true, designSeen: 3 });
     expect(sourceExportOptions({ designSeen: 0 })).toEqual({ designSeen: 0 });
+    // The copy alone in Content mode (#6992), with or without the other options.
+    expect(sourceExportOptions({ lockDesign: true })).toEqual({ lockDesign: true });
+    expect(sourceExportOptions({ lockDesign: false })).toEqual({});
+    expect(sourceExportOptions({ publishedOnly: true, lockDesign: true, designSeen: 2 })).toEqual({
+      publishedOnly: true,
+      lockDesign: true,
+      designSeen: 2
+    });
     for (const bad of [
       'published',
       1,
@@ -429,6 +437,9 @@ describe('exporting the editable project with published content only (#2140)', (
       new Map([['publishedOnly', true]]),
       { publishedOnly: 'yes' },
       { publishedOnly: true, extra: 1 },
+      { lockDesign: 'yes' },
+      { lockDesign: 1 },
+      { lockDesign: null },
       { designSeen: -1 },
       { designSeen: '3' }
     ])

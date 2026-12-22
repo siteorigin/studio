@@ -15,6 +15,8 @@ import { findTheme } from '@catalogue/index';
 import { personalizeTarget, type PersonalizeRecord, type PersonalizeRequest, type PersonalizeResult } from '@shared/personalize';
 import type { InstanceNode, ProjectState } from '@shared/types';
 import { planSitePersonalization } from '@pipeline/personalize-site';
+import { keptSampleKey, withoutKeptSamples } from '@pipeline/sample-content';
+import type { Diagnostic } from '@shared/api';
 import type { SiteDraft } from '@shared/personalize';
 
 const browserInstalled = existsSync(chromium.executablePath());
@@ -37,6 +39,9 @@ const ENTRY = [
   "import { flushSync } from 'react-dom';",
   `import { PersonalizeCard } from ${src('renderer/src/panels/PersonalizeCard')};`,
   `import { saveSettings, useStore } from ${src('renderer/src/store')};`,
+  `import { personalizeReopenable, reopenPersonalize } from ${src('renderer/src/lib/personalize-reopen')};`,
+  'window.reopen = reopenPersonalize;',
+  'window.reopenable = () => personalizeReopenable(useStore.getState().snapshot.state);',
   'window.useStore = useStore;',
   'window.saveSettings = saveSettings;',
   "const snapshot = (state, revision) => ({ workspaceKey: 'w', dir: '/project', state, revision, history: { canUndo: false, canRedo: false, entries: [] }, diagnostics: [], recoveryNotes: [], aiBusy: false, assetUsage: {}, missingAssets: [], conflicts: [], localState: {}, recentExports: [], runtime: { state: 'ready', url: 'http://preview.test' } });",
@@ -655,7 +660,6 @@ describe.skipIf(!browserInstalled)('Personalize with AI’s card (#4996)', { tim
       const plan = planSitePersonalization(site);
       return {
         name: site.site.name,
-        contact: {},
         sections: plan.jobs.map((j) => ({
           part: j.part,
           nodeId: j.nodeId,
@@ -719,6 +723,102 @@ describe.skipIf(!browserInstalled)('Personalize with AI’s card (#4996)', { tim
       expect(await page.getByRole('button', { name: 'Undo' }).count()).toBe(1);
     });
 
+    // #6982: what is left of the starter's samples is reached from the result, Get started hidden or not.
+    describe('with sample content left after the draft', () => {
+      const price: Diagnostic = {
+        severity: 'warning',
+        code: 'SAMPLE_PRICE',
+        message: 'Services page: a price is still the starter’s sample.',
+        owner: { kind: 'page', id: 'services' }
+      };
+      const review = () => page.getByRole('button', { name: 'Review sample content' });
+      /** Main's snapshot at a revision: the findings Project health has for it, History still holding the draft. */
+      const findings = (revision: number, diagnostics: Diagnostic[]) =>
+        page.evaluate(
+          ([revision, diagnostics]) => {
+            const store = (globalThis as unknown as { useStore: { getState(): { snapshot: object }; setState(p: unknown): void } })
+              .useStore;
+            const history = { canUndo: true, canRedo: false, entries: [{ id: 'e1', applied: true }] };
+            store.setState({ snapshot: { ...store.getState().snapshot, revision, diagnostics, history } });
+          },
+          [revision, diagnostics] as const
+        );
+      const draftSite = async () => {
+        await show(null, site);
+        await model({ state: 'ready' });
+        await page.getByRole('button', { name: 'Start' }).click();
+        await fill();
+        await page.getByRole('button', { name: 'Personalize my site' }).click();
+        await expect.poll(async () => (await t()).requests.length).toBe(1);
+        await set({ firstSteps: { hidden: true } });
+        await answer({ ok: true, site: siteDraft(), revision: 1 });
+        await expect.poll(drafted).toBe(1);
+      };
+      const stillOffered = async () => {
+        expect(await page.getByRole('button', { name: 'Undo' }).count()).toBe(1);
+        expect(await page.getByRole('button', { name: 'Preview your site' }).count()).toBe(1);
+      };
+
+      it('leads to the one sample still unreviewed, keeping Undo and Preview', async () => {
+        await draftSite();
+        // What was listed before the draft landed says nothing of what it left.
+        await findings(1, [price]);
+        await page.waitForTimeout(100);
+        expect(await review().count()).toBe(0);
+        await findings(2, [price]);
+        await expect.poll(() => review().count()).toBe(1);
+        // Later edits move the project on, and the sample is still there to review.
+        await findings(3, [price]);
+        await review().click();
+        expect(await page.evaluate('window.useStore.getState().modal')).toEqual({ kind: 'health', section: 'samples' });
+        expect(await drafted()).toBe(1);
+        await stillOffered();
+      });
+
+      it('offers no review once the last sample is kept', async () => {
+        const copy: Diagnostic = { ...price, code: 'SAMPLE_STARTER_COPY', message: 'Services page: the starter’s words.' };
+        await draftSite();
+        await findings(2, [copy]);
+        await expect.poll(() => review().count()).toBe(1);
+        await review().focus();
+        // Kept in Project health: main lists it no more, at the same revision.
+        await findings(2, withoutKeptSamples([copy], new Set([keptSampleKey(copy)]), new Set()));
+        await expect.poll(() => review().count()).toBe(0);
+        await stillOffered();
+        // Focus was on the control that went: it moves to the card's next step, never lost.
+        await expect.poll(() => page.evaluate<string>("document.activeElement?.textContent?.trim() ?? ''")).toBe('Preview your site');
+      });
+
+      it('takes the author to the brief after an Undo that brings a sample back, wherever focus was', async () => {
+        await draftSite();
+        await findings(2, []);
+        // Pressed with focus nowhere and without the button taking it, as assistive technology may.
+        await page.evaluate('document.activeElement?.blur()');
+        await page.getByRole('button', { name: 'Undo' }).dispatchEvent('click');
+        await page.evaluate(
+          (diagnostics) => {
+            const store = (globalThis as unknown as { useStore: { getState(): { snapshot: object }; setState(p: unknown): void } })
+              .useStore;
+            const history = { canUndo: false, canRedo: true, entries: [{ id: 'e1', applied: false }] };
+            store.setState({ snapshot: { ...store.getState().snapshot, revision: 3, diagnostics, history } });
+          },
+          [price]
+        );
+        await expect.poll(() => brief().count()).toBe(1);
+        await expect
+          .poll(() => page.evaluate<string>("document.activeElement?.closest('label')?.textContent ?? ''"))
+          .toContain('What do you do, for whom, and where?');
+      });
+
+      it('offers no review on a site with none left', async () => {
+        await draftSite();
+        await findings(2, []);
+        await page.waitForTimeout(100);
+        expect(await review().count()).toBe(0);
+        await stillOffered();
+      });
+    });
+
     it('leaves a section the author changed while it drafted, and says so', async () => {
       await show(null, site);
       await model({ state: 'ready' });
@@ -751,6 +851,8 @@ describe.skipIf(!browserInstalled)('Personalize with AI’s card (#4996)', { tim
       expect(batch.operations.filter((op) => op.type === 'instance.setProp')).toHaveLength(draft.sections.length - 1);
       await expect.poll(drafted).toBe(1);
       expect(await page.locator('.personalize-done').textContent()).toContain('1 part you had already changed');
+      // A part left to its author is not itself sample content (#6982): Project health lists none here.
+      expect(await page.getByRole('button', { name: 'Review sample content' }).count()).toBe(0);
     });
 
     it('waits for a settings change saving as the draft arrives, and writes nothing if it turned AI features off', async () => {
@@ -839,6 +941,379 @@ describe.skipIf(!browserInstalled)('Personalize with AI’s card (#4996)', { tim
       // Cleared, the field stays open to be typed into again.
       await page.getByRole('textbox', { name: 'Email' }).fill('');
       expect(await page.getByRole('textbox', { name: 'Email' }).isVisible()).toBe(true);
+    });
+
+    describe('contact details changed in Site details since they were given (#6974)', () => {
+      /** The site with Site details' email set to `email`, or cleared. */
+      const withEmail = (email: string | null, from: ProjectState = site) => {
+        const s = structuredClone(from);
+        const identity = { ...s.site.identity };
+        if (email === null) delete identity.email;
+        else identity.email = email;
+        s.site.identity = identity;
+        return s;
+      };
+      const nextState = (s: ProjectState) =>
+        page.evaluate((x) => (globalThis as unknown as { nextState(s: unknown): void }).nextState(x), s as unknown);
+      const contactOps = async (n: number) =>
+        (await t()).applied[n].batch.operations.filter((op) => op.type === 'site.update') as unknown as Array<{ identity: object }>;
+      const newer = () => page.locator('.personalize-newer');
+      const reopen = () => page.evaluate(() => (globalThis as unknown as { reopen(): void }).reopen());
+      const contact = async () => {
+        await page.getByText('Contact details (optional)').click();
+        await page.getByRole('textbox', { name: 'Email' }).fill('hello@kestrel.coffee');
+        await page.getByRole('textbox', { name: 'Phone' }).fill('0113 496 0000');
+      };
+
+      it('keeps an email changed there after it was given and folded away, through Undo and a retry, setting the phone each time', async () => {
+        await show(null, site);
+        await model({ state: 'ready' });
+        await page.getByRole('button', { name: 'Start' }).click();
+        await fill();
+        await contact();
+        await page.getByText('Contact details (optional)').click();
+        expect(await page.getByRole('textbox', { name: 'Email' }).isVisible()).toBe(false);
+        // The author changes the email in Site details, then asks for the draft: what Site details held then is no guide.
+        await nextState(withEmail('orders@kestrel.coffee'));
+        await page.getByRole('button', { name: 'Personalize my site' }).click();
+        await expect.poll(async () => (await t()).requests.length).toBe(1);
+        expect((await t()).saved.at(-1)?.state.personalize?.contactBase?.email).toBeNull();
+        await answer({ ok: true, site: siteDraft(), revision: 2 });
+        await expect.poll(async () => (await t()).applied.length).toBe(1);
+        expect(await contactOps(0)).toEqual([{ type: 'site.update', identity: { telephone: '0113 496 0000' } }]);
+        await expect.poll(drafted).toBe(1);
+        expect(await page.locator('.personalize-done').textContent()).toContain('Kept the email you changed in Site details.');
+        expect((await t()).saved.at(-1)?.state.personalize).toMatchObject({ drafted: true, contactBase: { email: null } });
+        // Undone: the brief comes back saying so, and a retry still keeps the newer email.
+        await publish(2, [{ id: 'e1', applied: true }]);
+        await page.getByRole('button', { name: 'Undo' }).click();
+        await publish(3, [{ id: 'e1', applied: false }]);
+        await expect.poll(() => brief().count()).toBe(1);
+        await page.getByText('Contact details (optional)').click();
+        await expect.poll(() => newer().count()).toBe(1);
+        expect(await newer().textContent()).toContain('The draft keeps the email Site details has now: orders@kestrel.coffee');
+        expect(await page.getByRole('textbox', { name: 'Email' }).getAttribute('aria-describedby')).toBeTruthy();
+        await page.getByRole('button', { name: 'Personalize my site' }).click();
+        await expect.poll(async () => (await t()).requests.length).toBe(2);
+        await answer({ ok: true, site: siteDraft(), revision: 3 });
+        await expect.poll(async () => (await t()).applied.length).toBe(2);
+        expect(await contactOps(1)).toEqual([{ type: 'site.update', identity: { telephone: '0113 496 0000' } }]);
+      });
+
+      it('keeps an email changed there and changed back while the draft was written', async () => {
+        await show(null, site);
+        await model({ state: 'ready' });
+        await page.getByRole('button', { name: 'Start' }).click();
+        await fill();
+        await contact();
+        await page.getByRole('button', { name: 'Personalize my site' }).click();
+        await expect.poll(async () => (await t()).requests.length).toBe(1);
+        // Set in Site details and then put back as it was, by hand or by Undo: the author's own choice either way.
+        await nextState(withEmail('orders@kestrel.coffee'));
+        await nextState(structuredClone(site));
+        await answer({ ok: true, site: siteDraft(), revision: 3 });
+        await expect.poll(async () => (await t()).applied.length).toBe(1);
+        expect(await contactOps(0)).toEqual([{ type: 'site.update', identity: { telephone: '0113 496 0000' } }]);
+        await expect.poll(drafted).toBe(1);
+        expect(await page.locator('.personalize-done').textContent()).toContain('Kept the email you changed in Site details.');
+        // Kept so after reopening too: the record says the email changed since it was given.
+        expect((await t()).saved.at(-1)?.state.personalize).toMatchObject({ drafted: true, contactBase: { email: null, phone: '' } });
+      });
+
+      it('takes the draft’s own change to Site details, and its Undo, as its own, and the author’s clear after as theirs', async () => {
+        /** Main's snapshot after a step: the project, at the next revision, with History's entries. */
+        const step = (s: ProjectState, entries: Array<{ id: string; label: string; applied: boolean }>) =>
+          page.evaluate(
+            ([x, e]) => {
+              const store = (
+                globalThis as unknown as {
+                  useStore: { getState(): { snapshot: { revision: number; history: object } }; setState(p: unknown): void };
+                }
+              ).useStore;
+              const snap = store.getState().snapshot;
+              store.setState({ snapshot: { ...snap, state: x, revision: snap.revision + 1, history: { ...snap.history, entries: e } } });
+            },
+            [s as unknown, entries] as const
+          );
+        const own = (applied: boolean) => ({ id: 'e1', label: 'Personalize with AI: whole site', applied });
+        await show(null, site);
+        await model({ state: 'ready' });
+        await page.getByRole('button', { name: 'Start' }).click();
+        await fill();
+        await contact();
+        await page.getByRole('button', { name: 'Personalize my site' }).click();
+        await expect.poll(async () => (await t()).requests.length).toBe(1);
+        await page.evaluate(() => {
+          (globalThis as unknown as { t: { applyLater: boolean } }).t.applyLater = true;
+        });
+        await answer({ ok: true, site: siteDraft(), revision: 1 });
+        await expect.poll(async () => (await t()).applied.length).toBe(1);
+        // Main's snapshot of the draft lands before its reply: the email it set is the card's own.
+        const written = structuredClone(site);
+        written.site.identity = { ...written.site.identity, email: 'hello@kestrel.coffee', telephone: '0113 496 0000' };
+        await step(written, [own(true)]);
+        await page.evaluate(() => (globalThis as unknown as { t: { landApply(): void } }).t.landApply());
+        await expect.poll(drafted).toBe(1);
+        // Undone from the card: Site details goes back with it, and the brief offers both details again.
+        await page.getByRole('button', { name: 'Undo' }).click();
+        await step(structuredClone(site), [own(false)]);
+        await expect.poll(() => brief().count()).toBe(1);
+        expect(await newer().count()).toBe(0);
+        expect((await t()).saved.at(-1)?.state.personalize?.contactBase).toEqual({ email: '', phone: '' });
+        // Set and cleared by hand meanwhile, History's own entry as it was: the author's clear.
+        await step(withEmail('orders@kestrel.coffee'), [own(false), { id: 'e2', label: 'Site details', applied: true }]);
+        await step(structuredClone(site), [own(false), { id: 'e2', label: 'Site details', applied: false }]);
+        await expect.poll(() => newer().count()).toBe(1);
+        expect(await newer().textContent()).toContain('The email was cleared in Site details, so the draft leaves it empty.');
+        expect((await t()).saved.at(-1)?.state.personalize?.contactBase).toEqual({ email: null, phone: '' });
+        await page.evaluate(() => {
+          (globalThis as unknown as { t: { applyLater: boolean } }).t.applyLater = false;
+        });
+        await page.getByRole('button', { name: 'Personalize my site' }).click();
+        await expect.poll(async () => (await t()).requests.length).toBe(2);
+        await answer({ ok: true, site: siteDraft(), revision: 5 });
+        await expect.poll(async () => (await t()).applied.length).toBe(2);
+        expect(await contactOps(1)).toEqual([{ type: 'site.update', identity: { telephone: '0113 496 0000' } }]);
+      });
+
+      it('says so for answers kept from an earlier opening, and sets the brief’s email once the author chooses it', async () => {
+        const changed = withEmail('orders@kestrel.coffee');
+        await show(
+          {
+            doing: 'We roast coffee for cafés and home brewers',
+            next: 'Order a bag of beans',
+            email: 'hello@kestrel.coffee',
+            phone: '0113 496 0000',
+            contactBase: { email: '', phone: '' }
+          },
+          changed
+        );
+        await model({ state: 'ready' });
+        await page.getByRole('button', { name: 'Start' }).click();
+        await expect.poll(() => newer().count()).toBe(1);
+        expect(await newer().textContent()).toContain('orders@kestrel.coffee');
+        await page.getByRole('button', { name: 'Use this email' }).click();
+        await expect.poll(() => newer().count()).toBe(0);
+        expect(await page.evaluate('document.activeElement?.getAttribute("type")')).toBe('email');
+        expect((await t()).saved.at(-1)?.state.personalize?.contactBase).toEqual({ email: 'orders@kestrel.coffee', phone: '' });
+        await page.getByRole('button', { name: 'Personalize my site' }).click();
+        await expect.poll(async () => (await t()).requests.length).toBe(1);
+        await answer({ ok: true, site: siteDraft(), revision: 1 });
+        await expect.poll(async () => (await t()).applied.length).toBe(1);
+        expect(await contactOps(0)).toEqual([
+          { type: 'site.update', identity: { email: 'hello@kestrel.coffee', telephone: '0113 496 0000' } }
+        ]);
+      });
+
+      it('asks the model with a kept email Site details wouldn’t take, setting the phone alone', async () => {
+        await show(null, site);
+        await model({ state: 'ready' });
+        await page.getByRole('button', { name: 'Start' }).click();
+        await fill();
+        await page.getByText('Contact details (optional)').click();
+        await page.getByRole('textbox', { name: 'Email' }).fill('hello@office');
+        await page.getByRole('textbox', { name: 'Phone' }).fill('0113 496 0000');
+        await nextState(withEmail('orders@kestrel.coffee'));
+        await page.getByRole('button', { name: 'Personalize my site' }).click();
+        await expect.poll(async () => (await t()).requests.length).toBe(1);
+        await answer({ ok: true, site: siteDraft(), revision: 2 });
+        await expect.poll(async () => (await t()).applied.length).toBe(1);
+        expect(await contactOps(0)).toEqual([{ type: 'site.update', identity: { telephone: '0113 496 0000' } }]);
+      });
+
+      it('says a clear made there, and sets an email entered afresh', async () => {
+        const base = withEmail('old@kestrel.coffee');
+        await show(null, base);
+        await model({ state: 'ready' });
+        await reopen();
+        await expect.poll(() => brief().count()).toBe(1);
+        await fill();
+        await contact();
+        await nextState(withEmail(null, base));
+        await expect.poll(() => newer().count()).toBe(1);
+        expect(await newer().textContent()).toContain('The email was cleared in Site details, so the draft leaves it empty.');
+        await page.getByRole('textbox', { name: 'Email' }).fill('new@kestrel.coffee');
+        await expect.poll(() => newer().count()).toBe(0);
+        await page.getByRole('button', { name: 'Personalize my site' }).click();
+        await expect.poll(async () => (await t()).requests.length).toBe(1);
+        await answer({ ok: true, site: siteDraft(), revision: 2 });
+        await expect.poll(async () => (await t()).applied.length).toBe(1);
+        expect(await contactOps(0)).toEqual([
+          { type: 'site.update', identity: { email: 'new@kestrel.coffee', telephone: '0113 496 0000' } }
+        ]);
+      });
+    });
+
+    describe('opened again from the command menu (#6816)', () => {
+      const reopen = () => page.evaluate(() => (globalThis as unknown as { reopen(): void }).reopen());
+      const reopenable = () => page.evaluate(() => (globalThis as unknown as { reopenable(): boolean }).reopenable());
+      /** The site with its home page's heading rewritten by the author, as Get started asks. */
+      const headingRewritten = () => {
+        const edited = structuredClone(site);
+        const target = personalizeTarget(edited)!;
+        (edited.pages[target.pageId].nodes[target.nodeId] as InstanceNode).props.heading = 'We repair taps in Sydenham';
+        return { edited, heroId: target.nodeId };
+      };
+
+      it('opens the brief on a site whose heading was rewritten, and drafts only what is still the starter’s', async () => {
+        const { edited, heroId } = headingRewritten();
+        await show(null, edited);
+        await model({ state: 'ready' });
+        await page.waitForTimeout(150);
+        // The offer has given way to the edit, and nothing comes back on its own.
+        expect(await offer().count()).toBe(0);
+        expect(await brief().count()).toBe(0);
+        expect(await reopenable()).toBe(true);
+        // Asked for from another page: the brief opens on the home page.
+        await set({ pageId: site.site.pageOrder.find((id) => id !== site.site.homePageId)! });
+        await reopen();
+        await expect.poll(() => brief().count()).toBe(1);
+        expect(await page.evaluate('window.useStore.getState().pageId')).toBe(site.site.homePageId);
+        await expect
+          .poll(() => page.evaluate('document.activeElement?.closest("label")?.textContent ?? ""'))
+          .toContain('What do you do, for whom, and where?');
+        // The opening is the author's now: it is never offered on its own.
+        expect(await page.getByRole('button', { name: 'Home page opening only' }).count()).toBe(0);
+        expect((await t()).requests).toHaveLength(0);
+        await fill();
+        expect((await t()).requests).toHaveLength(0);
+        await page.getByRole('button', { name: 'Personalize my site' }).click();
+        await expect.poll(async () => (await t()).requests.length).toBe(1);
+        expect((await t()).requests[0].scope).toBe('site');
+        // The model drafts every part it was asked for; the rewritten opening is left as the author wrote it.
+        await answer({ ok: true, site: siteDraft(), revision: 1 });
+        await expect.poll(async () => (await t()).applied.length).toBe(1);
+        const ops = (await t()).applied[0].batch.operations as unknown as Array<{
+          type: string;
+          nodeId?: string;
+          owner?: { kind: string };
+        }>;
+        expect(ops.some((op) => op.nodeId === heroId)).toBe(false);
+        // Every other section the draft wrote is still written, the home page's other sections among them.
+        const others = siteDraft().sections.filter((d) => d.part.kind === 'section' && d.nodeId !== heroId);
+        expect(ops.filter((op) => op.type === 'instance.setProp' && op.owner?.kind === 'page')).toHaveLength(others.length);
+        const home = site.pages[site.site.homePageId];
+        expect(ops.some((op) => !!op.nodeId && op.nodeId !== heroId && Object.hasOwn(home.nodes, op.nodeId))).toBe(true);
+        await expect.poll(drafted).toBe(1);
+      });
+
+      it('drafts with the offline editor once it is started, and waits for the AI to finish editing (#6993)', async () => {
+        const { edited } = headingRewritten();
+        const editor = (active: string | null, sequence: number) =>
+          page.evaluate((s) => (globalThis as unknown as { emit(c: string, p: unknown): void }).emit('app:editorModels', s), {
+            sequence,
+            platform: 'darwin-arm64',
+            downloads: true,
+            memory: { total: 8, available: 4 },
+            recommended: null,
+            active,
+            models: [{ target: 'local-2b', version: '1', bytes: 1, received: 1, phase: active ? 'ready' : 'installed' }]
+          });
+        const aiBusy = (busy: boolean) =>
+          page.evaluate((b) => {
+            const { useStore } = globalThis as unknown as { useStore: { getState(): { snapshot: object }; setState(p: unknown): void } };
+            useStore.setState({ snapshot: { ...useStore.getState().snapshot, aiBusy: b } });
+          }, busy);
+        await show(null, edited);
+        await editor('local-2b', 1);
+        await reopen();
+        await expect.poll(() => brief().count()).toBe(1);
+        await fill();
+        await aiBusy(true);
+        await page.getByRole('button', { name: 'Personalize my site' }).click();
+        await expect.poll(() => line('The AI is editing your site.')).toBe(1);
+        expect((await t()).requests).toHaveLength(0);
+        await aiBusy(false);
+        await expect.poll(() => line('The AI is editing your site.')).toBe(0);
+        // Stopped before the draft: the brief says where to start it, until it is started again.
+        await editor(null, 2);
+        await expect.poll(() => line('Start Studio One in App settings, under Downloads, to draft.')).toBe(1);
+        await editor('local-2b', 3);
+        await expect.poll(() => line('Start Studio One')).toBe(0);
+        await page.getByRole('button', { name: 'Personalize my site' }).click();
+        await expect.poll(async () => (await t()).requests.length).toBe(1);
+      });
+
+      it('opens the brief again after a Close made while a draft was under way, which stopped it', async () => {
+        await show(null, site);
+        await model({ state: 'ready' });
+        await page.getByRole('button', { name: 'Start' }).click();
+        await fill();
+        await page.getByRole('button', { name: 'Personalize my site' }).click();
+        await expect.poll(async () => (await t()).requests.length).toBe(1);
+        await page.getByRole('button', { name: 'Close Personalize with AI' }).click();
+        await expect.poll(() => brief().count()).toBe(0);
+        expect((await t()).cancels).toHaveLength(1);
+        await reopen();
+        await expect.poll(() => brief().count()).toBe(1);
+        // Not still drafting: the questions can be answered again, and nothing is under way.
+        expect(await page.getByRole('button', { name: 'Cancel' }).count()).toBe(0);
+        expect(await page.getByRole('textbox', { name: 'What do you do, for whom, and where?' }).getAttribute('readonly')).toBeNull();
+        expect((await t()).requests).toHaveLength(1);
+      });
+
+      it('opens the brief again after a Close, empty, and takes the Close back', async () => {
+        await show({ closed: true, doing: 'Old answer', next: 'Old next' }, site);
+        await model({ state: 'ready' });
+        await page.waitForTimeout(150);
+        expect(await offer().count()).toBe(0);
+        await reopen();
+        await expect.poll(() => brief().count()).toBe(1);
+        expect(await page.getByRole('textbox', { name: 'What do you do, for whom, and where?' }).inputValue()).toBe('');
+        expect(await page.getByRole('textbox', { name: 'What should visitors do next?' }).inputValue()).toBe('');
+        expect((await t()).saved.at(-1)?.state.personalize).toEqual({});
+        expect((await t()).requests).toHaveLength(0);
+      });
+
+      it('opens on the home page’s opening alone when only it is left of the starter’s words', async () => {
+        const edited = structuredClone(site);
+        const target = personalizeTarget(edited)!;
+        const heroKey = `section:${target.pageId}:${target.nodeId}`;
+        // Every other part changed since, and the opening names sample clients, which a whole-site draft leaves alone.
+        edited.manifest.starterParts = Object.fromEntries(
+          Object.entries(site.manifest.starterParts!).map(([k, v]) => [k, k === heroKey ? v : 'sha256:changed'])
+        );
+        const heroDef = edited.components[(edited.pages[target.pageId].nodes[target.nodeId] as InstanceNode).definitionId];
+        heroDef.properties.clients = {
+          type: 'list',
+          label: 'Clients',
+          itemLabel: 'Client',
+          fields: { name: { type: 'string', label: 'Name', default: '' } },
+          default: [{ id: 'c1', name: 'Sample Client' }]
+        } as (typeof heroDef.properties)[string];
+        await show(null, edited);
+        await model({ state: 'ready' });
+        expect(await reopenable()).toBe(true);
+        await reopen();
+        await expect.poll(() => brief().count()).toBe(1);
+        await expect.poll(() => line('Only your home page’s opening still has the starter’s words.')).toBe(1);
+        // Contact details are set by a whole-site draft alone: not asked for here.
+        expect(await page.getByText('Contact details (optional)').count()).toBe(0);
+        expect(await page.getByRole('button', { name: 'Personalize my site' }).count()).toBe(0);
+        await fill();
+        await draftButton().click();
+        await expect.poll(async () => (await t()).requests.length).toBe(1);
+        expect((await t()).requests[0].scope).toBeUndefined();
+      });
+
+      it('is not offered for a site with nothing of the starter’s left, and drafts nothing if asked anyway', async () => {
+        const edited = structuredClone(site);
+        // Every part the kit made has been changed since.
+        edited.manifest.starterParts = Object.fromEntries(Object.keys(site.manifest.starterParts!).map((k) => [k, 'sha256:changed']));
+        await show(null, edited);
+        await model({ state: 'ready' });
+        expect(await reopenable()).toBe(false);
+        await set({ personalizeAsked: 'w' });
+        await expect.poll(() => brief().count()).toBe(1);
+        await expect.poll(() => line('Everything the AI could rewrite on your site has your own words now.')).toBe(1);
+        await fill();
+        const draftSite = page.getByRole('button', { name: 'Personalize my site' });
+        expect(await draftSite.getAttribute('aria-disabled')).toBe('true');
+        await draftSite.click({ force: true });
+        await page.waitForTimeout(100);
+        expect((await t()).requests).toHaveLength(0);
+        expect(await line('Everything the AI could rewrite on your site has your own words now.')).toBe(1);
+      });
     });
 
     it('still offers the home page’s opening alone', async () => {

@@ -4,17 +4,20 @@ import {
   DEFAULT_VIEWPORT,
   FRAME_KEY_STEP,
   INSERT_NARROW_MAX,
+  INSERT_WIDE_MIN,
   PANEL_DEFAULTS,
   PANEL_LIMITS,
   RAILS_WIDTH,
   VIEWPORT_LIMITS,
   ZOOM_LEVELS,
+  canvasClientSize,
   clampViewport,
   compactSidePanels,
   dockWaitsAtOpening,
   fitPanels,
   frameKeyResize,
   narrowLayout,
+  wideLayout,
   panelMax,
   resizePanel,
   restorePanelWidth,
@@ -26,6 +29,24 @@ import {
 import { DEFAULT_WINDOW } from '../../src/shared/window-chrome';
 
 const canvas = (win: number, w: { left: number; right: number }) => win - RAILS_WIDTH - w.left - w.right;
+
+describe('the room Fit can use', () => {
+  it('keeps the preview inside the canvas when Windows at 125% rounds both dimensions up', () => {
+    const bounds = { width: 439.6, height: 585.8 };
+    const box = { offsetWidth: 440, offsetHeight: 586, clientWidth: 440, clientHeight: 586 };
+    expect(canvasClientSize(bounds, box)).toEqual({ w: 439, h: 585 });
+    // The same layout with both scrollbars still showing after zooming out.
+    expect(canvasClientSize(bounds, { ...box, clientWidth: 429, clientHeight: 575 })).toEqual({ w: 428, h: 574 });
+  });
+
+  it('uses every whole pixel and takes only the scrollbar that is there', () => {
+    const bounds = { width: 440, height: 586 };
+    const box = { offsetWidth: 440, offsetHeight: 586, clientWidth: 440, clientHeight: 586 };
+    expect(canvasClientSize(bounds, box)).toEqual({ w: 440, h: 586 });
+    expect(canvasClientSize(bounds, { ...box, clientWidth: 429 })).toEqual({ w: 429, h: 586 });
+    expect(canvasClientSize(bounds, { ...box, clientHeight: 575 })).toEqual({ w: 440, h: 575 });
+  });
+});
 
 describe('editor width budget', () => {
   it('keeps both panels at the 1100px minimum window, the defaults giving way for a comfortable canvas, the sidebar first', () => {
@@ -346,6 +367,16 @@ describe('Insert panel layout', () => {
     // Mounted behind another sidebar tab, the panel has no width: that is not a narrow panel.
     expect(narrowLayout(0, false)).toBe(false);
     expect(narrowLayout(0, true)).toBe(true);
+  });
+
+  it('puts three column layouts to a row only once a card keeps a usable picture, never at its usual width (#6831)', () => {
+    expect(wideLayout(INSERT_WIDE_MIN, false)).toBe(true);
+    expect(wideLayout(INSERT_WIDE_MIN - 1, true)).toBe(false);
+    expect(wideLayout(PANEL_DEFAULTS.left, false)).toBe(false);
+    expect(INSERT_WIDE_MIN).toBeGreaterThan(INSERT_NARROW_MAX);
+    // Hidden, it keeps the layout it had.
+    expect(wideLayout(0, true)).toBe(true);
+    expect(wideLayout(0, false)).toBe(false);
   });
 });
 

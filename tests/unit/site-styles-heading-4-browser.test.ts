@@ -1,6 +1,6 @@
 /**
  * Heading 4 in Site styles, in a real browser (#4183): Foundation's Heading 4 is listed after Heading 3 with the same
- * controls, says where the theme uses it, shows its size as relative to the text around it and its font as that text's,
+ * controls, says which sections use it and where, shows its size as relative to the text around it and its font as that text's,
  * and the type scale comparison and its size-order warnings take it as the heading after Heading 3.
  */
 import { existsSync } from 'node:fs';
@@ -114,14 +114,21 @@ describe.skipIf(!browserInstalled)('Heading 4 in Site styles (#4183)', { timeout
     expect(errors).toEqual([]);
   });
 
-  /** The panel on its Text tab, for a site. */
+  /** Site styles shows one section at a time, chosen from its list (#6719): back to the list first when another is open. */
+  const showSection = async (id: string) => {
+    if (await page.locator(`#site-styles-section-${id}`).isVisible()) return;
+    const back = page.locator('.ss-section:not([hidden]) .ss-back');
+    if (await back.count()) await back.click();
+    await page.locator(`#site-styles-row-${id}`).click();
+  };
+  /** The panel on its Text section, for a site. */
   const openText = async (state: ProjectState) => {
     await page.evaluate(`window.mount(${JSON.stringify(state)}, ${PANEL_DEFAULTS.right})`);
-    await page.locator('.ss-head [role="tab"]', { hasText: /^Text$/ }).click();
+    await showSection('tok-text');
   };
   const row = () => page.locator('#site-styles-panel-tok-text .ss-text[data-token-id="text.h4"]');
 
-  it('lists Heading 4 after Heading 3, relative to the text around it and in its font, saying where the theme uses it', async () => {
+  it('lists Heading 4 after Heading 3, relative to the text around it and in its font, saying which sections use it', async () => {
     await openText(createStarterState('business', 'Test Studio', false));
     const ids = await page
       .locator('#site-styles-panel-tok-text .ss-text')
@@ -131,7 +138,9 @@ describe.skipIf(!browserInstalled)('Heading 4 in Site styles (#4183)', { timeout
     expect(ids.indexOf('text.h4')).toBe(ids.indexOf('text.h3') + 1);
     expect(await row().locator('.ss-text-meta').textContent()).toBe("1.05× the surrounding text, semibold, the surrounding text's font");
     await row().locator('.ss-text-toggle').click();
-    expect(await row().locator('.ss-theme-use').textContent()).toBe('Heading 4 in posts and text blocks');
+    // Rich text draws it, so the sections that show rich text are the ones that use it (#6934).
+    await expect.poll(() => row().locator('.ss-reach .ss-theme-use').allTextContents()).toEqual(['Used by 2 sections:']);
+    expect(await row().locator('.ss-reach li').allTextContents()).toEqual(['Content with image on Home and About', 'FAQ on Contact']);
     // The same fields as Heading 3: font, size, weight, case, line height and letter spacing.
     const labels = (id: string) =>
       page.locator(`#site-styles-panel-tok-text .ss-text[data-token-id="${id}"] .ss-field-name label`).evaluateAll((els) =>

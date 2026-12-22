@@ -4,6 +4,7 @@ import type { ConversationOrganization } from '../../conversation-organization';
 import type { BundledModelStatus, PersonalizeRequest, PersonalizeResult } from '../../personalize';
 import type { StartupChatSendRequest, StartupChatSendResult, StartupChatState } from '../../startup-chat';
 import type { Recipient } from '../../turn-model';
+import type { SourceManifest } from '../sources';
 import type { BranchDirectionsResult, ChatContext, GeneratedFileSaveResult, RunStatus, SteerResult } from '../chat';
 import type {
   CompactedConversation,
@@ -12,6 +13,7 @@ import type {
   ConversationState,
   ConversationSummary,
   ForkConversationOptions,
+  StopMode,
   TryVariationsResult
 } from '../conversations';
 import type {
@@ -165,6 +167,8 @@ export type BuilderAiApi = {
    * other one can't be. Null when nothing was chosen.
    */
   chooseTextFiles(): Promise<{ files: Array<{ name: string; text: string }>; refused: string[] } | null>;
+  /** The author drops a folder in Chat or chooses one in the native dialog. */
+  choosePageFolder(dropped?: File): Promise<import('../../page-folder').PageFolderChoice | null>;
   /**
    * Capture a region of the editor window for an AI message (#4538): the picture is taken as the window shows it now,
    * kept in the project's private chat folder under a new ID, and described by what the editor says it shows.
@@ -199,9 +203,11 @@ export type BuilderAiApi = {
    * main refuses any other.
    */
   saveGeneratedFile(conversationId: string, fileId: string, workspaceKey: string): Promise<GeneratedFileSaveResult>;
-  /** Stop the AI's request `runId`: resolves once it has ended and its changes are rolled back; `stopped` is false
-   *  when it had already ended (or another request is running). */
-  stop(runId: string): Promise<{ stopped: boolean; status?: RunStatus }>;
+  /**
+   * Stop the AI's request `runId`: resolves once it has ended and its changes are rolled back or, with `how` `keep`
+   * (#6943), checked and kept; `stopped` is false when it had already ended (or another request is running).
+   */
+  stop(runId: string, how?: StopMode): Promise<{ stopped: boolean; status?: RunStatus }>;
   /**
    * Answer the run's waiting question with text, or with one of the images it offered; false when that question is
    * no longer waiting, the answer is blank, or the image was not offered or is no longer in the project.
@@ -213,10 +219,10 @@ export type BuilderAiApi = {
    */
   steer(runId: string, text: string): Promise<SteerResult>;
   undoTurn(runId: string): Promise<{ ok: boolean; message?: string }>;
-  /** `definitionId`: the component being edited, whose code the repair replaces (absent for a new one). */
+  /** Each proposed repair is checked against the same draft fields as the code editor. */
   fixCode(
     source: string,
-    definitionId?: string
+    manifest?: SourceManifest
   ): Promise<{ ok: boolean; source?: string; explanation?: string; message?: string; cancelled?: boolean }>;
   /** Cancel an in-flight fixCode request. */
   cancelFix(): Promise<void>;
@@ -230,8 +236,8 @@ export type BuilderAiApi = {
   /** The model and provider that would describe a library image now (#4266), sending nothing; or why none would. */
   describerChoice(): Promise<DescriberChoice>;
   /**
-   * The model bundled with the app (#128), as it is now: Personalize with AI (#4996) runs on it alone, never on a
-   * provider set up in Settings. Its changes come as `ai:bundledModel`.
+   * The model bundled with the app (#128), as it is now: Personalize with AI (#4996) runs on it or the offline editor,
+   * never on a provider set up in Settings. Its changes come as `ai:bundledModel`.
    */
   bundledModel(): Promise<BundledModelStatus>;
   /**

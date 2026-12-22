@@ -12,6 +12,7 @@ import type { EditOperation } from '@shared/ops';
 import { listThemes } from '@catalogue/index';
 import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
+import { publicationPlan } from '@generator/checks';
 import { checkEditBatch } from '@shared/live/capabilities';
 import { remoteReadOnly, type AdmittedRemote } from '@shared/remote-snapshot';
 import type { LiveProjectSnapshot } from '@shared/live/snapshot';
@@ -45,6 +46,9 @@ const BRIDGE = `
     get: (_, key) => (key === 'then' || typeof key === 'symbol' ? undefined : any(path ? path + '.' + key : key)),
     apply: (_, __, args) => {
       window.calls.push(path);
+      if (path === 'project.editorialReviewList' && window.__inbox) return Promise.resolve({ ok: true, value: window.__inbox });
+      // No picture of a layout's section: the form shows its sketch.
+      if (path === 'app.packPreview') return Promise.resolve(null);
       if (path !== 'project.apply') return any('');
       window.edits.push(args[0].operations);
       window.batches.push(args[0]);
@@ -206,7 +210,7 @@ describe.skipIf(!browserInstalled)('what Pages offers each person (#2723)', { ti
     await browser?.close();
   }, 60_000);
 
-  async function withPanel(who: Who, run: (page: Page) => Promise<void>) {
+  async function withPanel(who: Who, run: (page: Page) => Promise<void>, given = '') {
     const context = await browser.newContext({ viewport: { width: 1100, height: 800 }, reducedMotion: 'reduce' });
     const page = await context.newPage();
     const errors: string[] = [];
@@ -217,7 +221,7 @@ describe.skipIf(!browserInstalled)('what Pages offers each person (#2723)', { ti
       if (url.pathname === '/app.css') return route.fulfill({ contentType: 'text/css; charset=utf-8', body: built.styles });
       return route.fulfill({
         contentType: 'text/html; charset=utf-8',
-        body: `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/app.css"><body style="margin:0"><div id="root"></div><script>${BRIDGE}window.__project = ${json(state)}; window.__packs = ${json(listThemes())}; window.__remote = ${json(who.remote)}; window.__readOnly = ${json(who.readOnly)};</script><script src="/app.js"></script>`
+        body: `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/app.css"><body style="margin:0"><div id="root"></div><script>${BRIDGE}window.__project = ${json(state)}; window.__packs = ${json(listThemes())}; window.__remote = ${json(who.remote)}; window.__readOnly = ${json(who.readOnly)};${given}</script><script src="/app.js"></script>`
       });
     });
     try {
@@ -246,6 +250,44 @@ describe.skipIf(!browserInstalled)('what Pages offers each person (#2723)', { ti
       await addEvent(page);
       await form(page).waitFor();
     }));
+
+  // #6827: with a contribution waiting for review, the head keeps its 15px title whole, and the badge, Add page and Pages
+  // options inside the panel: the badge shows its count, and in a narrow sidebar Add page its +, each keeping its name.
+  for (const [width, narrow] of [
+    [260, false],
+    [200, true]
+  ] as const)
+    it(`keeps Pages' title row inside a ${width}px sidebar with work waiting for review`, () =>
+      withPanel(
+        OWNER,
+        async (page) => {
+          await page.evaluate(
+            `(() => { const aside = document.getElementById('editor-sidebar'); aside.style.width = '${width}px'; aside.classList.toggle('narrow', ${narrow}); })()`
+          );
+          const badge = page.getByRole('button', { name: '1 to review' });
+          await badge.waitFor();
+          expect(await addButton(page).getAttribute('aria-label')).toBeNull();
+          expect(await page.getByRole('button', { name: 'Add page', exact: true }).count()).toBe(1);
+          const head = await page.evaluate<{ inside: boolean; titleWhole: boolean; size: string; words: boolean }>(`(() => {
+            const aside = document.getElementById('editor-sidebar').getBoundingClientRect();
+            const head = document.querySelector('.pages-panel .panel-head');
+            const title = head.querySelector('h3');
+            const word = head.querySelector('.review-badge-word').getBoundingClientRect();
+            return {
+              inside: [...head.children].every((c) => { const r = c.getBoundingClientRect(); return r.left >= aside.left - 0.5 && r.right <= aside.right + 0.5; }),
+              titleWhole: title.scrollWidth <= title.clientWidth,
+              size: getComputedStyle(title).fontSize,
+              words: word.width > 1
+            };
+          })()`);
+          expect(head).toEqual({ inside: true, titleWhole: true, size: '15px', words: false });
+          // Add page's name shows wherever there is room for it.
+          expect(
+            await page.locator('.pages-head-add-word').evaluate((el) => (el as unknown as { offsetWidth: number }).offsetWidth > 1)
+          ).toBe(!narrow);
+        },
+        `window.__inbox = ${json({ waiting: { all: 1, entries: 0, pages: 1, byCollection: {} }, threads: [] })};`
+      ));
 
   it('adds a page that starts with a theme layout as one change, and says when its sample pictures could not be added (#4055)', () =>
     withPanel(OWNER, async (page) => {
@@ -292,6 +334,60 @@ describe.skipIf(!browserInstalled)('what Pages offers each person (#2723)', { ti
       expect(taken(await edits(page))).toEqual([true, true]);
     }));
 
+  it('starts an unfinished page as a draft with no menu links, which nothing published links to (#6864)', () =>
+    withPanel(OWNER, async (page) => {
+      await page.evaluate(`window.reply = ${json({ ok: true, revision: 2, results: [{ pageId: second }] })}`);
+      const box = (name: string) => form(page).getByRole('checkbox', { name, exact: true });
+      const add = form(page).getByRole('button', { name: 'Add page', exact: true });
+      await addEvent(page);
+      await page.getByRole('textbox', { name: 'New page title' }).fill('Repair areas');
+      // Ready to publish unless said otherwise, and the menu choices come back as they were when the draft is turned off.
+      expect(await box('Start as draft').isChecked()).toBe(false);
+      await box('Footer links').uncheck();
+      await box('Start as draft').check();
+      expect(await box('Header menu').count()).toBe(0);
+      expect(await box('Footer links').count()).toBe(0);
+      expect(await form(page).textContent()).toContain('Add menu links once the page is ready and published.');
+      await box('Start as draft').uncheck();
+      expect(await box('Header menu').isChecked()).toBe(true);
+      expect(await box('Footer links').isChecked()).toBe(false);
+      // Made with both menus chosen, as they are by default: neither gets a link.
+      await box('Footer links').check();
+      await box('Start as draft').check();
+      // The line over the actions in a short window says the same, and its Change goes to the draft choice.
+      expect(await form(page).locator('.pages-add-sum').textContent()).toContain('Adds a draft, with no menu links.');
+      await form(page).locator('.pages-add-sum button').dispatchEvent('click');
+      expect(await page.evaluate("document.activeElement?.closest('.pages-add-draft') !== null")).toBe(true);
+      await add.click();
+      await expect.poll(async () => (await edits(page)).length).toBe(1);
+      const [op] = (await edits(page))[0] as [EditOperation & { type: 'page.create' }];
+      expect(op).toMatchObject({ type: 'page.create', title: 'Repair areas', draft: true });
+      expect(op.addToNavigation).toBeUndefined();
+      expect(op.addToFooter).toBeUndefined();
+      const made = applyOperations(state, [op]);
+      const id = made.results[0].pageId as string;
+      expect(made.state.pages[id].draft).toBe(true);
+      expect(publicationPlan(made.state).draftLinks.filter((l) => l.pageId === id)).toEqual([]);
+      expect(made.state.site.shell).toEqual(state.site.shell);
+      // The next page starts from the ordinary choices.
+      await form(page).waitFor({ state: 'detached' });
+      await addEvent(page);
+      await page.getByRole('textbox', { name: 'New page title' }).fill('Journal');
+      expect(await box('Start as draft').isChecked()).toBe(false);
+      await add.click();
+      await expect.poll(async () => (await edits(page)).length).toBe(2);
+      const [next] = (await edits(page))[1] as [EditOperation & { type: 'page.create' }];
+      expect(next.draft).toBeUndefined();
+      expect(next.addToNavigation).toBe(true);
+    }));
+
+  it('offers a collaborator no draft choice for a new page, which is the host’s', () =>
+    withPanel(COLLABORATOR, async (page) => {
+      await addEvent(page);
+      await form(page).getByRole('checkbox', { name: 'Header menu', exact: true }).waitFor();
+      expect(await form(page).getByRole('checkbox', { name: 'Start as draft' }).count()).toBe(0);
+    }));
+
   it('closes an open row menu when what it offers changes', () =>
     withPanel(COLLABORATOR, async (page) => {
       const closed = () => page.getByRole('menu').waitFor({ state: 'detached' });
@@ -308,7 +404,7 @@ describe.skipIf(!browserInstalled)('what Pages offers each person (#2723)', { ti
   it('holds the checklist’s Add a page over a read-only project only', () =>
     withPanel(OWNER, async (page) => {
       await page.evaluate(
-        "window.store.setState({ firstSteps: { start: { name: 'Harbour', themeId: '', colors: '', colorIds: [], pages: [], headings: [] } } })"
+        "window.store.setState({ firstSteps: { start: { name: 'Harbour', themeId: '', colors: '', colorIds: [], madeDark: {}, pages: [], headings: [] } } })"
       );
       const step = page.locator('.gs-step', { hasText: 'Add a page' });
       expect(await step.isEnabled()).toBe(true);

@@ -231,7 +231,7 @@ assert.equal(
   'Warnings counts the project’s own warnings, not the sample details to review nor a readiness finding'
 );
 // The entry's picture is also one of the project's own warnings, and leads to the same place there.
-const generalAlt = health.locator('[data-group="warnings"] .health-row', { hasText: 'picture 2 in its text has no alt text' });
+const generalAlt = health.locator('[data-group="warnings"] .health-row', { hasText: 'No alt text in Posts' }).filter({ hasText: 'river' });
 assert.equal(
   await generalAlt.getByRole('button', { name: 'Go to picture' }).count(),
   1,
@@ -239,10 +239,10 @@ assert.equal(
 );
 await health.screenshot({ path: join(SHOTS, 'seo-health.png') });
 await health
-  .locator('.health-jumps')
-  .getByRole('button', { name: /Search & AI/ })
+  .locator('.health-nav')
+  .getByRole('link', { name: /Search & AI/ })
   .click();
-await eventually(async () => assert.equal(await isFocused(seoHeading), true, 'the summary’s jump goes to the section'));
+await eventually(async () => assert.equal(await isFocused(seoHeading), true, 'the overview’s link goes to the section'));
 
 step('the filters show one area, one severity, or both; every count is what the choice lists');
 const pillarSelect = seo.getByLabel('Area', { exact: true });
@@ -358,11 +358,8 @@ await eventually(async () => assert.equal(await writer.count(), 0, 'no post is o
 for (const where of ['seo', 'warnings']) {
   health = await openHealth();
   await watchPictures();
-  const list = where === 'warnings' ? health.locator('[data-group="warnings"]') : health.getByTestId('health-seo');
-  await list
-    .locator('.health-row', { hasText: 'picture 2 in its text has no alt text' })
-    .getByRole('button', { name: 'Go to picture' })
-    .click();
+  const picture = where === 'warnings' ? generalAlt : row('picture 2 in its text has no alt text');
+  await picture.getByRole('button', { name: 'Go to picture' }).click();
   await modal.waitFor({ state: 'detached' });
   await writer.waitFor();
   assert.equal(await writer.locator('.post-title-input').inputValue(), 'Spring pottery classes', `${where}: the post is open`);

@@ -9,6 +9,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { build, type Rolldown } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
+import { linkableIndexes } from '@shared/archives';
 import { applyOperations } from '@pipeline/apply';
 import type { EditOperation } from '@shared/ops';
 import type { LinkValue } from '@shared/types';
@@ -31,17 +32,18 @@ const ENTRY = [
     JSON.stringify(DEV) +
     ' } });',
   'window.writes = [];',
-  'function Host({ state, start, startAs }) {',
+  'window.edits = [];',
+  'function Host({ state, start, startAs, words }) {',
   '  const [value, setValue] = useState(start);',
   // A change to the saved link made elsewhere (an undo, a change on disk), heard while the editor is open.
   '  window.resave = (v) => flushSync(() => setValue(v));',
-  '  return h(LinkEditor, { value, state, label: "Profile", startAs, onChange: (v) => { window.writes.push(v); setValue(v); } });',
+  '  return h(LinkEditor, { value, state, label: "Profile", startAs, words, onChange: (v, edit) => { window.writes.push(v); window.edits.push(edit); setValue(v); } });',
   '}',
-  'window.link = (state, start, startAs) => {',
+  'window.link = (state, start, startAs, words) => {',
   "  flushSync(() => useStore.setState({ screen: 'editor', snapshot: snapshot(state), runtime: { state: 'ready', url: " +
     JSON.stringify(DEV) +
     ' } }));',
-  "  flushSync(() => createRoot(document.getElementById('root')).render(h(Host, { state, start, startAs })));",
+  "  flushSync(() => createRoot(document.getElementById('root')).render(h(Host, { state, start, startAs, words })));",
   '};'
 ].join('\n');
 
@@ -95,7 +97,7 @@ describe.skipIf(!browserInstalled)('A link that opens as a web address (#4049)',
     await browser?.close();
   }, 60_000);
 
-  const open = async (start: LinkValue, startAs?: 'url', state = createStarterState('business', 'Studio', false)) => {
+  const open = async (start: LinkValue, startAs?: 'url', state = createStarterState('business', 'Studio', false), words?: string) => {
     context = await browser.newContext({ viewport: { width: 1000, height: 800 } });
     context.setDefaultTimeout(5_000);
     page = await context.newPage();
@@ -110,11 +112,10 @@ describe.skipIf(!browserInstalled)('A link that opens as a web address (#4049)',
           })
     );
     await page.goto(`${SITE}/`);
-    await page.evaluate(([s, v, as]) => (globalThis as unknown as { link(s: unknown, v: unknown, as: unknown): void }).link(s, v, as), [
-      state as unknown,
-      start as unknown,
-      (startAs ?? null) as unknown
-    ] as const);
+    await page.evaluate(
+      ([s, v, as, w]) => (globalThis as unknown as { link(s: unknown, v: unknown, as: unknown, w: unknown): void }).link(s, v, as, w),
+      [state as unknown, start as unknown, (startAs ?? null) as unknown, words as unknown] as const
+    );
   };
   beforeEach(() => {
     errors = [];
@@ -185,6 +186,31 @@ describe.skipIf(!browserInstalled)('A link that opens as a web address (#4049)',
     expect(await address().count()).toBe(0);
   });
 
+  it('finds a collection’s index in the page search, and links it as Collection index does (#6930)', async () => {
+    const state = applyOperations(createStarterState('business', 'Studio', false), [
+      { type: 'collection.create', collectionId: 'posts' } as EditOperation,
+      { type: 'collection.create', collectionId: 'work' } as EditOperation
+    ]).state;
+    const home = state.site.homePageId;
+    const [other, index] = linkableIndexes(state);
+    await open({ type: 'page', target: home, newTab: true }, undefined, state);
+    await page.locator('.insp-page-btn').click();
+    const search = page.getByRole('combobox', { name: 'Search pages' });
+    // Home and the index both have an address the search matches.
+    await search.fill('/');
+    await expect.poll(() => page.getByRole('option', { name: `${state.pages[home].title} /` }).count()).toBeGreaterThan(0);
+    const option = page.getByRole('option', { name: `${index.name} Collection index ${index.route}` });
+    expect(await option.count()).toBe(1);
+    await search.fill(index.name);
+    const rows = page.locator('.insp-page-pick [role="option"]');
+    await expect.poll(() => rows.count()).toBe(1);
+    expect(await rows.filter({ hasText: other.route }).count()).toBe(0);
+    await option.click();
+    await expect.poll(writes).toEqual([{ type: 'collection', target: index.id, newTab: true }]);
+    await expect.poll(() => kind().inputValue()).toBe('collection');
+    await expect.poll(() => page.evaluate<string>('document.activeElement?.getAttribute("aria-label")')).toBe('Profile collection');
+  });
+
   it('names a draft page as one in the page list, and on the button once it is chosen (#5849)', async () => {
     const state = createStarterState('business', 'Studio', false);
     const [home, draft] = state.site.pageOrder;
@@ -233,5 +259,48 @@ describe.skipIf(!browserInstalled)('A link that opens as a web address (#4049)',
     // Another entry is another page: the section and the query were the old one's.
     await page.getByRole('combobox', { name: 'Profile entry' }).selectOption('en_second');
     await expect.poll(async () => (await writes()).at(-1)).toEqual({ type: 'entry', target: 'en_second' });
+  });
+
+  it('offers the site’s own email and phone for words that are them, in one click (#6868)', async () => {
+    const state = createStarterState('business', 'Studio', false);
+    state.site.identity = { kind: 'Organization', email: 'ann@shop.test', telephone: '+44 20 7946 0018' };
+    const emailButton = () => page.getByRole('button', { name: 'Use email from Site details' });
+    await open(none, undefined, state, 'ann@shop.test');
+    expect(await emailButton().count()).toBe(0);
+    await kind().selectOption('email');
+    expect(await page.getByText('ann@shop.test').isVisible()).toBe(true);
+    expect(await writes()).toEqual([]);
+    // Nothing offered goes over an address being typed; emptied, it is offered again.
+    const field = page.getByRole('textbox', { name: 'Profile email address' });
+    await field.fill('sales@shop');
+    await expect.poll(() => emailButton().count()).toBe(0);
+    await field.fill('');
+    await emailButton().click();
+    await expect.poll(writes).toEqual([{ type: 'email', target: 'ann@shop.test' }]);
+    // Sent for the project it was shown on alone, so a destination saved meanwhile is never written over.
+    expect(await page.evaluate('window.edits')).toEqual([{ operations: [], separate: true, expectedRevision: 1 }]);
+    await expect.poll(() => field.inputValue()).toBe('ann@shop.test');
+    expect(await page.evaluate<string>(`document.activeElement?.getAttribute('aria-label')`)).toBe('Profile email address');
+    expect(await emailButton().count()).toBe(0);
+    expect(await page.locator('.field-error').count()).toBe(0);
+    await context.close();
+
+    await open(none, undefined, state, '+44 (20) 7946-0018');
+    await kind().selectOption('tel');
+    await page.getByRole('button', { name: 'Use phone from Site details' }).click();
+    await expect.poll(writes).toEqual([{ type: 'tel', target: '+442079460018' }]);
+  });
+
+  it('offers nothing over a link that already goes somewhere, or for other words (#6868)', async () => {
+    const state = createStarterState('business', 'Studio', false);
+    state.site.identity = { kind: 'Organization', email: 'ann@shop.test' };
+    const offer = () => page.getByRole('button', { name: /from Site details/ });
+    await open({ type: 'url', target: 'https://example.com' }, undefined, state, 'ann@shop.test');
+    await kind().selectOption('email');
+    expect(await offer().count()).toBe(0);
+    await context.close();
+    await open(none, undefined, state, 'Email us');
+    await kind().selectOption('email');
+    expect(await offer().count()).toBe(0);
   });
 });

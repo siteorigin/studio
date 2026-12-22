@@ -26,6 +26,30 @@ async function paths(source: string): Promise<Record<string, string[]> | null> {
 }
 
 describe('the text the code marks in each part', () => {
+  it('offers alt text only for an intact runtime picture confined to its part', async () => {
+    const image = `<script>
+      import Picture from '../runtime/Image.svelte';
+      import { has } from '../runtime/util.js';
+      let { photo, so_o } = $props();
+      const pictured = $derived(has(photo));
+    </script>
+    {#if pictured}<figure class={so_o?.frame}>
+      <Picture image={photo} class={so_o?.media} />
+    </figure>{/if}`;
+    const read = await codePartTexts(image);
+    expect(read?.media.imageAlts).toEqual(['photo']);
+    expect(read?.frame.imageAlts).toEqual(['photo']);
+    for (const changed of [
+      image + '<p>{photo.alt}</p>',
+      image + '<Picture image={photo} />',
+      image.replace('has(photo)', 'photo.alt.length > 0'),
+      image.replace('image={photo}', 'image={{...photo, alt: "Other"}}'),
+      image.replace('image={photo}', 'image={photo} {...options}'),
+      image.replace('../runtime/Image.svelte', './MyPicture.svelte')
+    ])
+      expect((await codePartTexts(changed))?.media?.imageAlts).toBeUndefined();
+  });
+
   it('reads the text marked on a part, inside it, and through an {#if} that shows only the part', async () => {
     expect(
       await paths(`${script(`heading = '', label = '', note = ''`)}
@@ -214,6 +238,27 @@ ${HAS}	let { label = '', check, so_text, so_o = undefined } = $props();
 {#await check then has}{#if has(label)}<p>Open now</p>{/if}{/await}
 `)
     ).toMatchObject({ label: [] });
+  });
+
+  it('lets the author reword the selected form heading or lead without changing the layout or accessible name wiring', async () => {
+    const form = `<script>
+${HAS}  let { heading = '', lead = '', so_text, so_o } = $props();
+  const intro = $derived(has(heading) || has(lead));
+</script>
+<section class={['form', intro && 'split']} hidden={!intro}>
+  {#if intro}
+    <h2 id="intro" class={so_o?.heading} data-so-text={so_text?.('heading')}>{heading}</h2>
+    <p class={so_o?.lead} data-so-text={so_text?.('lead')}>{lead}</p>
+  {/if}
+  <form aria-labelledby={has(heading) ? 'intro' : undefined} aria-label={has(heading) ? undefined : 'Message'}></form>
+</section>`;
+    expect(await codePartTexts(form)).toMatchObject({
+      heading: { paths: ['heading'], keep: ['heading'] },
+      lead: { paths: ['lead'], keep: ['lead'] }
+    });
+    // An actual copy outside the selection is still off limits, even mixed with a presence test.
+    expect(await paths(form.replace("has(heading) ? 'intro'", 'has(heading) ? heading'))).toMatchObject({ heading: [] });
+    expect(await paths(form.replace('has(lead)', 'lead.length > 20'))).toMatchObject({ lead: [] });
   });
 
   it('takes the part an element is only where it is certain: its written-out marker, else its one part class', async () => {

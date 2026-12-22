@@ -332,6 +332,8 @@ describe.skipIf(!browserInstalled)('the right rail (#2965)', { timeout: 120_000 
       await item(name).hover();
       await expect.poll(() => tip().count()).toBe(1);
       expect(await tip().innerText()).toContain(name);
+      // The open view's button also says that clicking it again hides the panel (#6810).
+      expect((await tip().innerText()).includes('Click again to hide'), name).toBe(name === 'Inspector');
       // On the canvas's side of the rail, level with the button.
       const [t, r, b] = await Promise.all([tip().boundingBox(), page!.locator('.rail-right').boundingBox(), item(name).boundingBox()]);
       expect(t!.x + t!.width).toBeLessThanOrEqual(r!.x - 2);
@@ -446,7 +448,7 @@ describe.skipIf(!browserInstalled)('the right rail (#2965)', { timeout: 120_000 
     await expectShown({ dock: null, ai: false });
     // The same for Site styles: focus goes to its own button.
     await item('Site styles').click();
-    await page!.locator('#dock-panel-styles [role="tab"]').first().focus();
+    await page!.locator('#dock-panel-styles .ss-section-row').first().focus();
     await page!.keyboard.press('Meta+Shift+Backslash');
     await expectShown({ dock: null, ai: false });
     await expect

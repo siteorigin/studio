@@ -27,7 +27,7 @@ import {
   type LiveSnapshotSource
 } from '@shared/live/snapshot';
 import { guestEditProblem, guestStepProblem, reroutedForm } from '@engine/guest-edits';
-import { frozen } from '@engine/draft';
+import { frozen } from '@shared/frozen';
 import { narrower, type GuestRole } from '@shared/live/limits';
 import { NO_LIVE_HISTORY, type LiveHistoryOffer, type LiveHistoryState } from '@shared/live/messages';
 import type { LiveHistoryStep } from '@shared/live/capabilities';
@@ -196,7 +196,10 @@ export class SnapshotFeed {
    */
   snapshot(feed = false): ProjectSnapshot | null {
     const s = this.context.session;
-    if (!s) return null;
+    // Close keeps the session while it finishes writing, but has already ended the opening. A background check
+    // finishing now must not send the editor a project with an empty workspace key. A failed close restores the
+    // key before broadcasting again.
+    if (!s || (feed && !this.peers.lifecycle.workspaceKey)) return null;
     const timing = perf.span('controller.snapshot', { revision: s.revision });
     const starter = this.peers.pictures.starter;
     const matchingIds = this.versionMatch.ids(s);
@@ -232,6 +235,8 @@ export class SnapshotFeed {
       ...(this.peers.previewStage.shopView === 'visitors' ? { shopView: 'visitors' as const } : {}),
       recentExports: this.peers.exports.recentExports,
       ...(this.peers.exports.websiteBaseline ? { unexported: frozen(this.peers.exports.unexported(s)) } : {}),
+      ...(this.peers.exports.websiteBaseline ? { exportedForms: this.peers.exports.websiteBaseline.forms } : {}),
+      ...(this.peers.exports.recentExports.length ? { outdatedExports: this.peers.exports.outdatedExports(s) } : {}),
       ...(this.peers.exports.websiteBaseline?.holding ? { heldExport: true as const } : {}),
       // Another app may be publishing a project open read-only, so nothing is said of its live site.
       ...this.peers.exports.shownPublishStatus(s),
@@ -416,6 +421,9 @@ export class SnapshotFeed {
   /** The editor's copy of the project is gone (its window closed, the project closed): the next one sent is whole. */
   forgetEditorCopy() {
     this.feed.reset();
+    this.feedTo = null;
+    // A late version match would send another snapshot and start Project health again with nobody to read it.
+    this.versionMatch.forget();
     this.forgetAdvice();
     this.dropHold();
     this.dropSchedule();

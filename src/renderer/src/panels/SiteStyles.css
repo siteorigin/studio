@@ -6,191 +6,152 @@
      the left, the name (with its reset when changed) and a plain-words line, the value on the right. Anything a row
      needs to say beyond that (a link, a contrast flag, details) sits below it under the name, never squeezed beside
      the value. Changed values follow the inspector's rule: the reset beside the name is the mark. */
-  /* The column's head names the panel, so this band carries only the tabs (SiteStyles.tsx, the shared Tabs with a bar),
-     above the panels, its divider across the whole column like the head's. Each tab shows its kind of style alone, as
-     every tab strip in the app does (dialogs, the dock, Assets). The labels are 12px at every width, each tab a target
-     as tall as its row. The selected tab is marked by one thing: its label in --text at 600 over a 2px accent bar, the
-     bar as wide as the word (the dock tab's own underline is not drawn). A pointer or keyboard face (a quiet fill, or
-     the focus ring drawn inside it) is a --r-sm tile inside the target, 24px tall (a line and 4px for larger text), so
-     the mark and the face never stack. Each label reserves its bold width (as .segmented's do), so the mark moving
-     shifts nothing. The first word sits on the panel's 14px inset in every layout.
-     The layout is chosen from the labels as drawn (useTabFit, data-fit): one row, packed left, while the words keep at
-     least 11px between them (16px once there is room). Otherwise (the 320px default dock and the 300px least) they take
-     two rows in even columns, four over four or four over three, rather than shrinking the type or the gaps; columns
-     fitted to the words only when the widest word outgrows an even one. Rows of whole tabs only when even the columns
-     don't fit (much larger text). */
-  .insp-head.ss-head {
-    position: relative;
-    flex: none;
-    padding: 0 6px;
-    gap: 0;
-    font-size: 12px;
-    container-type: inline-size;
+  /* Under the column's head, which names the panel, the kinds of style as a list (SiteStyles.tsx): a row each, its name,
+     a small sample of what it holds now where one helps (the theme, the palette shown, the headings' font, a button), and
+     a chevron into its section. Rows are 44px targets on the panel's 14px inset, divided by hairlines, as a settings
+     list is; the samples and the chevron sit at the row's end, the chevron pointing the way the editor reads. */
+  .ss-sections[hidden] {
+    display: none;
   }
-  /* One row: the room the labels leave (--ss-labels, measured) shared between the gaps, 5.5px to 8px each side of a
-     word, less the start padding that keeps the first word on the 14px inset. --ss-face is the face's height, which
-     each layout's rows are built around. */
-  .ss-head .ss-tabs {
-    --ss-face: max(24px, 1lh + 4px);
-    --ss-tab-pad: clamp(5.5px, (100cqi - 10px - var(--ss-labels, 21.8em)) / var(--ss-gaps, 13), 8px);
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0;
+  .ss-sections > ul {
+    list-style: none;
     margin: 0;
-    padding: 0;
-    padding-inline-start: calc(8px - var(--ss-tab-pad));
+    padding: 2px 0 12px;
   }
-  .ss-head .ss-tabs .dock-tab {
-    position: relative;
-    flex: none;
-    display: inline-flex;
-    /* The label spans the row's height, so its bar rests on the row's foot (the dock tab centres its contents). */
-    align-items: stretch;
-    justify-content: center;
-    height: calc(var(--ss-face) + 12px);
-    padding: 0 var(--ss-tab-pad);
+  .ss-sections li + li {
+    border-top: 1px solid var(--border);
+  }
+  .ss-section-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    margin: 0;
+    padding-block: 8px;
+    padding-inline: 14px 10px;
     border: 0;
     border-radius: 0;
     background: transparent;
-    color: var(--text-2);
-    font-size: 1em;
-    font-weight: 500;
-    white-space: nowrap;
-  }
-  .ss-head .ss-tabs .dock-tab::after {
-    content: none;
-  }
-  /* The face: drawn inside the target, under the label, for the pointer and the keyboard, 6px clear of the word each
-     side where the padding allows. */
-  .ss-head .ss-tabs .dock-tab::before {
-    content: '';
-    position: absolute;
-    inset: 6px max(0px, calc(var(--ss-tab-pad) - 6px));
-    border-radius: var(--r-sm);
-  }
-  .ss-head .ss-tabs .dock-tab:hover {
-    background: transparent;
     color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    text-align: start;
   }
-  .ss-head .ss-tabs .dock-tab:hover::before {
+  .ss-section-row:hover {
     background: var(--hover);
   }
-  .ss-head .ss-tabs .dock-tab:focus-visible {
-    outline: none;
-  }
-  /* The ring inside the face, so it never reaches toward a neighbour or down onto the bar. */
-  .ss-head .ss-tabs .dock-tab:focus-visible::before {
+  .ss-section-row:focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: -2px;
   }
-  .ss-tab-label {
-    position: relative;
-    display: inline-flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
+  .ss-section-name {
+    flex: 1 0 auto;
   }
-  .ss-tab-label::after {
-    content: attr(data-label);
-    height: 0;
+  /* The sample shrinks before the name does: a long theme name wraps under itself, at the row's end. */
+  .ss-section-value {
+    flex: 0 1 auto;
+    min-width: 0;
     overflow: hidden;
-    visibility: hidden;
-    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    color: var(--text-2);
+    font-size: 12px;
+    font-weight: 400;
+    text-align: end;
+    overflow-wrap: anywhere;
   }
-  .ss-head .ss-tabs .dock-tab[aria-selected='true'] {
+  .ss-section-swatches {
+    display: flex;
+    gap: 3px;
+  }
+  .ss-section-swatches > i {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    box-shadow: inset 0 0 0 1px var(--border);
+  }
+  .ss-section-type {
     color: var(--text);
-    font-weight: 600;
+    font-size: 16px;
+    line-height: 1;
   }
-  /* The bar: straight, under the word; on the divider in one row. */
-  .ss-head .ss-tabs .dock-tab[aria-selected='true'] .ss-tab-label::before {
-    content: '';
-    position: absolute;
-    left: -2px;
-    right: -2px;
-    bottom: -1px;
-    height: 2px;
-    background: var(--accent);
-  }
-  /* Two rows in columns from the 14px inset (--ss-tracks: even, or measured from the top row's words). Each bar sits
-     much nearer its own word than the row below: the top row's face rides high and its bar rests on the row's foot,
-     the lower row's face sits low, 12px under that bar, and its bar is on the divider. The rows keep their order
-     whichever tab is chosen, and the arrow keys run along them in reading order. */
-  .ss-head .ss-tabs[data-fit='columns'] {
-    display: grid;
-    grid-template-columns: var(--ss-tracks);
-    /* Each tab at its own width from its column's start, so the words line up and the face fits the word. */
-    justify-items: start;
-    padding-inline-start: 0;
-  }
-  .ss-head .ss-tabs[data-fit='columns'] .dock-tab {
-    --ss-tab-pad: 8px;
-    justify-content: flex-start;
-    height: calc(var(--ss-face) + 16px);
-    padding-top: 8px;
-  }
-  /* A longer word in the lower row runs into the next column's padding (useTabFit keeps it 10px from the next word), but
-     its target stops at its own column, so no two targets overlap. */
-  .ss-head .ss-tabs[data-fit='columns'] .dock-tab:not(:last-child) {
+  /* A button as the theme draws it, at a size the row has room for, cut short rather than over the name (a wide letter
+     spacing); its own ring keeps it whole on a pale brand. */
+  .ss-section-button {
+    min-width: 0;
     max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 3px 8px;
+    font-size: 11px;
+    line-height: 1.3;
+    white-space: nowrap;
+    box-shadow: inset 0 0 0 1px var(--border);
   }
-  .ss-head .ss-tabs[data-fit='columns'] .dock-tab::before {
-    inset-block: 12px 4px;
+  .ss-section-chev {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    color: var(--text-3);
   }
-  /* The top row. */
-  .ss-head .ss-tabs[data-fit='columns'] .dock-tab:is([data-cols='4'] > :nth-child(-n + 4), [data-cols='3'] > :nth-child(-n + 3)) {
-    height: calc(var(--ss-face) + 8px);
-    padding-top: 0;
+  /* A section alone, under a head that leads back to the list and names it: the head stays put, its divider across the
+     column, and the pane scrolls on its own below it. */
+  .ss-section {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
   }
-  .ss-head
-    .ss-tabs[data-fit='columns']
-    .dock-tab:is([data-cols='4'] > :nth-child(-n + 4), [data-cols='3'] > :nth-child(-n + 3))
-    .ss-tab-label {
-    padding-bottom: 2px;
+  .ss-section[hidden] {
+    display: none;
   }
-  .ss-head .ss-tabs[data-fit='columns'] .dock-tab:is([data-cols='4'] > :nth-child(-n + 4), [data-cols='3'] > :nth-child(-n + 3))::before {
-    inset-block: 3px 5px;
+  .ss-section-head {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 2px 14px 10px;
+    border-bottom: 1px solid transparent;
   }
-  .ss-head
-    .ss-tabs[data-fit='columns']
-    .dock-tab:is([data-cols='4'] > :nth-child(-n + 4), [data-cols='3'] > :nth-child(-n + 3))[aria-selected='true']
-    .ss-tab-label::before {
-    bottom: 0;
+  /* The column head's rule is the panel's one line at rest (#6827): the section's head draws its edge once the pane
+     scrolls under it. */
+  .ss-section-head:has(+ .ss-pane[data-scrolled]) {
+    border-bottom-color: var(--border);
   }
-  /* Not even columns fit (much larger text): whole tabs wrap into rows packed left from the 14px inset, each face high
-     in its row and its bar just under it, clear of the row below. */
-  .ss-head .ss-tabs[data-fit='wrap'] {
-    --ss-tab-pad: 6px;
-    padding-inline-start: 2px;
+  .ss-back {
+    margin-inline-start: -8px;
+    gap: 2px;
+    padding-inline: 4px 8px;
+    color: var(--text-2);
   }
-  .ss-head .ss-tabs[data-fit='wrap'] .dock-tab {
-    height: calc(var(--ss-face) + 16px);
+  .ss-back svg {
+    width: 14px;
+    height: 14px;
   }
-  .ss-head .ss-tabs[data-fit='wrap'] .dock-tab::before {
-    inset-block: 3px 13px;
+  .ss-back svg:dir(rtl),
+  .ss-section-chev:dir(rtl) {
+    transform: scaleX(-1);
   }
-  .ss-head .ss-tabs[data-fit='wrap'] .ss-tab-label {
-    padding-bottom: 10px;
+  .ss-section-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--text);
   }
-  .ss-head .ss-tabs[data-fit='wrap'] .dock-tab[aria-selected='true'] .ss-tab-label::before {
-    bottom: 8px;
-  }
-  /* Forced colours: the bar in the panel's own text colour, the pair that holds against Canvas, lifted a pixel clear of
-     the divider so it never merges into it. */
-  @media (forced-colors: active) {
-    .ss-head .ss-tabs .dock-tab[aria-selected='true'] .ss-tab-label::before {
-      bottom: 1px;
-      background: CanvasText;
-    }
-  }
-  /* Each tab's panel scrolls on its own under the strip. Its content sits on the dock's 14px inset; Basics opens with the
-     theme card above it. */
+  /* Each section's pane scrolls on its own under its head. Its content sits on the dock's 14px inset; Basics opens with
+     the theme card above it. */
   .ss-pane-body {
     display: flex;
     flex-direction: column;
     gap: 12px;
     padding: 12px 14px 16px;
   }
-  /* A panel takes focus between the tabs and its first control: its ring is drawn inside it, clear of the strip. */
+  /* A pane takes focus between its section's head and its first control: its ring is drawn inside it, clear of the head. */
   .ss-pane:focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: -2px;
@@ -203,7 +164,7 @@
     border-bottom: 1px solid var(--border);
   }
   /* Who the panel's changes reach: its ordinary scope, so a quiet line with the site scope's hue on its icon only. It sits
-     under the column's head, above the tabs, on the dock's 14px inset. */
+     under the column's head, above the list and each section, on the dock's 14px inset. */
   .ss-scope {
     flex: none;
     display: flex;
@@ -215,100 +176,143 @@
     line-height: 1.4;
     color: var(--text-2);
   }
-  /* The theme's style variations: a row of small tiles, each its thumbnail (or its colours) and name. */
+  /* The theme's style variations: one look to a row, each a sample of it on its own background. The heading sits
+     closer to its rows (8px) than to the theme card above (24px, with the intro's gap), and the divider under the
+     last row has 20px on each side, more than the 8px between rows. */
   .ss-variations {
     display: grid;
-    gap: 6px;
+    gap: 8px;
+    margin-top: 16px;
+  }
+  .ss-intro:has(> .ss-variations) {
+    padding-bottom: 20px;
+  }
+  .ss-intro:has(> .ss-variations) + .ss-pane-body {
+    padding-top: 20px;
+  }
+  /* The heading's line, with the + that adds a scheme at its end. The line keeps the label's height, so the button
+     never pushes the label away from the card above or the rows below. */
+  .ss-variations-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    height: 16px;
+  }
+  .ss-variation-add {
+    margin-block: -4px;
+    margin-inline-end: -4px;
   }
   .ss-variation-list {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(120px, 100%), 1fr));
     gap: 8px;
+    container-type: inline-size;
   }
+  /* A look's row: "Aa" in its heading font (or its picture), its name, its state, and its colors at a fixed width, on
+     the look's own background in its own text color. Even padding all round, and every part a fixed height inside it,
+     so every row is the same height whatever it shows. The ring is its edge where its background is the panel's. */
   .ss-variation {
+    --ss-sample: 32px;
     position: relative;
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    align-content: start;
-    gap: 5px;
-    padding: 6px;
+    grid-template-columns: var(--ss-sample) minmax(0, 1fr) auto 52px;
+    align-items: center;
+    column-gap: 10px;
+    width: 100%;
+    height: 48px;
+    padding: 10px 12px;
     border: 0;
     border-radius: var(--r-md);
-    background: var(--raised);
-    box-shadow: var(--card-ring);
-    color: var(--text);
-    font-size: 12px;
+    background: var(--look-bg, var(--raised));
+    box-shadow: 0 0 0 1px var(--border-control);
+    color: var(--look-ink, var(--text));
+    font-size: 13px;
     text-align: start;
   }
-  .ss-variation:hover:not(:disabled) {
-    box-shadow: var(--card-ring-hover);
+  /* Hover lifts the row and keeps its 3:1 edge, so a row on the panel's own color never fades into it. */
+  .ss-variation:hover:not(:disabled, [aria-disabled='true']) {
+    box-shadow:
+      0 0 0 1px var(--border-control),
+      0 6px 16px -10px rgb(0 0 0 / 0.35);
   }
   .ss-variation:focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
   /* Unavailable is drawn, not faded: the neutral disabled face and edge with the name in --disabled-ink, while the
-     samples keep their true colours, since they still say what each look is. */
-  .ss-variation:disabled {
+     samples keep their true colours, since they still say what each look is. The tooltip keeps an unavailable row
+     focusable with aria-disabled in place of disabled. */
+  .ss-variation:is(:disabled, [aria-disabled='true']) {
     cursor: default;
     background: var(--disabled-fill);
     box-shadow: 0 0 0 1px var(--border-strong);
     color: var(--disabled-ink);
   }
-  /* The samples' line: the colours (or the picture), then the check. */
-  .ss-variation-art {
-    position: relative;
+  .ss-variation-sample {
     display: flex;
     align-items: center;
-    gap: 4px;
+    height: 28px;
     min-width: 0;
   }
-  .ss-variation img {
-    width: 100%;
-    aspect-ratio: 16 / 10;
+  .ss-variation-aa {
+    font-size: 20px;
+    line-height: 28px;
+    white-space: nowrap;
+  }
+  /* A look's picture stands in for its "Aa" at the same size, so the row keeps its height. */
+  .ss-variation-sample img {
+    width: var(--ss-sample);
+    height: 28px;
     object-fit: cover;
-    border-radius: calc(var(--r-md) - 2px);
+    border-radius: var(--r-xs);
+    box-shadow: inset 0 0 0 1px var(--swatch-edge);
   }
-  /* Over a picture, the check sits on its top corner, on a face of its own so it holds on any picture. */
-  .ss-variation-art[data-shot] > .ss-variation-mark {
-    position: absolute;
-    top: 4px;
-    inset-inline-end: 4px;
-  }
-  /* The name on a line of its own, and the status's line, which every tile keeps a badge tall whether it shows one or
-     not: a look that changes, or is put back, keeps its tile's height, and the row of tiles keeps one height. */
-  .ss-variation-foot {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: 18px 18px;
-    gap: 2px;
+  /* One line, broken nowhere: a name too long for the row ends in an ellipsis, and its tooltip says it whole. */
+  .ss-variation-name {
     min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-weight: 500;
+    line-height: 18px;
   }
+  /* The check on the look in use, or the badge on a changed one: never both, in one place between name and colors. */
   .ss-variation-status {
     display: flex;
+    align-items: center;
     min-width: 0;
   }
-  /* A changed look says so before its name, which an ellipsis may cut: the status takes the first line. */
-  .ss-variation-foot.is-changed > .ss-variation-status {
-    grid-row: 1;
-  }
-  .ss-variation-foot.is-changed > .ss-variation-name {
-    grid-row: 2;
-  }
+  /* The badge keeps the editor's own face on any look's background, so it reads on a dark look as on a pale one. */
   .ss-variation-badge {
     flex: none;
     display: inline-grid;
     height: 18px;
     padding: 0 5px;
+    background: var(--raised);
+    color: var(--text-2);
+    box-shadow: 0 0 0 1px var(--border-strong);
+  }
+  /* The default dock leaves 280px for these rows beside its scrollbar. Keep the theme's name readable
+     beside Changed or Restore, with the same height and swatches as in the wider dock. */
+  @container (max-width: 320px) {
+    .ss-variation {
+      --ss-sample: 26px;
+      column-gap: 5px;
+      padding-inline: 10px;
+      font-size: 12px;
+    }
+    .ss-variation-badge {
+      padding-inline: 4px;
+    }
   }
   .ss-variation-badge > span {
     grid-area: 1 / 1;
   }
   .ss-variation-badge-act,
-  .ss-variation:is(:hover:not(:disabled), :focus-visible) .ss-variation-badge-said {
+  .ss-variation:not(:disabled, [aria-disabled='true']):is(:hover, :focus-visible) .ss-variation-badge-said {
     visibility: hidden;
   }
-  .ss-variation:is(:hover:not(:disabled), :focus-visible) .ss-variation-badge-act {
+  .ss-variation:not(:disabled, [aria-disabled='true']):is(:hover, :focus-visible) .ss-variation-badge-act {
     visibility: visible;
   }
   .ss-variation-dots {
@@ -323,18 +327,18 @@
     border-radius: var(--r-xs);
     box-shadow: inset 0 0 0 1px var(--swatch-edge);
   }
-  /* One line, broken nowhere: a name too long for the tile ends in an ellipsis, and its tooltip says it whole. */
-  .ss-variation-name {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    line-height: 16px;
-    padding: 1px 2px;
+  /* In a row the colors keep one fixed width, whether a look shows three or four or its state changes. */
+  .ss-variation > .ss-variation-dots {
+    grid-column: 4;
+    width: 52px;
+    height: 20px;
+  }
+  .ss-variation > .ss-variation-dots > span {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--look-ink, var(--text)) 28%, transparent);
   }
   /* The look in use is marked as Font pairings mark theirs: a ring and a check, never the fill alone. */
   .ss-variation[aria-pressed='true'],
-  .ss-variation[aria-pressed='true']:hover:not(:disabled) {
+  .ss-variation[aria-pressed='true']:hover:not(:disabled, [aria-disabled='true']) {
     box-shadow: inset 0 0 0 1.5px var(--accent);
   }
   /* The look the site is on: choosing it again does nothing. */
@@ -345,48 +349,45 @@
     flex: none;
     display: grid;
     place-items: center;
-    width: 16px;
-    height: 16px;
+    width: 18px;
+    height: 18px;
     border-radius: 50%;
     background: var(--accent-fill);
     color: var(--on-accent);
     box-shadow: 0 0 0 1.5px var(--raised);
   }
   .ss-variation-mark svg {
-    width: 11px;
-    height: 11px;
+    width: 12px;
+    height: 12px;
     stroke-width: 3;
   }
-  /* An author's own color scheme (#5601): its tile, with the menu that renames, updates or removes it in the corner of
-     the status line, which the tile keeps clear for it. */
+  /* An author's own color scheme (#5601): its row, with the menu that renames, updates or removes it at the row's end,
+     in the row's own text color. The row keeps the menu's place clear. */
   .ss-own-variation {
     position: relative;
     display: grid;
     min-width: 0;
   }
-  .ss-own-variation .ss-variation-foot {
-    padding-inline-end: 20px;
+  .ss-own-variation[data-managed] > .ss-variation {
+    padding-inline-end: 40px;
   }
   .ss-own-menu {
     position: absolute;
-    inset-inline-end: 4px;
-    bottom: 4px;
-    width: 22px;
-    height: 22px;
+    inset-inline-end: 8px;
+    top: 12px;
+    color: var(--look-ink, var(--text-2));
   }
-  /* The add card: the same tile, its samples' line a dashed frame with a plus where a look's colours would be. */
-  .ss-variation-add .ss-variation-plus {
-    flex: 1;
-    display: grid;
-    place-items: center;
-    height: 24px;
-    border-radius: var(--r-xs);
-    border: 1px dashed var(--border-control);
-    color: var(--text-2);
+  .ss-own-menu:hover:not(:disabled),
+  .ss-own-menu[aria-expanded='true'] {
+    background: color-mix(in srgb, var(--look-ink, var(--text)) 12%, transparent);
+    color: var(--look-ink, var(--text));
   }
-  .ss-variation-add .ss-variation-plus svg {
-    width: 14px;
-    height: 14px;
+  /* Focused by the keys, the menu takes the editor's own face inside its ring, so the ring shows on a row of any color,
+     the focus color's included. */
+  .ss-own-menu:focus-visible,
+  .ss-own-menu:focus-visible:hover:not(:disabled) {
+    background: var(--raised);
+    color: var(--text);
   }
   .ss-variation-held {
     margin: 0;
@@ -694,18 +695,10 @@
     display: block;
     overflow: visible;
   }
-  /* The picked theme, before the switch: as its pack draws it, and in the site's own colours and font. */
+  /* The picked theme, before a new copy or a download: as its pack draws it. */
   .ss-theme-preview {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
-    align-items: start;
-  }
-  .ss-theme-preview[data-single] {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .ss-theme-preview[data-single] .ss-theme-sample {
-    aspect-ratio: 3 / 1;
   }
   .ss-theme-preview figure {
     display: flex;
@@ -716,43 +709,6 @@
   }
   .ss-theme-preview .ss-theme-shot {
     width: 100%;
-  }
-  /* The site's name in the theme's display font, its button and palette, framed like the pack's picture beside it. */
-  .ss-theme-sample {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 6px;
-    aspect-ratio: 2 / 1;
-    min-width: 0;
-    padding: 0 10px;
-    overflow: hidden;
-    border-radius: var(--r-xs);
-    box-shadow:
-      inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent),
-      0 0 0 1px var(--border);
-  }
-  .ss-theme-sample-name {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-    font-size: 14px;
-    line-height: 1.15;
-    text-wrap: balance;
-    overflow-wrap: anywhere;
-  }
-  .ss-theme-sample-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .ss-theme-sample-button {
-    padding: 2px 8px;
-    border-radius: 99px;
-    font-size: 10px;
-    font-weight: 600;
-    line-height: 1.4;
   }
   .ss-theme-preview figcaption {
     font-size: 11px;
@@ -987,48 +943,97 @@
     font-weight: 600;
     color: var(--text-2);
   }
-  /* Crawlers: one row per listed crawler, its name and who runs it beside what the policy does with it. */
+  /* Crawlers, Custom: each group of crawlers is a band holding its rule (the preset's, or its own) and its control, with its
+     crawlers as rows under it. Every control sits in one column whose words are the answer: a crawler that follows its
+     group says so in quiet ink, and a choice made here is told by the reset mark after its name, never by a colour or an
+     edge. */
+  .crawler-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .crawler-group + .crawler-group {
+    margin-top: 6px;
+  }
+  /* The crawlers' controls are a step smaller than their group's, and their right edges line up with it. */
+  .crawler-group-head,
   .crawler-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 96px;
+    grid-template-columns: minmax(0, 1fr) 178px;
     align-items: center;
-    column-gap: 8px;
-    padding: 3px 0;
+    column-gap: 12px;
+    padding: 5px 10px;
   }
-  .crawler-outcome {
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--text-2);
+  .crawler-group-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-block: 8px;
+    border-radius: var(--r-sm);
+    background: var(--panel-2);
   }
-  .crawler-outcome.blocked {
+  .crawler-group-choice .segmented button {
+    white-space: nowrap;
+  }
+  .crawler-text {
+    min-width: 0;
+  }
+  .crawler-name {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-height: 20px;
+  }
+  .crawler-group-name {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.4;
     color: var(--text);
   }
   .crawler-row .ss-name {
-    display: block;
     font-weight: 500;
   }
-  /* A kind's own row: its whole group let in, kept out, or left to the preset. */
-  .crawler-group-row .ss-group-label {
-    padding: 0;
+  .crawler-row .field-hint {
+    text-wrap: pretty;
   }
-  /* A choice made for a crawler or a group rather than inherited stands out from the quiet inherited rows. */
-  .crawler-row.overridden {
-    box-shadow: inset 2px 0 0 var(--accent);
-    padding-inline-start: 8px;
-  }
-  .crawler-row.overridden .crawler-outcome {
-    color: var(--text);
-    font-weight: 600;
-  }
-  .crawler-outcome-row {
+  .crawler-rule {
     display: flex;
     align-items: center;
-    gap: 6px;
-    min-height: 22px;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--text-2);
   }
-  .crawler-reset {
-    padding-block: 0;
-    min-height: 20px;
+  .crawler-mark {
+    width: 13px;
+    height: 13px;
+    flex: none;
+  }
+  /* A crawler's control: the answer's glyph inside the select, before its words. */
+  .crawler-choice {
+    position: relative;
+    display: flex;
+    min-width: 0;
+  }
+  .crawler-choice .select {
+    width: 100%;
+    padding-inline-start: 29px;
+  }
+  .crawler-choice .crawler-mark {
+    position: absolute;
+    inset-inline-start: 10px;
+    top: 50%;
+    translate: 0 -50%;
+    color: var(--text);
+    pointer-events: none;
+  }
+  /* The glyph is the answer, so it keeps its strength while the words go quiet; a choice made here is in full ink and
+     weight, as a chosen segment is. */
+  .crawler-choice.inherit .crawler-mark {
+    color: var(--text-2);
+  }
+  .crawler-row.own .select {
+    font-weight: 600;
+  }
+  .crawler-choice:has(.select:disabled) .crawler-mark {
+    color: var(--disabled-ink);
   }
   /* Closed paths: one rule to a row, what it closes in words over its pattern and how many pages it reaches. */
   .crawler-paths {
@@ -1114,32 +1119,101 @@
   .ss-token.set .ss-token-text > .ss-name {
     font-weight: 500;
   }
-  /* Colours: one row per role. details (linking, contrast, where it is used), swatch (the picker), name and what it colours, then value. */
+  /* Colors: one line a colour in a card, as Text's and Yours' lists are. The row is its picker's trigger: swatch, name, a
+     warning on the colour that owns a contrast fix, and the value, quiet. Its reset sits beside it, a button of its own. */
+  .ss-color-list {
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--r-md);
+    box-shadow: 0 0 0 1px var(--border-strong);
+    background: var(--raised);
+    overflow: hidden;
+  }
+  .ss-color-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding-inline-end: 6px;
+  }
+  .ss-color-row + .ss-color-row {
+    border-top: 1px solid var(--border);
+  }
+  .ss-color-row:has(> .color-pick-row:hover) {
+    background: var(--hover);
+  }
+  /* Its picker open: the whole row tinted, its reset included, as one thing. */
+  .ss-color-row:has(> .color-pick-row.open) {
+    background: var(--accent-soft);
+  }
+  .ss-color-row > .color-pick-row.open {
+    background: none;
+  }
+  .ss-color-row > .color-pick-row {
+    flex: 1;
+    min-width: 0;
+  }
+  .ss-color-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ss-color-row.set .ss-color-name {
+    font-weight: 500;
+  }
+  .ss-color-warn {
+    display: grid;
+    flex: none;
+    color: var(--red);
+  }
+  .ss-color-warn svg {
+    width: 14px;
+    height: 14px;
+  }
+  .ss-color-value {
+    flex: none;
+    max-width: 45%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--text-2);
+  }
+  /* In a colour's picker in Colors: linking, then the fold with its contrast and where it is used, ruled off below the colour. */
+  .ss-pick-foot {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+  .ss-pick-fold-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 8px;
+  }
+  .color-pop > .ss-pick-contrast {
+    margin: 0;
+  }
+  /* Where a colour is changed beside other styles (Brand in Basics): a large swatch, the name, the value field. */
   .ss-color {
     display: grid;
-    grid-template-columns: 24px 28px minmax(0, 1fr) 76px;
+    grid-template-columns: 44px minmax(0, 1fr) 76px;
     align-items: center;
-    column-gap: 9px;
+    column-gap: 10px;
     row-gap: 4px;
     min-height: 44px;
     padding: 5px 0;
-    margin-inline-start: -6px;
-  }
-  .ss-color.compact {
-    grid-template-columns: 44px minmax(0, 1fr) 76px;
-    column-gap: 10px;
-    margin-inline-start: 0;
   }
   .ss-color.compact .color-pick {
     width: 44px;
     height: 44px;
   }
   .ss-color > .ss-color-extra {
-    grid-column: 3 / -1;
-    min-width: 0;
-  }
-  .ss-color.compact > .ss-color-extra {
     grid-column: 2 / -1;
+    min-width: 0;
   }
   .ss-flags-slot:empty {
     display: none;
@@ -1158,37 +1232,9 @@
     color: var(--text-2);
     outline-offset: 1px;
   }
-  .ss-detail[hidden],
   .ss-text-body[hidden],
   .ss-review[hidden] {
     display: none;
-  }
-  .ss-disclose {
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 28px;
-    padding: 0;
-    border: 0;
-    border-radius: var(--r-sm);
-    background: none;
-    color: var(--text-3);
-  }
-  /* :has() can't nest, so Reset is left out of the name's hover from outside. */
-  .ss-disclose:hover,
-  .ss-color:not(.compact):has(> .ss-color-text:hover):not(:has(.reset-dot:hover)) > .ss-disclose {
-    background: var(--hover);
-    color: var(--text);
-  }
-  .ss-detail {
-    grid-column: 2 / -1;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin: 4px 0 4px;
-    padding: 10px 12px;
-    border-radius: var(--r-md);
-    background: var(--panel-2);
   }
   .ss-detail-label {
     font-size: 12px;
@@ -1942,65 +1988,283 @@
   #site-visibility-mode .segmented button:focus-visible {
     outline-offset: 0;
   }
-  /* A palette made from the brand: a mood, a small page drawn in the proposed colors with their names, what to know, one button. */
+  /* A palette made from the brand: the brand it starts from, the moods as small pages of the site to compare, the one
+     chosen drawn larger (light beside dark on a site with both), how each reads under it, then what the one button
+     replaces. */
   .ss-harmony {
-    gap: 10px;
+    gap: 12px;
+  }
+  .ss-harmony-source {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .ss-harmony-source .ss-chip.lg {
+    width: 24px;
+    height: 24px;
+    border-radius: var(--r-sm);
+    box-shadow: inset 0 0 0 1px var(--border-control);
+  }
+  .ss-harmony-source-text {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .ss-harmony-source-name {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .ss-harmony-source .link-btn {
+    font-size: 12px;
+  }
+  .ss-harmony-adjusted {
+    display: flex;
+    align-items: flex-start;
+    gap: 5px;
+  }
+  .ss-harmony-adjusted .ss-chip {
+    margin-top: 2px;
+  }
+  .ss-harmony-moods {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
   }
   /* Four moods: always two by two, so no choice is stranded alone on a row whatever the dock's width. */
-  .ss-harmony .segmented {
-    display: grid;
+  .ss-harmony-moods .segmented.cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
   }
-  .ss-harmony .segmented button {
-    padding: 0 7px;
+  .ss-harmony-moods .segmented.cards button {
+    min-height: 0;
+    padding: 6px 6px 7px;
+    gap: 6px;
+  }
+  .ss-harmony-moods .seg-card-head {
+    font-size: 12px;
+  }
+  .ss-harmony-moods .seg-card-head > svg.ss-harmony-held {
+    width: 13px;
+    height: 13px;
+    margin-inline-start: auto;
+    color: var(--red);
+  }
+  .ss-harmony-moods .segmented.cards button[aria-checked='true'] {
+    box-shadow: inset 0 0 0 1.5px var(--accent);
+  }
+  @media (forced-colors: active) {
+    .ss-harmony-moods .segmented.cards button[aria-checked='true'] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
+  /* The drawing spans the card under its mark and name, not indented under the name as a detail line is. */
+  .ss-harmony-moods .segmented.cards button:has(.seg-card-mark) .seg-card-detail {
+    padding-inline-start: 0;
+  }
+  .ss-harmony-mood {
+    display: block;
+  }
+  .ss-harmony-mood .ss-specimen {
+    padding: 5px;
+    gap: 4px;
+  }
+  .ss-harmony-mood .ss-specimen-card {
+    padding: 4px 5px 5px;
+  }
+  .ss-harmony-mood .ss-specimen-name {
+    font-size: 11px;
+  }
+  /* Which palettes the step replaces: three short words, so the tray never wraps them. */
+  .ss-harmony-scope .segmented button {
+    padding-inline: 6px;
     white-space: nowrap;
   }
-  .ss-harmony-sample {
+  /* A small page of the site: its name in its display font on a card, a line of its words, its button and link, an
+     alternate band; drawn with a 3:1 edge of the editor's, so a light page never melts into a light panel. */
+  .ss-specimen {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 5px;
+    padding: 6px;
+    border-radius: var(--r-xs);
+    box-shadow: 0 0 0 1px var(--border-control);
+    font-size: 9px;
+    line-height: 1.3;
+    overflow: hidden;
+    text-align: start;
   }
-  .ss-harmony-caption {
+  .ss-specimen-card {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    padding: 5px 6px 6px;
+    border-radius: 3px;
+  }
+  /* Words wrap at the drawing's real width and the box stops at a whole line (the name at one, the line of words at
+     two), so a word is never cut or dotted whatever the font and the dock's width. */
+  .ss-specimen-name {
+    max-height: 1.15em;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.15;
+    overflow: hidden;
+  }
+  /* Leading wide enough that a font drawn taller than its line box never shows the next line's tops under the clip. */
+  .ss-specimen-line {
+    max-height: 3em;
+    line-height: 1.5;
+    overflow: hidden;
+  }
+  .ss-specimen.card .ss-specimen-line {
+    max-height: 1.5em;
+  }
+  .ss-specimen-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 2px;
+  }
+  .ss-specimen-btn,
+  .ss-specimen-link {
+    white-space: nowrap;
+  }
+  .ss-specimen-btn {
+    padding: 1px 6px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+  .ss-specimen-link {
+    text-decoration: underline;
+  }
+  .ss-specimen-band {
+    height: 8px;
+    border-radius: 2px;
+  }
+  .ss-specimen-dark {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 4px 6px;
+    border-radius: 2px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .ss-specimen:is(.pair, .wide) {
+    font-size: 10px;
+  }
+  .ss-specimen:is(.pair, .wide) .ss-specimen-name {
+    font-size: 13px;
+  }
+  .ss-specimen.wide .ss-specimen-band {
+    height: 10px;
+  }
+  /* The palette chosen, light beside dark: two equal columns, each its name, its page, and how it reads. */
+  .ss-harmony-pair,
+  .ss-harmony-alt {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    align-items: start;
+  }
+  .ss-harmony-pair.single {
+    grid-template-columns: 1fr;
+  }
+  .ss-harmony-example {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    margin: 0;
+  }
+  .ss-harmony-example figcaption {
+    display: flex;
+    align-items: center;
+    gap: 4px;
     font-size: 11px;
-    font-weight: 500;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+  .ss-harmony-example figcaption svg {
+    width: 12px;
+    height: 12px;
+  }
+  .ss-harmony-verdict {
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+    font-size: 11px;
+    line-height: 1.35;
+    color: var(--text-2);
+  }
+  .ss-harmony-verdict svg {
+    width: 12px;
+    height: 12px;
+    flex: none;
+    margin-top: 1px;
     color: var(--text-3);
   }
-  .ss-harmony-preview {
+  .ss-harmony-verdict.fail {
+    color: var(--text);
+  }
+  .ss-harmony-verdict.fail svg {
+    color: var(--red);
+  }
+  /* The dark palette the step does not leave, under the one it does, with what differs between them beside it. */
+  .ss-harmony-alt {
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+  .ss-harmony-alt-text {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 8px;
-    border-radius: var(--r-sm);
-    box-shadow: 0 0 0 1px var(--border-strong);
-    font-size: 12px;
-    line-height: 1.3;
+    min-width: 0;
   }
-  .ss-harmony-card {
+  .ss-harmony-alt-name {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+  .ss-harmony-diff {
     display: flex;
     flex-direction: column;
     gap: 3px;
-    padding: 8px 10px;
-    border-radius: var(--r-sm);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 11px;
+    color: var(--text-2);
   }
-  .ss-harmony-heading {
-    font-size: 13px;
-    font-weight: 600;
-  }
-  .ss-harmony-actions {
+  .ss-harmony-diff li {
     display: flex;
     align-items: center;
-    gap: 10px;
-    margin-top: 3px;
+    gap: 4px;
+    min-width: 0;
+    min-height: 18px;
   }
-  .ss-harmony-btn {
-    padding: 2px 8px;
-    border-radius: var(--r-sm);
-    font-weight: 600;
+  /* A long name wraps rather than losing the words that tell it apart. */
+  .ss-harmony-diff-name {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
-  .ss-harmony-band {
-    padding: 6px 10px;
-    border-radius: var(--r-sm);
-    font-weight: 600;
+  .ss-harmony-diff .ss-chip,
+  .ss-harmony-adjusted .ss-chip {
+    width: 18px;
+    height: 14px;
+    flex: none;
+    border-radius: 3px;
+    box-shadow: inset 0 0 0 1px var(--border-control);
+  }
+  .ss-harmony-diff-to {
+    color: var(--text-3);
   }
   .ss-harmony-chips {
     display: grid;
@@ -2025,38 +2289,30 @@
     height: 12px;
     border-radius: 3px;
   }
-  .ss-harmony-facts {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    font-size: 12px;
-    line-height: 1.4;
+  .ss-harmony-list-name {
+    margin: 6px 0 4px;
+    font-size: 11px;
+    font-weight: 600;
     color: var(--text-2);
   }
-  .ss-harmony-facts li {
+  .ss-harmony-held-note {
     display: flex;
     align-items: flex-start;
     gap: 6px;
-    text-wrap: pretty;
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--text);
   }
-  .ss-harmony-facts svg {
+  .ss-harmony-held-note svg {
     width: 13px;
     height: 13px;
     flex: none;
     margin-top: 2px;
-    color: var(--text-3);
-  }
-  .ss-harmony-facts .fail {
-    color: var(--text);
-  }
-  .ss-harmony-facts .fail svg {
     color: var(--red);
   }
-  /* The fold the generator sits in, at the top of Colors: one line until it is opened. */
-  /* An open fold is a well, so what it proposes never reads as the values below it. */
+  /* The fold the generator sits in, under the colors: one line until it is opened. */
+  /* An open fold is a well, so what it proposes never reads as the values above it. */
   .ss-harmony-fold > .ss-harmony {
     margin-top: 8px;
     padding: 10px 12px 12px;
@@ -2069,15 +2325,22 @@
     margin-top: 2px;
     font-weight: 500;
   }
+  .ss-harmony-pairs-name {
+    font-weight: 600;
+  }
   .ss-harmony-hex {
     font-family: var(--mono);
     font-size: 11px;
   }
+  /* What the step replaces, then the step: one full-width button under the words that describe it. */
   .ss-harmony-apply {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 10px;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .ss-harmony-apply .btn {
+    justify-content: center;
+    width: 100%;
   }
   /* Exact sizes: one row per style, its phone and desktop sizes on one line; the style's name opens it in the list. */
   .ss-type-specimen {
@@ -2850,6 +3113,16 @@
     font-size: 12px;
     color: var(--text-2);
   }
+  .ss-reach-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding-inline-start: 16px;
+    font-size: 12px;
+    color: var(--text-2);
+    overflow-wrap: anywhere;
+  }
   .ss-border {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
@@ -3018,7 +3291,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  /* Your styles, the Yours tab: how many there are and Add style on one line, then a card of summary rows, as Text styles
+  /* Your styles, the Yours section: how many there are and Add style on one line, then a card of summary rows, as Text styles
      is. Each row is its sample, name, kind and value, then whether it is used and its remove; it opens to edit, its
      fields on --panel-2 below. With none yet, a sentence on what they are for stands over Add style. Add style opens the
      new-style form in its place, above the list. */
@@ -4631,17 +4904,6 @@
     flex-direction: column;
     gap: 4px;
     line-height: 17px;
-  }
-  .vt-notes .field-warning {
-    display: flex;
-    align-items: flex-start;
-    gap: 5px;
-  }
-  .vt-notes .field-warning > svg {
-    flex: none;
-    width: 13px;
-    height: 13px;
-    margin-top: 2px;
   }
   /* The wording an empty field uses, set a step above the notes so it reads as the other half of a comparison. */
   .vt-fallback-text {

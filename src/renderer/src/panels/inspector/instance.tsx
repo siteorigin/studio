@@ -34,15 +34,7 @@ import { placementHiddenProps } from '@engine/unused-props';
 import { placementRuleFields } from '@shared/prop-rules';
 import { footerLogoNote, logoUndescribed } from '@shared/header-logo';
 import { isVideoContract, videoFieldNotes, checkVideoValue } from '@shared/video';
-import {
-  isMapContract,
-  mapFieldNotes,
-  MAP_PASTE_HINT,
-  MAP_PLACE_PROPS,
-  pastedMapProps,
-  showsWithGoogle,
-  type MapPlaceProp
-} from '@shared/map';
+import { isMapContract, mapFieldNotes, MAP_PLACE_PROPS, pastedMapProps, showsWithGoogle, type MapPlaceProp } from '@shared/map';
 import { isEmbedContract, embedBookingDefaults, embedBookingOps, embedFieldNotes, calendlyLink, calcomLink } from '@shared/embed';
 import { CalendlyOptions } from './calendly-options';
 import { CalcomOptions } from './calcom-options';
@@ -112,6 +104,7 @@ import {
   PropField,
   credentialProp
 } from '../PropEditors';
+import { propWords } from '../prop-editors/shared';
 import { asCodeTakes } from '../../lib/richtext';
 import { StyleControls } from '../StyleControls';
 import { whereName } from '../StyleProvenance';
@@ -144,7 +137,21 @@ import {
   heldByLock,
   deleteLayers
 } from '../../lib/actions';
-import { unlinkedAt, hideButtonOp, hideAt, unlinkedNote, unlinkedField, SOCIAL_UNLINKED_NOTE } from '../../lib/unlinked';
+import {
+  unlinkedAt,
+  unlabelledAt,
+  unlabelledNote,
+  hideButtonOp,
+  hideAt,
+  NO_LINK_NOTE,
+  noLinkSaid,
+  noLinkScope,
+  unchosen,
+  unlinkedNote,
+  unlinkedField,
+  SOCIAL_UNLINKED_NOTE,
+  UNLABELLED_NOTE
+} from '../../lib/unlinked';
 import { pickImagesField } from '../../lib/gallery-picks';
 import { hiddenItemParts, hiddenItemScope } from '../../lib/list-visibility';
 import { itemFocusScope, itemHasOwnFocus, listPictureParts } from '../../lib/list-pictures';
@@ -172,6 +179,8 @@ import {
   contentEntries,
   Header,
   LEVEL,
+  BrokenLink,
+  LinkSetElsewhere,
   Problem,
   Problems,
   PropDefaultState,
@@ -725,6 +734,8 @@ export function InstanceInspector({
   // Buttons with no link are left out of the site: flag each at the field that sets its link. Hide is offered there
   // only when that field and the label belong to the same one button (not a link or label every item shares).
   const unlinked = unlinkedAt(state, owner, node.id);
+  // A button whose link is set and whose label is empty is left out too: said under that label.
+  const unlabelled = unlabelledAt(state, owner, node.id);
   // The footer's social links that go nowhere, which it leaves out: each says so at its Profile (#4049).
   const footer = shippedCode(state, def) === 'shell.footer';
   const socialUnlinked = new Set(
@@ -785,20 +796,25 @@ export function InstanceInspector({
     const place = detailShown.find((d) => d.prop === key && d.itemId === undefined && d.field === undefined);
     return place ? detailNote(state.site, place) : undefined;
   };
-  // What a row's content says, one note per row: a form field's key, a button link that goes nowhere, a business detail.
+  // Each button link of a row that goes nowhere, at its own field.
+  const linkNotes = (key: string, item: ListItem): ListItemNote[] => {
+    const at = unlinked.filter((b) => b.link?.prop === key && b.link.itemId === item.id && b.link.field);
+    return at
+      .filter((b, i) => at.findIndex((x) => x.link!.field === b.link!.field) === i)
+      .map((b) => {
+        const own = hideAt(b, item.id);
+        return { field: b.link!.field!, ...unlinkedNote({ hide: own?.hide, broken: b.broken }), action: hideAction(own) };
+      });
+  };
+  // What a row's content says besides, one note per row: a form field's key, a footer's empty link, a business detail.
   const contentNotes = (key: string) => {
     const form = formNotes(key);
     const details = detailShown.filter((d) => d.prop === key && d.itemId !== undefined && d.field !== undefined);
-    const linked = unlinked.some((b) => b.link?.prop === key && b.link.itemId);
     const social = key === 'social' && socialUnlinked.size > 0;
-    if (!linked && !details.length && !social) return form;
+    if (!details.length && !social) return form;
     return (item: ListItem, i: number): ListItemNote | undefined => {
       if (social && socialUnlinked.has(item.id)) return { field: 'link', error: SOCIAL_UNLINKED_NOTE };
-      const b = linked ? unlinked.find((x) => x.link?.prop === key && x.link.itemId === item.id) : undefined;
-      const own = hideAt(b, item.id);
-      const note =
-        form?.(item, i) ??
-        (b?.link?.field ? { field: b.link.field, error: unlinkedNote({ hide: own?.hide }), action: hideAction(own) } : undefined);
+      const note = form?.(item, i);
       if (note) return note;
       const place = rowDetailPlace(details.filter((d) => d.itemId === item.id));
       return place?.field ? { field: place.field, hint: detailNote(state.site, place) } : undefined;
@@ -881,7 +897,9 @@ export function InstanceInspector({
     const summaries = formQuestions(key);
     // The header menu's links say where they go when their label doesn't (#5926).
     const menuLinks = key === 'links' && !!headerMenuId && headerMenuId === node.id;
-    if (!content && !pictures && !hiddenParts && !summaries && !menuLinks) return undefined;
+    const waiting = unlabelled.filter((b) => b.label.prop === key && b.label.itemId);
+    const linked = unlinked.some((b) => b.link?.prop === key && b.link.itemId);
+    if (!content && !linked && !pictures && !hiddenParts && !summaries && !menuLinks && !waiting.length) return undefined;
     // A form field's limits the form cannot read, said under the setting to fix (#4133).
     const limits = key === 'fields' && hintsEveryField(def);
     return (item: ListItem, i: number): ListItemNotes => {
@@ -889,7 +907,13 @@ export function InstanceInspector({
       const limit = limits ? formLimitNote(item) : undefined;
       const said = pictures?.(item);
       return {
-        fields: [...(note ? [note] : []), ...(limit ? [limit] : []), ...(said?.fields ?? [])],
+        fields: [
+          ...(linked ? linkNotes(key, item) : []),
+          ...(note ? [note] : []),
+          ...(limit ? [limit] : []),
+          ...waiting.flatMap((b) => (b.label.itemId === item.id && b.label.field ? [{ field: b.label.field, hint: UNLABELLED_NOTE }] : [])),
+          ...(said?.fields ?? [])
+        ],
         meta: said?.meta,
         hidden: hiddenParts?.(item),
         summary: summaries ? formFieldSummary(def, item, choicesFrom(item)) : menuLinks ? menuLinkSummary(state, item) : undefined
@@ -898,6 +922,12 @@ export function InstanceInspector({
   };
   // Buttons whose link this placement cannot set (it comes from the design or a component inside it).
   const fixedUnlinked = unlinked.filter((b) => !b.link);
+  // Those with no link yet and no Link field here, by who sets it: each kind is said once in Content.
+  const elsewhere = { design: [] as string[], entry: [] as string[], hidden: [] as string[] };
+  for (const b of unchosen(unlinked))
+    if (!b.link) elsewhere[b.fed ? 'entry' : 'design'].push(b.label);
+    else if (hidden.includes(b.link.prop)) elsewhere.hidden.push(b.label);
+  const editDesign = def.kind === 'managed' && !designLocked ? editEverywhere : undefined;
   // A video (the section or the compact block) says whether its address is a video visitors can play, where it loads
   // from, and when it needs a title. A map says whether its settings name a place it can show, and an embed whether
   // its address is content it can show; both say where they load from.
@@ -1032,7 +1062,7 @@ export function InstanceInspector({
           }
         />
       </Header>
-      <Problems>
+      <Problems said={noLinkSaid(unlinked, true)}>
         {service?.problem && (
           <Problem
             onGo={() => goToField(service.prop)}
@@ -1042,12 +1072,18 @@ export function InstanceInspector({
             {service.problem}
           </Problem>
         )}
+        {/* A media section just inserted has a step to take, said calmly (#6771); an address that failed is a problem. */}
         {video && (video.url?.error || videoEmpty) && (
-          <Problem onGo={() => goToField('url')} go={videoEmpty ? 'Add a video' : 'Go to video'}>
-            <strong>Visitors see no video yet.</strong>{' '}
-            {videoEmpty
-              ? 'Choose a video from Assets, or paste the address of a YouTube or Vimeo video or an MP4 or WebM file.'
-              : `The video isn’t one this ${noun} can play.`}
+          <Problem onGo={() => goToField('url')} go={videoEmpty ? 'Add a video' : 'Go to video'} tone={videoEmpty ? 'todo' : 'danger'}>
+            {videoEmpty ? (
+              <>
+                <strong>Add a video to finish this {noun}.</strong>
+              </>
+            ) : (
+              <>
+                <strong>Visitors see no video yet.</strong> The video isn’t one this {noun} can play.
+              </>
+            )}
           </Problem>
         )}
         {map && (mapError || mapEmpty) && (
@@ -1058,53 +1094,70 @@ export function InstanceInspector({
                 : () => goToField(mapError ?? (mapEmpty ? 'address' : 'latitude'))
             }
             go={mapToGoogle ? 'Use Google Maps' : mapEmpty ? 'Add the place' : 'Go to the setting'}
+            tone={mapEmpty ? 'todo' : 'danger'}
           >
-            <strong>Visitors see no map yet.</strong>{' '}
-            {mapEmpty
-              ? node.props.provider === 'google'
-                ? `Type the address of the place into Address, or ${MAP_PASTE_HINT.replace(/^P/, 'p')}`
-                : `${MAP_PASTE_HINT.replace(/\.$/, '')} into Address.`
-              : mapToGoogle
-                ? 'OpenStreetMap can’t find a place from an address alone. Show the address with Google Maps, or paste a link to the place or its “latitude, longitude” into Address.'
-                : `Its settings don’t name a place this ${noun} can show.`}
+            {mapEmpty ? (
+              <>
+                <strong>Add the place to finish this {noun}.</strong>
+              </>
+            ) : (
+              <>
+                <strong>Visitors see no map yet.</strong>{' '}
+                {mapToGoogle
+                  ? 'OpenStreetMap needs coordinates for this address.'
+                  : `Its settings don’t name a place this ${noun} can show.`}
+              </>
+            )}
           </Problem>
         )}
         {embed && (embed.url?.error || embedEmpty) && (
-          <Problem onGo={() => goToField('url')} go={embedEmpty ? 'Add an address' : 'Go to address'}>
-            <strong>Visitors see nothing embedded yet.</strong>{' '}
-            {embedEmpty ? 'Paste the address or embed code of the content.' : `The address isn’t one this ${noun} can show.`}
+          <Problem onGo={() => goToField('url')} go={embedEmpty ? 'Add an address' : 'Go to address'} tone={embedEmpty ? 'todo' : 'danger'}>
+            {embedEmpty ? (
+              <>
+                <strong>Add an address to finish this {noun}.</strong>
+              </>
+            ) : (
+              <>
+                <strong>Visitors see nothing embedded yet.</strong> The address isn’t one this {noun} can show.
+              </>
+            )}
           </Problem>
         )}
-        {/* A button whose link this placement sets: one row each, straight to its link, a list item's row opened for it. */}
+        {/* A button whose link this placement sets and doesn't work: one row each, straight to its link, a list item's row
+            opened for it. One with no link yet says so at its field. */}
         {unlinked
-          .filter((b) => b.link)
+          .filter((b) => b.link && b.broken)
           .map((b, i) => {
             const at = b.link!;
             const where = at.itemId ? itemTitle(def, node.props[at.prop], at.prop, at.itemId) : '';
             return (
-              <Problem
+              <BrokenLink
                 key={`own-${i}`}
-                onGo={() => (at.itemId && at.field ? revealListField(at.prop, at.itemId, at.field) : goToField(at.prop, at.field))}
-                go="Choose a link"
-              >
-                <strong>
-                  Visitors won’t see “{b.label}”{where ? ` in ${where}` : ''}.
-                </strong>{' '}
-                It has no link yet.
-              </Problem>
+                label={b.label}
+                where={where}
+                onGo={
+                  hidden.includes(at.prop)
+                    ? undefined
+                    : () => (at.itemId && at.field ? revealListField(at.prop, at.itemId, at.field) : goToField(at.prop, at.field))
+                }
+              />
             );
           })}
-        {fixedUnlinked.map((b, i) => (
-          <Problem key={`design-${i}`} onGo={def.kind === 'managed' ? editEverywhere : undefined} go="Edit everywhere…">
-            <strong>Visitors won’t see “{b.label}”.</strong> Its link is set in the {noun}’s design: edit it everywhere and select the
-            button to give it one.
-          </Problem>
-        ))}
+        {fixedUnlinked
+          .filter((b) => b.broken)
+          .map((b, i) => (
+            <BrokenLink key={`design-${i}`} label={b.label} onGo={b.fed ? undefined : editDesign} go="Edit everywhere…">
+              {b.fed ? 'Its link comes from its collection.' : `Its link is set in the ${noun}’s design.`}
+            </BrokenLink>
+          ))}
       </Problems>
       {/* A placement repeated for each entry a collection loop lists: the entry this one is shown for (#3018). */}
       {selection.itemPath?.length ? <EntryNoteSection state={state} selection={selection} /> : null}
       <EntryFieldsSection state={state} owner={owner} node={node} />
-      <Section title="Content" id="content" level={LEVEL} remember={fields.length > 0}>
+      <Section title="Content" id="content" level={LEVEL} remember={fields.length > 0} closedScope={noLinkScope(unlinked)}>
+        {(['design', 'entry', 'hidden'] as const).map(
+          (by) => elsewhere[by].length > 0 && <LinkSetElsewhere key={by} labels={elsewhere[by]} by={by} noun={noun} onEdit={editDesign} />
+        )}
         {/* How far Edit everywhere reaches is worked out only when the note shows: it walks every place the design is used. */}
         {fields.length === 0 &&
           (() => {
@@ -1143,12 +1196,12 @@ export function InstanceInspector({
             <FieldGroups
               groups={fields}
               render={({ key, schema, label }) => {
-                // An object's button is flagged at the object, whichever of its fields holds the missing link.
-                const found =
-                  schema.type === 'object'
-                    ? unlinked.find((b) => b.link?.prop === key && b.link.itemId === undefined)
-                    : unlinkedField(unlinked, key);
+                // An object's button is flagged at the object while its link doesn't work, and at the link's own field while it has none.
+                const inObject =
+                  schema.type === 'object' ? unlinked.filter((b) => b.link?.prop === key && b.link.itemId === undefined) : [];
+                const found = schema.type === 'object' ? (inObject.find((b) => b.broken) ?? inObject[0]) : unlinkedField(unlinked, key);
                 const own = hideAt(found);
+                const linkNote = found && unlinkedNote({ hide: own?.hide, broken: found.broken });
                 // A property showing each entry's own value is chosen in Entry content, not typed here.
                 if ((owner.kind === 'template' || inCollectionLoop) && isBinding(node.props[key]))
                   return (
@@ -1183,6 +1236,7 @@ export function InstanceInspector({
                     key={key}
                     name={key}
                     secret={credentialProp(state.components, def.id, key)}
+                    {...propWords(def, key, (p) => node.props[p] ?? ruled.fallback(p))}
                     schema={asCodeTakes(
                       state,
                       def,
@@ -1191,8 +1245,10 @@ export function InstanceInspector({
                     )}
                     label={label}
                     tooLong={key === TURNSTILE_PROP ? (text) => siteKeyTooLong(def, key, text) : undefined}
+                    fieldHint={(field) => unlabelledNote(unlabelled, key, undefined, field)}
                     hint={
-                      levelGroup && isHeadingLevel(schema) && key === levelGroup.group.prop ? (
+                      unlabelledNote(unlabelled, key) ??
+                      (levelGroup && isHeadingLevel(schema) && key === levelGroup.group.prop ? (
                         <LevelReach
                           state={state}
                           group={levelGroup.group}
@@ -1242,7 +1298,7 @@ export function InstanceInspector({
                         ) ??
                         footerLogoNote(state, def, node.props, key) ??
                         detailHint(key))
-                      )
+                      ))
                     }
                     value={node.props[key] ?? ruled.fallback(key)}
                     onChange={(v, edit) =>
@@ -1327,7 +1383,9 @@ export function InstanceInspector({
                     }
                     sameTab={key === 'redirect' && isFormDefinition(def)}
                     linkPairs={schema.type === 'list' ? itemLinkPairs(def, key) : undefined}
-                    error={found ? unlinkedNote({ hide: own?.hide }) : fieldNote(key)?.error}
+                    error={linkNote?.error ?? fieldNote(key)?.error}
+                    warning={linkNote?.warning}
+                    fieldWarning={(field) => (inObject.some((b) => !b.broken && b.link!.field === field) ? NO_LINK_NOTE : undefined)}
                     undescribed={logoUndescribed(def, node.props, key)}
                     action={
                       hideAction(own) ?? (schema.type === 'image' ? framingAction(key, node.props[key] ?? schema.default) : undefined)

@@ -17,7 +17,11 @@ import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
 import { keptSampleKey, isSampleFinding } from '@pipeline/sample-content';
 import { validateState } from '@pipeline/validate';
-import { firstStepsStart } from '@shared/first-steps';
+import { planReplace, sampleContactMatches } from '@shared/find-content';
+import { firstStepsStart, type ExportedForms } from '@shared/first-steps';
+import { SAMPLE_CONTACT } from '@shared/sample-contact';
+import { installComponent, makeInstance } from '@engine/install';
+import { exportedPrints } from '@pipeline/visitor-action';
 
 const browserInstalled = existsSync(chromium.executablePath());
 const SITE = 'http://get-started-room.test';
@@ -61,6 +65,8 @@ const BRIDGE = `
   const any = (path) => new Proxy(function () {}, {
     get: (_, key) => (key === 'then' || typeof key === 'symbol' ? undefined : any(path ? path + '.' + key : key)),
     apply: (_, __, args) => {
+      // No picture of a layout's section: the form shows its sketch.
+      if (path === 'app.packPreview') return Promise.resolve(null);
       if (path !== 'project.apply') return any('');
       window.edits.push(args[0].operations);
       return Promise.resolve({ ok: true, revision: 2, results: [{}] });
@@ -107,6 +113,12 @@ async function bundle(): Promise<{ script: string; styles: string }> {
 const json = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
 const colorIds = (s: ProjectState) => (findTheme(s.site.themeId)?.tokens ?? []).filter((t) => t.group === 'color').map((t) => t.id);
 const business = createStarterState('business', 'Harbour Lane Studio', false);
+// The same site with contact details of its own, replaced as Find and Replace does: it has Add a page (#6855).
+const OWN: Record<string, string> = { email: 'studio@kloof.example', phone: '+27 21 555 0199', address: '4 Dock Road, Cape Town' };
+const ownDetails = sampleContactMatches(business).reduce((state, { key }) => {
+  const group = sampleContactMatches(state).find((g) => g.key === key)!;
+  return applyOperations(state, planReplace(state, group.matches, OWN[group.kind]).operations).state;
+}, business);
 // A site whose Pages list runs on past the sidebar, so the header menu's order note lands at its foot.
 const longList = applyOperations(
   business,
@@ -201,7 +213,10 @@ describe.skipIf(!browserInstalled)('Get started beside the Pages list (#1316)', 
     ).newPage();
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    const record = { start: firstStepsStart(state, colorIds(state)), ...(folded === null ? {} : { folded }) };
+    const record = {
+      start: firstStepsStart(state, colorIds(state), {}, state.tokens, sampleContactMatches(state).length > 0),
+      ...(folded === null ? {} : { folded })
+    };
     await page.route(`${SITE}/**`, (route) => {
       const path = new URL(route.request().url()).pathname;
       if (path === '/app.js')
@@ -243,7 +258,7 @@ describe.skipIf(!browserInstalled)('Get started beside the Pages list (#1316)', 
           `window.store.setState({ rightTab: 'styles' }); window.sidebars = []; window.store.subscribe((s, prev) => { if (s.leftTab !== prev.leftTab) window.sidebars.push(s.leftTab); }); window.showInspector();`
         );
         await page.getByRole('button', { name: 'Rewrite the main heading' }).click();
-        const heading = firstStepsStart(business, colorIds(business)).heading!;
+        const heading = firstStepsStart(business, colorIds(business), {}).heading!;
         // The Inspector takes the request and puts the caret in the heading's own text.
         await expect
           .poll(() => page.evaluate(`!!document.activeElement?.closest('#dock-panel-inspect') && document.activeElement.value`))
@@ -275,7 +290,7 @@ describe.skipIf(!browserInstalled)('Get started beside the Pages list (#1316)', 
   it('hands the heading to the canvas, keeping the right panel closed and the Pages view, and opens its field should the canvas not begin it', async () => {
     const page = await open(business, 280, 820, false, 1440);
     try {
-      const heading = firstStepsStart(business, colorIds(business)).heading!;
+      const heading = firstStepsStart(business, colorIds(business), {}).heading!;
       await page.evaluate(
         `window.store.setState({ dockOpen: false, dockAwaitsPick: true, mode: 'preview' }); window.requests = []; window.takeHeadingEdits((r) => window.requests.push(r)); window.sidebars = []; window.store.subscribe((s, prev) => { if (s.leftTab !== prev.leftTab) window.sidebars.push(s.leftTab); }); window.showInspector();`
       );
@@ -308,10 +323,10 @@ describe.skipIf(!browserInstalled)('Get started beside the Pages list (#1316)', 
 
   // A step taken from Preview goes back to Edit, which selects again what was selected before.
   it('keeps the Pages view when a step leaves Preview in a small window', async () => {
-    const page = await open(business, 280, 820);
+    const page = await open(ownDetails, 280, 820);
     try {
       const home = business.site.homePageId;
-      const nodeId = firstStepsStart(business, colorIds(business)).heading!.nodeId;
+      const nodeId = firstStepsStart(business, colorIds(business), {}).heading!.nodeId;
       const ref = { owner: { kind: 'page', id: home }, instancePath: [], nodeId };
       await page.evaluate(
         `window.store.setState({ mode: 'preview', previewReturn: { pageId: ${json(home)}, ref: ${json(ref)}, revision: 1, definitionId: null } })`
@@ -375,7 +390,7 @@ describe.skipIf(!browserInstalled)('Get started beside the Pages list (#1316)', 
 
   it('shows and counts only the steps Content mode allows', async () => {
     const page = await open({ ...business, manifest: { ...business.manifest, editingMode: 'content' } }, 280, 820);
-    const heading = firstStepsStart(business, colorIds(business)).heading!;
+    const heading = firstStepsStart(business, colorIds(business), {}).heading!;
     try {
       expect(await page.locator('.gs-step-title').allTextContents()).toEqual([
         'Rewrite the main heading',
@@ -441,15 +456,15 @@ describe.skipIf(!browserInstalled)('Get started beside the Pages list (#1316)', 
       expect(toggleCut).toBe(false);
       // At the default font the count shortens to "0/5" and stays on the heading's line wherever it fits beside it
       // (macOS's font, with room to spare). Linux's fallback sans (DejaVu) is about 12px too wide for both, so there the
-      // count steps aside, as it does for Verdana below: whether it fits is measured from the natural widths.
+      // count goes under the heading, as it does for Verdana below: it shows either way, since it is the list's only
+      // measure of progress (#6748). Whether it fits beside the heading is measured from the natural widths.
       const count = () =>
         page.evaluate<{ shown: boolean; slash: boolean; fits: boolean }>(
           `(() => { const l = document.querySelector('.get-started-label'); const t = l.getBoundingClientRect(); const c = document.querySelector('.get-started-count').getBoundingClientRect(); const h = document.querySelector('.get-started-title').getBoundingClientRect(); return { shown: c.top >= t.top - 0.5 && c.bottom <= t.bottom + 0.5 && c.right <= t.right + 0.5, slash: getComputedStyle(document.querySelector('.gs-count-slash')).display !== 'none', fits: h.width + parseFloat(getComputedStyle(l).columnGap) + c.width <= t.width + 0.5 }; })()`
         );
-      const { fits: room, ...shown } = await count();
-      expect(shown).toEqual({ shown: room, slash: true });
-      // A wider font (Linux's fallback sans, here Verdana) has no room for both: the count steps aside, the heading
-      // stays whole and in the button.
+      expect(await count()).toMatchObject({ shown: true, slash: true });
+      // A wider font (Linux's fallback sans, here Verdana) has no room for both on one line: the count goes under the
+      // heading, which stays whole and in the button.
       await page.addStyleTag({ content: '.get-started { font-family: Verdana, "DejaVu Sans", sans-serif !important }' });
       expect(
         await page.evaluate<boolean>(
@@ -461,7 +476,12 @@ describe.skipIf(!browserInstalled)('Get started beside the Pages list (#1316)', 
           `(() => { const t = document.querySelector('.get-started-title'); const b = document.querySelector('.get-started-toggle').getBoundingClientRect(); const r = t.getBoundingClientRect(); return t.scrollWidth <= t.clientWidth && r.right <= b.right + 0.5; })()`
         )
       ).toBe(true);
-      expect(await count()).toMatchObject({ shown: false, fits: false });
+      expect(await count()).toMatchObject({ shown: true, fits: false });
+      expect(
+        await page.evaluate<boolean>(
+          `(() => { const c = document.querySelector('.get-started-count').getBoundingClientRect(); const t = document.querySelector('.get-started-title').getBoundingClientRect(); return c.top >= t.bottom - 0.5; })()`
+        )
+      ).toBe(true);
     } finally {
       await page.context().close();
     }
@@ -592,14 +612,14 @@ describe.skipIf(!browserInstalled)('Get started beside the Pages list (#1316)', 
   // #5215: a laptop's sidebar (a 1200x780 window), where the open card left the list about 330px, so Add page opened from
   // Get started showed its title field with Add page and Cancel cut off under the card.
   it('makes room for Add page and Cancel when Get started opens the form', async () => {
-    const page = await open(business, 200, 700, false, 1200);
+    const page = await open(ownDetails, 200, 700, false, 1200);
     try {
       await page.getByRole('button', { name: 'Add a page' }).click();
       await page.locator('#pages-add-form').waitFor();
       await page.waitForTimeout(150);
       expect(await page.evaluate(`document.activeElement?.closest('#pages-add-form') !== null`)).toBe(true);
       // The title field the caret is in, Add page and Cancel, all at once; and the card keeps its heading.
-      const fields = '#pages-add-form > input, #pages-add-form .pages-add-actions button';
+      const fields = '#pages-add-form > input, #pages-add-form .pages-add-actions > button';
       expect(await inView(page, fields)).toEqual([true, true, true]);
       expect((await measure(page)).cardHead).toBe(true);
       // A Find count coming in over the list, with a titled form waiting: the card gives way to it.
@@ -719,10 +739,10 @@ describe.skipIf(!browserInstalled)('Get started beside the Pages list (#1316)', 
     }
   });
 
-  // Far past any usual zoom (a 130px sidebar), the card still shows a step under its heading and meter: a one-line
+  // Far past any usual zoom (a 130px sidebar), the card still shows a step under its heading: a one-line
   // step fits whole.
   it('keeps a step in view in the shortest sidebar', async () => {
-    const page = await open(business, 200, 130);
+    const page = await open(ownDetails, 200, 130);
     try {
       const room = await measure(page);
       expect(room.cardHead).toBe(true);
@@ -756,43 +776,298 @@ describe.skipIf(!browserInstalled)('Get started beside the Pages list (#1316)', 
     }
   });
 
-  // #6390: at 0 of 5 the empty meter was a 1px ring around a 2px inside the card's own colour, which read as two rules.
-  // Like the app's other meters it is a tube: a ring around an inside at least 4px tall, a tint off the card in both
-  // appearances, with no accent at all before a step is done.
-  for (const appearance of ['light', 'dark'] as const) {
-    it(`draws the empty meter as one bar with a visible inside, in ${appearance}`, async () => {
-      const page = await open(business, 280, 820);
+  // #6748: the count is the list's one measure of progress. No meter repeats it, and only the suggested step has an open
+  // ring: the steps still to come keep their mark column empty, so the card shows what to do now, not how much is left.
+  it('measures progress by the count alone, with one open ring', async () => {
+    const page = await open(business, 280, 820);
+    try {
+      expect(await page.locator('.get-started-meter').count()).toBe(0);
+      expect(await page.locator('.get-started-count').innerText()).toBe('0 of 5');
+      const rings = await page.evaluate<boolean[]>(
+        `[...document.querySelectorAll('.get-started-list .gs-step')].map((b) => getComputedStyle(b.querySelector('.gs-step-mark')).boxShadow !== 'none')`
+      );
+      expect(rings).toEqual([true, false, false, false, false]);
+      expect(await page.locator('.gs-step.next').count()).toBe(1);
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  // #6748: the finished list names how far the site got, leads with what is left, and in a narrow sidebar takes short
+  // words that are also what it is called.
+  it('names its outcome when every step is done, in short words at the narrowest sidebar', async () => {
+    const finish = (outcome: string | null) =>
+      page.evaluate(
+        `window.store.setState((s) => { const r = s.firstSteps; return { firstSteps: { ...r, previewed: true, online: true, outcome: ${outcome ? json(outcome) : 'undefined'}, folded: false, visitor: { dismissed: true }, start: { ...r.start, heading: { ...r.start.heading, value: 'Before' }, headings: ['Before'], colors: '', pages: r.start.pages.slice(1) } } }; })`
+      );
+    const heading = () => page.evaluate<string>(`document.querySelector('.get-started-title').innerText`);
+    const page = await open(ownDetails, 280, 820);
+    try {
+      await finish('exported');
+      await page.locator('.get-started-done').waitFor();
+      expect(await heading()).toBe('Files exported');
+      expect(await page.locator('.get-started-done p').textContent()).toMatch(/^Upload your site’s files to a host/);
+      expect(await page.getByRole('button', { name: 'Hide this list' }).getAttribute('aria-describedby')).toBeTruthy();
+      await finish('pushed');
+      expect(await heading()).toBe('Pushed to Git');
+      await finish('live');
+      expect(await heading()).toBe('Site online');
+      // No outcome (Content mode leaves publishing out): nothing is asked of the author.
+      await finish(null);
+      expect(await heading()).toBe('All set');
+      expect(await page.locator('.get-started-done p').textContent()).toBe('You’ve done all five steps.');
+    } finally {
+      await page.context().close();
+    }
+    const narrow = await open(ownDetails, 200, 820);
+    try {
+      await narrow.evaluate(
+        `window.store.setState((s) => { const r = s.firstSteps; return { firstSteps: { ...r, previewed: true, online: true, outcome: 'exported', folded: true, visitor: { dismissed: true }, start: { ...r.start, heading: { ...r.start.heading, value: 'Before' }, headings: ['Before'], colors: '', pages: r.start.pages.slice(1) } } }; })`
+      );
+      await expect.poll(() => narrow.evaluate<string>(`document.querySelector('.get-started-title').innerText`)).toBe('Exported');
+      // What shows is what it is called, and it is whole beside the count and Hide.
+      expect(await narrow.getByRole('button', { name: /^Exported/ }).count()).toBe(1);
+      expect(
+        await narrow.evaluate<boolean>(
+          `(() => { const t = document.querySelector('.get-started-title'); return t.scrollWidth <= t.clientWidth; })()`
+        )
+      ).toBe(true);
+    } finally {
+      await narrow.context().close();
+    }
+  });
+
+  // #6859: files exported before the form was as it is now are never offered to test.
+  it('leads to another export while the exported files don’t have the form as it is now', async () => {
+    const quoted = structuredClone(business);
+    const home = quoted.pages[quoted.site.homePageId];
+    const form = makeInstance(quoted.components[installComponent(quoted, 'contact.form')], {
+      provider: 'endpoint',
+      endpoint: 'https://forms.spoke.example/quotes'
+    });
+    home.nodes[form.id] = form;
+    home.rootIds.push(form.id);
+    const prints = exportedPrints(quoted);
+    expect(prints.contact).toBeTruthy();
+    const page = await open(quoted, 280, 820);
+    try {
+      // The record first, then each export on its own, as the editor hears of one; never folded by the author.
+      await page.evaluate(
+        `window.store.setState((s) => ({ firstSteps: { ...s.firstSteps, previewed: true, online: true, outcome: 'exported', folded: undefined, visitor: { goal: 'contact' }, start: { ...s.firstSteps.start, heading: { ...s.firstSteps.start.heading, value: 'Before' }, headings: ['Before'], colors: '', pages: s.firstSteps.start.pages.slice(1), sampleContacts: false } } }))`
+      );
+      const exportedForms = (forms: ExportedForms) =>
+        page.evaluate(`window.store.setState((s) => ({ snapshot: { ...s.snapshot, exportedForms: ${json(forms)} } }))`);
+      await exportedForms({});
+      const stage = page.getByTestId('gs-route-stage');
+      await expect.poll(() => stage.getAttribute('data-stage')).toBe('unexported');
+      expect(await page.locator('.get-started-toggle').getAttribute('aria-expanded')).toBe('true');
+      expect(await stage.textContent()).toMatch(/^The files you last exported don’t have your contact form as it is now\./);
+      expect(await page.locator('.get-started-done p').first().textContent()).toMatch(/^Export your site again before you upload/);
+      expect(await page.getByRole('button', { name: 'It reached my inbox' }).count()).toBe(0);
+      await page.getByRole('button', { name: 'Export again' }).click();
+      expect(await page.evaluate(`window.store.getState().modal`)).toEqual({ kind: 'export', tab: 'files' });
+      await page.evaluate(`window.store.setState({ modal: null })`);
+      const visibility = (v: string) =>
+        page.evaluate(
+          `window.store.setState((s) => ({ snapshot: { ...s.snapshot, state: { ...s.snapshot.state, site: { ...s.snapshot.state.site, visibility: ${json(v)} } } } }))`
+        );
+      await visibility('coming-soon');
+      await expect.poll(() => stage.textContent()).toMatch(/^Coming soon is on, so an export has the holding page alone\./);
+      expect(await page.getByRole('button', { name: 'Export again' }).count()).toBe(0);
+      await visibility('public');
+      await exportedForms(prints);
+      await expect.poll(() => stage.getAttribute('data-stage')).toBe('exported');
+      // Nothing to do in the editor now: the list folds itself, and opened it takes the owner's word.
+      const toggle = page.locator('.get-started-toggle');
+      await expect.poll(() => toggle.getAttribute('aria-expanded')).toBe('false');
+      await toggle.click();
+      expect(await page.getByRole('button', { name: 'It reached my inbox' }).count()).toBe(1);
+      expect(await page.getByRole('button', { name: 'Export again' }).count()).toBe(0);
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  // #6819: a site whose pages are enough finishes without another, and skipping the page ticks nothing else.
+  it('lets the owner skip adding a page, finishing the list without ticking another step', async () => {
+    const set = (patch: string) =>
+      page.evaluate(
+        `window.store.setState((s) => { const r = s.firstSteps; return { firstSteps: { ...r, ${patch}, start: { ...r.start, heading: { ...r.start.heading, value: 'Before' }, headings: ['Before'], colors: '' } } }; })`
+      );
+    const count = () => page.locator('.get-started-count').innerText();
+    const page = await open(ownDetails, 280, 820);
+    const skip = page.getByRole('button', { name: 'Skip adding a page' });
+    try {
+      // Offered whenever adding a page is still to do, not only once it is next.
+      expect(await page.locator('.gs-step.next').innerText()).toContain('Rewrite the main heading');
+      expect(await skip.count()).toBe(1);
+      await set('previewed: false');
+      await expect.poll(count).toBe('2 of 5');
+      await skip.focus();
+      await skip.click();
+      // Left out, not done: Preview and Publish still wait, and Preview is next.
+      await expect.poll(count).toBe('2 of 4');
+      expect(await page.getByRole('button', { name: 'Add a page' }).count()).toBe(0);
+      expect(await page.locator('.gs-step.next').innerText()).toContain('Preview your site');
+      expect(
+        await page.evaluate(`(({ previewed, online, skipPage }) => ({ previewed, online, skipPage }))(window.store.getState().firstSteps)`)
+      ).toEqual({
+        previewed: false,
+        skipPage: true
+      });
+      // Focus stays in the card rather than going with the button.
+      expect(await page.evaluate(`!!document.activeElement?.closest('.get-started')`)).toBe(true);
+      // Undo offers the step again.
+      await page.evaluate(`window.store.getState().toasts.at(-1).action.run()`);
+      await expect.poll(count).toBe('2 of 5');
+      // The issue's site: everything else done, exported, and only the page left.
+      await set(`previewed: true, online: true, outcome: 'exported'`);
+      await expect.poll(count).toBe('4 of 5');
+      await skip.click();
+      await page.locator('.get-started-done').waitFor();
+      expect(await page.locator('.get-started-title').innerText()).toBe('Files exported');
+      expect(await page.locator('.get-started-done p').textContent()).toBe(
+        'Upload your site’s files to a host so visitors can reach it. You’ve done all four steps.'
+      );
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  describe('the starter’s contact details (#6855)', () => {
+    const step = (page: Page) => page.getByRole('button', { name: 'Add your contact details' });
+    const count = (page: Page) => page.locator('.get-started-count').innerText();
+    /** The issue's site: its heading rewritten and its color picked, as the list measures them. */
+    const begun = (page: Page, patch = '') =>
+      page.evaluate(
+        `window.store.setState((s) => { const r = s.firstSteps; return { firstSteps: { ...r, ${patch} start: { ...r.start, heading: { ...r.start.heading, value: 'Before' }, headings: ['Before'], colors: '' } } }; })`
+      );
+    const snapshot = (page: Page, patch: string) =>
+      page.evaluate(`window.store.setState((s) => ({ snapshot: { ...s.snapshot, savedCopies: [], assetUsage: {}, ${patch} } }))`);
+    const health = (page: Page) => page.evaluate(`window.store.setState({ settings: { ai: { enabled: false } } }); window.showHealth()`);
+    /** The contact detail whose row holds the focus, and the button it is on. */
+    const at = (page: Page) =>
+      page.evaluate(
+        `(() => { const a = document.activeElement; return [a?.closest('[data-item^="contact:"]')?.dataset.item ?? null, a?.closest('[data-group]')?.dataset.group ?? null, a?.tagName]; })()`
+      );
+
+    it('are the next step in place of a page, opening their review, and tick it once each is replaced or kept', async () => {
+      const page = await open(business, 280, 1000, false, 1440);
       try {
-        await page.evaluate(`document.documentElement.dataset.appearance = ${JSON.stringify(appearance)}`);
-        const meter = await page.evaluate<{ height: number; ring: string; spread: number; fill: number; contrast: number }>(`(() => {
-          const rgba = (s) => { const [r, g, b, a = 1] = s.match(/[\\d.]+/g).map(Number); return { r, g, b, a }; };
-          const lum = ({ r, g, b }) => [r, g, b].map((c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }).reduce((s, c, i) => s + c * [0.2126, 0.7152, 0.0722][i], 0);
-          const el = document.querySelector('.get-started-meter');
-          const card = rgba(getComputedStyle(document.querySelector('.get-started')).backgroundColor);
-          const track = rgba(getComputedStyle(el).backgroundColor);
-          const inside = { r: track.r * track.a + card.r * (1 - track.a), g: track.g * track.a + card.g * (1 - track.a), b: track.b * track.a + card.b * (1 - track.a) };
-          const [hi, lo] = [lum(card), lum(inside)].sort((a, b) => b - a);
-          return {
-            height: el.getBoundingClientRect().height,
-            ring: getComputedStyle(el).boxShadow,
-            // The ring's width: the fourth length of the one inset shadow, its colour taken out first.
-            spread: Number(getComputedStyle(el).boxShadow.replace(/rgba?\\([^)]*\\)/g, '').match(/-?[\\d.]+px/g)?.[3]?.slice(0, -2) ?? NaN),
-            fill: el.querySelector('span').getBoundingClientRect().width,
-            contrast: (hi + 0.05) / (lo + 0.05)
-          };
-        })()`);
-        // The ring top and bottom leaves an inside at least 4px tall, as the SEO and startup meters have.
-        expect(meter.spread).toBeGreaterThan(0);
-        expect(meter.height - 2 * meter.spread).toBeGreaterThanOrEqual(4);
-        expect(meter.ring).toContain('inset');
-        // The inside stands off the card, where --panel on --raised in light was all but the card itself.
-        expect(meter.contrast).toBeGreaterThanOrEqual(1.12);
-        expect(meter.fill).toBe(0);
+        await snapshot(page, `diagnostics: ${json(validateState(business).filter(isSampleFinding))}`);
+        await begun(page);
+        await expect.poll(() => count(page)).toBe('2 of 5');
+        expect(await page.locator('.gs-step.next').innerText()).toContain('Add your contact details');
+        expect(await page.getByRole('button', { name: 'Add a page' }).count()).toBe(0);
+        // The general review keeps its own way in.
+        expect(await page.getByRole('button', { name: 'Review sample content' }).count()).toBe(1);
+        await health(page);
+        await step(page).click();
+        await page.locator('.modal').waitFor();
+        expect(await at(page)).toEqual(['contact:email', 'review', 'BUTTON']);
+        // Each kept on purpose: focus goes on to the next, and the step is ticked with the last.
+        const keep = page.locator('.modal [data-item^="contact:"]').getByRole('button', { name: 'Keep it' });
+        for (let left = 3; left > 0; left--) {
+          expect(await keep.count()).toBe(left);
+          // Every one is needed: the step is still to do while any is left.
+          expect(await count(page)).toBe('2 of 5');
+          await keep.first().click();
+          if (left > 1) await expect.poll(() => at(page)).toEqual([left === 3 ? 'contact:phone' : 'contact:address', 'review', 'BUTTON']);
+        }
+        await expect.poll(() => keep.count()).toBe(0);
+        await page.keyboard.press('Escape');
+        await page.locator('.modal').waitFor({ state: 'detached' });
+        expect(await count(page)).toBe('3 of 5');
+        expect(await page.locator('.gs-step.next').innerText()).toContain('Preview your site');
+        expect(await page.getByRole('button', { name: 'Skip adding contact details' }).count()).toBe(0);
+        // Reviewed again, it is still to do; replaced on the site, it is done.
+        await page.evaluate(`window.store.setState({ keptSamples: [] })`);
+        await expect.poll(() => count(page)).toBe('2 of 5');
+        await snapshot(page, `state: ${json(ownDetails)}`);
+        await expect.poll(() => count(page)).toBe('3 of 5');
+        expect(await page.evaluate('window.errors')).toEqual([]);
       } finally {
         await page.context().close();
       }
     });
-  }
+
+    it('keep the list open and lead to their rows among the warnings once the site has gone out', async () => {
+      const page = await open(business, 280, 1000, null, 1440);
+      try {
+        // Past the 20 warnings listed at first, and one problem: the details come after them all.
+        const warnings = Array.from({ length: 30 }, (_, i) => ({
+          severity: 'warning',
+          code: `OTHER_${i}`,
+          message: `Something else to check ${i}.`,
+          owner: { kind: 'page', id: business.site.homePageId }
+        }));
+        const problem = { severity: 'error', code: 'BROKEN', message: 'Something to fix.' };
+        await snapshot(page, `unexported: null, diagnostics: ${json([problem, ...warnings])}`);
+        await begun(page, `previewed: true, online: true, outcome: 'exported',`);
+        // The issue's finished guide: still one step short, and shown.
+        await expect.poll(() => count(page)).toBe('4 of 5');
+        expect(await page.locator('.get-started-toggle').getAttribute('aria-expanded')).toBe('true');
+        expect(await page.locator('.get-started-done').count()).toBe(0);
+        await health(page);
+        await step(page).click();
+        await page.locator('.modal').waitFor();
+        expect(await at(page)).toEqual(['contact:email', 'warnings', 'BUTTON']);
+        const row = (await page.locator('.modal [data-item="contact:email"]').boundingBox())!;
+        const body = (await page.locator('.modal .health-body').boundingBox())!;
+        expect(row.y).toBeGreaterThanOrEqual(body.y);
+        expect(row.y + row.height).toBeLessThanOrEqual(body.y + body.height);
+        await page.keyboard.press('Escape');
+        await page.locator('.modal').waitFor({ state: 'detached' });
+        // Settled, the list is finished and folds itself as any site's does once it is out.
+        await page.evaluate(
+          `window.store.setState({ keptSamples: ${json([SAMPLE_CONTACT.email, SAMPLE_CONTACT.phone, SAMPLE_CONTACT.address])} })`
+        );
+        await expect.poll(() => page.locator('.get-started-toggle').getAttribute('aria-expanded')).toBe('false');
+        expect(await count(page)).toBe('5 of 5');
+      } finally {
+        await page.context().close();
+      }
+    });
+
+    it('show their whole Skip in the narrowest sidebar, and hand its focus on once settled', async () => {
+      const page = await open(business, 200, 820);
+      try {
+        const skip = page.getByRole('button', { name: 'Skip adding contact details' });
+        expect(
+          await page.evaluate(
+            `(() => { const el = document.querySelector('.gs-skip'); const card = el.closest('.get-started-body').getBoundingClientRect(); return el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight && el.getBoundingClientRect().right <= card.right; })()`
+          )
+        ).toBe(true);
+        await skip.focus();
+        await snapshot(page, `state: ${json(ownDetails)}`);
+        await skip.waitFor({ state: 'detached' });
+        expect(await page.evaluate<string>('document.activeElement.className')).toBe('get-started-toggle');
+      } finally {
+        await page.context().close();
+      }
+    });
+
+    it('can be skipped, which asks for nothing in their place, and undone', async () => {
+      const page = await open(business, 280, 820);
+      try {
+        await begun(page);
+        await page.getByRole('button', { name: 'Skip adding contact details' }).click();
+        await expect.poll(() => count(page)).toBe('2 of 4');
+        expect(await step(page).count()).toBe(0);
+        expect(await page.getByRole('button', { name: 'Add a page' }).count()).toBe(0);
+        expect(await page.evaluate(`!!document.activeElement?.closest('.get-started')`)).toBe(true);
+        expect(await page.evaluate(`window.store.getState().keptSamples`)).toEqual([]);
+        await page.evaluate(`window.store.getState().toasts.at(-1).action.run()`);
+        await expect.poll(() => count(page)).toBe('2 of 5');
+        // Open read-only, nothing can be replaced or skipped.
+        await snapshot(page, `readOnly: { reason: 'Another copy has it open.' }`);
+        expect(await step(page).isDisabled()).toBe(true);
+        expect(await page.getByRole('button', { name: 'Skip adding contact details' }).count()).toBe(0);
+      } finally {
+        await page.context().close();
+      }
+    });
+  });
 
   it('describes the heading step by what the author does, naming the page once (#6390)', async () => {
     const page = await open(business, 280, 820);
@@ -833,9 +1108,8 @@ describe.skipIf(!browserInstalled)('Get started beside the Pages list (#1316)', 
         const count = await page.locator('.get-started-count').textContent();
         const steps = await page.locator('.get-started-list li').count();
         await send(page, found);
-        expect(await page.locator('.gs-samples .gs-step-hint').textContent()).toBe(
-          `Optional. ${found.length} sample items to replace or keep.`
-        );
+        // Keep the pre-publish reminder separate from the numbered steps. Project health owns the count.
+        expect(await page.locator('.gs-samples .gs-samples-hint').textContent()).toBe('Replace sample text and photos before publishing.');
         // No step: the count, the steps and the one suggested are as they were.
         expect(await page.locator('.get-started-count').textContent()).toBe(count);
         expect(await page.locator('.get-started-list li').count()).toBe(steps);
@@ -844,7 +1118,7 @@ describe.skipIf(!browserInstalled)('Get started beside the Pages list (#1316)', 
         apart(room);
         expect(room.steps.scroll).toBeLessThanOrEqual(room.steps.client);
         await send(page, found.slice(0, 1));
-        expect(await page.locator('.gs-samples .gs-step-hint').textContent()).toBe('Optional. 1 sample item to replace or keep.');
+        expect(await page.locator('.gs-samples .gs-samples-hint').textContent()).toBe('Replace sample text and photos before publishing.');
         await send(page, found, { readOnly: { reason: 'Another copy has it open.' } });
         expect(await review(page).count()).toBe(0);
         // Their checks turned off in this project: Project health lists none, so there is no way to them.
@@ -863,7 +1137,7 @@ describe.skipIf(!browserInstalled)('Get started beside the Pages list (#1316)', 
     });
 
     it('stays with the finished list while sample content is left', async () => {
-      const page = await open(business, 280, 1000);
+      const page = await open(ownDetails, 280, 1000);
       try {
         await send(page, found);
         // Every step done, as the list measures them: against a start this site has since left.

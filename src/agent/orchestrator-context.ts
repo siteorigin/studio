@@ -15,9 +15,12 @@ import { STARTUP_BRIEF_NOTE } from '@shared/startup-brief';
 import { MAX_REPLAYED_ANSWER } from '@shared/turn-model';
 import { summaryNow, turnState } from '@shared/turns';
 import type { ElementRef, ProjectState } from '@shared/types';
+import { answerGuidance, openingPhoto, orderQuestion } from './device-answer';
+import { withoutQuotedText } from './quoted-text';
 import { attachedFilesContext, messageTextFiles } from './attached-files';
 import {
   compactProjectSummary,
+  paletteLookup,
   describeSelection,
   diagnosticsContext,
   layoutGlance,
@@ -29,10 +32,11 @@ import { conversationDigests, conversationMentions } from './conversation-digest
 import { attachedComponentNow } from './copied-component';
 import { editorRequest } from './editor-message';
 import { blueprintSection, exampleSection, retrieveBlueprints, retrieveExamples } from './examples';
+import { withSectionCues } from './local-buttons';
 import { CONVERSATION_MENTION_NOTE, mentionedNow } from './mentions';
 import { liveEntry, selectionRoots } from './scope';
 import { pinsContext, replayedPins, replayedScreenshots, screenshotsContext } from './screenshots';
-import { selectedText } from './selection';
+import { selectedGridLayers, selectedText } from './selection';
 import { seoViewGlance } from './seo-view-context';
 import { shopifyGuidance } from './shopify-tools';
 import { asksForComponent, imageAnswer, imageLabel, imageRef, libraryAttachment } from './tools';
@@ -208,19 +212,46 @@ export function historyItems(attempt: RunAttempt): CanonicalItem[] {
 
 // What a compact model can edit now. Restore the placement's other settings when the model requests them.
 export function textOnly(attempt: RunAttempt) {
-  return attempt.current.tools.some((t) => t.name === 'set_selected_text') && !groupOpen(attempt, 'selection_fields');
+  return (
+    attempt.toolCaps.toolSelection === 'compact' &&
+    attempt.current.tools.some((t) => t.name === 'set_selected_text') &&
+    !groupOpen(attempt, 'selection_fields')
+  );
 }
 
 export function selectionNow(attempt: RunAttempt) {
   const { partTexts, selected, ctx } = attempt;
 
-  return ctx
+  const selection = ctx
     ? describeSelection(readState(attempt), ctx.selection, {
         operations: attempt.current.tools.some((t) => t.name === 'apply_operations'),
+        appearance: attempt.ask && /\b(?:appearance|tone|palette|backgrounds?|colou?rs?)\b/i.test(attempt.userMsg.text),
         texts: partTexts,
         ...(selected && textOnly(attempt) ? { textFields: selectedText(readState(attempt), selected) } : {})
       })
     : null;
+  const focus = attempt.current.selectionFocus;
+  if (selection && focus?.name === 'stack_selected_grid' && (focus.sequence || focus.columnOrder))
+    selection.phoneLayout = { scope: 'phone', order: focus.sequence ?? focus.columnOrder };
+  if (attempt.ask && selected && selection && orderQuestion(withoutQuotedText(maskCode(attempt.userMsg.text)))) {
+    const grid = selectedGridLayers(readState(attempt), selected);
+    if (grid) {
+      const { layers, columnOrder } = grid;
+      const imagesFirst =
+        layers.length >= 4 && layers.length % 2 === 0 && layers.every((c, i) => c.kind === (i < layers.length / 2 ? 'image' : 'text'));
+      selection.documentOrder = {
+        layers,
+        columnOrder,
+        ...(imagesFirst
+          ? {
+              imagesFirst,
+              note: 'The images and text are separate siblings. The images come first, then the text. The visible descriptions are not yet interleaved with the images in Layers.'
+            }
+          : {})
+      };
+    }
+  }
+  return selection;
 }
 
 /** The worked examples for the request, with shop sections once the run may place them: a small one asks for them (#3863). */
@@ -254,13 +285,25 @@ export function blueprintsNow(attempt: RunAttempt) {
 // An image still waiting for the author's own picture is the author's to choose (Project health and validate_project
 // list it): left out of what every request carries.
 export function diagnostics(attempt: RunAttempt): ReturnType<typeof diagnosticsContext> {
-  const { startBuild, indent, diagnosticOrder, startRules } = attempt;
+  const { startBuild, indent, diagnosticOrder, startRules, authority } = attempt;
+  // A selection or copy draft cannot fix a warning on another page. Small offline editors
+  // sometimes attribute that warning to the field they just changed. Keep
+  // every error, and leave whole-site checks and Project health untouched.
+  const selectedPage =
+    attempt.toolCaps.sectionEdits && !attempt.ask && authority.kind === 'selection' && authority.owner.kind === 'page'
+      ? authority.owner.id
+      : attempt.current.freshDraft
+        ? attempt.ctx?.pageId
+        : undefined;
 
   return diagnosticsContext(
     // Sample content still to replace is the author's to review in Project health, not a problem for every request
     // to carry: validate_project lists it, after the rest.
     withoutTurnedOff([...attempt.startDiagnostics, ...startBuild], startRules).filter(
-      (d) => d.code !== 'IMAGE_UNFILLED' && !isSampleFinding(d)
+      (d) =>
+        d.code !== 'IMAGE_UNFILLED' &&
+        !isSampleFinding(d) &&
+        !(selectedPage && d.severity === 'warning' && d.owner?.kind === 'page' && d.owner.id !== selectedPage)
     ),
     diagnosticOrder,
     attempt.diagnosticsRoom,
@@ -304,6 +347,38 @@ export function seoPosts(attempt: RunAttempt) {
 // latest words next to the answer, including on follow-ups, so an earlier edit is not replayed.
 export function direct(attempt: RunAttempt) {
   return textOnly(attempt) && !!attempt.selection?.text;
+}
+
+/** The same sample copy Project health offers to review. A creative request
+ * gets its provenance, without carrying the sample list in every message. */
+function copySource(attempt: RunAttempt) {
+  if (attempt.delegation || attempt.rebuild || attempt.ctx?.post || !attempt.ctx?.pageId) return {};
+  const request = withoutQuotedText(maskCode(attempt.userMsg.text));
+  if (
+    !/\b(?:rewrite|draft|write|rework|suggest|revise|propose|replace)\b/i.test(request) ||
+    !/\b(?:copy|headlines?|headings?|story|paragraphs?|intro(?:duction)?|descriptions?|bio|about us|taglines?)\b/i.test(request)
+  )
+    return {};
+  const page = attempt.ctx.pageId;
+  const photo =
+    attempt.ask && attempt.ad?.onDevice && !attempt.teacher && !attempt.selected
+      ? openingPhoto(readState(attempt), page, request)
+      : undefined;
+  if (
+    !photo &&
+    !attempt.startDiagnostics.some(
+      (d) =>
+        d.owner?.kind === 'page' &&
+        d.owner.id === page &&
+        (d.code === 'SAMPLE_STARTER_COPY' || d.code === 'SAMPLE_DEFAULT' || d.code === 'SAMPLE_ELEMENT_STUB')
+    )
+  )
+    return {};
+  return {
+    openingPhoto: photo,
+    copySource:
+      'This page contains sample wording. Write from the facts in the author’s request and brief. Treat starter stories as examples. For a factual detail you still need, ask the author.'
+  };
 }
 
 /** This request's own message: what a new conversation would still have to send. */
@@ -363,7 +438,9 @@ export function requestMessage(attempt: RunAttempt) {
                 }
               : {
                   currentPage:
-                    attempt.glance ??
+                    (attempt.glance && attempt.toolCaps.sectionEdits && !ask && !delegation && !attempt.selected
+                      ? withSectionCues(readState(attempt), attempt.glance, maskCode(userMsg.text), attempt.glanceRoom, indent)
+                      : attempt.glance) ??
                     (attempt.authority.kind === 'page' && ctx && attempt.authority.pageId !== ctx.pageId
                       ? { id: attempt.authority.pageId, title: readState(attempt).pages[attempt.authority.pageId]?.title }
                       : ctx
@@ -410,13 +487,18 @@ export function requestMessage(attempt: RunAttempt) {
       // where, and which picture is its crop. The message names each by number.
       ...(requestPins.length ? { pins: pinsContext(requestPins, requestShots, shots.shown) } : {}),
       // A constrained edit run without code has no code tool to steer away from; a question may still be about code.
-      ...(constrainedJson && !ask && !codeEnabled
-        ? {}
-        : {
-            customCode: codeEnabled
-              ? 'allowed (code is checked before saving)'
-              : `not available for components: use theme components, primitives and styles only (a source's converter is not component code)${delegation ? '' : '. Developer mode is off: when what the user asks needs code, say that it needs Developer mode, which they can turn on in Settings > General (you cannot)'}`
-          }),
+      ...(attempt.toolCaps.sectionEdits && !codeEnabled && !ask && !delegation
+        ? {
+            customCode:
+              'Developer mode is off. For custom Svelte code, leave the site unchanged and explain how to enable Developer mode in Settings > General. Do not substitute a visual section without permission.'
+          }
+        : (constrainedJson && !ask && !codeEnabled) || attempt.current.freshDraft
+          ? {}
+          : {
+              customCode: codeEnabled
+                ? 'allowed (code is checked before saving)'
+                : `not available for components: use theme components, primitives and styles only (a source's converter is not component code)${delegation ? '' : '. Developer mode is off: when what the user asks needs code, say that it needs Developer mode, which they can turn on in Settings > General (you cannot)'}`
+            }),
       // The site's own server code, while its tools are offered (#1974): what they reach and who allows what.
       ...(attempt.current.tools.some((t) => t.name === 'list_endpoints')
         ? {
@@ -430,48 +512,63 @@ export function requestMessage(attempt: RunAttempt) {
       ...(attempt.current.tools.some((t) => t.name === 'list_shopify_catalogue')
         ? { shopify: shopifyGuidance((n) => attempt.current.tools.some((t) => t.name === n)) }
         : {}),
-      allowedScope: direct(attempt)
-        ? 'Only the selection. Ask with request_wider_scope to change more.'
-        : ask
-          ? 'nothing: this is a read-only question'
-          : attempt.authority.kind === 'site'
-            ? 'whole site'
-            : attempt.authority.kind === 'page'
-              ? `only ${attempt.authority.label} (page ${attempt.authority.pageId}): its sections and its own settings, unless the user approves more via request_clarification with widenScope`
-              : attempt.authority.kind === 'entry'
-                ? (() => {
-                    const stNow = readState(attempt);
-                    const col = Object.hasOwn(stNow.collections ?? {}, attempt.authority.collectionId)
-                      ? stNow.collections[attempt.authority.collectionId]
-                      : undefined;
-                    const noun = col ? entryNounLower(col) : attempt.authority.collectionId === POSTS_COLLECTION_ID ? 'post' : 'entry';
-                    return `only ${attempt.authority.label} (${attempt.authority.collectionId}/${attempt.authority.entryId}): its words and details, filed under categories the collection already has. A new ${noun}, a new category or any page needs the user's approval via request_clarification with widenScope`;
-                  })()
-                : attempt.authority.kind === 'template'
-                  ? `only ${attempt.authority.label} (owner ${attempt.authority.owner.kind}:${attempt.authority.owner.id}): its sections and elements, for every entry it shows. A page, the shared header or footer, a component's design, the collection's fields or its entries need the user's approval via request_clarification with widenScope`
-                  : attempt.authority.kind === 'component'
-                    ? `only the ${attempt.authority.label} component's own design (owner component:${attempt.authority.definitionId}): its nodes and its properties, defaults, parts, variants and slots, unless the user approves more via request_clarification with widenScope`
-                    : attempt.authority.part
-                      ? `only the selected part${attempt.authority.part.partId ? ` "${attempt.authority.part.partId}"` : ''}${attempt.authority.part.itemId ? ` of item ${attempt.authority.part.itemId}` : ''} of ${attempt.authority.label} (owner ${attempt.authority.owner.kind}:${attempt.authority.owner.id}, node ${attempt.authority.nodeId}): the content it shows and its styles, nothing else in the component, unless the user approves more via ${attempt.current.tools.some((t) => t.name === 'request_wider_scope') ? 'request_wider_scope' : 'request_clarification with widenScope'}`
-                      : attempt.authority.others?.length
-                        ? `only ${attempt.authority.label}, the layers selected together (owner ${attempt.authority.owner.kind}:${attempt.authority.owner.id}, nodes ${selectionRoots(attempt.authority).join(', ')}, which a call's scope targetIds may name several of): each of them and what is inside it, never what holds them, unless the user approves more via ${attempt.current.tools.some((t) => t.name === 'request_wider_scope') ? 'request_wider_scope' : 'request_clarification with widenScope'}`
-                        : `only ${attempt.authority.label} (owner ${attempt.authority.owner.kind}:${attempt.authority.owner.id}, node ${attempt.authority.nodeId}) unless the user approves more via ${attempt.current.tools.some((t) => t.name === 'request_wider_scope') ? 'request_wider_scope' : 'request_clarification with widenScope'}`,
+      allowedScope:
+        attempt.current.selectionFocus?.name === 'stack_selected_grid'
+          ? 'The selected grid and its child layers are in scope. Use stack_selected_grid for their phone layout.'
+          : direct(attempt)
+            ? 'Only the selection. Ask with request_wider_scope to change more.'
+            : ask
+              ? 'nothing: this is a read-only question'
+              : attempt.authority.kind === 'site'
+                ? 'whole site'
+                : attempt.authority.kind === 'page'
+                  ? `only ${attempt.authority.label} (page ${attempt.authority.pageId}): its sections and its own settings, unless the user approves more via request_clarification with widenScope`
+                  : attempt.authority.kind === 'entry'
+                    ? (() => {
+                        const stNow = readState(attempt);
+                        const col = Object.hasOwn(stNow.collections ?? {}, attempt.authority.collectionId)
+                          ? stNow.collections[attempt.authority.collectionId]
+                          : undefined;
+                        const noun = col ? entryNounLower(col) : attempt.authority.collectionId === POSTS_COLLECTION_ID ? 'post' : 'entry';
+                        return `only ${attempt.authority.label} (${attempt.authority.collectionId}/${attempt.authority.entryId}): its words, details and address, filed under categories the collection already has. A new ${noun}, a new category or any page needs the user's approval via request_clarification with widenScope`;
+                      })()
+                    : attempt.authority.kind === 'template'
+                      ? `only ${attempt.authority.label} (owner ${attempt.authority.owner.kind}:${attempt.authority.owner.id}): its sections and elements, for every entry it shows. A page, the shared header or footer, a component's design, the collection's fields or its entries need the user's approval via request_clarification with widenScope`
+                      : attempt.authority.kind === 'component'
+                        ? `only the ${attempt.authority.label} component's own design (owner component:${attempt.authority.definitionId}): its nodes and its properties, defaults, parts, variants and slots, unless the user approves more via request_clarification with widenScope`
+                        : attempt.authority.part
+                          ? `only the selected part${attempt.authority.part.partId ? ` "${attempt.authority.part.partId}"` : ''}${attempt.authority.part.itemId ? ` of item ${attempt.authority.part.itemId}` : ''} of ${attempt.authority.label} (owner ${attempt.authority.owner.kind}:${attempt.authority.owner.id}, node ${attempt.authority.nodeId}): the content it shows and its styles, nothing else in the component, unless the user approves more via ${attempt.current.tools.some((t) => t.name === 'request_wider_scope') ? 'request_wider_scope' : 'request_clarification with widenScope'}`
+                          : attempt.authority.others?.length
+                            ? `only ${attempt.authority.label}, the layers selected together (owner ${attempt.authority.owner.kind}:${attempt.authority.owner.id}, nodes ${selectionRoots(attempt.authority).join(', ')}, which a call's scope targetIds may name several of): each of them and what is inside it, never what holds them, unless the user approves more via ${attempt.current.tools.some((t) => t.name === 'request_wider_scope') ? 'request_wider_scope' : 'request_clarification with widenScope'}`
+                            : `only ${attempt.authority.label} (owner ${attempt.authority.owner.kind}:${attempt.authority.owner.id}, node ${attempt.authority.nodeId}) unless the user approves more via ${attempt.current.tools.some((t) => t.name === 'request_wider_scope') ? 'request_wider_scope' : 'request_clarification with widenScope'}`,
       ...(attempt.diagnosticsRoom > 0 ? { diagnostics: diagnostics(attempt) } : {}),
       // A selection, page or component edit needs that, not the whole site; the rest is one read away if it is widened.
       // As the run started: a narrow one allowed more keeps its compact summary, which its window was fitted to.
-      project: textOnly(attempt)
-        ? { revision: readRevision(attempt), site: { name: readState(attempt).site.name } }
-        : !startedSite ||
-            (attempt.current.focused && ((ask && attempt.current.progressive) || attempt.toolCaps.toolSelection === 'compact'))
-          ? compactProjectSummary(
-              readState(attempt),
-              readRevision(attempt),
-              attempt.authority.kind === 'page' ? attempt.authority.pageId : ctx?.pageId
-            )
-          : projectSummary(readState(attempt), readRevision(attempt), ctx?.pageId),
+      project:
+        textOnly(attempt) || attempt.current.freshDraft
+          ? { revision: readRevision(attempt), site: { name: readState(attempt).site.name } }
+          : !startedSite ||
+              (attempt.current.focused && ((ask && attempt.current.progressive) || attempt.toolCaps.toolSelection === 'compact'))
+            ? compactProjectSummary(
+                readState(attempt),
+                readRevision(attempt),
+                attempt.authority.kind === 'page' ? attempt.authority.pageId : ctx?.pageId
+              )
+            : projectSummary(readState(attempt), readRevision(attempt), ctx?.pageId),
       // A page's sections whose installed components the theme has a newer version of (a site run's are in project).
       ...(attempt.authority.kind === 'page' && !ask
         ? withThemeUpdates(readState(attempt), placedOnPage(readState(attempt), attempt.authority.pageId))
+        : {}),
+      ...copySource(attempt),
+      ...(ask && !attempt.teacher && !delegation && attempt.current.tools.some((t) => t.name === 'locate_field')
+        ? { paletteLookup: paletteLookup(readState(attempt), withoutQuotedText(maskCode(userMsg.text))) }
+        : {}),
+      ...(ask && attempt.ad?.onDevice && !attempt.teacher ? answerGuidance(userMsg.text) : {}),
+      ...(ask && attempt.selection?.appearance && attempt.ad?.onDevice && !attempt.teacher
+        ? {
+            appearanceGuidance:
+              'Use selection.appearance for these Inspector choices. For local changes point to Custom on the listed parts. To link one, use locate_field kind style with the selection owner, nodeId, partId and prop background or color. Look up site tokens only for site-wide values or links.'
+          }
         : {}),
       ...(attempt.examples.length ? { workedExamples: attempt.examples } : {}),
       ...(attempt.blueprints.length ? { componentBlueprints: attempt.blueprints } : {})

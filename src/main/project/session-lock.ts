@@ -16,8 +16,9 @@ import { makeLocalFolder } from '../runtime/cloud-files';
 import { projectDisplayName } from '@shared/project-name';
 import type { ProjectState } from '@shared/types';
 import { otherProjectIn, replacedInfo } from './replaced-project';
-import type { ReadOnlyInfo } from './session-types';
-import { LOCAL_DIR } from './session-shared';
+import type { ActiveRunInfo, ReadOnlyInfo } from './session-types';
+import { HISTORY_RETURNED, LIST_UNREAD, LOCAL_DIR } from './session-shared';
+import type { OwnList } from './own-list';
 import {
   claimLock,
   createExclusive,
@@ -79,20 +80,27 @@ export async function noteReplaced(session: LockHost, other: string, claimed = !
  * over (session.ts checks that it has each of these).
  */
 export interface LockHost {
+  readonly activeRun: ActiveRunInfo | null;
   checkFolder: () => Promise<boolean>;
   checkLock: (claimed?: boolean, beat?: boolean) => Promise<'mine' | 'lost' | 'unknown'>;
   claimMutex: Promise<void>;
   readonly dir: string;
   emit: (eventName: string | symbol, ...args: unknown[]) => boolean;
   fence: { claimed: boolean } | null;
+  enteringFence: Promise<void> | null;
   folderGone: boolean;
   heartbeat: NodeJS.Timeout | null;
   lastBeat: number;
+  listStillOwn: () => Promise<boolean>;
+  lockStillMine: () => Promise<boolean>;
+  keepAtReturn: () => void;
   local: (...parts: string[]) => string;
   noteReplaced: (other: string, claimed?: boolean) => Promise<void>;
   lockOwner: string | null;
   lockState: 'none' | 'held' | 'released';
   lockToken: string | null;
+  /** History's list, in a session that opened without one (#6424). */
+  readonly ownList: OwnList | null;
   readOnly: ReadOnlyInfo | null;
   refreshLock: () => Promise<'mine' | 'lost' | 'unknown'>;
   scanned: Map<string, ScannedDoc> | null;
@@ -248,18 +256,51 @@ export async function acquireLock(
 
 /**
  * Before a write: is this session still the lock's owner? Only a lock positively read back as this session's own
- * says yes. A takeover found here makes the session read-only at once; anything inconclusive says no.
+ * says yes. A takeover found here makes the session read-only at once; anything inconclusive says no. So does a History
+ * list found back in a session that opened without one (listStillOwn).
  *
  * Inside a command (or while one runs), that command's claim on the lock generation covers the check. Called from
  * outside one (the preview, an export, the workspace save), it holds the claim just for the check.
  */
 export async function stillOwner(session: LockHost): Promise<boolean> {
+  // A check arriving as a command takes its claim can use it just like one arriving during the command.
+  // Otherwise the check queues behind the entire write (a starting version, for example). Read the lock
+  // afresh in either case, and take our own claim as usual if there is no longer a command running.
+  if (session.enteringFence !== null) await session.enteringFence;
   if (session.readOnly) return false;
   if (session.lockState === 'none') return true;
+  return (await session.lockStillMine()) && (await session.listStillOwn().catch(() => false));
+}
+
+/** Whether the lock, taken as the project opened, is still this session's: alone, whatever else made it read-only. */
+export async function lockStillMine(session: LockHost): Promise<boolean> {
   if (session.lockState !== 'held') return false;
   // Only the command itself, or the heartbeat, moves the lock's time.
-  if (session.fence) return (await session.checkLock(session.fence.claimed, false)) === 'mine';
-  return (await session.withOwnClaim((claimed) => session.checkLock(claimed, false))) === 'mine';
+  const lock = session.fence
+    ? await session.checkLock(session.fence.claimed, false)
+    : await session.withOwnClaim((claimed) => session.checkLock(claimed, false));
+  return lock === 'mine';
+}
+
+/**
+ * Whether History's file may be written: in a session that opened without one (#6424), only while none but its own is
+ * there. One that came back makes the session read-only at once, as a takeover does, so nothing is saved, collected or
+ * recorded against a History that isn't the one on disk. One that can't be read to tell just now is thrown: the write it
+ * was asked for fails, as on any fault of the disk, and is never taken for done.
+ */
+export async function listStillOwn(session: LockHost): Promise<boolean> {
+  const look = (await session.ownList?.look()) ?? 'own';
+  // Found back by another look meanwhile (the preview's, say), which may have read the file later than this one.
+  if (session.ownList && session.readOnly) return false;
+  if (look === 'unknown') throw new Error(LIST_UNREAD);
+  if (look === 'back') {
+    // An AI request at work ends without its checkpoint (abortRun), which its rollback puts back at the next opening.
+    if (session.activeRun) session.keepAtReturn();
+    session.readOnly = { reason: HISTORY_RETURNED, preview: HISTORY_RETURNED, canUnlock: false };
+    session.emit('lock-lost');
+    session.emit('history');
+  }
+  return look === 'own';
 }
 
 /** Run `fn` holding this lock generation's claim (`claimed`: it could be had), one user in this app at a time. */
@@ -296,14 +337,26 @@ export async function withOwnClaim<T>(session: LockHost, fn: (claimed: boolean) 
 /** Run `fn` holding this lock generation's claim, so no takeover can land part way through it. */
 export async function fenced<T>(session: LockHost, fn: () => Promise<T>): Promise<T> {
   if (session.lockState !== 'held' || session.fence) return fn();
-  return session.withOwnClaim(async (claimed) => {
-    session.fence = { claimed };
-    try {
-      return await fn();
-    } finally {
-      session.fence = null;
+  let entered!: () => void;
+  session.enteringFence = new Promise<void>((resolve) => (entered = resolve));
+  try {
+    return await session.withOwnClaim(async (claimed) => {
+      session.fence = { claimed };
+      session.enteringFence = null;
+      entered();
+      try {
+        return await fn();
+      } finally {
+        session.fence = null;
+      }
+    });
+  } finally {
+    // A claim that threw before the command began must not strand a check.
+    if (session.enteringFence !== null) {
+      session.enteringFence = null;
+      entered();
     }
-  });
+  }
 }
 
 /**

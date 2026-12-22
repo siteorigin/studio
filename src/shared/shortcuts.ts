@@ -69,9 +69,10 @@ function chordKey(k: Pick<ShortcutChord, 'key' | 'code' | 'shift'>): string | nu
 /**
  * Whether exactly the platform's command modifier is held: Command on a Mac, Ctrl elsewhere, never both. Every command
  * key asks this rather than for either one: a Mac's Control keys are its text fields' own (Control-E goes to the end of
- * the line, Control-K deletes to it).
+ * the line, Control-K deletes to it). On other platforms Ctrl+Alt can be AltGr typing a backslash or a pipe.
  */
-export const hasCommandModifier = (k: Pick<ShortcutChord, 'meta' | 'ctrl'>, mac: boolean) => (mac ? k.meta && !k.ctrl : k.ctrl && !k.meta);
+export const hasCommandModifier = (k: Pick<ShortcutChord, 'meta' | 'ctrl' | 'alt'>, mac: boolean) =>
+  mac ? k.meta && !k.ctrl : k.ctrl && !k.meta && !k.alt;
 
 /**
  * Whether a key press is the binding on this platform (`mac`): Command there and Ctrl elsewhere, alone; Shift held
@@ -86,11 +87,12 @@ export function matchesShortcut(k: ShortcutChord, binding: string, mac: boolean)
 
 /**
  * The canvas's own commands (#4198): zoom it a step in or out, fit it to the window, show it at 100%, switch it
- * between Edit and Preview, and show or hide its column grid (#4514). App zoom keeps ⌘+, ⌘− and ⌘0 (an accessibility control), so the canvas's keys are Mod+Shift
+ * between Edit and Preview, show or hide its column grid (#4514), and step its preview size (#6985). App zoom keeps ⌘+, ⌘− and ⌘0 (an accessibility control), so the canvas's keys are Mod+Shift
  * with a number or a letter: they type nothing, stay out of the lists' type-ahead and a visitor's own keys, and read the
  * same on every layout (a shifted number by its key's place).
  */
-export type CanvasCommand = 'zoom-in' | 'zoom-out' | 'zoom-fit' | 'zoom-100' | 'switch-mode' | 'column-grid';
+export type CanvasCommand =
+  'zoom-in' | 'zoom-out' | 'zoom-fit' | 'zoom-100' | 'page-room' | 'switch-mode' | 'column-grid' | 'size-narrower' | 'size-wider';
 
 /** Each canvas command's binding, and what the recorder names it by when Edit with AI is asked to take it. */
 export const CANVAS_SHORTCUTS: Record<CanvasCommand, { binding: string; name: string }> = {
@@ -98,9 +100,15 @@ export const CANVAS_SHORTCUTS: Record<CanvasCommand, { binding: string; name: st
   'zoom-out': { binding: 'Mod+Shift+8', name: 'Zoom out' },
   'zoom-fit': { binding: 'Mod+Shift+1', name: 'Fit to window' },
   'zoom-100': { binding: 'Mod+Shift+0', name: 'Zoom to 100%' },
+  // Hide sidebar and fit page (#6781): the sidebar's list put away and the page fitted beside the Inspector, as Figma's
+  // and Penpot's 2 frames the selection.
+  'page-room': { binding: 'Mod+Shift+2', name: 'Hide sidebar and fit page' },
   'switch-mode': { binding: 'Mod+Shift+P', name: 'switching between Edit and Preview' },
   // The column grid over the page (#4514).
-  'column-grid': { binding: 'Mod+Shift+7', name: 'showing or hiding the column grid' }
+  'column-grid': { binding: 'Mod+Shift+7', name: 'showing or hiding the column grid' },
+  // The next preview size down or up (#6985). H sits left of O, as narrower sits left of wider; every digit is taken.
+  'size-narrower': { binding: 'Mod+Shift+H', name: 'the next narrower preview size' },
+  'size-wider': { binding: 'Mod+Shift+O', name: 'the next wider preview size' }
 };
 
 /** The canvas command a key press is, by the same test as every other shortcut, or null. */

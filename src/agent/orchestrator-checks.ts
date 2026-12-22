@@ -8,6 +8,7 @@ import { MEASURE_AT_ONCE } from '@shared/measuring-frame';
 import type { MotionAt, MotionCheckResult } from '@shared/motion-check';
 import { describedAltChecks, introducedMissingAlt, missingAltCheck } from './alt-text';
 import { type MissingPage, describePage, missingPages, rememberPage, savedPage } from './completeness';
+import { exportBlockers } from './export-blockers';
 import { connectPendingLinks } from './macros';
 import { MAX_MOTION_CHECKS, changedMotionCode, motionFindings, motionPlacement } from './motion-check';
 import { WIDTH_ORDER, inTurns, schemesOf } from './preview-check';
@@ -58,12 +59,28 @@ export function notCreated(w: MissingPage) {
 
 export function notMade(attempt: RunAttempt): ChatCheck[] {
   return [...[...attempt.macros.drafts.keys()].map((r) => `The page ${r} was not built.`), ...missing(attempt).map(notCreated)].map(
-    (text) => ({
-      status: 'issue',
-      text
-    })
+    stillToDo
   );
 }
+
+/** Part of the request still to do, as the card lists it under Not finished (#6772): an issue with the site as it stands. */
+export const stillToDo = (text: string): ChatCheck => ({ status: 'issue', text, remaining: true });
+
+/** The limit a run stopped at before the request was finished: why the rest is not done, not what the rest is. */
+export const stoppedAt = (what: string): ChatCheck => ({
+  status: 'issue',
+  text: `Stopped at ${what} before the request was finished.`,
+  remaining: true,
+  stop: true
+});
+
+/** The same of a run the author stopped, keeping what it had finished (#6943). */
+export const stoppedEarly: ChatCheck = {
+  status: 'issue',
+  text: 'Stopped before the request was finished, as asked.',
+  remaining: true,
+  stop: true
+};
 
 /** Links an earlier request left on other pages, which a run limited to one page may not connect. */
 export function leftWaiting(attempt: RunAttempt, route: string) {
@@ -159,6 +176,7 @@ export function buildChecks(attempt: RunAttempt, diags: Diagnostic[], unchecked:
 
   // Errors that were there before the run and still are: one the run fixed is not reported as remaining.
   const remaining = sortErrors(attempt, diags).known.length;
+  const blocked = exportBlockers(diags);
   // A component the run left showing the same fixed content everywhere still works, so it is said, not refused.
   const reuse = freshReusability(attempt, diags);
   // A picture the run placed without alt text is said, never refused (#3967): the author may set it later.
@@ -166,7 +184,7 @@ export function buildChecks(attempt: RunAttempt, diags: Diagnostic[], unchecked:
   return [
     ...attempt.inspections.checks(session.state),
     ...unchecked,
-    { status: 'pass', text: 'Project structure, links and references are valid.' },
+    blocked ? { status: 'issue', text: blocked.message } : { status: 'pass', text: 'Project structure, links and references are valid.' },
     { status: 'pass', text: baseline.size ? 'No new build errors.' : 'All components build without errors.' },
     ...reuse.slice(0, REUSABILITY_CHECKS).map((d): ChatCheck => ({ status: 'issue', text: d.message })),
     ...(reuse.length > REUSABILITY_CHECKS
@@ -188,6 +206,8 @@ export function buildChecks(attempt: RunAttempt, diags: Diagnostic[], unchecked:
 export async function connectLinks(attempt: RunAttempt) {
   const { macros, executedOps, opResults, host } = attempt;
 
+  // The app's own change, made as a run ends too: a run the author stopped and keeps (#6943) still connects them.
+  attempt.callRevision = null;
   const links = await connectPendingLinks(host, macros, `links:${attempt.turns}`);
   if (links.outcome?.mutated) {
     attempt.mutated = true;

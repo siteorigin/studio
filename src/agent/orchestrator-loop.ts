@@ -3,10 +3,10 @@ import { answerQuestion, judgeEdit } from './orchestrator-answers';
 import type { RunAttempt } from './orchestrator-attempt';
 import { runCalls } from './orchestrator-calls';
 import { hearSteers, readSteerBranches } from './orchestrator-context';
-import { type Round, ended, leave, nextStep, revertAndFinish } from './orchestrator-ending';
+import { type Round, ended, leave, nextStep, revertAndFinish, stopAsAsked } from './orchestrator-ending';
 import { routeFirstStep } from './orchestrator-groups';
 import { openAttempt } from './orchestrator-opening';
-import { type ModelReply, type StepReply, judgeFailure, streamStep, takeReply } from './orchestrator-stream';
+import { type StepReply, judgeFailure, streamStep, takeReply } from './orchestrator-stream';
 import { type SentStep, addressStep, endIfTooLong, fitStep, shortenStep } from './orchestrator-window';
 
 /**
@@ -26,10 +26,19 @@ async function runSteps(attempt: RunAttempt): Promise<void> {
     let at = nextStep(attempt);
     while (at === 'again') at = await runStep(attempt);
     await at;
-  } catch (e) {
-    const cancelled = attempt.signal.aborted || (e as Error).message === 'Canceled';
+  } catch (thrown) {
+    let e = thrown as Error;
+    // A step that Stop and keep (#6943) cut short: what the run had finished is checked and kept, as at any other point.
+    if (e.message === 'Canceled' && attempt.keepAsked && !attempt.endingAsAsked) {
+      try {
+        return await stopAsAsked(attempt);
+      } catch (again) {
+        e = again as Error;
+      }
+    }
+    const cancelled = attempt.signal.aborted || e.message === 'Canceled';
     if (cancelled) await revertAndFinish(attempt, 'cancelled', 'Stopped.');
-    else await revertAndFinish(attempt, 'failed', `Something went wrong: ${(e as Error).message}`, (e as Error).message);
+    else await revertAndFinish(attempt, 'failed', `Something went wrong: ${e.message}`, e.message);
   }
 }
 
@@ -39,6 +48,7 @@ async function runStep(attempt: RunAttempt): Promise<Round> {
   await readSteerBranches(attempt);
   // Stopped, or the project closed, while they were read: nothing more is sent.
   if (signal.aborted) throw new Error('Canceled');
+  if (attempt.keepAsked) return ended(stopAsAsked(attempt));
   hearSteers(attempt);
 
   const fitted = fitStep(attempt);
@@ -73,11 +83,12 @@ function followReply(attempt: RunAttempt, step: SentStep, { done, failed }: Step
   if (!done) throw new Error('Canceled');
   const taken = takeReply(attempt, done);
   if (taken) return leave(attempt, taken);
-  return done.toolCalls.length ? runCalls(attempt, step, done) : concludeReply(attempt, done);
+  const conclude = (text: string) => concludeReply(attempt, text);
+  return done.toolCalls.length ? runCalls(attempt, step, done, conclude) : conclude(done.text);
 }
 
-/** A reply with no tool calls says the model is done: a question's is its answer, an edit's is judged. */
-async function concludeReply(attempt: RunAttempt, done: ModelReply): Promise<Round> {
+/** A final reply or a complete, verified single edit. Both must hear any incoming steer before the usual checks. */
+async function concludeReply(attempt: RunAttempt, text: string): Promise<Round> {
   const { run, signal, ask } = attempt;
   // What the author sent while this reply was written is heard before the run may end (#4540); with nothing
   // sent, the run takes no more from this tick on, so nothing is taken that no step would hear.
@@ -85,6 +96,6 @@ async function concludeReply(attempt: RunAttempt, done: ModelReply): Promise<Rou
   if (signal.aborted) throw new Error('Canceled');
   if (hearSteers(attempt)) return nextStep(attempt);
   run.steerable = false;
-  attempt.finalText = done.text.trim();
+  attempt.finalText = text.trim();
   return ask ? leave(attempt, answerQuestion(attempt)) : judgeEdit(attempt);
 }

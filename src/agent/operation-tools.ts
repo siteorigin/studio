@@ -6,11 +6,11 @@ import type { ProjectState } from '@shared/types';
 import type { EditOperation } from '@shared/ops';
 import { addressSlug, normalizeRoute } from '@shared/routes';
 import { altUnchecked } from '@shared/asset-alt';
-import { addLibraryFontsFor, fontsourceHint } from './brand';
+import { FONTS_ADDED, addLibraryFontsFor, fontsourceHint } from './brand';
 import { contentModeRefusal } from '@pipeline/content-mode';
 import { scrollMotionRefusal } from './selection';
 import { changedComponents, componentWarnings, introducedReusability } from './reusability';
-import { applyFailure, toolError, type ResultOutcome, type ToolOutcome } from './result';
+import { applyFailure, leaving, toolError, type ResultOutcome, type ToolOutcome } from './result';
 import { confirmAssetRemovals } from './asset-removal';
 import { confirmControlClearing } from './control-clearing';
 import type { TOOL_ARGS } from './tool-args';
@@ -57,6 +57,27 @@ export function labelForOps(ops: EditOperation[], state: ProjectState): string {
   }
 }
 
+/** Native spacing takes a single length. A CSS shorthand split at the wrong point can fail repeatedly. */
+function spacingRepair(ops: EditOperation[], message: string): string | undefined {
+  if (!message.includes('is not a valid length.')) return;
+  const index = /^Operation (\d+) \(node\.setStyle\):/.exec(message);
+  const op = ops[index ? Number(index[1]) - 1 : ops.length === 1 ? 0 : -1];
+  if (op?.type !== 'node.setStyle') return;
+  let pair: string;
+  switch (op.property) {
+    case 'paddingBlock':
+    case 'paddingInline':
+      pair = `${op.property}Start and ${op.property}End`;
+      break;
+    case 'gap':
+      pair = 'rowGap and columnGap';
+      break;
+    default:
+      return;
+  }
+  return `Set ${op.property} to one length. For different values use separate node.setStyle operations for ${pair}. For a site spacing token use a single value object such as {"token":"space.lg"} with a token from this site.`;
+}
+
 /** apply_operations: a batch of operations, once none of them is one only the author or another tool may send. */
 export async function applyOperations(
   a: z.infer<(typeof TOOL_ARGS)['apply_operations']>,
@@ -88,6 +109,9 @@ export async function applyOperations(
     return toolError('INVALID_ARGUMENT', 'page.create does not take a liveAddress.');
   if (ops.some((o) => o.type === 'page.update' && o.liveAddress !== undefined))
     return toolError('INVALID_ARGUMENT', 'page.update does not take a liveAddress.');
+  // Links pointed elsewhere as a page becomes a draft reach the whole site: the author chooses that in Make draft (#6928).
+  if (ops.some((o) => o.type === 'page.update' && (o.linksTo !== undefined || o.dropMenuItems !== undefined)))
+    return toolError('INVALID_ARGUMENT', 'page.update does not take linksTo or dropMenuItems.');
   // Nor does anything else know the whole address an old site had.
   if (ops.some((o) => o.type === 'redirect.add' && o.oldUrl !== undefined))
     return toolError('INVALID_ARGUMENT', 'redirect.add does not take an oldUrl.');
@@ -226,8 +250,13 @@ export async function applyOperations(
     const dependent = refersToNewPage(ops, res.error?.message ?? '');
     const hint = dependent
       ? 'Nothing in this batch was applied, including its page.create. A new page cannot be referred to in the batch that creates it: create the page alone, then fill it in your next step with the pageId and revision that call returns.'
-      : fontsourceHint(ops, host, res.error);
-    return applyFailure(res, hint);
+      : (spacingRepair(ops, res.error?.message ?? '') ?? fontsourceHint(ops, host, res.error));
+    const failed = applyFailure(res, hint);
+    // The fonts it chose were added first, in a write of their own, and stay (#6941).
+    return leaving(
+      fonts.ops.length ? { ...failed, content: { ...failed.content, error: { ...failed.content.error, author: FONTS_ADDED } } } : failed,
+      fonts.ops
+    );
   }
   // A component this batch made or changed that every placement would show the same way is said now, while the
   // model still has its node IDs to hand.

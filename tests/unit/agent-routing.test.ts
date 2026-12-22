@@ -21,6 +21,17 @@ const HOSTED: Recipient = { provider: 'siteorigin', model: 'siteorigin-qwen4-35b
 const FRONTIER: Recipient = { provider: 'anthropic', model: 'claude-sonnet-5-5' };
 const ALL: RouteOptions = { local: LOCAL, hosted: HOSTED, frontier: FRONTIER };
 
+it('carries the installed editor’s thinking preference only on the local tier', () => {
+  const tiers = { on: true, local: 'local-2b', frontier: { provider: 'anthropic', model: FRONTIER.model, key: true } } as const;
+  const normal = offeredTiers(tiers);
+  expect(normal.local).toEqual(LOCAL);
+  const thinking = { ...LOCAL, deviceThinking: true };
+  expect(offeredTiers({ ...tiers, editorThinking: true })).toEqual({ ...normal, local: thinking });
+  expect(offeredTiers({ ...tiers, editorThinking: false })).toEqual(normal);
+  expect(offeredTiers({ ...tiers, editorThinking: true, offline: true })).toMatchObject({ local: thinking, hosted: null, frontier: null });
+  expect(offeredTiers({ ...tiers, editorThinking: true, local: null }).local).toBeNull();
+});
+
 const facts = (f: Partial<RouteFacts> = {}): RouteFacts => ({
   mode: 'edit',
   reach: 'page',
@@ -94,7 +105,7 @@ describe('a local model whose profile is native and compact (#5501)', () => {
   const COMPACT: RouteOptions = { ...ALL, localCompact: true };
 
   it('is declared for each of SiteOrigin Studio’s own students, and never without one', () => {
-    for (const student of ['local-2b', 'local-0.8b'] as const)
+    for (const student of ['local-2b', 'local-0.8b', 'local-4b'] as const)
       expect(offeredTiers({ on: true, local: student, frontier: { provider: null, model: null, key: false } }).localCompact).toBe(true);
     expect(offeredTiers({ on: true, local: null, frontier: { provider: null, model: null, key: false } })).not.toHaveProperty(
       'localCompact'
@@ -216,7 +227,7 @@ describe('a request that names design branches (#5178)', () => {
 
 describe('offeredTiers', () => {
   const on = (
-    local: 'local-0.8b' | 'local-2b' | null,
+    local: 'local-0.8b' | 'local-2b' | 'local-4b' | null,
     frontier: { provider: 'openai' | 'anthropic' | null; model: unknown; key: boolean }
   ) => offeredTiers({ on: true, local, frontier });
   const none = { provider: null, model: null, key: false };

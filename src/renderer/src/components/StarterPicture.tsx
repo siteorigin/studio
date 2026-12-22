@@ -7,10 +7,12 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { findTheme, getTheme } from '@catalogue/index';
 import type { StarterId } from '@catalogue/starter-options';
-import { showcaseHome, showcasePages } from '@catalogue/showcase';
+import { showcaseHome, showcasePages } from '@catalogue/showcase-pages';
 import { isSketch, kitSheetPages, sheetPreviewFile, type SheetPart, type SheetSection, type SketchMark } from '@catalogue/kit-sheets';
 import type { KitCoverPage } from '@catalogue/kit-covers';
 import { siteLookVars } from '@catalogue/site-look';
+import { openingSections } from '@catalogue/opening-sections';
+import { SectionPicture } from './SectionPicture';
 import { usePackPreviewState, usePreviewExtent } from './PackPreview';
 import { hasCovers, installedVariation, KitCoverCard } from './KitCoverPreview';
 import './StarterPicture.css';
@@ -27,7 +29,7 @@ function starterPages(starter: StarterId, themeId: string): PageSketch[] {
   }
   const kinds = showcasePages(themeId);
   return [
-    { name: 'Home', sections: showcaseHome(themeId).map((componentId) => ({ componentId })) },
+    { name: 'Home', sections: showcaseHome(kinds).map((componentId) => ({ componentId })) },
     ...kinds.map((k) => ({
       name: k.title,
       sections: k.components.filter((c) => c.insertAs !== 'element').map((c) => ({ componentId: c.componentId }))
@@ -140,6 +142,8 @@ function PageSheet({
   className: string;
   onReady: (key: string, ready: boolean) => void;
 }) {
+  // A blank page's opening sections, as the canvas will offer them on it (catalogue/opening-sections).
+  const starts = page.sections.length ? [] : openingSections(getTheme(themeId), { variation, home: at === 0 });
   return (
     <div className={`sheet ${className}`}>
       <div className="sheet-head">
@@ -174,11 +178,40 @@ function PageSheet({
         </div>
       ) : (
         <>
+          {/* The room the first section goes in, as the canvas draws it once the site is made (EmptyPageCard), with the
+              theme's opening sections it will offer there, pictured in the style chosen. */}
           <div className="sheet-empty">
-            <span>Your first section</span>
+            <b>Your first section</b>
+            <span className="sheet-empty-note">
+              {starts.length
+                ? 'On the canvas, start from one of these layouts or leave it empty'
+                : 'Add it on the canvas, or leave it empty'}
+            </span>
+            {starts.length > 0 && (
+              <span className="sheet-starts">
+                {starts.map((s) => (
+                  <span key={s.componentId} className="sheet-start">
+                    <SectionPicture
+                      parts={[{ ref: { pack: themeId, file: s.file }, componentId: s.componentId }]}
+                      size="tile"
+                      fallback={<SectionSketch marks={UNPICTURED} />}
+                    />
+                    <span className="sheet-start-name ellipsis">{s.name}</span>
+                  </span>
+                ))}
+              </span>
+            )}
           </div>
           <div className="sheet-foot">
-            <span className="ellipsis">
+            <span className="sheet-foot-row">
+              <b className="ellipsis">{siteName}</b>
+              <span className="sheet-nav">
+                {nav.map((p, k) => (
+                  <span key={`${k}:${p}`}>{p}</span>
+                ))}
+              </span>
+            </span>
+            <span className="sheet-foot-legal ellipsis">
               © {new Date().getFullYear()} {siteName}
             </span>
           </div>
@@ -227,7 +260,8 @@ function StarterArt({
   ).current;
   const [home, ...rest] = pages;
   const name = siteName.trim() || 'Your site';
-  const nav = all.map((p) => p.name);
+  // A blank site's one page has no menu (#6866).
+  const nav = starter === 'blank' ? [] : all.map((p) => p.name);
   return (
     <div
       className={`starter-art ${starter === 'blank' || starter === 'showcase' ? starter : 'kit'}${single ? ' home-only' : ''}`}

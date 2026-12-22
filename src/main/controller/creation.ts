@@ -3,6 +3,7 @@
  * is remembered of one just made from a WordPress site until something is imported into it.
  */
 import { app, shell } from 'electron';
+import { trashName } from '@shared/chrome-platform';
 import { firstStepsStart } from '@shared/first-steps';
 import { readStartupBrief } from '@shared/startup-brief';
 import { sampleFixtures } from '@pipeline/sample-content';
@@ -36,6 +37,7 @@ import { packFileInfo } from '../packs/files';
 import { themeHolds } from '../packs/theme-holds';
 import { sampleAssetId } from '@engine/theme-content';
 import { carryOver } from '@engine/redesign';
+import { madeDarkPalette } from '@engine/apply-site';
 import { pageIds } from '@generator/checks';
 import { perf, timed } from '../perf';
 import { trace, traced } from '../trace';
@@ -675,6 +677,11 @@ export class ProjectCreation {
       };
       staged.on('lock-lost', stop);
       await timed('create.trust', async () => trust(dir, await configHash(dir)))();
+      // Whether the starter shows contact details to replace, for its Get started list (#6855). Worked out before the switch,
+      // while a lock lost is still heard; the scan is loaded only here, and one that can't read the site leaves the step out.
+      const seed = !!starterOption?.kit || starterOption?.id === 'blank';
+      const sampleContacts =
+        seed && (await import('@shared/find-content').then((m) => m.sampleContactMatches(staged.state).length > 0).catch(() => false));
       // The editor opens now: the website tools are set up behind it, as the first start of its preview (#3830), which
       // moves in the install staged beside it or runs one in the project, the preview saying so meanwhile.
       if (signal.aborted) throw new Error('Canceled');
@@ -707,7 +714,6 @@ export class ProjectCreation {
       // A new Business or Blank site opens with its Get started list, measured against the site as the starter made it
       // (a Blank site's first step is adding a heading, #3768). Once the author has hidden the list it starts hidden, and
       // Show Get started (the command menu) brings it back. The development showcase has none.
-      const seed = !!starterOption?.kit || starterOption?.id === 'blank';
       const hidden = seed && !!(await loadSettings().catch(() => null))?.getStartedHidden;
       const colorIds = (findTheme(staged.state.site.themeId)?.tokens ?? []).filter((t) => t.group === 'color').map((t) => t.id);
       // The kit may have gone from an updated catalogue meanwhile: the site as made is then the measure.
@@ -723,7 +729,13 @@ export class ProjectCreation {
       const firstSteps = seed
         ? {
             firstSteps: {
-              start: firstStepsStart(staged.state, colorIds, baseTokens),
+              start: firstStepsStart(
+                staged.state,
+                colorIds,
+                madeDarkPalette({ ...staged.state, tokens: baseTokens }),
+                baseTokens,
+                sampleContacts
+              ),
               ...(hidden ? { hidden: true } : {})
             }
           }
@@ -899,13 +911,14 @@ export class ProjectCreation {
     // Moved aside in one step first, then checked: whatever is at its path, it is the folder made for the project, and no
     // other app has opened it since it closed (none holds its lock), or it is put back and left as it is.
     const staged = join(dirname(made.dir), `.${basename(made.dir)}.deleting-${randomUUID().slice(0, 8)}`);
+    const trash = trashName(process.platform);
     const why = (e: unknown) => (e as Error)?.message || String(e);
     try {
       await fs.rename(made.dir, staged);
     } catch (e) {
       return {
         ok: false,
-        message: `The project was closed, but its folder couldn’t be moved to the Trash: ${why(e)} It is still in ${made.dir}.`
+        message: `The project was closed, but its folder couldn’t be moved to the ${trash}: ${why(e)} It is still in ${made.dir}.`
       };
     }
     // Never over anything at its path since: then it stays where it was moved.
@@ -929,7 +942,7 @@ export class ProjectCreation {
       const at = await putBack();
       return {
         ok: false,
-        message: `The project was closed, but its folder couldn’t be moved to the Trash: ${why(e)} It is still in ${at}.`
+        message: `The project was closed, but its folder couldn’t be moved to the ${trash}: ${why(e)} It is still in ${at}.`
       };
     }
     // A list that can't be saved doesn't undo the delete: its card then says the folder is missing.

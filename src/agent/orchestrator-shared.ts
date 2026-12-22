@@ -1,3 +1,4 @@
+import type { FrontierLevel } from './frontier-consult';
 import type { EarlierSummary } from '@shared/earlier-summary';
 import type { DesignDiffResult, DesignStateDocs, DesignSwatches } from '@shared/design-diff';
 import type { PaletteScheme } from '@shared/color-scheme';
@@ -53,6 +54,7 @@ import type { MotionAt, MotionCheckResult } from '@shared/motion-check';
 import { type FormRoutingGrant } from '@engine/form-routing';
 import { type ChatRecord, type ChatRecorder } from './learning';
 import type { TeacherTarget } from './teacher';
+import type { ASTRA } from '@shared/frontier-endpoint';
 import type { TeacherEndpointId } from '@shared/teacher-endpoints';
 import type { WebsitePageResult } from '@shared/website-design';
 import { type Recipient } from '@shared/turn-model';
@@ -62,27 +64,91 @@ import { type Recipient } from '@shared/turn-model';
  * reaches one with valid work keeps that work and ends partial (see stopAtLimit) so the user can say "continue".
  */
 
-const GENERIC_FAILURE = 'This step did not work.';
-
-/** The summary of a run that stopped on a repeated failure: it points to the steps only when a step says more than the fallback. */
+/** The summary of a run that stopped on a repeated failure: it points to the steps when a step says what went wrong. */
 export function repeatedFailureSummary(detail: string | undefined): string {
-  return detail && detail !== GENERIC_FAILURE
+  return detail
     ? 'Stopped because the same step failed twice. The details are in the steps.'
     : 'Stopped because the same step failed twice.';
 }
 
-/** What the author reads for a failed step with no wording of its own: the model's message speaks to the model (#1975). */
-export function plainFailure(code: ToolErrorCode): string {
-  switch (code) {
-    case 'STALE_REVISION':
-      return 'The site changed in the meantime, so this was not applied.';
-    case 'SAVE_FAILED':
-      return 'The change could not be saved to the project folder.';
-    case 'CANCELLED':
-      return 'This was canceled.';
-    default:
-      return GENERIC_FAILURE;
-  }
+/**
+ * What the author reads for a failed step with no wording of its own (#6941): what kind of problem it was, from its code,
+ * never the model's message (#1975). `change`: the step was a change. `allOrNothing`: one that is made in a single write
+ * or refused whole, so a refusal can say that none of it landed.
+ */
+export function plainFailure(code: ToolErrorCode, change = false, allOrNothing = false): string {
+  const said = PLAIN_FAILURES[code](change);
+  return change && allOrNothing && !SAYS_WHAT_LANDED.has(code) ? `${said} None of it was applied.` : said;
+}
+
+const PLAIN_FAILURES: Record<ToolErrorCode, (change: boolean) => string> = {
+  INVALID_ARGUMENT: (change) =>
+    change
+      ? 'The assistant sent this change in a form that could not be used.'
+      : 'The assistant asked for this in a form that could not be used.',
+  STALE_REVISION: () => 'The site changed in the meantime, so this was not applied.',
+  SCOPE_MISMATCH: (change) => (change ? 'This went beyond what the request may change.' : 'This went beyond what the request may look at.'),
+  PATH_DENIED: () => 'This needed a file the request may not use.',
+  VALIDATION_FAILED: (change) => (change ? 'The change did not pass the site’s checks.' : 'This did not pass the site’s checks.'),
+  CONFLICT: () => 'This could not go ahead as things stood.',
+  CANCELLED: () => 'This was canceled.',
+  BUSY: () => 'Something this step needed was busy at the time.',
+  ONE_CHANGE_PER_TURN: () => 'Another change was being made at the same time, so this one waited.',
+  UPDATE_HELD: () => 'This needs a theme update the project cannot take yet.',
+  SAVE_FAILED: () => 'The change could not be saved to the project folder.'
+};
+
+/** Codes whose wording already says what came of the change, or for which no more can be said for sure. */
+const SAYS_WHAT_LANDED = new Set<ToolErrorCode>(['STALE_REVISION', 'CANCELLED', 'SAVE_FAILED']);
+
+/**
+ * The changes made in one write of their operations, or refused whole before anything lands (#6941). A tool that writes
+ * anything first (a font it adds, one of several files) says so in its own wording when the rest is refused.
+ */
+/**
+ * The changes whose target is not all in what they send (#6941): the request's pinned selection, or the section last read.
+ * The same words aim elsewhere once the request's reach widens or another section is read.
+ */
+export const IMPLICIT_TARGET = new Set([
+  'set_selected_style',
+  'set_selected_button',
+  'set_selected_colors',
+  'stack_selected_grid',
+  'set_selected_text',
+  'update_selected_props',
+  'edit_selected_list',
+  'edit_selected_table',
+  'style_selected_element',
+  'edit_section',
+  'rewrite_page_copy',
+  'add_section',
+  'move_section'
+]);
+
+export const ALL_OR_NOTHING = new Set([
+  'apply_operations',
+  'set_selected_style',
+  'set_selected_button',
+  'set_selected_colors',
+  'stack_selected_grid',
+  'set_selected_text',
+  'update_selected_props',
+  'edit_selected_list',
+  'edit_selected_table',
+  'style_selected_element',
+  'edit_section',
+  'rewrite_page_copy',
+  'add_section',
+  'move_section',
+  'upsert_page_with_sections'
+]);
+
+/** The temporary provider errors a run asks again after. */
+export type ProviderRetryCode = 'rate_limit' | 'overloaded' | 'network';
+
+/** What a provider retry's step says once asking again worked (#6941): the problem is over, so its error is not repeated. */
+export function providerRecovered(code: ProviderRetryCode): string {
+  return code === 'network' ? 'The connection to the provider came back.' : 'The provider was busy for a moment, then answered.';
 }
 
 export const LIMITS = {
@@ -98,6 +164,7 @@ export const LIMITS = {
    */
   finalCheckMs: 60_000,
   repeatedFailures: 2,
+  deviceWriteFailures: 3,
   /** How many times a question may ask again for a read it already has before it is told to answer (#2858). */
   repeatedReads: 2,
   providerRetries: 3,
@@ -159,13 +226,14 @@ export type RunUsage = TokenUsage & { turns: Array<TokenUsage | null> };
  */
 export function addUsage(run: RunUsage, turn: TokenUsage | null | undefined): RunUsage {
   if (!turn) return { ...run, turns: [...run.turns, null] };
-  const sum = (k: 'cachedInputTokens' | 'cacheWriteTokens') =>
+  const sum = (k: 'cachedInputTokens' | 'cacheWriteTokens' | 'reasoningTokens') =>
     run[k] === undefined && turn[k] === undefined ? {} : { [k]: (run[k] ?? 0) + (turn[k] ?? 0) };
   return {
     inputTokens: run.inputTokens + turn.inputTokens,
     outputTokens: run.outputTokens + turn.outputTokens,
     ...sum('cachedInputTokens'),
     ...sum('cacheWriteTokens'),
+    ...sum('reasoningTokens'),
     turns: [...run.turns, { ...turn }]
   };
 }
@@ -320,8 +388,12 @@ export interface RunSession {
   /**
    * `kept`: project files the run wrote besides its documents (#1974) that changed outside it since, left as they are.
    * `restart`: take a fresh checkpoint for a handed-off attempt in the same step, once everything is restored (#3866).
+   * `wanted`: asked as it is about to start; when it says no, nothing is undone and `calledOff` says so (#6943).
    */
-  abortRun(restart?: string): Promise<{ restored: boolean; conflict?: string; kept?: string[]; restarted?: true }>;
+  abortRun(
+    restart?: string,
+    wanted?: () => boolean
+  ): Promise<{ restored: boolean; conflict?: string; kept?: string[]; restarted?: true; calledOff?: true }>;
   /** Keep a source the run wrote or tried to write in the recovery folder; its project-relative path, or null. */
   keepSourceDraft(runId: string, definitionId: string, source: string, kind: 'rejected' | 'applied'): Promise<string | null>;
   /** Let go of the kept sources of patches that landed, once the run that made them is kept. */
@@ -330,7 +402,9 @@ export interface RunSession {
   /** The project the active run's checkpoint holds: where it started, with what the author saved during it (#2838). */
   runStartState?(): ProjectState | null;
   /** The text each part of a code component's code shows, by part (main/codecheck.ts codePartTexts); null when it cannot be read. */
-  codePartTexts?(source: string): Promise<Record<string, { paths: string[]; keep: string[]; perItem: string[]; parts: string[] }> | null>;
+  codePartTexts?(
+    source: string
+  ): Promise<Record<string, { paths: string[]; imageAlts?: string[]; keep: string[]; perItem: string[]; parts: string[] }> | null>;
   /** `collectionWrite`: the post tool's grant for this one batch, never the model's (see shared/collection-grant). */
   /**
    * `formRouting`: the grant `grantFormRouting` gave, once the user allowed a batch that changes where a form sends
@@ -470,6 +544,12 @@ export interface OpenedAdapter {
   teacher?: TeacherEndpointId;
 }
 
+/** Bound to this editor model and one saved key, both rechecked just before a confirmed send. */
+export interface DeviceAdviser {
+  available(): Promise<boolean>;
+  open(signal: AbortSignal): Promise<{ adapter: AgentModelAdapter; provider: 'openai'; model: typeof ASTRA.model } | { error: string }>;
+}
+
 export interface OrchestratorDeps {
   /** Starts a timing span (src/main/perf.ts) while timing marks are on; absent otherwise. */
   perfSpan?: (name: string) => () => void;
@@ -504,6 +584,25 @@ export interface OrchestratorDeps {
    */
   teacher?(): Recipient | { error: string } | null;
   /**
+   * The project's files as it stores them (main/project/documents.ts stateToDocs), by project path: what
+   * consult_frontier sends with a question (frontier-consult.ts). Absent: no file can be sent.
+   */
+  projectFiles?(state: ProjectState): ReadonlyMap<string, string>;
+  /** An installed editor model may propose a design question for review. Independent of teaching and routing. */
+  deviceAdviser?(device: OpenedAdapter): Promise<DeviceAdviser | null>;
+  /**
+   * Teacher mode with frontier access (frontier-consult.ts): the designated adviser in
+   * this launch's runs, opened for one question (`signal` ends the opening), or why it cannot be. Absent: the launch
+   * records no runs with frontier access.
+   */
+  consultant?(
+    signal: AbortSignal
+  ): Promise<
+    | { adapter: AgentModelAdapter; provider: 'local'; model: string; standIn: TeacherEndpointId }
+    | { adapter: AgentModelAdapter; provider: 'openai'; model: typeof ASTRA.model; standIn?: never }
+    | { error: string }
+  >;
+  /**
    * Whether a script drives this launch (the test driver, headless): its composer's model is a stand-in no one reads,
    * so a teacher launch takes a local server named there as the stand-in it is rather than as a promise to an author.
    */
@@ -537,6 +636,8 @@ export interface OrchestratorDeps {
   controlPreview?(settings: PreviewControlSettings, signal?: AbortSignal): Promise<PreviewControlResult>;
   /** Problems with the project's files on disk (image files missing from the project folder), looked for again, for validate_project. */
   fileDiagnostics?(): Promise<Diagnostic[]>;
+  /** Starter contact values deliberately kept by the author in this workspace. */
+  keptSampleContacts?(): readonly string[];
   /** What the last website export measured of each page's first visit (#1488), for audit_performance; without it the tool says nothing is measured. */
   performance?(): PerformanceStatus | null;
   /** Show and measure a component in isolated previews (see inspect_component); without it the tool says it cannot run. */
@@ -571,9 +672,10 @@ export interface OrchestratorDeps {
   ): Promise<DescribeImageResult>;
   /**
    * The open project's external sources as the source tools read, test, connect and sync them (#680, #1964), ended
-   * with `signal`; a sync lands as a change of run `runId`. Without it the tools say they cannot run.
+   * with `signal`; a sync lands as a change of run `runId`, and all that changes nothing ends with `reads` (#6943).
+   * Without it the tools say they cannot run.
    */
-  sources?(signal: AbortSignal, runId: string): SourceToolHost;
+  sources?(signal: AbortSignal, runId: string, reads: AbortSignal): SourceToolHost;
   /**
    * The site's own API endpoints as the endpoint tools read, write and test them (#1974), for run `runId` in `session`
    * (the project it started in), ended with `signal`: null when that project is no longer open. Without it the tools
@@ -582,9 +684,10 @@ export interface OrchestratorDeps {
   endpoints?(session: RunSession, runId: string, signal: AbortSignal): EndpointToolHost | null;
   /**
    * The site's Shopify store as the Shopify tools connect, read and install it (#3222), for run `runId` in `session`,
-   * ended with `signal`: null when that project is no longer open. Without it the tools are never offered.
+   * ended with `signal`, and what only reads the store with `reads` (#6943): null when that project is no longer open.
+   * Without it the tools are never offered.
    */
-  shopify?(session: RunSession, runId: string, signal: AbortSignal): ShopifyToolHost | null;
+  shopify?(session: RunSession, runId: string, signal: AbortSignal, reads: AbortSignal): ShopifyToolHost | null;
   /** One run's reads of the web pages its author names (#3270), ended with `signal`; without it the tool is never offered. */
   webPages?(signal: AbortSignal): WebPageHost;
   /**
@@ -648,6 +751,7 @@ export interface RunHost extends Pick<
   OrchestratorDeps,
   | 'controlPreview'
   | 'fileDiagnostics'
+  | 'keptSampleContacts'
   | 'performance'
   | 'inspectComponent'
   | 'checkMotion'
@@ -743,8 +847,27 @@ export interface ActiveRun {
   delegation: RunDelegation | null;
   /** ask: a read-only question, which never holds the project; edit: a request that may change it. */
   mode: ChatMode;
+  /** Stop and undo: everything the run does ends, and its changes are rolled back. */
   abort: AbortController;
+  /**
+   * Stop and keep (#6943): what changes nothing (the model, reads, questions) ends at once, a change in hand lands, and
+   * the run then ends as it would at a limit, what it finished checked and kept. `abort` can still follow it.
+   */
+  keep: AbortController;
+  /**
+   * A step that may change something has begun, so a Stop and keep may have something to keep. Before that, it ends the
+   * run as any other Stop does.
+   */
+  acted: boolean;
+  /** The author asked to stop it and keep what it finished, as its status says until it ends (RunState.keeping). */
+  keeping?: boolean;
   status: RunStatus;
+  /**
+   * How long it had worked when it last paused (#6942), and, while it works, the time that work counts from: waiting its
+   * turn or for the author's answer is not work, and nor is stopping. Kept by setStatus.
+   */
+  workedMs?: number;
+  workingSince?: number;
   /** The question waiting for an answer; an answer or Stop takes it, so it is settled exactly once. */
   pendingQuestion: PendingQuestion | null;
   /**
@@ -789,6 +912,15 @@ export interface ActiveRun {
   teacher: TeacherTarget | null;
   /** Teacher mode: the note for the teacher alone, as learning mode had it when the run was admitted (withTeacherNote). */
   teacherNote?: string | null;
+  /** Use the built-in private teacher workflow guide for this batch. */
+  teacherRunbook?: boolean;
+  /**
+   * Teacher mode: the launch records runs with frontier access at this level (frontier-consult.ts),
+   * as learning mode had it when the run was admitted.
+   */
+  teacherFrontier?: FrontierLevel;
+  /** Local advice is opt-in for this send alone. All attempts share the count and a refusal closes it. */
+  deviceAdvice?: { client: DeviceAdviser; level: FrontierLevel; component: boolean; questions: Set<string>; closed: boolean };
   /** Capturing the client review edition it asked for (#1984), its changes already kept: Stop then stops only the capture. */
   capturing?: boolean;
   /**
@@ -816,6 +948,8 @@ export interface ActiveRun {
 
 interface PendingQuestion {
   id: string;
+  /** Full outbound data for a pending review only. Never part of the saved ChatMessage. */
+  preview?: string;
   resolve: (answer: string) => void;
   /**
    * The author's held edits can be saved while it waits (#1281): a question the model asked. Never the app's own about

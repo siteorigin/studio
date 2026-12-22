@@ -1,5 +1,5 @@
 import { placementRuleFields, ruleHiddenProps } from '@shared/prop-rules';
-import { useState, useEffect, useId } from 'react';
+import { Fragment, useState, useEffect, useId } from 'react';
 import { Code, Component, List } from 'lucide-react';
 import type { ProjectState, ElementRef, ListProp, ListItem, PropSchema } from '@shared/types';
 import { isBinding, isEntryBinding, sameRef, styleScopeKey } from '@shared/types';
@@ -9,7 +9,7 @@ import { offeredVariables } from '@shared/part-variables';
 import { photoVariants } from '@generator/photo-tone';
 import { codePartImage, codePartImageProps, codePartItemFields, codePartLinkProps } from '@generator/checks';
 import { TURNSTILE_PROP, siteKeyTooLong } from '@shared/form-contract';
-import { codeTakesOverrides, codeImportantProps } from '@engine/tree';
+import { codeTakesOverrides, codeImportantProps, itemLinkPairs } from '@engine/tree';
 import { refTo, subjectWords, fieldLabel, styleLabel, forLabel } from '../../lib/edit-label';
 import { useStore, applyOps, applyWith, commitOps, getState, type PendingEdit } from '../../store';
 import { itemActionHidden } from '@engine/item-actions';
@@ -23,6 +23,10 @@ import { ITEM_REACH_EVENT, itemReachKey, reachByItem, showReach } from '../../li
 import { codePartTextProps, codePartsInside } from '../../../../shared/code-text';
 import { countsLinks } from '@shared/link-count';
 import { CountsLinks, PropField, ScalarField, useRevealedItem } from '../PropEditors';
+import { pairedWords, propWords } from '../prop-editors/shared';
+import { PictureFrameContext } from '../../components/PictureFit';
+import { cascadedStyle, parseFocus } from '@shared/focus';
+import { scopeForWidth } from '@shared/responsive-scopes';
 import { asCodeTakes } from '../../lib/richtext';
 import { StyleControls } from '../StyleControls';
 import { useStyleCopyItems } from '../StylePaste';
@@ -30,13 +34,24 @@ import { detailPlaces } from '@engine/business-details';
 import type { FocusImage } from '../FocusEditor';
 import { resolveRef } from '@shared/model';
 import { partInInteractionGroup } from '@shared/interaction-groups';
-import { unlinkedAt, unlinkedField, hideAt, unlinkedNote, hideButtonOp } from '../../lib/unlinked';
+import {
+  hideAt,
+  hideButtonOp,
+  noLinkSaid,
+  noLinkScope,
+  unchosen,
+  unlabelledAt,
+  unlabelledNote,
+  unlinkedAt,
+  unlinkedField,
+  unlinkedNote
+} from '../../lib/unlinked';
 import { EntrySourceNote } from '../CollectionListControls';
 import { entryAt } from '../../lib/entry-source';
 import { detailNote, rowDetailPlace } from './detail-note';
 import { picturePlaces } from '../../lib/picture-places';
 import { FeedEntriesSection } from './feed-entries';
-import { CodeImportantNote, codeDefault, Header, LEVEL, Section, type Tokens } from './chrome';
+import { BrokenLink, CodeImportantNote, codeDefault, Header, LEVEL, LinkSetElsewhere, Problems, Section, type Tokens } from './chrome';
 import { SelectionActions, useDeletePartItems } from './selection-actions';
 import {
   changes,
@@ -55,13 +70,16 @@ import {
   styleResets,
   useDevUrl
 } from './styling';
-import { focusName, openList, selectAndFocus } from './reveal';
+import { focusName, openList, revealContentField, selectAndFocus } from './reveal';
 import { SectionLayoutNote } from './layout-note';
 import { PicturePlaces } from './picture-sources';
 import { OwnerScope, PartsButton } from './scopes';
 import { HeadingFromSection, useLevelGroup } from './heading-level';
 import { headingTarget, headingWords } from '@shared/outline';
 import { nodeAlive, propAlive, readProp, rowAlive } from './edits';
+
+/** The part's Content section, where its links are. */
+const CONTENT = 'part-content';
 
 /**
  * A part of a code placement that its author marked in the code (`data-so-part`): styled for this placement through
@@ -138,6 +156,13 @@ export function CodePartInspector({
   // A picture the code crops chooses its focus on the picture itself (the selected item's, for a repeated one).
   const devUrl = useDevUrl();
   const partImage = codePartImage(def, partId);
+  // Only a release's code is known to crop its pictures to the part's box, as codePartPicture says; there the frame's
+  // focus is the placement's own, at the size the canvas shows (the code's own rules are no style record to read).
+  const framePicture = !!partImage && (def.owner === 'theme' || !!def.provenance?.pack);
+  const viewport = useStore((s) => s.viewport);
+  const framedFocus =
+    parseFocus(cascadedStyle([[inst.overrides?.[partId]]], scopeForWidth(viewport), 'objectPosition', (v) => parseFocus(v) !== null)) ??
+    undefined;
   const codeImage = (below: FocusImage['below'], note?: string): FocusImage | undefined => {
     const image = codePartPicture(
       state,
@@ -239,13 +264,28 @@ export function CodePartInspector({
       )
     : undefined;
   // A button whose link is set here and goes nowhere: said under its link, as in the placement's Content.
-  const unlinked = linkProps.length ? unlinkedAt(state, owner, inst.id) : [];
-  const unlinkedOf = (prop: string) => {
-    const found = unlinkedField(unlinked, prop);
+  const unlinked = (linkProps.length || itemFields.length ? unlinkedAt(state, owner, inst.id) : []).filter(({ link: at }) =>
+    at?.itemId === undefined
+      ? !at?.field && linkProps.some((x) => x.prop === at?.prop)
+      : at.prop === itemList && at.itemId === itemId && !!at.field && itemFields.includes(at.field)
+  );
+  // The selected card's entry, when it gives the card's button no link that works: said with the entry, where it is set.
+  const cardFields = fromEntry ? codePartItemFields(def, partId) : [];
+  const rowFields = fromEntry ? (def.properties[repeated!] as ListProp).fields : {};
+  const cardHasLink = !!fromEntry && (!cardFields.length || cardFields.some((f) => rowFields[f]?.type === 'link'));
+  const card = (selection.itemPath ?? []).join(',');
+  const fromEntryUnlinked = cardHasLink
+    ? unlinkedAt(state, owner, inst.id).filter((b) => b.fed && (b.itemPath ?? []).join(',') === card)
+    : [];
+  // A button left out only for want of its label: said under the label.
+  const unlabelled = textProps.length || itemFields.length ? unlabelledAt(state, owner, inst.id) : [];
+  const unlinkedOf = (prop: string, field?: string) => {
+    const at = field === undefined ? undefined : itemId;
+    const found = unlinkedField(unlinked, prop, at, field);
     if (!found) return {};
-    const own = hideAt(found);
+    const own = hideAt(found, at);
     return {
-      error: unlinkedNote({ hide: own?.hide }),
+      ...unlinkedNote({ hide: own?.hide, broken: found.broken }),
       action: own
         ? {
             label: 'Hide button',
@@ -285,7 +325,9 @@ export function CodePartInspector({
     });
   };
   return (
-    <>
+    // A picture the part's code crops fills the box the canvas measures for the part, at the focus its Style gives it,
+    // so the image library can show what that frame keeps of another picture (#6782).
+    <PictureFrameContext.Provider value={framePicture ? { focus: framedFocus } : null}>
       <Header
         title={part.label}
         kind={
@@ -336,19 +378,35 @@ export function CodePartInspector({
         />
       </Header>
       <SectionLayoutNote parent={parent} def={def} node={inst} partId={partId} />
+      <Problems said={noLinkSaid([...unlinked, ...fromEntryUnlinked])}>
+        {fromEntryUnlinked.some((b) => b.broken) && <BrokenLink>Its link comes from its collection.</BrokenLink>}
+        {unlinked
+          .filter((b, i, all) => b.broken && all.findIndex((x) => x.link!.prop === b.link!.prop && x.link!.field === b.link!.field) === i)
+          .map(({ label, link: at }) => (
+            <BrokenLink
+              key={`${at!.prop}:${at!.field ?? ''}`}
+              label={unlinked.length > 1 ? label : undefined}
+              onGo={() => revealContentField(CONTENT, at!.field ?? at!.prop)}
+            />
+          ))}
+      </Problems>
       {fromEntry && (
-        <Section title="Entry" id="part-entry" level={LEVEL}>
+        <Section title="Entry" id="part-entry" level={LEVEL} closedScope={noLinkScope(fromEntryUnlinked)}>
           <EntrySourceNote state={state} selection={selection} />
+          {unchosen(fromEntryUnlinked).length > 0 && (
+            <LinkSetElsewhere labels={unchosen(fromEntryUnlinked).map((b) => b.label)} by="entry" noun={noun} />
+          )}
         </Section>
       )}
       <FeedEntriesSection state={state} selection={selection} styled={allowed !== null} />
       {(contentProps.length > 0 || itemFields.length > 0 || listAction || inside.length > 0 || pictures.length > 0) && (
         <Section
           {...(imageProps.length || linkProps.length || itemFields.length || listAction || inside.length || pictures.length
-            ? { title: 'Content', id: 'part-content' }
+            ? { title: 'Content', id: CONTENT }
             : { title: 'Text', id: 'part-text' })}
           level={LEVEL}
           scope={itemFields.length && !contentProps.length ? `This ${itemLabel} only` : undefined}
+          closedScope={noLinkScope(unlinked)}
         >
           {/* The placement's own fields: text kept in one (a description too long to save) is found again in its Content. */}
           <FieldHome root={`${owner.kind}:${owner.id}:${inst.id}`} alive={nodeAlive(owner, inst.id)}>
@@ -360,6 +418,7 @@ export function CodePartInspector({
                     schema={asCodeTakes(state, def, prop, ruled.schema(prop, schema))}
                     tooLong={prop === TURNSTILE_PROP ? (text) => siteKeyTooLong(def, prop, text) : undefined}
                     value={inst.props[prop] ?? ruled.fallback(prop)}
+                    {...propWords(def, prop, (p) => inst.props[p] ?? ruled.fallback(p))}
                     state={state}
                     onChange={(v, edit) =>
                       void applyWith(
@@ -374,7 +433,7 @@ export function CodePartInspector({
                     read={() => readProp(owner, inst.id, prop)}
                     alive={propAlive(owner, inst.id, prop)}
                     typedAt={parent}
-                    hint={detailHint(prop)}
+                    hint={unlabelledNote(unlabelled, prop) ?? detailHint(prop)}
                     {...(schema.type === 'link' ? unlinkedOf(prop) : {})}
                   />
                 </CountsLinks.Provider>
@@ -396,23 +455,27 @@ export function CodePartInspector({
                           value={Object.hasOwn(listItem, f) ? listItem[f] : field.default}
                           state={state}
                           onChange={editItem(f, field.label)}
+                          linkWords={pairedWords(itemLinkPairs(def, itemList!), listSchema!.fields, listItem, f)}
                           read={() => {
                             // The field as the project holds it now, so an edit made from what is shown can be told stale.
                             const list = readProp(owner, inst.id, itemList!);
                             const row = Array.isArray(list?.value) ? (list.value as ListItem[]).find((x) => x?.id === itemId) : undefined;
                             return row && list ? { value: row[f], revision: list.revision } : undefined;
                           }}
-                          hint={
-                            // A page card's text says where it comes from, and then what Site details replaces.
-                            detail && teaser?.hint ? (
-                              <>
-                                {teaser.hint} {detail}
-                              </>
-                            ) : (
-                              (detail ?? teaser?.hint)
-                            )
-                          }
+                          hint={(() => {
+                            // Why its button is hidden, where a page card's text comes from, then what Site details replaces.
+                            const said = [unlabelledNote(unlabelled, itemList!, itemId!, f), teaser?.hint, detail].filter(Boolean);
+                            return said.length
+                              ? said.map((x, i) => (
+                                  <Fragment key={i}>
+                                    {i ? ' ' : ''}
+                                    {x}
+                                  </Fragment>
+                                ))
+                              : undefined;
+                          })()}
                           placeholder={teaser?.placeholder}
+                          {...(field.type === 'link' ? unlinkedOf(itemList!, f) : {})}
                         />
                       </CountsLinks.Provider>
                     </FieldHome>
@@ -615,6 +678,6 @@ export function CodePartInspector({
           </>
         )}
       </Section>
-    </>
+    </PictureFrameContext.Provider>
   );
 }

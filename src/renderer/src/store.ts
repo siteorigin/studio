@@ -19,6 +19,7 @@ export type {
   UnsentCard,
   AiOutcome,
   RenameOffer,
+  DetailDepartureOffer,
   Toast,
   CopiedText,
   UndoTarget,
@@ -75,6 +76,7 @@ export {
   whenThemesReady,
   sidebarList,
   toggleSidebar,
+  togglePageRoom,
   toggleRightPanel,
   toggleFocusWriting,
   leaveSeoView,
@@ -130,7 +132,7 @@ export {
   commitIfUnchanged
 } from './store/drafts';
 export { switchingIn, switchingHere, SWITCHING, siteHeldHere } from './store/switching';
-export { typedLanded, ownSince } from './store/sending';
+export { typedLanded, ownSince, latestOwnRevision } from './store/sending';
 export {
   trackHistory,
   historyInterruptions,
@@ -152,6 +154,7 @@ export {
   editRunStatus,
   shownRun,
   questionShownInChat,
+  runShownInChat,
   noteUnread,
   projectRuns,
   variationsKey,
@@ -159,6 +162,7 @@ export {
   trackedRun,
   detachedRun,
   applyAiEvent,
+  conversationForControls,
   showConversation,
   navigationMark,
   claimNavigation,

@@ -75,7 +75,9 @@ import type { ExportNote } from '@shared/api';
 import { handoverPublication } from '@shared/handover-note';
 import { websiteFormNotes, websiteTrees } from '@pipeline/validate';
 import { publishedState } from '@engine/published-state';
-import { api, getState, toast, useStore } from '../store';
+import { api, getState, setState, toast, useStore } from '../store';
+import { publicUrlUnset } from '@shared/public-url';
+import { contentMode } from '../lib/content-mode';
 import { DESIGN_CHANGED } from '../lib/canvas-branch';
 import {
   hostingStageText,
@@ -1166,12 +1168,14 @@ function FirstPublishSteps({
   const provider = useStore((s) => s.snapshot?.publishStatus?.hostTarget?.provider);
   const hostUrl = useStore((s) => s.snapshot?.publishStatus?.hostTarget?.url);
   const checkFailed = useStore((s) => s.snapshot?.publishStatus?.hostTarget?.checkFailed);
+  const exported = useStore((s) => s.snapshot?.exportedForms);
+  const clock = useScheduleTick();
   const route = useMemo(
     () =>
       record && state && !record.visitor?.dismissed
-        ? routeFor(state, record.visitor, record.outcome, provider ? { provider, url: hostUrl, checkFailed } : null)
+        ? routeFor(state, record.visitor, record.outcome, provider ? { provider, url: hostUrl, checkFailed } : null, exported)
         : null,
-    [record, state, provider, hostUrl, checkFailed]
+    [record, state, provider, hostUrl, checkFailed, exported, clock]
   );
   const goal = route?.goal ?? null;
   const goalPage =
@@ -1367,9 +1371,21 @@ export function PublishPanel({
   // The other way of publishing's target, when this way has none yet: named, so the author knows it is kept.
   const otherMode: HostingPublishMode = mode === 'full' ? 'static' : 'full';
   const other = binding ? null : hosting.bindings[otherMode];
-  const [chosen, setChosen] = useState<HostingProviderId | null>(null);
+  const handedOver = handoverPublication(useStore((s) => s.snapshot?.state.handover))?.provider;
+  // Whether the project is known to publish somewhere already, whichever way the website goes out: it opens there.
+  const publishesTo = !!binding || !!other || !!handedOver;
+  // The destination chosen the last time Publish was open, while the project had nowhere to publish yet (#6835). This
+  // panel is keyed by the project's opening, so what is read here is this project's for as long as the panel is shown.
+  const [openedWith] = useState(() => {
+    const { snapshot, publishChoice } = getState();
+    const key = snapshot?.workspaceKey;
+    return { key, destination: key && !publishesTo && publishChoice?.workspaceKey === key ? publishChoice.destination : null };
+  });
+  // Still only what was remembered: nothing here has been used since, so where the project publishes comes before it.
+  const restored = useRef(!!openedWith.destination);
+  const [chosen, setChosen] = useState<HostingProviderId | null>(openedWith.destination === 'git' ? null : openedWith.destination);
   // A Git repository chosen as the destination in place of a host.
-  const [gitChosen, setGitChosen] = useState(false);
+  const [gitChosen, setGitChosen] = useState(openedWith.destination === 'git');
   // Whether a repository is connected, once the Git destination has read it: a project that publishes there (and to no
   // host) opens on it, once, until another destination is chosen.
   const [gitConnected, setGitConnected] = useState<boolean | undefined>(undefined);
@@ -1377,8 +1393,24 @@ export function PublishPanel({
   useEffect(() => {
     if (gitDefaulted.current || gitConnected === undefined || !connections) return;
     gitDefaulted.current = true;
-    if (gitConnected && !binding && !chosen) setGitChosen(true);
+    if (gitConnected && !binding && (!chosen || restored.current)) {
+      setChosen(null);
+      setGitChosen(true);
+    }
   }, [gitConnected, connections, binding, chosen]);
+  // A target the project turns out to have comes before the destination remembered; with one only for the other way, a
+  // connected repository still does too, whichever of them is read first.
+  useEffect(() => {
+    if (!publishesTo || !restored.current) return;
+    restored.current = false;
+    setChosen(null);
+    setGitChosen(!binding && !!gitConnected);
+  }, [publishesTo, binding, gitConnected]);
+  useEffect(() => {
+    if (!openedWith.key) return;
+    const destination = publishesTo || gitConnected ? null : gitChosen ? 'git' : chosen;
+    setState({ publishChoice: destination ? { workspaceKey: openedWith.key, destination } : null });
+  }, [openedWith, publishesTo, gitConnected, gitChosen, chosen]);
   const [working, setWorking] = useState(false);
   // Each time the author asks to try the website in a subfolder of the web server folder first (#2659).
   const [subfolder, setSubfolder] = useState(0);
@@ -1393,7 +1425,6 @@ export function PublishPanel({
       p,
       connections.find((c) => c.provider === p)
     );
-  const handedOver = handoverPublication(useStore((s) => s.snapshot?.state.handover))?.provider;
   // A host connected with a token first: the author's own web server needs none, so it is always ready, and is shown
   // first only once it is chosen (#2659), or when the handover note names it (#2655).
   const wanted: HostingProviderId =
@@ -1504,6 +1535,16 @@ export function PublishPanel({
         ? 'check-failed'
         : hostTarget.state
       : null;
+  // Whether the website has changed since the preview the target keeps was built (#6977): only ever of that very one.
+  const previewSince =
+    hostTarget?.bindingId === binding?.id && hostTarget?.preview && hostTarget.preview.deployId === binding?.preview?.deployId
+      ? hostTarget.preview.state
+      : undefined;
+  // Edits the preview just published is missing, until the website is as it was built from again.
+  const previewMissing =
+    outcome?.kind === 'preview' &&
+    outcome.laterEdits &&
+    !(previewSince === 'same' && outcome.preview.deployId === binding?.preview?.deployId);
   // While it publishes, the card says how far along it is, under its own head, in place of where it stands.
   const previewing = useStore((s) => !!s.hostingRun?.busy && !!s.hostingRun.preview);
   // With named destinations beside it, the card that publishes the live site is called Production, as they call it.
@@ -1780,6 +1821,7 @@ export function PublishPanel({
   const freeHost = CLOUD_HOSTING_PROVIDERS.find((p) => !hostOff(p));
   const chooseDestination = (v: Destination) => {
     if (locked || working || hosting.held) return;
+    restored.current = false;
     if (v === 'git') setGitChosen(true);
     else {
       setGitChosen(false);
@@ -1791,6 +1833,19 @@ export function PublishPanel({
     hostChoice && !gitChosen && siteSettings && choice.code && !choice.pending && !choice.saving && !(mode === 'static' && staticBlocked)
       ? hostFitLines(shown, siteSettings, hostForms)
       : [];
+  // Before a first publish to a hosting service, with no Public URL to keep: the host's own address is enough to start
+  // with (#6835), and is set as the Public URL by the publish (usePublicAddress), but never in Content mode.
+  const startsAtHost =
+    !publishesTo &&
+    !gitChosen &&
+    shown !== 'web-server' &&
+    // Not while where it publishes is still being read, or couldn't be: it may be online already.
+    !!connections &&
+    !problem &&
+    (!git || gitConnected === false) &&
+    !!siteSettings &&
+    publicUrlUnset(siteSettings.baseUrl);
+  const addressSettable = useStore((s) => !contentMode(s.snapshot));
   // What the way it publishes now means; the way SiteOrigin Studio picks is said under it, as the recommendation.
   const modeAbout = DEPLOY_TARGET_DETAILS[mode === 'full' ? 'node' : 'static'];
   // Only a developer can add server code, so only a developer has a choice to make (#2798). Outside Developer mode the
@@ -1990,8 +2045,8 @@ export function PublishPanel({
                     <span>To use your own domain, publish the website live first. You can then add the domain here.</span>
                   </span>
                 )}
-                {outcome.laterEdits && (
-                  <span className="export-note-line warn" data-testid="publish-later-edits">
+                {previewMissing && (
+                  <span className="export-note-line warn" id={`${targetId}-later-edits`} data-testid="publish-later-edits">
                     <TriangleAlert aria-hidden />
                     <strong>Later edits are missing.</strong> Changes saved while the website was being built aren’t in the preview. Publish
                     a new preview to include them.
@@ -2493,6 +2548,13 @@ export function PublishPanel({
           {!(changing && boundReady) && hostingCanPreview(bound?.capabilities, binding.kind, mode) && (
             <PublishPreview
               binding={binding}
+              since={previewSince}
+              // Said already by the result above, for the preview just published, unless that can’t be told any more.
+              missingSaidBy={
+                previewMissing && previewSince !== 'unknown' && outcome.preview.deployId === binding.preview?.deployId
+                  ? `${targetId}-later-edits`
+                  : undefined
+              }
               host={label}
               disabled={publishOff || hosting.busy || hosting.checking || !!pendingTarget}
               // Discarding builds nothing: only what holds the target, never a setting the next publish needs first.
@@ -2555,7 +2617,13 @@ export function PublishPanel({
                 refresh={hosting.refresh}
               />
               <div className="publish-domains-slot" hidden={domainStep && !domainAsked}>
-                <PublishDomainsSection hosting={hosting} {...domains} disabled={locked || hosting.held} onRevealable={onRevealDomain} />
+                <PublishDomainsSection
+                  hosting={hosting}
+                  {...domains}
+                  disabled={locked || hosting.held}
+                  onRevealable={onRevealDomain}
+                  publishedAddress={live?.bindingId === binding.id ? live.receipt.url : undefined}
+                />
               </div>
               {bound?.capabilities.targets[binding.kind]?.rollback && !binding.server && (
                 <PublishRollback
@@ -2606,6 +2674,7 @@ export function PublishPanel({
         id={`${targetId}-dest`}
         hidden={!destinationsOpen}
         ref={destRef}
+        onFocusCapture={() => void (restored.current = false)}
       >
         <h3 id={`${targetId}-hosts`}>{boundReady ? 'Publish somewhere else' : 'Where to publish'}</h3>
         {/* The site a link file in the project names (#4561), while this way has no target: chosen as a listed site is. */}
@@ -2690,6 +2759,12 @@ export function PublishPanel({
                 what it is stays said (#2659). A Git repository says what it is here too, until it is connected. */}
             {!gitChosen && (chosen || connections || problem) && (!shownConnection?.connected || shown === 'web-server') && (
               <HostPlan provider={shown} mode={mode} recommended={recommended(shown)} />
+            )}
+            {startsAtHost && (
+              <p className="publish-dest-fit" data-testid="publish-host-address">
+                No web address yet? Your website can start at one {HOSTING_PROVIDER_LABELS[shown]} gives it, and use a domain you own later.
+                {addressSettable && ' SiteOrigin Studio can fill in the Public URL when you publish.'}
+              </p>
             )}
             {gitChosen && gitConnected === false && (
               <p className="host-plan" data-testid="git-plan">

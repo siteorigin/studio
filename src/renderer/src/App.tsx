@@ -27,7 +27,7 @@ import {
   type PreviewScheme
 } from './store';
 import { cleanDrafts, cleanDraftSettings, cleanGrants, cleanImages, cleanScreenshots, cleanTextFiles, restorePlan } from './lib/chatDrafts';
-import { readFirstSteps } from '@shared/first-steps';
+import { readFirstSteps } from '@shared/first-steps-record';
 import { readPersonalizeRecord } from '@shared/personalize';
 import { cleanCommentPins, NO_COMMENT_PINS } from '@shared/comment-pins';
 import { persistCommentPins, pinRunEvent } from './lib/comment-pins';
@@ -280,6 +280,7 @@ export function App() {
           inspectorFocus: null,
           styleCopy: null,
           renameOffer: null,
+          detailDepartures: [],
           shareOpen: false,
           columnGridOpen: false,
           ...openingModalsClosed()
@@ -530,7 +531,14 @@ export function App() {
       <UnpackingModal />
       <DownloadingModal />
       <DamagedProjectModal />
-      <Toasts />
+      <Toasts>
+        {editor && (
+          <>
+            <editor.RenameOffer />
+            <editor.DetailOffers />
+          </>
+        )}
+      </Toasts>
       <ConfirmHost />
       {/* The app's question before an AI change to where a form sends, in its own dialog wherever the chat is (#1130). */}
       <FormRoutingHost />
@@ -672,8 +680,11 @@ export function openSnapshot(snap: NonNullable<ReturnType<typeof getState>['snap
     // An Undo belongs to the project its keep was made in.
     sampleKeep: null,
     sampleReview: null,
+    healthResume: null,
+    responsiveCheck: null,
     firstSteps: readFirstSteps(local.firstSteps),
     personalize: readPersonalizeRecord(local.personalize),
+    personalizeAsked: null,
     conversation: null,
     pagePlaces,
     selection: placeOn(snap.state, pagePlaces, pageId),
@@ -706,11 +717,13 @@ export function openSnapshot(snap: NonNullable<ReturnType<typeof getState>['snap
     definitionMode: null,
     templateMode: null,
     variantStyle: null,
+    variantStyleLeft: null,
     heldEdits: [],
     aiOutcome: null,
     inspectorFocus: null,
     styleCopy: null,
     renameOffer: null,
+    detailDepartures: [],
     ...openingModalsClosed()
   });
   // Checks let go as the project opened stay let go, whatever later brings back what ended them.
@@ -742,8 +755,10 @@ function openingModalsClosed(): { modal?: null } {
     kind === 'import-site' ||
     kind === 'handover' ||
     kind === 'history' ||
-    // Delete pages, whose pages were chosen in one opening (#4654).
+    // Delete pages, whose pages were chosen in one opening (#4654), and Delete page, whose page was (#6940): another
+    // opening can hold a page of the same ID, a copy's.
     kind === 'delete-pages' ||
+    kind === 'delete-page' ||
     // Make draft, asked about a page of one opening (#6500).
     kind === 'draft-page' ||
     // Write suggested alt text, whose run is one opening's and ends with it (#4266).

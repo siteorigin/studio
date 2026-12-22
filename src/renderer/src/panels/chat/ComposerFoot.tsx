@@ -1,10 +1,12 @@
-import { ArrowUp, Camera, Clock, ImagePlus, KeyRound, Paperclip, Shuffle } from 'lucide-react';
+import { type ReactNode, useId, useState } from 'react';
+import { ArrowUp, Camera, ChevronDown, Clock, ImagePlus, KeyRound, Paperclip, Shuffle, SlidersHorizontal } from 'lucide-react';
 import { saveSettings, setState, toast } from '../../store';
 import { startRegionCapture } from '../../lib/canvas-capture';
 import { recipientText } from '../../lib/chatRecipient';
 import type { AutoCompactThreshold } from '@shared/context-usage';
 import { ContextMeter } from './ContextMeter';
 import { Tooltip } from '../../components/Tooltip';
+import { Segmented, SwitchRow } from '../../components/ui';
 import { DictationBar, DictationButton } from './Dictation';
 import type { OpenProject, ChatState } from './useChatState';
 import type { ChatModelState } from './useChatModel';
@@ -39,6 +41,7 @@ export function ComposerFoot(chat: {
   const {
     conversation,
     runStatus,
+    keeping,
     draft,
     chatVariations,
     variationsMenu,
@@ -50,6 +53,7 @@ export function ComposerFoot(chat: {
     logRef,
     dropping,
     attachMenu,
+    setupMenu,
     sending,
     switching,
     clearingHistory,
@@ -60,46 +64,65 @@ export function ComposerFoot(chat: {
   const { dictation, dictationState } = chat.box;
   const { next } = chat.recipient;
   const { forecast, meterOn, meterUsed } = chat.target;
-  const { openSettings, modelButton } = chat.models;
+  const { offersSetup, connectToSend, modelButton } = chat.models;
   const { command, commandLabel, changedTarget } = chat.requests;
   const { attachable, addImages, takesImage, takesNewImage, answerImages, answer } = chat.files;
-  const { compactConversation, hasShots, send } = chat.delivery;
+  const { compactConversation, hasShots, send, advice } = chat.delivery;
   const { queueDraft, steering, steerDraft } = chat.followUps;
   const { runCommand, canFanOut, steerWhy, canSteer, followUpKeys, keyHint } = chat.composer;
+
+  const thinking = command ? null : chat.model.deviceThinking;
+  const grouped = !asking && !!(thinking || advice);
+  const meter = !asking && meterOn && conversation && (
+    <ContextMeter
+      used={meterUsed}
+      total={meterOn.tokens}
+      assumed={meterOn.assumed}
+      model={forecast?.model ?? (next ? recipientText(next) : 'the model')}
+      conversationId={conversation.id}
+      compacting={compacting}
+      compactBlocked={
+        anyRun || sending || clearingHistory
+          ? 'Available when the AI finishes.'
+          : snap.readOnly
+            ? 'Not available while this project is open read-only.'
+            : !meterReplay.compactable
+              ? 'There’s nothing older in this conversation to compact yet.'
+              : null
+      }
+      onCompact={() => void compactConversation()}
+      autoCompact={settings?.ai.autoCompact ?? null}
+      onDevice={!!next?.onDevice}
+      onAutoCompact={(autoCompact: AutoCompactThreshold | 'off') =>
+        void saveSettings({ ai: { autoCompact } }).catch((e: unknown) =>
+          toast(e instanceof Error && e.message ? e.message : 'Could not save the setting.', 'error')
+        )
+      }
+    />
+  );
 
   return (
     <>
       {followUpKeys && keyHint}
+      {grouped && (
+        <ModelOptions
+          key={conversation?.id}
+          deviceThinking={thinking}
+          modelButton={configured && modelButton}
+          meter={meter}
+          routed={chat.model.routed}
+          advice={advice}
+          openProviderSettings={chat.models.openProviderSettings}
+          sending={sending}
+          switching={switching}
+          running={running}
+        />
+      )}
       <div className="composer-foot">
         {!asking && !configured && draftBox === 'manual' && <span className="composer-connect-note">Draft only</span>}
-        {!asking && configured && modelButton}
-        {asking || followUpKeys ? <span className="grow" /> : keyHint}
-        {!asking && meterOn && conversation && (
-          <ContextMeter
-            used={meterUsed}
-            total={meterOn.tokens}
-            assumed={meterOn.assumed}
-            model={forecast?.model ?? (next ? recipientText(next) : 'the model')}
-            conversationId={conversation.id}
-            compacting={compacting}
-            compactBlocked={
-              anyRun || sending || clearingHistory
-                ? 'Available when the AI finishes.'
-                : snap.readOnly
-                  ? 'Not available while this project is open read-only.'
-                  : !meterReplay.compactable
-                    ? 'There’s nothing older in this conversation to compact yet.'
-                    : null
-            }
-            onCompact={() => void compactConversation()}
-            autoCompact={settings?.ai.autoCompact ?? null}
-            onAutoCompact={(autoCompact: AutoCompactThreshold | 'off') =>
-              void saveSettings({ ai: { autoCompact } }).catch((e: unknown) =>
-                toast(e instanceof Error && e.message ? e.message : 'Could not save the setting.', 'error')
-              )
-            }
-          />
-        )}
+        {!asking && configured && !grouped && modelButton}
+        {!grouped && (asking || followUpKeys ? <span className="grow" /> : keyHint)}
+        {!grouped && meter}
         {takesImage(asking) && (takesNewImage(asking) || attachable.some((i) => i.kind !== 'document')) && (
           // While a question waits, an image answers it (#1968): one from the library, or one added from the computer.
           <Tooltip label="Answer with an image">
@@ -122,7 +145,7 @@ export function ComposerFoot(chat: {
         {!asking && (
           // Text files from this computer (#1925), and library images and documents in one click, by name and ID;
           // Assets is a click further for browsing.
-          <Tooltip label="Attach files" state="Text files, or images and documents from Assets">
+          <Tooltip label="Attach files" state="Text files, a page or site folder, pictures or documents">
             <button
               type="button"
               className="icon-btn sm composer-attach"
@@ -153,6 +176,7 @@ export function ComposerFoot(chat: {
           </Tooltip>
         )}
         {!asking && conversation && <DictationButton dictation={dictation} state={dictationState} />}
+        {grouped && (followUpKeys ? <span className="grow" /> : keyHint)}
         {!asking && !runHere && configured && !askMode && !snap.readOnly && (
           // Try variations (#5176): two or three takes on the request, each in a conversation of its own, tried on
           // drafts of this conversation's design while the site stays as it is.
@@ -275,7 +299,7 @@ export function ComposerFoot(chat: {
                   ? 'Answer the question first'
                   : dropping
                     ? 'Available once the dropped files are added'
-                    : runStatus === 'stopping'
+                    : runStatus === 'stopping' || keeping
                       ? 'The request is stopping'
                       : queuedHere
                         ? 'Available once this request starts'
@@ -311,7 +335,16 @@ export function ComposerFoot(chat: {
           </button>
         ) : !configured ? (
           // Unfilled: the setup above the box holds the one filled button.
-          <button className="btn btn-sm" onClick={openSettings}>
+          <button
+            className="btn btn-sm"
+            {...(offersSetup ? setupMenu.triggerProps() : {})}
+            onClick={(e) => connectToSend(e.currentTarget)}
+            onKeyDown={(e) => {
+              if (!offersSetup || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+              e.preventDefault();
+              connectToSend(e.currentTarget, e.key === 'ArrowUp');
+            }}
+          >
             <KeyRound /> Connect to send…
           </button>
         ) : (
@@ -351,5 +384,109 @@ export function ComposerFoot(chat: {
       {/* While dictating (#4536): the microphone's waveform and what dictation is doing, under the composer. */}
       {!asking && <DictationBar dictation={dictation} state={dictationState} />}
     </>
+  );
+}
+
+/** Keep the writing area clear. An enabled, billable choice must still be visible when the controls are closed. */
+function ModelOptions({
+  modelButton,
+  meter,
+  deviceThinking,
+  routed,
+  advice,
+  openProviderSettings,
+  sending,
+  switching,
+  running
+}: Pick<ChatModelState, 'deviceThinking' | 'routed'> &
+  Pick<ChatDelivery, 'advice'> &
+  Pick<ModelMenu, 'openProviderSettings'> & {
+    modelButton: ReactNode;
+    meter: ReactNode;
+    sending: boolean;
+    switching: boolean;
+    running: boolean;
+  }) {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
+  if (!deviceThinking && !advice) return null;
+  const enabled = advice && advice.level !== 'off';
+  return (
+    <div className="composer-options">
+      <div className="composer-model-row">
+        {modelButton}
+        {meter}
+        <button
+          type="button"
+          className="composer-options-trigger"
+          aria-label={
+            deviceThinking
+              ? `Model options, ${routed ? 'Local thinking' : 'Thinking'} ${deviceThinking.enabled ? 'on' : 'off'}`
+              : 'Model options'
+          }
+          aria-expanded={expanded}
+          aria-controls={id}
+          onClick={() => setExpanded(!expanded)}
+        >
+          <SlidersHorizontal aria-hidden="true" />
+          Model options
+          {deviceThinking && (
+            <span>
+              {routed ? 'Local thinking' : 'Thinking'} {deviceThinking.enabled ? 'on' : 'off'}
+            </span>
+          )}
+          <ChevronDown aria-hidden="true" />
+        </button>
+      </div>
+      <div id={id} hidden={!expanded}>
+        {deviceThinking && (
+          <div className="composer-thinking">
+            <SwitchRow
+              label={routed ? 'Local thinking' : 'Thinking'}
+              info={
+                routed
+                  ? 'When Automatic chooses a downloaded model, it can reason before replying. This may take longer. Online models are unaffected.'
+                  : 'The local model can reason before it replies, which may take longer. Studio remembers this choice for all on-device models.'
+              }
+              checked={deviceThinking.enabled}
+              onChange={deviceThinking.choose}
+              disabled={sending || switching || running}
+            />
+          </div>
+        )}
+        {advice && (
+          <div className="composer-advice">
+            <div className="composer-advice-choice">
+              <span>Design advice</span>
+              <Segmented<'off' | 'low' | 'high'>
+                label="GPT-6.3 Astra design advice for this edit"
+                value={advice.level}
+                locked={sending || switching}
+                options={[
+                  { value: 'off', label: 'Off', title: 'Keep this edit on this computer' },
+                  { value: 'low', label: 'Low', title: 'Review one design question for OpenAI', disabled: !advice.saved },
+                  { value: 'high', label: 'High', title: 'Review up to three design questions for OpenAI', disabled: !advice.saved }
+                ]}
+                onChange={advice.choose}
+              />
+            </div>
+            {!advice.saved ? (
+              <button type="button" className="link-btn" onClick={() => openProviderSettings('openai')}>
+                Set up an OpenAI key for optional advice
+              </button>
+            ) : null}
+          </div>
+        )}
+      </div>
+      {advice && enabled && (
+        <div className="composer-advice">
+          <span>
+            For this edit, GPT-6.3 Astra can advise on complex designs. Review{' '}
+            {advice.level === 'low' ? 'one question' : 'up to three questions'} and any full project files before sending. OpenAI bills your
+            saved key.
+          </span>
+        </div>
+      )}
+    </div>
   );
 }

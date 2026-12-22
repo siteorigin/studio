@@ -106,14 +106,22 @@ describe.skipIf(!browserInstalled)('Site styles shows the palette the canvas pre
           })
     );
     await page.goto(`${SITE}/`);
-    // The palettes are edited on the Colors tab.
+    // The palettes are edited in Colors.
     await showTab(page, 'tok-color');
     // A site with one palette has no palette to choose.
     await (project.tokens.colorSchemeMode ? editing(page) : page.getByRole('radiogroup', { name: 'Visitors see' })).waitFor();
     return page;
   }
-  /** Site styles shows one tab at a time: Colors for the palettes, Basics for Review. */
-  const showTab = (p: Page, id: string) => p.locator(`#site-styles-tab-${id}`).click();
+  /**
+   * Site styles shows one section at a time, chosen from its list (#6719): Colors for the palettes, Basics for Review.
+   * Another section open goes back to the list first.
+   */
+  const showTab = async (p: Page, id: string) => {
+    if (await p.locator(`#site-styles-section-${id}`).isVisible()) return;
+    const back = p.locator('.ss-section:not([hidden]) .ss-back');
+    if (await back.count()) await back.click();
+    await p.locator(`#site-styles-row-${id}`).click();
+  };
   const editing = (p: Page) => p.getByRole('radiogroup', { name: 'Showing and editing' });
   /** What the panel says it shows, which palette its color rows edit, and what the canvas previews. */
   const shown = async (p: Page) => ({
@@ -124,7 +132,7 @@ describe.skipIf(!browserInstalled)('Site styles shows the palette the canvas pre
   /** The page background's color as its row shows it. */
   const background = (p: Page) =>
     p.evaluate<string>(
-      `(() => { const el = document.querySelector('[data-token-id="color.background"] .ss-hex'); return el.value ?? el.textContent; })()`
+      `(() => { const el = document.querySelector('[data-token-id="color.background"] .ss-color-value'); return el.textContent; })()`
     );
   const preview = (p: Page, scheme: 'system' | 'light' | 'dark') =>
     p.evaluate(`window.__store.setState({ previewScheme: ${JSON.stringify(scheme)} })`);
@@ -238,7 +246,27 @@ describe.skipIf(!browserInstalled)('Site styles shows the palette the canvas pre
     // A site whose colors are light is not offered it.
     p = await open('light', 'dark');
     expect(await p.getByRole('button', { name: /light colors$/ }).count()).toBe(0);
+    // Remaking its dark colors is offered where the palettes are compared (#6762), the way to it beside the switch.
+    expect(await p.locator('.ss-schemes').getByRole('button', { name: 'Make a palette from brand' }).count()).toBe(1);
+  });
+
+  it('makes both palettes from the brand in one step from the dark colors, the light ones first (#6762)', async () => {
+    const p = await open('light', 'dark');
+    // From the dark colors, the way in opens the palette maker on remaking them.
+    await p.locator('.ss-schemes').getByRole('button', { name: 'Make a palette from brand' }).click();
+    const scope = p.getByRole('radiogroup', { name: 'Replace' });
+    await expect.poll(() => scope.getByRole('radio', { checked: true }).innerText()).toBe('Dark colors');
     expect(await p.getByRole('button', { name: 'Remake dark colors' }).count()).toBe(1);
+    // Both: a mood's light colors, then a dark palette made from them, as one step on the revision shown.
+    await scope.getByRole('radio', { name: 'Both' }).click();
+    await p.getByRole('radiogroup', { name: 'Mood' }).getByRole('radio', { name: 'Warm' }).click();
+    const batch = await sent(p, 'Use Warm for light and dark');
+    const last = batch.operations.at(-1);
+    expect(last).toEqual({ type: 'token.setColorScheme', mode: 'toggle', regenerate: true });
+    const light = batch.operations.slice(0, -1);
+    expect(light.length).toBeGreaterThan(0);
+    expect(light.every((op) => op.type === 'token.set' && !('scheme' in op))).toBe(true);
+    expect(batch.expectedRevision).toBe(1);
   });
 
   it('opens on the palette the canvas already previews', async () => {

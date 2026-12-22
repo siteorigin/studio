@@ -4,12 +4,13 @@ import { selectContents } from './select-contents';
 
 /**
  * What names a content field: the component's property, and for a list item or a table cell, the item (row) and field
- * (column); and which of its controls to land on, when not its first (`alt`: an image's description, not its picker; `replace`: the text control, selected so typing replaces it).
+ * (column); and which of its controls to land on, when not its first (`alt`: an image's description, not its picker; `replace`: the text control, selected so typing replaces it; `open`: the
+ * first control, opened as a press would open it: a choice's list shown, a picker's button pressed).
  */
-export type FieldRequest = { prop: string; itemId?: string; field?: string; control?: 'alt' | 'text' | 'replace' };
+export type FieldRequest = { prop: string; itemId?: string; field?: string; control?: 'alt' | 'text' | 'replace' | 'open' };
 
 /** The controls a request can name within a field. */
-const CONTROLS: Record<NonNullable<FieldRequest['control']>, string> = {
+const CONTROLS: Record<Exclude<NonNullable<FieldRequest['control']>, 'open'>, string> = {
   alt: 'textarea.insp-alt',
   text: 'textarea, [contenteditable="true"]',
   replace: 'textarea, [contenteditable="true"], input:not([type="hidden"])'
@@ -52,9 +53,9 @@ function scrollToField(box: HTMLElement, target: HTMLElement | null) {
   if (!fits) target?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
 }
 
-/** Bring a content field into view, put focus on its control and ring it briefly. Nothing is clicked or changed. */
+/** Bring a content field into view, put focus on its control and ring it briefly. Nothing is clicked or changed, unless `open` asks. */
 export function revealField(slot: HTMLElement, control?: FieldRequest['control']) {
-  const named = control ? slot.querySelector<HTMLElement>(CONTROLS[control]) : null;
+  const named = control && control !== 'open' ? slot.querySelector<HTMLElement>(CONTROLS[control]) : null;
   // A field that is only a note (a property each entry gives) takes focus itself.
   const target = named ?? fieldControl(slot) ?? slot.querySelector<HTMLElement>('[tabindex="-1"]');
   const box = drawnBox(slot, target);
@@ -62,11 +63,42 @@ export function revealField(slot: HTMLElement, control?: FieldRequest['control']
   target?.focus({ preventScroll: true });
   // Only when the author is to write over what is there (Get started's heading): a rich-text field keeps its caret for link commands.
   if (control === 'replace') selectContents(target);
+  markLocated(box);
+  // Asked for by a press that promised the choice itself (an empty media section's button on the canvas, #6771): a
+  // choice's list opens, and a button that opens a picker is pressed. A list the browser won't open leaves the focus.
+  if (control === 'open') {
+    if (target instanceof HTMLSelectElement) {
+      try {
+        target.showPicker();
+      } catch {
+        // Focus is enough.
+      }
+    } else if (target instanceof HTMLButtonElement && !target.disabled) target.click();
+  }
+}
+
+/** The ring each marked box is waiting to lose, so a box marked again keeps it for the whole of its new turn. */
+const located = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+
+/**
+ * Ring a control the author was just sent to from somewhere else (`.field-located`, primitives.css): brief, then gone,
+ * and a static ring under reduced motion until it goes. It marks where the author landed whether or not anything had to
+ * scroll to show it. Used for a field opened from chat and for a style Site styles is asked to show (Get started,
+ * Review, Project health).
+ */
+export function markLocated(box: HTMLElement) {
+  clearTimeout(located.get(box));
   box.classList.remove('field-located');
-  // Restarts the ring when the same field is opened again.
+  // Restarts the ring when the same place is opened again.
   void box.offsetWidth;
   box.classList.add('field-located');
-  setTimeout(() => box.classList.remove('field-located'), 2600);
+  located.set(
+    box,
+    setTimeout(() => {
+      box.classList.remove('field-located');
+      located.delete(box);
+    }, 2600)
+  );
 }
 
 /**

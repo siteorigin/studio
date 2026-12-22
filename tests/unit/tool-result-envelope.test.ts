@@ -7,10 +7,10 @@
  */
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { AiEvent, ChatContext, ChatMention } from '@shared/api';
 import { mentionToken } from '@shared/chat-mentions';
 import type { AssetRecord, ElementRef, InstanceNode, ListItem, ProjectState } from '@shared/types';
@@ -31,6 +31,7 @@ import { installComponent, makeInstance } from '@engine/install';
 import { Orchestrator, type AgentImages, type AgentLibrary } from '@agent/orchestrator';
 import { buildComponentPackage, preparePackageImport } from '../../src/main/project/component-package';
 import type { AgentModelAdapter, CanonicalItem, CanonicalModelRequest, ModelCapabilities, ModelEvent } from '@agent/types';
+import { latestSectionRead } from '@agent/section-edit';
 import { executeTool, MUTATING_TOOLS, serializeResult, TOOL_ARGS, type ToolHost, type ToolName } from '@agent/tools';
 import { newMacroMemory } from '@agent/macros';
 import { BRIEF_ACTIONS } from '@agent/brief-tools';
@@ -126,15 +127,16 @@ afterEach(async () => {
 const HEADER = catalogueComponent('foundation', 'shell.header')!.id;
 /** The theme's table, installed in the project (project()): the copied component a message attaches (#3476). */
 const ATTACHED = { definitionId: catalogueComponent('foundation', 'data.table')!.id, label: 'Table' };
+const photoBytes = readFileSync('tests/fixtures/sample-photos/kitchen.jpg');
 const PHOTO: AssetRecord = {
   id: 'a_kiln',
   name: 'Kiln',
   file: 'static/assets/kiln-1a2b3c4d.jpg',
   mime: 'image/jpeg',
-  bytes: 10,
-  width: 1200,
-  height: 800,
-  hash: 'h',
+  bytes: photoBytes.length,
+  width: 1536,
+  height: 1024,
+  hash: createHash('sha256').update(photoBytes).digest('hex'),
   kind: 'image',
   createdAt: '2026-01-01T00:00:00.000Z'
 };
@@ -153,6 +155,16 @@ function project(): { state: ProjectState; note: string; design: string } {
   s.themeLock.components[HEADER].hash = definitionHash(header);
   const home = s.pages[s.site.homePageId];
   const table = makeInstance(s.components[installComponent(s, 'data.table')]);
+  home.nodes.n_layout = {
+    id: 'n_layout',
+    kind: 'element',
+    tag: 'div',
+    children: ['n_third', 'n_fourth'],
+    styles: { base: { layout: 'grid', gridTemplate: '1fr 1fr' } }
+  };
+  home.nodes.n_third = { id: 'n_third', kind: 'text', tag: 'p', text: 'Third', name: 'Third' };
+  home.nodes.n_fourth = { id: 'n_fourth', kind: 'text', tag: 'p', text: 'Fourth', name: 'Fourth' };
+  home.rootIds.push('n_layout');
   home.nodes[table.id] = table;
   home.rootIds.push(table.id);
   const design = projectDesign(s, {
@@ -230,7 +242,7 @@ function project(): { state: ProjectState; note: string; design: string } {
 }
 
 /** Where a tool is offered: the whole site, a question, a selection on Home, a component's design edited everywhere, or the blog's entry layout. */
-type Where = 'site' | 'ask' | 'hero' | 'grid' | 'table' | 'design' | 'layout';
+type Where = 'stack' | 'site' | 'ask' | 'hero' | 'grid' | 'table' | 'design' | 'layout';
 
 /** The project's IDs a case's calls name: a design branch's conversation too, once `prepare` has made one. */
 type CaseIds = { note: string; design: string; variation?: string };
@@ -500,6 +512,13 @@ const CASES = {
       edits: [{ find: '<p', replace: '<div' }]
     }),
     code: 'STALE_REVISION'
+  },
+  // A question to the frontier model, with the files it names (frontier-consult.ts); one the project lacks sends nothing.
+  consult_frontier: {
+    where: 'site',
+    ok: () => ({ question: 'Which layout suits three services?', files: ['siteorigin/site.json'] }),
+    fail: () => ({ question: 'Which layout suits three services?', files: ['siteorigin/pages/nope.json'] }),
+    code: 'INVALID_ARGUMENT'
   },
   write_component_code: {
     where: 'site',
@@ -774,6 +793,48 @@ const CASES = {
       registerPackFiles('studio', next.files, next.pack.digest, true);
       registerPackFiles('studio', n.files, n.pack.digest, false);
     }
+  },
+  move_section: {
+    where: 'site',
+    ok: (s) => ({ nodeId: rootAt(s, 0), after: 'end' }),
+    fail: (s) => ({ nodeId: rootAt(s, 0), after: 'end' }),
+    code: 'STALE_REVISION'
+  },
+  add_section: {
+    where: 'site',
+    ok: () => ({ componentId: 'faq.list', props: { heading: 'Visiting the workshop' } }),
+    fail: () => ({ componentId: 'faq.list', props: { heading: 'Needs a fresh read' } }),
+    code: 'STALE_REVISION'
+  },
+  edit_section: {
+    where: 'site',
+    ok: (s) => ({ nodeId: rootAt(s, 0), action: 'set', field: 'heading', text: 'Thoughtful spaces' }),
+    fail: (s) => ({ nodeId: rootAt(s, 0), action: 'set', field: 'heading', text: 'Needs a fresh read' }),
+    code: 'STALE_REVISION'
+  },
+  rewrite_page_copy: {
+    where: 'site',
+    ok: () => ({ heading: 'Alterations at the cutting table' }),
+    fail: () => ({ heading: 'Needs a fresh read' }),
+    code: 'STALE_REVISION'
+  },
+  set_selected_button: {
+    where: 'hero',
+    ok: () => ({ field: 'primaryLabel', label: 'Start here', page: '/' }),
+    fail: () => ({ field: 'primaryLabel', label: 'Start here', page: '/missing/' }),
+    code: 'VALIDATION_FAILED'
+  },
+  set_selected_colors: {
+    where: 'stack',
+    ok: () => ({ background: '#fffddd', color: '#226688' }),
+    fail: () => ({ background: '#fffddd', color: 'neither' }),
+    code: 'VALIDATION_FAILED'
+  },
+  stack_selected_grid: {
+    where: 'stack',
+    ok: () => ({ scope: 'phone', order: ['Fourth', 'Third'] }),
+    fail: () => ({ scope: 'phone', order: ['Fourth', 'Fourth'] }),
+    code: 'VALIDATION_FAILED'
   },
   set_selected_style: {
     where: 'hero',
@@ -1280,7 +1341,7 @@ const measured = (step: ComponentPreviewStep): ComponentPreviewResult =>
 
 /** The selection each place stands for, as the editor sends it. */
 function selectionAt(s: ProjectState, where: Where): ElementRef | null {
-  const at = where === 'hero' ? 0 : where === 'grid' ? 2 : where === 'table' ? -1 : null;
+  const at = where === 'stack' ? -2 : where === 'hero' ? 0 : where === 'grid' ? 2 : where === 'table' ? -1 : null;
   return at === null ? null : { owner: onHome(s), instancePath: [], nodeId: rootAt(s, at) };
 }
 
@@ -1616,6 +1677,12 @@ function hostFor(session: ProjectSession, where: Where, design: string): ToolHos
       Object.hasOwn(session.state.assets.assets, a.assetId)
         ? { ok: true, description: { kind: 'alt', text: 'A kiln glowing orange' }, by: { provider: 'openai', model: 'gpt-6-luna' } }
         : { ok: false, reason: 'image', message: 'That image is no longer in the library.' },
+    // As a teacher run with frontier access asks the model standing in for it (frontier-consult.ts).
+    consultFiles: (paths) => {
+      const missing = paths.filter((p) => p !== 'siteorigin/site.json');
+      return missing.length ? { missing } : { files: paths.map((path) => ({ path, text: JSON.stringify(session.state.site) })) };
+    },
+    consultFrontier: async () => ({ ok: true, answer: 'Three cards in a row, stacked on phones.' }),
     // As a hosted run beside a frontier model writes code with it (#4923).
     writeComponentCode: async () => ({ ok: true, source: '<p class="note">x</p>\n', note: '', by: 'GPT-6.2 Sol (OpenAI)' }),
     diagnostics: () => session.diagnostics(),
@@ -1728,7 +1795,7 @@ const RUN_CASES: ToolName[] = [
 /** The envelope every result has, whichever tool or refusal made it. */
 function expectEnvelope(result: unknown, ok: boolean, where: string) {
   const r = result as Record<string, unknown>;
-  expect(r.ok, where).toBe(ok);
+  expect(r.ok, `${where}: ${JSON.stringify(r.error)}`).toBe(ok);
   expect(Number.isInteger(r.revision), `${where}: revision ${JSON.stringify(r.revision)}`).toBe(true);
   if (ok) {
     expect(r.error, where).toBeUndefined();
@@ -1759,6 +1826,18 @@ describe('one result envelope for every tool (#744)', () => {
     expect([session.revision, session.activeRun]).toEqual([0, null]);
     await c.seed?.(session);
     const host = hostFor(session, c.where, ids.design);
+    if (name === 'edit_section' || name === 'rewrite_page_copy' || name === 'add_section' || name === 'move_section') {
+      const page = home(session.state);
+      const args = name === 'edit_section' ? { pageId: page.id, nodeId: page.rootIds[0] } : { pageId: page.id };
+      const result = await executeTool('read_page', JSON.stringify(args), host, 'read');
+      host.sectionRead = () => {
+        const read = latestSectionRead([
+          { kind: 'tool_result', name: 'read_page', callId: 'read', content: JSON.stringify(result.content) }
+        ]);
+        if (read && name === 'rewrite_page_copy') read.copy = { heading: { nodeId: page.rootIds[0], field: 'heading' } };
+        return read;
+      };
+    }
     const before = session.revision;
     const ok = await executeTool(name, JSON.stringify(c.ok(session.state, session.revision, ids)), host, 'call_ok');
     expect(ok.ok, JSON.stringify(ok.content).slice(0, 400)).toBe(true);
@@ -1785,6 +1864,12 @@ describe('one result envelope for every tool (#744)', () => {
     const c: Case = CASES[name];
     const { session, ids } = await sessionFor();
     await c.seed?.(session);
+    if (name === 'delete_page') {
+      // Page removal saves a complete version, including the bytes behind every asset.
+      const path = join(session.dir, PHOTO.file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, photoBytes);
+    }
     const prepared = await c.prepare?.(session);
     Object.assign(ids, prepared?.ids);
     const results = new Map<string, Extract<CanonicalItem, { kind: 'tool_result' }>>();
@@ -1815,7 +1900,15 @@ describe('one result envelope for every tool (#744)', () => {
     ];
     const caps: Partial<ModelCapabilities> = c.routed
       ? HOSTED_CAPS
-      : name === 'set_selected_text' || name === 'set_selected_style' || name === 'read_builder_help' || name === 'search_builder_help'
+      : [
+            'set_selected_text',
+            'set_selected_style',
+            'set_selected_colors',
+            'set_selected_button',
+            'stack_selected_grid',
+            'read_builder_help',
+            'search_builder_help'
+          ].includes(name)
         ? { toolSelection: 'compact' }
         : c.where === 'design' || c.small
           ? { contextWindowTokens: 48_000, maxOutputTokens: 4000 }
@@ -1826,7 +1919,8 @@ describe('one result envelope for every tool (#744)', () => {
       turns,
       caps,
       { library: () => libraryOf(session, ids.design), images: () => imagesOf(session) },
-      frontier
+      frontier,
+      name === 'delete_page'
     );
     if (prepared) await orch.openConversation(prepared.conversation);
     const sel = selectionAt(session.state, c.where);
@@ -1851,6 +1945,7 @@ describe('one result envelope for every tool (#744)', () => {
     expect(bad, 'the second result reached the model').toBeDefined();
     const okBody = JSON.parse(ok.content);
     expectEnvelope(okBody, true, `${name} ok`);
+    if (name === 'delete_page') expect((await session.versionsInfo()).list).toHaveLength(1);
     // A change's receipt may be its revision alone; a read, check or question says what it found.
     if (!MUTATING_TOOLS.has(name as never) || STAGED_WRITES.has(name))
       expect(Object.keys(okBody).length, `${name} says what it found`).toBeGreaterThan(2);
@@ -1933,7 +2028,8 @@ function runner(
   turns: Array<(req: CanonicalModelRequest) => ModelEvent[] | Promise<ModelEvent[]>>,
   caps: Partial<ModelCapabilities> = {},
   extra: Partial<ConstructorParameters<typeof Orchestrator>[0]> = {},
-  frontier?: FakeAdapter
+  frontier?: FakeAdapter,
+  confirmRemoval = false
 ) {
   const adapter = new FakeAdapter(turns, caps);
   const events: AiEvent[] = [];
@@ -1952,8 +2048,12 @@ function runner(
     emit: (e) => {
       events.push(e);
       const waiting = e.kind === 'message' ? e.message?.questions?.at(-1) : undefined;
-      if (waiting?.id && waiting.answered === undefined)
-        queueMicrotask(() => orch.answer(e.runId, waiting.id!, waiting.choices?.[0] ?? 'Yes'));
+      if (waiting?.id && waiting.answered === undefined) {
+        if (confirmRemoval) expect(waiting.choices).toEqual(['Keep the page', 'Save a version and delete']);
+        queueMicrotask(() =>
+          orch.answer(e.runId, waiting.id!, confirmRemoval ? 'Save a version and delete' : (waiting.choices?.[0] ?? 'Yes'))
+        );
+      }
     },
     compileAll: async () => [],
     inspectLayout: async () => ({ issues: [], images: { total: 0, loaded: 0, failed: 0, unverified: 0 } }),
@@ -2018,7 +2118,8 @@ describe("the orchestrator's own refusals in the envelope (#744)", () => {
       () => [
         calls(
           ['c1', 'apply_operations', { expectedRevision: 0, operations: [{ type: 'page.update', pageId: page, title: 'One' }] }],
-          ['c2', 'apply_operations', { expectedRevision: 0, operations: [{ type: 'page.update', pageId: page, title: 'Two' }] }]
+          ['c2', 'apply_operations', { expectedRevision: 0, operations: [{ type: 'page.update', pageId: page, title: 'Two' }] }],
+          ['c3', 'edit_collection_layout', CASES.edit_collection_layout.ok(session.state, 0)]
         )
       ],
       () => finish('Renamed it.')
@@ -2039,6 +2140,16 @@ describe("the orchestrator's own refusals in the envelope (#744)", () => {
       }
     });
     expect(skipped.item.isError).toBe(true);
+    // The refusal must also explain revision-bound tools other than apply_operations or apply_source_patch.
+    expect(resultOf(adapter, 'c3').body).toMatchObject({
+      ok: false,
+      revision: 1,
+      error: {
+        code: 'ONE_CHANGE_PER_TURN',
+        message: expect.stringMatching(/edit_collection_layout .*first change in a response.*current revision \(1\)/),
+        recoverable: true
+      }
+    });
     expect(home(session.state).title).toBe('One');
   });
 
@@ -2258,6 +2369,15 @@ describe('a result cut to the size limit (#744)', () => {
     expect(fits(serializeResult(result, 'apply_operations', true)).note).toMatch(/applied.*Do not send the call again/);
   });
 
+  it('points an oversized theme index to targeted component searches instead of an offset or a repeat', () => {
+    const body = fits(serializeResult({ ok: true, revision: 9, catalogue: big(500) }, 'read_project'));
+    expect(body.truncated).toBe(true);
+    expect(body.note).toContain('search_components');
+    expect(body.note).toContain('read_component');
+    expect(body.note).toContain('no offset');
+    expect(body.note).not.toContain('fewer sections');
+  });
+
   it('keeps the hash of a source too long to show, so a patch can still be made', () => {
     const line = `<p>${'x'.repeat(30000)}</p>`;
     const body = fits(
@@ -2466,6 +2586,19 @@ describe('failures every tool shares (#744)', () => {
         })
       )
     ).toMatchObject({ ok: false, revision: 1, error: { code: 'INVALID_ARGUMENT' } });
+    // Pointing a page's links elsewhere as it becomes a draft is the author's choice in Make draft (#6928).
+    const about = session.state.site.pageOrder.find((id) => id !== session.state.site.homePageId)!;
+    for (const extra of [{ linksTo: session.state.site.homePageId }, { dropMenuItems: true }])
+      expect(
+        await refused(
+          'apply_operations',
+          JSON.stringify({ expectedRevision: 1, operations: [{ type: 'page.update', pageId: about, draft: true, ...extra }] })
+        )
+      ).toEqual({
+        ok: false,
+        revision: 1,
+        error: { code: 'INVALID_ARGUMENT', message: 'page.update does not take linksTo or dropMenuItems.', recoverable: true }
+      });
     expect(session.revision).toBe(1);
   });
 

@@ -11,7 +11,7 @@ import {
   targetKey,
   grantedScope,
   starterScope,
-  untouchedSite
+  startsSiteWide
 } from '../../lib/chatTarget';
 import { chatSuggestions, workspaceStarters, type FormDestination } from '@shared/chatSuggestions';
 import { continuesLowerTier, routeFacts } from '@shared/chat-route';
@@ -138,10 +138,15 @@ export function messageTarget(chat: {
     ctxChosen.scope === 'page' &&
     (pick.conversationId !== conversation.id || (grantedAt.current.get(conversation.id) ?? -1) > pick.order);
   // A site still as its starter made it (#3842): its first edit with nothing selected starts from the whole site, as
-  // the chip shows before it is sent. A page chosen in the SEO view is what the request is about there. Worked out only
-  // while that is in question: the site is read whole for it.
-  const starterSite =
-    !askMode && !granted && workspace !== 'seo' && ctxChosen.scope === 'selection' && !scope.selection && untouchedSite(st);
+  // the chip shows before it is sent, except in a chat on Studio One, which starts on the page (#6981).
+  const starterSite = startsSiteWide(st, {
+    ask: askMode,
+    studioOne: !!pinned,
+    granted,
+    seoView: workspace === 'seo',
+    chosen: ctxChosen.scope,
+    selected: !!scope.selection
+  });
   const grantScope = granted
     ? grantedScope(scope, pickYields ? 'selection' : ctxChosen.scope, true, !!conversation && Object.hasOwn(setAside, conversation.id))
     : starterScope(scope, ctxChosen.scope, starterSite);
@@ -266,7 +271,9 @@ export function messageTarget(chat: {
                   selection: workspace ? null : selection,
                   context: { page: ctxOn.page, selection: toSelection },
                   seoFindings,
-                  formDestination: startersFormDestination(st)
+                  formDestination: startersFormDestination(st),
+                  // Studio One, chosen for this chat, is offered one small edit to what this page or selection shows (#6981).
+                  focused: !!pinned
                 }))));
 
   // A starter about another page, a new page or the whole site needs more than the page or element in the chip, so
@@ -283,7 +290,7 @@ export function messageTarget(chat: {
   const privacyLead = routed
     ? `Page text and structure go to SiteOrigin AI over the internet${frontierLabel ? ` or, for bigger work, to ${frontierLabel}` : ''}, or to a fine-tuned model on this computer when one is set up.`
     : pinned
-      ? `Only ${localStudentName(pinned)} on this computer receives this chat.`
+      ? `${localStudentName(pinned)} runs this chat on this computer.${chat.model.installed && !askMode ? ' Optional design advice sends only what you approve to OpenAI.' : ''}`
       : provider?.id === 'local' && configured
         ? provider.warning
           ? ''

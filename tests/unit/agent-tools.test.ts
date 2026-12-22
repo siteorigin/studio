@@ -19,7 +19,10 @@ import type {
 import { createStarterState } from '@catalogue/starters';
 import { FONT_LIBRARY, type FontsourceListing, type LibraryFontRef } from '@catalogue/font-library';
 import { projectFontStack } from '@shared/fonts';
-import { MAX_RESULT_CHARS } from '@agent/result';
+import { MAX_RESULT_CHARS, serializeResult } from '@agent/result';
+import { catalogueIndex } from '@agent/context';
+import { DESCRIPTIONS, BRIEFS } from '@agent/tool-descriptions';
+import { fontsourceHint } from '@agent/brand';
 import { catalogueComponent, getTheme, listThemes } from '@catalogue/index';
 import { Orchestrator, type RunDelegation } from '@agent/orchestrator';
 import type { AgentModelAdapter, CanonicalItem, CanonicalModelRequest, ModelCapabilities, ModelEvent, ToolDefinition } from '@agent/types';
@@ -55,7 +58,7 @@ import { findForbiddenShapes, toStrictSchema } from '@agent/strict-schema';
 import { envelopeInstructions } from '@agent/constrained';
 import { CORE_STYLE_PROPS, selectionTarget, selectionTools } from '@agent/selection';
 import { STYLE_PROPS } from '@shared/styles';
-import { applyContextBudget, estimateRequestTokens } from '@agent/budget';
+import { applyContextBudget, collapseOldestPart, estimateRequestTokens } from '@agent/budget';
 import { findStubPages } from '@agent/completeness';
 import { checkExample, examplesFor, retrieveExamples, exampleSection } from '@agent/examples';
 import { contrastRatio, derivedBrandTokens, runBrand } from '@agent/brand';
@@ -409,6 +412,74 @@ describe('upsert_page_with_sections', () => {
     expect(((footer.nodes[footer.rootIds[0]] as InstanceNode).props.links as Array<{ sub?: boolean }>)[3]).not.toHaveProperty('sub');
   });
 
+  it('gives a one-page site no menu of Home alone, and brings Home’s link in with the next page’s (#6866)', async () => {
+    let first: string[] = [];
+    const { session, run } = await setup(
+      [
+        () => [
+          call('c1', 'upsert_page_with_sections', {
+            slug: '/',
+            title: 'Home',
+            addToHeaderNav: true,
+            addToFooterNav: true,
+            sections: [{ componentId: 'intro.page', props: { heading: 'Plumbing in Durbanville' } }]
+          })
+        ],
+        (req) => {
+          first = (['header', 'footer'] as const).flatMap((part) => shellLinks(session.state, part).map((l) => String(l.label)));
+          const said = JSON.stringify(req);
+          expect(said).toContain('only_page');
+          expect(said).toContain('Home is the site');
+          return [
+            call('c2', 'upsert_page_with_sections', {
+              slug: '/prices/',
+              title: 'Prices',
+              addToHeaderNav: true,
+              addToFooterNav: true,
+              sections: [{ componentId: 'intro.page', props: { heading: 'Prices' } }]
+            })
+          ];
+        },
+        () => finish()
+      ],
+      {},
+      'blank'
+    );
+    await run('Build my website: a home page and a prices page');
+    expect(first).toEqual([]);
+    for (const part of ['header', 'footer'] as const) {
+      const rows = shellLinks(session.state, part);
+      expect(rows.map((l) => l.label)).toEqual(['Home', 'Prices']);
+      expect(rows.map((l) => l.link)).toEqual([
+        { type: 'page', target: session.state.site.homePageId },
+        { type: 'page', target: pageAt(session.state, '/prices/')!.id }
+      ]);
+    }
+  });
+
+  it('makes a page whose menu cannot hold Home’s name, or shows links from somewhere else (#6866)', async () => {
+    const page = (slug: string, title: string) =>
+      call(slug, 'upsert_page_with_sections', {
+        slug,
+        title,
+        addToHeaderNav: true,
+        addToFooterNav: true,
+        sections: [{ componentId: 'intro.page', props: { heading: title } }]
+      });
+    const { session, run } = await setup([() => [page('prices', 'Prices')], () => finish()], {}, 'blank', (s) => {
+      s.pages[s.site.homePageId].navLabel = 'Welcome aboard';
+      const footer = s.site.shell.footer.nodes[s.site.shell.footer.rootIds[0]] as InstanceNode;
+      const rows = s.components[footer.definitionId].properties.links as unknown as { fields: { label: { maxLength?: number } } };
+      rows.fields.label.maxLength = 8;
+      const header = s.site.shell.header.nodes[s.site.shell.header.rootIds[0]] as InstanceNode;
+      header.listSources = { links: { collectionId: 'posts' } } as unknown as InstanceNode['listSources'];
+    });
+    await run('Add a prices page');
+    expect(pageAt(session.state, '/prices/')).toBeDefined();
+    expect(shellLinks(session.state, 'footer').map((l) => l.label)).toEqual(['Prices']);
+    expect(shellLinks(session.state, 'header')).toEqual([]);
+  });
+
   it('puts a child page’s header link in a submenu of a full top level, and leaves a top-level page out (#1931)', async () => {
     // Ten links at the top level: About and Contact, and eight more.
     const fill = (s: ProjectState) => {
@@ -667,7 +738,7 @@ describe('upsert_page_with_sections', () => {
         { componentId: 'cta.banner', variant: 'nope', props: { headline: 'Ready?' } }
       ]
     };
-    const { session, adapter, run } = await setup([
+    const { session, adapter, run, events } = await setup([
       () => [call('b1', 'upsert_page_with_sections', bad)],
       (req) => {
         const r = lastResult(req);
@@ -698,6 +769,11 @@ describe('upsert_page_with_sections', () => {
     expect((page.nodes[page.rootIds[0]] as InstanceNode).props.heading).toBe('What we do');
     expect(shellLinks(session.state, 'header').some((l) => l.link.target === page.id)).toBe(true);
     expect(adapter.requests).toHaveLength(3);
+    // The repair finished the refused draft, so the refused step reads as tried again (#6941).
+    const steps = [...events].reverse().find((e) => e.message?.result)?.message?.activities ?? [];
+    const [refused, repaired] = steps.filter((a) => a.tool === 'upsert_page_with_sections');
+    expect(refused).toMatchObject({ status: 'error', retriedBy: repaired.id });
+    expect(repaired.status).toBe('done');
   });
 
   it('updates matching sections in place and keeps the others unless asked to remove them', async () => {
@@ -1318,6 +1394,33 @@ describe('update_site_brand', () => {
     expect(r.warnings).toBeUndefined();
   });
 
+  it('says which pages still show an email cleared before, which the new one leaves alone (#6841)', async () => {
+    const { session, adapter, run } = await setup(
+      [
+        () => [call('b1', 'update_site_brand', { contactEmail: 'office@kloof.example' })],
+        () => [call('b2', 'update_site_brand', { contactEmail: 'office@kloof.example' })],
+        () => finish()
+      ],
+      {},
+      'business',
+      (s) => {
+        const set = (email: string | null) => ({ type: 'site.update', identity: { email } }) as EditOperation;
+        Object.assign(s, applyOperations(s, [set('me@home.example'), set(null)]).state);
+      }
+    );
+    await run('Our email is office@kloof.example');
+    const contact = shellProps(session.state, 'footer').contact as Array<{ label: string; link: LinkValue }>;
+    expect(contact[0]).toMatchObject({ label: 'me@home.example', link: { type: 'email', target: 'me@home.example' } });
+    expect(session.state.site.identity).toMatchObject({ email: 'office@kloof.example' });
+    // Said again when the same email is sent again, which changes nothing by itself.
+    for (const request of [1, 2]) {
+      const r = JSON.parse((adapter.requests[request].items.at(-1) as { content: string }).content);
+      expect(r.warnings).toEqual([
+        'The email cleared from the site\'s details before is still on the footer and “Contact”. Send site.update with reconnectDetails ["email"] if they should show the new one.'
+      ]);
+    }
+  });
+
   it('follows a footer the design gives its rows, adding none beside them', async () => {
     const { session, run } = await setup(
       [() => [call('b1', 'update_site_brand', { contactEmail: 'bookings@kloof.example' })], () => finish()],
@@ -1592,6 +1695,118 @@ describe('update_site_brand', () => {
     expect(result.icons).toEqual(Object.keys(ICONS));
     expect(result.icons).toEqual(expect.arrayContaining(['tiktok', 'bluesky', 'whatsapp', 'rss']));
     expect(adapter.requests[0].system).toContain('read_project with sections ["icons"]');
+  });
+
+  it('keeps component inventory separate from the style property reference in local Ask', async () => {
+    const state = createStarterState('business', 'Test', false);
+    const host = { state: () => state, revision: () => 2, pageEvidence: true } as unknown as ToolHost;
+    const query = async (args: object) => (await executeTool('read_project', JSON.stringify(args), host, 'list')).content;
+    const result = await query({ sections: ['components'] });
+    expect(result).not.toHaveProperty('styleProperties');
+    expect(result).not.toHaveProperty('pages');
+    expect(result).toMatchObject({
+      revision: 2,
+      installedComponents: Object.values(state.components).map((d) =>
+        expect.objectContaining({ definitionId: d.id, componentId: d.componentId })
+      )
+    });
+    const full = await query({});
+    expect(full).toHaveProperty('pages');
+    expect(full).toHaveProperty('styleProperties');
+  });
+
+  it('keeps the local editor’s component lists short without losing available designs or block markers', async () => {
+    const state = createStarterState('business', 'Test', false);
+    const host = { state: () => state, revision: () => 7, deviceSections: { canMove: true } } as unknown as ToolHost;
+    const query = async (args: object) => (await executeTool('read_project', JSON.stringify(args), host, 'list')).content;
+    const expected = catalogueIndex(state).map(({ props: _props, parts: _parts, variants: _variants, ...entry }) => entry);
+    const entries: unknown[] = [];
+    do {
+      const content = await query({ sections: ['catalogue'], offset: entries.length });
+      expect(content).toMatchObject({
+        ok: true,
+        revision: 7,
+        total: expected.length,
+        offset: entries.length,
+        catalogueNote: expect.stringContaining('read_component')
+      });
+      expect(JSON.stringify(content).length).toBeLessThan(7000);
+      if (!content.ok || !Array.isArray(content.catalogue)) throw new Error('Expected a page of catalogue entries');
+      expect(content.catalogue.length).toBeGreaterThan(0);
+      entries.push(...content.catalogue);
+      expect(content.nextOffset).toBe(entries.length === expected.length ? undefined : entries.length);
+    } while (entries.length < expected.length);
+    expect(entries).toEqual(expected);
+    const local = await query({ sections: ['components'] });
+    expect(local).not.toHaveProperty('styleProperties');
+    expect(local).toMatchObject({
+      installedComponents: Object.values(state.components).map((d) => expect.objectContaining({ definitionId: d.id, name: d.name }))
+    });
+    expect(await query({ sections: ['components', 'catalogue'] })).toMatchObject({ ok: false });
+    expect(await query({})).toHaveProperty('styleProperties');
+  });
+
+  it('pages every theme contract in local Ask without filling the context window', async () => {
+    const state = createStarterState('business', 'Test', false);
+    const host = { state: () => state, revision: () => 7, pageEvidence: true } as unknown as ToolHost;
+    const expected = catalogueIndex(state);
+    const entries: unknown[] = [];
+    do {
+      const args = { sections: ['catalogue'], ...(entries.length ? { offset: entries.length } : {}) };
+      const { content } = await executeTool('read_project', JSON.stringify(args), host, 'catalogue');
+      expect(content).toMatchObject({
+        ok: true,
+        revision: 7,
+        total: expected.length,
+        offset: entries.length,
+        catalogueNote: expect.stringContaining('theme')
+      });
+      expect(JSON.stringify(content).length).toBeLessThan(5000);
+      if (!content.ok || !Array.isArray(content.catalogue)) throw new Error('Expected a page of catalogue entries');
+      const { catalogue, nextOffset } = content;
+      expect(catalogue.length).toBeGreaterThan(0);
+      entries.push(...catalogue);
+      expect(nextOffset).toBe(entries.length === expected.length ? undefined : entries.length);
+    } while (entries.length < expected.length);
+    expect(entries).toEqual(expected);
+    for (const args of [
+      { sections: ['tokens', 'catalogue'], offset: 2 },
+      { sections: ['catalogue'], keys: [] },
+      { sections: ['catalogue'], language: 'fr' }
+    ]) {
+      expect(await executeTool('read_project', JSON.stringify(args), host, 'invalid')).toMatchObject({
+        ok: false,
+        content: { error: { code: 'INVALID_ARGUMENT' } }
+      });
+    }
+  });
+
+  it('fits the Foundation catalogue into a dedicated read with every ID, block, slot and property signature', async () => {
+    const state = createStarterState('business', 'Test', false);
+    const host = { state: () => state, revision: () => 7 } as unknown as ToolHost;
+    const result = (await executeTool('read_project', JSON.stringify({ sections: ['catalogue'] }), host, 'catalogue')).content;
+    const expected = catalogueIndex(state);
+    expect(JSON.stringify(result).length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
+    expect(result).toMatchObject({
+      ok: true,
+      revision: 7,
+      catalogue: expected.map(({ parts: _parts, ...entry }) => entry),
+      catalogueNote: expect.stringContaining('read_component')
+    });
+    expect(result).not.toHaveProperty('pages');
+    expect(result).not.toHaveProperty('styleProperties');
+    const mixed = (await executeTool('read_project', JSON.stringify({ sections: ['tokens', 'catalogue'] }), host, 'mixed')).content;
+    expect(mixed).toHaveProperty('tokens');
+    expect(mixed).toHaveProperty('catalogue');
+    const cut = JSON.parse(serializeResult(mixed, 'read_project'));
+    expect(cut).toMatchObject({ truncated: true, note: expect.stringContaining('["catalogue"]') });
+    for (const description of [DESCRIPTIONS.read_project, BRIEFS.read_project]) {
+      expect(description).toContain('catalogue');
+      expect(description).toContain('offset');
+      expect(description).toContain('pageIndex, redirects and tasks');
+      expect(description).toContain('tokens');
+      expect(description).toContain('nextOffset');
+    }
   });
 
   it('reads the icon names alone, so no project summary beside them can cut them short (#1915)', async () => {
@@ -2063,6 +2278,35 @@ describe('update_site_brand', () => {
         .map((a) => a.font!.family)
         .sort();
 
+    it('installs a font for a local style without changing the site typography, undoable in one step', async () => {
+      const { session, adapter, before, result } = await brand({ installFont: 'Montserrat' });
+      expect(asked.added).toEqual(['fontsource:montserrat']);
+      expect(result).toMatchObject({ ok: true, fontsAdded: ['Montserrat'], fontStack: "'Montserrat', system-ui, sans-serif" });
+      expect(fontAssets(session.state)).toEqual(['Montserrat']);
+      expect(session.state.tokens).toEqual(before.tokens);
+      expect(session.state.pages).toEqual(before.pages);
+      expect(adapter.requests[0].tools.find((t) => t.name === 'update_site_brand')!.description).toContain('installFont');
+      await session.undo();
+      expect(fontAssets(session.state)).toEqual([]);
+      expect(session.state.tokens).toEqual(before.tokens);
+    });
+
+    it('uses a theme font without a download or any change for a local style', async () => {
+      const { session, before, result } = await brand({ installFont: 'Fraunces' });
+      expect(asked).toMatchObject({ lookups: 0, added: [] });
+      expect(result).toMatchObject({ ok: true, fontStack: expect.stringContaining('Fraunces') });
+      expect(session.state).toEqual(before);
+    });
+
+    it('checks the rest of the request before installing a font and shares downloads with site choices', async () => {
+      const invalid = await brand({ siteName: '   ', installFont: 'Montserrat' });
+      expect(invalid.result.ok).toBe(false);
+      expect(asked.added).toEqual([]);
+      const { result, session } = await brand({ bodyFont: 'Montserrat', installFont: 'montserrat' });
+      expect(asked.added).toEqual(['fontsource:montserrat']);
+      expect(result.fontStack).toBe(session.state.tokens.overrides['font.body']);
+    });
+
     it('adds a family Fontsource lists, named in any case, quotes or spacing, and sets both fonts from it, undone in one step', async () => {
       const { session, adapter, result } = await brand({ headingFont: "  'montserrat' ", bodyFont: 'Libre   Baskerville' });
       // Fontsource's list is asked for once a call, and each family is added by the ID Fontsource lists it under.
@@ -2116,6 +2360,8 @@ describe('update_site_brand', () => {
       const schema = opened.tools.find((t) => t.name === 'update_site_brand')!;
       expect(schema.description).toContain('Fontsource');
       expect(schema.parameters.properties).toHaveProperty('headingFont');
+      expect(schema.description).toContain('installFont');
+      expect(schema.parameters.properties).toHaveProperty('installFont');
       expect(JSON.stringify(env.adapter.requests)).not.toContain('Montserrat Alternates');
       expect(asked.lookups).toBe(1);
       expect(asked.added).toEqual(['fontsource:montserrat']);
@@ -2207,7 +2453,7 @@ describe('update_site_brand', () => {
     });
 
     it('says which family landed when the next one fails to download, and applies nothing else', async () => {
-      const { session, before, result } = await brand(
+      const { session, before, result, out } = await brand(
         { headingFont: 'Montserrat', bodyFont: 'Poppins', siteName: 'Renamed' },
         { fails: { poppins: 'Fontsource could not send poppins-latin-400-normal.woff2 (error 503). Try again later.' } }
       );
@@ -2218,6 +2464,8 @@ describe('update_site_brand', () => {
       expect(fontAssets(session.state)).toEqual(['Montserrat']);
       expect(session.state.tokens).toEqual(before.tokens);
       expect(session.state.site.name).toBe(before.site.name);
+      // Kept with the request, so its card lists it (#6943).
+      expect(out.result?.changes.map((c) => c.label).join('\n')).toMatch(/Montserrat/);
     });
 
     it('adds a static family through the same path, passing on what it arrived without', async () => {
@@ -2395,6 +2643,30 @@ describe('update_site_brand', () => {
       const r = lastResult(adapter.requests[1]);
       expect(r.error.message).toContain('choose it by its exact name with update_site_brand (headingFont, bodyFont)');
       // Nothing is asked of Fontsource for a font style's choice.
+      expect(asked).toMatchObject({ lookups: 0, added: [] });
+    });
+
+    it('explains how to install a missing placement font without a site-wide change', () => {
+      const state = createStarterState('business', 'Test', false);
+      const host = {
+        state: () => state,
+        fontsourceFamilies: withFontsource().fontLibrary().fontsource,
+        addLibraryFont: async () => {
+          throw new Error('A hint must not install anything');
+        }
+      };
+      const ops = [
+        {
+          type: 'node.setStyle',
+          owner: { kind: 'page', id: 'about' },
+          nodeId: 'intro',
+          scope: 'base',
+          property: 'fontFamily',
+          value: "'Source Sans 3', Arial, sans-serif"
+        }
+      ] as const;
+      expect(fontsourceHint([...ops], host)).toContain('installFont');
+      expect(fontsourceHint([...ops], host, { code: 'STALE_REVISION' })).toBeUndefined();
       expect(asked).toMatchObject({ lookups: 0, added: [] });
     });
 
@@ -4530,6 +4802,133 @@ describe('context budget', () => {
       for (const id of ['s2', 's3', 's4', 'e2', 'e3', 'l2', 'l3', 'p3', 'p4']) expect(at(items, id), id).toBe(at(kept, id));
     });
 
+    it('keeps separate catalogue offsets distinct and can release only an older page as a last resort', () => {
+      const part = (offset: number) =>
+        JSON.stringify({
+          ok: true,
+          revision: 3,
+          catalogue: [{ componentId: 'part.' + offset, name: pad }],
+          offset,
+          total: 2,
+          ...(!offset ? { nextOffset: 1 } : {})
+        });
+      const items: CanonicalItem[] = [
+        ...read('c1', { sections: ['catalogue'] }, part(0), 'read_project'),
+        ...read('c2', { sections: ['catalogue'], offset: 1 }, part(1), 'read_project'),
+        ...filler('f1'),
+        ...filler('f2')
+      ];
+      const before = structuredClone(items);
+      expect(applyContextBudget(items, optsWith(5000, { evictParts: false })).tombstoned).toBe(0);
+      expect(collapseOldestPart(items)).toBe(true);
+      expect(at(items, 'c1')).toContain('offset 0');
+      expect(at(items, 'c2')).toBe(at(before, 'c2'));
+    });
+    it('releases old uninstalled catalogue examples on device but keeps placed and project references', () => {
+      const design = (id: string, extra: object = {}, placement?: string) =>
+        read(
+          id,
+          { componentId: id, structure: true, ...(placement ? { placement } : {}) },
+          JSON.stringify({
+            ok: true,
+            revision: 11,
+            owner: 'theme',
+            catalogueOnly: true,
+            componentId: id,
+            structure: { markup: pad, ...(placement ? { placement: { nodeId: placement } } : {}) },
+            ...extra
+          }),
+          'read_component'
+        );
+      const items: CanonicalItem[] = [
+        ...design('custom', { owner: 'project', catalogueOnly: false }),
+        ...design('placed', {}, 'n_hero'),
+        ...design('installed', { catalogueOnly: false }),
+        ...design('files', { referenceFiles: ['siteorigin/tokens.json'] }),
+        ...design('example'),
+        ...design('current'),
+        ...filler('last')
+      ];
+      const before = structuredClone(items);
+      expect(collapseOldestPart(items)).toBe(false);
+      expect(collapseOldestPart(items, 11, true)).toBe(true);
+      expect(at(items, 'example')).toContain('read_component componentId example with structure');
+      expect(collapseOldestPart(items, 11, true)).toBe(false);
+      for (const id of ['custom', 'placed', 'installed', 'files', 'current']) expect(at(items, id)).toBe(at(before, id));
+      expect(applyContextBudget(before, optsWith(3000, { device: true })).tombstoned).toBe(1);
+      expect(before).toEqual(items);
+    });
+
+    it('makes room for a local edit by releasing older standalone lookups only when the next step cannot fit', () => {
+      const part = (id: string, sections: string[], data: object) =>
+        read(
+          id,
+          { sections, ...('offset' in data ? { offset: data.offset } : {}) },
+          JSON.stringify({ ok: true, revision: 8, ...data }),
+          'read_project'
+        );
+      const items: CanonicalItem[] = [
+        ...part('p1', ['components', 'tokens'], { pages: [{ id: 'pg_1' }], installedComponents: [pad], tokens: [pad] }),
+        ...part('i1', ['components'], { installedComponents: [pad] }),
+        ...part('t1', ['tokens'], { offset: 11, tokens: [pad] }),
+        ...part('t2', ['tokens'], { offset: 33, tokens: [pad] }),
+        ...filler('last')
+      ];
+      const before = structuredClone(items);
+      expect(applyContextBudget(items, optsWith(5000)).tombstoned).toBe(0);
+      expect(applyContextBudget(items, optsWith(5000, { device: true, evictParts: false })).tombstoned).toBe(0);
+      expect(applyContextBudget(items, optsWith(65000, { device: true })).tombstoned).toBe(0);
+      expect(collapseOldestPart(items)).toBe(false);
+      const retry = structuredClone(before);
+      expect(collapseOldestPart(retry, 8, true)).toBe(true);
+      expect(at(retry, 'i1')).toContain('components');
+      expect(collapseOldestPart(retry, 8, true)).toBe(true);
+      expect(at(retry, 't1')).toContain('offset 11');
+      expect(collapseOldestPart(retry, 8, true)).toBe(false);
+      expect(applyContextBudget(items, optsWith(1500, { device: true })).tombstoned).toBe(2);
+      expect(items).toEqual(retry);
+      for (const id of ['p1', 't2']) expect(at(items, id)).toBe(at(before, id));
+    });
+
+    it('preserves the initial project review and recent warnings when releasing an older warning page', () => {
+      const content = JSON.stringify({
+        ok: true,
+        profile: 'project',
+        revision: 2,
+        warnings: [{ code: 'SAMPLE_CONTACT', message: pad }],
+        errors: [],
+        launchReview: 'Check the warnings.'
+      });
+      const part = (id: string, offset: number) => read(id, { profile: 'project', list: 'warnings', offset }, content, 'validate_project');
+      const items: CanonicalItem[] = [
+        ...read('audit', { profile: 'project' }, content, 'validate_project'),
+        ...part('w1', 10),
+        ...part('w2', 30),
+        ...part('w3', 50)
+      ];
+      const before = structuredClone(items);
+      expect(collapseOldestPart(items)).toBe(true);
+      expect(at(items, 'w1')).toContain('warnings at offset 10');
+      for (const id of ['audit', 'w2', 'w3']) expect(at(items, id)).toBe(at(before, id));
+      expect(collapseOldestPart(items)).toBe(false);
+    });
+    it('keeps the project summary across dedicated catalogue reads and only replaces an earlier catalogue', () => {
+      const catalogue = JSON.stringify({ revision: 3, catalogue: [{ componentId: 'hero.split', name: pad }] });
+      const items: CanonicalItem[] = [
+        ...read('p1', {}, project(), 'read_project'),
+        ...read('c1', { sections: ['catalogue'] }, catalogue, 'read_project'),
+        ...read('c2', { sections: ['catalogue'] }, catalogue, 'read_project'),
+        ...filler('f1'),
+        ...filler('f2')
+      ];
+      const kept = structuredClone(items);
+      const r = applyContextBudget(items, optsWith(5000));
+      expect(at(items, 'p1')).toBe(at(kept, 'p1'));
+      expect(at(items, 'c1')).toContain('[Superseded read_project at rev 3 (catalogue).');
+      expect(at(items, 'c2')).toBe(at(kept, 'c2'));
+      expect(r.tombstoned).toBe(1);
+    });
+
     it('never lets a read of the site’s code, which holds that alone, stand in for the project summary (#1485)', () => {
       const code = JSON.stringify({ revision: 3, siteCode: { headCode: '', globalCss: pad } });
       const items: CanonicalItem[] = [
@@ -5196,6 +5595,36 @@ describe('completeness check', () => {
     }
   };
 
+  it('does not turn a business name or a residence in supplied copy into a request to build Home', () => {
+    const state = createStarterState('business', 'Test', false);
+    openingOnly(state);
+    const stubs = (question: string) => findStubPages(state, state, question).map((page) => page.route);
+    expect(stubs('Build About for Lark Funeral Home.')).toEqual(['/about/']);
+    expect(stubs('Build a support page for families who lost their home.')).toEqual([]);
+    expect(stubs('Finish with an invitation to the residents who are leaving their home.')).toEqual([]);
+    expect(stubs('Finish Home for Rose Care Home.')).toEqual(['/']);
+    expect(stubs('Build the Nursing Home page.')).toEqual(['/']);
+    expect(stubs('Build their home page with a short intro.')).toEqual(['/']);
+    pageAt(state, '/about/')!.title = 'Lark Funeral Home';
+    expect(stubs('Build Lark Funeral Home.')).toEqual(['/about/']);
+  });
+
+  it('leaves an existing empty page alone when the author will place the component there', () => {
+    const state = createStarterState('business', 'Test', false);
+    openingOnly(state);
+    const home = pageAt(state, '/')!;
+    for (const id of home.rootIds.splice(0)) delete home.nodes[id];
+    const placement = 'Build a reusable FAQ block. I’ll place it on Home and future pages.';
+    expect(findStubPages(state, state, placement)).toEqual([]);
+    expect(findStubPages(state, state, 'Build a block, we will put it on About ourselves.')).toEqual([]);
+    expect(findStubPages(state, state, placement + ' Also finish Home.').map((p) => p.route)).toEqual(['/']);
+    expect(findStubPages(state, state, 'Build a block. I will add it to Home after you finish the page.')).toHaveLength(1);
+    expect(findStubPages(state, state, 'Build a block and place it on Home.')).toHaveLength(1);
+    const before = structuredClone(state);
+    delete before.pages[home.id];
+    expect(findStubPages(before, state, placement).map((p) => p.route)).toEqual(['/']);
+  });
+
   it('does not take filling in fields for building a page out (#2749)', () => {
     const state = createStarterState('business', 'Test', false);
     openingOnly(state);
@@ -5717,6 +6146,24 @@ describe('the header notice (#269)', () => {
     await run('Tell visitors on every page that the studio is closed on Friday');
     expect(adapter.requests[0].system).toContain('is the header\'s "notice" text');
     expect(adapter.requests[0].system).not.toContain('noticeEndDate');
+  });
+
+  it('explains how to address the header after a model uses the shell definition as owner, without guessing a location', async () => {
+    let nodeId = '';
+    const read = (callId: string, id: string) =>
+      call(callId, 'locate_field', { target: { kind: 'prop', owner: { kind: 'shell', id }, nodeId, prop: 'ctaLabel' } });
+    const { session, adapter, run } = await setup([
+      () => [read('q1', 'shell.header')],
+      () => [read('q2', 'header')],
+      () => finish('Found the button label.')
+    ]);
+    nodeId = session.state.site.shell.header.rootIds[0];
+    await run('Where do I change the header button label?', null, { mode: 'ask' });
+    expect(lastResult(adapter.requests[1])).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_ARGUMENT', message: expect.stringMatching(/kind.*shell.*id.*header.*footer/) }
+    });
+    expect(lastResult(adapter.requests[2])).toMatchObject({ ok: true, path: expect.stringContaining('Header') });
   });
 
   it.each([

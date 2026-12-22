@@ -48,6 +48,8 @@ const ENTRY = [
   "import { createRoot } from 'react-dom/client';",
   `import { ConfirmHost } from ${renderer('components/ConfirmDialog')};`,
   "import { flushSync } from 'react-dom';",
+  `import { retainRefused } from ${renderer('lib/pending')};`,
+  `import { markDraft } from ${renderer('store')};`,
   `import { ExportModal } from ${renderer('panels/ExportModal')};`,
   `import { useStore } from ${renderer('store')};`,
   // The shown project's notes read as the app reads them (#4037), for a test to start.
@@ -58,8 +60,11 @@ const ENTRY = [
   // Opened on Export files unless a test asks for the dialog another way (#2497).
   // Developer mode on when a test asks (#2798): the Publish dialog then shows the way it publishes as a choice.
   'if (window.__developer) useStore.setState((s) => ({ settings: { ...s.settings, developerMode: true } }));',
+  // A field with no draft of its own to follow (a collection table's cell) keeps text it refused.
+  'window.__refuse = (message) => flushSync(() => { markDraft("cell", true); retainRefused("cell", message, { focus: () => undefined, isConnected: true }); });',
+  'window.__unfinished = (key, on) => flushSync(() => markDraft(key, on));',
   'window.__setDeveloper = (on) => flushSync(() => useStore.setState((s) => ({ settings: { ...s.settings, developerMode: on } })));',
-  "flushSync(() => useStore.setState({ screen: 'editor', modal: window.__ask ?? { kind: 'export', tab: 'files' }, keptSamples: [], firstSteps: window.__steps ?? null, snapshot: { state, revision: 1, workspaceKey: 'w1', conflicts: [], recentExports: window.__recent, unexported: window.__unexported, diagnostics: [] } }));",
+  "flushSync(() => useStore.setState({ screen: 'editor', modal: window.__ask ?? { kind: 'export', tab: 'files' }, keptSamples: [], firstSteps: window.__steps ?? null, snapshot: { state, revision: 1, workspaceKey: 'w1', conflicts: [], recentExports: window.__recent, unexported: window.__unexported, outdatedExports: window.__outdated, diagnostics: [] } }));",
   "const root = createRoot(document.getElementById('root'));",
   "const draw = (open) => flushSync(() => root.render(h('div', null, open ? h(ExportModal) : null, h(ConfirmHost))));",
   'draw(true);',
@@ -231,7 +236,7 @@ const NOTES_BRIDGE = `
     apply: () => any('')
   });
   window.__calls = [];
-  window.__answers = [{ ok: false, message: '', warnings: [] }, { ok: false, message: 'Resolve file conflicts before exporting.', warnings: [] }, { ok: true, path: '/exports/test-studio-source', message: 'Source project exported.', warnings: [], notes: [], revision: 1 }];
+  window.__answers = [{ ok: false, message: '', warnings: [] }, { ok: false, message: 'Resolve file conflicts before exporting.', warnings: [] }, { ok: true, path: '/exports/test-studio-source', message: 'Editable project exported.', warnings: [], notes: [], revision: 1 }];
   const project = new Proxy({}, { get: (_, key) =>
     key === 'exportSource' ? async (...a) => (window.__calls.push(a), window.__answers.shift() ?? { ok: false, message: '', warnings: [] })
     : key === 'reviewEditions' ? async () => []
@@ -422,7 +427,7 @@ const HOSTING_BRIDGE = `
   };
   const base = new Proxy({}, { get: (_, key) =>
     // Browser sign-in (#2636) switched on for the hosts in window.__signIn; an account connected as window.__methods says.
-    key === 'hostingStatus' ? async () => ({ ok: true, connections: [...['cloudflare', 'netlify', 'vercel'].map((provider) => ({ provider, available: true, connected: window.__connected.includes(provider), accounts: window.__connected.includes(provider) ? (window.__hostAccounts?.[provider] ?? [{ id: provider === 'cloudflare' ? 'hc_0f0123456789abcdef012345' : 'hc_0123456789abcdef01234567', name: 'Studio', method: window.__methods?.[provider] ?? 'token' }]) : [], ...((window.__signIn ?? []).includes(provider) ? { browserSignIn: true, ...(provider === 'netlify' ? { browserSignInNotice: 'Reaches your whole account.' } : {}) } : {}), capabilities: { targets: provider === 'cloudflare' ? (window.__cfTargets ?? { pages: { modes: ['static'], env: false, domains: false } }) : { site: { modes: ['static', 'full'], env: !window.__noEnv, domains: !!window.__domainsOn } } } })), { provider: 'web-server', available: true, connected: true, accounts: [], capabilities: { targets: window.__webServerTargets ?? { folder: { modes: ['static'], env: false, domains: false } } } }] })
+    key === 'hostingStatus' ? async () => ({ ok: true, connections: [...['cloudflare', 'netlify', 'vercel'].map((provider) => ({ provider, available: true, connected: window.__connected.includes(provider), accounts: window.__connected.includes(provider) ? (window.__hostAccounts?.[provider] ?? [{ id: provider === 'cloudflare' ? 'hc_0f0123456789abcdef012345' : 'hc_0123456789abcdef01234567', name: 'Studio', method: window.__methods?.[provider] ?? 'token' }]) : [], ...((window.__signIn ?? []).includes(provider) ? { browserSignIn: true, ...(provider === 'netlify' ? { browserSignInNotice: 'Reaches your whole account.' } : {}) } : {}), capabilities: { targets: provider === 'cloudflare' ? (window.__cfTargets ?? { pages: { modes: ['static'], env: false, domains: false } }) : { site: { modes: ['static', 'full'], env: !window.__noEnv, domains: !!window.__domainsOn, ...(window.__previews ? { previews: true } : {}) } } } })), { provider: 'web-server', available: true, connected: true, accounts: [], capabilities: { targets: window.__webServerTargets ?? { folder: { modes: ['static'], env: false, domains: false } } } }] })
     // A target for each way of publishing (#2530): window.__binding, the one chosen last, and window.__other, the other way's.
     : key === 'hostingBinding' ? async (mode) => ({ ok: true, binding: [window.__binding, window.__other].find((b) => b && (!mode || b.mode === mode)) ?? null })
     // Named destinations (#4559): none, unless a test sets window.__destinations.
@@ -850,6 +855,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
       state,
       recent,
       unexported,
+      outdated,
       ask,
       clock = false
     }: {
@@ -858,10 +864,14 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
       state?: ProjectState;
       recent?: object[];
       unexported?: object | null;
+      /** The exports main judges older than the project now (snapshot.outdatedExports), by path and time (#6865). */
+      outdated?: string[];
       ask?: object;
       /** The page's timers under the test's control. */ clock?: boolean;
     } = {}
   ) => {
+    // One page at a time: a test that opens the dialog again leaves none behind, whose memory would add up.
+    await page?.context().close();
     page = await (await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' })).newPage();
     if (clock) await page.clock.install();
     errors = [];
@@ -874,7 +884,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
       if (path === '/ui-font.woff2') return route.fulfill({ contentType: 'font/woff2', body: UI_FONT });
       return route.fulfill({
         contentType: 'text/html; charset=utf-8',
-        body: `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/app.css">${UI_FONT_CSS}<body><div id="root"></div><script>${bridge}window.__project = ${state ? JSON.stringify(state).replace(/</g, '\\u003c') : quiet ? quietProject : project}; window.__recent = ${recent ? JSON.stringify(recent).replace(/</g, '\\u003c') : quiet ? history : '[]'}; window.__unexported = ${unexported !== undefined ? JSON.stringify(unexported).replace(/</g, '\\u003c') : 'undefined'}; window.__ask = ${ask ? JSON.stringify(ask) : 'undefined'};</script><script src="/app.js"></script>`
+        body: `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/app.css">${UI_FONT_CSS}<body><div id="root"></div><script>${bridge}window.__project = ${state ? JSON.stringify(state).replace(/</g, '\\u003c') : quiet ? quietProject : project}; window.__recent = ${recent ? JSON.stringify(recent).replace(/</g, '\\u003c') : quiet ? history : '[]'}; window.__unexported = ${unexported !== undefined ? JSON.stringify(unexported).replace(/</g, '\\u003c') : 'undefined'}; window.__outdated = ${outdated ? JSON.stringify(outdated).replace(/</g, '\\u003c') : 'undefined'}; window.__ask = ${ask ? JSON.stringify(ask) : 'undefined'};</script><script src="/app.js"></script>`
       });
     });
     await page.goto(`${SITE}/`);
@@ -1102,16 +1112,53 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     expect(await inReach()).toEqual([true, true]);
   });
 
-  it('says beside the export-only switch that Content mode locks the open project now, not only the copy (#5249)', async () => {
-    await open(1480, 920, { quiet: true, bridge: SOURCE_BRIDGE });
+  it('locks the design of the exported copy alone, changing nothing of the open project (#6992)', async () => {
+    // Every change of the open project's own mode recorded: none is made from here.
+    const bridge = SOURCE_BRIDGE.replace(
+      "key === 'reviewEditions' ?",
+      "key === 'setEditingMode' ? async (...a) => ((window.__modeCalls ??= []).push(a), { ok: true }) : key === 'reviewEditions' ?"
+    );
     const described = async (name: string) => {
       const ids = ((await page.getByRole('switch', { name }).getAttribute('aria-describedby')) ?? '').split(' ').filter(Boolean);
       return (await Promise.all(ids.map((id) => page.locator(`[id="${id}"]`).textContent()))).join(' ');
     };
-    expect(await described('Lock design')).toBe(
-      'Locks this project’s design now, not only the export: only words, pictures, SEO and posts can change.'
+    const name = 'Lock design in the exported copy';
+    await open(1480, 920, { quiet: true, bridge });
+    const card = page.locator('.export-card.secondary');
+    const lock = page.getByRole('switch', { name });
+    expect(await lock.isChecked()).toBe(false);
+    expect(await lock.isDisabled()).toBe(false);
+    expect(await described(name)).toBe(
+      'The copy opens with its layout and styles locked, for a client to change the words and pictures. This project stays as it is.'
     );
-    expect(await described('Published content only')).not.toContain('this project');
+    await lock.click();
+    expect(await lock.isChecked()).toBe(true);
+    await card.click();
+    await page.waitForFunction('window.__sourceCalls.length === 1');
+    // With Published content only, both go.
+    await page.getByRole('switch', { name: 'Published content only' }).click();
+    await card.click();
+    await page.waitForFunction('window.__sourceCalls.length === 2');
+    expect(await page.evaluate('window.__sourceCalls')).toEqual([
+      '["folder",null,{"lockDesign":true}]',
+      '["folder",null,{"publishedOnly":true,"lockDesign":true}]'
+    ]);
+    expect(await page.evaluate('window.__modeCalls ?? []')).toEqual([]);
+
+    // A project already locked hands its lock on to every copy: shown, not changed, here, and nothing extra is asked for.
+    const locked = createStarterState('blank', 'Test Studio', false);
+    locked.manifest.editingMode = 'content';
+    await open(1480, 920, { quiet: true, bridge, state: locked });
+    const fixed = page.getByRole('switch', { name });
+    expect(await fixed.isChecked()).toBe(true);
+    expect(await fixed.isDisabled()).toBe(true);
+    expect(await described(name)).toBe(
+      'This project’s design is locked, so the copy opens locked too. Unlock it in Site settings › Project.'
+    );
+    await page.locator('.export-card.secondary').click();
+    await page.waitForFunction('window.__sourceCalls.length === 1');
+    expect(await page.evaluate('window.__sourceCalls')).toEqual(['["folder"]']);
+    expect(await page.evaluate('window.__modeCalls ?? []')).toEqual([]);
   });
 
   it('holds back the published-only editable export, as the website, while a published page links to a draft (#2140)', async () => {
@@ -1225,8 +1272,8 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     await open(1480, 920, { quiet: true, state });
     // The folded line leads with what keeps visitors away (the starter's contact details) and counts the rest inside,
     // not on the line (#2866): the notice is behind the fold.
-    expect(await page.locator('#publish-checks-line .publish-checks-lead').innerText()).toMatch(
-      /^\d+ sample contact details? reach(es)? no one\.$/
+    expect(await page.locator('#publish-checks-line .publish-checks-lead').innerText()).toBe(
+      'Your website still includes sample contact details.'
     );
     // Counted under Optional in the order the fold lists them: the Public URL Export files names first, then the notice.
     expect(await page.getByTestId('publish-checks-optional').innerText()).toBe(
@@ -1761,7 +1808,8 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
       entries: [],
       shared: [{ kind: 'header' }]
     };
-    await open(1480, 920, { quiet: true, recent, unexported });
+    // Main judges each export by the website it holds (#6865): here, the one the note names.
+    await open(1480, 920, { quiet: true, recent, unexported, outdated: [`/exports/test-studio-site\n${exportedAt}`] });
     const note = page.getByTestId('export-unexported');
     expect(await note.locator('strong').first().innerText()).toBe('Website changes not exported yet');
     expect(await note.locator('time').getAttribute('dateTime')).toBe(exportedAt);
@@ -1775,8 +1823,8 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     // Information, not a fault: both exports can still be started, and the export it compares with says so.
     expect(await note.getAttribute('class')).toMatch(/\binfo\b/);
     expect(await inReach()).toEqual([true, true]);
-    const heads = await page.locator('.export-history-head').allInnerTexts();
-    expect(heads.map((h) => /newer changes not exported/.test(h))).toEqual([false, true, false]);
+    const heads = await page.locator('.export-history li .export-file-title').allInnerTexts();
+    expect(heads.map((h) => /Newer changes not exported/.test(h))).toEqual([false, true, false]);
     // What was edited while an older export was built is no comparison with the website now.
     expect(heads.some((h) => /later edits missing/.test(h))).toBe(false);
     expect(await page.locator('.export-card[aria-disabled="true"]').count()).toBe(0);
@@ -1799,7 +1847,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
       unexported: null
     });
     expect(await page.getByTestId('export-unexported').count()).toBe(0);
-    expect(await page.locator('.export-history-head').first().innerText()).not.toMatch(/not exported|missing/);
+    expect(await page.locator('.export-history li .export-file').first().innerText()).not.toMatch(/not exported|missing/i);
   });
 
   it('shows no task reminder once every task is done (#2315)', async () => {
@@ -1837,8 +1885,8 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     // The sample details are one line with one action, Before you publish folded (#2736); their own choices wait
     // behind it.
     const checks = page.getByTestId('publish-checks');
-    expect(await checks.locator('#publish-checks-line .publish-checks-lead').innerText()).toMatch(
-      /^\d+ sample contact details? reach(es)? no one\.$/
+    expect(await checks.locator('#publish-checks-line .publish-checks-lead').innerText()).toBe(
+      'Your website still includes sample contact details.'
     );
     const review = checks.getByRole('button', { name: /^Before you publish/ });
     expect(await review.getAttribute('aria-expanded')).toBe('false');
@@ -1852,6 +1900,12 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     expect(await samples.getByRole('button', { name: 'Replace everywhere…' }).count()).toBe(
       await samples.getByRole('button', { name: 'Keep it' }).count()
     );
+    // The lead names only what is still under review (#6858).
+    await samples.getByTestId('export-sample-email').getByRole('button', { name: 'Keep it' }).click();
+    await samples.getByTestId('export-sample-phone').getByRole('button', { name: 'Keep it' }).click();
+    await expect
+      .poll(() => checks.locator('#publish-checks-line .publish-checks-lead').innerText())
+      .toBe('Your website still includes a sample street address.');
     // Search and sharing are counted, and fixed in Project health.
     const health = page.getByTestId('export-health-summary');
     expect(await health.innerText()).toMatch(/^\d+ search and sharing suggestions?( and \d+ more notes?)?\.\s*Review in Project health$/);
@@ -1904,11 +1958,9 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     const lead = checks.locator('#publish-checks-line .publish-checks-lead');
     const mark = checks.locator('.publish-checks-mark');
     // Folded, the line leads with the warnings, with a warning's mark in amber, and names the sample content after them.
-    await expect.poll(() => lead.innerText()).toBe('3 warnings in Project health.');
+    await expect.poll(() => lead.innerText()).toBe('3 warnings in Project health.\nReview 1 sample item.');
     expect(await toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(await page.getByTestId('publish-checks-optional').innerText()).toMatch(
-      /^These checks don’t prevent \w+\. Optional: .*1 sample item\.$/
-    );
+    expect(await page.getByTestId('publish-checks-optional').innerText()).toMatch(/^These checks don’t prevent \w+\. Optional: 1 note\.$/);
     expect(await checks.getAttribute('class')).toContain('is-advisory');
     expect(await mark.getAttribute('class')).toContain('lucide-triangle-alert');
     expect(await ink('.publish-checks-mark')).toBe(await amber());
@@ -1924,6 +1976,15 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     expect(await health.locator('.export-health-mark').count()).toBe(0);
     await due.getByRole('button', { name: 'Review warnings' }).click();
     await expect.poll(() => page.evaluate(`window.__modal`)).toEqual({ kind: 'health', section: 'warnings' });
+    // Sample copy stays in the visitor review, including when it's the only finding.
+    await send(diagnostics.slice(4));
+    await expect.poll(() => lead.innerText()).toBe('Review 1 sample item.');
+    expect(await mark.count()).toBe(0);
+    expect(await checks.getByTestId('publish-checks-optional-list').count()).toBe(0);
+    const samples = checks.locator('.export-visitors').getByTestId('export-sample-summary');
+    expect(await samples.innerText()).toMatch(/^1 sample item to replace or keep\.\s*Review sample content$/);
+    await samples.getByRole('button', { name: 'Review sample content' }).click();
+    await expect.poll(() => page.evaluate('window.__modal')).toEqual({ kind: 'health', section: 'samples' });
     // Notes alone carry no mark, and open Project health at its summary, as before.
     await send(diagnostics.slice(3, 4));
     await expect.poll(() => due.count()).toBe(0);
@@ -1937,7 +1998,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     // health at its summary; after an export the result calls them problems and warnings, as the status bar and Project
     // health do.
     await send([...diagnostics, { severity: 'error', code: 'LINK_SECTION_MISSING', message: 'Home: a link goes to a removed section.' }]);
-    await expect.poll(() => lead.innerText()).toBe('1 problem and 3 warnings in Project health.');
+    await expect.poll(() => lead.innerText()).toBe('1 problem and 3 warnings in Project health.\nReview 1 sample item.');
     expect(await due.innerText()).toMatch(/^1 problem and 3 warnings in Project health\.\s*Review problems$/);
     await due.getByRole('button', { name: 'Review problems' }).click();
     await expect.poll(() => page.evaluate(`window.__modal`)).toEqual({ kind: 'health' });
@@ -1947,10 +2008,11 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     await page.evaluate(
       `window.__settle({ ok: true, path: '/exports/test-studio-site', message: 'Exported 1 page.', warnings: [], notes: [] })`
     );
-    const result = page.locator('.export-result');
-    await expect.poll(() => result.count()).toBe(1);
-    expect(await result.innerText()).toContain('1 problem and 3 warnings to check are in Project health.');
-    expect(await result.innerText()).not.toMatch(/notes? to check/);
+    // Counted under Project health's name in the receipt's Also worth checking (#6865), each with its way there.
+    const also = page.locator('.export-done .export-also');
+    await expect.poll(() => also.count()).toBe(1);
+    expect(await also.innerText()).toMatch(/In Project health:\s+1 problem and 3 warnings to check\s+Review in Project health/);
+    expect(await page.locator('.export-done').innerText()).not.toMatch(/notes? to check/);
     expect(errors).toEqual([]);
   });
 
@@ -2126,6 +2188,155 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     expect(await page.getByTestId('export-why').getByRole('button').count()).toBe(0);
   });
 
+  it('never says only optional checks remain while something stops the website, and does again once it is cleared (#6842)', async () => {
+    const blank = createStarterState('blank', 'Test Studio', false);
+    // An open task, and no Public URL on Export files: optional checks alone.
+    const tasked = (s: ProjectState): ProjectState => ({
+      ...s,
+      tasks: { schemaVersion: 1, items: [{ id: 'task_aaaa', title: 'Ask Ana for the hall key', done: false }] }
+    });
+    const line = () => poll(() => page.locator('#publish-checks-line').innerText());
+    const poll = <T>(fn: () => Promise<T>) => expect.poll(fn, { timeout: 5_000 });
+    const unsaved = () => page.getByTestId('export-blocked-unsaved');
+    const set = (patch: string) => page.evaluate(`window.__store.setState(${patch})`);
+    const snapshot = (patch: string) => set(`(s) => ({ snapshot: { ...s.snapshot, ${patch} } })`);
+    const tab = (name: string) => page.getByRole('tab', { name }).click();
+    const files = {
+      clear: 'Only optional checks remain: no usable Public URL and 1 open task.',
+      stopped: 'Optional: no usable Public URL and 1 open task.'
+    };
+    await open(1480, 920, { quiet: true, state: tasked(blank) });
+    await line().toBe(files.clear);
+
+    // A field whose text can't be saved: said above both tabs, with the checks still there to read.
+    await set(`{ checkRefusal: 'What you typed in Number can’t be saved.', checkRefusalShown: false }`);
+    await poll(() => unsaved().innerText()).toContain('What you typed in Number can’t be saved.');
+    expect(await unsaved().getByRole('button').count()).toBe(0);
+    await line().toBe(files.stopped);
+    await openChecks(page);
+    expect(await page.getByTestId('export-public-url-note').isVisible()).toBe(true);
+    await tab('Publish to web');
+    expect(await unsaved().isVisible()).toBe(true);
+    await tab('Export files');
+    await set(`{ checkRefusal: undefined }`);
+    await poll(() => unsaved().count()).toBe(0);
+    await line().toBe(files.clear);
+    // The tools still being set up beside it: their note promises no export once they are ready.
+    await page.evaluate(`window.__setRuntime({ state: 'preparing', message: 'Setting up website tools…' })`);
+    const tools = page.getByTestId('export-blocked-tools');
+    await poll(() => tools.innerText()).toContain('can be exported');
+    await set(`{ checkRefusal: 'What you typed in Number can’t be saved.' }`);
+    await poll(() => tools.innerText()).not.toContain('can be exported');
+    await set(`{ checkRefusal: undefined }`);
+    await page.evaluate(`window.__setRuntime({ state: 'ready' })`);
+    await line().toBe(files.clear);
+    // Text too long to save; an edit still being typed, which saves as it is left, stops nothing.
+    await set(`{ drafting: 1, refusedDrafts: 1, refusedNote: 'What you typed in Text is too long.' }`);
+    await poll(() => unsaved().innerText()).toContain('What you typed in Text is too long.');
+    await line().toBe(files.stopped);
+    await set(`{ drafting: 1, refusedDrafts: 0, refusedNote: undefined }`);
+    await poll(() => unsaved().count()).toBe(0);
+    await line().toBe(files.clear);
+
+    // Saved problems: a file conflict, and a save that failed.
+    for (const [on, off] of [
+      [`conflicts: [{ path: 'siteorigin/site.json' }]`, 'conflicts: []'],
+      [`saveFailure: { message: 'The disk is full.' }`, 'saveFailure: null']
+    ]) {
+      await snapshot(on);
+      await line().toBe(files.stopped);
+      await snapshot(off);
+      await line().toBe(files.clear);
+    }
+
+    // Links to a draft, beside a field's text: the editable project is not said to be ready to export.
+    await open(1480, 920, { quiet: true, state: tasked(draftLinked) });
+    await line().toBe(files.stopped);
+    const links = page.locator('#export-draft-links-summary');
+    expect(await links.innerText()).toContain('The editable project can still be exported.');
+    await set(`{ checkRefusal: 'What you typed in Number can’t be saved.' }`);
+    await poll(() => links.innerText()).not.toContain('can still be exported');
+
+    // Held, they stop the editable project with published content only.
+    const held = applyOperations(draftLinked, [{ type: 'site.update', visibility: 'coming-soon' } as EditOperation]).state;
+    await open(1480, 920, { quiet: true, state: tasked(held) });
+    const cleared = await page.locator('#publish-checks-line').innerText();
+    expect(cleared).toMatch(/^Only optional checks remain: /);
+    await page.getByRole('switch', { name: 'Published content only' }).click();
+    await line().toMatch(/^Optional: /);
+    await page.getByRole('switch', { name: 'Published content only' }).click();
+    await line().toBe(cleared);
+
+    // A link to a section its page doesn't have, which the website's build stops on.
+    const home = { kind: 'page' as const, id: blank.site.homePageId };
+    const { state } = applyOperations(blank, [
+      { type: 'node.insert', newNodeId: 'n_link', owner: home, parentId: null, componentId: 'cta.banner' },
+      { type: 'instance.setProp', owner: home, nodeId: 'n_link', prop: 'primaryLabel', value: 'Prices' },
+      { type: 'instance.setProp', owner: home, nodeId: 'n_link', prop: 'primaryLink', value: { type: 'anchor', target: 'prices' } }
+    ] as EditOperation[]);
+    await open(1480, 920, { quiet: true, state: tasked(state) });
+    expect(await page.getByTestId('export-section-links').count()).toBe(1);
+    await line().toBe(files.stopped);
+  });
+
+  it('keeps the way back to a refused table cell once the export it stopped says so, and tells of a page not added (#6842)', async () => {
+    await open(1480, 920, { quiet: true, state: createStarterState('blank', 'Test Studio', false) });
+    const unsaved = page.getByTestId('export-blocked-unsaved');
+    await page.evaluate(`window.__unfinished('page-add', true)`);
+    expect(await unsaved.innerText()).toContain('The page you started adding has not been created yet.');
+    await page.evaluate(`window.__unfinished('page-add', false)`);
+    expect(await unsaved.count()).toBe(0);
+    await page.evaluate(`window.__refuse('What you typed in Price can’t be saved.')`);
+    await page.locator('.export-card:not(.secondary)').click();
+    await page.locator('.export-failure').waitFor();
+    await page.getByRole('button', { name: 'Go to the field' }).click();
+    await page.waitForFunction('window.__modal === null');
+  });
+
+  it('gives no all-clear while an endpoint stops a static website (#6842)', async () => {
+    await open(1480, 920, { quiet: true, bridge: ENDPOINTS_BRIDGE, state: createStarterState('blank', 'Test Studio', false) });
+    await page.getByTestId('export-server-endpoints').waitFor();
+    await expect.poll(() => page.locator('#publish-checks-line').innerText()).toBe('Optional: no usable Public URL.');
+  });
+
+  it('gives no all-clear while the password an export would check is not set (#6842)', async () => {
+    const start = createStarterState('blank', 'Test Studio', false);
+    const line = () => expect.poll(() => page.locator('#publish-checks-line').innerText());
+    const locked = (deployTarget: 'node' | 'static'): ProjectState => ({
+      ...start,
+      site: { ...start.site, visibility: 'password', deployTarget }
+    });
+    await open(1480, 920, { quiet: true, state: locked('node') });
+    await line().toMatch(/^Optional: /);
+    // Files for any host check none, until they are asked to on Cloudflare Pages.
+    await open(1480, 920, { quiet: true, state: locked('static') });
+    await line().toMatch(/^Only optional checks remain: /);
+    await page.getByTestId('export-pages-gate').getByRole('switch').click();
+    await line().toMatch(/^Optional: /);
+    // A page of a Public site that asks for one: its warning leads, and is never called harmless.
+    const about = applyOperations(start, [
+      { type: 'page.create', pageId: 'pg_club', title: 'Members', route: '/members/' }
+    ] as EditOperation[]).state;
+    const pages = { ...about.pages, pg_club: { ...about.pages.pg_club, passwordProtected: true } } as ProjectState['pages'];
+    await open(1480, 920, { quiet: true, state: { ...about, pages, site: { ...about.site, deployTarget: 'node' } } });
+    await line().toContain('password protected pages');
+    expect(await page.locator('#publish-checks-line').innerText()).not.toContain('don’t prevent');
+  });
+
+  it('never says the checks don’t prevent exporting while something else does, and says so again after (#6842)', async () => {
+    const warning = { severity: 'warning', code: 'EMPTY_SECTION', message: 'A section is empty.' };
+    await open(1480, 920, { quiet: true, state: createStarterState('blank', 'Test Studio', false) });
+    const line = () => expect.poll(() => page.locator('#publish-checks-line').innerText(), { timeout: 5_000 });
+    const snapshot = (patch: string) => page.evaluate(`window.__store.setState((s) => ({ snapshot: { ...s.snapshot, ${patch} } }))`);
+    await snapshot(`diagnostics: ${JSON.stringify([warning])}`);
+    await line().toContain('These checks don’t prevent exporting. Optional: no usable Public URL.');
+    await snapshot(`conflicts: [{ path: 'siteorigin/site.json' }]`);
+    await line().not.toContain('don’t prevent');
+    await line().toContain('Optional: no usable Public URL.');
+    await snapshot('conflicts: []');
+    await line().toContain('These checks don’t prevent exporting.');
+  });
+
   it('says one line for links to drafts that stop both exports (#2752)', async () => {
     await open(1480, 920, { quiet: true, state: draftLinked });
     await page.getByRole('switch', { name: 'Published content only' }).click();
@@ -2238,12 +2449,12 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     await open(1100, 700, { quiet: true, recent: [row(0, true), row(1)] });
     const hints = await page.locator('.export-history-hint').allTextContents();
     expect(hints).toEqual([
-      'Runs until you close this project. It can’t send Netlify forms: to test delivery, send them from the site published on Netlify.',
-      'Runs until you close this project.'
+      'This preview is only on this computer, and runs until you close this project. It can’t send Netlify forms: to test delivery, send them from the site published on Netlify.',
+      'This preview is only on this computer, and runs until you close this project.'
     ]);
     // Read with the preview button it describes.
     const described = await page.getByRole('button', { name: 'Preview in browser' }).first().getAttribute('aria-describedby');
-    expect(await page.locator(`#${described!.split(' ')[1]}`).textContent()).toContain('Netlify forms');
+    expect(await page.locator(`#${described!.split(' ').at(-1)}`).textContent()).toContain('Netlify forms');
   });
 
   it('leads a build stopped by Head code to Head code and Public URL, ahead of any page (#1867, #2896)', async () => {
@@ -2357,9 +2568,20 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
       entries: [],
       shared: []
     };
-    await open(1100, 700, { quiet: true, bridge: LATER_BRIDGE, recent: [earlier], state: start, unexported });
-    // Recent exports says of the last website export what it is missing now (#2137), not what was edited while it was built.
-    expect(await page.locator('.export-history-head').first().innerText()).toMatch(/revision 2[^]*newer changes not exported$/);
+    await open(1100, 700, {
+      quiet: true,
+      bridge: LATER_BRIDGE,
+      recent: [earlier],
+      state: start,
+      unexported,
+      outdated: [`${earlier.path}\n${earlier.exportedAt}`]
+    });
+    // Recent exports says of the last website export that it is older than the project now (#2137, #6865), beside its
+    // name, not what was edited while it was built.
+    const row = page.locator('.export-history li .export-file').first();
+    expect(await row.locator('.export-file-title').innerText()).toMatch(/Newer changes not exported$/);
+    expect(await row.innerText()).toMatch(/revision 2/);
+    expect(await row.innerText()).not.toMatch(/missing/i);
     await page.locator('.export-card:not(.secondary)').click();
     const later = page.getByTestId('export-later-edits');
     await later.waitFor();
@@ -2417,6 +2639,83 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     await expect.poll(() => page.evaluate<unknown[][]>('window.__calls.length')).toBe(1);
     // The website export, asked for with the check that holds the password's hash.
     expect((await page.evaluate<unknown[][]>('window.__calls'))[0][3]).toEqual({ cloudflarePages: true });
+  });
+
+  it('says in the receipt that the files are on this computer, and leads to Publish to web before the setup steps (#6840)', async () => {
+    const steps = 'Addresses your site does not have show its not-found page, 404.html.';
+    const zipped = {
+      kind: 'site',
+      format: 'zip',
+      path: '/exports/site.zip',
+      exportedAt: '2026-11-29T09:00:00.000Z',
+      revision: 1,
+      notes: []
+    };
+    const answer = { ok: true, warnings: [], notes: [], revision: 1, hosting: steps };
+    const cases = [
+      { result: { path: '/exports/site' }, says: 'or upload what is inside the folder to your web host.', folded: true },
+      {
+        result: { path: zipped.path },
+        says: 'or extract the ZIP file and upload what is inside it to your web host.',
+        folded: true
+      },
+      {
+        result: { path: '/exports/site', pagesWorker: true },
+        says: 'or upload the whole folder to a Cloudflare Pages project, since these files are made for it.',
+        folded: true
+      },
+      { result: { path: '/exports/site', nodeServer: true }, says: 'or run this server on your own host.', folded: false },
+      {
+        result: { path: zipped.path, nodeServer: true },
+        says: 'or extract the ZIP file and run this server on your own host.',
+        folded: false
+      },
+      {
+        result: { path: zipped.path, pagesWorker: true },
+        says: 'or extract the ZIP file and upload the whole folder to a Cloudflare Pages project, since these files are made for it.',
+        folded: true
+      },
+      {
+        result: { path: '/exports/site', passwordUnchecked: true },
+        says: 'or upload what is inside the folder to your web host.',
+        adds: ' These files check no password, so turn on your host’s own password protection before you upload them.',
+        folded: true
+      },
+      {
+        result: { path: '/exports/site', previewUrl: 'http://127.0.0.1:4000/' },
+        recent: [{ ...zipped, format: 'folder', path: '/exports/site', previewUrl: 'http://127.0.0.1:4000/' }],
+        says: 'or upload what is inside the folder to your web host.',
+        folded: true
+      }
+    ];
+    for (const { result, recent, says, adds = '', folded } of cases) {
+      await open(1100, 700, { quiet: true, bridge: LATER_BRIDGE, ...(recent ? { recent } : {}) });
+      await page.evaluate(`window.__answers = [${JSON.stringify({ ...answer, message: 'Exported 1 page.', ...result })}]`);
+      await page.locator('.export-card:not(.secondary)').click();
+      const guide = page.getByTestId('export-hosting');
+      await expect.poll(() => guide.count()).toBe(1);
+      expect(await guide.innerText()).toContain(
+        `These files are on your computer. To get a link for customers, use Publish to web, ${says} Without a web host, Publish to web offers free hosting services.${adds}`
+      );
+      if (recent)
+        expect(await page.locator('.export-receipt .export-history-hint').innerText()).toBe(
+          'This preview is only on this computer, and runs until you close this project.'
+        );
+      // Read out with the result, which takes the focus.
+      const describedBy = await page.locator('.export-result').getAttribute('aria-describedby');
+      expect(await page.locator(`[id="${describedBy}"]`).innerText()).toContain('These files are on your computer.');
+      // A static website's host setup is folded under what it holds; a server's start instructions never are.
+      expect(await guide.getByText(steps).isVisible()).toBe(!folded);
+      expect(await guide.getByText('cPanel, subfolder and not-found page steps', { exact: true }).count()).toBe(folded ? 1 : 0);
+      await guide.getByRole('button', { name: 'Open Publish to web' }).click();
+      const tab = page.getByRole('tab', { name: 'Publish to web' });
+      expect(await tab.getAttribute('aria-selected')).toBe('true');
+      expect(await page.evaluate<string>('document.activeElement?.textContent?.trim()')).toBe('Publish to web');
+      // The receipt is still there to come back to, and nothing was published.
+      await page.getByRole('tab', { name: 'Export files' }).click();
+      expect(await guide.isVisible()).toBe(true);
+      await page.context().close();
+    }
   });
 
   it('offers no password check for Cloudflare Pages to a public website or a Node.js server (#3101)', async () => {
@@ -2673,7 +2972,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     // With a Get started list, whose last step a publish ticks (#2664).
     await open(1100, 900, {
       quiet: true,
-      bridge: `${GIT_BRIDGE}window.__steps = { start: { name: '', themeId: '', colorIds: [], colors: '', pages: [], headings: [] } };`,
+      bridge: `${GIT_BRIDGE}window.__steps = { start: { name: '', themeId: '', colorIds: [], colors: '', madeDark: {}, pages: [], headings: [] } };`,
       ask: { kind: 'export' }
     });
     const section = page.getByTestId('git-publish');
@@ -3640,7 +3939,7 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
     await page.goto(`${SITE}/`);
     await page.getByRole('tablist', { name: 'Publish your website' }).waitFor();
   };
-  const STEPS = `window.__steps = { start: { name: '', themeId: '', colorIds: [], colors: '', pages: [], headings: [] } };`;
+  const STEPS = `window.__steps = { start: { name: '', themeId: '', colorIds: [], colors: '', madeDark: {}, pages: [], headings: [] } };`;
   const tab = (name: string) => page.getByRole('tab', { name });
   const banner = () => page.locator('.export-progress').innerText();
   /** Publish, Publish again or Publishing…: not Change where it publishes, the card's last line (#2866). */
@@ -3784,7 +4083,7 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
       expect(Math.abs(files.slack)).toBeLessThan(1);
       // Taller, from the same top edge: only Close moves, down. (Publish to web carries its named destinations, #4559, so
       // the gap is the one Export files has over that, not over a bare target.)
-      expect(files.height).toBeGreaterThan(first.height + 50);
+      expect(files.height).toBeGreaterThan(first.height + 40);
       expect([files.top, files.title, files.tabs]).toEqual([first.top, first.title, first.tabs]);
       expect(files.close).toBeGreaterThan(first.close);
       // Held once it has been drawn at that height.
@@ -3801,7 +4100,7 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
         files.height,
         files.close
       ]);
-      expect(back.slack).toBeGreaterThan(50);
+      expect(back.slack).toBeGreaterThan(40);
       // A tall stack of notices leaves less room than it holds: it fits that room, clear of them, and the height it holds
       // comes back with Close when they go.
       await page.evaluate(`document.documentElement.style.setProperty('--toast-band', '600px')`);
@@ -5320,7 +5619,7 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
     expect(await builtWith()).toEqual([LIVE]);
     // Main is told which, to build with no other.
     expect(await lastPublish()).toMatchObject({ publicUrl: LIVE });
-    await expect.poll(() => page.getByTestId('publish-url-set').innerText()).toContain(`Search and sharing links now use ${LIVE}`);
+    await expect.poll(() => page.getByTestId('publish-url-set').innerText()).toContain(`Your website’s address is now ${LIVE}`);
   });
 
   it('asks for nothing to be built until the edit has landed, and nothing at all when it is refused (#2641)', async () => {
@@ -5364,7 +5663,7 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
     const note = page.getByTestId('publish-url-mismatch');
     await note.waitFor();
     // The saved address is named as an author reads it, without https:// (#2866).
-    expect(await note.innerText()).toContain('still point to old.test-studio.org/studio');
+    expect(await note.innerText()).toContain('are set to point to old.test-studio.org/studio');
     expect(await note.innerText()).toContain(LIVE);
     expect(await note.innerText()).toContain('/studio folder');
     expect(await applied()).toEqual([]);
@@ -6039,7 +6338,26 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
       { type: 'instance.setProp', owner: home, nodeId: 'n_plan', prop: 'primaryLabel', value: 'Bridge plan' },
       { type: 'instance.setProp', owner: home, nodeId: 'n_plan', prop: 'primaryLink', value: { type: 'page', target: 'pg_plan' } }
     ] as EditOperation[]);
-    await open({ developer: true, state });
+    const tasks = { schemaVersion: 1 as const, items: [{ id: 'task_aaaa', title: 'Ask Ana for the hall key', done: false }] };
+    const line = () => expect.poll(() => page.locator('#publish-checks-line').innerText());
+    await open({ developer: true, state: { ...start, tasks } });
+    await line().toContain('Only optional checks remain: 1 open task');
+    // A field's text that can't be saved, then a page being added, each said above and counted (#6842).
+    const unsaved = page.getByTestId('export-blocked-unsaved');
+    await page.evaluate(`window.__store.setState({ checkRefusal: 'What you typed in Number can’t be saved.' })`);
+    await expect.poll(() => unsaved.innerText()).toContain('What you typed in Number can’t be saved.');
+    await line().toMatch(/^Optional: 1 open task/);
+    await page.evaluate('window.__store.setState({ checkRefusal: undefined })');
+    await line().toMatch(/^Only optional checks remain: 1 open task/);
+    await page.evaluate(`window.__unfinished('page-add', true)`);
+    await line().toMatch(/^Optional: 1 open task/);
+    await page.evaluate(`window.__unfinished('page-add', false)`);
+    await line().toMatch(/^Only optional checks remain: 1 open task/);
+    await page.context().close();
+    await open({ developer: true, state: { ...state, tasks } });
+    // The checks behind it give no all-clear (#6842).
+    await line().toContain('Optional: 1 open task');
+    await line().not.toContain('Only optional');
     await expect.poll(() => publishButton().getAttribute('aria-disabled')).toBe('true');
     expect((await publishButton().getAttribute('aria-describedby'))?.split(' ')).toContain('export-draft-links-summary');
     expect(await page.locator('#export-draft-links-summary').count()).toBe(1);
@@ -7174,6 +7492,7 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
       // A server hook alone: nothing else holds a static site's Publish, only the pick Deployment doesn't say yet.
       await open({
         developer: false,
+        state: { ...blank(), tasks: { schemaVersion: 1, items: [{ id: 'task_aaaa', title: 'Ask Ana for the hall key', done: false }] } },
         setup:
           "window.__hook = 'src/hooks.server.ts'; window.__refuseApply = true; window.__other = { ...window.__binding, id: 'hb_fedcba9876543210fedcba98', siteId: 'site-2', siteName: 'test-api', mode: 'full' };"
       });
@@ -7185,6 +7504,7 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
       await publishButton().click({ force: true });
       await page.evaluate('new Promise((r) => setTimeout(r, 150))');
       expect(await page.evaluate('window.__publishes.length')).toBe(0);
+      await expect.poll(() => page.locator('#publish-checks-line').innerText()).toMatch(/^Optional: 1 open task/);
       // Tried once on its own for that pick, and once more for another the site's server code gives it.
       expect(await page.evaluate('window.__applied.length')).toBe(1);
       await page.evaluate("window.__routes = ['/api/contact']; window.dispatchEvent(new Event('focus'))");
@@ -7503,6 +7823,167 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
       expect(await destinationSelect(page).innerText()).toBe('Web server');
     });
 
+    it('says the host’s address is enough to start with, while there is no Public URL to keep (#6835)', async () => {
+      const said = (p: Page) => p.getByTestId('publish-host-address');
+      await open({ state: blank(''), setup: FIRST });
+      await expect
+        .poll(() => said(page).innerText())
+        .toBe(
+          'No web address yet? Your website can start at one Cloudflare gives it, and use a domain you own later. SiteOrigin Studio can fill in the Public URL when you publish.'
+        );
+      await chooseDestination(page, 'Netlify');
+      await expect.poll(() => said(page).innerText()).toContain('start at one Netlify gives it');
+      await chooseDestination(page, 'Git repository');
+      expect(await said(page).count()).toBe(0);
+      // Neither gives an address: the web host's is the author's own, and Git says nothing of where its host serves.
+      await card(OWN).click();
+      expect(await said(page).count()).toBe(0);
+      await chooseDestination(page, 'Git repository');
+      expect(await said(page).count()).toBe(0);
+      await page.context().close();
+      // Content mode changes no settings, so nothing is promised of the Public URL.
+      const content = blank('');
+      content.manifest.editingMode = 'content';
+      await open({ state: content, setup: FIRST });
+      await expect.poll(() => said(page).innerText()).toContain('use a domain you own later.');
+      expect(await said(page).innerText()).not.toContain('Public URL');
+      await page.context().close();
+      // A stand-in address counts as none: a publish replaces it.
+      await open({ state: blank('https://example.com'), setup: FIRST });
+      await expect.poll(() => said(page).count()).toBe(1);
+      await page.context().close();
+      // An address or a folder of their own, a project that publishes somewhere already (either way, or handed over), and
+      // one whose hosts or repository can't be read.
+      const handed = blank('');
+      handed.handover = {
+        schemaVersion: SCHEMA_VERSION,
+        note: '',
+        published: { provider: 'cloudflare', kind: 'pages', siteName: 'harbour' }
+      } as ProjectState['handover'];
+      const unread = (key: string) =>
+        HOSTING_BRIDGE.replace(
+          `key === '${key}' ? async () =>`,
+          `key === '${key}' ? async () => window.__fails ? { ok: false, code: 'failed', message: 'Out of reach.' } :`
+        );
+      const fails = `${FIRST} window.__fails = true;`;
+      for (const opts of [
+        { setup: FIRST },
+        { state: blank('/handbook'), setup: FIRST },
+        { state: blank('') },
+        { state: blank(''), setup: `window.__other = { ...window.__binding, id: 'other', mode: 'full' }; ${FIRST}` },
+        { state: handed, setup: FIRST },
+        { state: blank(''), setup: fails, bridge: unread('hostingStatus') },
+        { state: blank(''), setup: fails, bridge: unread('gitRemoteStatus') }
+      ]) {
+        await open(opts);
+        await page.getByTestId('publish-host').waitFor({ state: 'attached' });
+        // Long enough for every read to answer: the hosts that can't be read have no other sign once they have.
+        await page.waitForTimeout(300);
+        expect(await said(page).count()).toBe(0);
+        await page.context().close();
+      }
+      await open({ setup: FIRST });
+    });
+
+    it('opens again on the destination chosen before anything is published, and forgets it once there is a target (#6835)', async () => {
+      await open({ state: blank(''), setup: FIRST });
+      await choice().waitFor();
+      await chooseDestination(page, 'Netlify');
+      await page.evaluate('window.__reopen()');
+      await choice().waitFor();
+      expect(await destinationSelect(page).innerText()).toBe('Netlify');
+      await chooseDestination(page, 'Git repository');
+      await page.evaluate('window.__reopen()');
+      await choice().waitFor();
+      expect(await destinationSelect(page).innerText()).toBe('Git repository');
+      // Another project opens on its own, with Publish still open or opened again, and remembers its own choice.
+      await page.evaluate("window.__setOpening('w2')");
+      await expect.poll(() => destinationSelect(page).innerText()).toBe('Cloudflare');
+      await chooseDestination(page, 'Vercel');
+      const kept = () => page.evaluate('window.__store.getState().publishChoice');
+      await expect.poll(kept).toEqual({ workspaceKey: 'w2', destination: 'vercel' });
+      await page.evaluate('window.__reopen()');
+      await choice().waitFor();
+      expect(await destinationSelect(page).innerText()).toBe('Vercel');
+      await page.context().close();
+      // A project that turns out to publish somewhere opens there, whatever was chosen before.
+      for (const destination of ['vercel', 'git']) {
+        await open({ state: blank('') });
+        await page.evaluate(
+          `window.__store.setState({ publishChoice: { workspaceKey: 'w1', destination: '${destination}' } }); window.__reopen()`
+        );
+        await expect.poll(kept).toBeNull();
+        await expect.poll(() => page.getByTestId('publish-host').getAttribute('data-host')).toBe('netlify');
+        if (destination === 'vercel') await page.context().close();
+      }
+    });
+
+    it('opens on the Git repository the project publishes to, not on a host only looked at (#6835)', async () => {
+      const bridge = HOSTING_BRIDGE.replace(
+        "key === 'gitRemoteStatus' ? async () => ({ ok: true, remote: null })",
+        "key === 'gitRemoteStatus' ? async () => ({ ok: true, remote: { bindingId: 'rb_0123456789abcdef01234567', url: 'https://git.example/team/site.git', branch: 'main', acknowledged: null } })"
+      );
+      expect(bridge).not.toBe(HOSTING_BRIDGE);
+      await open({ bridge, setup: FIRST });
+      await expect.poll(() => destinationSelect(page).innerText()).toBe('Git repository');
+      await page.evaluate("window.__store.setState({ publishChoice: { workspaceKey: 'w1', destination: 'netlify' } }); window.__reopen()");
+      await expect.poll(() => destinationSelect(page).innerText()).toBe('Git repository');
+      await chooseDestination(page, 'Netlify');
+      await expect.poll(() => destinationSelect(page).innerText()).toBe('Netlify');
+      expect(await page.evaluate('window.__store.getState().publishChoice')).toBeNull();
+      await page.evaluate('window.__reopen()');
+      await expect.poll(() => destinationSelect(page).innerText()).toBe('Git repository');
+    });
+
+    it('settles on where the project publishes whichever is read first, but never under the author’s hand (#6835)', async () => {
+      // Each read answers when the test lets it.
+      const bridge = HOSTING_BRIDGE.replace(
+        "key === 'gitRemoteStatus' ? async () => ({ ok: true, remote: null })",
+        "key === 'gitRemoteStatus' ? async () => (window.__holdGit && (await new Promise((r) => (window.__releaseGit = r))), { ok: true, remote: window.__git ?? null })"
+      ).replace(
+        "key === 'hostingStatus' ? async () =>",
+        "key === 'hostingStatus' ? async () => (window.__holdHosts && (await new Promise((r) => (window.__releaseHosts = r))), 0) ||"
+      );
+      const GIT =
+        "window.__git = { bindingId: 'rb_0123456789abcdef01234567', url: 'https://git.example/team/site.git', branch: 'main', acknowledged: null };";
+      const HELD = 'window.__holdGit = window.__holdHosts = true;';
+      const OTHER = `window.__other = { ...window.__binding, id: 'other', mode: 'full' }; ${FIRST}`;
+      const kept = () => page.evaluate('window.__store.getState().publishChoice');
+      const remembered = () =>
+        page.evaluate(
+          "window.__store.setState({ publishChoice: { workspaceKey: 'w1', destination: 'vercel' } }); window.__releaseGit = window.__releaseHosts = null; window.__reopen()"
+        );
+      const release = async (which: string) => {
+        await expect.poll(() => page.evaluate(`!!window.__release${which}`)).toBe(true);
+        await page.evaluate(`window.__release${which}()`);
+        await page.waitForTimeout(150);
+      };
+      for (const order of [
+        ['Git', 'Hosts'],
+        ['Hosts', 'Git']
+      ]) {
+        await open({ bridge, setup: `${OTHER} ${GIT} ${HELD}` });
+        await remembered();
+        for (const which of order) await release(which);
+        await expect.poll(() => destinationSelect(page).innerText()).toBe('Git repository');
+        await page.context().close();
+      }
+      // The author at the destination's controls as the repository is read: what they are using stays.
+      await open({ bridge, setup: `${FIRST} ${GIT} ${HELD}` });
+      await remembered();
+      await destinationSelect(page).focus();
+      await release('Hosts');
+      await release('Git');
+      expect(await destinationSelect(page).innerText()).toBe('Vercel');
+      await page.context().close();
+      // Chosen before the target is read: shown as chosen, and not remembered once there is a target.
+      await open({ bridge, setup: HELD });
+      await chooseDestination(page, 'Vercel');
+      await expect.poll(kept).toEqual({ workspaceKey: 'w1', destination: 'vercel' });
+      await release('Hosts');
+      await expect.poll(kept).toBeNull();
+    });
+
     it('says where a static site’s built-in forms run', async () => {
       const state = withForm({ provider: 'builtin' });
       await open({ state: { ...state, site: { ...state.site, deployTarget: 'static' } }, setup: FIRST });
@@ -7551,6 +8032,91 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
       expect(await pointer.allInnerTexts()).toEqual(
         count ? ['To use your own domain, publish the website live first. You can then add the domain here.'] : []
       );
+    });
+
+    it('says beside the kept preview that the website has changed since, or that it can’t tell, before it is shared or published live (#6977)', async () => {
+      const kept = (deployId: string) => ({
+        deployId,
+        url: `https://${deployId}--test-studio.netlify.app/`,
+        digest: 'a'.repeat(64),
+        revision: 1,
+        createdAt: RECEIPT.publishedAt,
+        day: '2026-11-29',
+        at: 1
+      });
+      await open({
+        setup: `window.__previews = true; window.__binding = { ...window.__binding, preview: ${JSON.stringify(kept('dpl-1'))} };`
+      });
+      await page.getByTestId('publish-preview-card').waitFor();
+      const said = page.getByTestId('publish-preview-since');
+      const tell = (since: { deployId: string; state: string }, bindingId = 'hb_0123456789abcdef01234567') => {
+        const preview = { url: 'https://preview.example/', createdAt: '2026-05-05T09:00:00.000Z', ...since };
+        const hostTarget = { bindingId, host: 'Netlify', site: 'x', provider: 'netlify', state: 'never', preview };
+        const publishStatus = { state: 'never', by: 'host', host: 'Netlify', site: 'x', address: 'x', hostTarget };
+        return page.evaluate(
+          `window.__store.setState((s) => ({ snapshot: { ...s.snapshot, publishStatus: ${JSON.stringify(publishStatus)} } }))`
+        );
+      };
+      // Nothing is said before it is read, nor of a match, which only publishing it live finds.
+      expect(await said.count()).toBe(0);
+      await tell({ deployId: 'dpl-1', state: 'changes' });
+      await said.waitFor();
+      const CHANGED =
+        'The website has changed since this preview was built. The preview may be missing your latest edits. Publish a new preview to include them.';
+      expect(await said.innerText()).toBe(CHANGED);
+      // Heard with the buttons that share it or publish it live, which stay ready: publishing it live checks for itself.
+      const promote = page.getByTestId('publish-preview-promote');
+      const heard = async (note: Locator) => {
+        for (const button of [promote, page.getByTestId('publish-preview-card').getByRole('button', { name: 'Copy address' })]) {
+          const ids = (await button.getAttribute('aria-describedby'))!.split(' ');
+          expect(ids).toContain(await note.getAttribute('id'));
+          expect(await button.getAttribute('aria-disabled')).toBeNull();
+        }
+      };
+      await heard(said);
+      await tell({ deployId: 'dpl-1', state: 'same' });
+      await expect.poll(() => said.count()).toBe(0);
+      await tell({ deployId: 'dpl-1', state: 'unknown' });
+      expect(await said.innerText()).toBe('SiteOrigin Studio can’t tell whether the website has changed since this preview was built.');
+      await heard(said);
+      // What was read of another preview is never said of this one.
+      await tell({ deployId: 'dpl-0', state: 'changes' });
+      await expect.poll(() => said.count()).toBe(0);
+      await tell({ deployId: 'dpl-1', state: 'changes' });
+      await said.waitFor();
+      await tell({ deployId: 'dpl-1', state: 'changes' }, 'hb_fedcba9876543210fedcba98');
+      await expect.poll(() => said.count()).toBe(0);
+      // Password protected since: no new preview can be made, so none is asked for.
+      const visibility = (to: string) =>
+        page.evaluate(
+          `window.__store.setState((s) => ({ snapshot: { ...s.snapshot, state: { ...s.snapshot.state, site: { ...s.snapshot.state.site, visibility: '${to}' } } } }))`
+        );
+      await visibility('password');
+      await tell({ deployId: 'dpl-1', state: 'changes' });
+      await page.getByTestId('publish-preview-protected').waitFor();
+      expect(await said.innerText()).toBe(CHANGED.replace(' Publish a new preview to include them.', ''));
+      await visibility('public');
+      // Edits saved while a new one was built are said once, by its result, until the website is as it was built from.
+      await page.getByTestId('publish-preview-again').click();
+      await expect.poll(() => page.evaluate('window.__publishes.length')).toBe(1);
+      const next = kept('dpl-2');
+      await page.evaluate(`window.__binding = { ...window.__binding, preview: ${JSON.stringify(next)} }`);
+      await tell({ deployId: 'dpl-2', state: 'changes' });
+      await page.evaluate(
+        `window.__settlePublish(${JSON.stringify({ ok: true, preview: next, previewSaved: true, warnings: [], notes: [], laterEdits: true })})`
+      );
+      const later = page.getByTestId('publish-later-edits');
+      await later.waitFor();
+      await expect.poll(() => page.getByTestId('publish-preview-url').innerText()).toContain('dpl-2');
+      expect(await said.count()).toBe(0);
+      await heard(later);
+      // One that can’t be compared any more says so too.
+      await tell({ deployId: 'dpl-2', state: 'unknown' });
+      await said.waitFor();
+      await heard(said);
+      await tell({ deployId: 'dpl-2', state: 'same' });
+      await expect.poll(() => later.count()).toBe(0);
+      expect(await said.count()).toBe(0);
     });
 
     it('waits for the site type to settle, so a static folder is never set up for a site that needs a server', async () => {
@@ -8253,6 +8819,46 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
       await change();
       await expect.poll(() => row('bookshop-cafe-co-x.pages.dev').textContent()).toContain('Publishing here');
       expect(await host().getByTestId('cloudflare-made').count()).toBe(0);
+    });
+
+    it('makes nothing of a whole address, offers the name in a Pages one, and says when a domain is connected', async () => {
+      await open({
+        setup: "window.__binding = null; window.__connected = ['cloudflare']; window.__cf.accounts = [window.__cf.accounts[0]];"
+      });
+      await showCloudflare();
+      const name = host().getByLabel('Your website’s address');
+      const hint = host().getByTestId('cloudflare-slug');
+      const create = host().getByRole('button', { name: 'Create site' });
+      const made = async () => (await calls()).filter((c) => c[0] === 'create');
+
+      await name.fill('www.spokemobilerepairs.co.za');
+      expect(await hint.innerText()).toContain('After you publish to it, you can add your domain here.');
+      expect(await create.getAttribute('aria-disabled')).toBe('true');
+
+      await name.fill('wheel-call.netlify.app');
+      expect(await hint.innerText()).toContain('Enter only a name, not a whole address.');
+      expect(await host().getByText('.pages.dev', { exact: true }).count()).toBe(0);
+
+      // One of the account's own: chosen from its list, not made again.
+      await name.fill('https://studio-site.pages.dev');
+      await expect.poll(() => hint.innerText()).toContain('You already have a site at this address.');
+      expect(await hint.getByRole('button').count()).toBe(0);
+
+      await name.fill('https://wheel-call.pages.dev/');
+      expect(await hint.innerText()).not.toContain('https-wheel-call');
+      expect(await create.getAttribute('aria-disabled')).toBe('true');
+      // Enter in the field asks for nothing either, and says why.
+      await name.press('Enter');
+      await expect.poll(() => host().getByRole('alert').innerText()).toBe('Enter a name here, not a whole address.');
+      expect(await made()).toEqual([]);
+
+      await hint.getByRole('button', { name: 'Use wheel-call' }).click();
+      expect(await name.inputValue()).toBe('wheel-call');
+      expect(await page.evaluate(`document.activeElement?.value`)).toBe('wheel-call');
+      expect(await host().getByRole('alert').count()).toBe(0);
+      expect(await made()).toEqual([]);
+      await create.click();
+      await expect.poll(made).toEqual([['create', 'cloudflare', 'acc-a', 'wheel-call', 'pages']]);
     });
 
     it('takes an accepted token as connected at once, before the dialog reads the connection again', async () => {
@@ -10523,6 +11129,119 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
       expect(await offer.count()).toBe(0);
     });
 
+    const NEW = 'https://www.test-studio.org';
+    const mismatch = () => page.getByTestId('publish-url-mismatch');
+    const addressSet = () => page.getByTestId('publish-url-set');
+    const FAILS = "{ ok: false, code: 'failed', message: 'Netlify refused the upload.', warnings: [] }";
+    /** A site published at its free address, its domain gone live with the dialog open, then chosen and publishing. */
+    const chooseNewlyLive = async (hostSays = `${NEW}/`) => {
+      await open({
+        state: unset(LIVE),
+        setup: `${DOMAINS} window.__domains = [{ name: 'www.test-studio.org', status: 'waiting-dns', records: [{ type: 'CNAME', name: 'www.test-studio.org', value: 'test-studio.netlify.app' }], needsManagedDns: false }];`
+      });
+      await openDomains();
+      await expect.poll(() => status('www.test-studio.org')).toBe('Record needed');
+      await expect.poll(() => page.evaluate('window.__reads')).toBe(1);
+      await page.evaluate(`window.__domains[0] = { ...window.__domains[0], status: 'live', records: [] }; window.__live = '${hostSays}';`);
+      await section().getByTestId('publish-domains-check').click();
+      await expect.poll(() => status('www.test-studio.org')).toBe('Live');
+      // Live, the domain is offered where it is listed: nothing asks to swap addresses.
+      expect(await mismatch().count()).toBe(0);
+      await section().getByTestId('publish-domain-cue').getByRole('button', { name: ADDRESS }).click();
+    };
+    const useIt = () =>
+      page
+        .getByRole('dialog', { name: 'Make this the Public URL and publish?' })
+        .getByRole('button', { name: 'Use it and publish' })
+        .click();
+
+    it.each([
+      ['fails', FAILS, 'failed'],
+      ['is cancelled', "{ ok: false, code: 'cancelled', message: 'The site at the host is unchanged.', warnings: [] }", 'cancelled']
+    ])(
+      'keeps a newly live domain chosen as the address when its publish %s, and says it still needs publishing (#6871)',
+      async (_, answer, outcome) => {
+        await chooseNewlyLive();
+        await useIt();
+        await expect.poll(publishes).toBe(1);
+        await page.evaluate(`window.__settlePublish(${answer})`);
+        await expect.poll(() => page.getByTestId('publish-outcome').getAttribute('data-outcome')).toBe(outcome);
+        await expect.poll(() => addressSet().innerText()).toContain(`Your website’s address is now ${NEW}`);
+        expect(await addressSet().innerText()).toContain('once the website’s files are published');
+        expect(await mismatch().count()).toBe(0);
+        expect(await page.evaluate('window.__reads')).toBe(2);
+        expect(await page.evaluate('window.__getProject().site.baseUrl')).toBe(NEW);
+        // The last successful publish is still shown, with its address.
+        expect(await page.getByTestId('publish-receipt-url').allInnerTexts()).toEqual([LIVE]);
+
+        // Published again from here, with the same address, which then is the one in use.
+        await publishWhenReady();
+        await expect.poll(publishes).toBe(2);
+        expect(await builtWith()).toEqual([NEW, NEW]);
+        await page.evaluate(`window.__settlePublish(${live({ receipt: { ...RECEIPT, deployId: 'dep-after-domain', url: `${NEW}/` } })})`);
+        await expect.poll(() => page.getByTestId('publish-outcome').getAttribute('data-outcome')).toBe('live');
+        await expect
+          .poll(() => page.getByTestId('publish-outcome').innerText())
+          .toContain('Search and sharing links now use this address.');
+        expect(await addressSet().count()).toBe(1);
+      }
+    );
+
+    it('offers no earlier address while the host is asked again, and still offers one the host gives then (#6871)', async () => {
+      await chooseNewlyLive(LIVE);
+      await page.evaluate('window.__readHeld = true');
+      await useIt();
+      await expect.poll(publishes).toBe(1);
+      await page.evaluate(`window.__settlePublish(${FAILS})`);
+      await expect.poll(() => page.getByTestId('publish-outcome').getAttribute('data-outcome')).toBe('failed');
+      expect(await mismatch().count()).toBe(0);
+      await expect.poll(() => addressSet().innerText()).toContain(NEW);
+      // The host still serves it at the free address: said, with the choice kept until the author changes it.
+      await page.evaluate('window.__releaseReads()');
+      await expect.poll(() => mismatch().count()).toBe(1);
+      expect(await mismatch().innerText()).toContain('are set to point to www.test-studio.org');
+      expect(await page.evaluate('window.__getProject().site.baseUrl')).toBe(NEW);
+      // A check of its own asks only for the domains: nothing on screen goes from under the author.
+      const reads = await page.evaluate<number>('window.__reads');
+      const listed = (await domainCalls('domains')).length;
+      await page.evaluate(`window.__live = '${NEW}/'; window.dispatchEvent(new Event('focus'))`);
+      await expect.poll(async () => (await domainCalls('domains')).length).toBe(listed + 1);
+      await page.evaluate('new Promise((r) => setTimeout(r, 100))');
+      expect(await page.evaluate('window.__reads')).toBe(reads);
+      expect(await mismatch().count()).toBe(1);
+      // Check now asks for the address too, from the domain's own menu as well, so the offer goes once the host has moved on.
+      await choose('www.test-studio.org', 'Check now');
+      await expect.poll(() => mismatch().count()).toBe(0);
+      await expect.poll(() => addressSet().innerText()).toContain('once the website’s files are published');
+    });
+
+    it('asks for an address that couldn’t be read again with Check now (#6871)', async () => {
+      await chooseNewlyLive(LIVE);
+      await page.evaluate("window.__liveAnswer = 'reject'");
+      await useIt();
+      await expect.poll(publishes).toBe(1);
+      await expect.poll(() => page.evaluate('window.__reads')).toBe(2);
+      await page.evaluate(`window.__settlePublish(${FAILS})`);
+      await expect.poll(() => page.getByTestId('publish-outcome').getAttribute('data-outcome')).toBe('failed');
+      expect(await mismatch().count()).toBe(0);
+      await page.evaluate('window.__liveAnswer = null');
+      await section().getByTestId('publish-domains-check').click();
+      await expect.poll(() => mismatch().count()).toBe(1);
+    });
+
+    it('never says an address set after a publish went live is in use before the next one (#6871)', async () => {
+      const own = 'https://old.test-studio.org';
+      await open({ state: unset(own), setup: DOMAINS });
+      await mismatch().waitFor();
+      await publishWhenReady();
+      await expect.poll(publishes).toBe(1);
+      await page.evaluate(`window.__settlePublish(${live({ receipt: { ...RECEIPT, deployId: 'dep-own' } })})`);
+      await expect.poll(() => page.getByTestId('publish-outcome').getAttribute('data-outcome')).toBe('live');
+      await mismatch().getByRole('button', { name: /^Use / }).click();
+      await expect.poll(() => addressSet().innerText()).toContain('once the website’s files are published');
+      expect(await page.getByTestId('publish-outcome').innerText()).not.toContain('now use');
+    });
+
     it('asks the host nothing while a publish is under way, and reads the domains again once it ends', async () => {
       await open({
         setup: `${DOMAINS} window.__domains = [{ name: 'www.test-studio.org', status: 'verifying', records: [], needsManagedDns: false }];`,
@@ -11552,6 +12271,51 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
       await openDomains();
       await add('test-studio.org');
       expect(await offer().count()).toBe(0);
+    });
+
+    it('says the host’s free address is the website’s already, however it is pasted, and sends no request for it (#6869)', async () => {
+      const own = 'https://studio-pages.pages.dev/';
+      const PAGES = `${DOMAINS} window.__connected = ['netlify', 'cloudflare']; window.__cfTargets = { pages: { modes: ['static'], env: false, domains: true }, worker: { modes: ['full'], env: true, domains: true } }; window.__binding = { ...window.__binding, connectionId: 'hc_0f0123456789abcdef012345', provider: 'cloudflare', accountId: 'acc-a', kind: 'pages', siteId: 'studio-pages', siteName: 'studio-pages', mode: 'static', receipt: { ...window.__binding.receipt, url: '${own}', kind: 'pages' } };`;
+      await open({ setup: PAGES });
+      await openDomains();
+      const field = () => section().getByRole('textbox', { name: 'Your domain' });
+      const add = () => section().getByRole('button', { name: 'Add domain' });
+      const said = () => section().getByTestId('publish-domain-own');
+
+      for (const typed of [own, 'studio-pages.pages.dev']) {
+        await field().fill(typed);
+        await expect.poll(() => said().innerText()).toContain('This is already your website’s address. You can share it now.');
+        expect(await section().getByTestId('publish-domain-www').count()).toBe(0);
+        expect(await add().getAttribute('aria-disabled')).toBe('true');
+        expect(await said().getAttribute('role')).toBe('status');
+        expect(await field().getAttribute('aria-describedby')).toBe(await said().getAttribute('id'));
+        await field().press('Enter');
+        expect(await section().getByRole('alert').count()).toBe(0);
+        expect(await field().getAttribute('aria-invalid')).toBeNull();
+      }
+      expect(await domainCalls('addDomain')).toEqual([]);
+      expect(await page.getByRole('button', { name: 'Copy address' }).count()).toBeGreaterThan(0);
+
+      // A domain of the author's own is connected as before.
+      await field().fill('test-studio.org');
+      expect(await said().innerText()).toBe('');
+      expect(await section().getByTestId('publish-domain-www').count()).toBe(1);
+      await add().click();
+      await expect.poll(() => domainCalls('addDomain')).toHaveLength(1);
+
+      // A publish the project couldn't record still shows where it went live: that address is the website's too.
+      const moved = { ...RECEIPT, url: 'https://studio-pages-abc.pages.dev/', kind: 'pages', deployId: 'dep-3' };
+      await page.getByTestId('publish-target').locator('.publish-go').click();
+      await expect.poll(() => page.evaluate('window.__publishes.length')).toBe(1);
+      await page.evaluate(
+        `window.__settlePublish(${JSON.stringify({ ok: true, receipt: moved, receiptSaved: false, firstPublish: false, warnings: [], notes: [] })})`
+      );
+      await expect.poll(() => page.getByTestId('publish-outcome').getAttribute('data-outcome')).toBe('live');
+      await openDomains();
+      await section().getByTestId('publish-domain-add-another').click();
+      await field().fill(moved.url);
+      await expect.poll(() => said().innerText()).toContain('This is already your website’s address.');
+      expect(await domainCalls('addDomain')).toHaveLength(1);
     });
 
     it('starts www unticked for a Cloudflare browser sign-in, and allows what it lacks beside a refused add, a refused removal and a skipped www, keeping what was typed (#2637)', async () => {

@@ -971,6 +971,30 @@ describe('the host’s AI (#769)', () => {
     expect(v.manager.ai(viewer)?.access).toEqual({ allowed: false, turnsLeft: null });
   });
 
+  it('counts its request’s working time from its own clock, whatever the host’s says (#6942)', async () => {
+    const g = guest();
+    const joinId = await inRoom(g);
+    g.socket().receive(aiEvent('ai:access', { allowed: true, turnsLeft: null }));
+    const before = Date.now();
+    g.socket().receive(aiEvent('ai:turn', { kind: 'turn', turn: turn('run-1', { workingMs: 90_000 }) }));
+    const since = g.manager.ai(joinId)!.workingSince!;
+    expect(since).toBeGreaterThanOrEqual(before - 90_000);
+    expect(since).toBeLessThanOrEqual(Date.now() - 90_000);
+    // A piece of the reply keeps it, and so does what the host says of its access.
+    g.socket().receive(aiEvent('ai:turn', { kind: 'text', runId: 'run-1', at: 0, text: 'Making ' }));
+    g.socket().receive(aiEvent('ai:access', { allowed: true, turnsLeft: 1 }));
+    expect(g.ai.at(-1)!.workingSince).toBe(since);
+    // Waiting for an answer, it is not working.
+    g.socket().receive(aiEvent('ai:turn', { kind: 'turn', turn: turn('run-1', { status: 'awaiting-input' }) }));
+    expect(g.manager.ai(joinId)).not.toHaveProperty('workingSince');
+    // At work again, then the connection drops: nothing is counted while nothing is heard of it.
+    g.socket().receive(aiEvent('ai:turn', { kind: 'turn', turn: turn('run-1', { workingMs: 95_000 }) }));
+    expect(g.manager.ai(joinId)).toHaveProperty('workingSince');
+    g.socket().drop();
+    expect(g.ai.at(-1)).not.toHaveProperty('workingSince');
+    expect(g.ai.at(-1)!.activeRunId).toBe('run-1');
+  });
+
   it('sends an allowed request, follows its own turn as the host sends it, and stops or answers it', async () => {
     const g = guest();
     const joinId = await inRoom(g);
@@ -1014,6 +1038,17 @@ describe('the host’s AI (#769)', () => {
     expect(stop).toMatchObject({ method: 'ai.stop', args: ['run-1'] });
     g.socket().receive({ type: 'rpc:response', requestId: stop.requestId, method: 'ai.stop', ok: true, result: { stopped: true } });
     expect(await stopping).toBe(true);
+    // Stop and keep (#6943) says so; anything else is the ordinary stop.
+    for (const [how, args] of [
+      ['keep', ['run-1', 'keep']],
+      ['whatever', ['run-1']]
+    ] as const) {
+      const asked = g.manager.aiStop(joinId, 'run-1', how);
+      const sent = g.socket().last('rpc:request')!;
+      expect(sent).toMatchObject({ method: 'ai.stop', args });
+      g.socket().receive({ type: 'rpc:response', requestId: sent.requestId, method: 'ai.stop', ok: true, result: { stopped: true } });
+      expect(await asked).toBe(true);
+    }
     // Its end: nothing of it running any more.
     g.socket().receive(
       aiEvent('ai:turn', {

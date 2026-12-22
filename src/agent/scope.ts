@@ -7,7 +7,16 @@
  * limited to that post.
  */
 import type { ChatContext, ChatMention } from '@shared/api';
-import type { ComponentDefinition, ElementRef, GraphNode, InstanceNode, OwnerRef, ProjectState, ValuePlace } from '@shared/types';
+import type {
+  ComponentDefinition,
+  ElementRef,
+  GraphNode,
+  ImageValue,
+  InstanceNode,
+  OwnerRef,
+  ProjectState,
+  ValuePlace
+} from '@shared/types';
 import { isBinding } from '@shared/types';
 import { entryLabel, entryNoun, entryNounLower, keptPublishedAddresses, POSTS_COLLECTION_ID, postEntryNoun } from '@shared/collections';
 import type { EditOperation, OperationType } from '@shared/ops';
@@ -62,6 +71,7 @@ export interface PartAuthority {
 export interface CodePartTexts {
   sourceHash: string;
   paths: string[];
+  imageAlts?: string[];
   /** Properties whose presence also decides what shows outside the part: a change may not empty or fill them. */
   keep?: string[];
   /** Lists the part is shown once per item of: without one item selected, it reaches none of their fields. */
@@ -246,6 +256,8 @@ export function authorityFor(
 export interface PartReach {
   /** Properties shown only inside the part, wherever they are used (conditions included): changing one changes nothing else. */
   props: Set<string>;
+  /** Picture properties whose alt alone is editable, without replacing the picture or changing its decorative setting. */
+  imageAlts?: Set<string>;
   /** For a part inside a repeated item: each list, and the item fields shown only inside the part. */
   itemFields: Map<string, Set<string>>;
   /** The definition's nodes inside the part. */
@@ -296,7 +308,13 @@ export function codePartReach(
       ? (texts.parts ?? []).filter((p) => p !== 'root' && p !== part.partId && Object.hasOwn(def.parts, p))
       : []
   );
-  return { props, itemFields, nodes: new Set(), repeated: !!own?.list || part.itemId !== undefined, slots: new Set(), parts };
+  const repeated = !!own?.list || part.itemId !== undefined;
+  const imageAlts = new Set(
+    own && !repeated
+      ? (texts.imageAlts ?? []).filter((key) => Object.hasOwn(def.properties, key) && def.properties[key].type === 'image')
+      : []
+  );
+  return { props, itemFields, nodes: new Set(), repeated, slots: new Set(), parts, imageAlts };
 }
 
 export function partReach(def: ComponentDefinition, regionNodeId: string): PartReach {
@@ -404,6 +422,20 @@ function selectedPart(
   return { def, inst, reach: partReach(def, part.regionNodeId), part };
 }
 
+/** An alt-only edit needs a real picture. A decorative picture would require a second change for its alt to be read. */
+export function hasEditableAlt(value: unknown): value is ImageValue {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    'assetId' in value &&
+    typeof value.assetId === 'string' &&
+    !!value.assetId &&
+    'alt' in value &&
+    typeof value.alt === 'string' &&
+    !('decorative' in value && value.decorative)
+  );
+}
+
 /** Why an operation on the placement itself reaches beyond its selected part, or null when it stays inside. */
 function outsidePart(
   state: ProjectState,
@@ -451,6 +483,10 @@ function outsidePart(
     case 'instance.setProp': {
       // The engine treats an empty item ID as none: the whole list.
       if (!op.itemId) {
+        if (!op.field && reach.imageAlts?.has(op.prop)) {
+          const was = sel.inst.props[op.prop] ?? def.properties[op.prop].default;
+          return hasEditableAlt(was) && hasEditableAlt(op.value) && op.value.assetId === was.assetId ? null : beyond;
+        }
         if (!whole(op.prop)) return beyond;
         // A code part's text whose presence also decides what shows outside it may change, but not come or go.
         if (!def.tree && part.texts?.keep?.includes(op.prop) && !op.field) {
@@ -1494,9 +1530,10 @@ export function requestedAuthority(
 }
 
 /**
- * Returns null when every operation changes only the one post: its own words and details, filed under categories it
- * may already be filed under. A new category is refused: the engine may move a feed on a page onto another term so it
- * goes on listing what it did, which reaches beyond the post.
+ * Returns null when every operation changes only the one post: its own words, details and address, filed under
+ * categories it may already be filed under. Links name a post by its ID and follow it to a new address, and an old
+ * address the engine keeps working leads to that post alone (#6922). A new category is refused: the engine may move a
+ * feed on a page onto another term so it goes on listing what it did, which reaches beyond the post.
  */
 function checkEntryAuthority(state: ProjectState, ops: EditOperation[], authority: Extract<Authority, { kind: 'entry' }>): string | null {
   const label = authority.label;
@@ -1513,8 +1550,6 @@ function checkEntryAuthority(state: ProjectState, ops: EditOperation[], authorit
     }
     if (op.type !== 'entry.update' || op.collectionId !== authority.collectionId || op.entryId !== authority.entryId)
       return `${op.type} changes something outside ${label}.`;
-    // A new address keeps the old one working site-wide: the entry tool sends one only once the request is widened.
-    if (op.slug !== undefined) return `A new address for ${label} changes the site's addresses: more than the ${pinnedNoun}.`;
     // Linking a translation writes to the other version too.
     if (op.linkTranslationTo !== undefined)
       return `Linking ${label} to its translation changes the other version too: more than the ${pinnedNoun}.`;

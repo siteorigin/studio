@@ -2,10 +2,11 @@
  * Checks on what a page will actually show, evaluated with the same rules the generated components use.
  */
 import { workingClickAction } from '@shared/button-actions';
+import { braceEnd, tagAttrs, type TagAttr } from '@shared/component-tag';
 import { withEnclosingParts } from '@shared/code-part-nesting';
 import { responsiveScopesAt } from '@shared/responsive-scopes';
-import { hasConditionalDefaults, placementDefault, UNKNOWN } from '@shared/prop-rules';
-import { formPlacing } from '@engine/form-destinations';
+import { hasConditionalDefaults, placementDefault, propRuleState, UNKNOWN } from '@shared/prop-rules';
+import { FORM_ROUTING_PROPS, formPlacing } from '@engine/form-destinations';
 import { backgroundAssetIds, backgroundPaints } from '@shared/background-image';
 import type {
   ListItem,
@@ -68,15 +69,18 @@ import { resolveArchivePreset } from '@shared/archive-presets';
 import { listCellLabel, listCellText, listFieldRows } from '@shared/list-field';
 import { archivePages, hasArchiveLayout } from '@shared/archives';
 import {
+  choosesEntries,
   ENTRY_QUERY_PROPS,
   entryQuery,
   entriesLackPages,
   feedCollection,
+  feedLimit,
   feedRows,
   listedEntries,
   listsEntries,
   pinState,
   pinnedAlone,
+  LEAVE_OUT_PROP,
   placedQuery,
   SKIP_SHOWN_PROP
 } from '@shared/entry-feed';
@@ -88,6 +92,7 @@ import {
   childLists,
   displayName,
   findParent,
+  itemLinkPairs,
   pageShell,
   shellFor,
   shellVersions,
@@ -97,12 +102,20 @@ import {
 import { englishLanguageName, shellLanguages, shellMarkFor } from '@shared/shell-languages';
 import { instantMs, isCalendarDate, scheduledMoment } from '@shared/dates';
 import type { Diagnostic, ExportNote } from '@shared/api';
+import { sameValue } from '@shared/same';
 import { pageAlternates } from './route-languages';
 import { hasFeedEntries } from '@shared/rss-files';
 import { collectionLanguage, pageLanguage, siteLanguage } from '@shared/languages';
 import { declaredState } from '@engine/schema';
 import { contentFieldsHolding, type ContentField } from '@engine/content-field';
-import { formFieldSettingsHidden, isFormContract, namesFormFields, netlifyFormName, offersFormChoices } from '@shared/form-contract';
+import {
+  FORM_OWN_PROPS,
+  formFieldSettingsHidden,
+  isFormContract,
+  namesFormFields,
+  netlifyFormName,
+  offersFormChoices
+} from '@shared/form-contract';
 import { inGenerationRun } from './structured-data';
 import { keptPanels, optionalTabGates, resolveAudio, resolveLink, resolveVideo, stateActionWorks } from './index';
 import { codeTakesBlocks } from '@shared/component-props';
@@ -119,6 +132,7 @@ import { checkMap, isMapContract, mapFieldNotes, readMap } from '@shared/map';
 import { embedFieldNotes, isEmbedContract, parseEmbedUrl } from '@shared/embed';
 import { isAudioContract } from '@shared/audio';
 import { derived } from './cache';
+import { entryConditions, type EntryCondition, type EntryFieldType } from '@shared/entry-conditions';
 import { entryNeighbours, materializeTemplate, showsBody } from './entry-template';
 import { connectedListItems, keptBack, type LoopRows } from './collection-loops';
 import { selectedVariants, selectedVariantStyles, startingVariants } from '@shared/variants';
@@ -143,7 +157,7 @@ export {
   partHeadings,
   renderedTag,
   reviewHeadings,
-  titleWeight,
+  showTogether,
   type HeadingLevelSource,
   type HeadingReview,
   type HeadingTextSource,
@@ -151,7 +165,8 @@ export {
 } from './heading-outlines';
 import type { CheckParts } from '@engine/validation-cache';
 
-const BUTTONS = new Set(['primary', 'secondary', 'text', 'light']);
+/** The appearances the site shows as a button, which it leaves out while it goes nowhere. */
+export const BUTTONS: ReadonlySet<string> = new Set(['primary', 'secondary', 'text', 'light']);
 
 export interface Scope {
   props: Record<string, unknown>;
@@ -207,6 +222,8 @@ export interface Scope {
    * slot in that design and their items). The content belongs to the frame that supplied it; this is where it shows.
    */
   shownIn?: { instances: string[]; repeats: string[]; path: string[] };
+  /** In a collection's layout (Visit.entryValues): what the node walked, and everything around it, asks of the entry to show. */
+  conditions?: readonly EntryCondition[];
 }
 
 export function evaluate(v: unknown, scope: Scope): unknown {
@@ -298,8 +315,8 @@ export interface Visit {
     ownId: string | undefined,
     def: ComponentDefinition | undefined
   ) => void;
-  /** Content of the slot named (as in `Scope.slots`) is shown again, by another slot of the same name. */
-  again?: (slot: string) => void;
+  /** Content of the slot named (as in `Scope.slots`) is shown again, by another slot of the same name, in this scope. */
+  again?: (slot: string, scope: Scope) => void;
   /** An image node about to render; `inDef` when it is a component definition's node rather than the tree's own. */
   image?: (n: GraphNode & { kind: 'image' }, scope: Scope, reportId: string, inDef: boolean) => void;
   /**
@@ -330,7 +347,7 @@ export interface Visit {
    */
   outline?: (def: ComponentDefinition) => ComponentDefinition | undefined;
   /** A page-level node (page or shell tree) about to render, before anything inside it. */
-  enter?: (n: GraphNode) => void;
+  enter?: (n: GraphNode, scope: Scope) => void;
   /** After everything inside a page-level node has been visited. */
   leave?: (n: GraphNode) => void;
   /** After everything inside any node `node` was called for has been visited: page and component nodes alike, in pairs. */
@@ -348,9 +365,9 @@ export interface Visit {
   /**
    * Walk a collection's layout as filled in by an entry: words a placement binds to an entry's field are that binding,
    * which shows as any words do, so the text given them renders and names its field. Without it they are empty, and
-   * what shows only with them is left out.
+   * what shows only with them is left out. Given as what each of the entry's fields holds.
    */
-  entryValues?: boolean;
+  entryValues?: EntryFieldType;
 }
 
 /** Where the walk is: the tree being read and, inside a component, the placement that put it there. */
@@ -616,10 +633,13 @@ export function walkRendered(state: ProjectState, tree: NodeTree, visit: Visit) 
   const gatesIn = new Map<string, ReturnType<typeof optionalTabGates>>();
   const gatesOf = (def: ComponentDefinition) =>
     gatesIn.get(def.id) ?? gatesIn.set(def.id, optionalTabGates(state, def, keptMemo)).get(def.id)!;
-  const walk = (frame: Frame, id: string, path: Set<string>) => {
+  // The walk is synchronous. Keep just the current chain, so a deeply nested page does not
+  // copy all of its ancestors for each child. Siblings and repeated rows can visit a node anew.
+  const active = new Set<string>();
+  const walk = (frame: Frame, id: string) => {
     const n = frame.tree.nodes[id];
     const key = `${frame.n}:${id}`;
-    if (!n || path.has(key)) return;
+    if (!n || active.has(key)) return;
     const kept = !!frame.kept?.has(id);
     // A page's own nodes always render, but for what a row of one of its lists decides (Visit.loops).
     const shows =
@@ -635,10 +655,15 @@ export function walkRendered(state: ProjectState, tree: NodeTree, visit: Visit) 
     if (!shows && !frame.scope.keptHidden) frame = { ...frame, scope: { ...frame.scope, keptHidden: true } };
     if (frame.def && !frame.scope.unrowed && n.kind === 'element' && n.collapseEmpty && !childRenders(state, frame, n, new Set())) return;
     if (visit.prune?.(n, frame.scope, frame.reportId ?? n.id, frame.def)) return;
-    const inner = new Set(path).add(key);
+    if (visit.entryValues && (n.when || n.unless)) {
+      const { scope } = frame;
+      const asked = entryConditions(n, !!frame.def, (ref) => evaluate(ref, scope), visit.entryValues);
+      if (asked.length) frame = { ...frame, scope: { ...scope, conditions: [...(scope.conditions ?? []), ...asked] } };
+    }
+    active.add(key);
     const reportId = frame.reportId ?? n.id;
     const page = !frame.def;
-    if (page) visit.enter?.(n);
+    if (page) visit.enter?.(n, frame.scope);
     // A definition's root takes the id its placement gives it first (`so_id ?? anchor`).
     const ownId = frame.def && frame.def.tree?.rootIds[0] === id ? (frame.soId ?? n.anchor) : n.anchor;
     visit.node?.(n, frame.scope, reportId, !!frame.def, frame.def);
@@ -655,7 +680,7 @@ export function walkRendered(state: ProjectState, tree: NodeTree, visit: Visit) 
         if (n.rich && visit.id) for (const id of headingIds(evaluate(n.text, frame.scope))) visit.id(id, reportId);
         break;
       case 'element':
-        for (const c of n.children) walk(frame, c, inner);
+        for (const c of n.children) walk(frame, c);
         break;
       case 'repeat': {
         if (!frame.def) {
@@ -664,13 +689,12 @@ export function walkRendered(state: ProjectState, tree: NodeTree, visit: Visit) 
           const rows = visit.loops?.get(n.id);
           const repeats = (frame.scope.repeats ?? 0) + 1;
           if (!rows && visit.loopsOnce)
-            for (const c of n.children) walk({ ...frame, origin: undefined, scope: { ...frame.scope, repeats, unrowed: true } }, c, inner);
+            for (const c of n.children) walk({ ...frame, origin: undefined, scope: { ...frame.scope, repeats, unrowed: true } }, c);
           for (const item of rows?.rows ?? [])
             for (const c of n.children)
               walk(
                 { ...frame, origin: undefined, scope: { ...frame.scope, item, fields: rows!.schema.fields, repeats, computed: true } },
-                c,
-                inner
+                c
               );
           break;
         }
@@ -688,7 +712,7 @@ export function walkRendered(state: ProjectState, tree: NodeTree, visit: Visit) 
           const listName = isBinding(n.list) && '$prop' in n.list ? n.list.$prop : undefined;
           const computed = (schema?.type === 'list' && !!schema.feed) || (!!listName && !!frame.scope.fedLists?.has(listName)) || undefined;
           for (const c of n.children)
-            walk({ ...frame, scope: { ...frame.scope, item, fields, list, repeats, occurrence, path, computed } }, c, inner);
+            walk({ ...frame, scope: { ...frame.scope, item, fields, list, repeats, occurrence, path, computed } }, c);
         }
         break;
       }
@@ -696,7 +720,7 @@ export function walkRendered(state: ProjectState, tree: NodeTree, visit: Visit) 
         const from = frame.slots;
         // Left empty by the placement, the slot shows the design's own fallback for it, as part of the design.
         if (suppliesNothing(from, n.slot)) {
-          for (const c of slotFallback(n)) walk(frame, c, inner);
+          for (const c of slotFallback(n)) walk(frame, c);
           break;
         }
         if (!from) break;
@@ -706,7 +730,7 @@ export function walkRendered(state: ProjectState, tree: NodeTree, visit: Visit) 
         // Named by the supplying frame and the item it renders for: rows of one list copy one frame, each its own slot.
         const slot = JSON.stringify([from.frame.n, from.owner, n.slot, from.frame.scope.path ?? []]);
         if (walked.has(k)) {
-          visit.again?.(slot);
+          visit.again?.(slot, frame.scope);
           break;
         }
         slotsWalked.set(supplier, walked.add(k));
@@ -725,6 +749,8 @@ export function walkRendered(state: ProjectState, tree: NodeTree, visit: Visit) 
         const keptHidden = from.frame.scope.keptHidden || frame.scope.keptHidden;
         // Handed on into code, it is shown as that code likes, however the supplier shows it.
         const codeSlot = from.frame.scope.codeSlot || frame.scope.codeSlot;
+        // It shows only where both what supplies it and the design around the slot do.
+        const conditions = [...new Set([...(from.frame.scope.conditions ?? []), ...(frame.scope.conditions ?? [])])];
         const target = {
           ...from.frame,
           origin: supplier,
@@ -734,10 +760,11 @@ export function walkRendered(state: ProjectState, tree: NodeTree, visit: Visit) 
             slots,
             ...(shownIn ? { shownIn } : {}),
             ...(keptHidden ? { keptHidden } : {}),
-            ...(codeSlot ? { codeSlot } : {})
+            ...(codeSlot ? { codeSlot } : {}),
+            ...(conditions.length ? { conditions } : {})
           }
         };
-        for (const c of slotChildren({ slots: from.content }, n.slot)) walk(target, c, inner);
+        for (const c of slotChildren({ slots: from.content }, n.slot)) walk(target, c);
         break;
       }
       case 'instance': {
@@ -778,6 +805,7 @@ export function walkRendered(state: ProjectState, tree: NodeTree, visit: Visit) 
             multiple: frame.scope.multiple,
             slots: frame.scope.slots,
             codeSlot: frame.scope.codeSlot,
+            conditions: frame.scope.conditions,
             ...(frame.scope.keptHidden ? { keptHidden: true } : {})
           };
           const where = frame.def
@@ -808,7 +836,7 @@ export function walkRendered(state: ProjectState, tree: NodeTree, visit: Visit) 
             n: ++frames,
             defs: new Set(frame.defs).add(def.id)
           };
-          for (const r of def.tree.rootIds) walk(child, r, inner);
+          for (const r of def.tree.rootIds) walk(child, r);
         } else {
           visit.code?.(
             def,
@@ -842,7 +870,7 @@ export function walkRendered(state: ProjectState, tree: NodeTree, visit: Visit) 
                 }
               : frame;
           for (const slot of Object.keys(n.slots ?? {}))
-            for (const c of slotChildren(n, slot)) walk(once.includes(slot) ? within : placed, c, inner);
+            for (const c of slotChildren(n, slot)) walk(once.includes(slot) ? within : placed, c);
         }
         break;
       }
@@ -855,9 +883,10 @@ export function walkRendered(state: ProjectState, tree: NodeTree, visit: Visit) 
     if (ownId && n.kind !== 'instance' && n.kind !== 'repeat' && n.kind !== 'slot') visit.id?.(ownId, reportId);
     visit.done?.(n, frame.scope, reportId);
     if (page) visit.leave?.(n);
+    active.delete(key);
   };
   const top: Frame = { tree, scope: { props: {} }, n: 0, defs: new Set() };
-  for (const r of visit.roots ?? tree.rootIds) walk(top, r, new Set());
+  for (const r of visit.roots ?? tree.rootIds) walk(top, r);
 }
 
 /** A question and its answer, as an FAQ on a page shows them. */
@@ -1446,6 +1475,15 @@ export interface UnlinkedButton {
   link?: PlacementField;
   /** The label field that decides whether this one button shows at all: clearing it hides only this button. */
   hide?: PlacementField;
+  /** A destination is chosen and doesn't work (a deleted page, a rejected address), rather than none chosen yet. */
+  broken?: true;
+  /** The destination comes from a collection's row or entry, so neither the placement nor its design sets it. */
+  fed?: true;
+}
+
+/** Whether a link that goes nowhere has a destination chosen, so it is broken rather than not set yet. */
+export function brokenLink(state: ProjectState, link: LinkValue | null | undefined): boolean {
+  return !!link?.type && link.type !== 'none' && !!link.target && !resolveLink(link, { state });
 }
 
 /**
@@ -1571,7 +1609,9 @@ function bundledButtons(
   reportId: string,
   n: InstanceNode,
   scope: Scope,
-  inDef: boolean
+  inDef: boolean,
+  /** Told each button the markup leaves out only for want of a label, in place of finding the unlinked ones. */
+  unlabelled?: (label: PlacementField, link: PlacementField, goes: unknown) => void
 ): UnlinkedButton[] {
   if (FOUNDATION_PACKS.includes(def.provenance?.pack ?? '') || shippedCode(state, def)) return [];
   const marked = markedText(def);
@@ -1590,13 +1630,29 @@ function bundledButtons(
     values: Record<string, unknown>,
     label: string,
     link: string,
-    field: PlacementField | undefined
+    field: PlacementField | undefined,
+    named: PlacementField | undefined,
+    fed = false
   ) => {
     const words = valueOf(schemas, values, label);
-    if (typeof words !== 'string' || !words.trim() || resolveLink(valueOf(schemas, values, link) as LinkValue | undefined, { state }))
-      return;
+    const to = valueOf(schemas, values, link) as LinkValue | undefined;
+    const goes = !!resolveLink(to, { state });
+    // Unlinked: words with nowhere to go. Unlabelled: somewhere to go, the words standing in for the empty label.
+    if (typeof words !== 'string' || (unlabelled ? words !== SOME_WORDS || !goes : !words.trim() || goes)) return;
     if (!marked.gate(path, { state, props, item: values, variant, hidden, handed })) return;
-    out.push({ nodeId: reportId, label: words.trim(), ...(field ? { link: field } : {}) });
+    if (unlabelled) {
+      // Only where the source shows it asks for the label first: other markup may draw a button with no words.
+      const asks = new RegExp(`\\{#if(?:\\s|[^}|]*&&)\\s*has\\(\\s*(?:[\\w$]+\\??\\.)?${label}\\s*\\)\\s*(?:&&[^}|]*)?\\}`);
+      if (named && field && asks.test(marked.shipped.source ?? '')) unlabelled(named, field, to);
+      return;
+    }
+    out.push({
+      nodeId: reportId,
+      label: words.trim(),
+      ...(field ? { link: field } : {}),
+      ...(brokenLink(state, to) ? { broken: true as const } : {}),
+      ...(fed ? { fed: true as const } : {})
+    });
   };
   const fedList = (key: string) => Object.hasOwn(n.listSources ?? {}, key) || (inDef && fromRow(n.props[key], scope));
   for (const path of marked.paths) {
@@ -1613,7 +1669,9 @@ function bundledButtons(
           props,
           head,
           link,
-          to && !fromRow(n.props[link], scope) && fieldSchema(state, tree, reportId, to)?.type === 'link' ? to : undefined
+          to && !fromRow(n.props[link], scope) && fieldSchema(state, tree, reportId, to)?.type === 'link' ? to : undefined,
+          inDef ? placementField(n.props[head], scope) : { prop: head },
+          inDef && fromRow(n.props[link], scope)
         );
       continue;
     }
@@ -1630,7 +1688,8 @@ function bundledButtons(
         item,
         field,
         link,
-        whole && !whole.itemId && whole.field === undefined && itemId ? { prop: whole.prop, itemId, field: link } : undefined
+        whole && !whole.itemId && whole.field === undefined && itemId ? { prop: whole.prop, itemId, field: link } : undefined,
+        whole && !whole.itemId && whole.field === undefined && itemId ? { prop: whole.prop, itemId, field } : undefined
       );
     }
   }
@@ -1695,14 +1754,17 @@ export function unlinkedButtons(state: ProjectState, tree: NodeTree): UnlinkedBu
         workingClickAction(n)
       )
         return;
-      if (!inDef) return void out.push({ nodeId: reportId, label });
       const found: UnlinkedButton = { nodeId: reportId, label };
+      if (brokenLink(state, link)) found.broken = true;
+      if (!inDef) return void out.push(found);
       // A shipped section's button is a node of the design read for it, which no definition holds: it is found by the
       // placement's field alone, never mistaken for a node of the same ID in a design around it.
       if (def && state.components[def.id] === def) found.defNodeId = n.id;
       if (scope.placement && scope.path?.length) found.itemPath = scope.path;
-      const to = placementField(n.link, scope);
+      // A connected list's rows are its entries': the placement's own list has no field to set.
+      const to = fromRow(n.link, scope) ? undefined : placementField(n.link, scope);
       if (to && fieldSchema(state, tree, reportId, to)?.type === 'link') found.link = to;
+      else if (fromRow(n.link, scope)) found.fed = true;
       // Clearing the label hides the button only when the label is also its condition, is text that may be
       // empty, and belongs to this one rendering (not a label every list item shares).
       const hide = sameBinding(n.when, n.label) ? placementField(n.label, scope) : undefined;
@@ -1719,6 +1781,140 @@ export function unlinkedButtons(state: ProjectState, tree: NodeTree): UnlinkedBu
   // ...and only when no other rendered button reads that label.
   for (const b of out)
     if (b.hide && ((uses.get(key(b.hide, b.nodeId)) ?? 0) > 1 || through.get(b)?.some((x) => shownAgain.has(x)))) delete b.hide;
+  // In a collection's layout, a section's link that shows a field of each entry goes where the entry says, as a button's
+  // own does above.
+  return out.filter((b) => {
+    const n = b.link && tree.nodes[b.nodeId];
+    return !(n && n.kind === 'instance' && isEntryBinding(n.props[b.link!.prop]));
+  });
+}
+
+/** A button with somewhere to go that the site leaves out because its label is empty. */
+export interface UnlabelledButton {
+  /** Node in the page or shell tree (the instance, for buttons inside a component). */
+  nodeId: string;
+  /** The placement's field that would hold its words. */
+  label: PlacementField;
+}
+
+/**
+ * Whether a link is still where the component itself starts it. A list's row counts only while the whole row is as one
+ * of the component's own rows starts, so a row the author added keeps its own say over a destination a sample uses.
+ */
+function startsWith(def: ComponentDefinition, props: Record<string, unknown>, at: PlacementField, link: unknown): boolean {
+  const schema = Object.hasOwn(def.properties, at.prop) ? def.properties[at.prop] : undefined;
+  if (!schema) return false;
+  const field = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>)[at.field!] : undefined);
+  if (at.field === undefined) return sameValue(schema.default, link);
+  if (schema.type === 'object') return sameValue(field(schema.default) ?? schema.fields[at.field]?.default, link);
+  if (schema.type !== 'list') return false;
+  if (sameValue(schema.fields[at.field]?.default, link)) return true;
+  const rest = (v: unknown) => ({ ...(v as Record<string, unknown>), id: undefined });
+  const rows: unknown = props[at.prop] ?? schema.default;
+  const row = Array.isArray(rows) ? rows.find((r) => r?.id === at.itemId) : undefined;
+  return !!row && Array.isArray(schema.default) && schema.default.some((d) => sameValue(rest(d), rest(row)));
+}
+
+/** Stands in for a label while working out what a button would do with one. */
+const SOME_WORDS = 'so-label-6845';
+
+const emptyWords = (v: unknown) => typeof v === 'string' && !v.trim();
+
+/** The placement's text fields left empty, each one that could be a button's label. */
+function emptyFields(def: ComponentDefinition, props: Record<string, unknown>): PlacementField[] {
+  return Object.entries(def.properties).flatMap(([prop, schema]): PlacementField[] => {
+    const value: unknown = Object.hasOwn(props, prop) ? props[prop] : schema.default;
+    if (schema.type === 'string') return emptyWords(value) ? [{ prop }] : [];
+    if (schema.type === 'object') {
+      if (!value || typeof value !== 'object') return [];
+      return Object.entries(schema.fields)
+        .filter(([k, f]) => f.type === 'string' && emptyWords((value as Record<string, unknown>)[k] ?? f.default))
+        .map(([field]) => ({ prop, field }));
+    }
+    if (schema.type !== 'list' || !Array.isArray(value)) return [];
+    return value.flatMap((item) =>
+      typeof item?.id === 'string' && item.id
+        ? Object.entries(schema.fields)
+            .filter(([k, f]) => f.type === 'string' && emptyWords(item[k] ?? f.default))
+            .map(([field]) => ({ prop, itemId: item.id as string, field }))
+        : []
+    );
+  });
+}
+
+/** The placement's values with words in these fields, which share a name: one field, or it in each of a list's rows. */
+function withWords(def: ComponentDefinition, props: Record<string, unknown>, fields: PlacementField[]): Record<string, unknown> {
+  const [{ prop, field }] = fields;
+  const value: unknown = Object.hasOwn(props, prop) ? props[prop] : def.properties[prop].default;
+  if (field === undefined) return { ...props, [prop]: SOME_WORDS };
+  if (fields[0].itemId === undefined) return { ...props, [prop]: { ...(value as object), [field]: SOME_WORDS } };
+  const rows = new Set(fields.map((f) => f.itemId));
+  return { ...props, [prop]: (value as Array<{ id?: string }>).map((i) => (rows.has(i?.id) ? { ...i, [field]: SOME_WORDS } : i)) };
+}
+
+/**
+ * The buttons one node of a page or shell tree would show had they words: each has a destination its author chose and
+ * an empty label, which leaves it out of the site with nothing on the page to say why. One still going where the
+ * component started it is an optional button nobody has touched, and is left quiet. A button that shows without words
+ * (an icon with a name of its own, a standalone button) is not one of them.
+ */
+export function unlabelledButtonsAt(state: ProjectState, tree: NodeTree, nodeId: string): UnlabelledButton[] {
+  const node = Object.hasOwn(tree.nodes, nodeId) ? tree.nodes[nodeId] : undefined;
+  if (node?.kind !== 'instance') return [];
+  const def = state.components[node.definitionId];
+  if (!def) return [];
+  const empty = emptyFields(def, node.props);
+  if (!empty.length) return [];
+  const out: UnlabelledButton[] = [];
+  const add = (label: PlacementField, to: PlacementField, link: unknown) => {
+    if (startsWith(def, node.props, to, link)) return;
+    if (fieldSchema(state, tree, nodeId, label)?.type !== 'string' || fieldSchema(state, tree, nodeId, to)?.type !== 'link') return;
+    if (!out.some((b) => sameValue(b.label, label))) out.push({ nodeId, label });
+  };
+  /**
+   * The buttons the node shows with these values: each by the node that draws it, the label field, and where its
+   * destination is set. Another bundled theme's section is code the walk does not read: its source says which buttons
+   * ask for words, and those are found only where the words stand in for an empty label.
+   */
+  const shownWith = (props: Record<string, unknown>) => {
+    const found: Array<{ by: GraphNode; words: boolean; label: PlacementField; to?: PlacementField; link?: LinkValue }> = [];
+    const path: Array<{ n: GraphNode; scope: Scope; def: ComponentDefinition | undefined }> = [];
+    const filled = { ...tree, rootIds: [nodeId], nodes: { ...tree.nodes, [nodeId]: { ...node, props: props as InstanceNode['props'] } } };
+    walkRendered(state, filled, {
+      everyState: true,
+      outline: (d) => shippedButtonsOutline(state, d),
+      node: (n, scope, _reportId, _inDef, d) => void path.push({ n, scope, def: d }),
+      done: () => void path.pop(),
+      link: (n, scope, reportId) => {
+        const label = placementField(n.label, scope);
+        if (reportId !== nodeId || !label || !BUTTONS.has(String(evaluate(n.appearance, scope) ?? ''))) return;
+        if (hiddenOnPath(path)) return;
+        const link = evaluate(n.link, scope) as LinkValue | undefined;
+        found.push({ by: n, words: evaluate(n.label, scope) === SOME_WORDS, label, to: placementField(n.link, scope), link });
+      },
+      code: (d, values, reportId, _placement, n, scope, inDef) => {
+        if (reportId !== nodeId || hiddenOnPath(path)) return;
+        bundledButtons(state, filled, d, values, reportId, n, scope, inDef, (label, to, link) =>
+          found.push({ by: n, words: true, label, to, link: link as LinkValue })
+        );
+      }
+    });
+    return found;
+  };
+  // The buttons the placement shows as it is: whatever their words, a label is not what they wait for.
+  const now = shownWith(node.props);
+  // One field name at a time, so words in one never decide what another's button does. A list's rows take theirs
+  // together: the walks follow what the component declares, not how many rows the author has.
+  const names = new Map<string, PlacementField[]>();
+  for (const f of empty) {
+    const name = JSON.stringify([f.prop, f.field ?? null]);
+    names.set(name, [...(names.get(name) ?? []), f]);
+  }
+  for (const fields of names.values())
+    for (const b of shownWith(withWords(def, node.props, fields))) {
+      if (!b.words || !b.to || !fields.some((f) => sameValue(f, b.label)) || !resolveLink(b.link, { state })) continue;
+      if (!now.some((n) => n.by === b.by && sameValue(n.label, b.label) && sameValue(n.to, b.to))) add(b.label, b.to, b.link);
+    }
   return out;
 }
 
@@ -1906,6 +2102,13 @@ function skipLabel(def: ComponentDefinition): string {
   return typeof label === 'string' && label.trim() ? label.trim() : 'Leave out entries shown above';
 }
 
+/** What a feed calls the one entry it leaves out by its link (#6717). */
+function leaveOutLabel(def: ComponentDefinition): string {
+  const prop = Object.hasOwn(def.properties, LEAVE_OUT_PROP) ? def.properties[LEAVE_OUT_PROP] : undefined;
+  const label: unknown = prop?.label;
+  return typeof label === 'string' && label.trim() ? label.trim() : 'Leave out this entry';
+}
+
 /** What fills a design's content list, for a finding about it being empty. */
 function listFix(
   state: ProjectState,
@@ -1922,6 +2125,32 @@ function listFix(
   const def = schema.feed === 'entries' ? state.components[n.definitionId] : undefined;
   const unshown = def ? (pinFix(state, def, n.props, entry) ?? pagesOffFix(state, def, n.props, entry)) : undefined;
   if (unshown) return { what, fix: unshown };
+  // The only entries it could show are the one it leaves out by its link (#6717), as it is placed and as many as the
+  // list holds: clearing it brings one back only when no section above it lists that entry too.
+  if (def) {
+    const at = entry ? { entry } : {};
+    const limit = feedLimit(schema);
+    const max = Number.isFinite(limit) ? limit : undefined;
+    const base = entryQuery(def.properties, n.props);
+    const placed = tree && Object.hasOwn(tree.nodes, n.id) && tree.nodes[n.id] === n ? placedQuery(state, tree, n.id, base, at) : base;
+    if (
+      placed.leaveOut &&
+      !listedEntries(state, placed, at, max).entries.length &&
+      listedEntries(state, { ...placed, leaveOut: undefined }, at, max).entries.length
+    ) {
+      const title = findEntry(state, placed.leaveOut)?.entry.title;
+      const named = typeof title === 'string' && title.trim() ? `, “${title.trim()}”,` : '';
+      // One it must leave out (a required link) can only be changed to another.
+      const required =
+        def.properties[LEAVE_OUT_PROP]?.required === true ||
+        propRuleState(def, { props: n.props, variants: n.variants }).requiredByRule(LEAVE_OUT_PROP) === true;
+      const change = required ? 'choose another entry for' : 'clear';
+      return {
+        what,
+        fix: `The only entry it could show${named} is the one it leaves out: ${change} ${leaveOutLabel(def)}, or publish another entry`
+      };
+    }
+  }
   // Every entry it could show is one a section above it lists, which it leaves out (#5748).
   if (def && tree && Object.hasOwn(tree.nodes, n.id) && tree.nodes[n.id] === n) {
     const query = entryQuery(def.properties, n.props);
@@ -2174,8 +2403,9 @@ export function layoutPinProblems(state: ProjectState, tree: NodeTree, entry?: {
   };
   for (const n of Object.values(tree.nodes)) {
     const def = n.kind === 'instance' ? state.components[n.definitionId] : undefined;
-    if (n.kind !== 'instance' || !def || !listsEntries(def) || ENTRY_QUERY_PROPS.some((k) => isBinding(n.props[k])) || hidden(n.id))
-      continue;
+    if (n.kind !== 'instance' || !def || !listsEntries(def) || hidden(n.id)) continue;
+    // An entry left out by a link read from each entry changes nothing about a pin, which shows whatever it says (#6717).
+    if (ENTRY_QUERY_PROPS.some((k) => k !== LEAVE_OUT_PROP && isBinding(n.props[k]))) continue;
     const fix = pinFix(state, def, n.props, entry);
     const list = Object.values(def.properties).find((p) => p.type === 'list' && p.feed);
     if (fix)
@@ -2545,7 +2775,9 @@ function markerPaths(shipped: ComponentDefinition): string[] {
  * theme's only while the section renders exactly as the app ships it (bundledRendering, as its copy is, #3805), and
  * with the gates its release declares (`shownWhen`, docs/themes.md).
  */
-function markedText(def: ComponentDefinition): { paths: Set<string>; gate: (path: string, c: GateContext) => boolean } | undefined {
+type MarkedText = { paths: Set<string>; gate: (path: string, c: GateContext) => boolean; shipped: ComponentDefinition };
+
+function markedText(def: ComponentDefinition): MarkedText | undefined {
   if (def.owner !== 'theme' || def.kind !== 'code') return undefined;
   const foundation = FOUNDATION_PACKS.includes(def.provenance?.pack ?? '');
   // Of Foundation's, the release it renders exactly as when it does, a kept one included (#5352).
@@ -2572,8 +2804,25 @@ function markedText(def: ComponentDefinition): { paths: Set<string>; gate: (path
         return !!path && !('problem' in codeTextField(def.properties, path));
       })
     ),
-    gate: (path, c) => !Object.hasOwn(gates, path) || gates[path](c)
+    gate: (path, c) => !Object.hasOwn(gates, path) || gates[path](c),
+    shipped
   };
+}
+
+/**
+ * The words a theme's form shows beyond the ones every form has (shippedCodeShows): what its markup marks of
+ * properties of its own, such as Rondo's other ways to write beside the form (a heading, a row for each address, a
+ * note, #6814). Never the form's own properties, which the form's rules decide, nor its delivery settings or the
+ * keys its answers are sent under.
+ */
+function formOwnText(def: ComponentDefinition): MarkedText | undefined {
+  const marked = markedText(def);
+  if (!marked) return undefined;
+  const ruled = [...FORM_OWN_PROPS, ...FORM_ROUTING_PROPS, 'fallbackLabel', 'fallbackLink'];
+  // Nor a label that would name one of those as its link (`redirectLabel` for `redirect`, as known() pairs them).
+  const out = new Set([...ruled, ...ruled.map(labelKeyFor)]);
+  const paths = new Set([...marked.paths].filter((p) => !out.has(p.split('.')[0])));
+  return paths.size ? { ...marked, paths } : undefined;
 }
 
 /**
@@ -2934,6 +3183,29 @@ export interface RenderedOptions {
   loopsOnce?: boolean;
 }
 
+/**
+ * The text and button elements of `tree` itself (not those in a component's design) that the website shows, by their IDs:
+ * renderedContent's rule, with the lists of entries read row by row. `visit` is what prepareLoops worked out for the
+ * tree, the entry or archive page it is for, and what need not be read. A button with nowhere to go is left out, as the site leaves it out.
+ */
+export function shownWords(state: ProjectState, tree: NodeTree, visit: Pick<Visit, 'loops' | 'entry' | 'archive' | 'prune'>): Set<string> {
+  const shown = new Set<string>();
+  walkRendered(state, tree, {
+    ...visit,
+    text: (n, _scope, _reportId, inDef) => {
+      if (!inDef) shown.add(n.id);
+    },
+    link: (n, scope, _reportId, inDef) => {
+      if (inDef || shown.has(n.id)) return;
+      const link = evaluate(n.link, scope) as LinkValue | { href?: unknown } | undefined;
+      // A row's link is already resolved: where it goes, or nothing.
+      const goes = !!link && ('href' in link ? !!link.href : !!resolveLink(link as LinkValue, { state }));
+      if (goes || !BUTTONS.has(String(evaluate(n.appearance, scope) ?? '')) || workingClickAction(n)) shown.add(n.id);
+    }
+  });
+  return shown;
+}
+
 /** An image value whose alternative text a visitor's screen reader reads: words of its own, and not decorative. */
 export function describedImage(v: unknown): ImageValue | null {
   if (!v || typeof v !== 'object' || isBinding(v)) return null;
@@ -3112,7 +3384,8 @@ export function renderedContentKnown(
       const which = shippedCode(state, def);
       const shows = which ? shippedCodeShows(state, which, props) : undefined;
       // Any other bundled theme's section: the text its markup marks, which the canvas types over, is its words too.
-      const marked = shows ? undefined : markedText(def);
+      // A form's words of its own beside those (formOwnText) are read from its markup as any bundled theme's are.
+      const marked = shows ? (isFormContract(which) ? formOwnText(def) : undefined) : markedText(def);
       // The placement's own field each property is: directly, or through the binding a design hands it.
       const fieldOf = (key: string): PlacementField | undefined => (inDef ? placementField(n.props[key], scope) : { prop: key });
       // A form's fields handed in by a design are edited on that design's list, where their submission keys are not kept.
@@ -3268,7 +3541,7 @@ export function renderedContentKnown(
           for (const f of Object.keys(schema.fields)) {
             const source = whole ? { prop: whole.prop, field: f } : undefined;
             const markup = known(schema.fields, value as Record<string, unknown>, f, key);
-            if (shows && !shows.has(key) && !shows.has(`${key}.${f}`)) guard(source);
+            if (shows && !shows.has(key) && !shows.has(`${key}.${f}`) && markup !== 'shown') guard(source);
             else if (markup !== 'hidden')
               take(
                 schema.fields,
@@ -3287,12 +3560,15 @@ export function renderedContentKnown(
           // site leaves out here (a button with nowhere to go) are not listed either, but are no setting.
           const markup = known(def.properties, props, key);
           const rows = fromRows(key);
-          if (shows && !shows.has(key)) guard(field);
+          if (shows && !shows.has(key) && markup !== 'shown') guard(field);
           else if (markup !== 'hidden')
             take(def.properties, props, key, rows ? undefined : field, `${placement}|${key}`, !shows && markup !== 'shown', rows);
           continue;
         }
         const rows = fromRows(key);
+        // A row's destination shows where its markup links the row's shown words to it (`<SoLink link={item.link}>`
+        // around `item.value`): a form's rows of its own (formOwnText), whose links no label names.
+        const pairs = shows && marked ? itemLinkPairs(marked.shipped, key) : [];
         for (const item of Array.isArray(props[key]) ? (props[key] as Array<Record<string, unknown>>) : []) {
           if (!item || typeof item !== 'object') continue;
           // A computed list's rows are pages, not items of the placement: their words are not its fields.
@@ -3305,8 +3581,10 @@ export function renderedContentKnown(
               : [];
           for (const f of Object.keys(schema.fields)) {
             const source = !rows && field && !field.itemId && itemId ? { prop: field.prop, itemId, field: f } : undefined;
-            const markup = known(schema.fields, item, f, key);
-            if ((shows && !shows.has(`${key}.${f}`)) || unused.includes(f)) guard(source);
+            const markup =
+              known(schema.fields, item, f, key) ??
+              (pairs.some((p) => p.link === f && known(schema.fields, item, p.text, key) === 'shown') ? 'shown' : undefined);
+            if ((shows && !shows.has(`${key}.${f}`) && markup !== 'shown') || unused.includes(f)) guard(source);
             else if (markup !== 'hidden')
               take(
                 schema.fields,
@@ -3956,99 +4234,6 @@ export function codePartItemFields(def: ComponentDefinition, partId: string): st
   }
   // A link alone may be a whole card's (`<SoLink link={item.link}>` around its title and picture): it names no one field.
   return shows ? out : [];
-}
-
-/**
- * Whether a code component's part is a link of its own: a component tag that is the part takes a `link`, whatever it
- * is (`<SoLink link={item.link} card="div">` around a card's picture), or may through a spread. A click inside it
- * reaches it as a step of its own (see layoutPart).
- */
-export function codePartIsLink(def: ComponentDefinition, partId: string): boolean {
-  if (def.kind !== 'code' || !def.source || partId === 'root' || !Object.hasOwn(def.parts, partId)) return false;
-  return codePartTags(def.source, partId).some((tag) => {
-    const name = /^<[A-Z][\w$]*/.exec(tag);
-    if (!name) return false;
-    // Attributes that can't be told (a spread) may pass one.
-    const read = tagAttrs(tag, name[0].length);
-    return !read || read.attrs.has('link');
-  });
-}
-
-/** The end of a `{...}` expression that opens at `from` (just past its end), past nested braces, strings and comments; -1 if it never closes. */
-export function braceEnd(s: string, from: number): number {
-  let depth = 0;
-  for (let i = from; i < s.length; i++) {
-    const c = s[i];
-    if (c === '"' || c === "'" || c === '`') {
-      for (i++; i < s.length && s[i] !== c; i++) if (s[i] === '\\') i++;
-    } else if (c === '/' && (s[i + 1] === '*' || s[i + 1] === '/')) {
-      const end = s[i + 1] === '*' ? s.indexOf('*/', i + 2) + 1 : s.indexOf('\n', i);
-      if (end <= 0) return -1;
-      i = end;
-    } else if (c === '{') depth++;
-    else if (c === '}' && --depth === 0) return i + 1;
-  }
-  return -1;
-}
-
-/** An attribute of a markup tag: a bare one, a plain string (`text`), or an expression (`expr`, a string with one in it too). */
-export type TagAttr = { bare: true } | { text: string } | { expr: string };
-
-/**
- * A tag's attributes, from just past its name, by name, with where the tag ends and whether it closes itself; null for
- * a spread, an attribute named twice, or a tag that never ends.
- */
-export function tagAttrs(s: string, from: number): { attrs: Map<string, TagAttr>; end: number; selfClosing: boolean } | null {
-  const attrs = new Map<string, TagAttr>();
-  const set = (name: string, value: TagAttr) => !attrs.has(name) && !!attrs.set(name, value);
-  let i = from;
-  for (;;) {
-    while (/\s/.test(s[i] ?? '')) i++;
-    if (i >= s.length) return null;
-    if (s[i] === '>') return { attrs, end: i + 1, selfClosing: false };
-    if (s.startsWith('/>', i)) return { attrs, end: i + 2, selfClosing: true };
-    if (s[i] === '{') {
-      const end = braceEnd(s, i);
-      if (end < 0) return null;
-      const inner = s.slice(i + 1, end - 1).trim();
-      // `{...rest}` can carry any attribute; `{image}` is `image={image}`.
-      if (!/^[A-Za-z_$][\w$]*$/.test(inner) || !set(inner, { expr: inner })) return null;
-      i = end;
-      continue;
-    }
-    const name = s.slice(i).match(/^[^\s=/>{"']+/)?.[0];
-    if (!name) return null;
-    i += name.length;
-    while (/\s/.test(s[i] ?? '')) i++;
-    if (s[i] !== '=') {
-      if (!set(name, { bare: true })) return null;
-      continue;
-    }
-    i++;
-    while (/\s/.test(s[i] ?? '')) i++;
-    const q = s[i];
-    if (q === '{') {
-      const end = braceEnd(s, i);
-      if (end < 0 || !set(name, { expr: s.slice(i + 1, end - 1) })) return null;
-      i = end;
-      continue;
-    }
-    // A quoted string (its expressions skipped whole, so a `>` or quote inside one ends nothing), or an unquoted one.
-    const start = q === '"' || q === "'" ? i + 1 : i;
-    let j = start;
-    let dynamic = false;
-    while (j < s.length && (start > i ? s[j] !== q : !/[\s>]/.test(s[j]) && !s.startsWith('/>', j))) {
-      if (s[j] === '{') {
-        dynamic = true;
-        j = braceEnd(s, j);
-        if (j < 0) return null;
-      } else j++;
-    }
-    if (j >= s.length) return null;
-    const text = s.slice(start, j);
-    if (!set(name, dynamic ? { expr: `\`${text}\`` } : { text })) return null;
-    i = start > i ? j + 1 : j;
-  }
 }
 
 /** A `sizes` the head's preload writes as it is: widths and media conditions, nothing a page escapes or reads otherwise. */
@@ -5111,6 +5296,8 @@ function codeLinks(
   };
   for (const [key, schema] of Object.entries(def.properties)) {
     if (which === 'shell.header' && key === 'noticeLink' && !headerNoticeLinkNamed(props)) continue;
+    // The entry a feed leaves out by its link (#6717) is a setting it is read for, never a link it shows.
+    if (key === LEAVE_OUT_PROP && choosesEntries(def.properties, key)) continue;
     take(def.properties, props, key, { text: schema.label, shown: false }, `${placement}:${key}`);
     // An object's fields, each named by the label field beside it, else by the object's name. The comparison's third
     // and fourth plans show nothing without a name.
@@ -6537,6 +6724,7 @@ export function planSectionPick(
  */
 export function entryArticle(state: ProjectState, collection: Collection, entry: EntryDoc, opts: { body?: boolean } = {}): NodeTree {
   const tree = materializeTemplate(state, collection, entry, entryNeighbours(state, collection.settings.id, entry.id), {
+    readOnly: true,
     body: opts.body === true
   });
   entryTrees.set(tree, { collectionId: collection.settings.id, entryId: entry.id });

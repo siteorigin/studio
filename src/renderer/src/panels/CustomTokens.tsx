@@ -7,6 +7,7 @@ import { FluidZoomNotes } from './FluidZoomNotes';
 import { followedText, isSafeCssValue, isTokenLength, linkOf, textMetrics, tokenVar } from '@shared/styles';
 import { applyOps, commitOps, getState, toast, undoAction, useStore } from '../store';
 import { previewTokens, sendTokens, showTyped, tokenPreviewId } from '../lib/token-preview';
+import { styleName } from '../lib/edit-label';
 import type { Op } from '@shared/ops';
 import { ColorPick, opacityWords, type ColorPreset } from '../components/ColorPick';
 import { ColorTextInput } from '../components/ColorTextInput';
@@ -23,7 +24,7 @@ import { tokenUsage, type TokenUsage } from '../lib/project-worker/queries/token
 import { isGroupValue } from '@shared/site-grid';
 
 /**
- * The project's own site styles, Site styles' Yours tab: create, rename, change and remove them, with how many places use
+ * The project's own site styles, Site styles' Yours section: create, rename, change and remove them, with how many places use
  * each. The list comes first: each style is a summary row (its sample, name, kind, value and whether it is used) that
  * opens to edit, as the Text styles list does. A new style is added from Add style, which opens a short form above the
  * list; once added, the form closes and the new style's row is brought into view and focused. Removing a used style
@@ -173,9 +174,10 @@ function NewStyle({
       group === 'text' ? (base ? textMetrics(tokens, base.id) : null) : group === 'color' ? normalizeColorText(value) : value.trim();
     if (!v) return;
     pending.current = true;
-    const added = await applyOps([{ type: 'token.create', group, label: label.trim(), value: v }], `Add ${label.trim()}`).finally(
-      () => (pending.current = false)
-    );
+    const added = await applyOps(
+      [{ type: 'token.create', group, label: label.trim(), value: v }],
+      `Add ${styleName(label, group)}`
+    ).finally(() => (pending.current = false));
     if (added) {
       say(`${label.trim()} added to your styles.`);
       const id = added[0]?.tokenId;
@@ -449,7 +451,12 @@ export function StyleRow({
   // Each change shows on the canvas at once and is handed to its save (lib/token-preview); a picker shows its own picks.
   const opOf = (value: unknown): Op<'token.set'> => ({ type: 'token.set', tokenId: t.id, value });
   const send = (value: unknown, key?: string, by?: 'picker') =>
-    sendTokens(getState().snapshot?.state, [opOf(value)], () => commitOps([opOf(value)], `Change ${t.label}`, key), by !== 'picker');
+    sendTokens(
+      getState().snapshot?.state,
+      [opOf(value)],
+      () => commitOps([opOf(value)], `Change ${styleName(t.label, t.group)}`, key),
+      by !== 'picker'
+    );
   const set = (value: unknown, by?: 'picker') => send(value, by ? `token:${t.id}:${by}` : `token:${t.id}`, by);
   /** Linking and unlinking are steps of their own, so undo always returns to the link before. */
   const relink = (value: unknown) => send(value);
@@ -475,7 +482,7 @@ export function StyleRow({
           ...(!used ? {} : replacement === '__keep' ? { detach: true } : { replacementTokenId: replacement })
         }
       ],
-      `Remove ${t.label}`
+      `Remove ${styleName(t.label, t.group)}`
     );
     if (!r?.ok) return;
     // Seen and heard (the notices are a live region), with the way back beside it.
@@ -835,7 +842,9 @@ export function StyleRow({
                   className="input sm"
                   value={t.label}
                   onCommit={(v) =>
-                    v.trim() ? void applyOps([{ type: 'token.rename', tokenId: t.id, label: v.trim() }], `Rename ${t.label}`) : false
+                    v.trim()
+                      ? void applyOps([{ type: 'token.rename', tokenId: t.id, label: v.trim() }], `Rename ${styleName(t.label, t.group)}`)
+                      : false
                   }
                 />
               </Field>
@@ -848,7 +857,7 @@ export function StyleRow({
 }
 
 /** No use known yet. */
-const NONE: TokenUsage = { places: new Map(), counts: {}, props: {}, written: {}, darkBlocked: [] };
+const NONE: TokenUsage = { places: new Map(), counts: {}, props: {}, written: {}, darkBlocked: [], textReach: {} };
 
 /** `onEditText` opens a text style in the Text styles list, where all of its metrics are edited. */
 /** `whereUsed` names the pages, shared parts, components and styles that use a style, for the remove step. */
@@ -877,7 +886,7 @@ export function CustomTokens({
   const { counts, props: propUses, written, darkBlocked } = known ?? NONE;
   // One style open at a time, as in Text styles.
   const [open, setOpen] = useState<string | null>(null);
-  // The new-style form, opened from Add style; closed, the list is all the tab shows.
+  // The new-style form, opened from Add style; closed, the list is all the section shows.
   const [adding, setAdding] = useState(false);
   // A style just added: brought into view, focused and marked for a moment, since it lands among its kind.
   const [fresh, setFresh] = useState<string | null>(null);
@@ -930,7 +939,7 @@ export function CustomTokens({
   );
   return (
     <div className="ss-custom" ref={root}>
-      {/* The tab names the list, so it carries no heading of its own: how many there are and Add style, or with none yet,
+      {/* The section's heading names the list, so it carries no heading of its own: how many there are and Add style, or with none yet,
           what they are for and Add style. The form opens in Add style's place. */}
       {custom.length ? (
         // The form opens in the count's place, right above the list.

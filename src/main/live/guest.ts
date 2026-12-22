@@ -154,7 +154,7 @@ export const LIVE_GUEST_TIMINGS: LiveGuestTimings = {
 export interface LiveGuestOptions {
   createSocket?: LiveSocketFactory;
   timings?: Partial<LiveGuestTimings>;
-  createPreview?: () => PreviewServer;
+  createPreview?: (refreshing: () => Promise<void> | null) => PreviewServer;
   redeem?: (previewOrigin: string, ticket: string, signal: AbortSignal) => Promise<RedeemResult>;
 }
 
@@ -245,7 +245,7 @@ interface Join {
   /** What the last join on the current socket ran into, for the close that follows. */
   refusal: 'resume' | 'full' | null;
   /** This guest's requests to the host's AI (#769): what the host allows, the requests made, and the one running. */
-  ai: { access: LiveAiAccess; turns: LiveAiTurn[]; activeRunId: string | null };
+  ai: { access: LiveAiAccess; turns: LiveAiTurn[]; activeRunId: string | null; workingSince?: number };
   /** What this guest's own Undo and Redo would take in the host's project, as the host last said (#4648). */
   history: LiveHistoryState;
   calls: Map<string, PendingCall>;
@@ -328,7 +328,7 @@ interface Join {
     problem: string | null;
     lastTicket: string | null;
     queued: string | null;
-    redeeming: boolean;
+    redeeming: Promise<void> | null;
     abort: AbortController | null;
     /** One automatic retry, by taking the place back for a fresh ticket, per ticket that failed. */
     retried: boolean;
@@ -454,7 +454,7 @@ export class LiveGuestManager {
     options: LiveGuestOptions = {}
   ) {
     this.createSocket = options.createSocket ?? ((url) => new WebSocket(url));
-    this.createPreview = options.createPreview ?? (() => new GuestPreviewServer());
+    this.createPreview = options.createPreview ?? ((refreshing) => new GuestPreviewServer(refreshing));
     this.redeem = options.redeem ?? ((origin, ticket, signal) => redeemPreviewTicket(origin, ticket, { signal }));
     this.timings = { ...LIVE_GUEST_TIMINGS, ...options.timings };
   }
@@ -581,7 +581,7 @@ export class LiveGuestManager {
       tooLarge: false,
       hostRuntime: null,
       previewRevision: null,
-      preview: { server: null, url: null, problem: null, lastTicket: null, queued: null, redeeming: false, abort: null, retried: false },
+      preview: { server: null, url: null, problem: null, lastTicket: null, queued: null, redeeming: null, abort: null, retried: false },
       endingAs: null,
       endingTimer: null,
       joined: null,
@@ -1464,11 +1464,11 @@ export class LiveGuestManager {
     if (join && runId) void this.aiStop(join.joinId, runId);
   }
 
-  /** Stop this guest's own request, as the host would; false when it was not running. */
-  async aiStop(joinId: unknown, runId: unknown): Promise<boolean> {
+  /** Stop this guest's own request, as the host would: undone, or with `keep` (#6943) kept so far. False when it was not running. */
+  async aiStop(joinId: unknown, runId: unknown, how?: unknown): Promise<boolean> {
     const join = this.current;
     if (!join || join.joinId !== joinId || join.phase !== 'admitted' || typeof runId !== 'string') return false;
-    const answer = await this.call(join, 'ai.stop', [runId]);
+    const answer = await this.call(join, 'ai.stop', how === 'keep' ? [runId, how] : [runId]);
     return answer.ok;
   }
 
@@ -1505,7 +1505,10 @@ export class LiveGuestManager {
     const turn = event.turn;
     const next = at >= 0 ? turns.map((t, i) => (i === at ? turn : t)) : [...turns, turn].slice(-REMOTE_AI_TURNS);
     const activeRunId = turn.result ? (join.ai.activeRunId === turn.runId ? null : join.ai.activeRunId) : turn.runId;
-    this.setAi(join, { ...join.ai, turns: next, activeRunId });
+    // Its working time, from this computer's clock (#6942): the last request's is never carried to another's.
+    let workingSince = activeRunId === join.ai.activeRunId ? join.ai.workingSince : undefined;
+    if (turn.runId === activeRunId) workingSince = turn.workingMs === undefined ? undefined : Date.now() - turn.workingMs;
+    this.setAi(join, { access: join.ai.access, turns: next, activeRunId, ...(workingSince === undefined ? {} : { workingSince }) });
   }
 
   /**
@@ -1520,7 +1523,8 @@ export class LiveGuestManager {
   }
 
   private aiState(join: Join): RemoteAi {
-    return { joinId: join.joinId, access: join.ai.access, turns: join.ai.turns, activeRunId: join.ai.activeRunId };
+    const { access, turns, activeRunId, workingSince } = join.ai;
+    return { joinId: join.joinId, access, turns, activeRunId, ...(workingSince === undefined ? {} : { workingSince }) };
   }
 
   private setAi(join: Join, ai: Join['ai']): void {
@@ -1776,14 +1780,14 @@ export class LiveGuestManager {
     if (ticket === join.preview.lastTicket) return;
     join.preview.lastTicket = ticket;
     join.preview.queued = ticket;
-    if (!join.preview.redeeming) void this.drainTickets(join);
+    join.preview.redeeming ??= Promise.resolve().then(() => this.drainTickets(join));
   }
 
   private async drainTickets(join: Join): Promise<void> {
     const preview = join.preview;
-    preview.redeeming = true;
     try {
-      if (!preview.server) preview.server = this.createPreview();
+      if (join.ended) return;
+      if (!preview.server) preview.server = this.createPreview(() => preview.redeeming);
       const url = await preview.server.start();
       while (preview.queued && !join.ended) {
         const ticket = preview.queued;
@@ -1822,7 +1826,7 @@ export class LiveGuestManager {
         this.publish();
       }
     } finally {
-      preview.redeeming = false;
+      preview.redeeming = null;
     }
   }
 
@@ -1876,6 +1880,10 @@ export class LiveGuestManager {
     if (!join.reconnecting) {
       join.reconnecting = true;
       join.lostSince = now;
+      // Nothing is heard of its request while away, a question or its end included: no time is counted until the host
+      // says again how long it has worked (#6942).
+      if (join.ai.workingSince !== undefined)
+        this.setAi(join, { access: join.ai.access, turns: join.ai.turns, activeRunId: join.ai.activeRunId });
       this.failCalls(join, 'The connection to the live session dropped.');
       // Away from the relay, nothing is heard of the others, nor a pointer moving or leaving: none shows again until it
       // says where it is once this app is back.

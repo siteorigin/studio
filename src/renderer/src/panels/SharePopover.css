@@ -27,6 +27,15 @@
     width: 16px;
     height: 16px;
   }
+  /* While the toolbar measures whether its actions need a row of their own (Toolbar.tsx), Share is drawn as its icon
+     alone, for that one synchronous layout, so its word never decides the wrap it is shown for. */
+  .toolbar.share-probe .share-btn.idle:has(.share-text) {
+    width: 28px;
+    padding: 0;
+  }
+  .toolbar.share-probe .share-btn.idle .share-text {
+    display: none;
+  }
   /* The pill's edge is what makes the pale tint a button: green or amber at --live-edge holds the 3:1 control edge on
      the toolbar (light 4.0 and 3.7:1 at 80%, dark 4.0 and 4.2:1 at 60%). The guest's pill (RemoteSession.css) takes the
      same edge. */
@@ -346,6 +355,33 @@
   }
   .share-popover .share-start {
     align-self: stretch;
+  }
+  /* The published website's own address (#6848), set apart from the ways to share the project above it. */
+  .share-popover .share-published {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+  .share-popover .share-published .share-hint {
+    margin: 0;
+    line-height: 1.45;
+    text-wrap: pretty;
+  }
+  .share-popover .share-address {
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  .share-popover .share-publish-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .share-popover .share-publish-row .btn {
+    flex: none;
   }
   .share-popover .share-quiet {
     color: var(--text-2);

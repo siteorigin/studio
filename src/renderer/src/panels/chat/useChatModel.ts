@@ -1,9 +1,13 @@
 import { useMemo, useSyncExternalStore } from 'react';
-import { useStore } from '../../store';
+import { saveSettings, toast, useStore } from '../../store';
+import { EDITOR_CONTEXT } from '@shared/editor-models';
+import { useEditorModels } from '../../lib/editor-models';
 import { localStudentName } from '@shared/ai-students';
-import { chatAi, chatModelFor, defaultChatModel, storedPick } from '../../lib/chatModel';
+import { chatAi, chatModelFor, defaultChatModel, deviceThinkingFor, storedPick } from '../../lib/chatModel';
 import { routingFrontier } from '../../lib/chatQueue';
 import { useBundledModel } from '../../lib/bundled-model';
+import { useOffline } from '../../lib/connection';
+import { deviceRecovery } from '../../lib/device-recovery';
 import { isRemoteShell } from '../../lib/remote-session';
 import type { ChatState } from './useChatState';
 
@@ -35,13 +39,45 @@ export function useChatModel(chat: { state: ChatState }) {
   const pinned = chatModel?.onDevice;
   const ownEditor = useStore((s) => !isRemoteShell(s));
   const predictRecipient = routed && ownEditor;
-  const [loaded] = useBundledModel(ownEditor && (routed || !!pinned || (aiOpen && !!settings?.ai.enabled)));
+  const follow = ownEditor && (routed || !!pinned || (aiOpen && !!settings?.ai.enabled));
+  const [bundled] = useBundledModel(follow);
+  const editorModels = useEditorModels(follow);
+  const loaded = useMemo(
+    () =>
+      editorModels?.active
+        ? {
+            state: 'ready' as const,
+            target: editorModels.active,
+            model: localStudentName(editorModels.active),
+            windowTokens: EDITOR_CONTEXT
+          }
+        : bundled,
+    [editorModels?.active, bundled]
+  );
+  const offlineAvailable = !!editorModels?.platform && (editorModels.downloads || editorModels.models.some((m) => m.phase !== 'available'));
   const device = ownEditor && loaded.state === 'ready' ? loaded.target : undefined;
-  const waitingForDevice =
-    pinned && pinned !== device ? `${localStudentName(pinned)} isn’t loaded. Wait for it or choose another model.` : null;
+  const installed = !!pinned && ownEditor && editorModels?.active === pinned;
+  const thinking = deviceThinkingFor(chatModel, ownEditor ? (editorModels?.active ?? null) : null, settings?.ai.editorThinking);
+  const deviceThinking =
+    thinking === null
+      ? null
+      : {
+          enabled: thinking,
+          choose(editorThinking: boolean) {
+            void saveSettings({ ai: { editorThinking } }).catch((e: unknown) =>
+              toast(e instanceof Error && e.message ? e.message : 'Could not save the Thinking preference.', 'error')
+            );
+          }
+        };
+  const noNetwork = useOffline();
+  /** This chat's own offline model isn't ready (#6980): what it is waiting for, and the way to get it back. */
+  const recovery =
+    pinned && pinned !== device
+      ? deviceRecovery(pinned, editorModels, settings?.ai.editorModel ?? null, noNetwork, settings?.ai.editorPrecision)
+      : null;
   const offline = useSyncExternalStore(
-    predictRecipient ? watchNetwork : ignoreNetwork,
-    () => predictRecipient && navigator.onLine === false,
+    predictRecipient || installed ? watchNetwork : ignoreNetwork,
+    () => (predictRecipient || installed) && navigator.onLine === false,
     () => false
   );
   /** The paid model routing could send this chat's next message to, which a queued message holds for if it changes. */
@@ -59,6 +95,8 @@ export function useChatModel(chat: { state: ChatState }) {
    */
   const anyConnected =
     !!device || providers.some((p) => p.configured && (p.id === 'local' ? p.check?.ok : p.id === 'siteorigin' ? p.serviceCheck?.ok : true));
+  /** Nothing connected and nothing to switch to: the chat is where AI is set up (#6137). */
+  const settingUp = !configured && !recovery && !anyConnected;
   const freeTier = providers.find((p) => p.id === 'siteorigin');
   // The local server or model failed the last time anything asked it: Chat says so instead of offering starters.
   const notReady = configured && provider?.id === 'local' && provider.check && !provider.check.ok ? provider.check : null;
@@ -70,8 +108,12 @@ export function useChatModel(chat: { state: ChatState }) {
     pinned,
     predictRecipient,
     loaded,
+    editorModels,
     device,
-    waitingForDevice,
+    installed,
+    deviceThinking,
+    recovery,
+    offlineAvailable,
     offline,
     paidFrontier,
     defaultModel,
@@ -79,6 +121,7 @@ export function useChatModel(chat: { state: ChatState }) {
     provider,
     configured,
     anyConnected,
+    settingUp,
     freeTier,
     notReady,
     msgs

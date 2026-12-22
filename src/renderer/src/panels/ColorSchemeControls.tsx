@@ -1,11 +1,11 @@
 import { useEffect, useId, useRef, type MouseEvent } from 'react';
-import { CircleCheck, CircleHelp, Moon, RefreshCw, Sun, TriangleAlert } from 'lucide-react';
+import { CircleCheck, CircleHelp, Moon, Sun, TriangleAlert } from 'lucide-react';
 import type { ColorSchemeMode, ProjectState } from '@shared/types';
 import { colorSchemeMode, paletteReadsDark, type PaletteScheme } from '@shared/color-scheme';
 import { isFailing } from '@shared/contrast';
 import { commitOps, toast, undoAction } from '../store';
 import { ChoiceField } from '../components/ui';
-import { shadeOwner, type ContrastModel } from './ContrastNotes';
+import { contrastOwners, summaryLead, type ContrastModel } from './ContrastNotes';
 
 type DualMode = Exclude<ColorSchemeMode, 'single'>;
 
@@ -18,14 +18,15 @@ const MODE_HINTS: Record<ColorSchemeMode, string> = {
 
 /** How a palette's contrast reads in a line: what is hard to read, and what cannot be checked. */
 function verdict(model: ContrastModel): { icon: 'pass' | 'fail' | 'unknown'; text: string } {
-  const failing = model.results.filter(isFailing).length;
+  const failed = model.results.filter(isFailing);
+  const failing = failed.length;
   const unknown = model.results.filter((r) => r.status === 'unknown').length;
   // Both counts when both apply, so a pair that can't be checked is not found only after the others are fixed.
   // Counted in places, as the rows below count them.
   if (failing)
     return {
       icon: 'fail',
-      text: `Hard to read in ${failing} ${failing === 1 ? 'place' : 'places'}${unknown ? `; ${unknown} can’t be checked` : ''}`
+      text: `${summaryLead(failed)} in ${failing} ${failing === 1 ? 'place' : 'places'}${unknown ? `; ${unknown} can’t be checked` : ''}`
     };
   if (unknown) return { icon: 'unknown', text: `${unknown} ${unknown === 1 ? 'pair' : 'pairs'} can’t be checked` };
   return model.results.length ? { icon: 'pass', text: 'Readable' } : { icon: 'unknown', text: 'Nothing to check' };
@@ -44,12 +45,14 @@ function Verdict({
   model: ContrastModel;
   name: string;
   onShow?: () => void;
-  onJump?: (tokenId: string, fix?: boolean) => void;
+  onJump?: (tokenId: string, fix?: boolean, pairId?: string) => void;
 }) {
   const v = verdict(model);
-  const first = model.results.find(isFailing);
-  // To the row with the fix when one colour's shade makes it readable (Brand, not the text on it), else the text colour's.
-  const owner = first ? shadeOwner(model, first) : null;
+  // To the colour whose picker has the fix for the first pair that fails (Brand, not the text on it). A pair only an
+  // element default makes is fixed in Elements: with nothing else failing, the way on is to that element's colour.
+  const [owned] = contrastOwners(model).keys();
+  const first = owned ? undefined : model.results.find(isFailing);
+  const owner = owned ?? null;
   const Icon = v.icon === 'pass' ? CircleCheck : v.icon === 'fail' ? TriangleAlert : CircleHelp;
   return (
     <li className={`ss-verdict ${v.icon}`}>
@@ -66,12 +69,19 @@ function Verdict({
           </>
         ) : (
           onJump &&
-          first && (
+          (owner || first) && (
             <>
               {'. '}
-              <button type="button" className="link-btn" onClick={() => onJump(owner ?? first.pair.fg, !!owner)}>
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => (owner ? onJump(owner, true) : onJump(first!.pair.fg, false, first!.pair.id))}
+              >
                 {owner ? 'Show the fix' : 'Show the first'}
-                <span className="sr-only"> {owner ? 'for the first pair' : 'pair'} that is hard to read</span>
+                <span className="sr-only">
+                  {' '}
+                  {owner ? 'for the first pair' : 'pair'} that is {summaryLead(model.results.filter(isFailing)).toLowerCase()}
+                </span>
               </button>
             </>
           )
@@ -93,6 +103,7 @@ export function ColorSchemeControls({
   contrast,
   otherContrast,
   revision,
+  onRemake,
   onJump
 }: {
   state: ProjectState;
@@ -102,9 +113,11 @@ export function ColorSchemeControls({
   onPalette: (p: PaletteScheme) => void;
   contrast: ContrastModel;
   otherContrast: ContrastModel | null;
+  /** Open the palette maker on remaking the dark colors. */
+  onRemake: () => void;
   /** Open a colour's row in Colors at its contrast details, and put focus there. */
-  /** To a colour's row; with `fix`, to the fix offered there rather than its details. */
-  onJump: (tokenId: string, fix?: boolean) => void;
+  /** To a colour's row; with `fix`, to the fix offered there rather than its details; with an element's pair, to it. */
+  onJump: (tokenId: string, fix?: boolean, pairId?: string) => void;
 }) {
   const uid = useId();
   const mode = colorSchemeMode(state.tokens);
@@ -161,10 +174,6 @@ export function ColorSchemeControls({
       toast('Your colors are the dark ones now, beside light colors made from them.', 'info', undoAction(r));
     });
   };
-  const remake = () =>
-    void commitOps([{ type: 'token.setColorScheme', mode, regenerate: true }], 'Remake dark colors').then(
-      (r) => r?.ok && toast('Dark colors remade from the light ones.', 'info', undoAction(r))
-    );
   // Showing the other palette from its verdict removes the button that did it: focus goes to the switch, on the choice made.
   const editing = useRef<HTMLDivElement>(null);
   const show = (p: PaletteScheme) => {
@@ -291,16 +300,15 @@ export function ColorSchemeControls({
               </button>
             </div>
           )}
+          {/* Remaking the dark colors is made and judged beside the light ones, in the palette maker under the colors. */}
           {palette === 'dark' && (
-            <div className="ss-palette-remake">
-              <p className="ss-palette-note" id={`${uid}-remake`}>
-                Remaking replaces every dark color, including ones you changed, with one made from the light colors. You can undo this.
-              </p>
-              <button type="button" className="btn btn-sm" aria-describedby={`${uid}-remake`} onClick={remake}>
-                <RefreshCw aria-hidden="true" />
-                Remake dark colors
+            <p className="ss-palette-note">
+              To remake the dark colors from the light ones, compare them first in{' '}
+              <button type="button" className="link-btn" onClick={onRemake}>
+                Make a palette from brand
               </button>
-            </div>
+              .
+            </p>
           )}
         </>
       )}

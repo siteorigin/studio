@@ -2,7 +2,7 @@
  * Site details (#2894): the website's name, default search description, public address, language and direction, its
  * favicon and sharing image, and who publishes it. Shown in the Site settings workspace; every field saves on its own.
  */
-import { useCallback, useEffect, useId, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import type { EntityKind, ProjectState, SiteIdentity } from '@shared/types';
 import { languageSelectorSets } from '@generator/index';
 import './SiteStyles.css';
@@ -10,9 +10,13 @@ import { applyOps, setState, useStore } from '../store';
 import { openSiteSettings } from '../lib/site-settings';
 import { editHeaderLogo, shownHeaderLogo } from '../lib/edit-header-logo';
 import { offeredRightTabs } from '../lib/right-rail';
-import { isRemoteShell } from '../lib/remote-session';
+import { guestReaches, isRemoteShell, viewRole } from '../lib/remote-session';
 import { openSiteStyles } from '../lib/actions';
+import { openEditorDestination } from '../lib/open-destination';
+import { activeWorkspace } from '../lib/workspace';
+import { ownContactLinks, ownLinksNote, type OwnContactLink } from '../lib/own-contact-links';
 import { Disclosure } from '../components/Disclosure';
+import { LinkedText } from '../components/LinkedText';
 import { OptionSelect } from '../components/OptionSelect';
 import { ChoiceField, DraftInput, Field, SwitchRow, useLockedFields, type DraftHandle, type DraftProblem } from '../components/ui';
 import { TEXT_LIMITS } from '@shared/text-limits';
@@ -24,7 +28,14 @@ import { checkSiteUrl, publicUrl, siteMount } from '@shared/public-url';
 import { directionIn, isLanguageCode, siteLanguage, siteLanguageProblem } from '@shared/languages';
 import { inheritedSiteText, otherSiteLanguages, ownSiteTextFor, siteTextLanguage, SITE_TEXT_LIMITS } from '@shared/site-text';
 import { carrySiteName, siteDescriptionNote, siteNameNote, siteNameText } from '@shared/site-name';
-import { clearedHoursIn, clearedHoursNote, clearingHoursNote, publisherDetailNotes, type BusinessDetail } from '@engine/business-details';
+import {
+  clearedDetailNotes,
+  clearingDetailNote,
+  DETAIL_NAMES,
+  publisherDetailNotes,
+  type BusinessDetail,
+  type ClearedDetailNote
+} from '@engine/business-details';
 import {
   ADDRESS_PARTS,
   BUSINESS_TYPES,
@@ -55,7 +66,14 @@ const revealSiteDetails = () => void openSiteSettings(null, { group: 'details' }
 
 /** What the Public URL field is for, and how a site served from a folder (#2916) or on a private network is set. */
 const PUBLIC_URL_INFO =
-  'Where the site is published, for links search engines follow and the sitemap. A folder after the address, as in https://example.com/handbook, builds the site to be served from that folder; enter only the folder, such as /handbook, when the address is not public. A site on a private network can use http://.';
+  'Where the site is published, for links search engines follow and the sitemap. Typing an address here doesn’t register it or connect it to a host. If you export files or publish with Git, enter the address once you know where the website will be served. A folder after the address, as in https://example.com/handbook, builds the site to be served from that folder; enter only the folder, such as /handbook, when the address is not public. A site on a private network can use http://.';
+
+/** What an empty Public URL means for someone with no address yet (#6835): a host gives one as the website is published. */
+const NO_ADDRESS_YET =
+  'No address yet? Leave this empty. When you publish with a supported host, such as Cloudflare, SiteOrigin Studio can use the address it gives you.';
+/** The same for someone who can't publish the website: a live session's guest. */
+const NO_ADDRESS_YET_GUEST =
+  'No address yet? Leave this empty. It can be filled in when the website is published with a supported host, such as Cloudflare.';
 
 /** Why the Public URL field can't save this text, with the address most likely meant. */
 function publicUrlProblem(text: string): DraftProblem | null {
@@ -74,6 +92,7 @@ function publicUrlProblem(text: string): DraftProblem | null {
 function CheckedField({
   label,
   hint,
+  footnote,
   info,
   value: saved,
   check,
@@ -98,6 +117,7 @@ function CheckedField({
   id?: string;
   label: string;
   hint?: ReactNode;
+  footnote?: ReactNode;
   info?: ReactNode;
   value: unknown;
   check: (v: string) => DraftProblem | null;
@@ -151,7 +171,7 @@ function CheckedField({
     </>
   );
   return (
-    <Field label={label} hint={hint} info={info} error={error} action={action}>
+    <Field label={label} hint={hint} footnote={footnote} info={info} error={error} action={action}>
       <DraftInput
         id={id}
         className={className}
@@ -257,22 +277,79 @@ const PROFILES_INFO =
 const PROFILES_PLACEHOLDER = 'https://www.instagram.com/…';
 
 /**
- * Remembers the opening hours each change of the project clears, for Site details to name the pages left saying them
- * (#6528): read from the project before and after, so saves that queue behind one another each count, a refused one
- * doesn't, and what is shown meanwhile makes no difference.
+ * Beside the field of a detail cleared earlier, what the pages still show of it (#6841): each place the note names opens
+ * there, at the field that shows it, and once the site has a new value a button gives it to them all, in one undo step.
+ * The button goes with the note, so focus returns to the field (`control`). A live session's guest is taken only to the
+ * places its editor opens; the site's details are the host's to change.
  */
-useStore.subscribe((s, was) => {
-  const now = s.snapshot;
-  const before = was.snapshot;
-  if (!now || !before || now === before || now.workspaceKey !== before.workspaceKey) return;
-  if (now.state.site === before.state.site) return;
-  const found = clearedHoursIn(before.state, now.state);
-  if (!found) return;
-  const { workspaceKey } = now;
-  const earlier = s.clearedHours?.workspaceKey === workspaceKey ? s.clearedHours.cleared : [];
-  const places = [...new Set([...(earlier.find((c) => c.hours === found.hours)?.places ?? []), ...found.places])];
-  setState({ clearedHours: { workspaceKey, cleared: [...earlier.filter((c) => c.hours !== found.hours), { ...found, places }] } });
-});
+function ClearedNote({ detail, note, control }: { detail: BusinessDetail; note: ClearedDetailNote; control: string }) {
+  const locked = useLockedFields();
+  const role = useStore(viewRole);
+  const state = useStore((s) => s.snapshot?.state);
+  const readOnly = useStore((s) => !!s.snapshot?.readOnly);
+  const links = note.places.map(({ words, place: { owner, node, prop, itemId, field } }) => {
+    const dest = { kind: 'prop' as const, owner, nodeId: node.id, prop, itemId, field };
+    return role && state && !guestReaches(dest, role, state) ? { words } : { words, run: () => openEditorDestination(dest) };
+  });
+  const update = async () => {
+    const done = await applyOps([{ type: 'site.update', reconnectDetails: [detail] }], `Update the ${DETAIL_NAMES[detail]} on the pages`);
+    if (done) document.getElementById(control)?.focus();
+  };
+  return (
+    <span className="field-warning">
+      <LinkedText text={note.text} links={links} />
+      {note.use && !role && (
+        <button type="button" className="btn small field-warning-fix" disabled={locked || readOnly} onClick={() => void update()}>
+          {note.use}
+        </button>
+      )}
+    </span>
+  );
+}
+
+/**
+ * Under Telephone or Email, the links a change there leaves as they are (#6856): each named by a button that opens the
+ * field holding it, or in plain words for a guest whose editor can't go there.
+ */
+function OwnLinks({ state, links, detail }: { state: ProjectState; links: readonly OwnContactLink[]; detail: 'telephone' | 'email' }) {
+  const role = useStore(viewRole);
+  const [all, setAll] = useState(false);
+  const note = ownLinksNote(links, detail, all ? Infinity : undefined);
+  if (!note) return null;
+  // Each button keeps its link, so one removed elsewhere never moves another under the focus.
+  const times = new Map<string, number>();
+  const keyOf = (l: OwnContactLink) => {
+    const id = JSON.stringify([l.place, l.name, l.opens]);
+    const n = times.get(id) ?? 0;
+    times.set(id, n + 1);
+    return `${id}${n}`;
+  };
+  return (
+    <span className="field-hint-note own-links">
+      {note.links.map(({ name, opens, place }) => (
+        <Fragment key={keyOf({ detail, name, opens, place })}>
+          {role && !guestReaches(place, role, state) ? (
+            name
+          ) : (
+            <button type="button" className="link-btn linked-text" onClick={() => openEditorDestination(place)}>
+              {name}
+            </button>
+          )}{' '}
+          {note.verb} <bdi>{opens}</bdi>.{' '}
+        </Fragment>
+      ))}
+      {note.more && (
+        <>
+          <button type="button" className="link-btn linked-text" onClick={() => setAll(true)}>
+            {note.more}
+          </button>
+          .{' '}
+        </>
+      )}
+      {note.closing}
+    </span>
+  );
+}
 
 /**
  * Who publishes the site (shared/site-identity.ts), as its pages tell search engines and AI answer engines: its kind,
@@ -298,25 +375,60 @@ function IdentityFields({
   // Keyed by the project's opening: text one project refused never shows in the next.
   const key = (field: string) => `identity-${field}-${workspaceKey}`;
   // Where the sections, links and footer show each contact detail, which change with it (#1368).
-  const shown = publisherDetailNotes(state);
+  // Read only while Site settings shows: it stays built behind the canvas, where every edit would read the whole site.
+  const open = useStore((s) => activeWorkspace(s) === 'site');
+  const shown = useMemo(() => (open ? publisherDetailNotes(state) : {}), [open, state]);
   const shownAt = (detail: BusinessDetail) => shown[detail];
-  // An hours field emptied and not saved yet, and the hours cleared earlier that pages still say (#6528).
-  const [noPeriods, setNoPeriods] = useState(false);
-  const [noNote, setNoNote] = useState(false);
-  const hearPeriods = useCallback((text: string) => setNoPeriods(!text.trim()), []);
-  const hearNote = useCallback((dirty: boolean, text: string) => setNoNote(dirty && !text.trim()), []);
-  const warning = (note: string | undefined) =>
-    note && (
-      <span key={note} className="field-warning" role="status">
-        {note}
-      </span>
+  // The call and email links that go to a number or address of their own (#6856).
+  const ownLinks = useMemo(() => (open ? ownContactLinks(state) : []), [open, state]);
+  const ownNote = (detail: 'telephone' | 'email') =>
+    ownLinks.some((l) => l.detail === detail) && <OwnLinks key={key(detail)} state={state} links={ownLinks} detail={detail} />;
+  // The fields emptied and not saved yet, whose pages would keep the old value (#6528, #6841), and what each detail
+  // cleared earlier left on the pages.
+  const [emptied, setEmptied] = useState<Partial<Record<BusinessDetail | 'hoursNote', boolean>>>({});
+  const hear = useMemo(() => {
+    const told = (field: BusinessDetail | 'hoursNote') => (text: string) =>
+      setEmptied((was) => (!!was[field] === !text.trim() ? was : { ...was, [field]: !text.trim() }));
+    const [address, hoursNote] = [told('address'), told('hoursNote')];
+    return {
+      telephone: told('telephone'),
+      email: told('email'),
+      openingHours: told('openingHours'),
+      address: (_dirty: boolean, text: string) => address(text),
+      hoursNote: (_dirty: boolean, text: string) => hoursNote(text)
+    };
+  }, []);
+  const clearing = (field: BusinessDetail | 'hoursNote') => {
+    const note = emptied[field] ? clearingDetailNote(state, field) : undefined;
+    return note && <span className="field-warning">{note}</span>;
+  };
+  const cleared = useMemo(() => (open ? clearedDetailNotes(state) : {}), [open, state]);
+  const leftBehind = (detail: BusinessDetail, control: string) => {
+    const note = cleared[detail];
+    return note && <ClearedNote detail={detail} note={note} control={control} />;
+  };
+  const contact = (detail: 'telephone' | 'email') => {
+    const note = clearing(detail) || leftBehind(detail, `site-identity-${detail}`);
+    const own = ownNote(detail);
+    return (
+      (note || own) && (
+        <>
+          {note}
+          {own}
+        </>
+      )
     );
-  const clearingPeriods = noPeriods && warning(clearingHoursNote(state, 'openingHours'));
-  const clearingNote = noNote && warning(clearingHoursNote(state, 'hoursNote'));
-  const cleared = useStore((s) => (s.clearedHours?.workspaceKey === workspaceKey ? s.clearedHours : null));
-  const leftBehind = (cleared?.cleared ?? []).map((c) => warning(clearedHoursNote(state, c))).filter(Boolean);
+  };
+  // Said as they come, from a region that is always there: a screen reader can miss one added with its words.
+  const told = [
+    ...(Object.keys(emptied) as Array<BusinessDetail | 'hoursNote'>).map((f) => emptied[f] && clearingDetailNote(state, f)),
+    ...Object.values(cleared).map((note) => note.text)
+  ];
   return (
     <section className="ssv-card" aria-labelledby={`${uid}-identity`}>
+      <div className="sr-only" role="status">
+        {told.filter(Boolean).join(' ')}
+      </div>
       <h3 className="ssv-card-title" id={`${uid}-identity`}>
         Publisher
       </h3>
@@ -334,10 +446,10 @@ function IdentityFields({
             ? 'Another kind clears address parts, service areas, hours, prices and map position'
             : kind === 'LocalBusiness'
               ? undefined
-              : (leftBehind.length > 0 || kind !== 'Person') && (
+              : (cleared.openingHours || kind !== 'Person') && (
                   <>
                     {kind !== 'Person' && LOCAL_BUSINESS_ADDS}
-                    {leftBehind}
+                    {leftBehind('openingHours', 'site-identity-kind')}
                   </>
                 )
         }
@@ -418,12 +530,13 @@ function IdentityFields({
         onCommit={(v) => commitChecked(checkTwitterHandle(v), (handle) => onPatch({ twitterSite: handle || null }))}
       />
       <h4 className="ssv-card-part">Contact</h4>
-      <Field label="Address" info={shownAt('address')}>
+      <Field label="Address" hint={clearing('address') || leftBehind('address', 'site-identity-address')} info={shownAt('address')}>
         <DraftInput
           id="site-identity-address"
           value={textOf(identity.address)}
           limit={IDENTITY_LIMITS.address}
           quietCount
+          onDirty={hear.address}
           onCommit={(v) => onPatch({ address: v.trim() || null })}
         />
       </Field>
@@ -449,6 +562,8 @@ function IdentityFields({
         id="site-identity-telephone"
         label="Telephone"
         hint="With the country code"
+        footnote={contact('telephone')}
+        onText={hear.telephone}
         info={shownAt('telephone')}
         placeholder="+27 21 555 0134"
         value={identity.telephone}
@@ -460,6 +575,8 @@ function IdentityFields({
         key={key('email')}
         id="site-identity-email"
         label="Email"
+        footnote={contact('email')}
+        onText={hear.email}
         info={shownAt('email')}
         value={identity.email}
         check={(v) => refusalOf(checkEmail(v))}
@@ -487,13 +604,9 @@ function IdentityFields({
             key={key('hours')}
             id="site-identity-hours"
             label="Opening hours"
-            hint={
-              <>
-                One period per line
-                {clearingPeriods}
-              </>
-            }
-            onText={hearPeriods}
+            hint="One period per line"
+            footnote={clearing('openingHours')}
+            onText={hear.openingHours}
             info={['Days then hours, such as Mon-Fri 9am-5pm, Saturday 10:00-14:00 or Mo-Fr 09:00-17:00.', shownAt('openingHours')]
               .filter(Boolean)
               .join(' ')}
@@ -507,14 +620,7 @@ function IdentityFields({
           />
           <Field
             label="Hours note"
-            hint={
-              clearingNote || leftBehind.length ? (
-                <>
-                  {clearingNote}
-                  {leftBehind}
-                </>
-              ) : undefined
-            }
+            hint={clearing('hoursNote') || leftBehind('openingHours', 'site-identity-hours')}
             info={[
               'Shown with the opening hours, or on its own for a business with no fixed hours, such as By appointment only. Search engines read only the periods.',
               shownAt('openingHours')
@@ -528,7 +634,7 @@ function IdentityFields({
               value={textOf(identity.hoursNote)}
               limit={IDENTITY_LIMITS.hoursNote}
               quietCount
-              onDirty={hearNote}
+              onDirty={hear.hoursNote}
               onCommit={(v) => onPatch({ hoursNote: v.trim() || null })}
             />
           </Field>
@@ -890,6 +996,8 @@ function MultipleLanguages({ state, onPatch }: { state: ProjectState; onPatch: (
 export function SiteDetailsFields() {
   const snap = useStore((s) => s.snapshot);
   const shownPageId = useStore((s) => s.pageId);
+  // Publishing is the author's, on the project's own computer. (No role the author can view as has Site details.)
+  const publishes = useStore((s) => !isRemoteShell(s));
   const socialCrop = useCropWarning(snap?.state, snap?.state.site.socialImage);
   const faviconNote = useFaviconWarning(snap?.state, snap?.state.site.favicon);
   if (!snap) return null;
@@ -933,7 +1041,25 @@ export function SiteDetailsFields() {
           key={`url-${snap?.workspaceKey}`}
           id="site-public-url"
           label="Public URL"
-          hint={urlSinceExport ? 'Export again to include it' : siteMount(site) ? `Served from the ${siteMount(site)} folder` : undefined}
+          hint={
+            !site.baseUrl
+              ? publishes
+                ? NO_ADDRESS_YET
+                : NO_ADDRESS_YET_GUEST
+              : urlSinceExport
+                ? 'Export again to include it'
+                : siteMount(site)
+                  ? `Served from the ${siteMount(site)} folder`
+                  : undefined
+          }
+          // Always there, so saving a typed address as the press leaves the field never takes the button away first.
+          action={
+            publishes && (
+              <button type="button" className="link-btn" onClick={() => setState({ modal: { kind: 'export', tab: 'publish' } })}>
+                Go to Publish
+              </button>
+            )
+          }
           info={`${PUBLIC_URL_INFO}${urlSinceExport ? ' The website you last exported was built without it.' : ''}`}
           value={site.baseUrl}
           placeholder="https://example.com"

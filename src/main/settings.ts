@@ -1,7 +1,7 @@
 import { app } from 'electron';
 import { createHash } from 'node:crypto';
 import { promises as fs, statSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import type {
   AppSettings,
   DescriberRoute,
@@ -23,7 +23,10 @@ import {
   type ServiceCheck
 } from '@shared/siteorigin-ai';
 import { createSiteOriginSession, type SiteOriginSession } from './siteorigin-session';
+import { launchMode } from './headless-desktop';
 import { PROVIDER_LABELS } from '@shared/turn-model';
+import { isLocalStudent } from '@shared/ai-students';
+import { isEditorPrecision, isEditorPerformance, isEditorMemoryTarget } from '@shared/editor-models';
 import { isFrontierProvider, type AiRouting } from '@shared/ai-routing';
 import { isAutoCompactSetting, type AutoCompactSetting } from '@shared/context-usage';
 import { autoAltRoute, sameRoute } from '@shared/auto-alt';
@@ -96,9 +99,16 @@ const DEFAULTS: SettingsFile = {
       // Nothing changes until the author turns automatic routing on, and no request goes to a paid frontier model on its
       // own until they choose one for it (#3866).
       routing: 'fixed',
+      editorModel: null,
+      editorPrecision: 'q6',
+      editorPerformance: 'auto',
+      editorMemoryTarget: 0,
+      editorThinking: true,
       frontier: null,
       sendOnEnter: true,
-      setupAcknowledged: false,
+      // The first-run AI setup is offered until it is answered. A test's launch starts past it, so it never covers
+      // Welcome, unless the test is of the first run itself (SITEORIGIN_TEST_FIRST_RUN=1).
+      setupAcknowledged: launchMode(process.env, globalThis).automated && process.env.SITEORIGIN_TEST_FIRST_RUN !== '1',
       askToKeepChanges: false,
       // A conversation is compacted only when the author asks, until they choose a share of the window for it (#4543).
       autoCompact: null,
@@ -256,6 +266,11 @@ export async function loadSettings(): Promise<SettingsFile> {
     // A hand-edited file can hold any value; one that is not a usable size means automatic.
     cache.settings.ai.local.contextWindow = localContextWindow(cache.settings.ai.local.contextWindow);
     // Routing that is not one of its values is the default; a frontier that is not a frontier provider is none (#3866).
+    if (!isLocalStudent(cache.settings.ai.editorModel)) cache.settings.ai.editorModel = null;
+    if (!isEditorPrecision(cache.settings.ai.editorPrecision)) cache.settings.ai.editorPrecision = 'q6';
+    if (!isEditorPerformance(cache.settings.ai.editorPerformance)) cache.settings.ai.editorPerformance = 'auto';
+    if (!isEditorMemoryTarget(cache.settings.ai.editorMemoryTarget)) cache.settings.ai.editorMemoryTarget = 0;
+    cache.settings.ai.editorThinking = cache.settings.ai.editorThinking !== false;
     if (!isRouting(cache.settings.ai.routing)) cache.settings.ai.routing = DEFAULTS.settings.ai.routing;
     if (!isFrontierProvider(cache.settings.ai.frontier)) cache.settings.ai.frontier = null;
     // A share of the window that is not one Settings offers is no choice: a small window compacts at its default (#5306).
@@ -386,6 +401,11 @@ export function settingsPatch(raw: unknown): SettingsPatch {
     take(raw.ai, ai, 'enabled', bool);
     take(raw.ai, ai, 'provider', isProviderId);
     take(raw.ai, ai, 'routing', isRouting);
+    take(raw.ai, ai, 'editorModel', (v) => v === null || isLocalStudent(v));
+    take(raw.ai, ai, 'editorPrecision', isEditorPrecision);
+    take(raw.ai, ai, 'editorPerformance', isEditorPerformance);
+    take(raw.ai, ai, 'editorMemoryTarget', isEditorMemoryTarget);
+    take(raw.ai, ai, 'editorThinking', bool);
     take(raw.ai, ai, 'frontier', (v) => v === null || isFrontierProvider(v));
     take(raw.ai, ai, 'sendOnEnter', bool);
     take(raw.ai, ai, 'setupAcknowledged', bool);
@@ -882,6 +902,69 @@ export async function recentChoices(): Promise<RecentChoice[]> {
   );
 }
 
+/**
+ * The recent projects as the startup chat looks through them (#6720): Welcome's list, newest first, with what a project
+ * is found by (its name, and its brief's description while its folder is there) and nothing a card draws. A folder on a
+ * share that has stopped answering counts as missing, as the menus count it, so one silent share never holds up an answer.
+ */
+export async function recentsToFind() {
+  return lookupEntries((await loadSettings()).recents);
+}
+
+/** Only the isolated driver can opt into lookup for teaching. Check the whole set
+ * before reading any briefs. Never mix personal recents with fixture rows. */
+export async function recentsToTeach() {
+  const root = process.env.SITEORIGIN_WELCOME_PROJECTS;
+  if (!root) return [];
+  const profile = app.getPath('userData');
+  const workspace = join(dirname(profile), 'workspace');
+  if (
+    basename(profile) !== 'profile' ||
+    process.env.SITEORIGIN_HEADLESS !== '1' ||
+    process.env.SITEORIGIN_USER_DATA !== profile ||
+    process.env.SITEORIGIN_HOME !== workspace ||
+    root !== join(workspace, 'SiteOrigin') ||
+    canonicalDir(root) !== root
+  )
+    throw new Error('Welcome teaching requires an isolated workspace.');
+  const { recents } = await loadSettings();
+  if (!recents.every(({ dir }) => dirname(dir) === root && /^welcome-[0-9]+$/.test(basename(dir)) && canonicalDir(dir) === dir))
+    throw new Error('Unexpected project in the Welcome teaching workspace.');
+  return lookupEntries(recents);
+}
+
+async function lookupEntries(
+  recents: RecentEntry[]
+): Promise<{ dir: string; name: string; openedAt: string; pinned?: boolean; missing?: boolean; description?: string; unread?: boolean }[]> {
+  return Promise.all(
+    recents.map(async (r) => {
+      const missing = await recentUnavailable(r.dir);
+      // Its brief is waited for no longer than its folder was: a share that stops answering after it says it is there
+      // leaves the project found by its name alone.
+      const description = missing
+        ? ''
+        : await new Promise<string | null>((done) => {
+            const wait = setTimeout(() => done(null), RECENT_CHECK_MS);
+            wait.unref?.();
+            void briefDescription(r.dir).then((d) => {
+              clearTimeout(wait);
+              done(d);
+            });
+          });
+      return {
+        dir: r.dir,
+        name: r.name,
+        openedAt: r.openedAt,
+        ...(r.pinned === true ? { pinned: true } : {}),
+        ...(missing ? { missing: true } : {}),
+        ...(description ? { description } : {}),
+        // Not known: its brief didn't answer in time, so it may match words its name doesn't have.
+        ...(description === null ? { unread: true } : {})
+      };
+    })
+  );
+}
+
 export async function recents(): Promise<RecentProject[]> {
   const s = await loadSettings();
   // Only a pin given as one counts: a hand-edited file can hold anything.
@@ -1129,14 +1212,15 @@ export const isProviderId = (v: unknown): v is ProviderId => typeof v === 'strin
 const isRouting = (v: unknown): v is AiRouting => v === 'automatic' || v === 'fixed';
 /** The providers a key can be saved for: any other name the editor window sends is refused, never stored. */
 const KEY_PROVIDERS: readonly KeyProviderId[] = ['openai', 'anthropic', 'local'];
+type StoredKeyMap = Partial<Record<ProviderId, string>>;
 export const isKeyProviderId = (v: unknown): v is KeyProviderId =>
   typeof v === 'string' && (KEY_PROVIDERS as readonly string[]).includes(v);
 
 /**
- * The saved key of each known provider: anything else in the file (another name, a value that is not a key) is left out,
+ * The saved key of each known provider: anything else in the file is left out,
  * and a damaged file holds none. Keys that are there but locked or unreadable reject, so a save never replaces them.
  */
-async function readStoredKeys(): Promise<Partial<Record<ProviderId, string>>> {
+async function readStoredKeys(): Promise<StoredKeyMap> {
   const text = await readCredentialFile(credFile()).catch((e: unknown) =>
     Promise.reject(new Error(unreadableCredentials('Your API keys', e), { cause: e }))
   );
@@ -1146,7 +1230,7 @@ async function readStoredKeys(): Promise<Partial<Record<ProviderId, string>>> {
   } catch {
     return {};
   }
-  const keys: Partial<Record<ProviderId, string>> = {};
+  const keys: StoredKeyMap = {};
   if (!isRecord(stored)) return keys;
   for (const provider of KEY_PROVIDERS) {
     const key = Object.hasOwn(stored, provider) ? stored[provider] : undefined;
@@ -1257,12 +1341,15 @@ export async function providerStatuses(): Promise<ProviderStatus[]> {
   }
   const locked = keysProblem ? { keysProblem } : {};
   const { local, models } = (await loadSettings()).settings.ai;
-  // The free tier needs no key, so saved keys that can't be read say nothing about it. It can always be chosen; what
-  // it last showed (a test, a chat request) says whether it answered.
+  // The free tier needs no key, so saved keys that can't be read say nothing about it. Until the service opens it is
+  // listed as coming soon and can't be chosen; a development build pointed at a test service offers it. Once it is
+  // offered, what it last showed (a test, a chat request) says whether it answered.
+  const comingSoon = !siteOriginOverride();
   out.push({
     id: 'siteorigin',
     label: PROVIDER_LABELS.siteorigin,
-    configured: true,
+    configured: !comingSoon,
+    ...(comingSoon ? { comingSoon: true } : {}),
     source: null,
     storage: 'local-file',
     models: PROVIDER_MODELS.siteorigin,
@@ -1328,12 +1415,17 @@ export async function localEndpoint(ai?: AppSettings['ai']): Promise<LocalEndpoi
 let siteOriginCheck: ServiceCheck | undefined;
 let session: SiteOriginSession | null = null;
 
+/** A development build's test service for the tier, if one is named: the only way it is offered before it opens. */
+function siteOriginOverride(): string | null {
+  return (!app.isPackaged && serviceOrigin(process.env.SITEORIGIN_HOSTED_AI_URL)) || null;
+}
+
 /**
  * Where the tier is served: the production origin, or in a development build `SITEORIGIN_HOSTED_AI_URL` (an https
  * origin, or http on a loopback address for a fake server), as a test or a staging service needs.
  */
 export function siteOriginOrigin(): string {
-  return (!app.isPackaged && serviceOrigin(process.env.SITEORIGIN_HOSTED_AI_URL)) || SITEORIGIN_AI_ORIGIN;
+  return siteOriginOverride() || SITEORIGIN_AI_ORIGIN;
 }
 
 /** The app's session with the tier, made the first time it is needed; it asks the service for nothing until a request. */

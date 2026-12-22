@@ -1,4 +1,4 @@
-import { startingVariants, designLayers, selectedVariantStyles, designStyles } from '@shared/variants';
+import { axesOf, startingVariants, designLayers, selectedVariantStyles, designStyles } from '@shared/variants';
 import { structuralLooks, structuralResets } from '../../lib/structural-styles';
 import { propBindingSchema } from '@shared/bindings';
 import { useMemo } from 'react';
@@ -29,7 +29,10 @@ import type { EditOperation } from '@shared/ops';
 import { changedFromDesign, designOriginal } from '@engine/own-styles';
 import { instancesOf, entranceCapable } from '@engine/tree';
 import { stateActionRuns, wordsCapable } from '@engine/schema';
-import { previewedState } from '@shared/studio';
+import { previewedState, studioVariants } from '@shared/studio';
+import { BUTTONS, brokenLink } from '@generator/checks';
+import { resolveLink } from '@generator/resolve';
+import { NO_LINK_NOTE } from '../../lib/unlinked';
 import { styleWords, subjectWords, refTo, styleLabel, forLabel } from '../../lib/edit-label';
 import { useStore, getState, applyOps, setState, commitOps } from '../../store';
 import { layoutItems } from '../LayoutItems';
@@ -60,7 +63,7 @@ import { LivePreview } from '../InsertPanel';
 import { EntryFieldsSection } from '../EntryFields';
 import { LoopSourceControls } from '../CollectionListControls';
 import { newStyleProperty, MAX_PROPERTIES, variantStylable } from '../../lib/component-contract';
-import { elementKind, Header, LEVEL, Problem, Problems, Section, type Tokens } from './chrome';
+import { BrokenLink, elementKind, Header, LEVEL, Problems, Section, type Tokens } from './chrome';
 import {
   enclosingRepeat,
   focusImage,
@@ -78,6 +81,7 @@ import {
 import { SelectionActions, useVisibilityMenu, wrapMenu } from './selection-actions';
 import { focusName, revealContentField, selectAndFocus } from './reveal';
 import { EverywhereScope, PlacementRoleSection, styleLook } from './definition-parts';
+import { everyPlacement, lookName, lookReach, placementsReached, styleKeptOn } from '../../lib/component-reach';
 import { ColumnLayout, PartsButton } from './scopes';
 import { DesignContentSection, DesignTagField, folded } from './design-content';
 import { workingClickAction } from '@shared/button-actions';
@@ -191,6 +195,27 @@ export function DefinitionNodeInspector({
   const gridAreas = gridChild ? gridAreasAround(state, childRef, scope, look ?? undefined) : undefined;
   const gridParent = gridChild ? gridAround(state, childRef, look ?? undefined) : undefined;
   const orderedChild = isOrderedChild(state, childRef, scope, look ?? undefined);
+  // The options Component Studio's preview shows that the stylesheet writes after the styles being edited (#6873):
+  // every shown option's over the base design, a later choice's over an option. A property one sets is what the canvas
+  // shows whatever is set here, and the row says so. A placed component's own changes beat them all.
+  const previewOver = (() => {
+    if (!studioView || node.kind === 'instance') return undefined;
+    const shown = studioVariants(def, studioView, look ? { definitionId: def.id, ...look } : undefined);
+    const axes = axesOf(def);
+    const from = look ? axes.findIndex(([axis]) => axis === look.axis) + 1 : 0;
+    return axes.slice(from).flatMap(([axis, a]) => {
+      const styles = a.options[shown[axis]]?.styles?.[node.id];
+      return styles ? [{ name: lookName(def, { axis, variant: shown[axis] }), styles }] : [];
+    });
+  })();
+  // Who a style change here reaches in fact (#6873), property by property: component-reach's styleKeptOn. A component
+  // placed inside this design is styled through its own placement's layers, which Where it comes from traces.
+  const lookKey = look ? `${look.axis}:${look.variant}` : '';
+  const overriddenOn = useMemo(() => {
+    if (node.kind === 'instance') return undefined;
+    const [axis, variant] = lookKey ? lookKey.split(':') : [];
+    return styleKeptOn(state, def, node.id, lookKey ? { axis, variant } : null);
+  }, [state, def, node, lookKey]);
   const lookInherited = lookLayers ? cascadeStyles(lookLayers.filter((l) => l.styles !== lookOption!.styles?.[node.id])) : undefined;
   // The look's preview renders only while the Inspector is on screen: a hidden one would prepare it again on every change.
   const inspecting = useStore((s) => s.dockOpen && s.rightTab === 'inspect');
@@ -311,17 +336,22 @@ export function DefinitionNodeInspector({
   // A button with words and no destination in the design: the site leaves it out of every placement, unless it changes
   // the component's UI state (a tab, a toggle) or does something else when clicked, which makes it a real button.
   const fixedLink = node.kind === 'link' && !isBinding(node.link) ? (node.link as LinkValue | null | undefined) : undefined;
-  const designUnlinked =
+  const goesNowhere =
     node.kind === 'link' &&
     !isBinding(node.link) &&
     !stateActionRuns(def, node.stateAction, node.id) &&
     !workingClickAction(node) &&
-    (node.appearance === 'primary' || node.appearance === 'secondary') &&
-    typeof node.label === 'string' &&
-    !!node.label.trim() &&
-    (!fixedLink || fixedLink.type === 'none' || !fixedLink.target);
+    BUTTONS.has(String(node.appearance)) &&
+    (isBinding(node.label) || (typeof node.label === 'string' && !!node.label.trim())) &&
+    !resolveLink(fixedLink, { state });
+  const broken = goesNowhere && brokenLink(state, fixedLink);
   const itemWord = repeated ? (def.properties[repeated] as { itemLabel?: string } | undefined)?.itemLabel?.toLowerCase() : undefined;
   const placements = uses === 1 ? '1 placement' : `${uses} placements`;
+  // A look's own placements, of all of them: "Ink only, 1 of 2 placements".
+  const reach = look ? lookReach(state, def, look) : null;
+  const lookWords = reach ? `${lookName(def, look!)} only, ${placementsReached(reach.showing, reach.of, reach.maybe)}` : '';
+  // With choices, the base design's reach is said as every other line says it: "both placements".
+  const baseWords = uses > 1 ? everyPlacement(uses) : placements;
   // The design's parts, the whole design first, this one checked: across to another part without the overview.
   const rootId = def.tree?.rootIds[0];
   const designParts = [
@@ -397,10 +427,11 @@ export function DefinitionNodeInspector({
         <EverywhereScope
           state={state}
           def={def}
+          lookable={lookable}
           aside={
             // The same way down to Style a placement's header has: in a design, Style is below the contract's sections.
             (designParts.length > 1 || (node.kind !== 'repeat' && node.kind !== 'slot')) && (
-              <span className="insp-mini-row">
+              <>
                 {designParts.length > 1 && <PartsButton title={def.name} parts={designParts} />}
                 {node.kind !== 'repeat' && node.kind !== 'slot' && (
                   <Tooltip state="Go to Style">
@@ -410,17 +441,13 @@ export function DefinitionNodeInspector({
                     </button>
                   </Tooltip>
                 )}
-              </span>
+              </>
             )
           }
         />
       </Header>
-      <Problems>
-        {designUnlinked && (
-          <Problem onGo={() => revealContentField('def-content', 'link')} go="Choose a link">
-            <strong>Visitors won’t see this button.</strong> It has no link in the design, so no placement shows it.
-          </Problem>
-        )}
+      <Problems said={goesNowhere && !broken ? NO_LINK_NOTE : undefined}>
+        {broken && <BrokenLink onGo={() => revealContentField('def-content', 'link')} />}
       </Problems>
       {/* A collection loop in the design, and what its elements show of each entry. */}
       {node.kind === 'repeat' && isCollectionLoop(node) && (
@@ -429,7 +456,7 @@ export function DefinitionNodeInspector({
         </Section>
       )}
       <EntryFieldsSection state={state} owner={owner} node={node} />
-      <DesignContentSection state={state} def={def} node={node} />
+      <DesignContentSection state={state} def={def} node={node} noLink={goesNowhere && !broken} />
       {/* A component placed in the design: what it is given here, the same in every placement. */}
       {node.kind === 'instance' && placedDef && <NestedInputs state={state} def={def} node={node} placedDef={placedDef} />}
       {node.kind === 'instance' && placedDef && <NestedDesign state={state} def={def} node={node} placedDef={placedDef} />}
@@ -537,9 +564,10 @@ export function DefinitionNodeInspector({
           id="def-style"
           level={LEVEL}
           scope={[
-            look ? `${lookAxis!.label}: ${lookOption!.label}` : '',
+            // Who a style change reaches (#6873): an option's own placements, or every placement on the base design.
+            look ? lookWords : axesOf(def).length ? 'Base design' : '',
             repeated ? `${look ? 'every' : 'Every'} ${itemWord ?? 'item'}` : '',
-            placements
+            look ? '' : axesOf(def).length ? baseWords : placements
           ]
             .filter(Boolean)
             .join(', ')}
@@ -547,6 +575,7 @@ export function DefinitionNodeInspector({
           <StyleTargetField
             def={def}
             target={look}
+            previewOver={previewOver}
             disabledReason={lookable ? undefined : 'A look styles the elements inside this, not this itself.'}
           />
           {look ? (
@@ -568,6 +597,8 @@ export function DefinitionNodeInspector({
                 styles={lookOption!.styles?.[node.id]}
                 inherited={lookInherited}
                 layers={lookLayers}
+                previewOver={previewOver}
+                overriddenOn={overriddenOn}
                 wideColumns
                 tokens={tokens}
                 allowed={
@@ -575,6 +606,7 @@ export function DefinitionNodeInspector({
                     ? withRadiusCorners(placedDef?.parts.root?.styleControls ?? styleSetFor(node) ?? []).filter((c) => c !== 'parallax')
                     : styleSetFor(node)
                 }
+                textElement={node.kind === 'text'}
                 gridChild={gridChild}
                 gridAreas={gridAreas}
                 gridParent={gridParent}
@@ -704,11 +736,14 @@ export function DefinitionNodeInspector({
               layoutActions={node.kind === 'element' && ownRef && !several ? layoutItems(getState().snapshot, ownRef) : undefined}
               styles={changed}
               inherited={original}
+              previewOver={previewOver}
+              overriddenOn={overriddenOn}
               start={original ? undefined : node.startStyles}
               designSizesWin
               stored={node.styles}
               tokens={tokens}
               allowed={styleSetFor(node)}
+              textElement={node.kind === 'text'}
               ownStates={ownStatesOf(node)}
               gridChild={gridChild}
               gridAreas={gridAreas}

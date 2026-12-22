@@ -63,9 +63,13 @@ import {
   termNameKey
 } from '@shared/collections';
 import { instantMs } from '@shared/dates';
+import { resolveRedirects } from '@shared/redirects';
+import { holdingMode } from '@shared/site-visibility';
+import { addressKey } from '@shared/routes';
 import { archivePages } from '@shared/archives';
 import { syncedRefusal, type CollectionWriteGrant, type SchemaRemoval } from '@shared/collection-grant';
 import { effectiveMapping, sourceOfCollection } from '@shared/sources';
+import { publishedState } from '@engine/published-state';
 import { taxonomyFeedUses } from '@engine/terms';
 import {
   COLLECTION_LINK_PREFIX,
@@ -127,6 +131,9 @@ const GALLERY_PHOTO = z
   })
   .strict();
 type GalleryPhoto = z.infer<typeof GALLERY_PHOTO>;
+/** An individual picture can have a description specific to this entry or row. */
+const FIELD_IMAGE = GALLERY_PHOTO.pick({ assetId: true, alt: true, decorative: true });
+type FieldImage = z.infer<typeof FIELD_IMAGE>;
 /** A link field's value with how it opens (#1953): its address as a plain link value is written, a new tab, and what it says of a web address. */
 const LINK_OPTIONS = z
   .object({
@@ -150,7 +157,7 @@ const AUDIO_VALUE = z.union([
 ]);
 type AudioArg = z.infer<typeof AUDIO_VALUE>;
 /** One cell of a list row as a call sends it, read as the cell's type takes it (see entryValue); null keeps the cell as the row has it. */
-const CELL_VALUE = z.union([z.string().max(MAX_ENTRY_CHARS), z.number(), z.boolean(), LINK_OPTIONS, AUDIO_VALUE, z.null()]);
+const CELL_VALUE = z.union([z.string().max(MAX_ENTRY_CHARS), z.number(), z.boolean(), LINK_OPTIONS, FIELD_IMAGE, AUDIO_VALUE, z.null()]);
 /** One row of a list field as a call sends it: its ID to keep that row (its place and every cell not sent), and the cells to set. */
 const LIST_ROW = z
   .object({
@@ -180,11 +187,12 @@ const FIELD_VALUE = z.union([
   z.array(GALLERY_PHOTO).max(MAX_GALLERY_PHOTOS),
   z.array(LIST_ROW).max(MAX_LIST_FIELD_ROWS),
   LINK_OPTIONS,
+  FIELD_IMAGE,
   AUDIO_VALUE,
   z.null()
 ]);
 const VALUE_FORMAT =
-  'Each value as its field\'s type takes it: text, number or true/false; an enum field one of its options; a date "YYYY-MM-DD" ("" for none), or for a date field with time: true also "YYYY-MM-DDTHH:MM" (24-hour, the local time where it happens, no time zone); an image field a library image\'s assetId ("" for none; the one it shows, sent back, keeps its alt text); a link "https://…", a page route, "mailto:…", "tel:…", "entry:en_…", "collection:<ID>" (a category\'s or tag\'s archive "collection:<ID>/<grouping>/<termId>"), "/rss.xml" (the site\'s RSS feed) or "document:<assetId>", or { link, newTab? (not for a download), rel?, count? }; richtext Markdown; a reference an entry ID of its collection ("" for none), a list of them when it takes several; a gallery every photo in order, each { id?, assetId, alt?, caption? } ([] for none); a list field every row in order, each { id?, cells?: [{ field, value }] } with each cell\'s value as its own type takes it (a row sent with its id keeps its place and every cell not sent; one without an id is new; null for a cell keeps it; [] for no rows); an audio field a library recording\'s assetId or a recording\'s "https://…" address ("" for none), or { assetId } or { url } as values shows it, which the RSS feed carries as the entry\'s enclosure. null goes back to the field\'s default.';
+  'Each value as its field\'s type takes it: text, number or true/false; an enum field one of its options; a date "YYYY-MM-DD" ("" for none), or for a date field with time: true also "YYYY-MM-DDTHH:MM" (24-hour, the local time where it happens, no time zone); an image field a library image\'s assetId or { assetId, alt?, decorative? } ("" for none, the same picture keeps any omitted description and decorative flag); a link "https://…", a page route, "mailto:…", "tel:…", "entry:en_…", "collection:<ID>" (a category\'s or tag\'s archive "collection:<ID>/<grouping>/<termId>"), "/rss.xml" (the site\'s RSS feed) or "document:<assetId>", or { link, newTab? (not for a download), rel?, count? }; richtext Markdown; a reference an entry ID of its collection ("" for none), a list of them when it takes several; a gallery every photo in order, each { id?, assetId, alt?, caption? } ([] for none); a list field every row in order, each { id?, cells?: [{ field, value }] } with each cell\'s value as its own type takes it (a row sent with its id keeps its place and every cell not sent; one without an id is new; null for a cell keeps it; [] for no rows); an audio field a library recording\'s assetId or a recording\'s "https://…" address ("" for none), or { assetId } or { url } as values shows it, which the RSS feed carries as the entry\'s enclosure. null goes back to the field\'s default.';
 const entryId = z.string().min(1).max(40).describe('en_… from list_collection_entries.');
 const offset = z.number().int().min(0).optional().describe('Go on from the next a previous call returned.');
 
@@ -301,7 +309,14 @@ export const UPSERT_ENTRY_ARGS = z
       .describe(
         'true: it says nothing a visitor needs, so screen readers pass it over (alt=""), its alt text kept; false: described again.'
       ),
-    slug: z.string().min(1).max(400).optional().describe("Its address's last part; the old one keeps working."),
+    slug: z
+      .string()
+      .min(1)
+      .max(400)
+      .optional()
+      .describe(
+        "The last part of its page's address. The result gives its new route, if it has a page, and in oldAddresses those that still lead there: tell the author. Left out, a new title moves one never published that the old title gave."
+      ),
     socialImage: z.string().min(1).max(80).nullable().optional().describe('Sharing image assetId; null resets.'),
     canonical: z.string().max(CANONICAL_URL_MAX).optional().describe('https://… of the original. "" resets.'),
     noindex: z.boolean().optional().describe('Ask search engines not to list it.'),
@@ -394,14 +409,14 @@ export const READ_ENTRY_DESCRIPTION =
 export const READ_ENTRY_BRIEF =
   "Its details, and its text as Markdown a part at a time, with blocks (number, start, end, hash): offset=next until next is null, before rewriting it whole. A clipped value: field, the same way (a list's rows too: offset=next, limit). editorOnly: leave it out.";
 export const UPSERT_ENTRY_DESCRIPTION = `Create a draft entry of a collection (a blog post, a team member), or change one by its entryId: only the fields given change, the rest stays as it is. categories files it under categories by name, adding any the collection lacks, and terms under the terms of its other groupings, by name too. values sets its custom fields (read_project collections lists them); featuredImage is its picture; seoTitle and seoDescription are what search results show. ${BODY_FORMAT} Send body only to rewrite the whole text, after reading all of it. ${BLOCK_EDIT_FORMAT} action "delete" with collectionId and entryId alone deletes that entry, which is refused while anything links to it. A collection synced from an external source (readOnly) cannot be written.`;
-export const UPSERT_ENTRY_BRIEF = `Only the fields given change. categories and terms by name; values for custom fields. ${BODY_FORMAT} Send body only after reading all the text; blockEdit (block, hash, revision, text) changes one block alone, pictureEdit (block, hash, revision, alt, caption, decorative) one picture. action "delete" with only collectionId and entryId deletes it. Never for a readOnly collection.`;
+export const UPSERT_ENTRY_BRIEF = `Only the fields given change. categories and terms by name; values for custom fields. slug changes its page's address: say the result's new route, and any oldAddresses that still lead there. ${BODY_FORMAT} Send body only after reading all the text; blockEdit (block, hash, revision, text) changes one block alone, pictureEdit (block, hash, revision, alt, caption, decorative) one picture. action "delete" with only collectionId and entryId deletes it. Never for a readOnly collection.`;
 /** The same tool in a run limited to one post, which may not create an entry or add a category (scope.ts). */
 const PINNED_CATEGORIES =
   'Category names the collection already has; replaces its categories, [] removes them. A new category is more than this request may change: ask to widen the scope first.';
 const PINNED_TERMS =
   'Terms its other groupings already have, by name: each grouping given replaces its terms. A new term is more than this request may change: ask to widen the scope first.';
-export const UPSERT_PINNED_ENTRY_DESCRIPTION = `Change this entry: only the fields given change, the rest stays as it is. categories files it under categories its collection already has, by name. ${BODY_FORMAT} Send body only to rewrite the whole text, after reading all of it. ${BLOCK_EDIT_FORMAT}`;
-export const UPSERT_PINNED_ENTRY_BRIEF = `Only the fields given change; categories only by names the collection has. ${BODY_FORMAT} Send body only after reading all the text; blockEdit (block, hash, revision, text) changes one block alone, pictureEdit (block, hash, revision, alt, caption, decorative) one picture.`;
+export const UPSERT_PINNED_ENTRY_DESCRIPTION = `Change this entry: only the fields given change, the rest stays as it is. categories files it under categories its collection already has, by name. slug changes its page's address. ${BODY_FORMAT} Send body only to rewrite the whole text, after reading all of it. ${BLOCK_EDIT_FORMAT}`;
+export const UPSERT_PINNED_ENTRY_BRIEF = `Only the fields given change; categories only by names the collection has. slug changes its page's address: say the result's new route, and any oldAddresses that still lead there. ${BODY_FORMAT} Send body only after reading all the text; blockEdit (block, hash, revision, text) changes one block alone, pictureEdit (block, hash, revision, alt, caption, decorative) one picture.`;
 
 /** The collection a call names, with its IDs listed when there is none. */
 function collectionFor(state: ProjectState, id: string): { collection: Collection } | { error: FieldIssue } {
@@ -521,18 +536,18 @@ function linkAddress(l: LinkValue, pages: ProjectState['pages']): string | null 
 function listRowShown(
   schema: ListFieldSchema,
   row: ListItem,
-  pages: ProjectState['pages']
+  state: ProjectState
 ): { id: string; cells: Array<{ field: string; value: unknown; clipped?: true; editorOnly?: true }> } {
   const cells = Object.entries(schema.fields)
     .filter(([, cell]) => !!cell && typeof cell === 'object')
     .map(([field, cell]) => {
       const v = row[field] as CollectionFieldValue;
-      const text = cell.type === 'string' || cell.type === 'richtext' ? valueText(cell, v, pages) : null;
+      const text = cell.type === 'string' || cell.type === 'richtext' ? valueText(cell, v, state.pages) : null;
       if (text !== null)
         return text.length > LIST_CELL_CHARS
           ? { field, value: `${text.slice(0, LIST_CELL_CHARS)}…`, clipped: true as const }
           : { field, value: text };
-      const { clipped: _c, total: _t, ...shown } = valueShown(cell, v, pages);
+      const { clipped: _c, total: _t, ...shown } = valueShown(cell, v, state);
       return { field, ...shown };
     });
   return { id: row.id, cells };
@@ -542,13 +557,13 @@ function listRowShown(
 function valueShown(
   schema: CollectionFieldSchema,
   v: CollectionFieldValue,
-  pages: ProjectState['pages']
+  state: ProjectState
 ): { value: unknown; clipped?: true; editorOnly?: true; total?: number } {
   // A gallery's photos in order, each by its ID, so a call sending them back edits or moves the ones it names.
   // A long one is shown in part (its first photos whole), and read whole with field.
   // A list field's rows in order, each by its ID with its cells, as many whole rows as fit; its count says how many it has.
   if (schema.type === 'list') {
-    const rows = listFieldRows(schema, v).map((r) => listRowShown(schema, r, pages));
+    const rows = listFieldRows(schema, v).map((r) => listRowShown(schema, r, state));
     let shown = rows;
     while (shown.length && JSON.stringify(shown).length > LIST_CHARS) shown = shown.slice(0, -1);
     return shown.length < rows.length ? { value: shown, total: rows.length, clipped: true } : { value: shown, total: rows.length };
@@ -565,16 +580,23 @@ function valueShown(
     while (shown.length > 1 && JSON.stringify(shown).length > GALLERY_CHARS) shown = shown.slice(0, -1);
     return shown.length < photos.length ? { value: shown, clipped: true } : { value: photos };
   }
-  // An image by its asset ID ("" for one emptied on purpose); written back as read, it keeps its alt text as it is.
-  if (schema.type === 'image') return { value: v && typeof v === 'object' && 'assetId' in v ? (v.assetId ?? '') : null };
+  // An ID alone can reproduce the library default. Return the full description for a local
+  // override (even a deliberate blank) so an author can inspect or reuse it in another entry.
+  if (schema.type === 'image') {
+    if (!v || typeof v !== 'object' || !('assetId' in v)) return { value: null };
+    if (!v.assetId) return { value: '' };
+    if ('alt' in v && (v.decorative || v.alt !== (state.assets.assets[v.assetId]?.altSuggestion ?? '')))
+      return { value: { assetId: v.assetId, alt: v.alt, ...(v.decorative ? { decorative: true } : {}) } };
+    return { value: v.assetId };
+  }
   // A long list of entries is shown in part, and read whole with field.
   if (schema.type === 'reference' && Array.isArray(v) && v.length > REFERENCES_SHOWN)
     return { value: v.slice(0, REFERENCES_SHOWN), clipped: true };
   if (schema.type === 'link') {
-    const shown = linkShown(v, pages);
+    const shown = linkShown(v, state.pages);
     return shown === null ? { value: null, editorOnly: true } : { value: shown };
   }
-  const text = valueText(schema, v, pages);
+  const text = valueText(schema, v, state.pages);
   if (text !== null && text.length > VALUE_CHARS) return { value: `${text.slice(0, VALUE_CHARS)}…`, clipped: true };
   return { value: text ?? v };
 }
@@ -583,9 +605,9 @@ function valueShown(
 function valueShownWhole(
   schema: CollectionFieldSchema,
   v: CollectionFieldValue,
-  pages: ProjectState['pages']
+  state: ProjectState
 ): { value: unknown; editorOnly?: true; total?: number } {
-  if (schema.type === 'list') return { value: listFieldRows(schema, v).map((r) => listRowShown(schema, r, pages)) };
+  if (schema.type === 'list') return { value: listFieldRows(schema, v).map((r) => listRowShown(schema, r, state)) };
   if (schema.type === 'reference') return { value: v };
   if (schema.type === 'gallery')
     return {
@@ -597,7 +619,7 @@ function valueShownWhole(
         ...(r.caption ? { caption: r.caption } : {})
       }))
     };
-  const { clipped: _c, ...shown } = valueShown(schema, v, pages);
+  const { clipped: _c, ...shown } = valueShown(schema, v, state);
   return shown;
 }
 
@@ -605,13 +627,13 @@ function valueShownWhole(
 function entryValues(
   collection: Collection,
   entry: EntryDoc,
-  pages: ProjectState['pages']
+  state: ProjectState
 ): Array<{ field: string; value: unknown; clipped?: true; editorOnly?: true; total?: number }> {
   const fields = collection.settings.fields ?? {};
   const values = entry.values && typeof entry.values === 'object' ? entry.values : {};
   return Object.keys(fields)
     .filter((f) => Object.hasOwn(values, f) && !!fields[f] && typeof fields[f] === 'object')
-    .map((field) => ({ field, ...valueShown(fields[field], values[field], pages) }));
+    .map((field) => ({ field, ...valueShown(fields[field], values[field], state) }));
 }
 
 /**
@@ -780,7 +802,7 @@ export function runReadEntry(args: ReadEntryArgs, host: ToolHost): ToolOutcome {
       );
     // A gallery a few photos at a time, and a list a few rows, each part whole photos or rows, so one with long words is read to its end.
     if (schema.type === 'gallery' || schema.type === 'list') {
-      const items = (valueShownWhole(schema, stored as CollectionFieldValue, state.pages).value as unknown[]) ?? [];
+      const items = (valueShownWhole(schema, stored as CollectionFieldValue, state).value as unknown[]) ?? [];
       const start = Math.min(args.offset ?? 0, items.length);
       const room = schema.type === 'list' ? LIST_PART_CHARS : GALLERY_PART_CHARS;
       let end = start;
@@ -816,7 +838,7 @@ export function runReadEntry(args: ReadEntryArgs, host: ToolHost): ToolOutcome {
           entryId: entry.id,
           field: args.field,
           type: schema.type,
-          ...valueShownWhole(schema, stored as CollectionFieldValue, state.pages)
+          ...valueShownWhole(schema, stored as CollectionFieldValue, state)
         }
       };
     const at = textPart(whole, args.offset ?? 0, ENTRY_PART_CHARS);
@@ -876,7 +898,7 @@ export function runReadEntry(args: ReadEntryArgs, host: ToolHost): ToolOutcome {
                   )
                 }
               : {}),
-            ...(entryValues(collection, entry, state.pages).length ? { values: entryValues(collection, entry, state.pages) } : {}),
+            ...(entryValues(collection, entry, state).length ? { values: entryValues(collection, entry, state) } : {}),
             ...(entryRoute(collection, entry) !== undefined ? { route: entryRoute(collection, entry) } : {}),
             // What its page is about for search engines, and whether that is its own choice rather than its collection's.
             structuredType: entryType(collection.settings, entry),
@@ -1119,7 +1141,7 @@ function termsValue(
 function entryValue(
   field: string,
   schema: CollectionFieldSchema,
-  v: string | number | boolean | string[] | GalleryPhoto[] | ListRowArg[] | LinkOptions | AudioArg | null,
+  v: string | number | boolean | string[] | GalleryPhoto[] | ListRowArg[] | LinkOptions | FieldImage | AudioArg | null,
   issues: FieldIssue[],
   at: string,
   stored?: CollectionFieldValue,
@@ -1133,20 +1155,30 @@ function entryValue(
     );
   if (v === null) return null;
   const library = state?.assets.assets;
-  // Only a link field takes a link's options, and only an audio field a recording's { assetId } or { url }.
-  if (v && typeof v === 'object' && !Array.isArray(v)) {
-    const recording = 'assetId' in v || 'url' in v;
-    if (schema.type === 'audio' && recording) return v;
-    if (schema.type !== 'link' || recording)
-      return (
-        issues.push({
-          field: at,
-          message: `“${field}” is a ${schema.type} field: ${recording ? "{ assetId } or { url } is an audio field's value" : "{ link, newTab?, rel?, count? } is a link field's value"}`
-        }),
-        undefined
-      );
-  }
   const wrong = (wants: string) => (issues.push({ field: at, message: `“${field}” is a ${schema.type} field: ${wants}` }), undefined);
+  if (typeof v === 'object' && !Array.isArray(v)) {
+    if (schema.type === 'image' && 'assetId' in v) {
+      const id = v.assetId.trim();
+      if (!id) return wrong('send a nonempty library assetId or "" for no picture');
+      const photo: FieldImage = v;
+      const kept =
+        stored &&
+        typeof stored === 'object' &&
+        'assetId' in stored &&
+        'alt' in stored &&
+        stored.assetId === id &&
+        library?.[id]?.kind === 'image'
+          ? stored
+          : undefined;
+      const alt = photo.alt ?? kept?.alt ?? library?.[id]?.altSuggestion ?? '';
+      const decorative = photo.decorative ?? kept?.decorative;
+      return { assetId: id, alt, ...(decorative ? { decorative: true } : {}) };
+    }
+    if (schema.type === 'audio' && AUDIO_VALUE.safeParse(v).success) return v;
+    if ('assetId' in v || 'url' in v)
+      return wrong('send { assetId, alt?, decorative? } only for an image or { assetId } or { url } for audio');
+    if (schema.type !== 'link') return wrong("{ link, newTab?, rel?, count? } is a link field's value");
+  }
   switch (schema.type) {
     case 'number':
       return typeof v === 'number' && Number.isFinite(v) ? v : wrong('send a number');
@@ -1631,6 +1663,8 @@ export async function runUpsertEntry(args: UpsertEntryArgs, host: ToolHost, call
       ? { type: 'entry.update', collectionId: collection.settings.id, entryId: entry.id, ...fields }
       : { type: 'entry.create', collectionId: collection.settings.id, title: fields.title, ...fields }) as EditOperation
   ];
+  // The address it has now, which a new slug makes it leave.
+  const left = entry ? entryRoute(collection, entry) : undefined;
   const noun = entryNounLower(collection);
   const label = entry
     ? `Edit ${noun} “${String(fields.title ?? entry.title).slice(0, 60)}”`
@@ -1651,6 +1685,10 @@ export async function runUpsertEntry(args: UpsertEntryArgs, host: ToolHost, call
         : undefined
     );
   const written = (res.results?.at(-1) ?? {}) as { entryId?: string; slug?: string; route?: string };
+  const oldAddresses =
+    entry && left !== undefined && written.route !== undefined && written.route !== left
+      ? oldAddressesOf(host.state(), entry.id, left)
+      : [];
   const added = (taxonomyId: string) => (terms?.create ?? []).filter((t) => t.taxonomyId === taxonomyId).map((t) => t.label);
   const addedTerms = Object.fromEntries(
     [...new Set((terms?.create ?? []).map((t) => t.taxonomyId))].filter((t) => t !== 'categories').map((t) => [t, added(t)])
@@ -1667,6 +1705,9 @@ export async function runUpsertEntry(args: UpsertEntryArgs, host: ToolHost, call
       entryId: written.entryId ?? entry?.id,
       ...(written.slug ? { slug: written.slug } : {}),
       ...(written.route ? { route: written.route } : {}),
+      // Where it was, when the edit moved it: a new title moves an address no export delivered (#6936), to say so.
+      ...(left !== undefined && written.route !== undefined && written.route !== left ? { movedFrom: left } : {}),
+      ...(oldAddresses.length ? { oldAddresses } : {}),
       ...(added('categories').length ? { addedCategories: added('categories') } : {}),
       ...(Object.keys(addedTerms).length ? { addedTerms } : {}),
       // The block as it is now: the entry's other blocks keep the number and hash they were read with, at this revision.
@@ -1720,6 +1761,26 @@ async function deleteEntry(args: UpsertEntryArgs, collection: Collection, host: 
   };
 }
 
+/** The most old addresses a result names: the rest lead to the entry all the same. */
+const MAX_OLD_ADDRESSES = 5;
+
+/**
+ * The old addresses that send visitors to an entry whose address a call has just changed from `left` (#6922), as the
+ * website has them, the one it left first. Read from the redirects themselves, since the address it left is kept only
+ * when visitors could have reached it there, and may lead somewhere else now (an imported one that waited for it). None
+ * for a draft, which the website has no page for, nor while the site shows only its holding page: the addresses are
+ * kept for when it opens, and none works until then.
+ */
+function oldAddressesOf(state: ProjectState, entryId: string, left: string): string[] {
+  if (holdingMode(state.site)) return [];
+  const leading = resolveRedirects(publishedState(state), 'website')
+    .live.filter((r) => r.entry?.entry.id === entryId)
+    .map((r) => r.from)
+    .reverse();
+  const first = leading.filter((from) => addressKey(from) === addressKey(left));
+  return [...first, ...leading.filter((from) => !first.includes(from))].slice(0, MAX_OLD_ADDRESSES);
+}
+
 const schemaOf = (args: z.ZodType): JsonSchema & { properties: Record<string, unknown>; required?: string[] } => {
   const schema = z.toJSONSchema(args, { unrepresentable: 'any', io: 'input' }) as JsonSchema & {
     properties: Record<string, unknown>;
@@ -1767,9 +1828,7 @@ export function collectionToolSchemas(
     upsert.required = [...new Set([...(upsert.required ?? []), 'entryId'])];
     upsert.properties.categories = { ...(upsert.properties.categories as object), description: PINNED_CATEGORIES };
     upsert.properties.terms = { ...(upsert.properties.terms as object), description: PINNED_TERMS };
-    // A new address reaches the site's addresses: more than the post, so the pinned write has none to send.
-    delete upsert.properties.slug;
-    // So does a link to a translation, which writes the other version too.
+    // A link to a translation writes the other version too: more than the post, so the pinned write has none to send.
     delete upsert.properties.translationOf;
   }
   return { list, read, upsert };
@@ -1779,11 +1838,18 @@ export function collectionToolSchemas(
 // define_collection (#679): a collection's shape, made or changed in one call
 // ---------------------------------------------------------------------------
 
+const NUMBER_RANGE = z
+  .object({ min: z.number().optional(), max: z.number().optional() })
+  .strict()
+  .optional()
+  .describe('New number field only. Set one or both inclusive limits. Leave out for an unrestricted number.');
+
 /** One cell of a list field's rows as define_collection takes it: a single value, never a list inside a list. */
 const LIST_CELL = z
   .object({
     name: z.string().min(1).max(40).describe('Stable camelCase name of the cell ("question", "price"): what a row\'s cells call it.'),
     type: z.enum(LIST_FIELD_CELL_TYPES),
+    numberRange: NUMBER_RANGE,
     label: z.string().min(1).max(80).optional().describe('What the author reads. Defaults to the name.'),
     options: z.array(z.string().min(1).max(60)).min(1).max(50).optional().describe('enum only: its choices, in order.'),
     required: z.boolean().optional().describe('Every row must fill it in. A new cell is never required while rows exist.')
@@ -1804,6 +1870,7 @@ const FIELD_ROW = z
       .optional()
       .describe('reference only: the ID of the collection whose entries it names (this one, or another).'),
     multiple: z.boolean().optional().describe('reference only: a list of entries rather than one.'),
+    numberRange: NUMBER_RANGE,
     time: z
       .boolean()
       .optional()
@@ -1989,6 +2056,22 @@ const withOptions = (have: Array<{ value: string; label: string }>, added: strin
   ];
 };
 
+function checkNumberRange(
+  row: { type: string; numberRange?: z.infer<typeof NUMBER_RANGE> },
+  was: { type: string; min?: number; max?: number } | undefined,
+  issues: FieldIssue[],
+  at: string
+) {
+  if (row.numberRange) {
+    const { min, max } = row.numberRange;
+    const field = `${at}.numberRange`;
+    if (row.type !== 'number') issues.push({ field, message: 'only a number field takes numberRange' });
+    else if (min === undefined && max === undefined) issues.push({ field, message: 'give a minimum, a maximum or both' });
+    else if (was?.type === 'number' && ((min !== undefined && min !== was.min) || (max !== undefined && max !== was.max)))
+      issues.push({ field, message: 'the limits of an existing number field stay as they are here. Change them in collection settings' });
+  }
+}
+
 /** A new cell of a list field as collection.create and collection.update take it. */
 function newCell(cell: ListCellArg, issues: FieldIssue[], at: string): Record<string, unknown> {
   if (cell.options !== undefined && cell.type !== 'enum') issues.push({ field: `${at}.options`, message: 'only an enum cell has options' });
@@ -1997,6 +2080,7 @@ function newCell(cell: ListCellArg, issues: FieldIssue[], at: string): Record<st
     type: cell.type,
     label: cell.label?.trim() || cell.name.trim(),
     ...(cell.type === 'enum' ? { options: (cell.options ?? []).map((v) => ({ value: v.trim(), label: v.trim() })) } : {}),
+    ...(cell.type === 'number' ? cell.numberRange : {}),
     ...(cell.required ? { required: true } : {})
   };
 }
@@ -2019,6 +2103,7 @@ function listCells(
     }
     named.add(name);
     const was = have && Object.hasOwn(have, name) ? have[name] : undefined;
+    checkNumberRange(cell, was, issues, here);
     if (!was) {
       out[name] = newCell({ ...cell, name }, issues, here);
       continue;
@@ -2052,17 +2137,17 @@ function fieldSchema(
 ): Record<string, unknown> | null {
   if (row.options !== undefined && row.type !== 'enum') issues.push({ field: `${at}.options`, message: 'only an enum field has options' });
   if (row.time !== undefined && row.type !== 'date') issues.push({ field: `${at}.time`, message: 'only a date field has a time of day' });
-  if ((row.collection !== undefined || row.multiple !== undefined) && row.type !== 'reference')
-    issues.push({ field: `${at}.collection`, message: 'only a reference field names a collection' });
-  if (
-    (row.itemLabel !== undefined ||
-      row.titleField !== undefined ||
-      row.min !== undefined ||
-      row.max !== undefined ||
-      row.cells !== undefined) &&
-    row.type !== 'list'
-  )
-    issues.push({ field: `${at}.cells`, message: 'only a list field has itemLabel, titleField, min, max and cells' });
+  checkNumberRange(row, was, issues, at);
+  if (row.type !== 'reference') {
+    if (row.collection !== undefined) issues.push({ field: `${at}.collection`, message: 'only a reference field names a collection' });
+    if (row.multiple !== undefined)
+      issues.push({ field: `${at}.multiple`, message: 'omit multiple entirely unless this is a reference field' });
+  }
+  if (row.type !== 'list') {
+    for (const key of ['itemLabel', 'titleField', 'min', 'max', 'cells'] as const)
+      if (row[key] !== undefined)
+        issues.push({ field: `${at}.${key}`, message: 'only a list field has itemLabel, titleField, min, max and cells' });
+  }
   if (!was) {
     if (row.type === 'enum' && !row.options?.length) issues.push({ field: `${at}.options`, message: 'an enum field needs its options' });
     if (row.type === 'reference' && !row.collection)
@@ -2078,6 +2163,7 @@ function fieldSchema(
       ...(row.type === 'enum' ? { options: (row.options ?? []).map((v) => ({ value: v.trim(), label: v.trim() })) } : {}),
       ...(row.type === 'reference' ? { collection: row.collection, ...(row.multiple ? { multiple: true } : {}) } : {}),
       ...(row.type === 'date' && row.time ? { time: true } : {}),
+      ...(row.type === 'number' ? row.numberRange : {}),
       ...(row.type === 'list'
         ? {
             fields: listCells(row.cells ?? [], undefined, issues, at),
@@ -2094,15 +2180,20 @@ function fieldSchema(
     issues.push({ field: `${at}.type`, message: `“${row.name}” is a ${was.type} field, and its type stays: add a new field instead` });
     return null;
   }
-  if (
-    was.type === 'reference' &&
-    ((row.collection !== undefined && row.collection !== was.collection) || (row.multiple !== undefined && row.multiple !== !!was.multiple))
-  ) {
-    issues.push({
-      field: `${at}.collection`,
-      message: `“${row.name}” names entries of ${was.collection}${was.multiple ? ', several at a time' : ''}, and that stays: add a new field instead`
-    });
-    return null;
+  if (was.type === 'reference') {
+    const changedCollection = row.collection !== undefined && row.collection !== was.collection;
+    const changedMultiple = row.multiple !== undefined && row.multiple !== !!was.multiple;
+    if (changedCollection)
+      issues.push({
+        field: `${at}.collection`,
+        message: `“${row.name}” names entries of ${was.collection}. Add a new field to change the collection`
+      });
+    if (changedMultiple)
+      issues.push({
+        field: `${at}.multiple`,
+        message: `“${row.name}” takes ${was.multiple ? 'several entries' : 'one entry'} at a time. Add a new field to change this`
+      });
+    if (changedCollection || changedMultiple) return null;
   }
   // Whether a saved date includes a time is the author's to change, in the collection's settings, where entries are seen.
   if (was.type === 'date' && row.time !== undefined && row.time !== !!was.time) {

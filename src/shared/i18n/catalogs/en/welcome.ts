@@ -2,8 +2,9 @@ import type { SiteType } from '@catalogue/content';
 import type { Catalog } from '../../types';
 
 /**
- * Welcome: its ways to start or open a project, and its list of recent projects (Welcome.tsx), what its assistant does
- * in Studio Help (`finder.help.*`, startup-chat-view.ts), and the label of each kind of site a site kit is for
+ * Welcome: its ways to start or open a project, and its list of recent projects (Welcome.tsx), its AI panel's words
+ * (`finder.*`, StartupFinder.tsx) with what its assistant does in Studio Help and among the recent projects
+ * (`finder.help.*`, `finder.projects.*`, startup-chat-view.ts), and the label of each kind of site a site kit is for
  * (`siteType.<id>`, one for every ID of SITE_TYPES in catalogue/content.ts), with the words a search finds a kind by
  * beyond its label (`siteTypeSearch.<id>`), where its label sums them up.
  */
@@ -18,7 +19,7 @@ export default {
   'groups.import': 'Import',
   'actions.themesNew': 'New',
   'actions.themesNewHint': 'New theme designs since you last looked',
-  'actions.findDesign': 'Find a theme with AI',
+  'actions.askAi': 'Ask AI',
   'actions.wordpress': 'Start from a WordPress site…',
   'actions.wordpressHint': 'Bring its posts and pages into a new project',
   'actions.open': 'Open project…',
@@ -77,8 +78,7 @@ export default {
   },
   'hero.pitchThemes': {
     one: 'Preview {count} design from {themes} themes, then edit your site right on the page. No\u00a0code\u00a0needed, and the site is yours\u00a0to\u00a0keep.',
-    other:
-      'Preview any of {count} designs from {themes} themes, then edit your site right on the page. No\u00a0code\u00a0needed, and the site is yours\u00a0to\u00a0keep.'
+    other: 'Preview any of {count} designs from {themes} themes, each a ready-made site from its theme that you edit on the\u00a0page.'
   },
   'hero.pitch':
     'Start with a ready-made design and edit it right on the page. No\u00a0code\u00a0needed. The site is yours\u00a0to\u00a0keep.',
@@ -103,10 +103,31 @@ export default {
   'designs.viewAll': 'View all designs',
   'designs.preview': 'Preview',
   'designs.opensPreview': 'Opens its preview.',
+  'designs.previous': 'Previous design',
+  'designs.next': 'Next design',
+  'designs.place': '{position} of {total}',
+  'designs.position': 'Design {position} of {total}',
+  'designs.stepped': '{design} from {theme}, design {position} of {total}',
   'finder.help.searching': 'Searching Help',
   'finder.help.searched': 'Searched Help',
   'finder.help.reading': 'Reading Help',
   'finder.help.read': 'Read Help',
+  'finder.title': 'Ask AI',
+  'finder.emptyHeading': 'What would you like to do?',
+  'finder.designDetail': 'Describe the site you want to find a theme, or ask me to open a recent project.',
+  'finder.refine': 'Refine your search or ask about a recent project',
+  'finder.emptyDetail': 'Find a theme for a new site, get help with Studio, or open one of your recent projects.',
+  'finder.setupTitle': 'Find a design with AI',
+  'finder.setupDetail': 'Describe your site and AI suggests designs to start from. Finding designs uses your own API key.',
+  'finder.setupDetailLocal': 'Studio One helps you edit a project once it’s open. Finding designs here uses your own API key.',
+  'finder.connectDetail': 'Connect a model to help you choose a theme.',
+  'finder.composer': 'Message the AI',
+  'finder.placeholder': 'Ask for a theme, help, or a project to open',
+  'finder.projects.searching': 'Looking through your projects',
+  'finder.projects.searched': 'Looked through your projects',
+  'finder.projects.label': 'Projects found',
+  'finder.projects.open': 'Open {name}',
+  'finder.projects.unavailable': 'That project isn’t on your recent projects now, or its folder is missing.',
   'siteType.business': 'Business and services',
   'siteType.portfolio': 'Portfolio and creative work',
   'siteType.publication': 'Blog and publication',
@@ -117,5 +138,14 @@ export default {
   'siteType.product': 'Product and app',
   'siteType.other': 'Other',
   // The words a search still finds the kind by that its label sums up: a café or restaurant is a place to eat.
-  'siteTypeSearch.hospitality': 'Restaurants, cafés and venues'
+  'siteTypeSearch.hospitality': 'Restaurants, cafés and venues',
+  'foot.help': 'Studio Help',
+  'designs.searchPlaceholder': { one: 'Search 1 design…', other: 'Search {count} designs…' },
+  'designs.searchLabel': 'Search designs',
+  'designs.clearSearch': 'Clear design search',
+  'designs.filterTypeLabel': 'Filter by site type',
+  'designs.allSiteTypes': 'All site types',
+  'designs.noMatches': 'No designs match your filter.',
+  'designs.showAll': 'Show all designs',
+  'designs.matchStatus': { one: '1 design matches.', other: '{count} designs match.' }
 } as const satisfies Catalog & Record<`siteType.${SiteType}`, string>;

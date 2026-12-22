@@ -112,6 +112,10 @@ interface ReadInfo {
   /** read_collection_entry and list_collection_entries: the collection, and the entry, it read. */
   collectionId?: string;
   entryId?: string;
+  /** A catalogue slice or a repeatable page of project warnings. Keep the initial review. */
+  pagedEvidence?: boolean;
+  /** A standalone list of components or tokens, or a sample outside the project. */
+  deviceLookup?: boolean;
   /** One chunk of a long post's body. Whole posts and custom fields stay together. */
   postChunk?: boolean;
   /** inspect_layout: the elements it was narrowed to (see layoutScope), absent for a check of the whole page. */
@@ -119,6 +123,9 @@ interface ReadInfo {
   /** read_attached_file and a part of a web page: what of it was returned, from the first character or item to just past the last. */
   range?: [number, number];
 }
+
+/** ID lists needed by page.create, pattern.insert and theme.applyVariation in a compact request. */
+export const THEME_SECTIONS = ['pageLayouts', 'patterns', 'styleVariations'] as const;
 
 /** What read_project adds to the summary on request; pages and the shared header and footer come with every read. */
 export const PROJECT_SECTIONS = [
@@ -130,7 +137,8 @@ export const PROJECT_SECTIONS = [
   'siteCode',
   'visitorText',
   'tasks',
-  'pageIndex'
+  'pageIndex',
+  ...THEME_SECTIONS
 ] as const;
 const PROJECT_EXTRAS: readonly string[] = PROJECT_SECTIONS;
 
@@ -187,11 +195,45 @@ function describeRead(item: Extract<CanonicalItem, { kind: 'tool_result' }>, ind
     const design = args.structure
       ? `:structure:${typeof args.section === 'string' ? `${args.section}:` : ''}${Number(args.offset ?? 0)}${placement}`
       : '';
-    return id ? { ...base, target: `component:${id}${design}` } : null;
+    // A catalogue preview without any project file or placement can be opened again by ID.
+    // Keep the actual project references used to compare designs or review a consultation.
+    const deviceLookup =
+      body?.ok === true &&
+      body.catalogueOnly === true &&
+      body.owner === 'theme' &&
+      args.structure === true &&
+      typeof args.componentId === 'string' &&
+      args.componentId === body.componentId &&
+      !!body.structure &&
+      !body.referenceFiles &&
+      !args.placement &&
+      !body.structure.placement;
+    return id ? { ...base, target: `component:${id}${design}`, deviceLookup } : null;
   }
   if (item.name === 'read_project') {
     // A read of the site's own code holds that alone (tools.ts): it stands in only for another such read, never a summary.
     if (Array.isArray(args.sections) && args.sections.includes('siteCode')) return { ...base, target: 'project:siteCode', extras: [] };
+    // An index without a summary cannot supersede the page list. A mixed read can still contain both.
+    if (Array.isArray(body?.catalogue) && !Array.isArray(body.pages)) {
+      if (Number.isSafeInteger(body.offset) && Number.isSafeInteger(body.total))
+        return {
+          ...base,
+          target: 'project:theme-index:' + JSON.stringify([body.offset, body.nextOffset, body.total]),
+          extras: [],
+          pagedEvidence: true
+        };
+      return { ...base, target: 'project:theme-index', extras: [] };
+    }
+    const only = body?.ok === true && Array.isArray(args.sections) && args.sections.length === 1 ? args.sections[0] : undefined;
+    if (Array.isArray(body?.installedComponents) && !Array.isArray(body.pages))
+      return { ...base, target: 'project:installed', extras: [], deviceLookup: only === 'components' };
+    if (Array.isArray(body?.tokens) && !Array.isArray(body.pages))
+      return {
+        ...base,
+        target: `project:tokens:${Number(args.offset ?? 0)}:${body.nextOffset ?? 'end'}`,
+        extras: [],
+        deviceLookup: only === 'tokens'
+      };
     // The icon names are read alone as well: they stand in only for another read of them.
     if (Array.isArray(args.sections) && args.sections.includes('icons')) return { ...base, target: 'project:icons', extras: [] };
     // The site's visitor wording is read alone too, by language: a read of one language never stands in for another's.
@@ -204,6 +246,9 @@ function describeRead(item: Extract<CanonicalItem, { kind: 'tool_result' }>, ind
     // Only the same slice of the same page search may take its place.
     if (Array.isArray(args.sections) && args.sections.includes('pageIndex'))
       return { ...base, target: `project:pageIndex:${JSON.stringify([args.pageQuery ?? '', args.offset ?? 0])}`, extras: [] };
+    for (const section of THEME_SECTIONS)
+      if (Array.isArray(args.sections) && args.sections.includes(section))
+        return { ...base, target: `project:${section}:${Number(args.offset ?? 0)}`, extras: [] };
     // The old addresses are read alone, a part at a time: a part stands in only for a read of the same part.
     if (Array.isArray(args.sections) && args.sections.includes('redirects'))
       return { ...base, target: `project:redirects:${Number(args.offset ?? 0)}`, extras: [] };
@@ -306,6 +351,23 @@ function describeRead(item: Extract<CanonicalItem, { kind: 'tool_result' }>, ind
       ...(typeof body?.version === 'string' ? { hash: body.version } : {})
     };
   }
+  // Additional warning pages are repeatable at a known offset. Never drop the original
+  // report or an error, nor let one page stand in for another check.
+  if (
+    item.name === 'validate_project' &&
+    body?.ok === true &&
+    body.profile === 'project' &&
+    typeof body.launchReview === 'string' &&
+    Array.isArray(body.errors) &&
+    body.errors.length === 0 &&
+    !body.omittedErrors &&
+    Array.isArray(body.warnings) &&
+    args.list === 'warnings' &&
+    Number.isSafeInteger(args.offset) &&
+    args.offset > 0 &&
+    Object.keys(args).every((key) => ['profile', 'list', 'offset'].includes(key))
+  )
+    return { ...base, target: 'project:warnings:' + index, pagedEvidence: true };
   if (item.name === 'audit_seo') {
     // The page it was narrowed to as the result names it (a route and its page's ID are one page), the pillar, and
     // which part of each list it showed: each is its own read, never made out of date by a part or a scope it did not show.
@@ -493,6 +555,18 @@ export function tombstoneFor(read: Pick<ReadInfo, 'name'>, content: string, args
           : '';
     return `audit_performance ${scope}${offset ? ` from offset ${offset}` : ''}${rev}, measured at revision ${String(body?.measuredRevision ?? '?')}${body?.stale ? ' (changed since)' : ''}.${counts} Audit again for details.`;
   }
+  if (read.name === 'validate_project')
+    return (
+      'validate_project' +
+      rev +
+      ' project warnings at offset ' +
+      Number(args.offset) +
+      '. Read that list again before reporting individual findings.'
+    );
+  if (read.name === 'read_project' && Array.isArray(body?.tokens) && !body.pages && Number.isSafeInteger(body.offset))
+    return 'read_project' + rev + ' (tokens). Read this part again with offset ' + Number(body.offset) + '.';
+  if (read.name === 'read_project' && Array.isArray(body?.catalogue) && Number.isSafeInteger(body.offset))
+    return 'read_project' + rev + ' (theme catalog). Read this part again with offset ' + Number(body.offset) + '.';
   if (read.name === 'read_project' && body?.tasks && typeof body.tasks === 'object') {
     // How much of the list it read, never what a task says.
     const t = body.tasks as Record<string, unknown>;
@@ -551,9 +625,16 @@ export function dropPictures(items: CanonicalItem[], why = PICTURE_TOO_LARGE): b
   return dropped;
 }
 
-/** Only parts the model can fetch again by offset are candidates for last-resort compaction. */
-function canRereadPart(read: ReadInfo): boolean {
-  return read.name === 'read_attached_file' || read.name === 'fetch_web_page' || read.name === 'map_website' || !!read.postChunk;
+/** Older, repeatable lookups can make room for one more step in a small window. */
+function canRereadPart(read: ReadInfo, device = false): boolean {
+  return (
+    read.name === 'read_attached_file' ||
+    read.name === 'fetch_web_page' ||
+    read.name === 'map_website' ||
+    !!read.postChunk ||
+    !!read.pagedEvidence ||
+    (device && !!read.deviceLookup)
+  );
 }
 
 /** Collapse what is safe to collapse, in place, and report where the request stands against the window. */
@@ -574,6 +655,8 @@ export function applyContextBudget(
      * its earlier conversation, which can be summarised, and only then the parts, which the model has to read again.
      */
     evictParts?: boolean;
+    /** A local editor and a teacher using the same window can also reread standalone design lists. */
+    device?: boolean;
     /** Whether the model's earlier turns are counted with the provider data they are replayed with (default true): estimateRequestTokens. */
     replay?: boolean;
   }
@@ -712,7 +795,7 @@ export function applyContextBudget(
           window - estimate >= Math.min(MIN_OUTPUT_TOKENS, maxOutputTokens)
         )
           continue;
-        if (canRereadPart(r)) {
+        if (canRereadPart(r, opts.device)) {
           collapse(r);
           collapsed.add(r);
         }
@@ -738,7 +821,7 @@ export function applyContextBudget(
  * latest turns, collapsed as the budget collapses one, so the request can be asked again smaller (#1925). False when
  * there is none left to give up.
  */
-export function collapseOldestPart(items: CanonicalItem[], revision?: number): boolean {
+export function collapseOldestPart(items: CanonicalItem[], revision?: number, device = false): boolean {
   const argsByCall = new Map<string, ParsedJson>();
   const assistants: number[] = [];
   items.forEach((it, i) => {
@@ -752,7 +835,7 @@ export function collapseOldestPart(items: CanonicalItem[], revision?: number): b
     if (it.kind !== 'tool_result') continue;
     const args = argsByCall.get(it.callId) ?? {};
     const read = describeRead(it, i, args);
-    if (!read || !canRereadPart(read)) continue;
+    if (!read || !canRereadPart(read, device)) continue;
     const text = tombstoneFor(read, it.content, args).replace(/\s*[\r\n\u2028\u2029]+\s*/g, ' ');
     const line = JSON.stringify({ ok: true, revision: read.revision ?? revision ?? 0, [SUPERSEDED]: text });
     if (line.length >= it.content.length) continue;

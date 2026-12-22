@@ -139,7 +139,9 @@ describe('run budget, parallel calls and validation', () => {
     expect(result).toMatchObject({ status: 'partial', incomplete: true, error: 'tool limit', canUndo: true });
     expect(result?.checks).toContainEqual({
       status: 'issue',
-      text: `Stopped at the limit of ${LIMITS.toolCalls} tool calls before the request was finished.`
+      text: `Stopped at the limit of ${LIMITS.toolCalls} tool calls before the request was finished.`,
+      remaining: true,
+      stop: true
     });
     expect(Object.values(session.state.pages).some((p) => p.title === 'Pricing')).toBe(true);
     expect(session.historyInfo().entries.length).toBe(before + 1);
@@ -164,6 +166,57 @@ describe('run budget, parallel calls and validation', () => {
     const { result } = await pending;
     expect(result?.status).toBe('cancelled');
     expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  it('says the connection came back once a provider retry is answered, not the error beside a check (#6941)', async () => {
+    const lost = () => [
+      { type: 'error', code: 'network', message: 'Could not reach the provider. Check your network connection.', retryAfterMs: 0 }
+    ];
+    const { run, events } = await setup([lost, lost, () => finish('Done.')] as Turn[]);
+    const { result } = await run('Say hello');
+    expect(result?.status).not.toBe('failed');
+    const last = [...events].reverse().find((e) => e.message?.activities?.length)?.message;
+    // One step for both retries, and none left with the error beside a check.
+    expect(last?.activities?.filter((a) => a.tool === 'provider')).toEqual([
+      expect.objectContaining({ status: 'done', label: 'The connection to the provider came back.' })
+    ]);
+  });
+
+  it('marks a provider retry that was never answered as failed, not done', async () => {
+    const busy = () => [{ type: 'error', code: 'overloaded', message: 'The provider is overloaded.', retryAfterMs: 0 }];
+    const { run, events } = await setup(Array.from({ length: LIMITS.providerRetries + 1 }, () => busy) as Turn[]);
+    const { result } = await run('Say hello');
+    expect(result?.status).toBe('failed');
+    const last = [...events].reverse().find((e) => e.message?.activities?.length)?.message;
+    // It says what went wrong, no longer that it is retrying.
+    expect(last?.activities?.filter((a) => a.tool === 'provider')).toEqual([
+      expect.objectContaining({ status: 'error', label: 'The provider is overloaded.' })
+    ]);
+  });
+
+  it('keeps a provider retry in progress until the retried request is answered', async () => {
+    let whileAsked: unknown;
+    const env = await setup([
+      () => [{ type: 'error', code: 'rate_limit', message: 'The provider is rate limiting requests.', retryAfterMs: 0 }],
+      () => {
+        const shown = [...env.events].reverse().find((e) => e.message?.activities?.some((a) => a.tool === 'provider'));
+        whileAsked = structuredClone(shown?.message?.activities?.find((a) => a.tool === 'provider'));
+        return finish('Done.');
+      }
+    ]);
+    await env.run('Do something');
+    expect(whileAsked).toMatchObject({ status: 'running', label: expect.stringMatching(/rate limiting requests\. Retrying/) });
+  });
+
+  it('keeps one provider step when a retried reply breaks off part way and is asked again', async () => {
+    const lost = { type: 'error', code: 'network', message: 'Could not reach the provider.', retryAfterMs: 0 } as const;
+    const { run, events } = await setup([() => [lost], () => [{ type: 'text', delta: 'Half' }, lost], () => finish('Done.')]);
+    const { result } = await run('Say hello');
+    expect(result?.status).not.toBe('failed');
+    const last = [...events].reverse().find((e) => e.message?.activities?.length)?.message;
+    expect(last?.activities?.filter((a) => a.tool === 'provider')).toEqual([
+      expect.objectContaining({ status: 'done', label: 'The connection to the provider came back.' })
+    ]);
   });
 
   /**
@@ -583,10 +636,10 @@ describe('run budget, parallel calls and validation', () => {
     expect(result!.changes.flatMap((c) => c.operations)).toEqual(['node.insert', 'node.setContent']);
     // Every check is said once, with its final state, and the stored lines are the same checks.
     expect(result!.checks).toEqual([
-      { status: 'pass', text: 'Fits the screen at phone width on Home.' },
-      { status: 'pass', text: 'The image loads at phone width on Home.' },
-      { status: 'pass', text: 'Fits the screen at desktop width on Home.' },
-      { status: 'pass', text: 'The image loads at desktop width on Home.' },
+      { status: 'pass', text: 'Fits the screen at phone width on Home.', pageId: homeId, viewport: 'phone' },
+      { status: 'pass', text: 'The image loads at phone width on Home.', pageId: homeId, viewport: 'phone' },
+      { status: 'pass', text: 'Fits the screen at desktop width on Home.', pageId: homeId, viewport: 'desktop' },
+      { status: 'pass', text: 'The image loads at desktop width on Home.', pageId: homeId, viewport: 'desktop' },
       { status: 'pass', text: 'Project structure, links and references are valid.' },
       { status: 'pass', text: 'All components build without errors.' }
     ]);
@@ -628,8 +681,13 @@ describe('run budget, parallel calls and validation', () => {
     const { result } = await env.run('Change the hero heading');
     expect(result?.status).toBe('completed');
     expect(result!.checks?.slice(0, 2)).toEqual([
-      { status: 'unverified', text: 'Fits the screen at phone width on Home, before later changes.' },
-      { status: 'pass', text: 'Fits the screen at phone width on About.' }
+      {
+        status: 'unverified',
+        text: 'Fits the screen at phone width on Home, before later changes.',
+        pageId: homeId,
+        viewport: 'phone'
+      },
+      { status: 'pass', text: 'Fits the screen at phone width on About.', pageId: aboutId, viewport: 'phone' }
     ]);
   });
 
@@ -654,14 +712,20 @@ describe('run budget, parallel calls and validation', () => {
     );
     homeId = env.session.state.site.homePageId;
     const { result } = await env.run('Add a gallery page');
+    const galleryId = Object.values(env.session.state.pages).find((p) => p.title === 'Gallery')!.id;
     // Named by page: the run changed another page (Gallery) than the one it checked.
     expect(result!.checks).toEqual([
-      { status: 'pass', text: 'Fits the screen at phone width on Home.' },
-      { status: 'issue', text: 'An image failed to load at phone width on Home (gone.jpg).' },
-      { status: 'pass', text: 'Fits the screen at desktop width on Gallery.' },
+      { status: 'pass', text: 'Fits the screen at phone width on Home.', pageId: homeId, viewport: 'phone' },
+      {
+        status: 'issue',
+        text: 'An image failed to load at phone width on Home (gone.jpg).',
+        pageId: homeId,
+        viewport: 'phone'
+      },
+      { status: 'pass', text: 'Fits the screen at desktop width on Gallery.', pageId: galleryId, viewport: 'desktop' },
       { status: 'pass', text: 'Project structure, links and references are valid.' },
       { status: 'pass', text: 'All components build without errors.' },
-      { status: 'issue', text: 'Gallery still has no sections.' }
+      { status: 'issue', text: 'Gallery still has no sections.', remaining: true }
     ]);
   });
 });
@@ -810,6 +874,34 @@ describe('tool definitions', () => {
           expect(env.session.revision).toBe(before);
         });
       }
+    }
+  });
+
+  it('redirects invented page roots to real section IDs, including field reads', async () => {
+    const env = await setup([
+      () => {
+        const owner = { kind: 'page', id: env.session.state.site.homePageId };
+        return [
+          calls(
+            ['a', 'read_page', { pageId: owner.id, nodeId: 'body' }],
+            ['b', 'inspect_element', { owner, nodeId: 'page' }],
+            ['c', 'inspect_element', { owner, nodeId: 'root', prop: 'heading' }]
+          )
+        ];
+      },
+      () => finish('Read it.')
+    ]);
+    await env.run('Check the page background');
+    const first = env.session.state.pages[env.session.state.site.homePageId].rootIds[0];
+    const results = env.adapter.requests[1].items.filter((i) => i.kind === 'tool_result');
+    expect(results).toHaveLength(3);
+    for (const result of results) {
+      expect(result.isError).toBe(true);
+      const { error } = JSON.parse(result.content);
+      expect(error.code).toBe('INVALID_ARGUMENT');
+      expect(error.message).toMatch(/no editable page or body node/i);
+      expect(error.message).toContain(first);
+      expect(error.message).toContain('read_page');
     }
   });
 
@@ -1314,12 +1406,19 @@ describe('a run stopped at its time limit (#741)', () => {
       expect(result?.summary).toMatch(/10-minute time limit/);
       expect(result?.checks).toContainEqual({
         status: 'issue',
-        text: 'Stopped at the 10-minute time limit before the request was finished.'
+        text: 'Stopped at the 10-minute time limit before the request was finished.',
+        remaining: true,
+        stop: true
       });
       // The changed page was measured as the run left it, after its time had run out.
       expect(inspected).toContainEqual([homeId, 1280, 1]);
       expect(afterLimit).toBe(1);
-      expect(result?.checks).toContainEqual({ status: 'pass', text: 'Fits the screen at desktop width on Home.' });
+      expect(result?.checks).toContainEqual({
+        status: 'pass',
+        text: 'Fits the screen at desktop width on Home.',
+        pageId: homeId,
+        viewport: 'desktop'
+      });
       expect(env.events.filter((e) => e.kind === 'status' && e.runId === runId).at(-1)?.status).toBe('partial');
       // Kept as one step under the partial label, and the project as it was before the request is one undo away.
       expect(JSON.stringify(env.session.state.pages[homeId])).not.toBe(before);
@@ -1393,8 +1492,7 @@ describe('a run stopped at its time limit (#741)', () => {
 });
 
 describe('repeatedFailureSummary', () => {
-  it('never points to step details that only carry the generic fallback', () => {
-    expect(repeatedFailureSummary(plainFailure('VALIDATION_FAILED'))).not.toMatch(/details are in the steps/);
+  it('never points to step details when the step has none', () => {
     expect(repeatedFailureSummary(undefined)).not.toMatch(/details are in the steps/);
   });
   it('points to the steps when a step says more', () => {

@@ -24,7 +24,7 @@ import type {
   RichSpan,
   RichText
 } from '@shared/types';
-import { MAX_LIST_FIELD_ROWS } from '@shared/types';
+import { isBinding, MAX_LIST_FIELD_ROWS } from '@shared/types';
 import { validateOperation, type EditOperation } from '@shared/ops';
 import { articleProblem, cleanBlocks, cleanSpans, isImageBlock, isTextBlock, spanRuns, toRichText } from '@shared/richtext';
 import {
@@ -39,7 +39,7 @@ import { describedImage, pictureImage, renderedContent, type ContentSource, type
 import { applyOperations } from '@pipeline/apply';
 import { BUSINESS_DETAILS, DETAIL_NAMES, detailTexts, says } from '@engine/business-details';
 import { normalizeImage, normalizeLink, normalizeScalar } from '@engine/values';
-import { childLists, displayName, itemLinkPairs, propLinkPairs } from '@engine/tree';
+import { childLists, displayName, itemLinkPairs, itemSharedTexts, propLinkPairs } from '@engine/tree';
 import { partIdFor } from '@shared/model';
 import { labelKeyFor } from '@shared/component-props';
 import { fold, foldedRanges } from '@shared/fold';
@@ -92,7 +92,7 @@ import {
 import { CONTENT_MODE_UNLOCK, contentModeOn } from '@shared/content-mode';
 import { ADDRESS_PARTS, patchIdentity, sitePublisher, type AddressPart, type IdentityPatch } from '@shared/site-identity';
 import { walkCount } from '@shared/perf-walks';
-import { eachStateDay, generationDay } from '@shared/generation-day';
+import { eachStateDay, generationDay, scheduleClock } from '@shared/generation-day';
 
 /** A collection entry, as the owner of its title, excerpt and text: `id` is the entry's. */
 export interface EntryOwner {
@@ -270,7 +270,10 @@ export interface ContentMatch {
   hostOnly?: boolean;
   /** For a match in an entry's text: where its words are in the writer, to select there (see entryTextAt). */
   writer?: EntryTextAt;
-  /** A call link's own new number (see callLinksLeft), put there in place of the words the batch replaces with. */
+  /**
+   * A call link's own new number (see callLinksLeft), or the new number a label shows for its changed call link (see
+   * callLabelsLeft), put there in place of the words the batch replaces with.
+   */
   to?: string;
 }
 
@@ -1796,11 +1799,17 @@ export function sampleContactMatches(state: ProjectState, scan?: SampleScan): Sa
   // Each tree's matches, worked out again only for a tree the last scan did not see in the same surroundings, on the
   // same day (a list of entries can show only those from today on: collection-query's generationDay).
   const day = generationDay(live);
+  // And for the same scheduled entries on the website (#5504): one whose time comes during the day shows from then on.
+  const clock = scheduleClock(state);
   const prev = scan?.state?.deref();
-  const kept = scan && prev && scan.day === day && sameSurroundings(prev, state) ? scan.trees : new WeakMap<NodeTree, ContentMatch[][]>();
-  if (scan) Object.assign(scan, { state: new WeakRef(state), day, trees: kept });
-  // The pages and shared parts only, where the starters put their sample details; entries are left to Find.
+  const same = !!scan && !!prev && scan.day === day && scan.clock === clock && sameSurroundings(prev, state);
+  const kept = same ? scan.trees : new WeakMap<NodeTree, ContentMatch[][]>();
   const details = sampleDetails(live);
+  // The kit's own links in published entries too (#6813): an entry's page dials its number as a page does. The
+  // catalogue's sample words in entries are left to Find, as the entries' own copy may be the business's. Read again
+  // only when an entry, its collection or anything else around the pages changed (sameSurroundings).
+  const entries = same && scan.entries ? scan.entries : entrySampleMatches(live, details);
+  if (scan) Object.assign(scan, { state: new WeakRef(state), day, clock, trees: kept, entries });
   const found = fieldTrees(live, false).map((t) => {
     let matches = kept.get(t.tree);
     if (!matches) kept.set(t.tree, (matches = treeSampleMatches(live, t, reach, details)));
@@ -1808,6 +1817,7 @@ export function sampleContactMatches(state: ProjectState, scan?: SampleScan): Sa
   });
   // The holding page's words too: in a holding mode they are all that visitors see.
   found.push(fieldSampleMatches(live, heldSettings(live, holdingFields(live, { kind: 'site', id: 'site' })), details));
+  found.push(entries);
   const groups: SampleContactGroup[] = [];
   details.forEach((sample, i) => {
     const matches = found.flatMap((m) => m[i]);
@@ -1838,7 +1848,11 @@ export function sampleContactMatches(state: ProjectState, scan?: SampleScan): Sa
 export interface SampleScan {
   state?: WeakRef<ProjectState>;
   day?: string;
+  /** Which scheduled entries were on the website (scheduleClock). */
+  clock?: string;
   trees: WeakMap<NodeTree, ContentMatch[][]>;
+  /** The published entries' matches, in the same order: kept while the collections are the very ones read. */
+  entries?: ContentMatch[][];
 }
 
 /** A sample scan to carry from one state to the next, empty. */
@@ -1885,11 +1899,37 @@ function treeSampleMatches(
   return fieldSampleMatches(live, fields, details);
 }
 
+/**
+ * The kit's own contact details the published entries still link to (#6813), one list for each of `details`, in its
+ * order: a link field, a list row's link cell or a link in the text, found and held as Find finds and holds them (a
+ * synced collection's are changed at their source). The catalogue's samples are not looked for here.
+ */
+function entrySampleMatches(live: ProjectState, details: readonly SampleDetail[]): ContentMatch[][] {
+  const starters = details.filter((d) => d.starter);
+  if (!starters.length || !Object.keys(live.collections ?? {}).length) return details.map(() => []);
+  let found: ContentMatch[][];
+  try {
+    const fields: ContentField[] = [];
+    for (const _ of entryFields(live, false, false, fields)) void _;
+    const linked = fields.filter((f) => f.kind === 'link' || f.richLinks);
+    walkCount('walk.sampleContactFields', linked.length);
+    found = fieldSampleMatches(live, linked, starters);
+  } catch {
+    // An entry edited by hand into a shape the fields can't be read from (Project health names it) never takes the
+    // pages' and shared parts' findings with it.
+    found = starters.map(() => []);
+  }
+  return details.map((d) => (d.starter ? found[starters.indexOf(d)] : []));
+}
+
 function fieldSampleMatches(live: ProjectState, fields: ContentField[], details: readonly SampleDetail[]): ContentMatch[][] {
   const parts = fields.map((f) => partsOf(live, f));
   return details.map((sample) => {
     const matches: ContentMatch[] = [];
     fields.forEach((f, i) => {
+      // What a list of entries shows from one (computed) is found in that entry, where it is changed, so the kit's
+      // links are counted once (#6813); the catalogue's samples are not looked for in entries, so they are found here.
+      if (sample.starter && f.computed) return;
       for (const part of parts[i]) {
         if (part.kind === 'link') {
           const type = linkKind(f, part);
@@ -1921,6 +1961,103 @@ export interface ContentChange {
   /** Not a chosen match: a change the edit makes along with them, listed so nothing changes unseen. */
   knockOn?: boolean;
 }
+
+/** A contact detail a section lists (Contact details' methods, the footer's details) that a sample's removal takes whole. */
+export interface ContactEntry {
+  owner: OwnerRef;
+  nodeId: string;
+  prop: string;
+  itemId: string;
+  /** The IDs of the chosen matches in it. */
+  matches: string[];
+  /** Its label, the one text besides the sample ("Studio"). */
+  label?: string;
+  icon?: true;
+  link?: true;
+  /** It holds something of the business's own too, so it stays, and is never left without the words that were the sample. */
+  keeps?: true;
+}
+
+/** Whether a field is in a contact detail. */
+export const entryHolds = (e: ContactEntry, f: ContentField): boolean => itemKeyOf(f) === itemKey(e);
+
+/** The longest label that only names its detail. */
+const ENTRY_LABEL_MAX = 40;
+/**
+ * Whether a label only names the detail ("Studio", "Email hello@example.com"): short, and with the sample set aside, no
+ * digit or "@", as a number, a street address or a mailbox of the business's own has.
+ */
+const onlyNames = (kind: SampleContactKind, label: string): boolean => {
+  // One that runs into more ("o'hello@example.com") is another address or number, as Find holds it.
+  const rest = label.replace(SAMPLE_PATTERNS[kind], (m, at: number) => (joinedReason(kind, label, at, at + m.length) ? m : ''));
+  return label.length <= ENTRY_LABEL_MAX && !/[\p{N}@]/u.test(rest);
+};
+
+/** Whether a text says nothing: no letter or digit in it. */
+const saysNothing = (text: string): boolean => !/[\p{L}\p{N}]/u.test(text);
+
+/**
+ * The contact details that go whole when the chosen matches of a sample detail are removed (#6832): clearing only the
+ * words would leave a card with a label and an icon and nothing to reach. One is a list item the chosen matches leave
+ * without its words, in a list whose design starts with that sample in the same field. One holding something else of
+ * the business's is listed as one that stays (`keeps`): a text beside a short label, a picture, or a link to anywhere
+ * but the sample. Any other match only loses its words.
+ */
+export function contactEntries(state: ProjectState, chosen: ContentMatch[], kind: SampleContactKind): ContactEntry[] {
+  const byField = new Map<string, ContentMatch[]>();
+  for (const m of chosen) if (!m.blocked && m.kind === 'text') byField.set(m.field.key, [...(byField.get(m.field.key) ?? []), m]);
+  const out = new Map<string, ContactEntry>();
+  for (const ms of byField.values()) {
+    const { source: s, owner, nodeId, value: text, rich } = ms[0].field;
+    if (owner.kind === 'site' || owner.kind === 'entry' || s?.kind !== 'prop' || !s.itemId || !s.field) continue;
+    if (rich || typeof text !== 'string' || !saysNothing(spliceText(text, ms, ''))) continue;
+    const inst = own(treeOf(state, owner)?.nodes ?? {}, nodeId);
+    const schema = inst?.kind === 'instance' ? own(own(state.components, inst.definitionId)?.properties ?? {}, s.prop) : undefined;
+    if (inst?.kind !== 'instance' || schema?.type !== 'list' || !Array.isArray(schema.default)) continue;
+    const starts = (v: unknown) => typeof v === 'string' && !saysNothing(v) && saysNothing(v.replace(SAMPLE_PATTERNS[kind], ''));
+    if (!schema.default.some((i) => starts(i[s.field!]))) continue;
+    const item = listItems(inst, s.prop, schema.default).find((i) => i?.id === s.itemId);
+    if (!item) continue;
+    const entry: ContactEntry = { owner, nodeId, prop: s.prop, itemId: s.itemId, matches: [] };
+    let whole = true;
+    for (const [name, field] of Object.entries(schema.fields)) {
+      if (name === s.field) continue;
+      const value = Object.hasOwn(item, name) ? item[name] : (field as { default?: unknown }).default;
+      if (field.type === 'icon') {
+        if (value) entry.icon = true;
+      } else if (field.type === 'link') {
+        if (!isLink(value) || value.type === 'none' || !value.target) continue;
+        entry.link = true;
+        whole &&= sampleAlone(kind, value);
+      } else if (field.type === 'string') {
+        if (typeof value !== 'string' || !value.trim()) continue;
+        whole &&= entry.label === undefined;
+        entry.label = oneLine(value).trim();
+        whole &&= onlyNames(kind, entry.label);
+      } else if (field.type !== 'boolean' && field.type !== 'enum' && field.type !== 'number' && field.type !== 'token')
+        whole &&= value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length);
+    }
+    if (!whole) entry.keeps = true;
+    out.set(itemKey(entry), entry);
+  }
+  for (const m of chosen) if (!m.blocked) out.get(itemKeyOf(m.field) ?? '')?.matches.push(m.id);
+  return [...out.values()];
+}
+
+/** Whether a link goes to the sample and nowhere else: the owner's own page, map or mailbox is theirs to keep. */
+const sampleAlone = (kind: SampleContactKind, { type, target }: LinkValue): boolean =>
+  (type === 'tel' && kind === 'phone' && dialsSample(dialString(target))) ||
+  (type === 'email' &&
+    kind === 'email' &&
+    [...linkRecipients(target).map((r) => r.address.toLowerCase()), ...copiedRecipients(target)].every((a) => a === SAMPLE_CONTACT.email));
+
+const itemKey = (e: Pick<ContactEntry, 'owner' | 'nodeId' | 'prop' | 'itemId'>): string =>
+  JSON.stringify([e.owner.kind, e.owner.id, e.nodeId, e.prop, e.itemId]);
+/** The list item a field is in, as itemKey names it. */
+const itemKeyOf = ({ owner, nodeId, source: s }: ContentField): string | undefined =>
+  s?.kind === 'prop' && s.itemId && owner.kind !== 'site' && owner.kind !== 'entry'
+    ? itemKey({ owner, nodeId, prop: s.prop, itemId: s.itemId })
+    : undefined;
 
 export interface ReplacePlan {
   /** The edits, as one batch: one step to undo. Empty when nothing would change. */
@@ -2122,7 +2259,7 @@ function replaceIn(
     const was = structuredClone(spans);
     // The links as they were, before any destination above changed: two links made the same are still two.
     const runs = linkedRuns(part.spans!);
-    for (const m of [...ms].sort((a, b) => b.start - a.start)) spliceSpans(spans, m.start, m.end, replacement);
+    for (const m of [...ms].sort((a, b) => b.start - a.start)) spliceSpans(spans, m.start, m.end, m.to ?? replacement);
     if (runs.some((r) => !r.some((i) => spans[i].text.trim())))
       return {
         value: f.value,
@@ -2205,8 +2342,10 @@ const plainError = (e: unknown) => (e instanceof Error ? e.message : String(e)).
  * link of a list item whose text changes is kept as it is unless its own match was chosen too. A link's label is
  * never touched by a change to its destination. The batch is tried on a copy of the project first: its error is
  * returned instead of being found on Replace, and anything else it would change is listed with the changes.
+ * `entries`: the contact details the chosen matches leave without words (contactEntries), removed whole rather than
+ * left empty. One that holds something else is refused instead.
  */
-export function planReplace(state: ProjectState, chosen: ContentMatch[], replacement: string): ReplacePlan {
+export function planReplace(state: ProjectState, chosen: ContentMatch[], replacement: string, entries: ContactEntry[] = []): ReplacePlan {
   const usable = chosen.filter((m) => !m.blocked);
   const skipped = chosen.length - usable.length;
   const groups = new Map<string, ContentMatch[]>();
@@ -2223,6 +2362,18 @@ export function planReplace(state: ProjectState, chosen: ContentMatch[], replace
   const replacedBy = new Map<string, string[]>();
   // One patch per list item, so its fields (and a kept link) are set together.
   const patches = new Map<string, { owner: OwnerRef; nodeId: string; prop: string; itemId: string; value: Record<string, unknown> }>();
+  /** The list items removed whole: no field of theirs is patched. */
+  const gone = new Set(entries.map(itemKey));
+  const mixed = entries.find((e) => e.keeps);
+  if (mixed) {
+    const f = usable.find((m) => m.kind === 'text' && entryHolds(mixed, m.field))!.field;
+    return {
+      operations: [],
+      changes: [],
+      error: `${f.label} on ${f.where} would be left empty beside details of your own. Type new words, or leave that match out and change it in the inspector.`,
+      skipped
+    };
+  }
   const entryEdits = new Map<
     string,
     {
@@ -2340,7 +2491,8 @@ export function planReplace(state: ProjectState, chosen: ContentMatch[], replace
         value
       });
     else {
-      const k = JSON.stringify([owner.kind, owner.id, f.nodeId, s.prop, s.itemId]);
+      const k = itemKey({ owner, nodeId: f.nodeId, prop: s.prop, itemId: s.itemId });
+      if (gone.has(k)) continue;
       const patch = patches.get(k) ?? { owner, nodeId: f.nodeId, prop: s.prop, itemId: s.itemId, value: {} };
       patch.value[s.field] = value;
       patches.set(k, patch);
@@ -2455,6 +2607,7 @@ export function planReplace(state: ProjectState, chosen: ContentMatch[], replace
     }
     operations.push({ type: 'instance.setProp', owner: p.owner, nodeId: p.nodeId, prop: p.prop, itemId: p.itemId, value: p.value });
   }
+  for (const { owner, nodeId, prop, itemId } of entries) operations.push({ type: 'instance.listRemove', owner, nodeId, prop, itemId });
   for (const [pageId, edit] of pageEdits) {
     const name = `“${clipped(state.pages[pageId]?.title ?? 'the page')}”`;
     if ((edit.seoTitle?.length ?? 0) > TEXT_LIMITS.seoTitle)
@@ -2942,6 +3095,164 @@ export function callLinksLeft(
     }
     const [to] = targets;
     return [targets.size === 1 && to !== undefined ? { ...m, to } : m];
+  });
+}
+
+/** Why a label that shows a changed call link's old number is left for the author to change (callLabelsLeft). */
+const LABEL_SHARED = 'These words may label other links too. Open it to change the number it shows.';
+const LABEL_NUMBERS = 'These words show more than one phone number. Open it to change the right one.';
+const LABEL_JOINED = 'The number runs on past the link’s own words. Open it to change the number it shows.';
+
+/**
+ * The words that label a call link, by how the site pairs them (#6815): its own linked run of rich text, the text of
+ * the same link or button, or the field the design shows on it and on no other destination (`sure`). A label only
+ * named like the link (labelKeyFor), or one the design shows beside another destination too, is not sure.
+ */
+function labelOf(
+  state: ProjectState,
+  f: ContentField,
+  part: Part,
+  beside: Array<{ field: ContentField; part: Part }>
+): Array<{ field: ContentField; part: Part; run?: { start: number; end: number }; sure: boolean }> {
+  if (part.spans && part.span !== undefined) {
+    const at = (i: number) => part.spans!.slice(0, i).reduce((n, sp) => n + sp.text.length, 0);
+    const text = beside.find((w) => w.field.key === f.key && w.part.path === part.path.split('@')[0]);
+    return text ? [{ ...text, run: { start: at(part.span), end: at(part.spanEnd ?? part.span + 1) }, sure: true }] : [];
+  }
+  const s = f.source;
+  if (s?.kind === 'node') return beside.map((w) => ({ ...w, sure: beside.length === 1 }));
+  if (s?.kind !== 'prop') return [];
+  const node = f.owner.kind === 'entry' || f.owner.kind === 'site' ? undefined : treeOf(state, f.owner)?.nodes[f.nodeId];
+  const def = node?.kind === 'instance' ? own(state.components, node.definitionId) : undefined;
+  if (!def) return [];
+  const name = s.field ?? s.prop;
+  const object = s.field !== undefined && !s.itemId ? { object: s.prop } : {};
+  const every = s.itemId ? itemLinkPairs(def, s.prop, true) : propLinkPairs(def, { ...object, every: true });
+  // Strictly paired: the design shows these words with this destination alone, and this destination with these words.
+  const strict = s.itemId ? itemLinkPairs(def, s.prop) : propLinkPairs(def, object);
+  const shared = s.itemId ? itemSharedTexts(def, s.prop) : new Set<string>();
+  // A list handed whole to a section inside the design (`{ $prop: 'contacts' }`) may show its words there with another
+  // destination, which itemSharedTexts can't see.
+  const whole = (v: unknown, depth = 0): boolean =>
+    depth < 12 &&
+    !!v &&
+    typeof v === 'object' &&
+    (isBinding(v) && '$prop' in v
+      ? v.$prop === s.prop && (v as { field?: unknown }).field === undefined
+      : Object.values(v).some((x) => whole(x, depth + 1)));
+  const handedOn = !!s.itemId && Object.values(def.tree?.nodes ?? {}).some((n) => n.kind === 'instance' && whole(n.props));
+  const names = new Set(every.filter((p) => p.link === name).map((p) => p.text));
+  const sure = new Set(
+    strict
+      .filter(
+        (p) =>
+          p.link === name && names.size === 1 && !handedOn && !shared.has(p.text) && every.filter((q) => q.text === p.text).length === 1
+      )
+      .map((p) => p.text)
+  );
+  if (!names.size) names.add(labelKeyFor(name));
+  return beside
+    .filter((w) => w.field.source?.kind === 'prop' && names.has(w.field.source.field ?? w.field.source.prop))
+    .map((w) => ({ ...w, sure: w.field.source?.kind === 'prop' && sure.has(w.field.source.field ?? w.field.source.prop) }));
+}
+
+/**
+ * The labels that would still show the number a call link dialled once `plan` (planReplace's, for the same chosen
+ * matches) changes where it goes (#6815): the old number in each chosen destination's own words, with `to`, the number
+ * it dials instead, so "Call (555) 010-0142" can read "Call +442079460142" in the same batch. A label held like any
+ * other match where it can't be changed here, whose pairing is not sure (labelOf), or that shows more numbers than
+ * that one, has a reason (`blocked`) and no `to`: the author changes it in the inspector.
+ *
+ * Words the search lists itself (`listed`, each by partKey and range), or ones a chosen match changes, are the author's
+ * choice and left out where they cover the old number, as are labels that show no number, another one, or the very
+ * digits the new destination dials. What the project would refuse of them (a design's length limit) the worker finds
+ * when it plans the batch (plan-replace.worker-query.ts).
+ */
+export function callLabelsLeft(
+  state: ProjectState,
+  chosen: ContentMatch[],
+  replacement: string,
+  plan: ReplacePlan,
+  listed: ReadonlyArray<readonly [string, number, number]> = []
+): ContentMatch[] {
+  if (plan.error || !plan.operations.length) return [];
+  const made = new Set(plan.replaced);
+  const dests = new Map<string, ContentMatch[]>();
+  for (const m of chosen) {
+    if (m.kind !== 'link' || m.blocked || !made.has(m.id) || m.field.entry || m.field.setting) continue;
+    const k = partKey(m);
+    const list = dests.get(k);
+    if (list) list.push(m);
+    else dests.set(k, [m]);
+  }
+  if (!dests.size) return [];
+  const taken = [...listed, ...chosen.filter((m) => m.kind === 'text').map((m) => [partKey(m), m.start, m.end] as const)];
+  /** The numbers words show, in rich text those of its linked run alone, so a digit beside the link is never read with them. */
+  const shown = (text: string, run?: { start: number; end: number }) =>
+    run
+      ? numbersInText(text.slice(run.start, run.end), 5).map((n) => ({ ...n, start: n.start + run.start, end: n.end + run.start }))
+      : numbersInText(text, 5);
+  const owners = new Set([...dests.values()].map((ms) => labelledWith(ms[0].field)));
+  const words = new Map<string, Array<{ field: ContentField; part: Part }>>();
+  for (const field of contentFields(state)) {
+    if (field.computed || field.kind === 'link') continue;
+    const k = labelledWith(field);
+    if (!owners.has(k)) continue;
+    for (const part of partsOf(state, field)) {
+      if (part.kind !== 'text') continue;
+      const list = words.get(k);
+      if (list) list.push({ field, part });
+      else words.set(k, [{ field, part }]);
+    }
+  }
+  const out = new Map<string, ContentMatch>();
+  const clash = new Set<string>();
+  for (const ms of dests.values()) {
+    const { field } = ms[0];
+    const part = partsOf(state, field).find((p) => p.path === ms[0].part);
+    const link = part?.span !== undefined ? part.spans?.[part.span]?.link : field.value;
+    if (!part || !isLink(link) || link.type !== 'tel') continue;
+    const was = dialled(link);
+    // The destination as the batch writes it (replaceIn), and the number that dials.
+    const next = stored(state, { ...link, target: spliceText(part.text, ms, replacement).slice(part.offset ?? 0) });
+    const now = next.type === 'tel' ? dialled(next) : null;
+    // Written another way, the same digits dial the same number; a number written for home that only ends the same way
+    // does not, so its label is still asked about.
+    if (!was || !now || contactKey(was) === contactKey(now)) continue;
+    for (const label of labelOf(state, field, part, words.get(labelledWith(field)) ?? [])) {
+      const { run } = label;
+      const numbers = shown(label.part.text, run);
+      // The old number as the words show it, unless they show the very digits the new destination dials. A number written
+      // for home may read as both ("(207) 946-0142" for +12079460142 and +442079460142): it is still the old one's.
+      const old = numbers.filter((n) => {
+        const c = numberOf(n);
+        return !!c && sameContact(c, was) && contactKey(c) !== contactKey(now);
+      });
+      if (!old.length) continue;
+      const key = partKey({ field: label.field, part: label.part.path });
+      if (taken.some(([k, a, b]) => k === key && a < old[0].end && b > old[0].start)) continue;
+      const m = matchAt(label.field, label.part, old[0].start, old[0].end);
+      // In rich text, digits just outside the link (a "+1 " before it) may be read as part of the number.
+      const joined =
+        !!run &&
+        numbersInText(label.part.text, 5).some((n) => n.start < m.end && n.end > m.start && (n.start < run.start || n.end > run.end));
+      const why = !label.sure ? LABEL_SHARED : numbers.length > 1 ? LABEL_NUMBERS : joined ? LABEL_JOINED : undefined;
+      // The new words must read as the number the link will dial, as the project's check reads them: in rich text, its run.
+      const grown = run && { start: run.start, end: run.end + next.target.length - (m.end - m.start) };
+      const reads = shown(spliceText(label.part.text, [{ start: m.start, end: m.end, to: next.target }], ''), grown).map(numberOf);
+      const held = m.blocked ?? why ?? (reads.length !== 1 || !reads[0] || !sameContact(reads[0], now) ? LABEL_NUMBERS : undefined);
+      const row: ContentMatch = held ? { ...m, blocked: held } : { ...m, to: next.target };
+      // Two destinations changed to different numbers can't both be shown by one label.
+      const had = out.get(m.id);
+      if (had && had.to !== row.to) clash.add(m.id);
+      else out.set(m.id, row);
+    }
+  }
+  return [...out.values()].map((m) => {
+    if (!clash.has(m.id)) return m;
+    const { to: _to, ...held } = m;
+    void _to;
+    return { ...held, blocked: held.blocked ?? LABEL_SHARED };
   });
 }
 

@@ -48,7 +48,7 @@ import { readUnsent, sameUnsent, typedBeingSent, type UnsentText } from './pendi
 import { fieldKey } from '@shared/held';
 import { keptDraftsIn } from './kept-drafts';
 import { aiFeaturesOn } from './ai-features';
-import { postAt, type PostRef } from './posts';
+import { postAt, type PostRef } from './post-view';
 import type { RemoteApi } from './transport';
 import { viewAsRefusal, viewAsRole } from './view-as';
 
@@ -295,6 +295,8 @@ export function aiChatUnavailable(s: ViewState): string | null {
  */
 const GUEST_COMMANDS: ReadonlySet<string> = new Set([
   'find',
+  // Studio Help (#5809), which is this computer's own.
+  'studio-help',
   // The alt text list (#4143): a guest's holds are said on each image there.
   'alt-text',
   'preview',
@@ -302,11 +304,14 @@ const GUEST_COMMANDS: ReadonlySet<string> = new Set([
   'desktop',
   'tablet',
   'phone',
+  'size-narrower',
+  'size-wider',
   // The canvas's zoom (#4198) and its column grid (#4514): the guest's own view of it.
   'zoom-in',
   'zoom-out',
   'zoom-fit',
   'zoom-100',
+  'page-room',
   'column-grid',
   'column-grid-settings',
   'column-grid-snap',
@@ -1126,6 +1131,8 @@ export function remoteApi(joinId: string): RemoteApi {
       // The host's preview is the host's: this computer has none to check a page on before the canvas opens it (#1529),
       // so the page is opened unchecked, and one the host's preview did not have yet is loaded again on its next reload.
       previewRouteReady: async () => null,
+      // The host's project, as far as this computer has heard of it.
+      revision: async () => getState().snapshot?.revision ?? null,
       warmPreviewRoute: async () => undefined,
       // The host's preview shows the shop as the host chose.
       setPreviewShopView: async () => null,

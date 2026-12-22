@@ -62,6 +62,7 @@ export function chipLeast(c: {
   lock: boolean;
   reveal: boolean;
   inspect: boolean;
+  editText?: boolean;
   moves: number;
   scope?: number;
 }): number {
@@ -70,7 +71,8 @@ export function chipLeast(c: {
     CHIP_NAME_LEAST + (c.scope ? CHIP_NAME_GAP + Math.ceil(c.scope) : 0),
     ...(c.step ? [CHIP_RULE, c.step] : []),
     ...(c.lock ? [CHIP_RULE, CHIP_TARGET] : []),
-    ...(c.reveal || c.inspect ? [CHIP_RULE] : []),
+    ...(c.reveal || c.inspect || c.editText ? [CHIP_RULE] : []),
+    ...(c.editText ? [CHIP_TARGET] : []),
     ...(c.reveal ? [CHIP_TARGET] : []),
     ...(c.inspect ? [CHIP_TARGET] : []),
     ...(c.moves ? [CHIP_RULE, ...Array<number>(c.moves).fill(CHIP_TARGET)] : []),

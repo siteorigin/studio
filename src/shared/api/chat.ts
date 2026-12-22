@@ -186,8 +186,11 @@ export interface ChatContext {
   rebuild?: { definitionId: string; name: string; placement?: { owner: OwnerRef; nodeId: string } };
 }
 
-/** What the AI can point an author to while answering a question: a site setting, a colour, a page's setting, an entry's field, or a placement's content field. */
-export type LocatedDestination = Extract<EditorDestination, { kind: 'site' | 'colors' | 'pageSeo' | 'entry' | 'prop' }>;
+/** Only the ordinary all-sizes colors of a page placement can be linked
+ * as style controls. Interactive states and individual items are separate. */
+export type LocatedDestination =
+  | Extract<EditorDestination, { kind: 'site' | 'colors' | 'pageSeo' | 'entry' | 'prop' }>
+  | { kind: 'style'; owner: { kind: 'page'; id: string }; nodeId: string; partId?: string; prop: 'background' | 'color' };
 
 /** A place in the editor the AI located while answering a question, opened from the answer with its own button. */
 export interface FieldLocation {
@@ -240,6 +243,11 @@ export interface ChatActivity {
   status: 'running' | 'done' | 'error';
   detail?: string;
   tool?: string;
+  /**
+   * A failed change the turn later made after all (#6941): the ID of the step that made the same change to the same
+   * target. The failed step then reads as tried again, not as a failure, unless the turn itself failed.
+   */
+  retriedBy?: string;
 }
 
 export interface ChatChange {
@@ -331,6 +339,17 @@ export type CheckStatus = 'pass' | 'issue' | 'unverified';
 export interface ChatCheck {
   status: CheckStatus;
   text: string;
+  /**
+   * An issue that names part of the request still to do (a page not built, a link with nowhere to go, the run stopping
+   * before the end), rather than a problem a check found in what was done: the card lists it under Not finished (#6772).
+   */
+  remaining?: boolean;
+  /** Of what is still to do, why the run ended before it (a limit it reached), rather than a task left: said on its own. */
+  stop?: boolean;
+  /** The page a layout check measured, while it is a page of the site: the card opens it there (#6772). */
+  pageId?: string;
+  /** The width it measured the page at: a preview preset (`phone`, `tablet`, `desktop`, `wide`) or a width in pixels. */
+  viewport?: string;
 }
 
 /**
@@ -343,6 +362,8 @@ export interface TokenUsage {
   outputTokens: number;
   cachedInputTokens?: number;
   cacheWriteTokens?: number;
+  /** Private generation included in outputTokens. Never contains the generated text. */
+  reasoningTokens?: number;
 }
 
 export interface ChatMessage {
@@ -419,6 +440,10 @@ export interface ChatMessage {
      * API key (`key`). Either way the same request can be sent again once it is.
      */
     repair?: 'settings' | 'key' | 'billing';
+    /** Plain words offered for review after a local edit failed. These were not saved in the site. */
+    replacementDraft?: string;
+    /** The edit used CSS order. Reading order follows the document itself. */
+    visualOrder?: true;
     /**
      * The request was fine but the provider could not take it (#3974): it could not be reached, was overloaded or was
      * rate limiting. Like `repair`, the same request can be sent again unchanged (Try again), once it is back. Dropped,
@@ -537,6 +562,8 @@ export interface ChatQuestion {
    * send. Shown, never sent anywhere.
    */
   detail?: string;
+  /** Actual text from a proposed paragraph replacement, alongside the layers it would remove. Plain text only. */
+  proposedCopy?: { label: string; text: string }[];
 }
 
 /**

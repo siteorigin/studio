@@ -1,6 +1,6 @@
 import '../panels/Chat.css';
 import './StartupFinder.css';
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   ArrowUp,
   ChevronDown,
@@ -24,12 +24,15 @@ import {
   type StartupChatAssistantMessage,
   type StartupChatMessage,
   type StartupChatModelChoice,
+  type StartupChatProject,
   type StartupChatStopReason,
   type StartupChatToolStep,
   type StartupChatUserMessage
 } from '@shared/startup-chat';
-import { providerLabel } from '@shared/turn-model';
-import { localServerKey } from '@shared/local';
+import { providerLabel, remoteServerHost } from '@shared/turn-model';
+import { localServerKey, localUntouched } from '@shared/local';
+import { localStudentName, STUDIO_ONE } from '@shared/ai-students';
+import { nothingFits, recommendedSize, useEditorModels } from '../lib/editor-models';
 import { api, refreshProviders, setState, useStore } from '../store';
 import { useI18n } from '../lib/i18n';
 import { isImeComposing } from '../lib/ime';
@@ -54,7 +57,10 @@ import { Steps } from '../panels/chat/TurnParts';
 import { AiSetup } from '../panels/chat/AiSetup';
 import { sizeToFit } from '../panels/chat/layout';
 import type { ChosenDesign } from '../lib/design-gallery-state';
+import { whereLabels } from '../lib/recent-places';
 import { RecommendedDesigns } from './RecommendedDesigns';
+import { HelpSources } from './HelpSources';
+import type { HelpHere } from '../lib/help-destinations';
 import { Tooltip } from './Tooltip';
 import { openDialogs, Spinner, useMenu, watchDialogs, type MenuItem } from './ui';
 
@@ -91,6 +97,10 @@ export interface StartupFinderProps {
   opening?: boolean;
   /** New project, on naming the site, for a recommended design chosen with Start with this design (#5340). */
   onStart(design: ChosenDesign): void;
+  /** Where an answer's Help sources can take the person (#5815): Welcome's, with its import guide. */
+  help: HelpHere;
+  /** Open a recent project an answer found (#6720), as its card on Welcome opens it. */
+  onOpenProject(dir: string): void;
 }
 
 /**
@@ -110,7 +120,9 @@ export function StartupFinder({
   onHide,
   over = false,
   opening,
-  onStart
+  onStart,
+  help,
+  onOpenProject
 }: StartupFinderProps) {
   const { t } = useI18n('welcome');
   const settings = useStore((s) => s.settings);
@@ -134,9 +146,13 @@ export function StartupFinder({
   const listingSeq = useRef(0);
 
   const ai = settings?.ai;
+  const editorModels = useEditorModels(!!ai && ai.enabled !== false);
   const target = ai ? startupTarget(choice, ai, bundled) : null;
   const readiness = target && ai ? startupReadiness(target, providers, bundled, ai) : { kind: 'setup' as const, provider: null };
   const targetText = target ? startupTargetText(target, providers) : '';
+  // Automatic routing may resolve to the hosted theme finder. Advertise only what
+  // that route can do until a specific general assistant is selected.
+  const finderOnly = target?.kind === 'routed' || (target?.kind === 'model' && target.provider === 'siteorigin');
   const canWrite = readiness.kind === 'ready' || readiness.kind === 'not-ready';
   const running = !!view.active;
   const freeTier = providers.find((p) => p.id === 'siteorigin');
@@ -216,16 +232,75 @@ export function StartupFinder({
   };
 
   // What the open menu reads each time it is drawn, so its rows follow the local server's answer and a choice.
-  const source = useRef({ providers, ai, listing, bundled, choice, sending });
-  source.current = { providers, ai, listing, bundled, choice, sending };
+  const source = useRef({ providers, ai, listing, bundled, choice, sending, editorModels });
+  source.current = { providers, ai, listing, bundled, choice, sending, editorModels };
   const menuItems = (): MenuItem[] => {
-    const { providers: list, ai: now, listing: local, bundled: device, choice: mine, sending: busy } = source.current;
+    const {
+      providers: list,
+      ai: now,
+      listing: local,
+      bundled: device,
+      choice: mine,
+      sending: busy,
+      editorModels: deviceStatus
+    } = source.current;
     if (!now) return [];
+    const hasDevicePlatform = !!deviceStatus?.platform;
     const rows = startupPickerRows(list, now, local, device, mine);
     const unready = new Set(rows.filter((r) => r.kind === 'setup').map((r) => r.provider));
     const server = localServerKey(now.local.baseURL);
     const items: MenuItem[] = [];
     const setup: MenuItem[] = [];
+    const readyOffline: MenuItem[] = [];
+    if (hasDevicePlatform && deviceStatus) {
+      const active = deviceStatus.active;
+      const selectedPrecision = now.editorPrecision ?? 'q6';
+      const selectedInstalled = deviceStatus.models.find(
+        (m) => m.phase === 'installed' && m.target === now.editorModel && m.precision === selectedPrecision
+      );
+      const anyInstalled = selectedInstalled ?? deviceStatus.models.find((m) => m.phase === 'installed');
+      const downloading = deviceStatus.models.find((m) => m.phase === 'downloading' || m.phase === 'verifying' || m.phase === 'loading');
+      const targetModel =
+        active ?? anyInstalled?.target ?? downloading?.target ?? recommendedSize(deviceStatus) ?? deviceStatus.recommended ?? 'local-0.8b';
+      if (active) {
+        const reason = `${localStudentName(active)} ready for project editing`;
+        readyOffline.push({
+          id: 's-studio-one',
+          label: `SiteOrigin ${STUDIO_ONE}`,
+          description: reason,
+          action: 'Settings',
+          ariaLabel: `SiteOrigin ${STUDIO_ONE}, ${reason}: Settings`,
+          onSelect: () => setState({ modal: { kind: 'settings', tab: 'ai', editorModel: targetModel } })
+        });
+      } else {
+        // Nothing downloaded and no size fits the free space: say so, rather than offer a download that can't start.
+        const noRoom = nothingFits(deviceStatus);
+        const reason = anyInstalled
+          ? `${localStudentName(anyInstalled.target)} downloaded for project editing`
+          : downloading
+            ? `Downloading ${localStudentName(downloading.target)}`
+            : noRoom
+              ? 'Needs more free space to download'
+              : 'Built-in offline model for project editing';
+        const action = selectedInstalled
+          ? 'Start'
+          : anyInstalled
+            ? 'Choose'
+            : downloading
+              ? 'View'
+              : deviceStatus.downloads && !noRoom
+                ? 'Download'
+                : 'Settings';
+        setup.push({
+          id: 's-studio-one',
+          label: `SiteOrigin ${STUDIO_ONE}`,
+          description: reason,
+          action,
+          ariaLabel: `SiteOrigin ${STUDIO_ONE}, ${reason}: ${action}`,
+          onSelect: () => setState({ modal: { kind: 'settings', tab: 'ai', editorModel: targetModel } })
+        });
+      }
+    }
     for (const row of rows) {
       if (row.kind === 'default')
         items.push({
@@ -250,16 +325,22 @@ export function StartupFinder({
       else if (row.kind === 'heading') {
         if (!unready.has(row.provider)) items.push({ id: `h-${row.provider}`, heading: row.label });
       } else if (row.kind === 'info') items.push({ id: `i-${row.provider}`, label: row.label, info: true });
-      else if (row.kind === 'setup')
+      else if (row.kind === 'setup') {
+        const isLocalOnMachine = row.provider === 'local' && hasDevicePlatform && !remoteServerHost(server);
+        const label = isLocalOnMachine ? 'Local model server' : row.label;
+        const reason =
+          isLocalOnMachine && localUntouched(now.local) && (row.reason === 'Not answering' || row.reason === 'Not set up')
+            ? 'Ollama, LM Studio or llama.cpp'
+            : row.reason;
         setup.push({
           id: `s-${row.provider}`,
-          label: row.label,
-          description: row.reason,
+          label,
+          description: reason,
           action: row.action,
-          ariaLabel: `${row.label}, ${row.reason}: ${row.action}`,
+          ariaLabel: `${label}, ${reason}: ${row.action}`,
           onSelect: () => openSettings(row.provider)
         });
-      else
+      } else
         items.push({
           id: `m-${row.provider}-${row.id ?? ''}`,
           label: row.label,
@@ -275,6 +356,7 @@ export function StartupFinder({
       { id: 'scope', label: 'Your pick changes this chat only.', info: true },
       ...items,
       ...(setup.length ? [{ heading: 'Needs setup' }, ...setup] : []),
+      ...(readyOffline.length ? [{ heading: 'Offline project editor' }, ...readyOffline] : []),
       { separator: true },
       { id: 'manage', label: 'Default model and providers…', icon: <Settings2 />, onSelect: () => openSettings() }
     ];
@@ -383,12 +465,12 @@ export function StartupFinder({
         <AiSetup
           id={`${id}-setup`}
           // In the empty column it is the heading too; under a conversation, the buttons take the composer's place.
-          title={empty ? 'Get help choosing a design' : undefined}
-          detail={empty ? 'Describe your site and the AI suggests designs to start from.' : undefined}
+          title={empty ? t('finder.setupTitle') : undefined}
+          detail={empty ? t(ai?.editorModel ? 'finder.setupDetailLocal' : 'finder.setupDetail') : undefined}
           freeTier={freeTier}
           primary={false}
           onUseFree={useFreeTier}
-          onOwnKey={() => openSettings()}
+          onOwnKey={() => setState({ modal: { kind: 'ai-setup', step: 'key' } })}
           disabled={covered}
         />
       </div>
@@ -411,7 +493,7 @@ export function StartupFinder({
         <h2 id={`${id}-title`} ref={heading} tabIndex={-1}>
           <Sparkles aria-hidden="true" />
           {/* One line in the title band, cut short rather than wrapped where caption buttons or zoom narrow it. */}
-          <span className="finder-title-text">Find a theme with AI</span>
+          <span className="finder-title-text">{t('finder.title')}</span>
         </h2>
         {(view.messages.length > 0 || view.active || view.ended) && (
           <Tooltip label="Clear conversation" state="Starts again from an empty conversation">
@@ -437,7 +519,7 @@ export function StartupFinder({
         ref={log}
         className="chat-log finder-log"
         role="log"
-        aria-label="Conversation about designs for your site"
+        aria-label="Conversation with the AI"
         aria-busy={running || undefined}
         tabIndex={empty ? undefined : 0}
         onScroll={(e) => {
@@ -453,12 +535,8 @@ export function StartupFinder({
             {/* Setting up, the setup holds the heading, so its confirm step takes the heading's place. */}
             {!(setupNeeded && !another) && (
               <div className="chat-empty-head">
-                <h3>{setupNeeded ? 'Choose another model' : 'Describe the site you want'}</h3>
-                <p>
-                  {setupNeeded
-                    ? 'Connect an AI model, then describe the site you want and it suggests designs to start from.'
-                    : 'The AI looks through every theme’s designs and suggests a few that fit. You can preview each before starting a site.'}
-                </p>
+                <h3>{setupNeeded ? 'Choose another model' : t('finder.emptyHeading')}</h3>
+                <p>{setupNeeded ? t('finder.connectDetail') : finderOnly ? t('finder.designDetail') : t('finder.emptyDetail')}</p>
               </div>
             )}
             {/* Starters fill the box, as the editor chat's do; once something is written they step aside rather than replace it. */}
@@ -498,7 +576,16 @@ export function StartupFinder({
               <span className="sr-only">You: </span>
               {user.text}
             </div>
-            {answer && <Answer m={answer} steps={view.steps[answer.runId] ?? []} covered={covered || !!opening} onStart={onStart} />}
+            {answer && (
+              <Answer
+                m={answer}
+                steps={view.steps[answer.runId] ?? []}
+                covered={covered || !!opening}
+                onStart={onStart}
+                onOpenProject={onOpenProject}
+                help={help}
+              />
+            )}
           </Fragment>
         ))}
         {view.active && (
@@ -620,8 +707,16 @@ export function StartupFinder({
               rows={1}
               value={draft}
               maxLength={STARTUP_CHAT_TEXT_MAX}
-              placeholder={view.messages.length ? 'Reply, or ask for something else' : 'What is the site for, and who is it for?'}
-              aria-label="Describe the site you want"
+              placeholder={
+                finderOnly
+                  ? view.messages.length
+                    ? t('finder.refine')
+                    : t('hero.finderPlaceholder')
+                  : view.messages.length
+                    ? 'Reply, or ask for something else'
+                    : t('finder.placeholder')
+              }
+              aria-label={t('finder.composer')}
               disabled={covered}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -679,20 +774,31 @@ function repairProvider(ended: StartupChatEnded | null, target: ReturnType<typeo
   return target?.kind === 'model' ? target.provider : undefined;
 }
 
-/** An answer: its words, the designs it recommends, and under them the model that wrote it, with its steps folded. */
+/**
+ * An answer: its words, the designs it recommends or the recent projects it found, and under them the model that wrote
+ * it, with its steps folded.
+ */
 function Answer({
   m,
   steps,
   covered,
-  onStart
+  onStart,
+  help,
+  onOpenProject
 }: {
   m: StartupChatAssistantMessage;
   steps: StartupChatToolStep[];
   covered: boolean;
   onStart(design: ChosenDesign): void;
+  help: HelpHere;
+  onOpenProject(dir: string): void;
 }) {
   const { t } = useI18n('welcome');
   const [open, setOpen] = useState(false);
+  // Its Help sources go nowhere while Welcome is covered or a project is on its way (#5815).
+  const shown = useRef(!covered);
+  shown.current = !covered;
+  const guard = useCallback(() => () => shown.current, []);
   return (
     <div className="msg-ai">
       <span className="sr-only">AI: </span>
@@ -701,9 +807,11 @@ function Answer({
           <Md text={m.text} />
         </div>
       )}
+      <HelpSources sources={m.helpSources} here={help} guard={guard} />
       {m.recommendations.length > 0 && (
         <RecommendedDesigns designs={m.recommendations} brief={m.brief} disabled={covered} onStart={onStart} />
       )}
+      {!!m.projects?.length && <FoundProjects projects={m.projects} disabled={covered} onOpen={onOpenProject} />}
       <div className="finder-turn-foot">
         <p className="turn-handled">
           <Cpu aria-hidden="true" />
@@ -718,6 +826,48 @@ function Answer({
       </div>
       {open && <Steps items={startupSteps(steps, t)} />}
     </div>
+  );
+}
+
+/**
+ * The recent projects an answer found (#6720), each with its folder and a way to open it as its card on Welcome does,
+ * or, its folder missing, that it is: Welcome's card finds it.
+ */
+function FoundProjects({
+  projects,
+  disabled,
+  onOpen
+}: {
+  projects: readonly StartupChatProject[];
+  disabled: boolean;
+  onOpen(dir: string): void;
+}) {
+  const { t } = useI18n('welcome');
+  const where = whereLabels(projects);
+  return (
+    <ul className="finder-projects" aria-label={t('finder.projects.label')}>
+      {projects.map((p) => (
+        <li key={p.dir} className="finder-project">
+          <span className="finder-project-text">
+            <span className="finder-project-name">{p.name}</span>
+            <span className="finder-project-where">{where.get(p.dir)}</span>
+          </span>
+          {p.missing ? (
+            <span className="finder-project-missing">{t('recents.folderNotFound')}</span>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label={t('finder.projects.open', { name: p.name })}
+              disabled={disabled}
+              onClick={() => onOpen(p.dir)}
+            >
+              {t('recents.open')}
+            </button>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 

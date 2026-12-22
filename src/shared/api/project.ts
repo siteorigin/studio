@@ -2,7 +2,7 @@
 import type { BackupStatus } from '../backup';
 import type { ChatScreenshot } from '../chat-screenshots';
 import type { CommentPinsState } from '../comment-pins';
-import type { FirstStepsRecord } from '../first-steps';
+import type { ExportedForms, FirstStepsRecord } from '../first-steps-record';
 import type { KeptPageInfo } from '../kept-page';
 import type { PerformanceStatus } from '../performance';
 import type { PersonalizeRecord } from '../personalize';
@@ -31,7 +31,8 @@ export type RuntimeState =
 
 /**
  * A copy of one version of a file in conflict, saved when the author chose the other version in Project health, so
- * the version that was not used can still be found, read and taken back.
+ * the version that was not used can still be found, read and taken back. Or of a document missing from the folder that
+ * only a record a sync brought back names (SavedDocuments.came).
  */
 export interface SavedCopy {
   id: string;
@@ -186,8 +187,18 @@ export interface ProjectSnapshot {
    * where that export went. Absent before the website's first export; null while nothing has changed since.
    */
   unexported?: UnexportedChanges | null;
+  /**
+   * The Recent exports, by path and time ("<path>\n<exportedAt>"), whose website is no longer the one the project
+   * builds now (#6865): each holds the website as it was, of either kind, whatever was exported after it.
+   */
+  outdatedExports?: string[];
   /** That last website export delivered the holding page alone (Coming soon or Maintenance), so no post is in it (#5709). */
   heldExport?: true;
+  /**
+   * Where the forms in that last website export send, by goal, of those that can (#6859): Get started asks for another export before a test
+   * of one the files don't have as it is now. Absent before the website's first export.
+   */
+  exportedForms?: ExportedForms;
   /**
    * Whether the live site is up to date with the project, and when and where it was last published (#2649): of the host
    * and the Git repository the project is bound to. Null with neither; absent while not yet read, or open read-only.

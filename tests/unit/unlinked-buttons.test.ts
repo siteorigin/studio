@@ -10,10 +10,21 @@ import { installComponent, makeInstance } from '@engine/install';
 import { applyOperations } from '@pipeline/apply';
 import { validateState } from '@pipeline/validate';
 import { generateProject } from '@generator/index';
-import { footerSocialUnlinked, unlinkedButtons, unlinkedMenuLinks, unlinkedSocialLinks } from '@generator/checks';
+import { footerSocialUnlinked, unlabelledButtonsAt, unlinkedButtons, unlinkedMenuLinks, unlinkedSocialLinks } from '@generator/checks';
 import { linkSvelte } from '@generator/runtime-files';
 import { unlinkedButtonWarnings, unlinkedMenuLinkWarnings } from '../../src/main/export';
-import { hideAt, hideButtonOp, unlinkedAt, unlinkedField, unlinkedNote } from '../../src/renderer/src/lib/unlinked';
+import {
+  hideAt,
+  hideButtonOp,
+  noLinkSaid,
+  noLinkScope,
+  unlabelledAt,
+  unlabelledNote,
+  unlinkedAt,
+  unlinkedField,
+  unlinkedNote,
+  UNLABELLED_NOTE
+} from '../../src/renderer/src/lib/unlinked';
 import { destinationForDiagnostic } from '../../src/renderer/src/lib/destinations';
 import { bannerDesign, heroDesign, pricingDesign, sectionDesign } from './fixtures/unlinked-buttons-designs';
 
@@ -353,7 +364,8 @@ describe('finding buttons without a destination', () => {
       }))
     );
     expect(unlinkedField(found, 'plans', ids[1], 'actionLink')?.label).toBe('Start a project');
-    expect(unlinkedNote(found[0])).toContain('or hide it');
+    expect(unlinkedNote(found[0])).toEqual({ warning: 'Visitors won’t see this button until it has a link.' });
+    expect(unlinkedNote({ ...found[0], broken: true }).error).toContain('or hide it');
   });
 
   it('names a section property, and reports a standalone button as itself', () => {
@@ -373,7 +385,7 @@ describe('finding buttons without a destination', () => {
       }
     ]);
     expect(unlinkedAt(s, owner, button.id)).toEqual([{ nodeId: button.id, label: 'Call us today' }]);
-    expect(unlinkedNote(unlinkedAt(s, owner, button.id)[0])).not.toContain('hide');
+    expect(unlinkedNote({ ...unlinkedAt(s, owner, button.id)[0], broken: true }).error).not.toContain('hide');
     // A label that cannot be empty, or that is not the button's condition, is no way to hide it.
     const heroDef = s.components[hero.definitionId];
     heroDef.properties.secondaryLabel = {
@@ -608,7 +620,79 @@ describe('finding buttons without a destination', () => {
     linkPlan(s, pricing, 0, { type: 'page', target: 'pg_gone' });
     linkPlan(s, pricing, 1, { type: 'url', target: 'javascript:alert(1)' });
     linkPlan(s, pricing, 2, { type: 'anchor', target: 'contact' });
-    expect(unlinkedButtons(s, home(s)).map((b) => b.label)).toEqual(['Book a session', 'Start a project', 'Call us today']);
+    // A chosen destination that doesn't work is told from a button with none chosen yet.
+    expect(unlinkedButtons(s, home(s)).map((b) => [b.label, !!b.broken])).toEqual([
+      ['Book a session', true],
+      ['Start a project', true],
+      ['Call us today', false]
+    ]);
+  });
+
+  it('tells a broken link from an empty one on a standalone button and on a shipped section’s', () => {
+    const { s, pricing, button } = withPricing();
+    const broken = (id: string) => unlinkedAt(s, { kind: 'page', id: s.site.homePageId }, id).map((b) => !!b.broken);
+    expect(broken(button.id)).toEqual([false]);
+    // A kind of link with no address yet is still to be set.
+    button.link = { type: 'url', target: '' };
+    expect(broken(button.id)).toEqual([false]);
+    button.link = { type: 'page', target: 'pg_gone' };
+    expect(broken(button.id)).toEqual([true]);
+    linkPlan(s, pricing, 1, { type: 'url', target: 'javascript:alert(1)' });
+    expect(broken(pricing.id)).toEqual([false, true, false]);
+  });
+
+  /** The Business starter with a Places collection of its own pages, one place in it with no website. */
+  const withPlaces = (s: ProjectState) =>
+    applyOperations(s, [
+      {
+        type: 'collection.create',
+        collectionId: 'places',
+        kind: 'structured',
+        singularName: 'Place',
+        hasBody: false,
+        pages: { detail: true, archive: false },
+        route: '/places/',
+        fields: { website: { type: 'link', label: 'Website' } }
+      },
+      { type: 'entry.create', collectionId: 'places', entryId: 'en_mill', title: 'The Mill', draft: false, values: {} }
+    ]).state;
+
+  it('finds no button in a layout whose section takes its link from each entry', () => {
+    const { s: made, hero } = withHero();
+    const s = withPlaces(made);
+    const layout = s.collections.places.settings.template!;
+    const placed = structuredClone(hero);
+    layout.nodes[placed.id] = placed;
+    layout.rootIds.push(placed.id);
+    placed.props.secondaryLink = { type: 'none', target: '' };
+    expect(unlinkedButtons(s, layout).filter((b) => b.nodeId === placed.id)).toHaveLength(1);
+    placed.props.secondaryLink = { $entry: 'field.website' };
+    expect(unlinkedButtons(s, layout).filter((b) => b.nodeId === placed.id)).toEqual([]);
+  });
+
+  it('says a connected list’s button gets its link from the entry, not from a field of the placement', () => {
+    const { s: made, pricing } = withPricing(true);
+    const s = withPlaces(made);
+    const connected = home(s).nodes[pricing.id] as InstanceNode;
+    connected.listSources = {
+      plans: { query: { collectionId: 'places' }, fields: { actionLabel: 'title', actionLink: 'field.website' } }
+    };
+    const found = unlinkedAt(s, { kind: 'page', id: s.site.homePageId }, connected.id);
+    expect(found.map((b) => [b.label, b.link, b.fed])).toEqual([['The Mill', undefined, true]]);
+  });
+
+  it('counts the buttons with no link for the closed heading and the announcement, and no broken one', () => {
+    const { s, pricing } = withPricing(true);
+    const found = () => unlinkedAt(s, { kind: 'page', id: s.site.homePageId }, pricing.id);
+    expect([noLinkScope(found()), noLinkSaid(found(), true)]).toEqual([
+      '3 buttons with no link',
+      'Visitors won’t see 3 buttons until they have links.'
+    ]);
+    linkPlan(s, pricing, 0, { type: 'page', target: 'pg_gone' });
+    linkPlan(s, pricing, 1, { type: 'anchor', target: 'contact' });
+    expect([noLinkScope(found()), noLinkSaid(found(), true)]).toEqual(['No link', 'Visitors won’t see “Talk to us” until it has a link.']);
+    linkPlan(s, pricing, 2, { type: 'page', target: 'pg_gone' });
+    expect([noLinkScope(found()), noLinkSaid(found(), true)]).toEqual([undefined, undefined]);
   });
 });
 
@@ -1068,5 +1152,132 @@ describe('footer social links without a profile (#4049)', () => {
     const social = [{ id: 'x', label: 'X', link: { type: 'none', target: '' } }];
     expect(footerSocialUnlinked(s, s.components[header.definitionId], { social })).toEqual([]);
     expect(footerSocialUnlinked(s, s.components[footer.definitionId], { social })).toEqual([{ itemId: 'x', label: 'X' }]);
+  });
+});
+
+describe('buttons with a destination waiting for a label', () => {
+  const email = { type: 'email', target: 'repairs@spoke.example' };
+  const waiting = (s: ProjectState, node: InstanceNode) => unlabelledButtonsAt(s, home(s), node.id).map((b) => b.label);
+
+  it('asks for the label once a centered hero’s button has somewhere to go, until it has words or loses its link', () => {
+    const s = fresh();
+    const hero = place(s, s.components[installComponent(s, 'hero.centered')]);
+    const owner = { kind: 'page' as const, id: s.site.homePageId };
+    // Untouched optional buttons stay quiet.
+    expect(waiting(s, hero)).toEqual([]);
+    hero.props.secondaryLink = email;
+    expect(waiting(s, hero)).toEqual([{ prop: 'secondaryLabel' }]);
+    const found = unlabelledAt(s, owner, hero.id);
+    expect(unlabelledNote(found, 'secondaryLabel')).toBe(UNLABELLED_NOTE);
+    expect(unlabelledNote(found, 'primaryLabel')).toBeUndefined();
+    // Nothing is reported to Project health or export: an empty label is how a button is hidden.
+    expect(unlinkedButtons(s, home(s)).filter((b) => b.nodeId === hero.id)).toEqual([]);
+    hero.props.secondaryLabel = '  ';
+    expect(waiting(s, hero)).toEqual([{ prop: 'secondaryLabel' }]);
+    hero.props.secondaryLabel = 'Ask for a quote';
+    expect(waiting(s, hero)).toEqual([]);
+    hero.props.secondaryLabel = '';
+    hero.props.secondaryLink = { type: 'none', target: '' };
+    expect(waiting(s, hero)).toEqual([]);
+  });
+
+  it('finds a button in a design, also when the group holding only it collapses', () => {
+    const s = fresh();
+    const def = heroDesign(s);
+    const actions = def.tree!.nodes.actions as { collapseEmpty?: boolean };
+    const hero = place(s, def, { primaryLabel: '', secondaryLabel: '', secondaryLink: email });
+    expect(waiting(s, hero)).toEqual([{ prop: 'secondaryLabel' }]);
+    actions.collapseEmpty = true;
+    expect(waiting(s, hero)).toEqual([{ prop: 'secondaryLabel' }]);
+  });
+
+  it('follows the conditions around a button to what a label would do', () => {
+    const s = fresh();
+    const def = heroDesign(s);
+    const actions = def.tree!.nodes.actions as { when?: unknown; unless?: unknown };
+    const hero = place(s, def, { primaryLabel: '', secondaryLabel: '', secondaryLink: email });
+    // A wrapper shown only with the label: the label brings both.
+    actions.when = { $prop: 'secondaryLabel' };
+    expect(waiting(s, hero)).toEqual([{ prop: 'secondaryLabel' }]);
+    // A wrapper the label would hide, and one only another field opens: a label shows nothing.
+    delete actions.when;
+    actions.unless = { $prop: 'secondaryLabel' };
+    expect(waiting(s, hero)).toEqual([]);
+    // One another label would hide, while that one is empty too.
+    actions.unless = { $prop: 'primaryLabel' };
+    expect(waiting(s, hero)).toEqual([{ prop: 'secondaryLabel' }]);
+    delete actions.unless;
+    // Two buttons on one label: the one with nowhere to go does not speak for the other.
+    const primary = def.tree!.nodes.primary as { label: unknown; when: unknown };
+    primary.label = primary.when = { $prop: 'secondaryLabel' };
+    expect(waiting(s, hero)).toEqual([{ prop: 'secondaryLabel' }]);
+    // Nor does one drawn without words, on the same label and going to the same place.
+    const both = def.tree!.nodes.primary as { link: unknown; when?: unknown };
+    both.link = { $prop: 'secondaryLink' };
+    delete both.when;
+    expect(waiting(s, hero)).toEqual([{ prop: 'secondaryLabel' }]);
+    // Nor does the same drawing node shown already, going somewhere else (a component placed twice).
+    const actionsNode = def.tree!.nodes.actions as { kind: 'element'; children: string[] };
+    expect(actionsNode.children).toEqual(['primary', 'secondary']);
+    both.link = { $prop: 'primaryLink' };
+    primary.label = primary.when = { $prop: 'primaryLabel' };
+    actions.when = { $prop: 'primaryLabel' };
+    expect(waiting(s, hero)).toEqual([]);
+  });
+
+  it('asks for the label of one copy of a component placed twice while the other already shows', () => {
+    const s = fresh();
+    const def = heroDesign(s);
+    const outer = bannerDesign(s);
+    outer.properties = { words: def.properties.secondaryLabel, a: def.properties.primaryLink, b: def.properties.secondaryLink };
+    const copy = (id: string, link: string, when?: unknown) => ({
+      id,
+      kind: 'instance' as const,
+      definitionId: def.id,
+      props: { primaryLabel: '', secondaryLabel: { $prop: 'words' }, secondaryLink: { $prop: link } },
+      ...(when ? { when } : {})
+    });
+    delete def.tree!.nodes.secondary.when;
+    delete def.tree!.nodes.primary.when;
+    def.tree!.nodes.primary.kind === 'link' && (def.tree!.nodes.primary.link = { type: 'none', target: '' });
+    outer.tree!.nodes = {
+      root: { ...outer.tree!.nodes.root, children: ['one', 'two'] } as never,
+      one: copy('one', 'a') as never,
+      two: copy('two', 'b', { $prop: 'words' }) as never
+    };
+    const node = place(s, outer, { words: '', a: email, b: email });
+    expect(waiting(s, node)).toEqual([{ prop: 'words' }]);
+  });
+
+  it('leaves quiet a link the component starts with, and a button no label would show', () => {
+    const s = fresh();
+    const def = heroDesign(s);
+    (def.properties.secondaryLink as { default: unknown }).default = email;
+    const hero = place(s, def, { secondaryLabel: '' });
+    expect(waiting(s, hero)).toEqual([]);
+    hero.props.secondaryLink = { type: 'email', target: 'sales@spoke.example' };
+    expect(waiting(s, hero)).toEqual([{ prop: 'secondaryLabel' }]);
+    // Without the condition on its words, the button is drawn whether it has them or not.
+    delete def.tree!.nodes.secondary.when;
+    expect(waiting(s, hero)).toEqual([]);
+  });
+
+  it('names the one pricing card’s label, by its item', () => {
+    const { s, pricing } = withPricing();
+    const def = s.components[pricing.definitionId];
+    const plans = structuredClone(pricing.props.plans ?? (def.properties.plans as { default: unknown }).default) as Array<
+      Record<string, unknown>
+    >;
+    plans[1] = { ...plans[1], actionLabel: '', actionLink: email };
+    pricing.props.plans = plans;
+    expect(waiting(s, pricing)).toEqual([{ prop: 'plans', itemId: plans[1].id, field: 'actionLabel' }]);
+    // A sample row's destination keeps only that untouched row quiet, not one the author added with the same one.
+    const starts = def.properties.plans as { default: Array<Record<string, unknown>> };
+    starts.default[0] = { ...starts.default[0], actionLabel: '', actionLink: email };
+    pricing.props.plans = [
+      { ...starts.default[0], id: 'kept' },
+      { ...plans[1], id: 'added', name: 'Repairs' }
+    ];
+    expect(waiting(s, pricing)).toEqual([{ prop: 'plans', itemId: 'added', field: 'actionLabel' }]);
   });
 });

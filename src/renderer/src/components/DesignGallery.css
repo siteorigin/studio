@@ -23,8 +23,7 @@
     align-items: center;
     gap: 8px;
   }
-  /* Never narrower than its example words: a cut-off example teaches nothing. A line too narrow for that moves the
-     filters down instead. The floor is a length, not a share of the line, so the filters never lie over it. It grows
+  /* Never narrower than a floor its words are read in. A line too narrow for that moves the filters down instead. The floor is a length, not a share of the line, so the filters never lie over it. It grows
      into the line's spare room, so the finding line ends on the cards' end edge at a laptop's width, up to a length
      past which a longer field only spaces its words from the filters on a wide monitor. Only the narrowest tools
      (below) let it give way to the pane. */
@@ -44,7 +43,7 @@
     max-width: 100%;
   }
   /* Its own clear button stands in for Chromium's, whose hidden mark would otherwise keep its room at the end of an
-     empty field and cut the example short. */
+     empty field and cut its words short. */
   .np-search .input::-webkit-search-cancel-button {
     display: none;
   }
@@ -774,6 +773,49 @@
     box-shadow: var(--shadow-sm);
     pointer-events: none;
   }
+  /* Save design (#6987), on the corner New leaves free: a face of its own over any cover. It shows with the pointer or
+     the focus on its card, and stays on one that is saved, its mark filled in. */
+  .design-grid > li {
+    position: relative;
+  }
+  .design-save {
+    position: absolute;
+    inset-block-start: 8px;
+    inset-inline-end: 8px;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--border-control);
+    border-radius: var(--r-sm);
+    background: var(--raised);
+    color: var(--text);
+    opacity: 0;
+  }
+  .design-save > svg {
+    width: 15px;
+    height: 15px;
+  }
+  .design-save:hover {
+    background: var(--panel-2);
+  }
+  .design-grid > li:is(:hover, :focus-within) > .design-save,
+  .design-save[aria-pressed='true'] {
+    opacity: 1;
+  }
+  .design-save[aria-pressed='true'] {
+    color: var(--accent-text);
+  }
+  .design-save[aria-pressed='true'] > svg,
+  .np-save[data-saved] > svg {
+    fill: currentColor;
+  }
+  @media (hover: none), (any-pointer: coarse) {
+    .design-save {
+      opacity: 1;
+    }
+  }
   .design-name-row {
     display: flex;
     align-items: flex-start;
@@ -1024,6 +1066,60 @@
     width: 28px;
     height: 28px;
   }
+  /* The designs saved in New project (#6987): the gallery's cards, each with what can be done with it under it. */
+  .np-saved {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .np-saved-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+  }
+  .np-saved-head > p {
+    margin: 0;
+  }
+  .np-saved-list > li {
+    flex-direction: column;
+  }
+  .np-saved-list > li > .design-card,
+  .np-saved-missing {
+    flex: 1 0 auto;
+  }
+  /* The style saved is what tells two looks of one design apart: the line wraps rather than cutting it short. */
+  .np-saved-list .design-theme > .design-theme-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .np-saved-missing > .starter-art {
+    aspect-ratio: 16 / 10;
+    height: auto;
+    border-radius: var(--r-md);
+    box-shadow: var(--picture-ring);
+  }
+  .np-saved-why {
+    margin: 0;
+    padding-inline: 2px;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--text-2);
+    overflow-wrap: anywhere;
+  }
+  .np-saved-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 2px 0;
+  }
+  .np-saved-actions > .btn {
+    max-width: 100%;
+    height: auto;
+    min-height: 26px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   /* A design pictured alone in a style it has no cover in (a recommendation, the naming summary): a compact sheet in the
      style's own background, ink and type, which says it is a style preview rather than standing in for a page. */
   .starter-art.style-preview {
@@ -1088,6 +1184,47 @@
     justify-content: center;
     gap: 8px;
   }
+  /* Shorter searches that find designs (#6818), above the way back to all of them. */
+  .np-empty-shorter,
+  .np-empty-elsewhere,
+  .np-empty-kinds {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  .np-empty-hint {
+    max-width: 100%;
+    margin: 0;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  /* A long search offered wraps inside the gallery rather than running past it. */
+  .np-empty-shorter .btn,
+  .np-empty-elsewhere .btn {
+    max-width: 100%;
+    height: auto;
+    min-height: 30px;
+    padding-block: 4px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .np-empty-count {
+    color: var(--text-3);
+    font-weight: normal;
+  }
+  .np-empty-elsewhere {
+    gap: 16px;
+  }
+  /* The search set aside to browse a kind of site, over the designs it browses (#6927). */
+  .np-set-aside {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
   .np-empty-mark {
     width: 28px;
     height: 28px;
@@ -1135,6 +1272,40 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* The steps through the results a design was opened from (#6988). The position keeps the room of the widest there is,
+     so Next stays under the pointer from one design to the next. */
+  /* With the steps beside it, the name still gets the room of a short one before the page and devices wrap under it. */
+  .np-stage-start:has(> .np-stage-steps) {
+    flex-basis: 340px;
+  }
+  .np-stage-steps {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex: none;
+    /* Its first glyph, not the empty room round it, stands on the stage's edge. */
+    margin-inline-start: -8px;
+  }
+  .np-stage-steps > .icon-btn:dir(rtl) > svg {
+    scale: -1 1;
+  }
+  .np-stage-position {
+    display: inline-grid;
+    justify-items: center;
+    font-size: 13px;
+    line-height: 18px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    color: var(--text-2);
+  }
+  .np-stage-position::before {
+    content: attr(data-most);
+    visibility: hidden;
+  }
+  .np-stage-position::before,
+  .np-stage-position > span {
+    grid-area: 1 / 1;
   }
   .np-stage-controls {
     display: flex;
@@ -1195,11 +1366,23 @@
   /* A page drawn from the theme's thumbnails (320px across, StarterPicture.tsx) is a card's picture (#5209): on the
      stage it keeps a card's size, so on a 2x screen its widest thumbnail (Home's, 60% across inside its 16px padding)
      is never drawn past its own pixels, and stands in the middle of the room. */
-  .np-stage > .starter-art:is(.blank, .showcase, .kit) {
+  .np-stage > .starter-art:is(.showcase, .kit) {
     --sketch: min(100cqi, 160cqb, 300px);
     inline-size: var(--sketch);
     block-size: calc(var(--sketch) / 1.6);
     margin-block-start: calc((100cqb - var(--sketch) / 1.6) / 2);
+  }
+  /* The blank site's one page is drawn as large as the stage, so the room its first section goes in reads (#6759); its
+     opening sections keep their own thumbnail size inside it (StarterPicture.css). The stage stops where the page
+     does, so the styles below stay beside it however wide the dialog is. */
+  .np-stage:has(> .starter-art.blank) {
+    block-size: min(clamp(280px, 100vh - 380px, 640px), 100cqi / 1.6);
+  }
+  .np-stage > .starter-art.blank {
+    padding: 14px;
+  }
+  .np-stage > .starter-art.blank > .sheet.home {
+    flex: 1 1 auto;
   }
   .np-preview-title {
     margin: 0;

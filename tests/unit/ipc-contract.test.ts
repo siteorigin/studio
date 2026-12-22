@@ -75,6 +75,23 @@ const registered = (): string[] =>
   });
 
 describe('the IPC contract', () => {
+  it('binds downloads, pauses and removals to an exact size and precision', () => {
+    for (const precision of ['q4', 'q5', 'q6', 'q8']) {
+      for (const action of ['download', 'pause', 'remove', 'unload', 'reload']) {
+        const args = ['local-4b', action, precision];
+        expect(checkIpcArgs('app:changeEditorModel', args)).toEqual(args);
+      }
+    }
+    for (const args of [
+      ['local-2b', 'remove'],
+      ['local-2b', 'remove', null],
+      ['local-2b', 'remove', 'q7'],
+      ['local-3b', 'download', 'q6']
+    ]) {
+      expect(() => checkIpcArgs('app:changeEditorModel', args)).toThrow(IpcPayloadError);
+    }
+  });
+
   it('names every channel the main process registers, each registered once, and no other', () => {
     const channels = registered();
     expect(channels.length).toBeGreaterThan(250);
@@ -105,7 +122,23 @@ describe('the IPC contract', () => {
     for (const [channel, { api }] of Object.entries(IPC)) expect(api, channel).toBe(named[channel] ?? channel.replace(':', '.'));
   });
 
+  it('checks the explicit Thinking flag on editor requests and variations', () => {
+    const ctx = { pageId: 'home', pageTitle: 'Home', selection: null, selectionLabel: null, viewport: 800 };
+    const device = { provider: 'local', model: 'siteorigin-qwen3.5-2b', onDevice: 'local-2b', deviceThinking: true };
+    for (const mode of ['ask', 'edit']) {
+      const args = ['request', { ...ctx, mode }, 'c', device];
+      expect(checkIpcArgs('ai:send', args)).toEqual(args);
+      for (const deviceThinking of ['true', false, null, 1])
+        expect(() => checkIpcArgs('ai:send', ['request', { ...ctx, mode }, 'c', { ...device, deviceThinking }])).toThrow(IpcPayloadError);
+    }
+    const variants = ['request', ctx, 2, 'c', device];
+    expect(checkIpcArgs('ai:tryVariations', variants)).toEqual(variants);
+  });
+
   it('passes well-formed arguments through as they were sent', () => {
+    expect(checkIpcArgs('ai:choosePageFolder', [])).toEqual([]);
+    expect(checkIpcArgs('ai:choosePageFolder', ['/chosen/brief'])).toEqual(['/chosen/brief']);
+    expect(() => checkIpcArgs('ai:choosePageFolder', [{ path: '/other' }])).toThrow(IpcPayloadError);
     const batch = { operations: [{ type: 'site.update', name: 'Harbour' }], label: 'Rename' };
     const opts = { opening: 'w1', steps: ['a'] };
     const checked = checkIpcArgs('project:apply', [batch, opts]);
@@ -144,6 +177,9 @@ describe('the IPC contract', () => {
     ).toThrow(IpcPayloadError);
     expect(checkIpcArgs('app:setSettings', [{ ai: { models: { local: undefined }, local: { contextWindow: null } } }])).toHaveLength(1);
     expect(checkIpcArgs('app:setSettings', [{ ai: { local: { contextWindow: 32_768 } } }])).toHaveLength(1);
+    for (const editorThinking of [false, true]) expect(checkIpcArgs('app:setSettings', [{ ai: { editorThinking } }])).toHaveLength(1);
+    for (const editorThinking of [0, 'false', null])
+      expect(() => checkIpcArgs('app:setSettings', [{ ai: { editorThinking } }])).toThrow(IpcPayloadError);
     expect(
       checkIpcArgs('app:setSettings', [{ dictation: { vocabulary: [{ word: 'SiteOrigin', heardAs: [] }], snippets: [] } }])
     ).toHaveLength(1);
@@ -226,11 +262,22 @@ describe('the IPC contract', () => {
       keptPublicUrl: null,
       pagePlaces: { home: ref },
       firstSteps: {
-        start: { themeId: 'foundation', colorIds: ['c'], colors: 'x', pages: ['home'], heading: undefined, headings: [] },
+        start: {
+          themeId: 'foundation',
+          colorIds: ['c'],
+          colors: 'x',
+          madeDark: {},
+          pages: ['home'],
+          heading: undefined,
+          headings: [],
+          sampleContacts: true
+        },
         previewed: true,
         online: false,
         folded: false,
-        hidden: false
+        hidden: false,
+        skipPage: true,
+        skipContact: true
       },
       altReviews: [
         {
@@ -246,6 +293,21 @@ describe('the IPC contract', () => {
       ]
     };
     expect(checkIpcArgs('project:saveLocalState', [state, 'w1'])[0]).toBe(state);
+    // Add a page skipped (#6819), or not: either is the owner's word.
+    const kept = { ...state, firstSteps: { ...state.firstSteps, skipPage: false } };
+    expect(checkIpcArgs('project:saveLocalState', [kept, 'w1'])[0]).toBe(kept);
+    // Personalize's answers, with what Site details held for each contact detail given (#6974): its longest whole.
+    const answered = {
+      ...state,
+      personalize: {
+        doing: 'a',
+        next: 'b',
+        email: 'a@b.co',
+        contactBase: { email: null, phone: '0113 496 0000', address: 'a'.repeat(300) },
+        contactSeen: { email: 'orders@kestrel.coffee', phone: '', address: 'a'.repeat(300) }
+      }
+    };
+    expect(checkIpcArgs('project:saveLocalState', [answered, 'w1'])[0]).toBe(answered);
   });
 
   it('refuses arguments of the wrong kind, missing ones and extra ones, saying which and never repeating a value', () => {
@@ -391,6 +453,25 @@ describe('the IPC contract', () => {
     // place that isn't an element, a viewport that isn't a number JSON keeps, a value JSON can't write at all.
     for (const state of [
       { firstSteps: { hidden: true } },
+      // A one-page site (#6819) is the owner's word, true or false, never anything else.
+      {
+        firstSteps: {
+          start: { themeId: 'foundation', colorIds: [], colors: 'x', madeDark: {}, pages: ['home'], headings: [] },
+          skipPage: 'yes'
+        }
+      },
+      // And so is skipping the contact details (#6855).
+      {
+        firstSteps: {
+          start: { themeId: 'foundation', colorIds: [], colors: 'x', madeDark: {}, pages: ['home'], headings: [] },
+          skipContact: 'yes'
+        }
+      },
+      {
+        firstSteps: {
+          start: { themeId: 'foundation', colorIds: [], colors: 'x', madeDark: {}, pages: ['home'], headings: [], sampleContacts: 'yes' }
+        }
+      },
       { chatTextFiles: { c1: [{ id: 'f1', name: 'n', text: 1n }] } },
       { pagePlaces: { home: { nodeId: 'n1' } } },
       { viewport: Number.NaN },
@@ -398,7 +479,13 @@ describe('the IPC contract', () => {
       { chatDrafts: { c1: 'Hi' }, extra: 1n },
       // The startup brief is main's alone (#5341): the editor never saves it back, nor clears it by a save.
       { startupBrief: { purpose: 'A bakery' } },
-      { startupBrief: null }
+      { startupBrief: null },
+      { personalize: { contactBase: { email: 3 } } },
+      { personalize: { contactBase: { phone: 3 } } },
+      { personalize: { contactSeen: { email: 3 } } },
+      { personalize: { contactSeen: { phone: null } } },
+      { personalize: { contactSeen: { address: 'a'.repeat(301) } } },
+      { personalize: { contactBase: { address: 'a'.repeat(301) } } }
     ])
       expect(refusal('project:saveLocalState', [state, 'w1'])).toMatchObject({ issues: [{ index: 0 }] });
     // A new project's startup brief is an object, which the controller reads in full (readStartupBrief).
@@ -648,7 +735,7 @@ describe('the preload’s bridge, through to the main process (src/preload/bridg
     b.handle('project:stagePastedImages', staged as never);
     const setKey = vi.fn(async (_p: string, key: string | null) => [{ id: 'anthropic' as const, hasKey: key !== null }]);
     b.handle('ai:setKey', setKey as never);
-    const stop = vi.fn(async (runId: string) => ({ stopped: runId === 'run-1' }));
+    const stop = vi.fn(async (runId: string, _how?: 'undo' | 'keep') => ({ stopped: runId === 'run-1' }));
     b.handle('ai:stop', stop);
 
     const bridge = createBridge(b.invoke);

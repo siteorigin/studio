@@ -11,7 +11,7 @@ import { _electron as electron } from 'playwright';
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { showRightPanel } from '../harness.mjs';
+import { showStylesSection } from '../harness.mjs';
 
 if (process.env.DESIGN_CAPTURE !== '1') {
   console.log('palette schemes capture: set DESIGN_CAPTURE=1 to run');
@@ -23,7 +23,7 @@ mkdirSync(OUT, { recursive: true });
 const WORK = realpathSync(mkdtempSync(join(tmpdir(), 'so-design-palettes-')));
 const THEMES = ['light', 'dark'];
 const PANEL = '#dock-panel-styles';
-const SCROLLER = `${PANEL} .panel-body`;
+const SCROLLER = `${PANEL} .ss-section:not([hidden]) > .panel-body`;
 const SCHEMES = `${PANEL} .ss-schemes`;
 const HARMONY = `${PANEL} .ss-harmony`;
 
@@ -111,9 +111,10 @@ const choosePalette = async (name) => {
     .click();
   await pause(600);
 };
+// Each mood is a card that draws the site in it (#6762): chosen by its name, which the card is labelled by.
 const chooseMood = async (name) => {
   await win
-    .locator(`${HARMONY} button`, { hasText: new RegExp(`^\\s*${name}\\s*$`) })
+    .locator(`${HARMONY} [data-mood="${name.toLowerCase().replace(/ /g, '-')}"]`)
     .first()
     .click();
   await pause(400);
@@ -127,11 +128,11 @@ await win.evaluate(
 await win.waitForSelector('.editor');
 await frame.locator('h1').first().waitFor({ timeout: 120000 });
 await pause(1500);
-await showRightPanel(win, 'styles');
-await pause(600);
-const colors = win.locator(`${PANEL} [role="tab"]`, { hasText: 'Colors' });
-if (await colors.count()) await colors.first().click();
+await showStylesSection(win, 'tok-color');
 await pause(500);
+// Make a palette from brand is folded under the colour cards (#6742): opened, as a person does to use it.
+await win.locator(`${PANEL} [data-testid="ss-harmony-fold"]:not([open]) > summary`).click();
+await win.locator(HARMONY).waitFor();
 
 // ---- One palette, as most sites start: the palette from brand previewing its first mood ----
 await shot('single', HARMONY);
@@ -141,12 +142,13 @@ await shot('single-harmony', `${HARMONY} .ss-harmony-chips`, { at: HARMONY, offs
 await apply([{ type: 'token.set', tokenId: 'color.brand', value: '#f4d35e' }], 'Design capture: pale brand');
 await chooseMood('Warm');
 await shot('adjusted', HARMONY, { at: HARMONY, offset: 110 });
-// The site's own verdict goes to the first pair that is hard to read, opened at its contrast details.
+// The site's own verdict goes to the colour that owns the fix, its picker opened at the fix (#6742).
 await win.locator(`${SCHEMES} .ss-verdict.fail .link-btn`).first().click();
 await pause(700);
-if (!(await win.evaluate(() => !!document.activeElement?.closest('.ss-contrast-block'))))
-  throw new Error('"Show the first" did not land on contrast details');
-await shot('jump', `${PANEL} .ss-color.open .ss-contrast-block`, { themes: ['light'], at: `${PANEL} .ss-color.open`, offset: 160 });
+if (!(await win.evaluate(() => !!document.activeElement?.closest('.color-pop .ss-contrast-fix'))))
+  throw new Error('"Show the fix" did not land on the fix in the picker');
+await shot('jump', '.color-pop .ss-contrast-fix', { themes: ['light'], at: `${PANEL} .color-pick-row.open`, offset: 160 });
+await win.keyboard.press('Escape');
 
 // ---- The palette used: what it says, and the button once the palette is in use ----
 await apply([{ type: 'token.set', tokenId: 'color.brand', value: '#2b5d8a' }], 'Design capture: readable brand');
@@ -172,7 +174,7 @@ await shot('toggle-on', `${SCHEMES} :is(button, [role="radio"])`, { offset: 150 
 await choosePalette('Dark');
 await shot('toggle-dark', `${SCHEMES} :is(button, [role="radio"])`, { offset: 150 });
 // The colour rows below, which belong to the palette shown.
-await shot('dark-rows', `${PANEL} .ss-color`, { at: `${SCHEMES} ~ .ss-group:not(.ss-harmony)`, offset: 200 });
+await shot('dark-rows', '#site-styles-panel-tok-color .ss-color-row', { at: `${SCHEMES} ~ .ss-group:not(.ss-harmony)`, offset: 200 });
 
 // ---- Light and dark from the visitor's device, the light palette shown with the palette from brand ----
 await choosePalette('Light');

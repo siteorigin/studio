@@ -75,6 +75,25 @@ describe('AI result card', () => {
     ).toEqual([]);
   });
 
+  it('keeps links to a placement color and rejects other controls, states, items or owners', () => {
+    const at = (change: object) => ({
+      destination: { kind: 'style', owner: { kind: 'page', id: 'home' }, nodeId: 'hero', prop: 'background', ...change },
+      path: ['Home', 'Hero', 'Appearance']
+    });
+    const keep = [at({}), at({ partId: 'heading', prop: 'color' })];
+    expect(
+      storedLocations([
+        ...keep,
+        at({ owner: { kind: 'component', id: 'c' } }),
+        at({ partId: false }),
+        at({ state: 'hover' }),
+        at({ itemId: 'item' }),
+        at({ scope: 'phone' }),
+        at({ prop: 'items' })
+      ])
+    ).toEqual(keep);
+  });
+
   it('counts only passing checks as passed, keeping unchecked ones apart from site problems', () => {
     const r = checksOf({
       checks: [
@@ -727,7 +746,7 @@ describe('where an AI turn stands, read from History (issue 276)', () => {
       'These changes were undone. This request can no longer be continued: send it again to start over.'
     );
     expect(standingNote(partial, steps([]))).toBe(
-      'History no longer shows whether these changes are in the site. This request can no longer be continued: send it again to start over.'
+      'History no longer holds these changes, so you can’t undo them or continue this request here. Check which are still in the site before asking for the rest.'
     );
     // A finished turn needs no word on continuing, whatever its standing; its heading says Undone.
     expect(standingNote(turn('a2', 'r2'), steps([{ runId: 'r2', applied: false }]))).toBeUndefined();
@@ -736,7 +755,7 @@ describe('where an AI turn stands, read from History (issue 276)', () => {
     ).toBeUndefined();
     // An earlier turn is never continued, so it gets no word on continuing.
     expect(standingNote(partial, steps([{ runId: 'r1', applied: false }]), false)).toBeUndefined();
-    expect(standingNote(partial, steps([]), false)).toBe('History no longer shows whether these changes are in the site.');
+    expect(standingNote(partial, steps([]), false)).toBe('History no longer holds these changes, so they can’t be undone from here.');
   });
 
   it('knows a finished edit lost its undo only once History noted letting its step go, never while it is unread', () => {

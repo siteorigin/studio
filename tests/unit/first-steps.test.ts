@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { createStarterState, starterBaseTokens } from '@catalogue/starters';
 import { findTheme } from '@catalogue/index';
 import { applyOperations } from '@pipeline/apply';
+import { madeDarkPalette } from '@engine/apply-site';
 import type { ProjectState } from '@shared/types';
 import {
   FIRST_STEPS,
@@ -18,12 +19,20 @@ import {
   readFirstSteps,
   type FirstStepsRecord
 } from '@shared/first-steps';
+import { sampleContactMatches } from '@shared/find-content';
 import { shownFirstSteps } from '../../src/renderer/src/lib/first-steps-shown';
 import { featuredPost, listedPosts, postsLead, promisedTitle, splitTitle, writtenTitle } from './helpers/title-sections';
 
 const fresh = () => createStarterState('business', 'Harbour Lane Studio', false);
 const colorIds = (s: ProjectState) => (findTheme(s.site.themeId)?.tokens ?? []).filter((t) => t.group === 'color').map((t) => t.id);
-const recordOf = (s: ProjectState): FirstStepsRecord => ({ start: firstStepsStart(s, colorIds(s)) });
+const recordOf = (s: ProjectState): FirstStepsRecord => ({
+  start: firstStepsStart(s, colorIds(s), madeDarkPalette(s), s.tokens, sampleContactMatches(s).length > 0)
+});
+/** As New project records it: measured against the starter's tokens, with the dark palette made from them. */
+const startOf = (s: ProjectState): FirstStepsRecord => {
+  const base = starterBaseTokens(s, 'business');
+  return { start: firstStepsStart(s, colorIds(s), madeDarkPalette({ ...s, tokens: base }), base) };
+};
 
 /** The state as a client handed the project has it: in Content mode. */
 const locked = (s: ProjectState): ProjectState => ({ ...s, manifest: { ...s.manifest, editingMode: 'content' } });
@@ -36,14 +45,14 @@ describe('Get started', () => {
     expect(record.start.colorIds.length).toBeGreaterThan(0);
     expect(Object.values(firstStepsDone(s, record)).some(Boolean)).toBe(false);
     // Adding a page, or making the site's form work in its place (#5878): five steps either way.
-    expect(FIRST_STEPS).toHaveLength(6);
+    expect(FIRST_STEPS).toHaveLength(7);
     expect(shownFirstSteps(s, false)).toHaveLength(5);
     expect(shownFirstSteps(s, false, 'offer')).toHaveLength(5);
   });
 
   it('shows only the steps Content mode allows (#4957)', () => {
     const state = fresh();
-    const all = FIRST_STEPS.filter((id) => id !== 'visitors');
+    const all = FIRST_STEPS.filter((id) => id !== 'visitors' && id !== 'contact');
     expect(shownFirstSteps(state, false)).toEqual(all);
     expect(shownFirstSteps(locked(state), true)).toEqual(['heading', 'preview', 'publish']);
     // Where a form sends is the site's setup, which Content mode keeps (#5878).
@@ -248,15 +257,86 @@ describe('Get started', () => {
     expect(firstStepsDone(spaced, record).style).toBe(false);
   });
 
+  it('leaves the brand color step open when only the visitors see a dark palette Studio made (#6758)', () => {
+    const s = fresh();
+    const record = recordOf(s);
+    // Light and dark: Studio makes the dark colours from the light ones, and no colour was chosen.
+    const dual = applyOperations(s, [{ type: 'token.setColorScheme', mode: 'system' }]).state;
+    expect(dual.tokens.colorSchemeMode).toBe('system');
+    expect(Object.keys(dual.tokens.darkOverrides ?? {}).length).toBeGreaterThan(0);
+    expect(firstStepsDone(dual, record).style).toBe(false);
+    // With the switch, and back to one palette, keeping the made colours for next time.
+    const toggled = applyOperations(dual, [{ type: 'token.setColorScheme', mode: 'toggle' }]).state;
+    expect(firstStepsDone(toggled, record).style).toBe(false);
+    const single = applyOperations(toggled, [{ type: 'token.setColorScheme', mode: 'single' }]).state;
+    expect(firstStepsDone(single, record).style).toBe(false);
+    // Made from a brand colour since put back, the dark colours are a change until they are made afresh.
+    const tried = applyOperations(s, [
+      { type: 'token.set', tokenId: 'color.brand', value: '#7a2e8f' },
+      { type: 'token.setColorScheme', mode: 'system' },
+      { type: 'token.set', tokenId: 'color.brand', value: null }
+    ]).state;
+    expect(firstStepsDone(tried, record).style).toBe(true);
+    const remade = applyOperations(tried, [{ type: 'token.setColorScheme', mode: 'system', regenerate: true }]).state;
+    expect(firstStepsDone(remade, record).style).toBe(false);
+    // A dark colour the author chose is a colour choice.
+    const color = record.start.colorIds.find((id) => Object.hasOwn(dual.tokens.darkOverrides ?? {}, id))!;
+    const chosen = applyOperations(dual, [{ type: 'token.set', tokenId: color, value: '#7a2e8f', scheme: 'dark' }]).state;
+    expect(firstStepsDone(chosen, record).style).toBe(true);
+    // A light colour still counts with the dark palette on.
+    const recolored = applyOperations(dual, [{ type: 'token.set', tokenId: 'color.brand', value: '#7a2e8f' }]).state;
+    expect(firstStepsDone(recolored, record).style).toBe(true);
+  });
+
+  it('measures the dark palette Studio made against the theme release the site has (#6758)', () => {
+    const s = fresh();
+    const dual = applyOperations(s, [{ type: 'token.setColorScheme', mode: 'system' }]).state;
+    // As if the starter's release made other dark colours than the release the site has now.
+    const record = recordOf(s);
+    const older: FirstStepsRecord = {
+      start: { ...record.start, madeDark: Object.fromEntries(Object.keys(record.start.madeDark).map((id) => [id, '#101010'])) }
+    };
+    expect(firstStepsDone(dual, older).style).toBe(true);
+    expect(firstStepsDone(dual, older, false, madeDarkPalette(dual)).style).toBe(false);
+    // Made by the starter's release and kept through an update to one that makes others, it is still made.
+    const newer = Object.fromEntries(Object.keys(record.start.madeDark).map((id) => [id, '#202020']));
+    expect(firstStepsDone(dual, record, false, newer).style).toBe(false);
+    // A dark colour set to what the other release would make is still set.
+    const mixed = applyOperations(dual, [{ type: 'token.set', tokenId: 'color.brand', value: '#202020', scheme: 'dark' }]).state;
+    expect(firstStepsDone(mixed, record, false, newer).style).toBe(true);
+    // Made afresh from a light colour the author changed is still that change.
+    const recolored = applyOperations(dual, [
+      { type: 'token.set', tokenId: 'color.brand', value: '#7a2e8f' },
+      { type: 'token.setColorScheme', mode: 'system', regenerate: true }
+    ]).state;
+    expect(firstStepsDone(recolored, older, false, madeDarkPalette(recolored)).style).toBe(true);
+  });
+
+  it("ticks the brand color step for a variation's dark colour waiting for the dark palette, not an imported component's (#6758)", () => {
+    const s = fresh();
+    const record = recordOf(s);
+    const staged = (darkOverrides: Record<string, string>): ProjectState => ({
+      ...s,
+      tokens: { ...s.tokens, darkOverrides, darkPending: true }
+    });
+    expect(firstStepsDone(staged({ 'color.brand': '#e8b4f0' }), record).style).toBe(true);
+    expect(firstStepsDone(staged({ 'color.accent': '#f0d4b4' }), record).style).toBe(true);
+    expect(firstStepsDone(staged({ 'color.imported-glow': '#e8b4f0' }), record).style).toBe(false);
+    // Turned on, it stays beside the made colours, and still counts.
+    const shown = applyOperations(staged({ 'color.brand': '#e8b4f0' }), [{ type: 'token.setColorScheme', mode: 'system' }]).state;
+    expect(shown.tokens.darkOverrides?.['color.brand']).toBe('#e8b4f0');
+    expect(firstStepsDone(shown, record).style).toBe(true);
+  });
+
   it('ticks the brand color step for a style variation chosen in New project (#4044)', () => {
     const theme = findTheme(fresh().site.themeId);
     const variation = theme?.styleVariations?.find((v) => Object.keys(v.tokens).some((id) => colorIds(fresh()).includes(id)));
     expect(variation).toBeDefined();
     const chosen = createStarterState('business', 'Harbour Lane Studio', false, undefined, variation!.id);
-    const record: FirstStepsRecord = { start: firstStepsStart(chosen, colorIds(chosen), starterBaseTokens(chosen, 'business')) };
+    const record = startOf(chosen);
     expect(firstStepsDone(chosen, record).style).toBe(true);
     const plain = fresh();
-    const kept: FirstStepsRecord = { start: firstStepsStart(plain, colorIds(plain), starterBaseTokens(plain, 'business')) };
+    const kept = startOf(plain);
     expect(firstStepsDone(plain, kept).style).toBe(false);
   });
 
@@ -267,6 +347,57 @@ describe('Get started', () => {
     expect(firstStepsDone(reordered, record).page).toBe(false);
     const added = applyOperations(s, [{ type: 'page.create', title: 'Services', route: '/services/' }]).state;
     expect(firstStepsDone(added, record).page).toBe(true);
+  });
+
+  it('lets a one-page site leave out Add a page without ticking anything (#6819)', () => {
+    const s = fresh();
+    const record = { ...recordOf(s), skipPage: true };
+    // Not asked for, and not done: the other steps still need doing.
+    expect(shownFirstSteps(s, false, null, true)).toEqual(['heading', 'style', 'preview', 'publish']);
+    expect(Object.values(firstStepsDone(s, record)).some(Boolean)).toBe(false);
+    // A form's route still shows in its place, and once put away leaves neither, whatever the choice.
+    expect(shownFirstSteps(s, false, 'offer', true)).toEqual(['heading', 'style', 'visitors', 'preview', 'publish']);
+    expect(shownFirstSteps(s, false, 'dismissed', true)).toEqual(['heading', 'style', 'preview', 'publish']);
+    expect(shownFirstSteps(locked(s), true, null, true)).toEqual(['heading', 'preview', 'publish']);
+    // Kept when the project opens again; a record without it, or with anything but true, offers the step.
+    expect(readFirstSteps(JSON.parse(JSON.stringify(record)))?.skipPage).toBe(true);
+    expect(readFirstSteps(JSON.parse(JSON.stringify(recordOf(s))))?.skipPage).toBeUndefined();
+    expect(readFirstSteps({ ...recordOf(s), skipPage: 'yes' })?.skipPage).toBeUndefined();
+    // The issue's site: a Blank site that stays one page.
+    const blank = createStarterState('blank', 'Harbour Lane Studio', false);
+    expect(blank.site.pageOrder).toHaveLength(1);
+    expect(shownFirstSteps(blank, false, null, true)).toEqual(['heading', 'style', 'preview', 'publish']);
+    expect(firstStepsDone(blank, { ...recordOf(blank), skipPage: true }).page).toBe(false);
+    // A page added anyway still counts for a site that kept the step.
+    const added = applyOperations(s, [{ type: 'page.create', title: 'Services', route: '/services/' }]).state;
+    expect(firstStepsDone(added, record).page).toBe(true);
+    expect(shownFirstSteps(added, false)).toContain('page');
+  });
+
+  it('asks a site whose starter came with sample contact details for its own, in place of a page (#6855)', () => {
+    const s = fresh();
+    const record = recordOf(s);
+    expect(record.start.sampleContacts).toBe(true);
+    expect(shownFirstSteps(s, false, null, false, 'offer')).toEqual(['heading', 'style', 'contact', 'preview', 'publish']);
+    // A form that works is no working phone number: each is asked for.
+    expect(shownFirstSteps(s, false, 'offer', false, 'offer')).toEqual(['heading', 'style', 'contact', 'visitors', 'preview', 'publish']);
+    // Skipped, it leaves no page to add in its place, and the form's step as it was.
+    expect(shownFirstSteps(s, false, null, false, 'dismissed')).toEqual(['heading', 'style', 'preview', 'publish']);
+    expect(shownFirstSteps(s, false, 'offer', false, 'dismissed')).toEqual(['heading', 'style', 'visitors', 'preview', 'publish']);
+    // Content mode keeps the publisher's details, which are the site's setup.
+    expect(shownFirstSteps(locked(s), true, null, false, 'offer')).toEqual(['heading', 'preview', 'publish']);
+    // Ticked by the review of the starter's details alone.
+    expect(firstStepsDone(s, record).contact).toBe(false);
+    expect(firstStepsDone(s, record, false, undefined, true).contact).toBe(true);
+    // Both are kept when the project opens again, and nothing but true is either.
+    const back = readFirstSteps(JSON.parse(JSON.stringify({ ...record, skipContact: true })));
+    expect(back?.skipContact).toBe(true);
+    expect(back?.start.sampleContacts).toBe(true);
+    const odd = readFirstSteps({ ...record, skipContact: 'yes', start: { ...record.start, sampleContacts: 'yes' } });
+    expect(odd?.skipContact).toBeUndefined();
+    expect(odd?.start.sampleContacts).toBeUndefined();
+    // A Blank site came with none.
+    expect(recordOf(createStarterState('blank', 'Harbour Lane Studio', false)).start.sampleContacts).toBeUndefined();
   });
 
   it('takes Preview and going online from the record, since the site cannot show them', () => {
@@ -335,6 +466,9 @@ describe('Get started', () => {
     expect(back?.online).toBe(false);
     expect(readFirstSteps(undefined)).toBeNull();
     expect(readFirstSteps({ start: { themeId: 1 } })).toBeNull();
+    // Without the dark palette Studio would make, made dark colours can't be told from chosen ones.
+    expect(readFirstSteps({ ...record, start: { ...record.start, madeDark: undefined } })).toBeNull();
+    expect(readFirstSteps({ ...record, start: { ...record.start, madeDark: ['#101010'] } })).toBeNull();
     expect(readFirstSteps('hidden')).toBeNull();
   });
 });

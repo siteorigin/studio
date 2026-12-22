@@ -21,6 +21,12 @@ describe('what the main process evaluates before its window', () => {
     expect(app).toBeGreaterThan(on);
   });
 
+  it('can describe the sources in a handover without loading the standalone sync program', () => {
+    const handover = atLaunch('src/main/handover.ts');
+    expect(handover.files).toContain('src/shared/sources.ts');
+    expect(handover.files).not.toContain('src/main/sources/standalone.ts');
+  });
+
   it('loads the manifest schema only when a task checks a manifest', () => {
     const hashes = atLaunch('src/main/thread-tasks/pack-files.ts');
     expect(hashes.files).toContain('src/main/packs/verify.ts');
@@ -53,6 +59,11 @@ describe('what the main process evaluates before its window', () => {
     const resources = atLaunch('src/main/help/resources.ts').files;
     expect(resources).toContain('src/shared/help-docs/package.ts');
     expect(resources.filter((f) => heavy.includes(f))).toEqual([]);
+  });
+
+  it('loads the retry helper for a Welcome teacher only when the teacher runs', () => {
+    const teacher = atLaunch('src/main/startup-teacher.ts');
+    expect(teacher.files).not.toContain('src/agent/orchestrator-shared.ts');
   });
 
   it('leaves the compilers, transfer clients, Git and hosting link readers until first use', () => {

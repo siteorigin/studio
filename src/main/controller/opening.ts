@@ -13,7 +13,7 @@ import { adoptionProblem, themeRepairable, type ThemeAdoption } from '../packs/m
 import { lockPins } from '../packs/kept-releases';
 import { EXPORT_HISTORY_FILE, readExportHistory, type ExportHistory } from '../export-history';
 import { aroundChosen, notAProject } from '../near-project';
-import { NO_LOCK, ProjectLockedError, ProjectSession, ThemeUnavailableError } from '../project/session';
+import { HistoryUnavailableError, NO_LOCK, ProjectLockedError, ProjectSession, ThemeUnavailableError } from '../project/session';
 import { otherProjectIn, replacedReopenMessage } from '../project/replaced-project';
 import { MANIFEST_FILE, InconsistentProjectError, ProjectFormatError } from '../project/documents';
 import { trustSummary } from '../project/trust-summary';
@@ -74,8 +74,11 @@ export class ProjectOpening {
   /** The setup files each trust prompt was shown for, by folder (configHash): trusting allows those alone (#6371). */
   trustAsked = new Map<string, string>();
 
-  /** Every open under way, so its window going can call off a project ZIP file being opened. */
-  openAborts = new Set<AbortController>();
+  /**
+   * Every open under way, so its window going can call it off. Once an open starts checking the
+   * canonical folder for cloud-only files, fetching its picture need not start the same scan again.
+   */
+  openAborts = new Map<AbortController, string | undefined>();
 
   /**
    * Open a project folder, or a project ZIP file (#263). With no path, the author chooses one (`folder`: a folder).
@@ -100,7 +103,7 @@ export class ProjectOpening {
   ): Promise<OpenResult> {
     // Called off from the start, so a window that goes while its picker is up never gets a ZIP file unpacked for it.
     const abort = new AbortController();
-    this.openAborts.add(abort);
+    this.openAborts.set(abort, undefined);
     // The preview started for the project pointed at on Welcome is this open's when it opens that project, and stops
     // now when it opens anything else; taken in this same turn, so no other open, and no later pointing, can have it.
     const warm = this.peers.earlyStarts.takeWarm(dirArg, opts);
@@ -198,6 +201,7 @@ export class ProjectOpening {
     dir = canonicalDir(dir);
     trace('open', `asked to open ${dir}`);
     // Before anything of the project is read: its configuration is, next.
+    this.openAborts.set(abort, dir);
     const offloaded = await this.peers.unpacker.downloadOffloaded(dir, abort);
     if (offloaded) return offloaded;
     // Another project than the one looked for (two clients' of one name, say) is said before it is trusted or opened.
@@ -229,7 +233,7 @@ export class ProjectOpening {
 
   /** Its window went: call off every project ZIP file being opened. Before a copy is in place, what it wrote is removed. */
   cancelOpen() {
-    for (const abort of this.openAborts) abort.abort();
+    for (const abort of this.openAborts.keys()) abort.abort();
   }
 
   async trustAndOpen(
@@ -238,11 +242,12 @@ export class ProjectOpening {
   ): Promise<{ ok: boolean; message?: string; damaged?: DamagedProject }> {
     // Its window going calls off a download of the project's files, as for any open.
     const abort = new AbortController();
-    this.openAborts.add(abort);
+    this.openAborts.set(abort, undefined);
     try {
       const dir = canonicalDir(opened);
       trace('open', `trusted and opening ${dir}`);
       // Again: a cloud drive may have left files in the cloud only while the trust prompt was up (or it was never asked).
+      this.openAborts.set(abort, dir);
       const offloaded = await this.peers.unpacker.downloadOffloaded(dir, abort);
       if (offloaded) return offloaded;
       const hash = await configHash(dir);
@@ -423,26 +428,36 @@ export class ProjectOpening {
       trace('open', `could not be read after ${Date.now() - began}ms: ${(e as Error)?.constructor?.name ?? 'Error'}: ${traced(e)}`);
       const replacedBy = (e as { replacedBy?: string }).replacedBy;
       if (replacedBy !== undefined) return { ok: false, message: replacedReopenMessage(replacedBy, asked) };
-      // A project another app is editing, or whose theme is not here, opens for inspection instead (spec 16.6, 18.1).
+      // A project another app is editing, whose theme is not here, or whose History can't be gone on from just now
+      // (#6424), opens for inspection instead (spec 16.6, 18.1).
       const locked = e instanceof ProjectLockedError;
-      if (locked || e instanceof ThemeUnavailableError) {
+      const unread = e instanceof HistoryUnavailableError;
+      if (locked || unread || e instanceof ThemeUnavailableError) {
         try {
           session = await ProjectSession.openReadOnly(dir, {
             reason: locked
               ? `${e.message} It is open read-only here. If that app is no longer running, unlock the project to edit it.`
-              : `${e.message} It is open read-only.`,
+              : unread
+                ? e.message
+                : `${e.message} It is open read-only.`,
             canUnlock: locked,
             lockToken: locked ? e.owner.token : undefined,
-            ...(e instanceof ThemeUnavailableError ? { preview: `${e.message} The preview needs it too.` } : {})
+            ...(e instanceof ThemeUnavailableError ? { preview: `${e.message} The preview needs it too.` } : {}),
+            ...(unread ? { preview: e.message } : {})
           });
+          // As opening it for editing refuses one, which a saved version may repair: no History has anything to do with it.
+          if (unread) session.assertConsistent();
           // A theme the catalogue could bring (#4993): its lock records the copy, and no theme the app ships has its ID,
           // unless that is a newer release SiteOrigin signed, which the project may be updated to (#5459).
           if (e instanceof ThemeUnavailableError && themeRepairable(session.state)) session.readOnly!.themeMissing = true;
         } catch (again) {
-          // Behind another app's lock, a damaged file is what really stops the project opening.
-          if (locked && again instanceof ProjectFormatError && again.damaged)
+          // Behind another app's lock or an unreadable History, a damaged file is what really stops the project opening.
+          if ((locked || unread) && again instanceof ProjectFormatError && again.damaged)
             return this.peers.damaged.damagedProject(dir, again.damaged, inFolder(again.message, dir));
-          return { ok: false, message: inFolder(e.message, dir) };
+          if (unread && again instanceof InconsistentProjectError)
+            return this.peers.damaged.damagedProject(dir, { reason: again.message }, inFolder(again.message, dir));
+          // Not open after all, so never said to be, read-only or not.
+          return { ok: false, message: inFolder(unread ? (again as Error).message : e.message, dir) };
         }
       } else if (e instanceof ProjectFormatError) {
         if (e.damaged) return this.peers.damaged.damagedProject(dir, e.damaged, inFolder(e.message, dir));

@@ -4,10 +4,13 @@ import type { Diagnostic } from '@pipeline/validate';
 import { type ChatCheck, turnSteers } from '@shared/api';
 import { withoutCode } from '@shared/chat-mentions';
 import { introducedMissingAlt, missingAltNudge } from './alt-text';
+import { remainingCopy } from './paragraph';
+import { checkDeviceAnswer, photoCheck, pickedHeadline, revisedOption } from './device-answer';
 import { withoutBriefAsks } from './brief-tools';
 import { completenessNudge, findStubPages } from './completeness';
 import { noteChangeLabels } from './note-tools';
 import { describeOps } from './report';
+import { latestSectionRead, missingButtonLabel } from './section-edit';
 import { reusabilityNudge } from './reusability';
 import { emptyShopifyIssue, emptyShopifyNudge } from './shopify-tools';
 import { withoutTaskAsks } from './task-tools';
@@ -29,6 +32,8 @@ import {
   previewCheck,
   rebuildCheck,
   roomToFix,
+  stillToDo,
+  stoppedEarly,
   unfinishedPages
 } from './orchestrator-checks';
 import {
@@ -36,12 +41,14 @@ import {
   type Round,
   captureReview,
   completeRun,
+  endKeptAsAsked,
   ended,
   finish,
   nextStep,
   revertAndFinish,
   reviewFields,
   reviewSaid,
+  stopAsAsked,
   versionsNotSaved
 } from './orchestrator-ending';
 import {
@@ -58,6 +65,7 @@ import {
   ASK_LOCATE_NUDGE,
   REBUILD_NUDGE,
   STEERED_NUDGE,
+  DECLINED_DEVICE_EDIT_CHECK,
   UNAPPLIED_EDIT,
   UNAPPLIED_EDIT_CHECK,
   UNAPPLIED_EDIT_NUDGE,
@@ -88,7 +96,7 @@ export function answerQuestion(attempt: RunAttempt): Leave {
   const { msg, session, locations, startRevision, items } = attempt;
   // An answer that points through the Inspector ("A → B → C") without having located anything made the
   // labels up. It is sent back once to find them; the Inspector's own path is what the author follows.
-  if (!attempt.lookedUp && !attempt.nudged && pointsThroughEditor(attempt.finalText)) {
+  if (!attempt.answerOnly && !attempt.lookedUp && !attempt.nudged && pointsThroughEditor(attempt.finalText)) {
     attempt.nudged = true;
     attempt.unlinked = attempt.finalText;
     attempt.unlinkedSources = attempt.helpSources;
@@ -105,6 +113,49 @@ export function answerQuestion(attempt: RunAttempt): Leave {
   if (attempt.unlinked && (!locations.size || !attempt.finalText)) {
     attempt.finalText = attempt.unlinked;
     cites = attempt.unlinkedSources;
+  }
+  if (attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && attempt.finalText && !attempt.directions?.length) {
+    const before = items.indexOf(attempt.requestItem);
+    const previous = before > 0 ? items.slice(0, before).findLast((item) => item.kind === 'assistant' && !!item.text) : undefined;
+    const issue = checkDeviceAnswer(
+      attempt.userMsg.text,
+      attempt.finalText,
+      previous?.kind === 'assistant' ? previous.text : '',
+      attempt.selection?.appearance,
+      attempt.selection?.documentOrder
+    );
+    if (issue) {
+      if (!attempt.answerCorrected && roomToFix(attempt)) {
+        // A small model can copy its own rejected answer verbatim, even
+        // when asked for a different line. Preserve the question, earlier
+        // chat and tool receipts. Leave this one draft out of the retry.
+        const rejected = items.at(-1);
+        if (rejected?.kind === 'assistant' && !rejected.toolCalls.length && rejected.text === attempt.finalText) items.pop();
+        attempt.answerCorrected = true;
+        const option =
+          issue.duplicate &&
+          previous?.kind === 'assistant' &&
+          !previous.toolCalls.length &&
+          pickedHeadline(attempt.userMsg.text, previous.text, attempt.finalText);
+        if (option && option.line.length < previous.text.length)
+          attempt.reviseOption = { previous, option: option.line, number: option.number };
+        attempt.answerOnly = { kind: 'user', text: option && attempt.reviseOption ? option.retry : issue.retry };
+        items.push(attempt.answerOnly);
+        attempt.finalText = msg.text = '';
+        attempt.owner.emitText(attempt.run, msg);
+        addActivity(attempt, 'Checking the answer against your request', 'completeness').status = 'done';
+        return 'again';
+      }
+      // An unsupported visual claim must not stand as a verified answer after a second miss.
+      attempt.finalText = issue.explanation;
+      cites = [];
+    } else {
+      const choice = attempt.reviseOption;
+      if (choice && !turnSteers(msg).length)
+        attempt.finalText = revisedOption(choice.number, attempt.finalText, choice.previous.text) ?? attempt.finalText;
+      const note = photoCheck(attempt.userMsg.text, attempt.finalText);
+      if (note) attempt.finalText += '\n\n' + note;
+    }
   }
   // Cards that came with no words of their own (#5179) are introduced, so the reply is never empty.
   if (!attempt.finalText && attempt.directions?.length) {
@@ -153,6 +204,7 @@ export async function judgeEdit(attempt: RunAttempt): Promise<Round> {
   const carried = !changedHere(attempt) && macros.pendingLinks.length ? await connectLinks(attempt) : null;
   const waiting = carried?.missing ?? [];
   if (signal.aborted) throw new Error('Canceled');
+  if (attempt.keepAsked) return ended(stopAsAsked(attempt));
   // A page that was rejected or skipped and never retried counts even if nothing else changed.
   if (!attempt.restored && !changedHere(attempt) && (macros.drafts.size || missing(attempt).length || waiting.length) && !attempt.nudged) {
     resumeForNudge(
@@ -179,6 +231,8 @@ export async function judgeEdit(attempt: RunAttempt): Promise<Round> {
 /**
  * Check what the run changed: its links, its build, the pages and shop sections it left unfinished, and the preview.
  * What it finds goes back to the model while there is room to fix it; otherwise the changes are kept, with it said.
+ * Asked to stop and keep them at any point of it (#6943), the run ends as stopAsAsked ends one: the checks have their own
+ * time there, and nothing it had still to do (a version to save, a review edition) is begun.
  */
 async function checkChanges(attempt: RunAttempt): Promise<Round> {
   const { run, msg, signal, runHost, session, briefAllowance, taskAllowance, macros, requestText, items, stubsNamed, owner } = attempt;
@@ -189,6 +243,7 @@ async function checkChanges(attempt: RunAttempt): Promise<Round> {
   if (signal.aborted) throw new Error('Canceled');
   const diags = [...projectDiagnostics(attempt), ...(await untilStopped(runHost.compileAll(), signal))];
   if (signal.aborted) throw new Error('Canceled');
+  if (attempt.keepAsked) return ended(stopAsAsked(attempt));
   const { fresh } = sortErrors(attempt, diags);
   if (fresh.length) {
     v.status = 'error';
@@ -262,6 +317,49 @@ async function checkChanges(attempt: RunAttempt): Promise<Round> {
     ...rejected.map((r) => `The page ${r} was not built.`),
     ...absent.map(notCreated)
   ];
+  if (limitedTo && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && attempt.toolCaps.sectionEdits && !attempt.rebuild) {
+    const before = attempt.startState.pages[limitedTo];
+    const page = session.state.pages[limitedTo];
+    const unsteered = !turnSteers(msg).length;
+    const button = unsteered && missingButtonLabel(attempt.startState, session.state, limitedTo, pageRequest);
+    if (button) {
+      msg.text = attempt.finalText = '';
+      if (!attempt.copyNudged && !attempt.declinedLocalChange && roomToFix(attempt)) {
+        attempt.copyNudged = true;
+        attempt.buttonRepair = { ...button, pageId: limitedTo, revision: session.revision };
+        owner.setStatus(run, 'running');
+        addActivity(attempt, 'Checking the button label', 'completeness').status = 'done';
+        items.push({
+          kind: 'user',
+          text:
+            'The page link was saved, but the button label is empty. Keep the destination. Read the section with read_page ' +
+            JSON.stringify({ pageId: limitedTo, nodeId: button.nodeId }) +
+            ' to check the empty field ' +
+            button.field +
+            '. The requested label is ' +
+            JSON.stringify(button.text) +
+            '.'
+        });
+        return nextStep(attempt);
+      }
+      unfinished.push('The link is saved but the button label is empty. Add the label in Inspector and check the button in Preview.');
+    }
+    const pending = before && page && unsteered ? remainingCopy(before, page, pageRequest) : [];
+    if (pending.length && !attempt.copyNudged && !attempt.declinedLocalChange && roomToFix(attempt)) {
+      attempt.copyNudged = true;
+      msg.text = attempt.finalText = '';
+      owner.setStatus(run, 'running');
+      addActivity(attempt, 'Checking the rest of the text', 'completeness').status = 'done';
+      items.push({
+        kind: 'user',
+        text:
+          'The opening and the story are separate. Read the named section with read_page, then use edit_section to finish only the requested replacements. For a paragraph supply new text distinct from the introduction. To clear a line set text to "" after checking it against the request. Keep all other content. ' +
+          JSON.stringify(pending.map(({ section, nodeId, field, reason }) => ({ pageId: limitedTo, section, nodeId, field, reason })))
+      });
+      return nextStep(attempt);
+    }
+    for (const target of pending) unfinished.push(`Check ${target.label} on ${page.title}. ${target.reason}`);
+  }
   // A shop section the run placed or emptied that shows visitors nothing for want of a product or collection
   // (#3604) is sent back once, while the run can read the store and choose one. One it still leaves, though it
   // could choose (sent back or out of room to be), leaves the request unfinished (its work kept, Continue
@@ -323,6 +421,7 @@ async function checkChanges(attempt: RunAttempt): Promise<Round> {
   // The application checks the pages the run changed in the preview itself (#742). What the run broke goes back
   // to the model on the validation errors' repair budget.
   const { broke, unresolved } = await previewCheck(attempt);
+  if (attempt.keepAsked) return ended(stopAsAsked(attempt));
   if (broke.length) {
     if (attempt.repairs >= LIMITS.repairPasses) {
       // What the run brought in is shown with the rollback: the changes it describes are gone.
@@ -351,6 +450,7 @@ async function checkChanges(attempt: RunAttempt): Promise<Round> {
   // A design made one's own (#3478) is kept only once both widths show it. What they find goes back to the model
   // on the repair budget; a check that cannot run, or problems left once it is spent, keep nothing.
   const rebuilt = await rebuildCheck(attempt);
+  if (attempt.keepAsked) return ended(stopAsAsked(attempt));
   if (rebuilt?.unchecked) {
     await revertAndFinish(
       attempt,
@@ -390,6 +490,7 @@ async function checkChanges(attempt: RunAttempt): Promise<Round> {
   // budget of its own (never the repairs a broken page needs); what is left after that is listed, never rolled
   // back: the check may misread a page, and nothing measured it before the run.
   const motion = await motionCheck(attempt);
+  if (attempt.keepAsked) return ended(stopAsAsked(attempt));
   if (motion.problems.length && !attempt.motionNudged && roomToFix(attempt)) {
     attempt.motionNudged = true;
     owner.setStatus(run, 'repairing');
@@ -414,7 +515,7 @@ async function keepChanges(attempt: RunAttempt, checked: CheckedChanges) {
     ...(canChoose ? [] : unchosen.map((e): ChatCheck => ({ status: 'issue', text: emptyShopifyIssue(e, !!session.state.site.shopify) }))),
     ...(rebuilt ? [rebuilt.row] : []),
     ...motion.rows,
-    ...unfinished.map((text): ChatCheck => ({ status: 'issue', text }))
+    ...unfinished.map(stillToDo)
   ];
   // What it did to the site's endpoints and variables (#1974) is listed with its document changes.
   const changes = [
@@ -436,6 +537,9 @@ async function keepChanges(attempt: RunAttempt, checked: CheckedChanges) {
     unfinished.length ? `AI (partial): ${cutAtWord(plainText(withoutCode(requestRaw)), 60)}` : `AI: ${label}`,
     versions
   );
+  // Asked to stop and keep as they were being kept (#6943): they are, and what was to come after them is not done.
+  if (attempt.run.keep.signal.aborted)
+    return endKeptAsAsked(attempt, { committed, changes, links, diags, unresolved, rebuilt, motion, unchosen });
   if (versionsQueued.size)
     versionsNotSaved(
       attempt,
@@ -471,7 +575,7 @@ async function keepChanges(attempt: RunAttempt, checked: CheckedChanges) {
       : 'completed';
   // A request left partly for Developer mode is not finished either: no client review edition of it.
   const review = await captureReview(attempt, unfinished.length > 0 || !!left.needs || refusedAfterStep);
-  const notDone: ChatCheck[] = refusedAfterStep ? [{ status: 'issue', text: FOLLOW_UP_REFUSED }] : [];
+  const notDone: ChatCheck[] = refusedAfterStep ? [stillToDo(FOLLOW_UP_REFUSED)] : [];
   // An unfinished request already says so; its check says why no edition was captured.
   await finish(attempt, status, `${summary}${unfinished.length ? '' : reviewSaid(review)}`, {
     changes: [...stepChanges(attempt), ...(unfinished.length && !committed ? [] : changes)],
@@ -502,10 +606,7 @@ async function finishStepped(attempt: RunAttempt, stepped: NonNullable<RunAttemp
     );
   // A change it tried after the step and never made, a page it did not build, or what it says waits on Developer
   // mode (#2049), leaves it partly done (#2012).
-  const left = [
-    ...notMade(attempt),
-    ...(attempt.followUpRefused ? [{ status: 'issue', text: FOLLOW_UP_REFUSED } satisfies ChatCheck] : [])
-  ];
+  const left = [...notMade(attempt), ...(attempt.followUpRefused ? [stillToDo(FOLLOW_UP_REFUSED)] : [])];
   const dev = needs(attempt, attempt.finalText, true);
   const review = await captureReview(attempt, left.length > 0 || !!dev.needs);
   await finish(attempt, left.length || dev.needs ? 'partial' : 'completed', `${attempt.finalText || `${said}.`}${reviewSaid(review)}`, {
@@ -557,8 +658,16 @@ async function finishUnchanged(
   // A reply that says it changed the site when nothing changed (#2762) is sent back once to make the change, or
   // to say why none was made. Said again, it is never shown above "No changes made": the card says the edit was not made.
   // Sent back, a reply that says nothing more ("Done.") leaves the change it described unmade.
+  // A small model can report success after only reading the section or page.
+  // Keep checking on the retry even after the nudge supersedes the read.
+  const localEditContext =
+    (!!attempt.ad.onDevice && !attempt.teacher && (attempt.authority.kind === 'selection' || !!attempt.toolCaps.sectionEdits)) ||
+    (!!attempt.toolCaps.sectionEdits &&
+      (attempt.triedSiteWrite || attempt.deviceReplyRetried || attempt.claimNudged || !!latestSectionRead(items)));
   const unapplied =
-    !noted && !unfinished.length && (claimsEdit(attempt.finalText) || (attempt.claimNudged && /^(?:done\.?)?$/i.test(attempt.finalText)));
+    !noted &&
+    !unfinished.length &&
+    (claimsEdit(attempt.finalText, localEditContext) || (attempt.claimNudged && /^(?:done\.?)?$/i.test(attempt.finalText)));
   // Make it my own (#3478) that built nothing is sent back once to build it, or to ask what the author meant.
   if (attempt.rebuild && !attempt.rebuildPin?.made && !attempt.rebuildNudged && roomToFix(attempt)) {
     attempt.rebuildNudged = true;
@@ -570,6 +679,21 @@ async function finishUnchanged(
     items.push({ kind: 'user', text: REBUILD_NUDGE });
     return nextStep(attempt);
   }
+  // A no-op assignment proves only what is stored, never that the model chose
+  // the right button. Restrict the quoted path to a plain, current local route.
+  const checked = attempt.checkedDeviceLink;
+  const existingLink =
+    unapplied &&
+    checked &&
+    !attempt.writeRefused &&
+    !attempt.editRefused &&
+    checked.revision === session.revision &&
+    Object.hasOwn(session.state.pages, checked.target) &&
+    session.state.pages[checked.target].route === checked.route &&
+    checked.route.length <= 160 &&
+    /^\/(?:[\p{L}\p{N}_-]+\/)*$/u.test(checked.route)
+      ? `The link I checked already points to ${checked.route}.`
+      : '';
   // A request whose change was refused has been told why already: it is not sent back. A read or a change that
   // found nothing to change leaves the model free to make it.
   if (unapplied && !attempt.claimNudged && !attempt.writeRefused && roomToFix(attempt)) {
@@ -579,12 +703,38 @@ async function finishUnchanged(
     owner.emitText(run, msg);
     owner.setStatus(run, 'running');
     addActivity(attempt, 'Checking the change was made', 'completeness').status = 'done';
-    items.push({ kind: 'user', text: UNAPPLIED_EDIT_NUDGE });
+    const linkCheck = existingLink
+      ? ` ${existingLink} If that matches the request, confirm the existing link in the author's language. Do not claim it changed.`
+      : '';
+    const readOnlyReply =
+      localEditContext && !attempt.triedSiteWrite
+        ? 'If the author only asked for information, answer from the evidence without making changes.'
+        : '';
+    items.push({ kind: 'user', text: UNAPPLIED_EDIT_NUDGE + linkCheck + (readOnlyReply ? ' ' + readOnlyReply : '') });
     return nextStep(attempt);
   }
   const committed = await completeRun(attempt, noted ? `AI: ${turnName(attempt.finalText, withoutCode(userMsg.text))}` : 'AI (no changes)');
   const kept: { changes?: Array<{ label: string }>; canUndo?: boolean } =
     committed && noted ? { changes: noteChangeLabels(noteStage.changes()).map((label) => ({ label })), canUndo: true } : {};
+  // Asked to stop and keep as its notes were being kept (#6943): they are, and what was to come after them is not done.
+  if (kept.canUndo && run.keep.signal.aborted) {
+    msg.text = '';
+    return ended(
+      finish(
+        attempt,
+        'partial',
+        'This request was stopped before it finished. Its note changes are kept, and you can undo them in one step. Reply "continue" to carry on.',
+        {
+          usage: attempt.usage,
+          ...kept,
+          checks: [...attempt.inspections.checks(session.state), ...unfinished.map(stillToDo), stoppedEarly],
+          incomplete: true,
+          unfinished: unfinishedPages(attempt),
+          pendingLinks: macros.pendingLinks
+        }
+      )
+    );
+  }
   msg.text = attempt.finalText;
   if (versionsQueued.size) versionsNotSaved(attempt, 'this request made no changes. Ask for it again to save the site as it is.');
   // An edition of the site as it is would not show the change the reply describes.
@@ -597,22 +747,29 @@ async function finishUnchanged(
       {
         usage: attempt.usage,
         ...kept,
-        checks: [
-          ...attempt.inspections.checks(session.state),
-          ...unfinished.map((text): ChatCheck => ({ status: 'issue', text })),
-          ...review.checks
-        ],
+        checks: [...attempt.inspections.checks(session.state), ...unfinished.map(stillToDo), ...review.checks],
         incomplete: true,
         unfinished: unfinishedPages(attempt),
         pendingLinks: macros.pendingLinks,
         ...needs(attempt, attempt.finalText, true)
       }
     );
-  else if (unapplied) {
-    msg.text = UNAPPLIED_EDIT;
-    await finish(attempt, 'no-changes', UNAPPLIED_EDIT, {
+  // An on-device model can claim success in any language. If a site edit failed, a later
+  // read or an unchanged value cannot establish success. A real correction clears editRefused.
+  else if (unapplied || (attempt.toolCaps.sectionEdits && attempt.editRefused && !noted)) {
+    msg.text = existingLink
+      ? `${existingLink} Nothing on the site changed.`
+      : attempt.ad.onDevice
+        ? 'The requested edit was not made, and nothing on the site changed. Select one item in Layers and try one change, or edit its fields in Inspector.'
+        : UNAPPLIED_EDIT;
+    await finish(attempt, 'no-changes', msg.text, {
       usage: attempt.usage,
-      checks: [...attempt.inspections.checks(session.state), { status: 'issue', text: UNAPPLIED_EDIT_CHECK }, ...review.checks],
+      ...(!attempt.declinedLocalChange && !existingLink && attempt.replacementDraft ? { replacementDraft: attempt.replacementDraft } : {}),
+      checks: [
+        ...attempt.inspections.checks(session.state),
+        { status: 'issue', text: attempt.toolCaps.sectionEdits && attempt.editRefused ? DECLINED_DEVICE_EDIT_CHECK : UNAPPLIED_EDIT_CHECK },
+        ...review.checks
+      ],
       ...needs(attempt, attempt.finalText, true)
     });
   }

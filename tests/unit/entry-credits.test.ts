@@ -8,7 +8,8 @@ import { describe, expect, it } from 'vitest';
 import type { EditOperation } from '@shared/ops';
 import type { AssetRecord, EntryDoc, ProjectState } from '@shared/types';
 import { validateOperation } from '@shared/ops';
-import { ENTRY_AUTHORS, entryByline, entryCreditsProblem, soleWrittenCredit, writtenCredits } from '@shared/authors';
+import { ENTRY_AUTHORS } from '@shared/author-schemas';
+import { entryByline, entryCreditsProblem, soleWrittenCredit, writtenCredits } from '@shared/authors';
 import { csvText } from '@shared/csv';
 import { readCsvTable } from '@shared/record-table';
 import { entryFieldValue } from '@shared/entry-fields';
@@ -433,6 +434,10 @@ describe('the published site’s authors', () => {
       print['entry:en_live']
     );
     expect(websitePrint(apply(s, [update('en_live', { title: 'Retitled' })]))['entry:en_live']).not.toEqual(print['entry:en_live']);
+    // So is their bio, which their archive shows (#6977), though what an import keeps of them is not.
+    const told = apply(s, [{ type: 'author.update', authorId: A, bio: 'Fires the kiln on Fridays.' }]);
+    expect(websitePrint(told)['entry:en_live']).not.toEqual(print['entry:en_live']);
+    expect(websitePrint(apply(s, [{ type: 'author.update', authorId: A, retired: true }]))).toEqual(print);
     // Nor does anything of an author no published post credits, nor who new posts are credited to.
     expect(websitePrint(apply(s, [{ type: 'author.update', authorId: C, name: 'Cy Park-Lee' }]))).toEqual(print);
     expect(websitePrint(apply(s, [{ type: 'collection.update', collectionId: 'posts', defaultAuthorId: B }]))).toEqual(print);

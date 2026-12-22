@@ -2,6 +2,7 @@
  * The contract between the main process, the preload bridge and the editor. `BuilderApi` is what `window.builder`
  * offers; its namespaces are in `api/builder/`, and the types it speaks in are in `api/`, by area, all exported here.
  */
+import type { EditorModelStatus } from './editor-models';
 import type { BuilderAiApi } from './api/builder/ai';
 import type {
   BuilderAppApi,
@@ -161,6 +162,7 @@ export interface BuilderApi {
   /** A dictation session's words, a slow-decode notice, or its end (#4535). */
   on(channel: 'dictation:event', cb: (event: DictationEvent) => void): () => void;
   /** The model bundled with the app changed: ready, warming up, or not available (#4996). */
+  on(channel: 'app:editorModels', cb: (status: EditorModelStatus) => void): () => void;
   on(channel: 'ai:bundledModel', cb: (status: BundledModelStatus) => void): () => void;
   /** How far the whole-site draft under way has got (#5507). */
   on(channel: 'ai:personalizeProgress', cb: (progress: PersonalizeProgress) => void): () => void;
@@ -266,7 +268,7 @@ export interface BuilderTestApi {
   /** Build the static site to `dest`, as Export does once a folder or zip is chosen. */
   exportStatic(dest: string, format?: ExportFormat): Promise<ExportResult>;
   /** Export the project's source to `dest`, as Export does once a folder or zip is chosen. */
-  exportSource(dest: string, format?: ExportFormat, options?: { publishedOnly?: boolean }): Promise<ExportResult>;
+  exportSource(dest: string, format?: ExportFormat, options?: { publishedOnly?: boolean; lockDesign?: boolean }): Promise<ExportResult>;
   /** Prepare the publication history (#1154), which has no window of its own yet. Its main-process shape. */
   preparePublication(): Promise<unknown>;
   /** The publication history's state. Its main-process shape. */

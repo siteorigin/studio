@@ -1,0 +1,99 @@
+@layer components {
+  .editor-models .editor-model {
+    gap: 10px;
+  }
+  .editor-model-profile {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+  .editor-model-profile + .editor-model-profile {
+    padding-top: 10px;
+    border-top: 1px dashed var(--border);
+  }
+  .editor-model-suggestion {
+    white-space: normal;
+    text-align: start;
+    height: auto;
+  }
+  .editor-model-extra {
+    font-weight: 550;
+  }
+  .editor-models .editor-model-options > summary {
+    border-radius: 0;
+  }
+  .editor-model-options .select {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .editor-precision-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(168px, 100%), 1fr));
+    gap: 10px;
+    margin-top: 4px;
+  }
+  .editor-precision-grid > div {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .editor-precision-grid .select {
+    font-weight: 400;
+  }
+  .editor-models p,
+  .editor-models small,
+  .editor-model-size {
+    color: var(--text-2);
+    line-height: 1.45;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .editor-models small {
+    font-size: 12px;
+  }
+  .editor-model-line,
+  .editor-model-title,
+  .editor-model-buttons {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .editor-model-line {
+    justify-content: space-between;
+  }
+  .editor-model-title strong,
+  .editor-model-intro strong {
+    font-weight: 600;
+  }
+  .editor-model-copy {
+    flex: 1 1 205px;
+    min-width: 0;
+  }
+  /* The time left has a line of its own, above the memory a size needs. */
+  .editor-model-time {
+    display: block;
+    font-variant-numeric: tabular-nums;
+  }
+  .editor-model-build {
+    color: var(--text-3);
+  }
+  .editor-model-size {
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+  }
+  .editor-model-buttons {
+    gap: 4px;
+  }
+  .editor-models .editor-model-error {
+    color: var(--red);
+  }
+  .editor-model-help svg {
+    width: 14px;
+    height: 14px;
+  }
+}

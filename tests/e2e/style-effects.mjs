@@ -46,7 +46,7 @@ await win.keyboard.press('ArrowRight');
 await layer(made.text).click();
 await openInspector(win);
 const row = (prop) => win.locator(`.style-row[data-prop="${prop}"]`).first();
-const appearance = win.locator('[data-group="appearance"] .style-group-toggle').first();
+const appearance = win.locator('[data-group="appearance"] :is(.style-group-toggle, .style-group-more)').first();
 await appearance.waitFor({ timeout: 15000 });
 if ((await appearance.getAttribute('aria-expanded')) !== 'true') await appearance.click();
 await row('filter').waitFor({ timeout: 15000 });
@@ -108,7 +108,18 @@ await width.press('Enter');
 await row('outlineWidth').getByRole('alert').waitFor();
 await width.fill('3px');
 await width.press('Enter');
-await eventually(async () => assert.equal(await computed('outlineWidth'), '3px'), 30000);
+// Chromium snaps outlines to device pixels (3px computes to 2.4px at 125% scaling). Check the exact length
+// written to the site, and compare the preview with the same outline drawn at the screen's current scale.
+await eventually(() => assert.match(siteCss(), /outline-width: 3px\b/), 15000);
+const threePixels = await paragraph.evaluate(() => {
+  const sample = document.createElement('span');
+  sample.style.cssText = 'position: fixed; visibility: hidden; outline: solid 3px';
+  document.body.append(sample);
+  const width = getComputedStyle(sample).outlineWidth;
+  sample.remove();
+  return width;
+});
+await eventually(async () => assert.equal(await computed('outlineWidth'), threePixels), 30000);
 await row('outlineColor').locator('select').selectOption('custom');
 const outline = row('outlineColor').getByRole('textbox');
 await outline.fill('var(--so-color-nope)');

@@ -52,6 +52,7 @@ export const DEVICE_CHANNELS: ReadonlySet<string> = new Set([
   'dictation:event',
   // The AI model bundled with the app (#4996), on this computer whichever project is shown.
   'ai:bundledModel',
+  'app:editorModels',
   // Welcome's design finder (#5339): this computer's conversation, held while no project is open.
   'ai:startupChat',
   'remote:state',
@@ -161,7 +162,10 @@ export function createTransport(local: () => BuilderApi): Transport {
   };
   const onChange = (payload: unknown) => {
     const change = payload as ProjectChange;
-    perfMark('renderer.snapshotReceived', { revision: change.revision });
+    perfMark('renderer.snapshotReceived', {
+      revision: change.revision,
+      content: change.base === null ? 'whole' : change.state ? 'documents' : 'metadata'
+    });
     // Sent before the page's first copy was made, which holds it already; and a change older than the copy held.
     if (floor && change.seq <= floor) return;
     floor = 0;

@@ -6,6 +6,7 @@ import { bridge, measuring, parentWin, PROTOCOL, sessionId } from './state.js';
 import { ASKED_KEY, askedFor, leftBehind, shownPath, shownAddress, showsErrorPage } from './navigation.js';
 import {
   chainFrom,
+  endPassing,
   findAll,
   frameAt,
   pictureAround,
@@ -16,6 +17,8 @@ import {
   layoutItem,
   ownOrder,
   plainText,
+  reachAgain,
+  reachCovered,
   rectOf,
   sameDesc,
   send,
@@ -55,6 +58,7 @@ import { reconcileReveal, setReveal, setTyped } from './reveal.js';
 import { askHidden, hiddenWatched, reconcileHidden, selectionChanged } from './hidden-reveal.js';
 import { restoreDisclosures } from './disclosures.js';
 import { liveTestForm } from './forms.js';
+import { clearFormMark, markForm } from './form-mark.js';
 import { pastePlain } from './paste.js';
 import { beginTextEdit, commitEdit, committed, editedForm, noteChanged, PLACE_TEXT_MAX, textAt, textNodeNth } from './inline-text.js';
 import { setChrome } from './chrome.js';
@@ -67,6 +71,7 @@ import { FORCE_STATES, setForced } from './forced-states.js';
 import { startReplay, stopReplay } from './replay.js';
 import { startScrollMotionPreview, stopScrollMotionPreview } from './scroll-motion-preview.js';
 import { reportHistory } from './reporting.js';
+import { answerReload, leavePage, missedReload } from './reload-hold.js';
 import { columnGridMessage } from './column-grid.js';
 import { typedText } from '../../shared/typed-text';
 
@@ -140,7 +145,12 @@ export function installCommands() {
             bridge.clickHit = null;
             if (bridge.editing) commitEdit();
             if (bridge.mode !== 'edit') dropGhost();
+            // A form ringed for Preview's real test is not Edit's to show.
+            if (bridge.mode !== 'preview') clearFormMark();
             document.documentElement.toggleAttribute('data-so-editing', bridge.mode === 'edit');
+            // Preview's links take the pointer over their whole box, as the website's do; Edit reaches what they cover.
+            endPassing();
+            reachAgain();
             // A button that copies or calls the site's endpoint runs only in the canvas's Preview, as a visitor's click
             // would (generator/button-action.ts): never in Edit, nor in a frame the editor only shows the page in.
             document.documentElement.toggleAttribute('data-so-live-actions', bridge.mode === 'preview' && bridge.canvasFrame);
@@ -328,6 +338,19 @@ export function installCommands() {
               bridge.pendingScroll = { descs, change, until: performance.now() + SCROLL_WAIT_MS, after: 0 };
             break;
           }
+          case 'handoff': {
+            // The replacement frame needs time to read its scripts before another edit changes them.
+            if (!measuring && import.meta.hot) import.meta.hot.send('siteorigin:opening', m.payload.next);
+            // This page is the one shown until then: a reload on its way to every page leaves it as it is (#6937).
+            leavePage();
+            break;
+          }
+          // The editor's answer to a reload the preview server asked for (reload-hold.js).
+          case 'reloadAnswer': {
+            // About the page that asked, never the next one in the frame.
+            answerReload(leftBehind(m) ? null : m.payload.keep === true);
+            break;
+          }
           case 'navigate': {
             const path = String(m.payload.path || '/');
             if (!path.startsWith('/') || path.startsWith('//')) return;
@@ -339,7 +362,8 @@ export function installCommands() {
             stopReplay();
             stopScrollMotionPreview();
             askedFor(path);
-            if (m.payload.fullReload === true) {
+            if (m.payload.fullReload === true || missedReload()) {
+              if (!measuring && import.meta.hot) import.meta.hot.send('siteorigin:opening', sessionId);
               location.assign(path);
               break;
             }
@@ -358,6 +382,12 @@ export function installCommands() {
               // Nothing was kept.
             }
             if (navRequest !== id) break;
+            // A reload came while it was on its way: opened in place, the page has still missed it.
+            if (missedReload()) {
+              if (!measuring && import.meta.hot) import.meta.hot.send('siteorigin:opening', sessionId);
+              location.reload();
+              break;
+            }
             navRequest = null;
             if (id !== null)
               send('navigated', { path: shownPath(), ...shownAddress(), navId: id, ...(showsErrorPage() ? { error: true } : {}) });
@@ -492,8 +522,12 @@ export function installCommands() {
             // A drag from the editor's Insert panel turns the wheel over the page into a scroll of the page, which counts as
             // the author's own scrolling (see the wheel listener): nothing waiting scrolls the page back afterwards.
             const y = Number(m.payload.y);
-            // A wheel turned over a page this frame has since left scrolls nothing here.
+            // A wheel turned over a page this frame has since left scrolls nothing here. One the editor asked for to keep
+            // the selection in sight after a zoom (#6978, `after`: when the zoom was made) gives way to the author's own
+            // scrolling or clicking in the page since.
             if (!Number.isFinite(y) || !y || leftBehind(m)) break;
+            const after = Number(m.payload.after);
+            if (Number.isFinite(after) && after > 0 && tookOverSince(after)) break;
             stopKeeping();
             stopShowing();
             giveWay();
@@ -555,10 +589,12 @@ export function installCommands() {
             const y = Number(m.payload.y);
             // An embedded frame shown at the point is what is there, as a click on it picks it (frameAt).
             const at = Number.isFinite(x) && Number.isFinite(y) ? document.elementFromPoint(x, y) : null;
-            const hit = at ? frameAt(at, x, y) : null;
+            // A pick and a comment pin reach text another text's link is laid over, as the pointer does in Edit.
+            const asPick = m.payload.parts === true;
+            const reaches = asPick || m.payload.pin === true;
+            const hit = at ? frameAt(reaches ? reachCovered(at, x, y) : at, x, y) : null;
             // What a drag is over: a picture under a card's stretched title link is what is there, its elements included. A
             // pick and a comment pin keep to what was hit.
-            const asPick = m.payload.parts === true;
             const under = hit && !asPick && m.payload.pin !== true && !pictureAround(hit) ? pictureUnder(hit, x, y) : null;
             const target = under || hit;
             const el = target ? innermost(target) : null;
@@ -586,6 +622,11 @@ export function installCommands() {
             const els = [];
             const chain = target ? chainFrom(target, asPick, els) : [];
             const word = asPick && hit ? textAt(x, y) : null;
+            // Only for this point: the pointer, if it is on the page, has its own text again.
+            if (reaches) {
+              endPassing();
+              reachAgain();
+            }
             const bind = asPick && hit ? textBindAt(hit) : null;
             // The copy of the marked text pressed: the innermost one the point is in, where a copy sits inside another.
             const copies = bind ? findAll(bind) : [];
@@ -765,6 +806,7 @@ export function installCommands() {
                 gaps: m.payload.gaps === true,
                 page,
                 ...(targets ? { targets } : {}),
+                ...(m.payload.markup === true && targets ? { markup: true } : {}),
                 ...(focus ? { focus } : {})
               });
               // The device setting the page read while it was measured: on a site with a dark palette, the palette it showed
@@ -846,6 +888,13 @@ export function installCommands() {
           case 'formLiveTest':
             liveTestForm(String(m.payload.id || ''), String(m.payload.target || ''), String(m.payload.requestId || ''));
             break;
+          // The form a real test would send from, ringed while the author confirms it, or one the author asked to see
+          // (#6852): '' takes the ring away.
+          case 'formMark': {
+            const p = m.payload || {};
+            markForm(String(p.id || '').slice(0, 100), p.show === true, typeof p.locate === 'string' ? p.locate.slice(0, 120) : '');
+            break;
+          }
         }
       })()
   );

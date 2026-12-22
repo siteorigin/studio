@@ -32,6 +32,20 @@
   .canvas-scroll.first-wait {
     cursor: progress;
   }
+  /* Dim the two pages as a unit. The page on top stays opaque to the one preparing underneath. */
+  .page-frames {
+    position: absolute;
+    inset: 0;
+    isolation: isolate;
+  }
+  .frame-leaving {
+    z-index: 1;
+  }
+  /* Keep the incoming page inside the opaque part of the current one, including at the rounded corners.
+     The edge and shadow are drawn just once, by the page on top. */
+  .frame-leaving + .frame-box {
+    clip-path: inset(2px round 6px);
+  }
   /* The frame, and the page kept on screen in its place while a frame that replaces it loads (#4508), drawn alike so
      nothing about the page or its edge changes as one takes the other's place. */
   .frame-box,
@@ -242,7 +256,10 @@
     position: absolute;
     inset: 0;
     overflow: clip;
-    overflow-clip-margin: 6px;
+    /* The clip margin is on all four sides. Measure it from a content box inset vertically so an outline below
+       the page never adds scroll height and changes Fit. The marks still position against the full padding box. */
+    padding-block: 6px;
+    overflow-clip-margin: content-box 6px;
     clip-path: inset(0 -6px round 6px);
   }
   /* The column grid (#4514), under everything else drawn on the page: tinted bands the height of the frame, in the
@@ -1339,10 +1356,8 @@
   .quick-insert .qi-thumb .sketch i:not(.hi, .cta, .img, .nest, .slot, .quote) {
     background: var(--text-3);
   }
-  /* The column layouts, while nothing is searched: five sketches to a row, each a tile of the grid. A sketch is the
-     layout's columns at desktop width, as bars on the sketch ground Insert's section sketches use, the bars a step
-     firmer than a section's text lines (they are the whole picture) and taking the accent's ink on the highlighted
-     tile, as a row's icon does. */
+  /* The column layouts, while nothing is searched: five sketches to a row, each a tile of the grid. The sketch is
+     Insert's own (InsertPanel.css), its marks taking the accent's ink on the highlighted tile, as a row's icon does. */
   .quick-insert .qi-tiles {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -1358,46 +1373,8 @@
   .quick-insert .qi-tile.focused {
     background: var(--accent-soft);
   }
-  .quick-insert .layout-sketch {
-    display: grid;
-    gap: 2px;
-    width: 100%;
-    height: 100%;
-    padding: 4px;
-    border-radius: var(--r-xs);
-    background: var(--panel-2);
-    box-shadow: inset 0 0 0 1px var(--border);
-  }
-  /* Every mark is structural (the whole picture), so each holds 3:1 on the sketch's ground, as a section sketch's
-     headings and buttons do: --text-3 at 78% in light and 62% in dark. */
-  .quick-insert .layout-sketch i {
-    min-width: 0;
-    border-radius: 2px;
-    background: color-mix(in srgb, var(--text-3) 78%, var(--panel-2));
-  }
-  :where(:root[data-appearance='dark']) .quick-insert .layout-sketch i {
-    background: color-mix(in srgb, var(--text-3) 62%, var(--panel-2));
-  }
-  /* A sidebar pinned below the site header: a short block at the top of its column. */
-  .quick-insert .layout-sketch i.pinned {
-    align-self: start;
-    height: 55%;
-  }
-  /* The twelve tracks a full-width cell spans, as ticks under it. */
-  .quick-insert .layout-sketch i.track {
-    border-radius: 1px;
-  }
-  /* A Row: items side by side, as wide as their content. */
-  .quick-insert .layout-sketch.row {
-    display: flex;
-    align-items: center;
-  }
-  .quick-insert .layout-sketch.row i {
-    flex-basis: 0;
-    height: 50%;
-  }
-  .quick-insert :is(.qi-tile, .qi-item).focused:not([aria-disabled='true']) .layout-sketch i {
-    background: color-mix(in srgb, var(--accent) 80%, var(--panel-2));
+  .quick-insert :is(.qi-tile, .qi-item).focused:not([aria-disabled='true']) .layout-sketch {
+    --sketch-ink: var(--sketch-lit);
   }
   /* Searched, a layout is a row with a small sketch in the icon's place. Too small for twelve ticks, the twelve-column
      grid shows its one cell, and its name says the rest. */
@@ -1420,31 +1397,15 @@
   .quick-insert .qi-mini .layout-sketch i.track {
     display: none;
   }
-  /* A layout its place refused: drawn unavailable, its reason under the grid. */
-  .quick-insert .qi-tile[aria-disabled='true'] .layout-sketch i {
-    background: color-mix(in srgb, var(--disabled-ink) 45%, var(--panel-2));
-  }
+  /* A layout its place refused is drawn unavailable (LayoutSketch's `off`), its reason under the grid. */
   .quick-insert .qi-tile.focused[aria-disabled='true'] {
     background: var(--disabled-fill);
     outline-color: var(--border-control);
   }
-  /* Forced colours flatten the sketch's grounds and drop its edge: its marks take the text colour on the window's, inside
-     a drawn edge, and the highlighted tile's 1px ring takes the system's highlight. */
+  /* Forced colours: the highlighted tile's 1px ring takes the system's highlight (the sketch draws its own marks). */
   @media (forced-colors: active) {
-    .quick-insert .layout-sketch {
-      border: 1px solid CanvasText;
-      background: Canvas;
-    }
-    .quick-insert .layout-sketch i,
-    .quick-insert :is(.qi-tile, .qi-item).focused:not([aria-disabled='true']) .layout-sketch i {
-      background: CanvasText;
-      forced-color-adjust: none;
-    }
     .quick-insert :is(.qi-tile, .qi-item).focused:not([aria-disabled='true']) {
       outline-color: Highlight;
-    }
-    .quick-insert :is(.qi-tile, .qi-item)[aria-disabled='true'] .layout-sketch i {
-      background: GrayText;
     }
   }
   .quick-insert .qi-why {
@@ -1806,35 +1767,114 @@
   .frame-wrap.waiting {
     cursor: progress;
   }
-  .frame-wrap.stale .frame-box,
-  .frame-wrap.stale .frame-leaving {
+  .frame-wrap.stale .page-frames {
     opacity: 0.7;
     transition: opacity 160ms ease 300ms;
   }
-  /* A page with nothing on it: the first step, in the open space under the shared header and footer. App chrome
-     on the page, so it is clickable while the page around it stays the user's. */
+  /* A page with nothing on it (EmptyPageCard.tsx, #6759): the room between the shared header and footer drawn as the
+     place its first section goes, in the site's own colours and type (--site-*, from its theme and its own styles), the
+     way New project pictured the blank site. App chrome on the page, so it is clickable while the page around it stays
+     the user's; no card, fill or shadow of the editor's own, so it reads as part of the page rather than a note on it. */
   .canvas-empty {
     position: absolute;
     left: 0;
     right: 0;
     display: flex;
-    justify-content: center;
-    padding: 0 16px;
+    padding: 0 clamp(12px, 3%, 40px);
     pointer-events: none;
+  }
+  /* The outline is the site's text mixed into its paper just far enough to hold 3:1 against it (--site-outline,
+     site-look.ts; WCAG 1.4.11). */
+  .canvas-empty .empty-slot {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1.5px dashed var(--site-outline, color-mix(in srgb, var(--site-text, var(--text)) 65%, var(--site-bg, var(--panel))));
+    border-radius: var(--r-md);
   }
   .canvas-empty .empty-card {
     pointer-events: auto;
-    max-width: 340px;
-    padding: 22px 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
     gap: 8px;
-    border-color: var(--border-strong);
+    width: 100%;
+    max-width: 640px;
+    padding: 20px 16px;
+    text-align: center;
+    color: var(--site-text, var(--text));
   }
-  :where(:root[data-appearance='dark']) {
-    .canvas-empty .empty-card {
-      box-shadow:
-        0 0 0 1px rgb(255 255 255 / 0.1),
-        var(--shadow-md);
-    }
+  .canvas-empty .empty-card h3 {
+    margin: 0;
+    font-family: var(--site-display, inherit);
+    font-size: 26px;
+    font-weight: 600;
+    line-height: 1.15;
+  }
+  .canvas-empty .empty-card p {
+    margin: 0;
+    max-width: 440px;
+    font-family: var(--site-body, inherit);
+    color: var(--site-muted, var(--text-2));
+    text-wrap: balance;
+  }
+  /* The theme's opening sections, each a tile as Insert draws one: the section's picture over its name, never wider
+     than its 320px thumbnail draws sharply on a 2x screen. */
+  .canvas-empty .empty-starts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(132px, 160px));
+    justify-content: center;
+    gap: 12px;
+    width: 100%;
+    margin: 10px 0 2px;
+    padding: 0;
+    list-style: none;
+  }
+  /* On the site's own paper, as New project pictured them, whatever the editor's appearance: edged with the outline that
+     holds 3:1 against that paper (--site-outline). Its picture is placed from the start edge: the card's centring would
+     move the cropped thumbnail inside it. */
+  .canvas-empty .empty-start {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    padding: 0 0 8px;
+    gap: 7px;
+    border: 1px solid var(--site-outline, var(--border-control));
+    border-radius: var(--r-md);
+    background: var(--site-bg, var(--raised));
+    color: var(--site-text, var(--text));
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    text-align: start;
+    overflow: hidden;
+    transition:
+      border-color 120ms ease,
+      box-shadow 120ms ease;
+  }
+  .canvas-empty .empty-start > :is(.sp-frame, .sp-fallback) {
+    box-shadow: 0 1px 0 var(--site-border, var(--border));
+  }
+  .canvas-empty .empty-start-sketch {
+    display: block;
+    aspect-ratio: 16 / 10;
+    background: var(--panel-2);
+  }
+  .canvas-empty .empty-start-name {
+    padding-inline: 6px;
+    text-align: center;
+  }
+  /* Hover and focus are drawn in the site's own text colour, which keeps its contrast on the site's paper whatever the
+     editor's appearance, where the editor's blue would not: hover darkens the edge, focus rings it. */
+  .canvas-empty .empty-start:hover {
+    border-color: var(--site-text, var(--accent));
+    box-shadow: var(--shadow-sm);
+  }
+  .canvas-empty .empty-start:focus-visible {
+    outline: 2px solid var(--site-text, var(--focus));
+    outline-offset: 2px;
   }
   .canvas-empty .empty-card .empty-actions {
     display: flex;
@@ -1842,6 +1882,14 @@
     justify-content: center;
     gap: 8px;
     margin-top: 6px;
+  }
+  @media (forced-colors: active) {
+    .canvas-empty .empty-slot {
+      border-color: CanvasText;
+    }
+    .canvas-empty .empty-start {
+      border-color: ButtonText;
+    }
   }
   .canvas-card {
     display: flex;
@@ -2023,6 +2071,17 @@
     color: var(--text);
     overflow-wrap: anywhere;
   }
+  /* An address breaks only after its separators (lib/form-practice addressPieces), never at a hyphen inside a name. */
+  .form-practice-dest > .nowrap {
+    white-space: nowrap;
+  }
+  /* Show on page: words in the line, as in a sentence, with a hit area of the WCAG 2.5.8 floor that moves nothing. */
+  .form-practice-show {
+    padding-block: 4px;
+    margin-block: -4px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
   .form-practice-row {
     display: flex;
     align-items: center;
@@ -2044,18 +2103,36 @@
   .form-practice-live[aria-disabled='true'] {
     cursor: not-allowed;
   }
-  /* The forms list: the house fold (ui.tsx Disclosure), its list set in under the label's words. */
+  /* The forms list: the house fold (ui.tsx Disclosure), its rows set in under the label's words. Each row is a form's
+     name, with Show on page beside it, over where it sends in the muted colour an address takes. */
   .form-practice-forms ul {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 6px;
     margin: 0;
-    padding-block: 0;
+    padding-block: 2px 0;
     padding-inline: 20px 0;
+    list-style: none;
     overflow-wrap: anywhere;
+  }
+  .form-practice-forms li {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .form-practice-list-name {
+    color: var(--text);
+    font-weight: 500;
+  }
+  .form-practice-list-route,
+  .form-practice-list-route .form-practice-dest {
+    color: var(--text-2);
+    font-weight: 400;
   }
   /* A real send is the one consequential act here, so its confirmation is amber rather than the calm accent. */
   .form-practice-confirm {
+    /* A tint darkens what is behind its controls: their edge steps darker with it to keep 3:1 (tokens.css). */
+    --border-control: var(--border-control-tinted);
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -2068,30 +2145,77 @@
   }
   .form-practice-ask {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 7px;
+    font-size: 13px;
+  }
+  .form-practice-ask strong {
+    font-weight: 600;
   }
   .form-practice-ask > svg {
     flex: none;
     width: 14px;
     height: 14px;
-    margin-top: 1px;
     color: var(--amber);
   }
-  .form-practice-pick {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+  /* What a real test sends: the form (ringed on the page), what it holds and where it goes, as label and value rows set
+     in under the question's words. */
+  .form-practice-facts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-items: baseline;
+    gap: 6px 12px;
+    margin: 0;
+    padding-inline-start: 21px;
   }
-  .form-practice-pick > .select {
-    flex: 1 1 0;
+  .form-practice-facts > div {
+    display: contents;
+  }
+  .form-practice-facts dt {
+    color: var(--text-2);
+  }
+  .form-practice-facts dd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+    min-width: 0;
+    margin: 0;
+  }
+  /* As wide as its longest name wants: Show on page, when it comes, goes under a chooser that needs the room, beside
+     one that does not, so a name is never cut short to make way for it. */
+  .form-practice-from > .select {
+    flex: 1 1 auto;
     width: auto;
     min-width: 0;
+    max-width: 100%;
   }
+  .form-practice-from > strong {
+    font-weight: 600;
+  }
+  .form-practice-fill[data-pending] {
+    color: var(--text-2);
+  }
+  /* Required answers missing: the page would not send it. Said in words, with the warning glyph in the note's amber. */
+  .form-practice-fill[data-short] {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  /* On the note's first line, however many it takes. */
+  .form-practice-fill > svg {
+    flex: none;
+    align-self: flex-start;
+    margin-top: calc((1lh - 13px) / 2);
+    width: 13px;
+    height: 13px;
+    color: var(--amber);
+  }
+  /* Set in under the question's words with the facts, so everything below the question shares one left edge. */
   .form-practice-actions {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+    padding-inline-start: 21px;
   }
   .form-practice-confirm .btn[aria-disabled='true'] {
     cursor: not-allowed;
@@ -2108,9 +2232,27 @@
     border-radius: var(--r-sm);
   }
   /* Mounted from the start so the first send is announced; with nothing to say it takes no room. */
-  .form-practice-outcome:empty {
+  .form-practice-outcome:has(> .form-practice-said:empty) {
     margin-top: -8px;
     padding: 0;
+  }
+  /* A practice send beside a real test: with nothing to say it takes no room, as the last result's region does. */
+  .form-practice-aside:empty {
+    margin-top: -8px;
+  }
+  .form-practice-said {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  /* A real test's lines, and its link, set in under its lead's words, past the status glyph (13px and its 5px gap). */
+  .form-practice-outcome[data-kind='live'] > .form-practice-show {
+    align-self: flex-start;
+    margin-top: 0;
+    margin-inline-start: 18px;
+  }
+  .form-practice-outcome[data-kind='live'] .form-practice-result {
+    padding-inline-start: 18px;
   }
   .form-practice-lead {
     display: inline-flex;
@@ -2134,15 +2276,21 @@
     overflow-wrap: anywhere;
   }
   /* A practice result is one line where it fits, so a practice send moves the page as little as it can. */
+  /* A practice send's lines hang under its words, past the reply glyph (13px and its 5px gap), its link with them. */
   .form-practice-outcome[data-kind='practice'] {
     display: block;
     padding-block: 0;
+    padding-inline-start: 27px;
+    text-indent: -18px;
+  }
+  .form-practice-outcome[data-kind='practice'] > * {
+    text-indent: 0;
   }
   .form-practice-outcome[data-kind='practice'] .form-practice-lead {
     margin-inline-end: 6px;
     vertical-align: top;
   }
-  .form-practice-outcome[data-kind='practice'] .form-practice-result {
+  .form-practice-outcome[data-kind='practice'] :is(.form-practice-said, .form-practice-result) {
     display: inline;
   }
   .form-practice-outcome[data-kind='live'] {
@@ -2190,6 +2338,15 @@
     }
     .form-practice-live {
       margin-inline-start: 0;
+    }
+    /* The confirmation's facts stack, each label over its value. */
+    .form-practice-facts {
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: 2px;
+    }
+    .form-practice-facts dd + dt,
+    .form-practice-facts > div + div > dt {
+      margin-top: 6px;
     }
     /* Folded, the last result takes a line of its own under the title rather than being cut short. */
     .form-practice-head {
@@ -2354,6 +2511,16 @@
   .canvas-notice-actions .btn svg {
     width: 15px;
     height: 15px;
+  }
+  /* Two stops and an answer are wider than a narrow canvas leaves beside the words: they go under them, and wrap there. */
+  .canvas-notice.ai-run {
+    flex-wrap: wrap;
+  }
+  .canvas-notice.ai-run .canvas-notice-text {
+    flex-basis: 200px;
+  }
+  .canvas-notice.ai-run .canvas-notice-actions {
+    flex: 0 1 auto;
   }
   /* Stop's square, at the size the chat's run strip draws it. */
   .canvas-notice.ai-run .btn svg {

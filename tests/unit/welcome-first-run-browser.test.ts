@@ -8,6 +8,8 @@ import { dirname, resolve } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import { build, type Rolldown } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { LocalStudent } from '@shared/ai-students';
+import type { EditorModelInfo, EditorModelStatus } from '@shared/editor-models';
 // Imported only so a change to Welcome or its styles reaches this test through the import graph (test:changed runs the tests a
 // branch's changes reach). Vitest imports a stylesheet as nothing, so the page reads them from disk below.
 import '../../src/renderer/src/Welcome.css?raw';
@@ -31,7 +33,7 @@ const BRIDGE = `
   window.builder = new Proxy(
     {
       platform: 'darwin',
-      on: () => () => {},
+      on: (event, fn) => { if (event === 'app:editorModels') (window.__follow ??= []).push(fn); return () => {}; },
       menuReady() {},
       menuReceived() {},
       menuDialogState() {},
@@ -39,7 +41,7 @@ const BRIDGE = `
       setPreviewScheme() {},
       project: ns({ feed: async () => null }),
       // Settings load only where a test gives them (window.__settings); otherwise they never answer.
-      app: ns({ getSettings: () => (window.__settings ? Promise.resolve(window.__settings) : never()) }),
+      app: ns({ getSettings: () => (window.__settings ? Promise.resolve(window.__settings) : never()), editorModels: () => (window.__status && !window.__hold ? Promise.resolve(window.__status) : never()) }),
       projects: ns({ recents: async () => [], warm: async () => {} })
     },
     { get: (t, k) => (k in t ? t[k] : typeof k === 'symbol' || k === 'then' ? undefined : ns({})) }
@@ -121,7 +123,11 @@ describe.skipIf(!browserInstalled)('First-run Welcome keyboard', { timeout: 30_0
     }
   };
 
-  async function open(settings = false): Promise<{ page: Page; close: () => Promise<void> }> {
+  async function open(
+    settings = false,
+    status?: EditorModelStatus,
+    editorModel?: LocalStudent
+  ): Promise<{ page: Page; close: () => Promise<void> }> {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();
     const errors: string[] = [];
@@ -131,7 +137,7 @@ describe.skipIf(!browserInstalled)('First-run Welcome keyboard', { timeout: 30_0
         ? route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: script })
         : route.fulfill({
             contentType: 'text/html; charset=utf-8',
-            body: `<!doctype html><meta charset="utf-8"><style>html,body,#root{height:100%;margin:0}</style><style>${css}</style><body><div id="root"></div><script>${settings ? `window.__settings = ${JSON.stringify(SETTINGS)};` : ''}${BRIDGE}</script><script src="/app.js"></script>`
+            body: `<!doctype html><meta charset="utf-8"><style>html,body,#root{height:100%;margin:0}</style><style>${css}</style><body><div id="root"></div><script>${settings ? `window.__settings = ${JSON.stringify({ ...SETTINGS, ai: { ...SETTINGS.ai, enabled: true, routing: 'fixed', editorModel } })};` : ''}${status ? `window.__status = ${JSON.stringify(status)};` : ''}${BRIDGE}</script><script src="/app.js"></script>`
           })
     );
     await page.goto(`${SITE}/`);
@@ -237,6 +243,120 @@ describe.skipIf(!browserInstalled)('First-run Welcome keyboard', { timeout: 30_0
       await expect.poll(() => page.evaluate(`document.activeElement?.id`)).toBe('settings-shortcut-search');
     } finally {
       await close();
+    }
+  });
+
+  const size = (target: LocalStudent, phase: EditorModelInfo['phase'], received = 0): EditorModelInfo => ({
+    target,
+    phase,
+    received,
+    bytes: 1000,
+    precision: 'q6',
+    memoryBytes: 3 * 1024 ** 3,
+    version: 'test'
+  });
+  const models = (sequence: number, active: LocalStudent | null, ...rows: EditorModelInfo[]): EditorModelStatus => ({
+    sequence,
+    platform: 'darwin-arm64',
+    downloads: true,
+    memory: { total: 16 * 1024 ** 3, available: 8 * 1024 ** 3 },
+    recommended: 'local-2b',
+    memoryTarget: 0,
+    performance: 'auto',
+    resolvedPerformance: 'balanced',
+    recommendedPrecision: 'q6',
+    activePrecision: active ? 'q6' : null,
+    active,
+    models: rows
+  });
+  const send = (page: Page, status: EditorModelStatus) =>
+    page.evaluate(`window.__status = ${JSON.stringify(status)}; window.__follow.forEach((fn) => fn(window.__status))`);
+  const focusedId = (page: Page) => page.evaluate(`document.activeElement?.id`);
+  const aiRow = (page: Page) => page.getByRole('button', { name: /^AI assistant/ });
+  const setupTitle = (page: Page) => page.locator('.modal-head h2').innerText();
+
+  it('follows the chosen Studio One download on the AI assistant row, and opens the setup where it stands (#6979)', async () => {
+    const { page, close } = await open(
+      true,
+      models(1, null, size('local-2b', 'available'), size('local-0.8b', 'downloading', 420)),
+      'local-0.8b'
+    );
+    try {
+      const row = aiRow(page);
+      await expect.poll(() => row.innerText()).toContain('42%');
+      expect(await row.innerText()).toContain('Downloading Studio One');
+      await send(page, models(2, null, size('local-2b', 'available'), size('local-0.8b', 'installed', 1000)));
+      await expect.poll(() => row.innerText()).toContain('Downloaded');
+      expect(await row.innerText()).toContain('Start Studio One to use it');
+      expect(await row.innerText()).not.toContain('Ready');
+      // Nothing on the row is a live region, so no refresh reads it out again.
+      expect(await row.locator('xpath=ancestor-or-self::*[@aria-live or @role="status" or @role="alert"]').count()).toBe(0);
+      expect(await row.locator('[aria-live], [role="status"], [role="alert"]').count()).toBe(0);
+
+      await row.click();
+      await expect.poll(() => setupTitle(page)).toBe('Studio One is downloaded');
+      expect(await page.getByRole('button', { name: 'Start Studio One', exact: true }).count()).toBe(1);
+    } finally {
+      await close();
+    }
+  });
+
+  it('says Ready once the chosen size runs, and opens the setup’s ready step rather than Settings (#6979)', async () => {
+    const ready = size('local-2b', 'ready', 1000);
+    const { page, close } = await open(true, models(1, 'local-2b', ready, size('local-0.8b', 'downloading', 100)), 'local-2b');
+    try {
+      const row = aiRow(page);
+      await expect.poll(() => row.innerText()).toContain('Ready');
+      expect(await row.innerText()).toContain('Studio One, on this computer');
+      // A second size downloading beside the one in use doesn't take the row over.
+      expect(await row.innerText()).not.toContain('%');
+      await row.click();
+      await expect.poll(() => setupTitle(page)).toBe('Studio One is ready');
+      expect(await page.getByRole('button', { name: 'Done', exact: true }).count()).toBe(1);
+    } finally {
+      await close();
+    }
+  });
+
+  it('opens a paused size whose download is off, and offers no step that cannot be taken (#6979)', async () => {
+    const status = { ...models(1, null, size('local-2b', 'paused', 100), size('local-0.8b', 'available')), downloads: false };
+    const { page, close } = await open(true, status, 'local-2b');
+    try {
+      const row = aiRow(page);
+      await expect.poll(() => row.innerText()).toContain('Paused');
+      expect(await row.innerText()).toContain('10% done');
+      await row.click();
+      await expect.poll(() => setupTitle(page)).toBe('Download paused');
+      // Downloads are off in this launch, so Resume can't be pressed, and another way is beside it.
+      expect(await page.getByRole('button', { name: 'Resume download', exact: true }).isDisabled()).toBe(true);
+      expect(await page.getByRole('button', { name: 'Choose another way', exact: true }).count()).toBe(1);
+    } finally {
+      await close();
+    }
+  });
+
+  it('leaves focus alone when the author moves on before the sizes are read (#6979)', async () => {
+    const status = models(1, null, size('local-2b', 'available'), size('local-0.8b', 'installed', 1000));
+    for (const moved of ['switch', 'section'] as const) {
+      const { page, close } = await open(true, status, 'local-0.8b');
+      try {
+        // The setup, then Settings at the size it follows, read while the author has already moved on.
+        await aiRow(page).click();
+        await page.getByRole('button', { name: 'Choose another way', exact: true }).click();
+        await page.evaluate('window.__hold = true');
+        await page.getByRole('button', { name: 'More options', exact: true }).click();
+        await expect.poll(() => focusedId(page)).toBe('settings-tab-ai');
+        if (moved === 'switch') await page.locator('#settings-ai-features').focus();
+        else await page.locator('#settings-tab-general').click();
+        await page.evaluate('window.__hold = false');
+        if (moved === 'switch') await send(page, status);
+        else await page.locator('#settings-tab-ai').click();
+        await page.locator('[data-editor-model="local-0.8b"]').waitFor();
+        await page.waitForTimeout(100);
+        expect(await focusedId(page)).toBe(moved === 'switch' ? 'settings-ai-features' : 'settings-tab-ai');
+      } finally {
+        await close();
+      }
     }
   });
 });

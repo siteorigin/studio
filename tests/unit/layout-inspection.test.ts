@@ -46,6 +46,16 @@ afterEach(() => {
 });
 
 describe('a layout check of a page', () => {
+  it('asks the hidden frame for markup only with explicit targets and opt-in', async () => {
+    const { d, loads } = deps([{ sections }, { sections }]);
+    const req = { requestId: 'fields', pageId: home, width: 1280, markup: true };
+    const ref = { owner: { kind: 'page' as const, id: home }, nodeId: state.pages[home].rootIds[0], instancePath: [] };
+    await inspectLayoutPage({ ...req, targets: [ref] }, d);
+    await inspectLayoutPage(req, d);
+    expect(loads[0].command()).toMatchObject({ markup: true, targets: [{ node: ref.nodeId }] });
+    expect(loads[1].command()).not.toHaveProperty('markup');
+  });
+
   it('measures the page once at its address on the preview, and keeps only the evidence for the AI', async () => {
     const { d, loads, pauses } = deps([
       { viewportWidth: 390, issues: [], sections, images: { failed: 0, sources: [] }, settled: { images: 1 }, pictures: {} }
@@ -95,6 +105,16 @@ describe('a layout check of a page', () => {
       [2, 'dark']
     ]);
     expect(report).toEqual({ viewportWidth: 390, issues: [], scheme: 'dark' });
+  });
+
+  it('does not report an empty draft as clean when both loads actually showed a collection index', async () => {
+    const s = structuredClone(state);
+    s.pages.pg_draft = { ...s.pages[home], id: 'pg_draft', draft: true, route: '/studies/', rootIds: [], nodes: {} };
+    s.site.pageOrder.push('pg_draft');
+    const wrong = { path: '/studies/', archive: true, issues: [], sections: [] };
+    const { d, loads } = deps([wrong, wrong], { state: () => s });
+    expect(await inspectLayoutPage({ requestId: 'r1', pageId: 'pg_draft', width: 390 }, d)).toEqual({ error: NOT_CAUGHT_UP });
+    expect(loads).toHaveLength(2);
   });
 
   it('says the preview has not caught up when the second load still misses every section', async () => {

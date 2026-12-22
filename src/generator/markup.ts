@@ -83,7 +83,8 @@ import { derived } from './cache';
 import { PARALLAX_HOST_CLASS, parallaxLayerMarkup } from './parallax';
 import { SO_STAGGER_ATTR, childLists, entranceCapable, entranceModifiers, footerTakesHeaderLogo, ownFooterLogo } from '@engine/tree';
 import { rendersAsShipped } from '@engine/shipped-copy';
-import { formPlacing } from '@engine/form-destinations';
+import { formDestinationProps, formPlacing } from '@engine/form-destinations';
+import { isExampleEndpoint } from '@shared/form-contract';
 import { webMcpOn } from '@shared/webmcp';
 import { declaresFormTool, formTool } from './webmcp';
 import {
@@ -147,6 +148,7 @@ import { slotIdent, detachedClasses } from '@shared/component-names';
 import { PLACED_LINK_CLASS } from '@shared/element-defaults';
 import { FOOTER_NEWSLETTER_SLOT, declaresFooterNewsletter } from '@shared/footer-newsletter';
 import { orderlessJson } from '@shared/orderless-json';
+import { mediaCueMarkup } from './media-cue';
 
 /** The appearances the runtime's link draws as something other than a text link (runtime Link.svelte). */
 const NOT_TEXT_LINKS: ReadonlySet<string> = new Set(['primary', 'secondary', 'text', 'light', 'plain']);
@@ -1652,7 +1654,10 @@ export function emitNode(ctx: EmitCtx, id: string): string {
     out = `${filterBar(ctx, filter, off.length ? off.join(', ') : null)}\n${out}`;
   }
   // A collapsing element stays while any child is in the page: a hidden panel inside keeps it, hidden too (offClasses).
-  const children = node.kind === 'element' && node.collapseEmpty && ctx.def ? childrenCondition(ctx, node, new Set(), true) : null;
+  // Detail templates have already been materialized. Archive cards still need
+  // the current row in scope, so evaluate the child expressions here.
+  const children =
+    node.kind === 'element' && node.collapseEmpty && (ctx.def || !ctx.rctx.entry) ? childrenCondition(ctx, node, new Set(), true) : null;
   if (children) {
     useImport(ctx, '{ has }', `${RUNTIME_DIR}/util.js`);
     // An empty list of images (a Gallery's, a Carousel's) shows the author where they will go, only while editing.
@@ -1695,7 +1700,7 @@ type Presence = boolean | 'print';
 
 /**
  * The condition under which a node renders, from its own `when`/`unless`, a repeat's list and a collapsing
- * element's children; null when it always renders. Definitions only, in the scope the node is emitted in. With
+ * element's children; null when it always renders. Evaluated in the scope the node is emitted in. With
  * `present`, whether it is in the page at all: a panel kept there while its state hides it always is.
  */
 function renderCondition(ctx: EmitCtx, node: GraphNode, seen: Set<string>, present: Presence = false): string | null {
@@ -2795,6 +2800,19 @@ function headerLogoExpr(logo: NonNullable<EmitCtx['footerLogo']>, schema: PropSc
   return `((logos, code) => (Object.hasOwn(logos, code) ? logos[code] : logos[${js(logo.site)}]))({ ${entries.join(', ')} }, language.toLowerCase())`;
 }
 
+/** Whether a property's value is, or holds, the example form address (isExampleEndpoint). */
+function holdsExample(value: unknown): boolean {
+  if (value && typeof value === 'object') return Object.values(value).some(holdsExample);
+  return typeof value === 'string' && isExampleEndpoint(value);
+}
+
+/** A property's value with each example form address in it left empty. */
+function withoutExample(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutExample);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withoutExample(v)]));
+  return holdsExample(value) ? '' : value;
+}
+
 function emitInstance(ctx: EmitCtx, node: InstanceNode): string {
   const p = pad(ctx);
   const def = ctx.state.components[node.definitionId];
@@ -2849,6 +2867,11 @@ function emitInstance(ctx: EmitCtx, node: InstanceNode): string {
       Object.hasOwn(node.props, propName) ? node.props[propName] : fallback === UNKNOWN ? schema.default : fallback
     );
     const rctx = code ? { ...ctx.rctx, forCode: true } : ctx.rctx;
+    // The example address is written as no address wherever it would decide where a form sends (a form, a copy of one,
+    // or a design that passes it on), so the website sends visitors' messages nowhere instead (#6861).
+    // It may sit in a field or a row of the value, and an empty stored value is written as the default.
+    const sent = raw ?? schema.default;
+    const value = holdsExample(sent) && formDestinationProps(ctx.state).get(def.id)?.has(propName) ? withoutExample(sent) : raw;
     // A computed list is never bound or stored: on a page it is worked out for that page, and inside a design (which
     // every page shares) it takes the rows the page handed down (`so_pages`).
     const feed = schema.type === 'list' && schema.feed;
@@ -2884,7 +2907,7 @@ function emitInstance(ctx: EmitCtx, node: InstanceNode): string {
                 placedQuery(ctx.state, ctx.tree, node.id, entryQuery(def.properties, node.props), { entry: rctx.entry })
               )
             )
-        : (ruledExpr ?? (isBinding(raw) ? bindExpr(ctx, raw) : valueExpr(propName, schema, raw, rctx)));
+        : (ruledExpr ?? (isBinding(raw) ? bindExpr(ctx, raw) : valueExpr(propName, schema, value, rctx)));
     // One visitors browse shows the items of its own that match.
     const slot = listing?.browse ? ctx.browse?.get(`prop:${node.id}|${propName}`) : undefined;
     const browsed = slot ? listingBrowse(ctx.state, listing!.collection, listing!.entries) : undefined;
@@ -3279,8 +3302,18 @@ function emptyImageListMarker(ctx: EmitCtx, node: GraphNode & { kind: 'element' 
 /** The placeholder for an empty list of images from Assets (see emptyImageListMarker and withEmptyListCue). */
 function imageListPlaceholder(listProp: string, schema: PropSchema): string {
   // A definition saved by hand may have lost its label.
-  const label = ((typeof schema.label === 'string' && schema.label.trim()) || 'Images').toLowerCase();
-  return `<div class="so-list-empty" data-so-editor-only="" data-so-list-empty={${js(listProp)}}><strong>{${js(`No ${label} yet`)}}</strong><span>{${js('Choose images from Assets in the inspector. Visitors won’t see this box.')}}</span></div>`;
+  const label = (typeof schema.label === 'string' && schema.label.trim()) || 'Images';
+  return mediaCueMarkup(
+    {
+      kind: /slide/i.test(label) ? 'slides' : 'images',
+      label,
+      text: 'Choose the pictures to show from Assets.',
+      action: 'Choose images',
+      prop: listProp
+    },
+    null,
+    `class="so-list-empty" data-so-editor-only="" data-so-list-empty={${js(listProp)}}`
+  );
 }
 
 /**

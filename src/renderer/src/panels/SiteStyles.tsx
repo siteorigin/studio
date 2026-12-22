@@ -1,4 +1,5 @@
 import {
+  memo,
   createContext,
   useCallback,
   useContext,
@@ -10,7 +11,8 @@ import {
   useState,
   type ReactNode
 } from 'react';
-import { Check, CircleAlert, Ellipsis, Eye, Globe, Link2, Plus, RotateCcw, TriangleAlert } from 'lucide-react';
+import { useDocumentSnapshot } from '../lib/document-snapshot';
+import { Check, ChevronLeft, ChevronRight, CircleAlert, Ellipsis, Eye, Globe, Link2, Plus, RotateCcw, TriangleAlert } from 'lucide-react';
 import type { FontDisplay, GraphNode, ProjectState, TextStyleValue, TokenDef } from '@shared/types';
 import { ELEMENT_DEFAULT_TAGS, type ElementDefaultTag } from '@shared/types';
 import type { PackRefusal } from '@shared/api';
@@ -19,17 +21,20 @@ import { FluidZoomNotes } from './FluidZoomNotes';
 import { followToken, followedText, inheritsFont, linkOf, textMetrics, tokenVar } from '@shared/styles';
 import { buttonOnlyIds, buttonStyleIds, hasButtonStyles, tokenFollowers } from '@shared/button-styles';
 import { effectiveTokens } from '@engine/effective-tokens';
-import { hasDarkPalette, type PaletteScheme } from '@shared/color-scheme';
+import { colorSchemeMode, hasDarkPalette, type PaletteScheme } from '@shared/color-scheme';
 import { strongShade, huesDiffer } from '@shared/palette';
-import { toHex6 } from '@shared/color';
+import { parseColor, toHex6 } from '@shared/color';
 import { resolveCssColor } from '../lib/color';
 import { ColorSchemeControls } from './ColorSchemeControls';
-import { PaletteHarmony } from './PaletteHarmony';
+import { ThemeCompare } from './Deferred';
+import type { ThemeChange } from './health/ThemeReleaseCompare';
+import './health/ThemeReleaseCompare.css';
+import { PaletteHarmony, type PaletteScope } from './PaletteHarmony';
 import { getTheme, listThemes, recordsRelease, themePinProblem, type ThemePack, siteTheme } from '@catalogue/index';
 import { comparePackVersions, PACK_VERSION_RE } from '@catalogue/pack';
 import { usePackPreview } from '../components/PackPreview';
 import { catalogueVariation, defaultKitCovers, installedVariation, KitCoverCard, KitCoverDialog } from '../components/KitCoverPreview';
-import { variationSwatches } from '@catalogue/site-look';
+import { variationColors, variationHeadingStack, variationSwatches, type StyleColors } from '@catalogue/site-look';
 import { recordedVariation } from '@shared/style-variation';
 import type { SavedColorScheme, SchemeColors } from '@shared/style-preset';
 import { applyColorScheme, colorSchemeMatches, type ColorSchemeLook } from '@engine/own-color-scheme';
@@ -64,6 +69,7 @@ import {
 import type { TokenUsePlaces } from '@engine/tokens';
 import { PresetLibrary } from './StylePresets';
 import { useProjectAnswer } from '../lib/project-worker/use-project-answer';
+import { textStyleReachText } from '../lib/project-worker/queries/text-style-reach';
 import { tokenUsage, tokenUsageQuery } from '../lib/project-worker/queries/token-uses';
 import {
   api,
@@ -81,30 +87,20 @@ import {
   useStore
 } from '../store';
 import { afterEditsSettle } from '../lib/pending';
+import { styleName } from '../lib/edit-label';
 import { settleEdits } from '../lib/leave';
-import { ColorPick, opacityWords } from '../components/ColorPick';
+import { ColorPick, OPEN_PICK_EVENT, opacityWords } from '../components/ColorPick';
 import { ColorTextInput } from '../components/ColorTextInput';
 import { OPEN_SECTION_EVENT } from '../lib/open-section';
-import {
-  Disclosure,
-  DisclosureMark,
-  DraftInput,
-  Facts,
-  Field,
-  InfoTip,
-  Segmented,
-  Spinner,
-  Tabs,
-  openSection,
-  useMenu
-} from '../components/ui';
+import { markLocated } from '../lib/field-reveal';
+import { Disclosure, DisclosureMark, DraftInput, Facts, Field, InfoTip, Segmented, Spinner, openSection, useMenu } from '../components/ui';
 import { onEditorEscape, Tooltip } from '../components/Tooltip';
 import { isRemoteShell } from '../lib/remote-session';
 import { projectDisplayName } from '@shared/project-name';
 import { SHOW_COLORS_EVENT, type ShowColors } from '../lib/open-destination';
 import { measuringScheme } from '@shared/measuring-frame';
 import { useDeviceDark } from '../lib/appearance';
-import { usePanelHidden, useShownValue } from '../lib/hideable';
+import { RevealPanel, usePanelHidden, useShownValue } from '../lib/hideable';
 import { OwnStyleList } from './OwnStyleList';
 import { CustomTokens } from './CustomTokens';
 import { PersonalStyles } from './PersonalStyles';
@@ -117,9 +113,28 @@ import { SiteMotionControls, describe as describeMotion, resetSiteMotion } from 
 import { siteMotion } from '@shared/motion';
 import { themeMotion } from '@catalogue/motion';
 import { usePreviewStack } from '../lib/editor-fonts';
-import { BrandContrast, ContrastDetail, ContrastFlags, buildContrastModel, shadeFor, useContrastStatus } from './ContrastNotes';
-import { evaluatePairs, type ContrastPair, type ForegroundSuggestion } from '@shared/contrast';
-import { ELEMENT_DEFAULT_LABELS, elementContrastPairs } from '@shared/element-defaults';
+import {
+  BrandContrast,
+  ContrastDetail,
+  ContrastFix,
+  ContrastFlags,
+  buildContrastModel,
+  contrastOwners,
+  hasContrastDetail,
+  shadeFor,
+  summaryLead,
+  useContrastStatus
+} from './ContrastNotes';
+import {
+  compositeOver,
+  contrastBetween,
+  evaluatePairs,
+  READABLE_TEXT_COLORS,
+  TEXT_CONTRAST,
+  type ContrastPair,
+  type ForegroundSuggestion
+} from '@shared/contrast';
+import { ELEMENT_DEFAULT_LABELS, elementContrastPairs, elementOfPair } from '@shared/element-defaults';
 import { SiteElementsControls, type ElementLook, type ElementSampleKit } from './SiteElements';
 import './SiteStyles.css';
 import {
@@ -188,38 +203,51 @@ const INHERITED_FONT = "the surrounding text's font";
 /** The same, as a choice in its font list. */
 const INHERITED_FONT_OPTION = "Surrounding text's font";
 
-/** Where Foundation's components use each text style, checked against its component definitions. */
-const FOUNDATION_TEXT_USES: Record<string, string> = {
-  'text.display': 'The centered hero heading',
-  'text.h1': 'Page headings in the split hero and page introduction',
-  'text.h2': 'Section headings',
-  'text.h3': 'Card titles, plan names, questions and team names',
-  'text.h4': 'Heading 4 in posts and text blocks',
-  'text.lead': 'Supporting text under headings',
-  'text.body': 'Page text and text blocks',
-  'text.small': 'Captions, labels and plan details',
-  'text.eyebrow': 'Small labels above headings, footer headings',
-  'text.stat': 'Statistics and prices'
-};
-
 const NO_PAIRS: readonly ContrastPair[] = [];
 
 /** Colour roles grouped by purpose, brand first: it is the one most owners change. Unknown ids go last. */
 const COLOR_GROUPS: Array<{ label: string; ids: string[] }> = [
-  { label: 'Brand and accent', ids: ['color.brand', 'color.brand-strong', 'color.on-brand', 'color.accent'] },
-  { label: 'Backgrounds', ids: ['color.background', 'color.surface', 'color.surface-alt'] },
-  { label: 'Text', ids: ['color.text', 'color.muted'] },
-  { label: 'Dark areas', ids: ['color.inverse', 'color.on-inverse'] },
-  { label: 'Lines and focus', ids: ['color.border', 'color.focus'] },
-  { label: 'Form errors', ids: ['color.error', 'color.error-on-inverse'] },
-  { label: 'Secondary buttons', ids: ['color.button-secondary', 'color.button-secondary-edge'] }
+  { label: 'Brand', ids: ['color.brand', 'color.brand-strong', 'color.on-brand', 'color.accent'] },
+  { label: 'Page', ids: ['color.background', 'color.surface', 'color.surface-alt', 'color.text', 'color.muted', 'color.border'] },
+  { label: 'Dark sections', ids: ['color.inverse', 'color.on-inverse'] },
+  {
+    label: 'Buttons, forms and focus',
+    ids: ['color.button-secondary', 'color.button-secondary-edge', 'color.error', 'color.error-on-inverse', 'color.focus']
+  }
 ];
 
+/** Where a colour's picker in Colors is opened at: its value, its link, its fix, its contrast details. */
+const PICK_AT = {
+  value: '.color-pop-hex',
+  link: '.ss-pick-link select',
+  // Its fix's button, or the advice itself when the fix is a way to move it rather than a button.
+  fix: '.ss-contrast-fix button || .ss-pick-contrast',
+  contrast: '.ss-contrast-block'
+} as const;
+
+/** Open a colour's picker in Colors, its row brought into view and focused first, with focus at `at` inside it. */
+const openColor = (id: string, at: keyof typeof PICK_AT | null) =>
+  openSection('tok-color', { focus: `[data-token-id="${CSS.escape(id)}"] [data-color-pick]`, pick: at ? PICK_AT[at] : '' });
+
 /**
- * The tabs under the panel's header, one for each kind of style, each showing its own panel. Their ids are what the
- * rest of the editor opens them by (`openSection('tok-color', …)`).
+ * A line of the site's own words for the palette maker's examples: its description's first sentence, without the site's
+ * name it often starts with (the example shows the name above it) or a leading article, so a short drawing starts on
+ * what the business is.
  */
-const TABS = [
+function siteLine(name: string, description: string | undefined): string {
+  const first = description?.trim().split(/(?<=[.!?])\s/)[0] ?? '';
+  // "Fieldwork Interiors is an independent interior design studio…" reads "Independent interior design studio…".
+  const rest = (
+    name && first.toLowerCase().startsWith(name.toLowerCase()) ? first.slice(name.length).replace(/^\s*(is|are)\s+/i, '') : first
+  ).replace(/^(a|an|the)\s+/i, '');
+  return rest ? rest[0].toUpperCase() + rest.slice(1) : 'A line of your page text.';
+}
+
+/**
+ * The kinds of style, in the order the panel lists them, each opening a section of its own. Their ids are what the rest
+ * of the editor opens them by (`openSection('tok-color', …)`).
+ */
+const SECTIONS = [
   { id: 'tok-basics', label: 'Basics' },
   { id: 'tok-color', label: 'Colors' },
   { id: 'tok-text', label: 'Text' },
@@ -229,96 +257,32 @@ const TABS = [
   { id: 'tok-motion', label: 'Motion' },
   { id: 'tok-custom', label: 'Yours' }
 ];
-/** The tabs for a theme: Buttons only when it declares a button style. */
-const tabsFor = (buttons: boolean) => (buttons ? TABS : TABS.filter((t) => t.id !== 'tok-buttons'));
-/** The ids the tabs and their panels are named from (`site-styles-tab-tok-color`, `site-styles-panel-tok-color`). */
-const TAB_ID = 'site-styles';
-/** The tab last shown, so the panel opens where the owner left it. */
-const TAB_KEY = 'site-styles:tab';
-const readTab = (): string => {
-  try {
-    return localStorage.getItem(TAB_KEY) ?? TABS[0].id;
-  } catch {
-    return TABS[0].id;
-  }
-};
-const keepTab = (id: string) => {
-  try {
-    localStorage.setItem(TAB_KEY, id);
-  } catch {
-    // Not kept: the panel opens on Basics next time.
-  }
-};
-/** The tab shown in the panel `el` is in: where focus goes when the control it was on has gone. */
-const shownTabOf = (el: Element | null) =>
-  el?.closest('.ss-frame')?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? null;
-
-/** The least space each side of a tab's word on one row (11px between words), and the most (16px). */
-const TAB_PAD_MIN = 5.5;
-const TAB_PAD = 8;
+/** The sections for a theme: Buttons only when it declares a button style. */
+const sectionsFor = (buttons: boolean) => (buttons ? SECTIONS : SECTIONS.filter((t) => t.id !== 'tok-buttons'));
 /**
- * How the tabs lay out in their band, worked out from the labels as drawn (their font, its size, any spacing a reader
- * sets), so a wider system font or larger text never squeezes them: one row while every word keeps at least 11px from
- * the next, else two rows in columns (four over four, or four over three without Buttons), even where the widest word
- * allows and fitted to the words where it doesn't, else rows of whole tabs.
- * The tablist gets `data-fit` and the widths its rules lay the row and the columns out by (SiteStyles.css). It is
- * measured again when the panel's width changes or a word's does (a font or spacing change), never on the band's own
- * height, which the layout it sets decides.
+ * The ids each section's parts are named from: its row in the list (`site-styles-row-tok-color`), the section
+ * (`site-styles-section-tok-color`), its back button, its heading and its scrolling pane (`site-styles-panel-tok-color`).
  */
-function useTabFit(frame: React.RefObject<HTMLDivElement | null>, count: number) {
-  useLayoutEffect(() => {
-    const view = frame.current;
-    const list = view?.querySelector<HTMLElement>('.ss-tabs');
-    const band = list?.parentElement;
-    if (!view || !list || !band) return;
-    // Each label's width (its bold width reserved), measured; its word alone, watched, since only the word keeps its
-    // size whatever the layout makes of the label's height.
-    const labels = [...list.querySelectorAll<HTMLElement>('.ss-tab-label')];
-    const fit = () => {
-      if (!band.clientWidth) return;
-      const widths = labels.map((l) => l.getBoundingClientRect().width);
-      const css = getComputedStyle(band);
-      const room = band.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
-      const n = widths.length;
-      const sum = widths.reduce((a, b) => a + b, 0);
-      list.style.setProperty('--ss-labels', `${sum}px`);
-      list.style.setProperty('--ss-gaps', String(2 * n - 1));
-      // One row: the first word on the 14px inset (the band's 6px, then 8px), with 2px to spare for rounding.
-      if (TAB_PAD - TAB_PAD_MIN + sum + 2 * n * TAB_PAD_MIN + 2 <= room) {
-        list.dataset.fit = 'row';
-        return;
-      }
-      // Two rows in even columns, the band's width shared out, where the widest word fits a column with its padding:
-      // both rows then step across at one pitch, with no wide gap after one word and the room left at the end of a row.
-      const cols = Math.ceil(n / 2);
-      if ((Math.max(...widths) + 2 * TAB_PAD) * cols <= room) {
-        list.dataset.fit = 'columns';
-        list.dataset.cols = String(cols);
-        list.style.setProperty('--ss-tracks', `repeat(${cols}, minmax(0, 1fr))`);
-        return;
-      }
-      // Else columns sized by the top row's words, 16px apart. A longer word below runs on past its column only where
-      // nothing follows it on its row; otherwise its column is widened to keep it 10px from the next.
-      const tracks = widths
-        .slice(0, cols)
-        .map((w, i) => (cols + i + 1 < n ? Math.max(w + 2 * TAB_PAD, widths[cols + i] + TAB_PAD + 2) : w + 2 * TAB_PAD));
-      const starts = tracks.map((_, i) => tracks.slice(0, i).reduce((a, b) => a + b, 0));
-      const ends = widths.map((w, i) => starts[i % cols] + w + 2 * TAB_PAD);
-      if (Math.max(...ends) <= room) {
-        list.dataset.fit = 'columns';
-        list.dataset.cols = String(cols);
-        list.style.setProperty('--ss-tracks', tracks.map((t) => `${t}px`).join(' '));
-        return;
-      }
-      list.dataset.fit = 'wrap';
-    };
-    fit();
-    const watch = new ResizeObserver(fit);
-    watch.observe(view);
-    for (const word of list.querySelectorAll('.ss-tab-word')) watch.observe(word);
-    return () => watch.disconnect();
-  }, [frame, count]);
-}
+const SECTION_ID = 'site-styles';
+/** The section last open, none while the list shows, so the panel opens where the owner left it. */
+const SECTION_KEY = 'site-styles:section';
+const readSection = (): string | null => {
+  try {
+    return localStorage.getItem(SECTION_KEY) || null;
+  } catch {
+    return null;
+  }
+};
+const keepSection = (id: string | null) => {
+  try {
+    if (id) localStorage.setItem(SECTION_KEY, id);
+    else localStorage.removeItem(SECTION_KEY);
+  } catch {
+    // Not kept: the panel opens on the list next time.
+  }
+};
+/** The back button of the section `el` is in: where focus goes when the control it was on has gone. */
+const backOf = (el: Element | null) => el?.closest('.ss-section')?.querySelector<HTMLElement>('.ss-back') ?? null;
 
 /**
  * Says a change out loud in the panel's status region (WCAG 2.2 SC 4.1.3): a reset happens away from where focus
@@ -950,7 +914,7 @@ function ResetDot({ label, theme, onReset, from = 'theme' }: { label: string; th
             item?.nextElementSibling?.querySelector<HTMLElement>('.reset-dot') ??
             item?.previousElementSibling?.querySelector<HTMLElement>('.reset-dot') ??
             null;
-          const panel = e.currentTarget.closest('[role="tabpanel"]');
+          const panel = e.currentTarget.closest('.ss-pane');
           const trigger = e.currentTarget;
           // Said once the change has saved, never before: a refused reset says nothing.
           void Promise.resolve(onReset()).then((ok) => ok !== null && ok !== false && say(`${label} is back to ${whose} ${theme}.`));
@@ -958,8 +922,7 @@ function ResetDot({ label, theme, onReset, from = 'theme' }: { label: string; th
             trigger,
             row,
             next,
-            () =>
-              panel?.querySelector<HTMLElement>('.ss-changes button, .ss-theme-change, .ss-color.compact input.ss-hex') ?? shownTabOf(panel)
+            () => panel?.querySelector<HTMLElement>('.ss-changes button, .ss-theme-change, .ss-color.compact input.ss-hex') ?? backOf(panel)
           );
         }}
       >
@@ -1045,30 +1008,6 @@ interface SiteLook {
   brand?: string;
   dots: string[];
   font?: string;
-  /** For the larger sample of a theme before it is used: its text on the brand colour, and the font's name. */
-  onBrand?: string;
-  fontName?: string;
-}
-
-/** The site's name set in a theme's colours and display font, on a button and its palette: the site as it would be. */
-function LookSample({ look, name }: { look: SiteLook; name: string }) {
-  return (
-    <div className="ss-theme-sample" style={{ background: look.background, color: look.text }} aria-hidden="true">
-      <span className="ss-theme-sample-name" style={{ fontFamily: look.font }}>
-        {name}
-      </span>
-      <span className="ss-theme-sample-row">
-        <span className="ss-theme-sample-button" style={{ background: look.brand, color: look.onBrand }}>
-          Button
-        </span>
-        <span className="ss-look-dots">
-          {look.dots.map((c, i) => (
-            <i key={i} style={{ background: c }} />
-          ))}
-        </span>
-      </span>
-    </div>
-  );
 }
 
 /** A tiny page in a site's colours and display font: a heading, a button and the palette. */
@@ -1090,8 +1029,8 @@ function LookSwatch({ look }: { look: SiteLook }) {
 
 /**
  * The theme card: what the site is built on, a deliberate way to move it to another installed theme, and how far it
- * has moved from its theme (`changes`). Picking a theme in the chooser only picks it, and shows it as designed and
- * with the site's own changes on it (`lookOf`); the button under the list makes the switch and says what it keeps,
+ * has moved from its theme (`changes`). Picking a theme in the chooser only picks it; one the site can switch to is
+ * previewed on the site's own pages beside its theme (#6763), and the switch, there or under the list, says what it keeps,
  * and the card then says it happened, with an Undo for that switch while it can still be undone. A project open
  * read-only gets the reason in the card instead, and nothing the project would refuse.
  */
@@ -1109,7 +1048,8 @@ function StyleVariations({
   inUse,
   startsFrom,
   say,
-  disabled
+  disabled,
+  fontStack
 }: {
   theme: ThemePack;
   state: ProjectState;
@@ -1119,6 +1059,8 @@ function StyleVariations({
   startsFrom: string;
   say: (text: string) => void;
   disabled: boolean;
+  /** A CSS font stack as the editor can draw it (usePreviewStack): the theme's fonts under their private names. */
+  fontStack: (stack: string) => string;
 }) {
   const variations = theme.styleVariations ?? [];
   // The author's own color schemes (#5601) are kept in the personal library on this computer: a live session's guest
@@ -1183,8 +1125,12 @@ function StyleVariations({
     setDialog(null);
     closeMenu();
   }, [barred, closeMenu]);
-  // The site's colors now, as a card shows a look's: what Add scheme keeps.
-  const nowColors = useMemo(() => variationSwatches(effectiveTokens(state)), [state]);
+  // The site's colors now, as a card shows a look's: what Add scheme keeps. And its heading font now, which a scheme of
+  // the author's own keeps, since it sets colors alone.
+  const [nowColors, siteHeading] = useMemo(() => {
+    const now = effectiveTokens(state);
+    return [variationSwatches(now), variationHeadingStack(now)] as const;
+  }, [state]);
   // The scheme the site starts from, chosen again, would record the colors its library entry has now: until it has
   // them (it was updated since, here or in another project), choosing it again is a change, not nothing.
   const recordedScheme = schemes.get(startsFrom);
@@ -1238,6 +1184,8 @@ function StyleVariations({
       toast(done, 'info', undoAction(r));
     }
   };
+  // Each look is sampled as it would paint the site: its heading font, on its own background in its own text color,
+  // beside its colors.
   const looks = [
     {
       id: '',
@@ -1245,6 +1193,8 @@ function StyleVariations({
       description: `${theme.name}'s own colors, fonts and spacing.`,
       preview: undefined as string | undefined,
       colors: variationSwatches(theme.tokens),
+      paint: variationColors(theme.tokens),
+      heading: variationHeadingStack(theme.tokens),
       scheme: undefined as SavedColorScheme | undefined
     },
     ...variations.map((v) => ({
@@ -1253,6 +1203,8 @@ function StyleVariations({
       description: v.description,
       preview: v.preview,
       colors: variationSwatches(theme.tokens, { tokens: v.tokens }),
+      paint: variationColors(theme.tokens, { tokens: v.tokens }),
+      heading: variationHeadingStack(theme.tokens, { tokens: v.tokens }),
       scheme: undefined
     })),
     ...(own ?? []).map((s) => ({
@@ -1261,6 +1213,8 @@ function StyleVariations({
       description: `Your own color scheme${s.from ? `, saved from ${s.from}` : ''}. Choosing it sets ${theme.name}'s colors and keeps your fonts and spacing.`,
       preview: undefined,
       colors: variationSwatches(theme.tokens, { tokens: s.colors }),
+      paint: variationColors(theme.tokens, { tokens: s.colors }),
+      heading: siteHeading,
       scheme: s
     }))
   ];
@@ -1284,7 +1238,23 @@ function StyleVariations({
     : readOnly;
   return (
     <div ref={group} className="ss-variations" role="group" aria-label="Style variations">
-      <div className="ss-eyebrow">Style variations</div>
+      {/* Adding a scheme of one's own is a + by the heading, not a row among the looks it would join. */}
+      <div className="ss-variations-head">
+        <div className="ss-eyebrow">Style variations</div>
+        {showOwn && !held && own && (
+          <Tooltip label="Add scheme" state="Keep the site’s colors now as a scheme of your own, beside the theme’s variations.">
+            <button
+              type="button"
+              className="icon-btn sm ss-variation-add"
+              aria-label="Add scheme"
+              onClick={() => setDialog({ kind: 'add' })}
+              data-variation-add
+            >
+              <Plus aria-hidden="true" />
+            </button>
+          </Tooltip>
+        )}
+      </div>
       <div className="ss-variation-list">
         {looks.map((v) => {
           const selected = lookInUse === v.id;
@@ -1297,6 +1267,8 @@ function StyleVariations({
               description={v.description}
               preview={v.preview}
               colors={v.colors}
+              paint={v.paint}
+              heading={v.heading ? fontStack(v.heading) : undefined}
               selected={selected}
               modified={modified}
               current={selected && startsFrom === v.id && (!v.scheme || startCurrent)}
@@ -1307,8 +1279,15 @@ function StyleVariations({
           );
           if (!v.scheme) return tile;
           const s = v.scheme;
+          // The menu sits at the end of the scheme's row, drawn in the row's own text color.
           return (
-            <div key={v.id} className="ss-own-variation" data-own-scheme={s.name}>
+            <div
+              key={v.id}
+              className="ss-own-variation"
+              data-own-scheme={s.name}
+              data-managed={held ? undefined : ''}
+              style={lookPaint(v.paint)}
+            >
               {tile}
               {!held && (
                 <button
@@ -1324,21 +1303,6 @@ function StyleVariations({
             </div>
           );
         })}
-        {showOwn && !held && own && (
-          <Tooltip state="Keep the site’s colors now as a scheme of your own, beside the theme’s variations.">
-            <button type="button" className="ss-variation ss-variation-add" onClick={() => setDialog({ kind: 'add' })} data-variation-add>
-              <span className="ss-variation-art">
-                <span className="ss-variation-plus" aria-hidden="true">
-                  <Plus />
-                </span>
-              </span>
-              <span className="ss-variation-foot">
-                <span className="ss-variation-name">Add scheme</span>
-                <span className="ss-variation-status" />
-              </span>
-            </button>
-          </Tooltip>
-        )}
       </div>
       {held && <p className="ss-hint ss-variation-held">{held}</p>}
       {menu.node}
@@ -1358,12 +1322,37 @@ function StyleVariations({
   );
 }
 
+/** White, which a site's page shows through a translucent background. */
+const PAGE_WHITE = { r: 255, g: 255, b: 255, a: 1 };
+
+/**
+ * A look's own background and text color, as the CSS variables its row is painted with. A translucent background is
+ * painted as a site's page shows it, over white. One the editor can't resolve (a `var()` of the site's own) can't be
+ * painted here, so the row keeps the editor's face. A scheme of the author's own may pair a text color with a
+ * background it can't be read on, or give one the editor can't resolve: its row's name and menu then take the first
+ * plain ink that reads there, while its swatches still show the colors it has.
+ */
+function lookPaint(paint: StyleColors): React.CSSProperties {
+  const given = paint.background ? resolveCssColor(paint.background) : null;
+  if (!given) return {};
+  const bg = given.a < 1 ? compositeOver(given, PAGE_WHITE) : given;
+  const ink = paint.text ? resolveCssColor(paint.text) : null;
+  // Text is read as it is drawn: a translucent ink over the row's background.
+  const readable = !!ink && contrastBetween(compositeOver(ink, bg), bg) >= TEXT_CONTRAST;
+  const text = readable
+    ? paint.text
+    : (READABLE_TEXT_COLORS.find((c) => contrastBetween(parseColor(c)!, bg) >= TEXT_CONTRAST) ?? '#000000');
+  return { '--look-bg': given.a < 1 ? toHex6(bg) : paint.background, '--look-ink': text } as React.CSSProperties;
+}
+
 function VariationTile({
   theme,
   name,
   description,
   preview,
   colors,
+  paint,
+  heading,
   selected,
   modified,
   current,
@@ -1376,6 +1365,10 @@ function VariationTile({
   description: string;
   preview?: string;
   colors: string[];
+  /** The look's colors by role: its row is painted in its background and text. */
+  paint: StyleColors;
+  /** The stack its "Aa" is drawn in: the look's heading font, as the editor can draw it. */
+  heading?: string;
   selected: boolean;
   modified: boolean;
   /** In use and the one the site starts from: choosing it again would change nothing. */
@@ -1391,13 +1384,14 @@ function VariationTile({
     ? `Restore ${name}. Your site started from it, and some of its styles have changed since; choosing it puts them back and keeps your other changes.`
     : description;
   return (
-    // A name too long for its tile ends in an ellipsis on its one line, and the tooltip says it whole.
+    // A name too long for its row ends in an ellipsis on its one line, and the tooltip says it whole.
     <Tooltip state={state} clipped=".ss-variation-name">
       {/* Choosing the look the site is on again changes nothing, so it does nothing; a changed one is put back as it was,
         and one the site's values only happen to match becomes the one it starts from. */}
       <button
         type="button"
         className="ss-variation"
+        style={lookPaint(paint)}
         data-current={current ? '' : undefined}
         // A changed look is named by what choosing it does, and described by why; its badge says the same to the eye.
         aria-label={modified ? `Restore ${name}` : undefined}
@@ -1413,39 +1407,38 @@ function VariationTile({
         onFocus={(e) => !disabled && e.currentTarget.matches(':focus-visible') && onPoint(true, 'keys')}
         onBlur={() => onPoint(false, 'keys')}
       >
-        {/* The samples' line holds the colours (or the picture) and the check alone, so a changed look's samples keep the
-            shape an unchanged one's have, side by side in the same row of tiles. */}
-        <span className="ss-variation-art" data-shot={shot ? '' : undefined}>
+        {/* One line, on the look's own background: "Aa" in its heading font (or its picture, the same size), its name,
+            its state, then its colors at a fixed width. The check and the badge never show together and share one
+            place, so a change of state never changes the row's height or the swatches' width. */}
+        <span className="ss-variation-sample" aria-hidden="true">
           {shot ? (
             <img src={shot} alt="" draggable={false} />
           ) : (
-            <span className="ss-variation-dots" aria-hidden="true">
-              {colors.map((c, i) => (
-                <span key={i} style={{ background: c }} />
-              ))}
+            <span className="ss-variation-aa" style={heading ? { fontFamily: heading } : undefined}>
+              Aa
             </span>
           )}
+        </span>
+        <span className="ss-variation-name">{name}</span>
+        {/* Changed at rest, Restore once pointed at or focused: what a press will do, said before it is pressed. Both words
+            hold the badge's place, so the swap never moves anything. */}
+        <span className="ss-variation-status">
           {selected && (
             <span className="ss-variation-mark" aria-hidden="true">
               <Check />
             </span>
           )}
+          {modified && (
+            <span className="badge ss-variation-badge" aria-hidden="true">
+              <span className="ss-variation-badge-said">Changed</span>
+              <span className="ss-variation-badge-act">Restore</span>
+            </span>
+          )}
         </span>
-        {/* The name keeps a whole line of its own, never broken inside a word, and the status has the other line, which
-            every tile keeps a badge tall, changed or not, so a change of state never changes a tile's height or moves
-            the controls below. A changed look's status comes first, above its name, which may be cut short. Changed at
-            rest, Restore once pointed at or focused: what a press will do, said before it is pressed. Both words hold
-            the badge's place, so the swap never moves anything. */}
-        <span className={`ss-variation-foot${modified ? ' is-changed' : ''}`}>
-          <span className="ss-variation-name">{name}</span>
-          <span className="ss-variation-status">
-            {modified && (
-              <span className="badge ss-variation-badge" aria-hidden="true">
-                <span className="ss-variation-badge-said">Changed</span>
-                <span className="ss-variation-badge-act">Restore</span>
-              </span>
-            )}
-          </span>
+        <span className="ss-variation-dots" aria-hidden="true">
+          {colors.map((c, i) => (
+            <span key={i} style={{ background: c }} />
+          ))}
         </span>
       </button>
     </Tooltip>
@@ -1586,7 +1579,6 @@ function ThemeCard({
   theme,
   dev,
   look,
-  lookOf,
   changedCount,
   changes,
   changesToggle,
@@ -1597,7 +1589,6 @@ function ThemeCard({
   /** A development build: its development fixtures are offered to switch to (#3781). */
   dev: boolean;
   look: SiteLook;
-  lookOf: (themeId: string) => SiteLook;
   changedCount: number;
   /** The list of the site's changes, under the card while it is open. */
   changes: ReactNode;
@@ -1804,7 +1795,9 @@ function ThemeCard({
           id={chooserId}
           hidden={!choosing}
           onKeyDown={(e) => {
-            if (e.key === 'Escape') {
+            // Escape in a dialog the picker opened (its pages compared) closes that dialog alone: React brings the key
+            // here through the portal.
+            if (e.key === 'Escape' && e.currentTarget.contains(e.target as Node)) {
               e.stopPropagation();
               close();
             }
@@ -1812,14 +1805,11 @@ function ThemeCard({
         >
           {choosing && (
             <ThemeChooser
-              st={st}
               theme={theme}
               dev={dev}
               canSwitch={canSwitch}
               chooserId={chooserId}
-              changedCount={changedCount}
               kept={kept}
-              lookOf={lookOf}
               busy={busy}
               refusal={refusal}
               onSwitch={use}
@@ -1893,14 +1883,11 @@ function catalogueCovers({ theme, release }: Extract<ProjectThemeChoice, { kind:
  * is canceled.
  */
 function ThemeChooser({
-  st,
   theme,
   dev,
   canSwitch,
   chooserId,
-  changedCount,
   kept,
-  lookOf,
   busy,
   refusal,
   onSwitch,
@@ -1908,16 +1895,13 @@ function ThemeChooser({
   onClose,
   say
 }: {
-  st: ProjectState;
   theme: ThemePack;
   dev: boolean;
   /** Whether the site can switch in place now (not open read-only): otherwise every other theme is a redesigned copy. */
   canSwitch: boolean;
   chooserId: string;
-  changedCount: number;
   /** What a switch keeps, in words. */
   kept: string;
-  lookOf: (themeId: string) => SiteLook;
   busy: boolean;
   refusal: string | null;
   onSwitch: (next: ThemePack) => Promise<boolean>;
@@ -1926,7 +1910,7 @@ function ThemeChooser({
   say: (text: string) => void;
 }) {
   const uid = useId();
-  const snap = useStore((s) => s.snapshot);
+  const snap = useDocumentSnapshot();
   const packs = useStore((s) => s.packs);
   const opening = snap?.workspaceKey ?? '';
   const revision = snap?.revision ?? 0;
@@ -1934,6 +1918,8 @@ function ThemeChooser({
   const [picked, setPicked] = useState(theme.id);
   // Its default kit's pages, previewed in a dialog of their own (#4990).
   const [inspecting, setInspecting] = useState(false);
+  // The site's own pages in the theme picked beside its theme, in a dialog as large as the window allows (#6763).
+  const [comparing, setComparing] = useState(false);
   // What the session said of a switch to each theme of the family, for the project as it was asked about: a verdict
   // for another opening, revision or set of themes is asked again. Null while it is being asked.
   const [verdicts, setVerdicts] = useState<
@@ -2015,6 +2001,7 @@ function ThemeChooser({
   const pick = (id: string) => {
     setPicked(id);
     setInspecting(false);
+    setComparing(false);
     onPick();
     // A click brings the picked theme's preview and its action into view, as a long list can push them below the
     // panel. Arrowing through the list leaves the scroll to the focused row, so browsing never loses its place.
@@ -2083,9 +2070,8 @@ function ThemeChooser({
     if (!(await onSwitch(to))) recheck(to.id, ask);
   };
 
-  // The picked theme's pictures: the site in its colours and fonts for a switch, and its default kit's covers (#4990),
-  // else its section thumbnail once it has loaded. Without either, the sample takes the room.
-  const nextLook = option.action === 'switch' && next ? lookOf(next.id) : null;
+  // The picked theme's pictures, before a new copy or a download: its default kit's covers (#4990), else its section
+  // thumbnail once it has loaded. One the site can switch to is shown on the site's own pages instead (#6763).
   const nextOffers = next ? installedReleaseOffers(catalogueView, next) : null;
   // Its other pages are listed apart from the catalogue's index (#5877), and read once they are looked at.
   const shownOffers = next ? nextOffers : option.choice.kind === 'available' ? option.choice.release.offers : null;
@@ -2105,6 +2091,48 @@ function ThemeChooser({
   }, [pictured]);
   const thisDownload = download?.id === option.id ? download : null;
   const verdict = checked?.verdict ?? null;
+  // A theme the site can switch to is previewed on the site's own pages, beside the theme it has now.
+  const switchable = option.action === 'switch' && !!next && verdict?.state === 'ok';
+  const comparison = useMemo<ThemeChange | null>(
+    () =>
+      next
+        ? {
+            operation: { type: 'theme.apply', themeId: next.id },
+            kind: 'switch',
+            title: `Preview ${next.name} on your site`,
+            subtitle: `Your pages in ${theme.name} and in ${next.name}, side by side`,
+            before: { label: 'Now', theme: theme.name },
+            after: { label: 'If you switch', theme: next.name },
+            action: `Switch to ${next.name}`,
+            dismiss: `Keep ${theme.name}`,
+            ready: `Only a preview: your site stays on ${theme.name} until you switch. ${kept} You can undo the switch.`,
+            taking: `Switching to ${next.name}…`
+          }
+        : null,
+    [next, theme.name, kept]
+  );
+  // While the switch is checked again for a site that changed, the comparison stays open and holds its switch: it
+  // closes only once the theme is offered as something else (a redesigned copy, once the site can't switch to it).
+  const stillSwitch = option.action === 'switch';
+  // Pages the comparison found to break with this switch, for this revision of the site: the switch is held from
+  // the picker too until they are compared again and work (#6763).
+  const brokenOf = JSON.stringify([opening, revision, option.id]);
+  // One record for each theme compared, so comparing another theme never clears what was found of this one.
+  const [brokenFound, setBrokenFound] = useState<Record<string, Record<string, string>>>({});
+  const brokenPages = brokenFound[brokenOf] ?? NO_PAGES;
+  const brokenTitles = Object.values(brokenPages);
+  const onBrokenPages = useCallback(
+    (update: (was: Record<string, string>) => Record<string, string>) =>
+      setBrokenFound((was) => {
+        const before = was[brokenOf] ?? NO_PAGES;
+        const pages = update(before);
+        return pages === before ? was : { ...was, [brokenOf]: pages };
+      }),
+    [brokenOf]
+  );
+  useEffect(() => {
+    if (!stillSwitch) setComparing(false);
+  }, [stillSwitch]);
   const notice = catalogue?.notice;
   // A theme to download from a saved copy of the catalogue (#5137): it can be looked at, and says a download needs a
   // connection, with Try again, in place of the list's own notice. One already downloading goes on as it was.
@@ -2139,11 +2167,13 @@ function ThemeChooser({
     option.action === 'current'
       ? 'Pick a theme to see it here before you change.'
       : option.action === 'switch'
-        ? verdict?.state === 'ok'
-          ? `${option.name} restyles every page: its layouts, colors and fonts. ${kept} You can undo the switch.`
-          : verdict
-            ? `Whether this site can switch to ${option.name} couldn’t be checked. ${verdict.message}`
-            : `Checking whether this site can switch to ${option.name}…`
+        ? verdict?.state === 'ok' && brokenTitles.length
+          ? `Part of ${brokenTitles.join(' and ')} doesn’t work in ${option.name}, so the switch is held. Preview it on your pages again to check, or keep ${theme.name}.`
+          : verdict?.state === 'ok'
+            ? `${option.name} restyles every page: its layouts, colors and fonts. ${kept} Nothing changes until you switch, and you can undo it.`
+            : verdict
+              ? `Whether this site can switch to ${option.name} couldn’t be checked. ${verdict.message}`
+              : `Checking whether this site can switch to ${option.name}…`
         : option.action === 'redesign'
           ? `${redesignWhy} starts a new project from one of its site kits, with your site details, collections and pictures. This project and its pages stay as they are.`
           : downloadBlocked
@@ -2181,42 +2211,8 @@ function ThemeChooser({
           );
         })}
       </fieldset>
-      {/* Where the rest of the themes are: being read, a saved copy's, or online while the catalogue can't be reached. A
-          check under way says nothing: its answer updates the list in place (#5137). */}
-      {!catalogue && (
-        <p className="ss-theme-more" role="status">
-          <Spinner decorative /> Loading themes…
-        </p>
-      )}
-      {notice && notice.kind !== 'online' && !downloadBlocked && (
-        <p className="ss-theme-more" role="status" data-notice={notice.kind}>
-          <span>{notice.message}</span>
-          {notice.canRetry && (
-            <button type="button" className="link-btn" disabled={notice.checking} onClick={retry}>
-              {notice.checking ? 'Checking…' : 'Try again'}
-            </button>
-          )}
-        </p>
-      )}
-      {option.action !== 'current' && (
-        <div
-          className="ss-theme-preview"
-          role="group"
-          aria-label={`${option.name}, before you ${option.action === 'switch' ? 'switch' : 'choose'}`}
-          data-single={nextLook && (nextShot || nextCovers) ? undefined : ''}
-        >
-          {/* Your site first: it is what the switch gives you. The pack's picture shows its layouts. */}
-          {nextLook && (
-            <figure>
-              <LookSample look={nextLook} name={st.site.name || option.name} />
-              <figcaption>
-                {changedCount ? 'With your changes' : 'Its colors and font'}
-                <span className="sr-only">
-                  : headings in {nextLook.fontName}, brand color {nextLook.brand}
-                </span>
-              </figcaption>
-            </figure>
-          )}
+      {(option.action === 'redesign' || option.action === 'download') && (
+        <div className="ss-theme-preview" role="group" aria-label={`${option.name}, before you choose`}>
           {/* Its default kit as the release drew it, with each of its pages a click away. */}
           {(nextCovers || offeredCovers) && (
             <figure>
@@ -2256,6 +2252,26 @@ function ThemeChooser({
           previews={previews}
           variation={offeredCovers.variation}
           onClose={() => setInspecting(false)}
+        />
+      )}
+      {comparing && stillSwitch && comparison && next && (
+        <ThemeCompare
+          change={comparison}
+          revision={revision}
+          workspaceKey={opening}
+          held={
+            verdict?.state === 'ok'
+              ? null
+              : verdict
+                ? `Whether this site can switch to ${next.name} couldn’t be checked. ${verdict.message}`
+                : `Checking whether this site can still switch to ${next.name}…`
+          }
+          refused={refusal}
+          brokenPages={brokenPages}
+          onBrokenPages={onBrokenPages}
+          busy={busy}
+          onTake={() => void switchTo(next)}
+          onClose={() => setComparing(false)}
         />
       )}
       {/* Said as it changes, so an answer to the check is heard without moving to the button it enables. */}
@@ -2344,26 +2360,64 @@ function ThemeChooser({
             {thisDownload ? `Downloading ${option.name}…` : `Download ${option.name}`}
           </button>
         ) : (
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            data-theme-switch-to={option.id}
-            disabled={option.action === 'current' || verdict?.state !== 'ok'}
-            aria-disabled={busy || undefined}
-            aria-describedby={`${uid}-what`}
-            onClick={() => next && void switchTo(next)}
-          >
-            {busy ? 'Switching…' : 'Switch theme'}
-          </button>
+          <>
+            {/* Looking comes first: the switch is offered beside it, for when the preview can't be shown. */}
+            {stillSwitch && (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                data-theme-compare={option.id}
+                aria-haspopup="dialog"
+                aria-describedby={`${uid}-what`}
+                // Kept, and focusable, while the comparison it opened is open and the switch is checked again, so focus
+                // comes back to it.
+                disabled={busy}
+                aria-disabled={!switchable || undefined}
+                onClick={() => switchable && setComparing(true)}
+              >
+                <Eye aria-hidden="true" />
+                Preview on your pages
+              </button>
+            )}
+            <button
+              type="button"
+              className={`btn btn-sm${stillSwitch ? '' : ' btn-primary'}`}
+              data-theme-switch-to={option.id}
+              disabled={option.action === 'current' || verdict?.state !== 'ok' || brokenTitles.length > 0}
+              aria-disabled={busy || undefined}
+              aria-describedby={`${uid}-what`}
+              onClick={() => next && void switchTo(next)}
+            >
+              {busy ? 'Switching…' : 'Switch theme'}
+            </button>
+          </>
         )}
         <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => onClose()}>
           {download && !download.landed ? 'Close' : 'Cancel'}
         </button>
       </div>
+      {/* Where the rest of the themes are: being read, a saved copy's, or online while the catalogue can't be reached. A
+          check under way says nothing: its answer updates the list in place (#5137). */}
+      {!catalogue && (
+        <p className="ss-theme-more" role="status">
+          <Spinner decorative /> Loading themes…
+        </p>
+      )}
+      {notice && notice.kind !== 'online' && !downloadBlocked && (
+        <p className="ss-theme-more" role="status" data-notice={notice.kind}>
+          <span>{notice.message}</span>
+          {notice.canRetry && (
+            <button type="button" className="link-btn" disabled={notice.checking} onClick={retry}>
+              {notice.checking ? 'Checking…' : 'Try again'}
+            </button>
+          )}
+        </p>
+      )}
     </>
   );
 }
 
+const NO_PAGES: Record<string, string> = {};
 const NO_USES = new Map<string, TokenUsePlaces>();
 
 /**
@@ -2371,11 +2425,11 @@ const NO_USES = new Map<string, TokenUsePlaces>();
  * read-only for want of its theme, and the panel says so. An install brings the whole panel back, as a removal of the
  * last theme takes it away.
  */
-export function SiteStyles() {
-  const snap = useStore((s) => s.snapshot);
+export const SiteStyles = memo(function SiteStyles() {
+  const snap = useDocumentSnapshot();
   useStore((s) => s.packs);
   return snap && !listThemes().length ? <NoThemeSiteStyles st={snap.state} /> : <ThemedSiteStyles />;
-}
+});
 
 /** Site styles with no theme to read them from: the theme card's note, and any theme that couldn't be loaded. */
 function NoThemeSiteStyles({ st }: { st: ProjectState }) {
@@ -2407,7 +2461,7 @@ function NoThemeSiteStyles({ st }: { st: ProjectState }) {
 }
 
 function ThemedSiteStyles() {
-  const snap = useStore((s) => s.snapshot);
+  const snap = useDocumentSnapshot();
   // The theme catalogue, which a reload of development themes (#3781) replaces at the same project revision.
   const loadedPacks = useStore((s) => s.packs);
   const [dev, setDev] = useState(false);
@@ -2421,7 +2475,6 @@ function ThemedSiteStyles() {
   // changes (#4301). Yours reads the same answer, so its counts and the places it names are always one state's.
   const usage = useProjectAnswer(tokenUsageQuery, snap?.state ?? null, tokenUsage, 'tokenUses');
   const uses = usage.value?.places ?? NO_USES;
-  const [openDetail, setOpenDetail] = useState<string | null>(null);
   const [openText, setOpenText] = useState<string | null>(null);
   // The Elements row shown open: one at a time, as Text's rows; Project health opens the one its finding is about.
   const [openElement, setOpenElement] = useState<ElementDefaultTag | null>(null);
@@ -2516,9 +2569,9 @@ function ThemedSiteStyles() {
       if (hasDarkPalette(getState().snapshot?.state.tokens)) setState({ previewScheme: scheme });
       // An element default's colour (#5386): its row in Elements, at the colour it chose.
       if (element) return (setOpenElement(element), openSection('tok-elements', { focus: `[data-element-field="${element}:color"]` }));
-      // At the colour's contrast, in its details, as the palette's own contrast list opens it.
-      if (token) setOpenDetail(token);
-      openSection('tok-color', token ? { focus: `[data-token-id="${CSS.escape(token)}"] .ss-contrast-block` } : {});
+      // At the colour's contrast, in its picker's details, as the palette's own contrast summary opens it.
+      if (token) openColor(token, 'contrast');
+      else openSection('tok-color', {});
     };
     window.addEventListener(SHOW_COLORS_EVENT, onShow);
     return () => window.removeEventListener(SHOW_COLORS_EVENT, onShow);
@@ -2532,32 +2585,53 @@ function ThemedSiteStyles() {
     [snap?.state.site.themeId, snap?.state.themeLock.theme, packs] // eslint-disable-line react-hooks/exhaustive-deps
   );
   const hasButtons = hasButtonStyles(themeButtons);
-  const tabs = useMemo(() => tabsFor(hasButtons), [hasButtons]);
+  const tabs = useMemo(() => sectionsFor(hasButtons), [hasButtons]);
   const frameRef = useRef<HTMLDivElement>(null);
-  useTabFit(frameRef, tabs.length);
-  // A tab that goes while it has focus (Buttons, when an undo or a change of theme takes the button styles away): focus
-  // moves to the tab shown in its place, so the keyboard keeps its place in the strip. Focus anywhere else stays put.
-  const focusedTab = useRef<HTMLElement | null>(null);
+  /** The section's own element, found in this panel: `part` is row, section, back, heading or panel. */
+  const partOf = (part: string, id: string) =>
+    frameRef.current?.querySelector<HTMLElement>(`#${CSS.escape(`${SECTION_ID}-${part}-${id}`)}`) ?? null;
+  // One kind of style at a time, or none while the list shows. A section the theme no longer has (Buttons) shows the list.
+  const [chosenTab, setChosenTab] = useState<string | null>(readSection);
+  const shownTab = chosenTab && tabs.some((t) => t.id === chosenTab) ? chosenTab : null;
+  // Where focus goes once the next render is drawn: the back button of a section just opened from its row, or the row of
+  // one just left.
+  const focusNext = useRef<{ part: 'row' | 'back'; id: string } | null>(null);
+  // A section that goes while focus is in it or on its row (Buttons, when an undo or a change of theme takes the button styles away):
+  // the list shows in its place, with focus on its first row, so the keyboard keeps its place in the panel. Focus
+  // anywhere else stays put.
+  const focusedIn = useRef<{ el: HTMLElement; id: string } | null>(null);
   const onFrameFocus = useCallback((e: React.FocusEvent) => {
-    focusedTab.current = (e.target as HTMLElement).getAttribute('role') === 'tab' ? (e.target as HTMLElement) : null;
+    const el = e.target as HTMLElement;
+    // A control in a section, or the section's own row in the list (Buttons' row goes with it).
+    const id = el.closest<HTMLElement>('.ss-section, .ss-section-row[data-section]')?.dataset.section;
+    focusedIn.current = id ? { el, id } : null;
   }, []);
-  // Focus that leaves a tab while it is still in the panel (for another control, or for nowhere, as a click on the canvas
-  // takes it) forgets it, so a later change of theme never pulls focus back into the strip.
+  // Focus that leaves a control while it is still in the panel (for another control, or for nowhere, as a click on the
+  // canvas takes it) forgets it, so a later change of theme never pulls focus back into the list.
   const onFrameBlur = useCallback((e: React.FocusEvent) => {
-    const tab = e.target as HTMLElement;
+    const el = e.target as HTMLElement;
     setTimeout(() => {
-      if (focusedTab.current === tab && tab.isConnected && document.activeElement !== tab) focusedTab.current = null;
+      if (focusedIn.current?.el === el && el.isConnected && document.activeElement !== el) focusedIn.current = null;
     });
   }, []);
   useLayoutEffect(() => {
-    const gone = focusedTab.current;
-    if (!gone || gone.isConnected || (document.activeElement && document.activeElement !== document.body)) return;
-    focusedTab.current = null;
-    shownTabOf(frameRef.current?.querySelector('[role="tablist"]') ?? null)?.focus();
-  }, [tabs]);
-  // One kind of style at a time. A tab the theme no longer has (Buttons) shows Basics in its place.
-  const [chosenTab, setChosenTab] = useState(readTab);
-  const shownTab = tabs.some((t) => t.id === chosenTab) ? chosenTab : tabs[0].id;
+    if (chosenTab && !shownTab) {
+      // Forgotten, so a later change of theme never opens it again by itself.
+      setChosenTab(null);
+      keepSection(null);
+    }
+    const gone = focusedIn.current;
+    if (!gone || tabs.some((t) => t.id === gone.id) || gone.el.isConnected) return;
+    focusedIn.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    frameRef.current?.querySelector<HTMLElement>('.ss-section-row')?.focus();
+  }, [tabs]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    const next = focusNext.current;
+    if (!next) return;
+    focusNext.current = null;
+    partOf(next.part, next.id)?.focus();
+  });
   // Another kind of style shown takes the scale pointed at off the canvas: its choices are out of view.
   useEffect(() => {
     if (shownTab === 'tok-text' || !pointed.current.now) return;
@@ -2571,28 +2645,43 @@ function ThemedSiteStyles() {
     if (!openText) return;
     const frame = requestAnimationFrame(() =>
       frameRef.current
-        ?.querySelector(`#${CSS.escape(`${TAB_ID}-panel-tok-text`)} [data-token-id="${CSS.escape(openText)}"]`)
+        ?.querySelector(`#${CSS.escape(`${SECTION_ID}-panel-tok-text`)} [data-token-id="${CSS.escape(openText)}"]`)
         ?.scrollIntoView({ block: 'nearest' })
     );
     return () => cancelAnimationFrame(frame);
   }, [openText]);
   const chooseTab = useCallback((id: string) => {
     setChosenTab(id);
-    keepTab(id);
+    keepSection(id);
   }, []);
-  // Opened from elsewhere (a change in Review, Project health, Get started, a result in chat): its tab is shown, then the
-  // control asked for is brought into view in its panel and focused, or the tab itself when none was named.
-  const [landing, setLanding] = useState<{ id: string; focus?: string } | null>(null);
+  // Opened from elsewhere (a change in Review, Project health, Get started, a result in chat): its section is shown, then
+  // the control asked for is brought into view in its pane and focused, or the section's back button when none was named.
+  const [landing, setLanding] = useState<{ id: string; focus?: string; pick?: string } | null>(null);
+  /** A section chosen from its row in the list: shown, with focus on its back button. */
+  const openFromList = (id: string) => {
+    setLanding(null);
+    chooseTab(id);
+    focusNext.current = { part: 'back', id };
+  };
+  /** Back to the list, with focus on the row of the section left. */
+  const backToList = (id: string) => {
+    setLanding(null);
+    setChosenTab(null);
+    keepSection(null);
+    focusNext.current = { part: 'row', id };
+  };
   const tabsNow = useRef(tabs);
   tabsNow.current = tabs;
-  useEffect(() => {
+  // Listening from the render that draws the panel, so a request sent as it first shows is heard.
+  useLayoutEffect(() => {
     const onOpen = (e: Event) => {
-      const detail = (e as CustomEvent<string | { id: string; scroll?: boolean; focus?: string }>).detail;
-      const { id, scroll = true, focus } = typeof detail === 'string' ? { id: detail } : (detail ?? { id: '' });
-      // Only a tab this theme has (Buttons only when it declares a button style).
+      const detail = (e as CustomEvent<string | { id: string; scroll?: boolean; focus?: string; pick?: string }>).detail;
+      const { id, scroll = true, focus, pick } = typeof detail === 'string' ? { id: detail } : (detail ?? { id: '' });
+      // Only a section this theme has (Buttons only when it declares a button style).
       if (!tabsNow.current.some((t) => t.id === id)) return;
       chooseTab(id);
-      if (scroll) setLanding({ id, focus });
+      // A later request, or leaving for the list, takes the place of one still on its way.
+      setLanding(scroll ? { id, focus, pick } : null);
     };
     window.addEventListener(OPEN_SECTION_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_SECTION_EVENT, onOpen);
@@ -2603,41 +2692,54 @@ function ThemedSiteStyles() {
     let frame = 0;
     let tries = 0;
     const land = () => {
-      const pane = document.getElementById(`${TAB_ID}-panel-${landing.id}`);
-      if (!pane || pane.hidden) return;
+      const pane = partOf('panel', landing.id);
+      // The section left meanwhile (back to the list, or gone with the theme's button styles): nothing to land on.
+      if (!pane || pane.closest<HTMLElement>('.ss-section')?.hidden !== false) return;
       if (!pane.getClientRects().length) return void (tries++ < 20 && (frame = requestAnimationFrame(land)));
       const control = (landing.focus && pane.querySelector<HTMLElement>(landing.focus)) || null;
       // A row with nothing of its own to focus (a shadow, while its group is not edited as CSS) is still brought into
-      // view, with focus on the tab.
+      // view, with focus on the section's back button.
       const row = control ? null : /^\[data-token-id="[^"]*"\]/.exec(landing.focus ?? '')?.[0];
       const target = control ?? (row ? pane.querySelector<HTMLElement>(row) : null);
       const behavior: ScrollBehavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
       const box = pane.getBoundingClientRect();
       // A target whose row is already wholly in view stays where it is, so nothing above it (the theme card at the top
-      // of Basics) is scrolled under the strip (#5217). A row taller than the pane needs only the target itself in view.
+      // of Basics) is scrolled under the section's head (#5217). A row taller than the pane needs only the target in view.
       const rowOf = target?.closest<HTMLElement>('[data-ss-row], [data-token-id]');
       const rowBox = (rowOf && pane.contains(rowOf) ? rowOf : target)?.getBoundingClientRect();
       const shown = rowBox && (rowBox.height > box.height ? target!.getBoundingClientRect() : rowBox);
       const inView = !!shown && shown.top >= box.top && shown.bottom <= box.bottom;
-      // A little below the strip, so the row's name above its control is in view too.
+      // A little below the section's head, so the row's name above its control is in view too.
       const top = target ? target.getBoundingClientRect().top - box.top + pane.scrollTop - 40 : 0;
       // In view, an earlier jump's smooth scroll still under way is stopped where it is, or it would carry this one off.
       pane.scrollTo(inView ? { top: pane.scrollTop, behavior: 'instant' } : { top: Math.max(0, top), behavior });
-      (control ?? document.getElementById(`${TAB_ID}-tab-${landing.id}`))?.focus({ preventScroll: true });
+      if (control) control.focus({ preventScroll: true });
+      if (!control || document.activeElement !== control) partOf('back', landing.id)?.focus({ preventScroll: true });
+      // Where the author landed, ringed briefly: the row in view stays put (above), and a focused swatch shows no ring
+      // to a pointer, so without it nothing says which of the pane's controls this is.
+      if (target) markLocated(rowOf && pane.contains(rowOf) ? rowOf : target);
+      // A colour's swatch, asked for at a part of its picker: the picker opens there, from the swatch it returns to.
+      if (control && landing.pick !== undefined && control.matches('[data-color-pick]'))
+        control.dispatchEvent(new CustomEvent(OPEN_PICK_EVENT, { detail: landing.pick }));
     };
     frame = requestAnimationFrame(land);
     return () => cancelAnimationFrame(frame);
-  }, [landing]);
+  }, [landing]); // eslint-disable-line react-hooks/exhaustive-deps
   // Layout groups whose sizes are shown as CSS, switched from the group's heading.
   const [cssGroups, setCssGroups] = useState<Set<string>>(() => new Set());
   const say = useCallback((text: string) => setSaid((prev) => (prev === text ? `${text} ` : text)), []);
   // Samples are drawn in the project's imported files and its theme's fonts, which the editor loads under names of its own.
   const shownStack = usePreviewStack();
+  // Make a palette from brand: whether its fold is open, and a way in asked for from the palette switch above it.
+  const [harmonyOpen, setHarmonyOpen] = useState(false);
+  const [harmonyAsk, setHarmonyAsk] = useState<{ scope: PaletteScope; n: number } | null>(null);
   if (!snap) return null;
   const st = snap.state;
   const theme = siteTheme(st);
   const overrides = st.tokens.overrides;
   const byId = (id: string) => tokens.find((t) => t.id === id);
+  /** A style as History names its change (#6140): "Brand color", "Small spacing", or its id when it is not found. */
+  const nameOf = (id: string) => ((t) => (t ? styleName(t.label, t.group) : id))(byId(id));
   // The style variation the site's styles start from (TokensDoc.variation, #4064): the values it gave are where the
   // site's own changes are counted from and go back to, as the theme's are for every style it leaves alone.
   const start = recordedVariation(st.tokens);
@@ -2663,7 +2765,7 @@ function ThemedSiteStyles() {
   };
   /** Save a change of a style a variation set: refused if the project moved on, so it never overwrites a newer variation. */
   const setOnVariation = (ops: Op<'token.set'>[], id: string) =>
-    sendTokens(st, ops, () => commitOps(ops, `Change ${byId(id)?.label ?? id}`, undefined, snap.revision));
+    sendTokens(st, ops, () => commitOps(ops, `Change ${nameOf(id)}`, undefined, snap.revision));
   /**
    * Put a style back where the site's styles start: the theme's value, or the variation's as it gave it. A text style's
    * value is merged metric by metric with the one it replaces, so it is put back from none at all, in the same step.
@@ -2708,9 +2810,9 @@ function ThemedSiteStyles() {
     );
   /** A picker's changes merge with each other, never with a typed value: undo returns to what was typed. */
   const set = (id: string, value: unknown, by?: 'picker') =>
-    send({ type: 'token.set', tokenId: id, value }, `Change ${byId(id)?.label ?? id}`, by ? `token:${id}:${by}` : `token:${id}`, by);
+    send({ type: 'token.set', tokenId: id, value }, `Change ${nameOf(id)}`, by ? `token:${id}:${by}` : `token:${id}`, by);
   /** Linking and unlinking are steps of their own, so undo always returns to the link before. */
-  const relink = (id: string, value: unknown) => send({ type: 'token.set', tokenId: id, value }, `Change ${byId(id)?.label ?? id}`);
+  const relink = (id: string, value: unknown) => send({ type: 'token.set', tokenId: id, value }, `Change ${nameOf(id)}`);
   /** A value being typed for a site style, shown on the canvas as it is typed (null: nothing to show). */
   const live = (id: string, value: unknown) => showTyped(getState().snapshot?.state, { type: 'token.set', tokenId: id, value }, value);
   const group = (g: TokenDef['group']) => tokens.filter((t) => t.group === g);
@@ -2722,10 +2824,12 @@ function ThemedSiteStyles() {
   const layoutListed = (g: TokenDef['group']) => listed(g).filter((t) => !isGridStyle(t.id));
   /** Take a suggested text color: one change of its own, refused if the project moved on while the author chose. */
   const chooseReadable = (s: ForegroundSuggestion, trigger: HTMLElement) => {
-    const label = byId(s.token)?.label ?? s.token;
-    // The offer goes once it is taken, so focus moves to the colour's own row, or to Brand in Basics.
+    const label = nameOf(s.token);
+    // The offer goes once it is taken, so focus moves to the colour's own row, or to Brand in Basics, or in a colour's
+    // picker to its value.
     const row = trigger.closest('[data-ss-row]');
-    const panel = trigger.closest('[role="tabpanel"]');
+    const panel = trigger.closest('.ss-pane');
+    const pop = trigger.closest<HTMLElement>('.color-pop');
     const op: Op<'token.set'> = {
       type: 'token.set',
       tokenId: s.token,
@@ -2740,18 +2844,18 @@ function ThemedSiteStyles() {
       trigger,
       row,
       null,
-      () => panel?.querySelector<HTMLElement>('.ss-color.compact input.ss-hex, .ss-color.compact .ss-follows .link-btn') ?? null
+      () =>
+        (pop?.isConnected ? (pop.querySelector<HTMLElement>(PICK_AT.value) ?? pop) : null) ??
+        panel?.querySelector<HTMLElement>('.ss-color.compact input.ss-hex, .ss-color.compact .ss-follows .link-btn') ??
+        null
     );
   };
   /**
-   * Open a colour's row in Colors and put focus on its value, or, when it follows another colour, on the link in its
-   * details (opened). `scheme` names the palette whose colour it is, when that is not the one shown.
+   * Open a colour's picker in Colors and put focus on its value, or, when it follows another colour, on what it links
+   * to. `scheme` names the palette whose colour it is, when that is not the one shown.
    */
-  const jumpTo = (id: string, scheme?: 'light' | 'dark') => {
-    const linked = !!refOf((scheme === 'light' ? byId(id) : shownById(id))?.value);
-    if (linked) setOpenDetail(id);
-    openSection('tok-color', { focus: `[data-token-id="${CSS.escape(id)}"] ${linked ? '.ss-detail select' : 'input.ss-hex'}` });
-  };
+  const jumpTo = (id: string, scheme?: 'light' | 'dark') =>
+    openColor(id, refOf((scheme === 'light' ? byId(id) : shownById(id))?.value) ? 'link' : 'value');
   /** Open where a changed style is edited, from its line in the review: its row, its text style, or its font in Basics. */
   const jumpToToken = (id: string) => {
     const t = byId(id);
@@ -2793,7 +2897,7 @@ function ThemedSiteStyles() {
   // only brought by imported components, for a palette never turned on, are not one.
   const remakesDark = !!st.tokens.darkOverrides && !st.tokens.darkPending;
   const resetAll = (e: React.MouseEvent<HTMLButtonElement>) => {
-    const panel = e.currentTarget.closest('[role="tabpanel"]');
+    const panel = e.currentTarget.closest('.ss-pane');
     const trigger = e.currentTarget;
     // The site's own motion style goes back to the theme's too (token.resetAll).
     const n = changesCount;
@@ -2810,7 +2914,7 @@ function ThemedSiteStyles() {
       trigger,
       null,
       null,
-      () => panel?.querySelector<HTMLElement>('.ss-theme-change, .ss-color.compact input.ss-hex') ?? shownTabOf(panel)
+      () => panel?.querySelector<HTMLElement>('.ss-theme-change, .ss-color.compact input.ss-hex') ?? backOf(panel)
     );
   };
   const hex = (id: string) => resolveColor(tokens, byId(id)?.value);
@@ -2825,14 +2929,14 @@ function ThemedSiteStyles() {
     palette === 'dark'
       ? send(
           { type: 'token.set', tokenId: id, value, scheme: 'dark' },
-          `Change ${byId(id)?.label ?? id} (dark colors)`,
+          `Change ${nameOf(id)} (dark colors)`,
           by ? `token:dark:${id}:${by}` : `token:dark:${id}`,
           by
         )
       : set(id, value, by);
   const relinkShown = (id: string, value: unknown) =>
     palette === 'dark'
-      ? send({ type: 'token.set', tokenId: id, value, scheme: 'dark' }, `Change ${byId(id)?.label ?? id} (dark colors)`)
+      ? send({ type: 'token.set', tokenId: id, value, scheme: 'dark' }, `Change ${nameOf(id)} (dark colors)`)
       : relink(id, value);
   /** The palette shown's op for a colour, to show a pick or typed colour on the canvas as it comes. */
   const shownOp = (id: string, value: unknown): Op<'token.set'> =>
@@ -2843,6 +2947,13 @@ function ThemedSiteStyles() {
   /** Show and edit one palette, and preview it on the canvas. */
   const choosePalette = (p: PaletteScheme) => setState({ previewScheme: p });
   const fontStack = (id: string) => resolvedText(tokens, id);
+  // The palette maker's examples are small pages of this site: its name and first words, in its own fonts.
+  const siteLook = {
+    name: st.site.name || 'Your site',
+    line: siteLine(st.site.name, st.site.description),
+    display: shownStack(fontStack('font.display') || fontStack('font.body')),
+    body: shownStack(fontStack('font.body'))
+  };
   /** The font a text style is drawn in here: its own, or Body's for one that takes the font of the text around it. */
   const textStack = (v: TextStyleValue): string => {
     if (inheritsFont(v.family)) {
@@ -2913,7 +3024,8 @@ function ThemedSiteStyles() {
     const { lines, count } = usesOf(id);
     // A theme's own value set nowhere by hand is simply in use where the theme puts it, which the rows above say:
     // nothing to list, so nothing is shown.
-    if (!lines.length && theme.tokens.some((x) => x.id === id)) return null;
+    // Nor for a text style the sections named above it read.
+    if (!lines.length && (theme.tokens.some((x) => x.id === id) || usage.value.textReach[id]?.sections.length)) return null;
     return (
       <div className="ss-uses-block">
         <div className="ss-detail-label">Set directly in this project{count ? ` (${count})` : ''}</div>
@@ -2929,6 +3041,29 @@ function ThemedSiteStyles() {
         ) : (
           <p className="ss-none">Not used anywhere yet.</p>
         )}
+      </div>
+    );
+  };
+
+  /** Which sections of the site can read a text style, and where they show (#6934). */
+  const reachBlock = (id: string) => {
+    // Not worked out yet: the block under it says so.
+    if (!usage.value) return null;
+    const direct = usesOf(id).lines.some(([k]) => k === 'Pages' || k === 'Shared' || k === 'Style presets' || k === 'Elements');
+    const { lead, list, base } = textStyleReachText(usage.value.textReach[id], direct);
+    if (!lead && !base) return null;
+    return (
+      <div className="ss-uses-block ss-reach">
+        <div className="ss-detail-label">On this site</div>
+        {lead && <p className="ss-theme-use">{lead}</p>}
+        {list.length > 0 && (
+          <ul className="ss-reach-list">
+            {list.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+        )}
+        {base && <p className="ss-theme-use">{base}</p>}
       </div>
     );
   };
@@ -2986,7 +3121,66 @@ function ThemedSiteStyles() {
     ];
   };
 
-  const colorRow = (light: TokenDef, compact = false) => {
+  /** The colours whose pickers hold the fix for what is hard to read, in the palette shown. */
+  const fixOwners = contrastOwners(contrast);
+
+  /** What a colour links to, in its picker in Colors: another colour, the text around it, or its own. */
+  const linkField = (t: TokenDef, d: ColorRowData) => (
+    <div className="ss-pick-link">
+      <Field
+        label="Link to"
+        hint={
+          d.lost
+            ? 'The color it followed is no longer available. Choose another, or give it its own color.'
+            : 'A linked color changes when the one it follows does.'
+        }
+      >
+        {/* Its own for each palette, as the value's field is: a choice begun in one never lands in the other. */}
+        <select
+          key={`link-${palette}`}
+          // A colour whose link is lost has nothing else to begin with: its picker opens here.
+          data-autofocus={d.lost ? true : undefined}
+          className="select sm"
+          value={d.ref ?? (d.textual ? TEXT_CHOICE : '')}
+          onChange={(e) =>
+            void relinkShown(
+              t.id,
+              e.target.value === TEXT_CHOICE
+                ? d.textValue
+                : e.target.value
+                  ? { token: e.target.value }
+                  : (!d.textual && d.value) || d.own || themeHex(t.id) || '#000000'
+            )
+          }
+        >
+          {d.lost && (
+            <option value={d.ref!} disabled>
+              No longer available
+            </option>
+          )}
+          <option value="">Its own color</option>
+          {/* The theme's way back to following the text, while it is not what the colour does. */}
+          {(d.textValue || d.textual) && (
+            <option value={TEXT_CHOICE} disabled={!d.textValue}>
+              The text around it
+            </option>
+          )}
+          {colorIds
+            // The colour it follows stays listed, and chosen, even where it is no longer one to link to anew.
+            .filter((id) => (id === d.ref && !d.lost) || (id !== t.id && !d.loops.has(id) && !!shownHex(id) && !followsText(shownHex(id))))
+            .map((id) => (
+              <option key={id} value={id}>
+                {byId(id)?.label}
+              </option>
+            ))}
+        </select>
+      </Field>
+    </div>
+  );
+
+  /** Everything a colour's row and picker are worked out from, in the palette shown. */
+  type ColorRowData = ReturnType<typeof colorRowData>;
+  const colorRowData = (light: TokenDef) => {
     // The colour as the palette shown has it: its own dark value, or its light one shown again.
     const t = shownById(light.id) ?? light;
     const value = shownHex(t.id);
@@ -3014,33 +3208,119 @@ function ThemedSiteStyles() {
         : null;
     // Gone, or followed through a chain that ends nowhere: either way there is no colour to show.
     const lost = !!ref && (!byId(ref) || !value);
+    return { t, value, ref, textual, own, textValue, follows, lost, loops: followers(t.id) };
+  };
+
+  /** A changed colour's reset: to the theme's colour, or in the dark palette to its light one. */
+  const colorReset = (t: TokenDef) =>
+    shownChanged(t.id) &&
+    (palette === 'dark' ? (
+      <ResetDot
+        label={`${t.label} (dark colors)`}
+        from="light"
+        theme={
+          refOf(byId(t.id)?.value)
+            ? `color, ${show('color', null, byId(t.id)?.value)} in the dark colors`
+            : `color, ${show('color', null, hex(t.id))}`
+        }
+        onReset={() => setShown(t.id, null)}
+      />
+    ) : (
+      <ResetDot
+        label={t.label}
+        theme={`color, ${show('color', null, themeHex(t.id))}`}
+        from={resetFrom(t.id)}
+        onReset={() => reset(t.id)}
+      />
+    ));
+
+  /**
+   * A colour in Colors: one row, its swatch, name and value, that opens its picker. Everything else about the colour
+   * (what it is for, what is hard to read and its fix, linking, contrast and where it is used) is in that picker, so
+   * the list stays one line a colour. A changed colour keeps its reset on the row.
+   */
+  const listColorRow = (light: TokenDef) => {
+    const d = colorRowData(light);
+    const { t, value, ref, textual, own, follows, lost } = d;
     const darkShown = palette === 'dark';
     const desc = (theme.id.startsWith('foundation') ? FOUNDATION_USES[t.id] : undefined) ?? t.description;
-    const open = !compact && openDetail === t.id;
-    const detailId = `${uid}-detail-${t.id}`;
-    const loops = followers(t.id);
     // How see-through it is, in words beside what it colours: the swatch shows it, this says how much.
     const opacity = textual ? null : opacityWords(value);
+    const owned = fixOwners.get(t.id);
+    const owns = !!owned;
+    const uses = usesBlock(t.id);
+    const pairs = hasContrastDetail(contrast, t.id);
+    const label = `${t.label}${/\bcolor$/i.test(t.label) ? '' : ' color'}${darkShown ? ' (dark)' : ''}`;
+    // A value it has no colour of its own for says what it shows instead, in a word or two.
+    const shown = lost ? 'Not available' : textual ? (/^currentcolor$/i.test(value.trim()) ? 'Text color' : 'Text shade') : value;
     return (
-      <div
-        className={`ss-color${shownChanged(t.id) ? ' set' : ''}${open ? ' open' : ''}${compact ? ' compact' : ''}${follows ? ' linked' : ''}`}
-        key={t.id}
-        data-ss-row
-        data-token-id={compact ? undefined : t.id}
-      >
-        {!compact && (
-          <Tooltip label="Details" state="Linking, contrast and where it is used">
-            <button
-              className="ss-disclose"
-              aria-expanded={open}
-              aria-controls={detailId}
-              aria-label={`${t.label}: linking, contrast and where it is used`}
-              onClick={() => setOpenDetail(open ? null : t.id)}
-            >
-              <DisclosureMark />
-            </button>
-          </Tooltip>
-        )}
+      <div className={`ss-color-row${shownChanged(t.id) ? ' set' : ''}`} key={t.id} data-ss-row data-token-id={t.id}>
+        {/* Each palette has its own picker: a pick or a draft under way never carries over to the other. */}
+        <ColorPick
+          key={`picker-${palette}`}
+          value={textual ? '' : value}
+          follows={follows}
+          onFollowed={lost || !ref ? undefined : () => jumpTo(ref)}
+          onOwn={own ? () => relinkShown(t.id, own) : undefined}
+          onPick={(next) => setShown(t.id, next, 'picker')}
+          onPreview={(next) => previewPick(t.id, next)}
+          onLiveText={(v) => liveShown(t.id, v)}
+          presets={colorPresets(t.id)}
+          compactPresets
+          label={label}
+          alert={owned ? `${summaryLead(owned).toLowerCase()}, its fix is in its picker` : undefined}
+          row={
+            <>
+              <span className="ss-color-name">{t.label}</span>
+              {owns && (
+                <span className="ss-color-warn" aria-hidden="true">
+                  <TriangleAlert />
+                </span>
+              )}
+              <span className="ss-color-value mono">{shown}</span>
+            </>
+          }
+          extras={{
+            about: (desc || opacity) && (
+              <Facts>
+                {desc}
+                {opacity && <span className="ss-nowrap">{opacity}</span>}
+              </Facts>
+            ),
+            fix: owns && <ContrastFix model={contrast} tokenId={t.id} onUse={chooseReadable} onJump={jumpTo} />,
+            foot: (
+              <div className="ss-pick-foot">
+                {linkField(t, d)}
+                {(pairs || uses) && (
+                  <Disclosure
+                    className="ss-pick-fold"
+                    summary={pairs && uses ? 'Contrast and where it’s used' : pairs ? 'Contrast' : 'Where it’s used'}
+                  >
+                    <div className="ss-pick-fold-body">
+                      <ContrastDetail model={contrast} tokenId={t.id} />
+                      {uses}
+                    </div>
+                  </Disclosure>
+                )}
+              </div>
+            )
+          }}
+        />
+        {colorReset(t)}
+      </div>
+    );
+  };
+
+  /**
+   * A colour where it is changed beside other styles (Brand in Basics, the secondary button's in Buttons): its swatch,
+   * name and value field, with what it follows below. Its details are in its picker in Colors.
+   */
+  const colorRow = (light: TokenDef, compact = false) => {
+    if (!compact) return listColorRow(light);
+    const { t, value, ref, textual, own, follows, lost } = colorRowData(light);
+    const darkShown = palette === 'dark';
+    return (
+      <div className={`ss-color compact${shownChanged(t.id) ? ' set' : ''}${follows ? ' linked' : ''}`} key={t.id} data-ss-row>
         {/* Each palette has its own picker and field: a pick or a draft under way never carries over to the other. */}
         <ColorPick
           key={`picker-${palette}`}
@@ -3053,52 +3333,19 @@ function ThemedSiteStyles() {
           presets={colorPresets(t.id)}
           label={`${t.label}${/\bcolor$/i.test(t.label) ? '' : ' color'}${darkShown ? ' (dark)' : ''}`}
         />
-        {/* The name opens the row's details too, as its fold's chevron does; the chevron stays the one Tab stop. */}
-        <div
-          className="ss-color-text"
-          onClick={compact ? undefined : (e) => !(e.target as HTMLElement).closest('button, a, input') && setOpenDetail(open ? null : t.id)}
-        >
+        <div className="ss-color-text">
           <div className="ss-name">
             <NameWithReset
-              label={compact ? `${t.label}${/\bcolor$/i.test(t.label) ? '' : ' color'}${darkShown ? ' (dark colors)' : ''}` : t.label}
-              reset={
-                shownChanged(t.id) &&
-                (darkShown ? (
-                  <ResetDot
-                    label={`${t.label} (dark colors)`}
-                    from="light"
-                    theme={
-                      refOf(byId(t.id)?.value)
-                        ? `color, ${show('color', null, byId(t.id)?.value)} in the dark colors`
-                        : `color, ${show('color', null, hex(t.id))}`
-                    }
-                    onReset={() => setShown(t.id, null)}
-                  />
-                ) : (
-                  <ResetDot
-                    label={t.label}
-                    theme={`color, ${show('color', null, themeHex(t.id))}`}
-                    from={resetFrom(t.id)}
-                    onReset={() => reset(t.id)}
-                  />
-                ))
-              }
+              label={`${t.label}${/\bcolor$/i.test(t.label) ? '' : ' color'}${darkShown ? ' (dark colors)' : ''}`}
+              reset={colorReset(t)}
             />
           </div>
-          {(desc || opacity) && (
-            <div className="ss-desc">
-              <Facts>
-                {desc}
-                {opacity && <span className="ss-nowrap">{opacity}</span>}
-              </Facts>
-            </div>
-          )}
         </div>
         {follows ? (
           <Tooltip
             state={
               lost
-                ? 'The color it followed is no longer available. Open its details to choose another.'
+                ? 'The color it followed is no longer available. Choose another in Colors.'
                 : `Follows ${follows}. Choose “Use its own color” to set it separately.`
             }
           >
@@ -3115,7 +3362,7 @@ function ThemedSiteStyles() {
             ariaLabel={`${t.label.replace(/\s+colou?rs?$/i, '')} color value${darkShown ? ', dark palette' : ''}`}
           />
         )}
-        {/* Below the row, under the name: what it follows, and what is unreadable. Never squeezed beside the value. */}
+        {/* Below the row, under the name: what it follows. Never squeezed beside the value. */}
         {follows && (
           <div className="ss-follows ss-color-extra">
             <Link2 aria-hidden="true" />
@@ -3130,112 +3377,24 @@ function ThemedSiteStyles() {
                 </button>
               )}
             </span>
-            {/* With nothing to keep (the colour it followed is gone), the way out is to choose another colour in its details. */}
-            {lost && !open && (
-              <>
-                <button
-                  className="link-btn"
-                  aria-controls={compact ? undefined : detailId}
-                  aria-expanded={compact ? undefined : false}
-                  onClick={() => {
-                    // Opens the colour's details (in Colors, from Basics) and puts focus on the choice itself.
-                    setOpenDetail(t.id);
-                    if (compact) openSection('tok-color', { focus: `[data-token-id="${CSS.escape(t.id)}"] .ss-detail select` });
-                    else requestAnimationFrame(() => document.getElementById(detailId)?.querySelector<HTMLElement>('select')?.focus());
-                  }}
-                >
-                  Choose another<span className="sr-only"> color for {t.label}</span>
-                </button>
-              </>
+            {/* With nothing to keep (the colour it followed is gone), the way out is to choose another colour in its picker. */}
+            {lost && (
+              <button className="link-btn" onClick={() => openColor(t.id, 'link')}>
+                Choose another<span className="sr-only"> color for {t.label}</span>
+              </button>
             )}
             {own && (
-              <>
-                <button
-                  className="link-btn"
-                  onClick={(e) => {
-                    const row = e.currentTarget.closest('[data-ss-row]');
-                    const trigger = e.currentTarget;
-                    void relinkShown(t.id, own);
-                    refocus(trigger, row, null, () => null);
-                  }}
-                >
-                  Use its own color
-                </button>
-              </>
-            )}
-          </div>
-        )}
-        {!compact && (
-          <div className="ss-color-extra ss-flags-slot">
-            <ContrastFlags
-              model={contrast}
-              tokenId={t.id}
-              onUse={chooseReadable}
-              onJump={jumpTo}
-              onShowAll={() => (
-                setOpenDetail(t.id),
-                requestAnimationFrame(() => document.getElementById(detailId)?.querySelector<HTMLElement>('.ss-contrast-block')?.focus())
-              )}
-              expanded={open}
-              controls={detailId}
-            />
-          </div>
-        )}
-        {!compact && (
-          <div className="ss-detail" id={detailId} hidden={!open}>
-            {open && (
-              <>
-                <Field
-                  label="Link to another color"
-                  hint={
-                    lost
-                      ? 'The color it followed is no longer available. Choose another, or give it its own color.'
-                      : 'Follows another color, and changes when it does.'
-                  }
-                >
-                  {/* Its own for each palette, as the value's field is: a choice begun in one never lands in the other. */}
-                  <select
-                    key={`link-${palette}`}
-                    className="select sm"
-                    value={ref ?? (textual ? TEXT_CHOICE : '')}
-                    onChange={(e) =>
-                      void relinkShown(
-                        t.id,
-                        e.target.value === TEXT_CHOICE
-                          ? textValue
-                          : e.target.value
-                            ? { token: e.target.value }
-                            : (!textual && value) || own || themeHex(t.id) || '#000000'
-                      )
-                    }
-                  >
-                    {lost && (
-                      <option value={ref!} disabled>
-                        No longer available
-                      </option>
-                    )}
-                    <option value="">Its own color</option>
-                    {/* The theme's way back to following the text, while it is not what the colour does. */}
-                    {(textValue || textual) && (
-                      <option value={TEXT_CHOICE} disabled={!textValue}>
-                        The text around it
-                      </option>
-                    )}
-                    {colorIds
-                      // The colour it follows stays listed, and chosen, even where it is no longer one to link to anew.
-                      .filter(
-                        (id) => (id === ref && !lost) || (id !== t.id && !loops.has(id) && !!shownHex(id) && !followsText(shownHex(id)))
-                      )
-                      .map((id) => (
-                        <option key={id} value={id}>
-                          {byId(id)?.label}
-                        </option>
-                      ))}
-                  </select>
-                </Field>
-                <ContrastDetail model={contrast} tokenId={t.id} />
-                {usesBlock(t.id)}
-              </>
+              <button
+                className="link-btn"
+                onClick={(e) => {
+                  const row = e.currentTarget.closest('[data-ss-row]');
+                  const trigger = e.currentTarget;
+                  void relinkShown(t.id, own);
+                  refocus(trigger, row, null, () => null);
+                }}
+              >
+                Use its own color
+              </button>
             )}
           </div>
         )}
@@ -3466,7 +3625,6 @@ function ThemedSiteStyles() {
     const open = openText === t.id;
     const bodyId = `${uid}-text-${t.id}`;
     const nameId = `${bodyId}-name`;
-    const textUse = theme.id.startsWith('foundation') ? FOUNDATION_TEXT_USES[t.id] : t.description;
     return (
       <div className={`ss-text${open ? ' open' : ''}${changed(t.id) ? ' set' : ''}`} key={t.id} data-ss-row data-token-id={t.id}>
         {/* The whole head opens the row (the toggle's hit area covers it); the reset sits beside the name, as on every Site styles row. */}
@@ -3503,12 +3661,13 @@ function ThemedSiteStyles() {
           {open && (
             <>
               {textFields(t, bodyId)}
-              {textUse && (
+              {t.description && (
                 <div className="ss-uses-block">
                   <div className="ss-detail-label">In the theme</div>
-                  <p className="ss-theme-use">{textUse}</p>
+                  <p className="ss-theme-use">{t.description}</p>
                 </div>
               )}
+              {reachBlock(t.id)}
               {usesBlock(t.id)}
             </>
           )}
@@ -3881,7 +4040,7 @@ function ThemedSiteStyles() {
     },
     ink: shownHex,
     button: (() => {
-      // Its label at the specimen's scale too, from its size on the page rather than the Buttons tab's clamped drawing,
+      // Its label at the specimen's scale too, from its size on the page rather than the Buttons section's clamped drawing,
       // so a bigger or smaller button label shows beside the text around it.
       const look = buttonLook();
       const label = themeButtons.text ? byId(themeButtons.text) : undefined;
@@ -4027,10 +4186,7 @@ function ThemedSiteStyles() {
                           tokenId={t.id}
                           onUse={chooseReadable}
                           onJump={jumpTo}
-                          onShowAll={() => (
-                            setOpenDetail(t.id),
-                            openSection('tok-color', { focus: `[data-token-id="${CSS.escape(t.id)}"] .ss-contrast-block` })
-                          )}
+                          onShowAll={() => openColor(t.id, 'contrast')}
                         />
                       </div>
                     </div>
@@ -4335,7 +4491,7 @@ function ThemedSiteStyles() {
 
   const reviewId = `${uid}-review`;
 
-  // One panel per tab, each scrolling on its own; Basics opens with the theme card, the first thing an owner looks for.
+  // One pane per section, each scrolling on its own; Basics opens with the theme card, the first thing an owner looks for.
   const panes: Record<string, ReactNode> = {
     'tok-basics': (
       <>
@@ -4350,22 +4506,6 @@ function ThemedSiteStyles() {
               brand: shownHex('color.brand') || undefined,
               dots: ['color.brand', 'color.accent', 'color.inverse', 'color.surface-alt'].map(shownHex).filter(Boolean),
               font: shownStack(displayStack)
-            }}
-            lookOf={(themeId) => {
-              // The site as it would be under that theme: its styles, with the owner's changes kept on top.
-              // In the palette being edited, as the canvas shows it.
-              const t = effectiveTokens({ ...st, site: { ...st.site, themeId } }, palette);
-              const c = (id: string) => resolveColor(t, t.find((x) => x.id === id)?.value) || undefined;
-              const display = resolvedText(t, 'font.display');
-              return {
-                background: c('color.background'),
-                text: c('color.text'),
-                brand: c('color.brand'),
-                onBrand: c('color.on-brand'),
-                dots: ['color.brand', 'color.accent', 'color.inverse', 'color.surface-alt'].flatMap((id) => c(id) ?? []),
-                font: shownStack(display),
-                fontName: familyName(display)
-              };
             }}
             changedCount={changedIds.length}
             say={say}
@@ -4486,7 +4626,15 @@ function ThemedSiteStyles() {
               )
             }
           />
-          <StyleVariations theme={theme} state={st} inUse={lookInUse} startsFrom={start?.id ?? ''} say={say} disabled={!!snap.readOnly} />
+          <StyleVariations
+            theme={theme}
+            state={st}
+            inUse={lookInUse}
+            startsFrom={start?.id ?? ''}
+            say={say}
+            disabled={!!snap.readOnly}
+            fontStack={shownStack}
+          />
         </div>
         <div className="ss-pane-body">
           <div className="ss-group">
@@ -4560,24 +4708,22 @@ function ThemedSiteStyles() {
           contrast={contrast}
           otherContrast={otherContrast}
           revision={snap.revision}
-          onJump={(id, fix) =>
-            fix
-              ? openSection('tok-color', { focus: `[data-token-id="${CSS.escape(id)}"] .ss-contrast-fix button` })
-              : (setOpenDetail(id), openSection('tok-color', { focus: `[data-token-id="${CSS.escape(id)}"] .ss-contrast-block` }))
-          }
+          onRemake={() => {
+            // The remake lives in the palette maker: opened on Dark colors, brought into view.
+            setHarmonyOpen(true);
+            setHarmonyAsk((a) => ({ scope: 'dark', n: (a?.n ?? 0) + 1 }));
+            requestAnimationFrame(() =>
+              document.querySelector('#dock-panel-styles [data-testid="ss-harmony-fold"]')?.scrollIntoView({ block: 'start' })
+            );
+          }}
+          onJump={(id, fix, pairId) => {
+            // A pair only an element default makes: that element's colour, in Elements, as Project health goes there.
+            const element = pairId ? elementOfPair(pairId, { elementDefaults: elementTokens }, tokens) : null;
+            if (element)
+              return (setOpenElement(element), openSection('tok-elements', { focus: `[data-element-field="${element}:color"]` }));
+            openColor(id, fix ? 'fix' : 'contrast');
+          }}
         />
-        {/* A palette is made for the light colors; under Dark it says so, and the dark ones have their own remake. */}
-        {/* A whole new palette is an occasional, big step: folded, so the colours themselves come first on every visit. */}
-        <Disclosure className="ss-harmony-fold" summary="Make a palette from brand" testId="ss-harmony-fold">
-          <PaletteHarmony
-            tokens={tokens}
-            pairs={pairs ?? NO_PAIRS}
-            dark={dual ? (st.tokens.darkOverrides ?? {}) : null}
-            revision={snap.revision}
-            shown={palette}
-            onShowLight={() => choosePalette('light')}
-          />
-        </Disclosure>
         {[...COLOR_GROUPS, { label: 'Other colors', ids: colorIds.filter((id) => !COLOR_GROUPS.some((g) => g.ids.includes(id))) }]
           .map((g) => ({ ...g, list: g.ids.map(byId).filter((t): t is TokenDef => !!t && t.group === 'color') }))
           .filter((g) => g.list.length)
@@ -4592,9 +4738,37 @@ function ThemedSiteStyles() {
                   </span>
                 )}
               </div>
-              {g.list.map((t) => colorRow(t))}
+              <div className="ss-color-list">{g.list.map((t) => colorRow(t))}</div>
             </div>
           ))}
+        {/* A whole new palette is an occasional, big step: folded under the colours, which come first on every visit. It
+            makes the light colors, the dark ones or both, the same way whichever palette the rows show. */}
+        <Disclosure
+          className="ss-harmony-fold"
+          summary="Make a palette from brand"
+          testId="ss-harmony-fold"
+          open={harmonyOpen}
+          onToggle={(e) => setHarmonyOpen(e.currentTarget.open)}
+        >
+          <PaletteHarmony
+            tokens={tokens}
+            pairs={pairs ?? NO_PAIRS}
+            themeTokens={theme.tokens}
+            themePairs={themePairs ?? NO_PAIRS}
+            darkOverrides={st.tokens.darkOverrides}
+            darkPending={!!st.tokens.darkPending}
+            mode={colorSchemeMode(st.tokens)}
+            revision={snap.revision}
+            shown={palette}
+            look={siteLook}
+            request={harmonyAsk ?? undefined}
+            onBrand={() => {
+              // The colour a palette is made from is the light Brand: shown, then its row.
+              if (palette !== 'light') choosePalette('light');
+              requestAnimationFrame(() => openColor('color.brand', null));
+            }}
+          />
+        </Disclosure>
       </div>
     ),
     'tok-text': (
@@ -4661,7 +4835,6 @@ function ThemedSiteStyles() {
                     </span>
                     <Segmented
                       label="Show sizes on"
-                      ringed
                       value={sampleAt}
                       onChange={(v) => setSampleWidth(v)}
                       options={[
@@ -4884,6 +5057,51 @@ function ThemedSiteStyles() {
     )
   };
 
+  // What each kind of style holds now, beside its name in the list: the theme, the palette shown, the headings' font and
+  // a button as the theme draws it. The rest are named alone. Samples are for the eye; Basics' theme is said too.
+  const swatches = [...COLOR_GROUPS.flatMap((g) => g.ids), ...colorIds]
+    .filter((id, i, all) => all.indexOf(id) === i && colorIds.includes(id))
+    .map(shownHex)
+    .filter(Boolean)
+    .slice(0, 4);
+  const sampleButton = buttonLook();
+  const previews: Record<string, ReactNode> = {
+    'tok-basics': (
+      <span className="ss-section-theme" id={`${SECTION_ID}-value-tok-basics`}>
+        {theme.id !== st.site.themeId ? st.site.themeId : theme.name}
+      </span>
+    ),
+    'tok-color': swatches.length ? (
+      <span className="ss-section-swatches" aria-hidden="true">
+        {swatches.map((c, i) => (
+          <i key={i} style={{ background: c }} />
+        ))}
+      </span>
+    ) : null,
+    'tok-text': (
+      <span className="ss-section-type" style={{ fontFamily: shownStack(displayStack) }} aria-hidden="true">
+        Aa
+      </span>
+    ),
+    'tok-buttons': (
+      <span
+        className="ss-section-button"
+        style={{
+          borderRadius: sampleButton.borderRadius,
+          fontFamily: sampleButton.fontFamily,
+          fontWeight: sampleButton.fontWeight,
+          letterSpacing: sampleButton.letterSpacing,
+          textTransform: sampleButton.textTransform,
+          background: shownHex('color.brand') || undefined,
+          color: shownHex('color.on-brand') || undefined
+        }}
+        aria-hidden="true"
+      >
+        Button
+      </span>
+    )
+  };
+
   return (
     <SayContext.Provider value={say}>
       <div ref={frameRef} className="side-panel-view ss-frame" onFocus={onFrameFocus} onBlur={onFrameBlur}>
@@ -4894,38 +5112,77 @@ function ThemedSiteStyles() {
         <div className="sr-only" aria-live="polite" aria-atomic="true">
           {said}
         </div>
-        {/* Who every tab's changes reach, under the column's head and above the tabs, so it stays in view whichever tab
-            shows and however far it scrolls. Site-wide is this panel's ordinary scope, so it is a quiet line with the site
+        {/* Who every section's changes reach, under the column's head and above the list and each section, so it stays in
+            view whichever shows and however far it scrolls. Site-wide is this panel's ordinary scope, so it is a quiet line with the site
             scope's hue on its icon only (as the Inspector's ordinary scope is), not a tinted box. It names the screen sizes
             too, since the preview beside it may show only one (#5909). */}
         <p className="ss-scope">
           <Globe aria-hidden="true" />
           <span>Site-wide, at every screen size: pages use these unless they set their own</span>
         </p>
-        {/* Under the column's head, which names the panel (Editor.tsx): the tabs, in a strip above the panels, so they stay
-            in view, their divider spans the column and each panel's scrollbar starts below them. Each label carries its
-            bold width (data-label), so the selected mark moving never shifts the others. Every panel stays mounted, so a
-            tab keeps its scroll, its open rows and any text being typed while another is shown. */}
-        <Tabs
-          value={shownTab}
-          onChange={chooseTab}
-          label="Kinds of style"
-          idBase={TAB_ID}
-          bar="insp-head ss-head"
-          className="ss-tabs"
-          panelClassName="panel-body ss ss-pane"
-          focusablePanels
-          keepMounted
-          options={tabs.map((t) => ({
-            value: t.id,
-            label: (
-              <span className="ss-tab-label" data-label={t.label}>
-                <span className="ss-tab-word">{t.label}</span>
-              </span>
-            ),
-            panel: () => panes[t.id]
-          }))}
-        />
+        {/* Under the column's head, which names the panel (Editor.tsx): the kinds of style, a row each, every row a way into
+            its section with a small sample of what it holds now where one helps. */}
+        <nav className="panel-body ss ss-sections" aria-label="Site styles sections" hidden={!!shownTab}>
+          <ul>
+            {tabs.map((t) => {
+              const preview = previews[t.id];
+              return (
+                <li key={t.id}>
+                  <button
+                    type="button"
+                    id={`${SECTION_ID}-row-${t.id}`}
+                    className="ss-section-row"
+                    data-section={t.id}
+                    aria-labelledby={`${SECTION_ID}-name-${t.id}`}
+                    aria-describedby={t.id === 'tok-basics' ? `${SECTION_ID}-value-${t.id}` : undefined}
+                    onClick={() => openFromList(t.id)}
+                  >
+                    <span className="ss-section-name" id={`${SECTION_ID}-name-${t.id}`}>
+                      {t.label}
+                    </span>
+                    {preview && <span className="ss-section-value">{preview}</span>}
+                    <ChevronRight className="ss-section-chev" aria-hidden="true" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
+        {/* Each section alone, under a head that leads back to the list and names it, so the head stays in view and the
+            pane's scrollbar starts below it. Every section stays mounted, so it keeps its scroll, its open rows and any
+            text being typed while the list or another section shows; a field asked for while its section is away (Keep
+            editing, Not saved) shows the section first. */}
+        {tabs.map((t) => {
+          const away = shownTab !== t.id;
+          return (
+            <div key={t.id} className="ss-section" id={`${SECTION_ID}-section-${t.id}`} data-section={t.id} hidden={away}>
+              <div className="ss-section-head">
+                <button
+                  type="button"
+                  id={`${SECTION_ID}-back-${t.id}`}
+                  className="btn btn-sm btn-ghost ss-back"
+                  onClick={() => backToList(t.id)}
+                >
+                  <ChevronLeft aria-hidden="true" />
+                  Site styles
+                </button>
+                <h3 className="ss-section-title" id={`${SECTION_ID}-heading-${t.id}`}>
+                  {t.label}
+                </h3>
+              </div>
+              <section
+                id={`${SECTION_ID}-panel-${t.id}`}
+                className="panel-body ss ss-pane"
+                aria-labelledby={`${SECTION_ID}-heading-${t.id}`}
+                tabIndex={0}
+              >
+                <RevealPanel hidden={away} show={() => chooseTab(t.id)}>
+                  {panes[t.id]}
+                </RevealPanel>
+              </section>
+            </div>
+          );
+        })}
       </div>
     </SayContext.Provider>
   );

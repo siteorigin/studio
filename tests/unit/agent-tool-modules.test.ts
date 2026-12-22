@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
 import { toolsForRun } from '@agent/tools';
+import { applyOperations } from '@pipeline/apply';
 import { atLaunch } from './static-imports';
 
 const TOOLS = 'src/agent/tools.ts';
@@ -67,6 +68,26 @@ describe('what a run is offered', () => {
   };
   const selection = { owner: { kind: 'page' as const, id: home.id }, nodeId: home.rootIds[0] };
 
+  it('keeps Appearance available in a compact question and offers entry fields only for a site with collections', () => {
+    const targets = (project: typeof state) => {
+      const run = toolsForRun({
+        state: project,
+        selection: null,
+        ask: true,
+        codeEnabled: false,
+        definitionOps: false,
+        capabilities: { toolCalling: 'constrained-json', contextWindowTokens: 12_288 }
+      });
+      return JSON.stringify(run.tools.find((t) => t.name === 'locate_field')!.parameters);
+    };
+    const empty = targets(state);
+    expect(empty).toContain('"style"');
+    expect(empty).toContain('"colors"');
+    expect(empty).not.toContain('"entryId"');
+    const posts = applyOperations(state, [{ type: 'collection.create', collectionId: 'posts', name: 'Posts' }]).state;
+    expect(targets(posts)).toContain('"entryId"');
+  });
+
   it('is the same tools in the same order, with a large window and a small one', () => {
     const runs = {
       site: {},
@@ -91,7 +112,7 @@ describe('what a run is offered', () => {
           "ask: read_project read_page inspect_element read_component search_components search_assets search_site_content audit_seo audit_performance validate_project inspect_layout locate_field request_clarification",
         ],
         "selection": [
-          "selection: update_selected_props style_selected_element request_wider_scope read_project read_page inspect_element search_components read_component search_assets apply_operations inspect_layout inspect_component validate_project audit_seo audit_performance request_clarification",
+          "selection: set_selected_button update_selected_props set_selected_colors style_selected_element request_wider_scope read_project read_page inspect_element search_components read_component search_assets apply_operations inspect_layout inspect_component validate_project audit_seo audit_performance request_clarification",
           "selection: update_selected_props style_selected_element request_wider_scope search_assets request_clarification",
         ],
         "site": [

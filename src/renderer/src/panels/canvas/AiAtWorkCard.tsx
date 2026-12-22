@@ -1,19 +1,29 @@
 import { CircleHelp, Square } from 'lucide-react';
+import type { StopMode } from '@shared/api';
 import { getState, openRunThread, stopAiRun, setState } from '../../store';
 import { Spinner } from '../../components/ui';
+import { RunWorkingFor } from '../../components/WorkingFor';
 import { Tooltip } from '../../components/Tooltip';
 import { runPhase } from '../../lib/savestate';
+import { StopAndKeep } from '../chat/StopAndKeep';
 import type { AiAtWork } from './useAiAtWork';
 import type { CanvasBars } from './useCanvasFoot';
 
 /** What the AI is doing, over the page it is doing it to. */
 export function AiAtWorkCard(canvas: { ai: AiAtWork; bars: CanvasBars }) {
-  const { runStatus, askedInView, reviewing, reading, capturing, activeRunId, asked } = canvas.ai;
+  const { runStatus, runInView, reviewing, reading, capturing, keeping, activeRunId, asked } = canvas.ai;
   const { runRef } = canvas.bars;
+  const stop = (how?: StopMode) => {
+    // That request, and its thread as it is now (it may end before the thread opens): the chat goes back to it, where
+    // its outcome shows.
+    const thread = getState().runConversationId;
+    if (activeRunId) void stopAiRun(activeRunId, how);
+    void openRunThread(thread);
+  };
 
   return (
     <>
-      {runStatus && !askedInView && !(runStatus === 'awaiting-input' && reviewing) && (
+      {runStatus && !runInView && !(runStatus === 'awaiting-input' && reviewing) && (
         // What the AI is doing, as a status card of the canvas notices: the spinner while it works, its phase first, and
         // what that leaves you free to do after it. No live region of its own: the chat (from outside the dock) and the
         // toolbar's save state already say each phase, wherever focus is. It never takes focus; Stop (which undoes an
@@ -48,15 +58,19 @@ export function AiAtWorkCard(canvas: { ai: AiAtWork; bars: CanvasBars }) {
               <strong>
                 {capturing ? 'Stopping the review edition capture. The changes are kept.' : 'Stopping the AI and undoing its changes.'}
               </strong>
+            ) : keeping ? (
+              <strong>Stopping the AI and keeping its changes so far.</strong>
             ) : (
               <>
                 <strong>{runPhase(runStatus) === 'checking' ? 'The AI is checking its changes.' : 'The AI is editing this site.'}</strong>{' '}
                 <span className="canvas-notice-more">You can look around.</span>
               </>
             )}
+            <RunWorkingFor runId={activeRunId} />
           </span>
           {runStatus !== 'stopping' && (
             <span className="canvas-notice-actions">
+              {!reading && !capturing && !keeping && <StopAndKeep onStop={() => stop('keep')} />}
               <Tooltip
                 state={
                   reading
@@ -66,16 +80,7 @@ export function AiAtWorkCard(canvas: { ai: AiAtWork; bars: CanvasBars }) {
                       : 'Stops this request and undoes its changes'
                 }
               >
-                <button
-                  className="btn btn-sm btn-ghost"
-                  onClick={() => {
-                    // That request, and its thread as it is now (it may end before the thread opens): the chat goes
-                    // back to it, where its outcome shows.
-                    const thread = getState().runConversationId;
-                    if (activeRunId) void stopAiRun(activeRunId);
-                    void openRunThread(thread);
-                  }}
-                >
+                <button className="btn btn-sm btn-ghost" onClick={() => stop()}>
                   <Square fill="currentColor" aria-hidden="true" /> {reading ? 'Stop' : capturing ? 'Stop capture' : 'Stop and undo'}
                 </button>
               </Tooltip>

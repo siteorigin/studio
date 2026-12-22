@@ -1044,8 +1044,8 @@ export const INTERACTIONS: Interaction[] = [
       'panel:Pages › Add page',
       'command:newpage',
       'item:Toolbar:Add page…',
-      'dialog:Add page › Add to header menu',
-      'dialog:Add page › Add to footer links',
+      'dialog:Add page › Links to it › Header menu',
+      'dialog:Add page › Links to it › Footer links',
       'dialog:Add page › Footer group',
       'dialog:Add page › Starter'
     ],
@@ -1094,6 +1094,63 @@ export const INTERACTIONS: Interaction[] = [
       {
         missing:
           'No e2e script chooses Show Get started from the command menu and checks the list is back; only the opt-in design capture shows the command',
+        owner: 'pages'
+      }
+    ]
+  },
+  {
+    id: 'pages.get-started-contact',
+    area: 'pages',
+    intent: 'Replace the starter’s contact details from Get started, or leave the step out and bring it back later (#6855)',
+    start: 'A new Business site still showing the starter’s email address, phone number and street address',
+    routes: ['command:getstarted-contact'],
+    outcome:
+      'Add your contact details opens Project health at the first of them, and is ticked once each is replaced or kept; Skip adding contact details leaves the step out, and Bring back Add your contact details offers it again',
+    scenario: 'Business starter · none',
+    proof: [
+      {
+        test: 'tests/unit/first-steps.test.ts',
+        kind: 'unit',
+        step: 'asks a site whose starter came with sample contact details for its own, in place of a page (#6855)'
+      },
+      {
+        test: 'tests/unit/get-started-room-browser.test.ts',
+        kind: 'unit',
+        step: 'are the next step in place of a page, opening their review, and tick it once each is replaced or kept'
+      }
+    ],
+    gaps: [
+      {
+        missing:
+          'No test chooses Bring back Add your contact details from the command menu, or reopens a project whose contact step was skipped',
+        owner: 'pages'
+      }
+    ]
+  },
+  {
+    id: 'pages.get-started-skip-page',
+    area: 'pages',
+    intent: 'Finish Get started without adding a page, and bring the step back later (#6819)',
+    start: 'A new Blank site, or a kit’s with no sample contact details, with Add a page still to do in Get started',
+    routes: ['command:getstarted-page'],
+    outcome:
+      'Skip adding a page leaves the step out of the list without ticking it, kept in the saved first-steps record; Bring back Add a page offers it again',
+    scenario: 'Business starter · none',
+    proof: [
+      {
+        test: 'tests/unit/first-steps.test.ts',
+        kind: 'unit',
+        step: 'lets a one-page site leave out Add a page without ticking anything (#6819)'
+      },
+      {
+        test: 'tests/unit/get-started-room-browser.test.ts',
+        kind: 'unit',
+        step: 'lets the owner skip adding a page, finishing the list without ticking another step'
+      }
+    ],
+    gaps: [
+      {
+        missing: 'No test chooses Bring back Add a page from the command menu, or reopens a project whose page step was skipped',
         owner: 'pages'
       }
     ]
@@ -2237,7 +2294,7 @@ export const INTERACTIONS: Interaction[] = [
       {
         test: 'tests/e2e/layers-slots.mjs',
         kind: 'e2e',
-        step: 'the slot rows are tree items the keys reach: Up/Down pick them, Left goes back to the Split'
+        step: 'Up and Down pick slot rows, Left collapses a filled slot and Left again goes back to the Split'
       },
       { test: 'tests/e2e/split-layout.mjs', kind: 'e2e', step: 'Layers lists Primary then Secondary, both empty' },
       {
@@ -3041,16 +3098,22 @@ export const INTERACTIONS: Interaction[] = [
     area: 'insert',
     intent: 'Begin filling an empty page',
     start: 'A Blank site’s empty Home',
-    routes: ['canvas:Add a section', 'canvas:Write with AI', 'canvas:Paste'],
+    routes: ['canvas:a layout to start from', 'canvas:Browse all sections', 'canvas:Write with AI', 'canvas:Paste'],
     outcome:
-      'The canvas says how to begin between the shared header and footer, in the editor only; Add a section opens Insert with its search focused and the first section takes the note’s place; Paste is offered where the first section would go',
+      'The canvas outlines the room for the first section between the shared header and footer, in the editor only, and offers the theme’s opening sections there (#6759); one goes in with a click and takes the note’s place, Browse all sections opens Insert with its search focused; Paste is offered where the first section would go',
     scenario: 'Blank starter · none',
     proof: [
       {
         test: 'tests/e2e/starter-content.mjs',
         kind: 'e2e',
-        step: 'Add a section opens Insert, and the first section placed takes the note’s place'
+        step: 'a starting point goes in with one click, as the page’s first section, and takes the note’s place (#6759)'
       },
+      {
+        test: 'tests/e2e/starter-content.mjs',
+        kind: 'e2e',
+        step: 'Browse all sections opens Insert, and the first section placed takes the note’s place'
+      },
+      { test: 'tests/unit/opening-sections.test.ts', kind: 'unit' },
       { test: 'tests/e2e/starter-content.mjs', kind: 'e2e', step: 'Preview shows the page as visitors get it, without the note' },
       { test: 'tests/e2e/copy-paste.mjs', kind: 'e2e', step: 'an empty page offers Paste where its first section would go' }
     ]
@@ -3133,8 +3196,7 @@ export const INTERACTIONS: Interaction[] = [
       'item:context-menu:Create component…',
       'item:Inspector:Create component…',
       'command:newcomponent',
-      'panel:Insert › Create component',
-      'item:Insert:Create component'
+      'panel:Components › New component'
     ],
     outcome:
       'A blank component opens for design without Developer mode and one Undo removes it. A section made into a component from Layers retains its content when copied. Build with AI can create and place a component with an editable heading and a slot. One Undo removes both the component and its placement.',
@@ -3166,7 +3228,7 @@ export const INTERACTIONS: Interaction[] = [
     area: 'components',
     intent: 'Change a component everywhere it is placed',
     start: 'Business site, a placed component selected',
-    routes: ['item:Inspector:Edit everywhere…', 'item:Insert:Edit everywhere', 'toolbar:Done editing'],
+    routes: ['item:Inspector:Edit everywhere…', 'toolbar:Done editing'],
     outcome: 'The canvas, Layers and the Inspector agree on the design being edited; a change reaches every placement',
     scenario: 'Business starter · none',
     proof: [
@@ -3180,7 +3242,7 @@ export const INTERACTIONS: Interaction[] = [
     area: 'components',
     intent: 'Work on a component on its own, with sample content and variants',
     start: 'Blank site with a project component no page places',
-    routes: ['item:Insert:Open in Component Studio', 'command:studio:*', 'toolbar:Done editing'],
+    routes: ['panel:Components › Open in Component Studio', 'command:studio:*', 'toolbar:Done editing'],
     outcome:
       'The component opens alone in the isolated preview; variant options, sample content and width change only the preview; a click picks its own part, styled there with Undo and Redo; its placement role is chosen in one undoable step; Done goes back to the page',
     scenario: 'Blank starter · none',
@@ -3202,14 +3264,12 @@ export const INTERACTIONS: Interaction[] = [
     id: 'components.library',
     area: 'components',
     intent: 'See where my components are used, rename them, and delete the unused ones',
-    start: 'Blank site with project components, Insert › Your components',
+    start: 'Blank site with project components, Components › Your components',
     routes: [
-      'item:Insert:Rename',
-      'item:Insert:*, *',
-      'item:Insert:Delete component',
-      'item:Insert:Delete component…',
-      'panel:Insert › Your components',
-      'item:Insert:<data>'
+      'item:Components:Rename…',
+      'item:Components:Delete component',
+      'item:Components:Delete component…',
+      'panel:Components › Your components'
     ],
     outcome:
       'Each tile says how often it is used and shows a thumbnail redrawn when its style or the brand changes; its menu lists and shows each placement; deleting a used one reviews where it is used instead; an unused one is deleted and Undo brings it back',
@@ -3244,7 +3304,7 @@ export const INTERACTIONS: Interaction[] = [
     start: 'Business site Home, the Components tab showing',
     routes: ['tab:components'],
     outcome:
-      'Your components (copies nested under their originals), the header and footer, the theme’s whole catalogue and the personal library, each card with its picture, one badge at most and its reach; search and the filters narrow them; opening a card (#3470) opens one of the author’s own in Component Studio with the list beside it and Done back on its card, selects the header or footer where a page shows it, and shows a theme component on its own over the canvas, read-only and live, with its variants, where it is used, Insert here and Make an editable copy, let go of as another card opens, the tab closes or the project changes; a saved card is only chosen; with none of its own the site is offered New component and Ask the AI',
+      'Your components (copies nested under their originals), the header and footer, the theme’s whole catalogue and the personal library, each card with its picture, one badge at most and its reach; search and the filters narrow them; opening a card (#3470) opens one of the author’s own in Component Studio with the list beside it and Done back on its card, selects the header or footer where a page shows it, and shows a theme component on its own over the canvas, read-only and live, with Insert here and where it goes, and beside it in the Inspector (or in its bar, without one) its options to try, the ways to a version of the author’s own and where it is used (#6838), let go of as another card opens, the tab closes or the project changes; a saved card is only chosen; with none of its own the site is offered New component and Ask the AI',
     scenario: 'Business starter · none',
     proof: [
       {
@@ -3276,6 +3336,20 @@ export const INTERACTIONS: Interaction[] = [
     ]
   },
   {
+    id: 'components.preview-own',
+    area: 'components',
+    intent: 'Make a theme component I am previewing my own, or compare a design of mine with it, while the Inspector isn’t beside it',
+    start: 'Business site, a theme component previewed from the Components tab with the right panel hidden or the AI in its place',
+    routes: ['item:ComponentPreviewPane:<data>', 'item:ComponentPreviewPane:Nothing', 'item:ComponentPreviewPane:Your design: *'],
+    outcome:
+      'Your own version in the preview’s bar lists Make an editable copy (or how to, without Developer mode) and Make it my own, each saying what it does or why it can’t be had, Switch placements where it offers it, and Compare with each design made from it; choosing one opens the copy’s dialog, the AI’s, or shows that design beside the original until Nothing or Stop comparing',
+    scenario: 'Business starter · none',
+    proof: [
+      { test: 'tests/unit/component-preview-pane-browser.test.ts', kind: 'unit' },
+      { test: 'tests/unit/theme-rebuild-browser.test.ts', kind: 'unit' }
+    ]
+  },
+  {
     id: 'components.duplicate',
     area: 'components',
     intent: 'Copy a component under a new name to make a variant, without moving any placement onto the copy',
@@ -3298,7 +3372,7 @@ export const INTERACTIONS: Interaction[] = [
     area: 'components',
     intent: 'Copy a component itself and paste a fresh placement of it on another page',
     start: 'Business site with a project component, Insert › Your components or the Inspector of a placed one',
-    routes: ['item:Insert:Copy component', 'inspector:Component › Copy component', 'key:v', 'item:CopyPaste:<data>'],
+    routes: ['item:Components:Copy', 'inspector:Component › Copy component', 'key:v', 'item:CopyPaste:<data>'],
     outcome:
       'Paste adds one placement of the same definition where Insert would put it, the menus name it ("Paste Services grid"), the definition count stays the same, a theme component pastes as the installed original, and one Undo takes it back',
     scenario: 'Business starter · none',
@@ -3319,7 +3393,7 @@ export const INTERACTIONS: Interaction[] = [
     intent: 'Paste a component copied in one project into another project',
     start:
       'Blank project with a project component that places another, copied from Insert › Your components, then closed for a second project',
-    routes: ['item:Insert:Copy component', 'key:v', 'item:CopyPaste:<data>'],
+    routes: ['item:Components:Copy', 'key:v', 'item:CopyPaste:<data>'],
     outcome:
       'Paste lands the component with what it places, its styles and pictures, as one change the Inspector calls imported; an identical one already there is placed again, a changed one is kept beside it as "Pricing card 2", and one Undo takes each back',
     scenario: 'Blank starter · none',
@@ -3390,7 +3464,7 @@ export const INTERACTIONS: Interaction[] = [
       'item:Components:Delete component',
       'item:Components:Make an editable copy…',
       'item:Components:Review theme updates…',
-      'item:Components:Find in Insert',
+      'item:Components:Insert',
       'item:Components:Remove from personal library'
     ],
     outcome:
@@ -3521,20 +3595,16 @@ export const INTERACTIONS: Interaction[] = [
     intent: 'Use a component I made in another project, or send it as a file',
     start: 'Project A with a component, then project B',
     routes: [
-      'item:Insert:Save to personal library',
       'item:Inspector:Save to personal library',
       'item:context-menu:Save to personal library',
       'item:Layers:Save to personal library',
-      'panel:Insert › Saved across projects',
-      'item:Insert:Insert here',
-      'item:Insert:Remove from library',
-      'item:Insert:Update in library',
-      'item:Insert:Export component…',
+      'panel:Components › Saved across projects',
+      'item:Components:Update in library',
+      'item:Components:Export component…',
       'item:Inspector:Export component…',
       'item:context-menu:Export component…',
       'item:Layers:Export component…',
-      'panel:Insert › Import component…',
-      'item:Insert:Import component…'
+      'panel:Components › Import component'
     ],
     outcome:
       'Saved from project A, it shows under Saved across projects in B, where one click imports and places it as one change; saved code shows only in Developer mode and asks first; each saved row shows the picture taken when it was saved, can be renamed, exported as a file, or updated from the project it came from without inserting it; Remove from library leaves the copies; Export component… writes a file through the save chooser and Import component… brings one in without placing it',
@@ -3720,10 +3790,9 @@ export const INTERACTIONS: Interaction[] = [
     id: 'code.create',
     area: 'code',
     intent: 'Write a component in code',
-    start: 'Blank site, Developer mode on, Insert showing',
+    start: 'Blank site, Developer mode on, Components showing',
     routes: [
-      'panel:Insert › New code component',
-      'item:Insert:New code component',
+      'panel:Components › New code component',
       'command:newcode',
       'dialog:Code component › Properties',
       'item:PropSchemaEditor:<data>',
@@ -3773,7 +3842,7 @@ export const INTERACTIONS: Interaction[] = [
     area: 'code',
     intent: 'Change the source of a code component, or turn a visual one into code',
     start: 'Blank site with a placed code component, Developer mode on',
-    routes: ['item:Inspector:Edit code', 'item:Insert:Edit code', 'inspector:Component › Edit code', 'item:Inspector:Convert to code'],
+    routes: ['item:Inspector:Edit code', 'inspector:Component › Edit code', 'item:Inspector:Convert to code'],
     outcome:
       'The source editor saves an edited schema; a schema changed under unsaved rows is not overwritten; a rename is saved only onto the project it was made against; Convert to code makes a code component whose properties stay editable',
     scenario: 'Blank starter · none; unit fixtures',
@@ -4492,11 +4561,24 @@ export const INTERACTIONS: Interaction[] = [
     area: 'preview',
     intent: 'Check the page at phone and tablet widths',
     start: 'Business site Home',
-    routes: ['toolbar:Phone', 'toolbar:Width', 'canvas:frame edge', 'command:wide', 'command:desktop', 'command:tablet', 'command:phone'],
+    routes: [
+      'toolbar:Phone',
+      'toolbar:Width',
+      'canvas:frame edge',
+      'command:wide',
+      'command:desktop',
+      'command:tablet',
+      'command:phone',
+      'command:size-narrower',
+      'command:size-wider',
+      'menu:View > Narrower Preview Size',
+      'menu:View > Wider Preview Size'
+    ],
     outcome:
-      'The frame takes the chosen width from the toolbar, the command menu, a dragged edge or arrow keys, remembers it, and keeps the selected section in view; none of it changes the project',
+      'The frame takes the chosen width from the toolbar, the command menu, the View menu, a dragged edge or arrow keys, or steps to the next size with Mod+Shift+H and Mod+Shift+O, remembers it, and keeps the selected section in view; none of it changes the project',
     scenario: 'Business starter · none',
     proof: [
+      { test: 'tests/unit/canvas-keys.test.ts', kind: 'unit' },
       { test: 'tests/e2e/layout.mjs', kind: 'e2e', step: 'the preview width and zoom are remembered wherever they are chosen' },
       {
         test: 'tests/e2e/actions.mjs',
@@ -4552,9 +4634,25 @@ export const INTERACTIONS: Interaction[] = [
         step: 'the canvas’s keys zoom it a step, to 100% and back to Fit, and switch Edit and Preview, from the editor and the page (#4198)'
       },
       { test: 'tests/e2e/layout.mjs', kind: 'e2e', step: 'the preview width and zoom are remembered wherever they are chosen' },
+      {
+        test: 'tests/e2e/zoom-keeps-selection.mjs',
+        kind: 'e2e',
+        step: '100% from the Zoom menu scrolls the canvas sideways only as far as shows it whole'
+      },
       { test: 'tests/unit/view-menu.test.ts', kind: 'unit' },
       { test: 'tests/unit/command-menu-search-browser.test.ts', kind: 'unit' }
     ]
+  },
+  {
+    id: 'preview.page-room',
+    area: 'preview',
+    intent: 'Give the page more room beside the Inspector on a laptop',
+    start: 'Business site open in a 1280 window, Layers and the Inspector open',
+    routes: ['command:page-room'],
+    outcome:
+      'Where the open panels leave the page under half its size, the status bar offers Hide sidebar and fit page; it, the command menu and ⇧⌘2 (Ctrl+Shift+2 elsewhere) put the sidebar’s list away and fit the page beside the Inspector without saving either; Show Layers, the rail, ⌘\\ or Preview give back the list and the zoom, a zoom chosen meanwhile kept, and the selection is shown again; Insert opening in a window too narrow for both panels puts the Inspector aside until it closes',
+    scenario: 'Business starter, 1280, 1366, 1152 and 1680 windows',
+    proof: [{ test: 'tests/unit/page-room.test.ts', kind: 'unit' }]
   },
   {
     id: 'preview.reduced-motion',
@@ -4976,7 +5074,9 @@ export const INTERACTIONS: Interaction[] = [
       'dialog:Publish › Publish',
       'dialog:Publish › Cancel publish',
       'dialog:Publish › Open live site',
-      'dialog:Publish › Copy URL'
+      'dialog:Publish › Copy URL',
+      'dialog:Share › Copy published address',
+      'dialog:Share › Publish…'
     ],
     outcome:
       'The dialog opens on Publish to web with the readiness checks above both tabs; a publish says its stages, keeps the tabs while it runs, is called off by Escape with nothing gone live, and once the host has it shows the live address to open in the browser or copy, kept for the next opening; Publish to web picks Static site or Site with server from the site’s own server code, said in one line and with no choice outside Developer mode; in Developer mode it chooses as Site settings › Deployment does (an edit, undone like any other), offers Site with server only at a host that takes one, makes Static site unavailable while an endpoint needs a server, and publishes a site with a server to a target chosen for one, to a receipt',
@@ -4989,6 +5089,12 @@ export const INTERACTIONS: Interaction[] = [
       },
       { test: 'tests/e2e/publish.mjs', kind: 'e2e', step: 'a publish says its stages, locks the tabs, and Escape calls it off' },
       { test: 'tests/e2e/publish.mjs', kind: 'e2e', step: 'published, it shows the live address, to open or copy' },
+      {
+        test: 'tests/e2e/publish.mjs',
+        kind: 'e2e',
+        step: 'Share copies the published address, and says visitors see the last published version once edits wait (#6848)'
+      },
+      { test: 'tests/unit/share-same-name-browser.test.ts', kind: 'unit' },
       {
         test: 'tests/e2e/publish.mjs',
         kind: 'e2e',
@@ -5536,6 +5642,11 @@ export const INTERACTIONS: Interaction[] = [
       },
       { test: 'tests/e2e/local.mjs', kind: 'e2e', step: 'a chat edit through the local model' },
       {
+        test: 'tests/e2e/editor-models.mjs',
+        kind: 'e2e',
+        step: 'remember Thinking for a new offline chat, edit and undo'
+      },
+      {
         test: 'tests/e2e/ai-on-device.mjs',
         kind: 'e2e',
         step: 'automatic editing follows the loaded model and never contacts the server for selected text or color'
@@ -5605,6 +5716,33 @@ export const INTERACTIONS: Interaction[] = [
     ]
   },
   {
+    id: 'assistant.personalize-reopen',
+    area: 'assistant',
+    intent: 'Open Personalize with AI again after editing the starter or closing its card',
+    start: 'A starter whose home page heading was rewritten, with the offline editor ready or still to be set up',
+    routes: ['command:ai:personalize'],
+    outcome:
+      'Before the offline editor is ready, the row says what it needs and opens Downloads, starting nothing. Once it is ready, the brief opens on the home page with its first question focused and nothing sent; Personalize my site drafts only the parts still as the kit made it, and the rewritten opening is never offered on its own',
+    scenario: 'Business starter with a scripted on-device model',
+    proof: [
+      {
+        test: 'tests/unit/personalize-card-browser.test.ts',
+        kind: 'unit',
+        step: 'opens the brief on a site whose heading was rewritten, and drafts only what is still the starter’s'
+      },
+      {
+        test: 'tests/unit/personalize.test.ts',
+        kind: 'unit',
+        step: 'never drafts over a home page opening the author has rewritten (#6816)'
+      },
+      {
+        test: 'tests/unit/command-menu-ai-browser.test.ts',
+        kind: 'unit',
+        step: 'opens the brief from the same search once the model is ready, also when that happens with the menu open'
+      }
+    ]
+  },
+  {
     id: 'assistant.edit-page',
     area: 'assistant',
     intent: 'Ask the assistant to change one page or post, from its menu in Pages or Posts',
@@ -5665,16 +5803,17 @@ export const INTERACTIONS: Interaction[] = [
     id: 'assistant.control',
     area: 'assistant',
     intent: 'Stay in control of a run: approve or decline a wider change, stop it, or undo it',
-    start: 'Business site, a run asking to go beyond the selection, or one that made two changes',
+    start: 'Business site, a run asking to go beyond the selection, or one that has made a change',
     routes: [
       'chat:Yes, allow changes across the whole site',
       'chat:No, only change the selection',
       'chat:Undo all',
+      'chat:Stop and keep',
       'chat:Stop and undo',
       'chat:Stop'
     ],
     outcome:
-      'Declined, the run stays within the selection and still edits it; approved, the wider change lands; Undo all reverts both changes and the card says so; Stop ends the run stopped and its change is gone',
+      'Declined, the run stays within the selection and still edits it; approved, the wider change lands; Undo all reverts both changes and the card says so; Stop and undo ends the run stopped and its change is gone; Stop and keep ends it partial, its change kept as one step to undo',
     scenario: 'business-v1 · scripted',
     proof: [
       {
@@ -5686,6 +5825,8 @@ export const INTERACTIONS: Interaction[] = [
       { test: 'tests/unit/composer-scope.test.ts', kind: 'unit' },
       { test: 'tests/e2e/assistant.mjs', kind: 'driver', step: 'Undo all reverts both changes, and the card says so' },
       { test: 'tests/e2e/assistant.mjs', kind: 'driver', step: 'Stop and undo: the run ends stopped, and its change is gone' },
+      { test: 'tests/e2e/assistant.mjs', kind: 'driver', step: 'Stop and keep: the run ends partial, and its change is one step to undo' },
+      { test: 'tests/unit/agent-stop-keep.test.ts', kind: 'unit' },
       { test: 'tests/unit/ai-turn-review.test.ts', kind: 'unit' }
     ],
     gaps: [{ missing: 'Stop on a question in Ask mode (the control is named Stop there) is not driven', owner: 'assistant' }]
@@ -5964,6 +6105,33 @@ export const INTERACTIONS: Interaction[] = [
         test: 'tests/e2e/comment-pins.mjs',
         kind: 'e2e',
         step: 'Send hands the pins to the AI as one message, with the crop beside the pin’s facts'
+      }
+    ]
+  },
+  {
+    id: 'assistant.page-folder',
+    area: 'assistant',
+    intent: 'Give the assistant a page folder of Markdown and pictures',
+    start: 'A folder of copy and photographs, including a photo already in Assets',
+    routes: ['item:answersAndFiles:Page folder…'],
+    outcome:
+      'The author reviews the pictures before sending. The assistant receives the copy and the picture names with asset IDs. An incomplete folder stays unsent.',
+    scenario: 'Blank starter with a scripted model server',
+    proof: [
+      {
+        test: 'tests/e2e/ai-images.mjs',
+        kind: 'e2e',
+        step: 'attach a page folder through Chat with Markdown and a picture matching an existing asset'
+      },
+      {
+        test: 'tests/e2e/ai-images.mjs',
+        kind: 'e2e',
+        step: 'a larger gallery is listed in the message, including pictures sharing an asset'
+      },
+      {
+        test: 'tests/e2e/ai-images.mjs',
+        kind: 'e2e',
+        step: 'the batch driver completes the normal photo review and refuses an incomplete folder before sending'
       }
     ]
   },
@@ -6550,6 +6718,7 @@ export const INTERACTIONS: Interaction[] = [
       'item:useModelMenu:<data>',
       'item:useModelMenu:Make * the default',
       'item:useModelMenu:Make Automatic the default',
+      'item:useModelMenu:SiteOrigin *',
       'dialog:App settings › AI assistant › Default model'
     ],
     outcome:
@@ -6584,10 +6753,11 @@ export const INTERACTIONS: Interaction[] = [
     intent: 'Describe the site I want before there is a project, and have AI suggest designs to start from',
     start: 'Welcome, no project open, AI features on',
     routes: [
-      'welcome:Find a theme with AI',
-      'welcome:Find a theme with AI › Hide the AI panel',
+      'welcome:Ask AI',
+      'welcome:Ask AI › Hide the AI panel',
       'welcome:Or describe your site, and AI suggests a design to start from',
       'item:StartupFinder:<data>',
+      'item:StartupFinder:SiteOrigin *',
       'item:StartupFinder:Default model and providers…'
     ],
     outcome:
@@ -6660,8 +6830,14 @@ export const INTERACTIONS: Interaction[] = [
     area: 'assistant',
     intent: 'Have the assistant write an empty page for me',
     start: 'A new Blank page, or a page with only its introduction',
-    routes: ['canvas:Write with AI'],
-    outcome: 'Write with AI opens the AI panel about that page with the message box focused, before a provider is connected too',
+    routes: [
+      'canvas:Write with AI',
+      'chat:Connect to send',
+      'item:useModelMenu:Set up free SiteOrigin AI',
+      'item:useModelMenu:Use your own API key'
+    ],
+    outcome:
+      'Write with AI opens the AI panel about that page with the message box focused, before a provider is connected too; Connect to send… then offers the free tier, confirmed in the chat, or your own API key in the AI setup, keeps the draft, and sends nothing until Send',
     scenario: 'Blank starter · none',
     proof: [
       {
@@ -6674,7 +6850,22 @@ export const INTERACTIONS: Interaction[] = [
         kind: 'e2e',
         step: 'with a provider connected, Write with AI focuses the message box about the empty page'
       },
-      { test: 'tests/unit/write-with-ai.test.ts', kind: 'unit' }
+      { test: 'tests/unit/write-with-ai.test.ts', kind: 'unit' },
+      {
+        test: 'tests/unit/chat-model-menu-browser.test.ts',
+        kind: 'unit',
+        step: 'returns to the confirm step already open, and puts it away with the conversation'
+      },
+      {
+        test: 'tests/unit/chat-model-menu-browser.test.ts',
+        kind: 'unit',
+        step: 'opens Settings at once where the free tier isn’t offered, or there is another model to choose'
+      },
+      {
+        test: 'tests/unit/chat-model-menu-browser.test.ts',
+        kind: 'unit',
+        step: 'offers the setup’s two choices, and keeps the draft through them'
+      }
     ]
   },
   {
@@ -6796,6 +6987,21 @@ export const INTERACTIONS: Interaction[] = [
     gaps: [
       { missing: 'Change date… in a post’s menu is never chosen by a browser test: its plan is proved, not the dialog', owner: 'posts' }
     ]
+  },
+  {
+    id: 'posts.reorder',
+    area: 'posts',
+    intent: 'Put a collection’s entries in an order of their own from Content, and back in date order (#6718)',
+    start: 'A collection with entries, an entry’s options or the collection’s options open in Content',
+    routes: ['item:Posts:Move to first', 'item:Posts:Move up', 'item:Posts:Move down', 'item:collection-actions:Reset to date order'],
+    outcome:
+      'Each move is one entry.reorder listing every entry once, planned over the whole collection whatever the list finds or filters; Move to first from another sort turns the list to Collection order; up and down are offered only while the list shows that order whole; Reset to date order sends entryIds null and is offered only once the collection has an order; the site’s feeds follow it',
+    scenario: 'unit fixtures · none',
+    proof: [
+      { test: 'tests/unit/content-entry-reorder.test.ts', kind: 'unit' },
+      { test: 'tests/unit/content-entry-reorder-browser.test.ts', kind: 'unit' }
+    ],
+    gaps: [{ missing: 'Moving an entry from the main list’s row menu is never driven by a browser test', owner: 'posts' }]
   },
   {
     id: 'posts.publish',
@@ -6973,10 +7179,6 @@ export const INTERACTIONS: Interaction[] = [
       'command:import:*',
       'command:import:figma',
       'command:import:webflow-paste',
-      // Insert's Import menu: a Figma frame, a Webflow section or HTML markup where a section goes.
-      'item:Insert:Import from Figma',
-      'item:Insert:Paste from Webflow',
-      'item:Insert:Paste HTML',
       'command:import:tokens',
       'item:Toolbar:Import…'
     ],
@@ -7227,7 +7429,7 @@ export const INTERACTIONS: Interaction[] = [
     area: 'posts',
     intent: 'Build tabs or a drawer into a component, with a state the visitor switches',
     start: 'Blank site, a project component with two buttons and two panels, in Component Studio',
-    routes: ['item:Insert:Open in Component Studio', 'inspector:Component › UI state', 'toolbar:Preview state'],
+    routes: ['panel:Components › Open in Component Studio', 'inspector:Component › UI state', 'toolbar:Preview state'],
     outcome:
       'The Inspector declares a Billing choice; each button switches it and each panel shows for its option; the studio toolbar previews a state so its hidden panel can be picked and styled without saving; every change undoes cleanly; a local model builds working tabs in one call, which work in the visitor preview and one Undo takes back',
     scenario: 'Blank starter · scripted model server',
@@ -7247,7 +7449,6 @@ export const INTERACTIONS: Interaction[] = [
     start: 'Business starter, a Team collection shown on Home by the Team grid',
     routes: [
       'item:context-menu:* *',
-      'item:feed-entry-items:* *',
       'item:feed-entry-items:<data>',
       'item:feed-entry-items:* an entry in *…',
       'inspector:Content › Open ‹collection›',
@@ -7697,7 +7898,7 @@ export const INTERACTIONS: Interaction[] = [
       {
         test: 'tests/e2e/layout.mjs',
         kind: 'e2e',
-        step: 'the native window stops at its declared 1100×700 minimum, and the toolbar fits there'
+        step: 'the native window stops at its minimum, which fits the work area, and the toolbar fits there'
       },
       { test: 'tests/e2e/layout.mjs', kind: 'e2e', step: 'the full toolbar comes back in a wider window' },
       { test: 'tests/e2e/pages-header.mjs', kind: 'e2e', step: 'the header fits at the default width and down to the minimum' }
@@ -7899,10 +8100,11 @@ export const INTERACTIONS: Interaction[] = [
     area: 'desktop',
     intent: 'Read how something in Studio works, with no project, account or connection needed',
     start: 'Welcome, a project open, or another computer’s live session',
-    routes: ['menu:Help > Studio Help'],
+    routes: ['menu:Help > Studio Help', 'command:studio-help'],
     outcome:
       'The Studio Help dialog lists every topic with its sections under a search field that is ready for typing; typing searches the installed Help once it pauses and lists up to ten matching sections with their article and opening words, counted, or says nothing matches or the search failed with Try again; a result chosen by keyboard or pointer opens at its heading, and Back returns to the query, the result and the place in the list; clearing brings the topics back; a section opens scrolled to its heading with focus there, a link in an article opens its section in the same reader, and Back returns to the place and link it was left from; a website link asks before it opens; a page that is gone, Help that cannot be read and words still in English each say so; Escape or Close returns focus to where the person was, with the project, chats and view unchanged',
     scenario: 'no theme, then a data-only theme · none',
+    builds: ['dev', 'packaged'],
     proof: [
       {
         test: 'tests/e2e/no-themes.mjs',
@@ -7925,6 +8127,9 @@ export const INTERACTIONS: Interaction[] = [
         step: 'Studio Help’s search over an open project with AI off finds a section and leaves the project and its selection as they were'
       },
       { test: 'tests/e2e/help-search.mjs', kind: 'e2e', step: 'launching, listing Help and reading articles start no search thread' },
+      // Offline in the packaged app, before any theme: a WordPress search opens its section and searches by meaning (#5816).
+      { test: 'tests/e2e/packaged.mjs', kind: 'packaged' },
+      { test: 'tests/unit/help-artifact-check.test.ts', kind: 'unit' },
       { test: 'tests/unit/help-service.test.ts', kind: 'unit' },
       { test: 'tests/unit/help-reader-browser.test.ts', kind: 'unit' },
       { test: 'tests/unit/help-markdown.test.ts', kind: 'unit' },
@@ -7969,6 +8174,42 @@ export const INTERACTIONS: Interaction[] = [
       },
       { test: 'tests/unit/help-destinations.test.ts', kind: 'unit' },
       { test: 'tests/unit/help-reader-browser.test.ts', kind: 'unit' }
+    ]
+  },
+  {
+    id: 'desktop.help-answer-sources',
+    area: 'desktop',
+    intent: 'Check where an assistant’s answer came from in Studio Help, and go to the place it is about',
+    start: 'An answer in Welcome’s chat or a project’s chat that was given from Studio Help',
+    routes: [
+      'chat:From Studio Help › Read in Studio Help',
+      'chat:From Studio Help › Open WordPress import',
+      'chat:From Studio Help › Open Saved versions',
+      'welcome:From Studio Help › Read in Studio Help',
+      'welcome:From Studio Help › Show the WordPress import guide'
+    ],
+    outcome:
+      'Under a finished answer, each Studio Help section the run read and Help still has is a row named by its heading in the editor’s language, which opens Studio Help at that heading, focus back on the row as it closes and the chat where it was; the place a section is about is offered once per answer, as Help’s own button with its checks (Welcome’s guide on Welcome, Import or Saved versions in a project), and a read-only project, View as or a live session says why in its place while the row stays readable. Nothing is chosen, imported or asked of the model; a project’s citations are kept with its conversation and its forks, and a reference that is malformed, forged in Markdown or gone from Help after an update shows nothing',
+    scenario: 'no theme, then a data-only theme · local model (scripted)',
+    proof: [
+      {
+        test: 'tests/e2e/no-themes.mjs',
+        kind: 'e2e',
+        step: 'each Welcome answer cites the section it was given from: it opens Help there, and Welcome’s guide at WordPress'
+      },
+      {
+        test: 'tests/e2e/no-themes.mjs',
+        kind: 'e2e',
+        step: 'asked in a project how to import from WordPress, the answer cites Help, which opens there, and Import at WordPress'
+      },
+      {
+        test: 'tests/e2e/no-themes.mjs',
+        kind: 'e2e',
+        step: 'the project answer’s source is kept with the conversation: reopened, it opens Help and Import again, asking nothing'
+      },
+      { test: 'tests/unit/help-sources-browser.test.ts', kind: 'unit' },
+      { test: 'tests/unit/help-tools.test.ts', kind: 'unit' },
+      { test: 'tests/unit/conversations.test.ts', kind: 'unit' }
     ]
   },
   {

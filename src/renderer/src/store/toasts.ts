@@ -146,6 +146,12 @@ export function toast(text: string, kind: Toast['kind'] = 'info', action?: Toast
   toastWithId(text, kind, action, stays);
 }
 
+export function toastAiBusy(text: string, action?: Toast['action']): void {
+  setState({
+    toasts: [...getState().toasts.filter((t) => !t.aiBusy), { id: ++toastId, text, kind: 'error', action, aiBusy: true }]
+  });
+}
+
 /** A toast, as `toast` shows it, with the id that dismisses it. */
 export function toastWithId(text: string, kind: Toast['kind'] = 'info', action?: Toast['action'], stays = false, history = false): number {
   const id = ++toastId;

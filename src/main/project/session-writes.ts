@@ -11,7 +11,7 @@ import { dirname, join, relative as relativePath, resolve as resolvePath } from 
 import { type ComponentDefinition, type ProjectState, SCHEMA_VERSION } from '@shared/types';
 import type { ApplyResult } from '@shared/ops';
 import type { PackageUsage, SavedCopy } from '@shared/api';
-import { frozen } from '@engine/draft';
+import { frozen } from '@shared/frozen';
 import { packsGeneration, themePinProblem } from '@catalogue/index';
 import { askedBranch } from './asked-branch';
 import type { WriteFailure } from './save-error';
@@ -41,9 +41,7 @@ import { isRssPath } from '@generator/rss';
 import { HOST_REDIRECTS_FILE, HTACCESS_FILE, VERCEL_CONFIG_FILE, yieldsToOwnFile } from '@generator/host-redirects';
 import {
   atomicWrite,
-  eachAtMost,
   ensureDir,
-  ensureParents,
   pathExists,
   FolderPass,
   inBatches,
@@ -64,7 +62,8 @@ import {
   syncDir,
   syncStaged,
   toJson,
-  WRITES_AT_ONCE,
+  type NewFile,
+  writeNewFiles,
   WriteRefused
 } from './fsutil';
 import { designAt, textOfBytes } from './edited-design';
@@ -84,7 +83,8 @@ import {
 } from './documents';
 import { perf, timed } from '../perf';
 import { type Published, recordReopen, type ReopenMemo, reopenPublished } from './reopen-record';
-import { absent, handleStamp, isMissing, lookAt, readFileAt, readTextAt, stampOf, statTrusted } from './stable-read';
+import { absent, handleStamp, isMissing, lookAt, readFileAt, readTextAt, sameStamp, stampOf, statTrusted } from './stable-read';
+import type { OwnList } from './own-list';
 import { foldName } from './snapshot-inventory';
 import type {
   ActiveRunInfo,
@@ -101,6 +101,7 @@ import type {
   SessionEvent
 } from './session-types';
 import {
+  HISTORY_RETURNED,
   DiskConflictError,
   EntryArrivedError,
   GuardRefusal,
@@ -221,7 +222,7 @@ export interface WritesHost {
   arrivingUnknown: boolean | null;
   designPuts: number;
   failedSave: { label: string; message: string } | null;
-  finishSave: (documents: StagedWrite[], files: Array<{ path: string; data: string }>) => Promise<void>;
+  finishSave: (documents: StagedWrite[], files: Array<{ path: string; data: string; still?: () => Promise<boolean> }>) => Promise<void>;
   gcCountdown: number;
   generate: (state: ProjectState, instrument: boolean, today?: string, at?: number) => Map<string, string>;
   generated: GeneratedManifest;
@@ -299,7 +300,6 @@ export interface WritesHost {
   runMarker: (before: Map<string, string>, docs: Map<string, string>) => Promise<{ marker: RunMarker; written: ActiveRunInfo['written'] }>;
   saveCopy: (path: string, kind: Conflict['kind'], side: SavedCopy['side'], bytes: string | Buffer | null) => Promise<void>;
   savedCopies: SavedCopy[];
-  savedRevision: number;
   seenHash: (abs: string, looked?: Looked) => Promise<string | undefined>;
   readonly seenOnDisk: Map<string, { stamp: string; hash: string; written?: true }>;
   serialize: <T>(fn: () => Promise<T>, writes?: boolean) => Promise<T>;
@@ -308,10 +308,13 @@ export interface WritesHost {
   state: ProjectState;
   stillOwner: () => Promise<boolean>;
   storeBlobs: (blobs: Map<string, string>) => Promise<void>;
-  /** History's file could not be read as the project opened (#6424): a change never writes it. */
-  readonly historyUnread: boolean;
+  /** History's list, in a session that opened without one (#6424). */
+  readonly ownList: OwnList | null;
+  listStillOwn: () => Promise<boolean>;
   /** The revision History's file was written at as the session last read or wrote it (#6532). */
-  listedRevision: number;
+  listedRevision: number | null;
+  readonly docsAtReturn: ReadonlyMap<string, string> | null;
+  keepAtReturn: () => void;
   sweepSoon: () => void;
   unloadedEdit: (skip: Set<string>) => Promise<string | null>;
   unsettled: boolean;
@@ -328,24 +331,30 @@ export interface WritesHost {
 
 export async function writeAllDocs(session: WritesHost) {
   session.docs = stateToDocs(session.state);
-  // In the order they were always written, but for the pages and component definitions, which need nothing of each
-  // other: the manifest, which says the folder holds a project, then the documents every page and component is
-  // read with (the site, its tokens, its library and its theme's lock), one after another; then the pages and
-  // components a few at a time, each as durably, into folders made first; then the rest one after another (each
-  // collection's settings before its entries, a component's code after its definition).
-  const docs = [...session.docs];
-  const together = ([path]: [string, string]) => path.startsWith(`${DOC_DIR}/pages/`) || path.startsWith(`${DOC_DIR}/components/`);
-  const first = docs.findIndex(together);
-  const at = first < 0 ? docs.length : first;
-  const batch = docs.slice(at).filter(together);
-  const after = docs.slice(at).filter((d) => !together(d));
-  for (const [path, content] of docs.slice(0, at)) await atomicWrite(safeJoin(session.dir, path), content);
-  await ensureParents(
-    session.dir,
-    batch.map(([path]) => path)
-  );
-  await eachAtMost(WRITES_AT_ONCE, batch, ([path, content]) => atomicWrite(safeJoin(session.dir, path), content));
-  for (const [path, content] of after) await atomicWrite(safeJoin(session.dir, path), content);
+  // The manifest and core documents one after another. All page and component definitions must be
+  // in place before code or collections, and each collection’s settings before any of its entries.
+  const definitions: NewFile[] = [];
+  const rest: NewFile[] = [];
+  for (const [path, content] of session.docs) {
+    if (path.startsWith(`${DOC_DIR}/pages/`) || path.startsWith(`${DOC_DIR}/components/`)) definitions.push({ path, content });
+    else if (definitions.length) rest.push({ path, content });
+    else await atomicWrite(safeJoin(session.dir, path), content);
+  }
+  await writeNewFiles(session.dir, definitions);
+  // stateToDocs lists a collection’s entries together, immediately after its settings.
+  const entries: NewFile[] = [];
+  for (const file of rest) {
+    if (collectionPathOf(file.path)?.entryId !== undefined) {
+      entries.push(file);
+      continue;
+    }
+    if (entries.length) {
+      await writeNewFiles(session.dir, entries);
+      entries.length = 0;
+    }
+    await atomicWrite(safeJoin(session.dir, file.path), file.content);
+  }
+  if (entries.length) await writeNewFiles(session.dir, entries);
 }
 
 /**
@@ -626,9 +635,6 @@ export async function writeState(session: WritesHost, next: ProjectState, opts: 
     planned = { ...planned, history: rest };
   } else if (planned && holder && planned.history.holder !== holder) planned = { ...planned, history: { ...planned.history, holder } };
   const journaled = !!(writes.length || deletes.length || planned || opts.runFiles?.length);
-  // History's file as the change leaves it: never written over one that could not be read as the project opened
-  // (#6424), which may hold every earlier step. The change's step is kept in memory then, its revision recorded alone.
-  const listed = planned && !session.historyUnread ? planned.history : null;
   // A guard (CommitOptions.guard) is asked now, and again as the journal is about to take its place: the last moment
   // the change can be turned away whole, with nothing of it on disk but its blobs.
   const guard = opts.guard;
@@ -744,6 +750,8 @@ export async function writeState(session: WritesHost, next: ProjectState, opts: 
         // The run's History step is taken: it goes on from the project the step leaves, with nothing of its own yet.
         if (opts.checkpointRun && session.activeRun?.id === opts.checkpointRun)
           session.activeRun = { ...session.runCheckpoint(opts.checkpointRun, session.activeRun.conversationId), stepped: true };
+        // A list found back meanwhile (by the preview, say) kept the run's checkpoint from before these.
+        if (session.docsAtReturn) session.keepAtReturn();
         return session.publishGenerated(false, generated);
       });
       // The project files it moves with them, once the documents are in place: a crash from here on finishes them. An
@@ -780,15 +788,28 @@ export async function writeState(session: WritesHost, next: ProjectState, opts: 
       // versions, History and revision to take their places and the journal to go; a failure to finish them still
       // says the project must be reopened. One with no journal has only its revision to record, so that comes first.
       if (journaled) announce();
+      const listed = planned ? historyText(planned.history, session.revision) : null;
+      if (listed !== null) session.ownList?.writing(listed);
       await session.finishSave(staged, [
         ...session.blobWrites(blobs),
         // A change that records History records its revision there (HistoryFile.revision): one file and folder fewer to flush.
-        ...(listed ? [{ path: session.local('history', 'history.json'), data: historyText(listed, session.revision) }] : []),
+        // Not over a list that came back since the save began (#6424): the change stands, its revision recorded alone.
+        ...(listed !== null
+          ? [
+              {
+                path: session.local('history', 'history.json'),
+                data: listed,
+                ...(session.ownList ? { still: () => listStillTaken(session, planned!.history) } : {})
+              }
+            ]
+          : []),
         ...(runMarker ? [{ path: session.local('sessions', 'active-run.json'), data: toJson(runMarker) }] : []),
-        ...(listed ? [] : [{ path: session.local('state.json'), data: toJson({ revision: session.revision }) }])
+        ...(listed !== null && !session.ownList
+          ? []
+          : [{ path: session.local('state.json'), data: toJson({ revision: session.revision }) }])
       ]);
-      session.savedRevision = session.revision;
-      if (listed) session.listedRevision = session.revision;
+      // Read-only since, a list came back and this one was never written.
+      if (listed !== null && !session.readOnly) session.listedRevision = session.revision;
       if (!journaled) announce();
     } finally {
       await Promise.all(staged.map((f) => f.discard()));
@@ -844,16 +865,32 @@ export async function placeJournal(session: WritesHost, j: Omit<Journal, 'schema
 /**
  * The end of a save, once the preview has its update: the versions its journal carries, the History that names them
  * and the revision (`files`, flushed together) take their places after the documents (`documents`, in place already),
- * then every folder a file of the save was renamed in is flushed, together, before its journal goes.
+ * then every folder a file of the save was renamed in is flushed, together, before its journal goes. A file with a
+ * `still` that says no as it is about to take its place is left out.
  */
-export async function finishSave(session: WritesHost, documents: StagedWrite[], files: Array<{ path: string; data: string }>) {
+export async function finishSave(
+  session: WritesHost,
+  documents: StagedWrite[],
+  files: Array<{ path: string; data: string; still?: () => Promise<boolean> }>
+) {
   const staged = await stageWrites(files);
   try {
-    for (const f of staged) await f.replace();
+    for (const [i, f] of staged.entries()) await f.replace(files[i].still);
     await syncStaged([...documents, ...staged]);
   } finally {
     await Promise.all(staged.map((f) => f.discard()));
   }
+}
+
+/**
+ * Whether a save's History may take its place (listStillOwn). Where a list came back and the save has note changes still to
+ * make (#2000), which are in no other file, the save is left unfinished instead: the next opening takes them from its
+ * journal into that list (putHistory, session-conflicts.ts).
+ */
+async function listStillTaken(session: WritesHost, history: HistoryFile): Promise<boolean> {
+  if (await session.listStillOwn()) return true;
+  if (history.notesPending?.length) throw new Error(HISTORY_RETURNED);
+  return false;
 }
 
 export async function writeJournal(
@@ -869,12 +906,12 @@ export async function writeJournal(
   );
 }
 
-/** A journal as written: one that History couldn't be read for (#6424) never has its History installed by recovery. */
+/** A journal as written: in a session that opened without History's file (#6424), it names the lists that are its own. */
 function journalText(session: WritesHost, j: Omit<Journal, 'schemaVersion'>): string {
   return toJson({
     schemaVersion: SCHEMA_VERSION,
     ...j,
-    ...(j.history && session.historyUnread ? { historyHeld: true as const } : {})
+    ...(j.history && session.ownList ? { ownLists: session.ownList.hashes } : {})
   } satisfies Journal);
 }
 
@@ -1094,7 +1131,7 @@ export async function readHash(
     // The path still reaches the file that was read, and its stat did not change meanwhile. Where a path's stat and a
     // handle's are taken the same way (everywhere but Windows), they must name the same file too.
     const after = await lookAt(abs);
-    if ((await handleStamp(abs)) !== read.stamp || typeof after === 'string' || stampOf(after) !== stampOf(before)) continue;
+    if ((await handleStamp(abs)) !== read.stamp || typeof after === 'string' || !sameStamp(after, before)) continue;
     if (process.platform !== 'win32' && stampOf(before) !== read.stamp) continue;
     const hash = sha(read.bytes);
     perf.count('files.hashed');
@@ -1531,11 +1568,7 @@ export async function publishGeneratedNow(session: WritesHost, initial: boolean,
     // A new project's first publication, into the folder it was made in: nothing of anyone's can be in the way and
     // no preview watches it, so its files are written a few at a time, each as durably, into folders made first.
     for (const f of plan) session.seenOnDisk.delete(safeJoin(session.dir, f.path));
-    await ensureParents(
-      session.dir,
-      plan.map((f) => f.path)
-    );
-    await eachAtMost(WRITES_AT_ONCE, plan, (f) => atomicWrite(safeJoin(session.dir, f.path), f.content, { within: session.dir }));
+    await writeNewFiles(session.dir, plan);
     for (const f of plan) {
       changedFiles.push(f.path);
       session.landing?.add(f.path);
@@ -1543,9 +1576,9 @@ export async function publishGeneratedNow(session: WritesHost, initial: boolean,
   }
   try {
     for (const [i, { path, content, hash: h, stamp }] of (initial ? [] : plan).entries()) {
-      // Checked again on its own, just before it is replaced: the pass that found it changed only looked.
-      const abs = safeJoin(session.dir, path);
-      session.seenOnDisk.delete(abs);
+      // Forget the staged path in memory. Before any disk access the replacement checks it afresh below.
+      const write = staged[i];
+      session.seenOnDisk.delete(isStaged(write) ? write.path : safeJoin(session.dir, path));
       let theirs = false;
       /** Saved by someone else since the check above: not a path the next publication would find blocked again. */
       let raced = false;
@@ -1554,11 +1587,10 @@ export async function publishGeneratedNow(session: WritesHost, initial: boolean,
       // Checked again once the new file is ready, just before it takes the path: a file that changed since it was
       // looked at (saved by an editor meanwhile, say) is decided again on what is there now.
       const replace = async () => {
-        // And once more as the new file is about to take its path: a folder swapped for a link while it was being
-        // written is refused, never written through.
-        safeJoin(session.dir, path);
-        if (initial) return true;
-        const now = await lookAt(abs);
+        // Check every component again before each rename, retries included. On an ordinary path this
+        // very check saw the file's stamp or its absence. Follow a link or an uncertain result separately.
+        const { abs, st } = safeJoinLooking(session.dir, path);
+        const now = st === undefined ? await lookAt(abs) : (st ?? 'missing');
         if ((now === 'missing' ? null : now === 'failed' ? UNREADABLE : stampOf(now)) === stamp) return true;
         const { hash: there } = await session.readHash(abs);
         if (there === h) return false;
@@ -1575,14 +1607,15 @@ export async function publishGeneratedNow(session: WritesHost, initial: boolean,
       let written = false;
       // Its folder removed since its new version was staged there: written again from the start, as it always was.
       const again = (e: unknown) =>
-        codeOf(e) === 'ENOENT' ? atomicWrite(abs, content, { beforeReplace: replace, within: session.dir }) : Promise.reject(e);
+        codeOf(e) === 'ENOENT'
+          ? atomicWrite(safeJoin(session.dir, path), content, { beforeReplace: replace, within: session.dir })
+          : Promise.reject(e);
       try {
-        const write = staged[i];
         written = await (isStaged(write) ? write.replace(replace).catch(again) : again(write.error));
       } catch (e) {
         // A folder on the way that is now a file, a file that cannot be replaced as it is, or one saved outside the app
         // while its rename waited to be tried again: what is in the way is someone else's, never a reason to stop.
-        if (initial || !(e instanceof RenameConflict || e instanceof WriteRefused || ['ENOTDIR', 'EEXIST'].includes(codeOf(e)))) throw e;
+        if (!(e instanceof RenameConflict || e instanceof WriteRefused || ['ENOTDIR', 'EEXIST'].includes(codeOf(e)))) throw e;
         theirs = true;
         // Found only now, after the pages this publication serves were planned: owed to the next, as a race is.
         if (e instanceof RenameConflict || e instanceof WriteRefused) raced = true;
@@ -2046,5 +2079,4 @@ export async function saveLocalState(session: WritesHost) {
 
 export async function writeRevision(session: WritesHost, revision: number) {
   await atomicWrite(session.local('state.json'), toJson({ revision }));
-  session.savedRevision = revision;
 }

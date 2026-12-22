@@ -110,6 +110,24 @@
   .pages-panel .panel-head {
     gap: 2px;
   }
+  /* With a contribution waiting for review, the title row has no room for the badge's words beside the 15px title and
+     Add page (#6827), with wider system type especially: the badge shows its count, and in a narrow sidebar Add page
+     its +. Each still says its whole name to a screen reader, and the badge's tooltip says it too. Should the row still
+     run short, the title gives way, with an ellipsis, before anything is pushed past the panel's edge. */
+  .pages-panel .panel-head .review-badge-word,
+  .side-panel.narrow .pages-panel .panel-head:has(.review-badge) .pages-head-add-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .pages-panel .panel-head h3 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .pages-panel .panel-head > .btn,
   .side-panel.narrow .pages-panel .panel-head > .btn {
     font-size: 12px;
@@ -125,6 +143,23 @@
   /* The header's buttons sit against the panel edge, so their focus ring is drawn inside them. */
   .pages-panel .panel-head :is(.btn, .icon-btn):focus-visible {
     outline-offset: -2px;
+  }
+  /* Find's field is on the panel's 14px edge, the title's and the list's (#6827): the band reserves the list's scrollbar
+     gutter (as Layers' footer and Assets' search do) and takes the list's own inset, so the field's edges are the
+     list's edges at every width, with or without a scrollbar to make room for. With subpages in the site the list's
+     chevron lane starts on that edge too, and the top-level rows' boxes past it. The band clips, so its padding keeps the
+     field's focus ring (2px, 2px out) inside it; its negative top margin leaves the field where it was. */
+  .pages-find-band {
+    flex: none;
+    overflow: hidden;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    margin-block-start: -4px;
+    padding-block: 4px 6px;
+    padding-inline: 14px;
+  }
+  .pages-find-band > .search.pages-find {
+    margin: 0;
   }
   .pages-find.has-query .input {
     padding-inline-end: 30px;
@@ -143,7 +178,7 @@
   }
   /* While finding, how much of the site is showing (the live region says it too). */
   .pages-find-count {
-    margin: 5px 12px 2px;
+    margin: 5px 14px 2px;
     font-size: 12px;
     line-height: 16px;
     color: var(--text-3);
@@ -182,14 +217,15 @@
   /* Once the list is scrolled under Find, a hairline at the top of the body says rows run on under it (as a scrolled
      modal's header does); its edge is always there, transparent at rest, so nothing shifts. Without Find the header's
      own divider says it. */
-  .pages-panel:has(> .pages-find) > .panel-body {
+  .pages-panel:has(> .pages-find-band) > .panel-body {
     border-top: 1px solid transparent;
   }
-  .pages-panel:has(> .pages-find) > .panel-body.scrolled {
+  .pages-panel:has(> .pages-find-band) > .panel-body.scrolled {
     border-top-color: var(--border);
   }
   .pages-list.list {
     gap: 2px;
+    padding-inline: 14px;
   }
   .pages-list.list[hidden] {
     display: none;
@@ -738,21 +774,24 @@
     height: 14px;
     flex: none;
   }
-  /* The Add page form opens at the top, under the button that opened it, and says where the page will go. */
+  /* The Add page form opens at the top, under the button that opened it. Under the title it shows the page as Pages
+     will list it, among the pages around it, with its address under that: what the click makes and where, in one
+     look. Then the choices, each a label over its control so they line up: where it goes, what it starts with (a
+     picture of the layout's sections, as Insert draws a pattern), and the menus that link to it. */
   .pages-add-form {
     display: flex;
     flex-direction: column;
     gap: 7px;
     margin: 2px 6px 8px;
-    padding: 8px;
+    padding: 10px 10px 0;
     border-radius: var(--r-md);
     background: var(--panel-2);
     border: 1px solid var(--border);
     scroll-margin: 8px;
   }
   .pages-add-heading {
-    padding: 0 2px;
     font-size: 12px;
+    line-height: 16px;
     font-weight: 600;
     color: var(--text-2);
   }
@@ -760,40 +799,140 @@
     height: 30px;
     padding: 0 9px;
   }
-  .pages-add-route {
+  /* The new page among its neighbours, drawn as Insert's placement map draws a new section: the pages around it
+     quiet, the new one on the accent's tint with a plus. A page inside another sits one step in, under its row. */
+  .pages-add-place {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    margin-top: 2px;
+    padding: 4px;
+    border-radius: var(--r-sm);
+    background: var(--panel);
+    border: 1px solid var(--border);
     font-size: 12px;
     line-height: 16px;
+    user-select: none;
+  }
+  .pages-add-place > span {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    min-height: 22px;
+    padding: 3px 6px;
+    min-width: 0;
+  }
+  .pages-add-place > .in {
+    padding-inline-start: 22px;
+  }
+  .pages-add-place svg {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    margin-top: 1px;
+  }
+  .pages-add-place .ctx {
     color: var(--text-3);
+  }
+  .pages-add-place .ctx > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* Where the page goes, said over the rows that show it. */
+  .pages-add-place > .cap {
+    display: block;
     overflow-wrap: anywhere;
-    padding: 0 2px;
-  }
-  .pages-add-route .value {
-    color: var(--text);
-    font-weight: 500;
-  }
-  .pages-add-route .value.empty {
+    min-height: 0;
+    padding: 1px 6px 3px;
+    font-weight: 600;
     color: var(--text-3);
-    font-weight: 400;
   }
+  .pages-add-place .new {
+    border-radius: var(--r-xs);
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-weight: 600;
+  }
+  .pages-add-place .new svg {
+    stroke-width: 2.5;
+  }
+  .pages-add-place .new-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .pages-add-place .title.empty {
+    font-weight: 400;
+    font-style: italic;
+  }
+  /* The new row's address, under its title as a row in the list carries it: the section's folders quieter than the
+     page's own part, and the number added to a taken address marked where it sits. */
+  .pages-add-place .route {
+    display: block;
+    font-weight: 400;
+    color: var(--text-3);
+  }
+  .pages-add-place .route .value {
+    color: var(--text-2);
+  }
+  .pages-add-place .route .value .dir {
+    color: var(--text-3);
+  }
+  .pages-add-place .route .value.empty {
+    font-style: italic;
+    color: var(--text-3);
+  }
+  .pages-add-place .added {
+    padding: 0 2px;
+    margin-inline: 1px;
+    border-radius: var(--r-xs);
+    background: var(--panel);
+    box-shadow: inset 0 0 0 1px var(--accent);
+    font-weight: 700;
+  }
+  .pages-add-taken {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin-top: -2px;
+    font-size: 12px;
+    line-height: 17px;
+    color: var(--text-2);
+    overflow-wrap: anywhere;
+  }
+  .pages-add-taken svg {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    margin-top: 1.5px;
+    color: var(--text-2);
+  }
+  .pages-add-taken b {
+    font-weight: 500;
+    color: var(--text);
+  }
+  /* Each choice: its label over its control, full width, so the controls line up whatever the label. */
   .pages-add-field {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    gap: 4px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 2px;
     font-size: 12px;
     color: var(--text-2);
-    padding: 0 2px;
+  }
+  .pages-add-form .label {
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    color: var(--text-2);
   }
   .pages-add-field :is(.input, .select) {
     min-width: 0;
+    width: 100%;
     height: 28px;
   }
-  .pages-add-field.stack {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 3px;
-  }
-  .pages-add-field .note {
-    grid-column: 1 / -1;
+  .pages-add-form .note {
     font-size: 12px;
     line-height: 16px;
     color: var(--text-3);
@@ -801,15 +940,69 @@
   .pages-add-field .note.error {
     color: var(--red);
   }
+  /* What the page starts with: the layout's sections pictured small, beside what it is for. */
+  .pages-add-starter {
+    display: grid;
+    grid-template-columns: 88px minmax(0, 1fr);
+    align-items: start;
+    gap: 9px;
+    margin-top: 2px;
+  }
+  /* At the picture's own proportions (SectionPicture composes its sections at 16:10). */
+  .pages-add-sample {
+    display: block;
+    width: 88px;
+    overflow: hidden;
+    border-radius: var(--r-xs);
+    box-shadow: 0 0 0 1px var(--border-strong);
+  }
+  /* Blank: an empty page of the same size, its edge dashed. */
+  .pages-add-sample.blank {
+    aspect-ratio: 16 / 10;
+    box-shadow: none;
+    border: 1px dashed var(--border-control);
+    background: var(--panel);
+  }
+  /* Whether the page starts as a draft, spaced as the menu choices under it are. */
+  .pages-add-draft {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  /* The menus that will link to the page, under one heading: each says where its link goes. */
+  .pages-add-menus {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    margin: 4px 0 0;
+    padding: 0;
+    border: 0;
+  }
+  .pages-add-menus legend {
+    padding: 0;
+    margin-bottom: 2px;
+  }
+  .pages-add-menus .note {
+    padding-inline-start: 24px;
+  }
   .pages-add-check {
     display: flex;
     align-items: flex-start;
     gap: 8px;
     min-height: 24px;
-    padding: 4px 2px 0;
+    padding: 4px 0 0;
     font-size: 12px;
     line-height: 16px;
-    color: var(--text-2);
+    color: var(--text);
+  }
+  /* What a checkbox means, under its words: where the header menu's link goes, or what starting as a draft does. */
+  :is(.pages-add-draft, .pages-add-menus) .where {
+    overflow-wrap: anywhere;
+    padding-inline-start: 24px;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--text-3);
   }
   /* Under the footer checkbox it belongs to, level with that checkbox's words. */
   .pages-add-group {
@@ -819,10 +1012,48 @@
     gap: 8px;
     padding-inline-start: 24px;
   }
+  /* The actions close the card, on its own ground. In a short window, where the form runs past the list's bottom
+     edge, they stay at that edge as the form scrolls under them, so Add page is always in reach. */
   .pages-add-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+    margin: 3px -10px 0;
+    padding: 9px 10px 10px;
+    border-top: 1px solid var(--border);
+    border-radius: 0 0 var(--r-md) var(--r-md);
+    background: var(--panel-2);
+    container-type: scroll-state;
+  }
+  /* What the click adds to the menus, shown only while the actions are stuck over the choices that say it. */
+  .pages-add-sum {
+    display: none;
+    flex-basis: 100%;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--text-2);
+  }
+  /* A 24px target around the link's one line of text, without making the line taller. */
+  .pages-add-sum .link-btn {
+    display: inline-block;
+    min-height: 24px;
+    margin-block: -4px;
+    padding-inline: 2px;
+    margin-inline: -2px;
+    line-height: 24px;
+  }
+  @container scroll-state(stuck: bottom) {
+    .pages-add-sum {
+      display: block;
+    }
+  }
+  /* Focus moved to a field the stuck actions would cover is scrolled clear of them: room for the row at its tallest, its
+     summary on two lines at the narrowest sidebar, and the focus ring. */
+  .panel-body:has(> .pages-add-form) {
+    scroll-padding-block-end: 104px;
   }
   .pages-order-note {
     display: flex;
@@ -855,7 +1086,6 @@
   @container pages (max-width: 232px) {
     .pages-panel .pages-list {
       --pages-indent: 16px;
-      padding-inline: 4px;
     }
     /* A title takes up to two lines here rather than ending in an ellipsis after a few letters; the … stays on the
        first. Past two lines it is cut, and the row's card has the rest. */
@@ -899,10 +1129,6 @@
     .pages-panel .pages-list .page-language.head {
       margin-top: 2px;
     }
-    .pages-add-field {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 3px;
-    }
   }
 
   /* The groups under the pages (Collections, the Shopify storefront; PagesGroup.tsx) make pages but are not pages, so
@@ -931,8 +1157,53 @@
   .pages-group-head {
     margin: 0;
   }
+  /* The bar reaches the panel's edge through the list's scrollbar gutter (PagesGutter in PagesPanel.tsx): a scroller's
+     content stops at its gutter, so the rest of each bar is a band behind the list, in the gutter's column, that the
+     list's own scroll timeline moves with it. The list is positioned, after the bands, so it paints over them: its clear
+     track lets the band show and its thumb stays on top. The band repeats the bar: the section's rule (not when a folded
+     group above already ends with one), the bar's fill and its rule. */
+  .pages-panel {
+    position: relative;
+    timeline-scope: --pages-scroll;
+  }
+  .pages-panel > .panel-body {
+    position: relative;
+    scroll-timeline: --pages-scroll y;
+  }
+  .pages-gutter {
+    position: absolute;
+    inset-inline-end: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .pages-gutter-band {
+    position: absolute;
+    inset-inline: 0;
+    background:
+      linear-gradient(var(--border), var(--border)) 0 100% / 100% 1px no-repeat,
+      var(--band-fill, var(--panel-2));
+    background-clip: padding-box;
+  }
+  .pages-gutter-band.ruled {
+    border-top: 1px solid var(--border);
+  }
+  @keyframes pages-gutter-follow {
+    to {
+      transform: translateY(calc(-1 * var(--pages-scroll-max)));
+    }
+  }
+  .pages-panel:has([data-group='collections'] .pages-group-toggle:hover) .pages-gutter-band[data-group='collections'],
+  .pages-panel:has([data-group='storefront'] .pages-group-toggle:hover) .pages-gutter-band[data-group='storefront'] {
+    --band-fill: var(--hover);
+  }
+  /* Forced colours draw the bar as a system button with its own edges; the band, all fills, stands down. */
+  @media (forced-colors: active) {
+    .pages-gutter {
+      display: none;
+    }
+  }
   .pages-group-body {
-    padding: 4px 6px 10px;
+    padding: 4px 14px 10px;
   }
   .pages-group-toggle {
     display: flex;

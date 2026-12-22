@@ -508,6 +508,52 @@ describe('managing conversations (#235)', () => {
     expect(Date.parse(list[0].updatedAt)).toBeGreaterThan(Date.parse('2026-11-24T00:00:00.000Z'));
   });
 
+  it('reads back only valid, bounded Help sources from a stored answer, and a fork keeps them (#5815)', async () => {
+    const env = await setup();
+    const c = thread('c_helpsrc', [['How do I import my old site from WordPress?', '2026-11-20T09:00:00.000Z']]);
+    const answer = c.messages[1];
+    answer.result!.helpSources = [
+      { ref: 'importing.wordpress#existing-project' },
+      { ref: 'importing.wordpress#existing-project' },
+      { ref: 'javascript:alert(1)' },
+      { ref: 'help:importing.wordpress' },
+      'importing.wordpress',
+      { ref: 'x'.repeat(300) },
+      { ref: 'history.versions#saved-versions', label: 'Open anything' },
+      { ref: 'importing.wordpress' },
+      { ref: 'editing.first-edits' }
+    ] as never;
+    const other = thread('c_helpbad', [['What is Studio?', '2026-11-21T09:00:00.000Z']]);
+    other.messages[1].result!.helpSources = { ref: 'importing.wordpress' } as never;
+    // Only an assistant's answer cites Help, whatever role a message claims.
+    Object.assign(other.messages[0], {
+      role: 'tool',
+      result: {
+        status: 'completed',
+        summary: '',
+        changes: [],
+        validation: [],
+        canUndo: false,
+        helpSources: [{ ref: 'importing.wordpress' }]
+      }
+    });
+    env.write(c);
+    env.write(other);
+    const opened = await env.orch.openConversation('c_helpsrc');
+    const cited = [
+      { ref: 'importing.wordpress#existing-project' },
+      { ref: 'history.versions#saved-versions' },
+      { ref: 'importing.wordpress' }
+    ];
+    expect(opened.messages[1].result?.helpSources).toEqual(cited);
+    const fork = await env.orch.forkConversation('c_helpsrc', { throughMessageId: answer.id });
+    expect(fork.messages.at(-1)?.result?.helpSources).toEqual(cited);
+    expect(env.stored(fork.id).messages.at(-1)?.result?.helpSources).toEqual(cited);
+    const bad = await env.orch.openConversation('c_helpbad');
+    expect(bad.messages[1].result).not.toHaveProperty('helpSources');
+    expect(bad.messages[0].result).not.toHaveProperty('helpSources');
+  });
+
   it('names a new conversation by its first request, cut at a word', async () => {
     const env = await setup();
     const id = await env.ask('Write a homepage design brief for a ceramics studio that sells online and runs weekend workshops');
@@ -1205,7 +1251,7 @@ describe('reading a conversation by its ID (#1123)', () => {
     const read = await env.orch.readConversation(id);
     expect(said(read.conversation)).toEqual(['user: Write an About page', 'assistant: Done.']);
     expect(read.conversation.title).toBe('Write an About page');
-    expect(read.runs).toEqual([{ runId: r.runId, status: 'running', mode: 'edit', conversationId: id }]);
+    expect(read.runs).toEqual([{ runId: r.runId, status: 'running', mode: 'edit', conversationId: id, workingSince: expect.any(Number) }]);
     // Nothing was opened, and what was read is a copy: changing it changes nothing in main.
     expect(env.orch.conversation?.id).toBe(other);
     read.conversation.messages[1].text = 'Changed';
@@ -1301,6 +1347,7 @@ describe('runLabel', () => {
     expect(runLabel('a', { status: 'running', conversationId: 'a' })).toBe('Working');
     expect(runLabel('a', { status: 'awaiting-input', conversationId: 'a' })).toBe('Needs your answer');
     expect(runLabel('a', { status: 'stopping', conversationId: 'a' })).toBe('Stopping');
+    expect(runLabel('a', { status: 'validating', conversationId: 'a', keeping: true })).toBe('Stopping');
     expect(runLabel('b', { status: 'running', conversationId: 'a' })).toBeNull();
     expect(runLabel('a', { status: null, conversationId: null })).toBeNull();
     // Waiting its turn (#5169), with its place in line when known.
@@ -2037,9 +2084,8 @@ describe('forking a conversation (#5166)', () => {
         /no longer kept/
       );
       expect((await env.orch.loadConversations()).list.map((c) => c.id)).toEqual(await before);
-      // No branch was recorded for it (no History was written at all).
-      const historyFile = join(env.dir, '.siteorigin', 'history', 'history.json');
-      expect(existsSync(historyFile) ? (history(env.dir).branches ?? {}) : {}).toEqual({});
+      // The new project's History still names no branch.
+      expect(history(env.dir).branches).toBeUndefined();
       // The latest reply always can.
       const latest = await env.orch.forkConversation('c_parent', { throughMessageId: 'm_c_parenta2', requireDesign: true });
       expect(latest.designState?.baseStateRef).toMatch(/^[a-f0-9]{64}$/);
@@ -2131,7 +2177,7 @@ describe('forking a conversation (#5166)', () => {
       const release = hold(env.orch);
       const forking = env.orch.forkConversation('c_parent', undefined, () => current);
       // The parent, open in the editor, became a branch as the fork was asked for.
-      await until(() => existsSync(join(env.dir, '.siteorigin', 'history', 'history.json')), 'the parent to become a branch');
+      await until(() => !!history(env.dir).branches?.c_parent, 'the parent to become a branch');
       expect(Object.keys(history(env.dir).branches!)).toEqual(['c_parent']);
       current = false;
       release();

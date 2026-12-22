@@ -11,7 +11,7 @@ import type {
   PropSchema
 } from '@shared/types';
 import { propBindingValue } from '@shared/bindings';
-import { ENTRY_QUERY_PROPS, entryQuery, feedLimit, feedRows, placedQuery, rowsShownAbove } from '@shared/entry-feed';
+import { choosesEntries, ENTRY_QUERY_PROPS, entryQuery, feedLimit, feedRows, placedQuery, rowsShownAbove } from '@shared/entry-feed';
 import { isBinding, isEntryBinding, refKey } from '@shared/types';
 import { displayName, enclosingRepeatProp, findParent, isEmptyLayout } from '@engine/tree';
 import { definitionRole } from '@engine/insert-role';
@@ -27,11 +27,10 @@ import { entryNeighbours, materializeTemplate } from '@generator/entry-template'
 import { connectedListItems } from '@generator/collection-loops';
 import { normalizeConnection } from '@shared/collection-rows';
 import { PREVIEW_NODE_ID, previewCtx } from '@shared/component-preview';
-import { layerLabel } from '@shared/layers';
 import { keepTemplateValid, type TemplateMode } from '@shared/template-view';
 import type { DefinitionMode } from '@shared/studio';
 import { codeTextField, codeTextValue, parseCodeText } from '@shared/code-text';
-import { codePartIsLink } from '@generator/checks';
+import { codePartIsLink } from './component-tag';
 
 export interface BridgeDesc {
   ctx: string;
@@ -229,19 +228,24 @@ export function placedFeedRows(
     const shown = sample?.entryId ? sampleQuery(state, owner.id, sample.entryId, sample.nodeId, properties) : undefined;
     if (shown) {
       const here = { ...entry, entryId: sample!.entryId! };
-      const tree = query.skipShown ? sampleTree(state, owner.id, here.entryId) : undefined;
+      // As the page reads it: a choice to leave out what is above it may itself be read from the entry.
+      const tree = shown.skipShown ? sampleTree(state, owner.id, here.entryId) : undefined;
       return feedRows(state, schema, { entry: here, query: placedQuery(state, tree, sample!.nodeId, shown, { entry: here }) });
     }
     // A filter read from each entry can show any of the collection's entries on one page or another (and a collection
     // read from each entry, any collection's).
-    const bound = (k: string) => isEntryBinding(props[k]);
+    // Only a setting the feed chooses its entries with (a text field that happens to be called leaveOut is not one).
+    const bound = (k: string) => choosesEntries(properties, k) && isEntryBinding(props[k]);
     if (ENTRY_QUERY_PROPS.some(bound)) {
       // A pin read from each entry can be any of its entries, whatever the category and tag.
       const pinRead = bound('entry');
       const widened = {
         category: bound('category') || pinRead ? '' : query.category,
         tag: bound('tag') || pinRead ? '' : query.tag,
-        ...(query.entry ? { entry: query.entry } : {})
+        // A pin read from each entry can be any of its entries, its default among them.
+        ...(query.entry && !pinRead ? { entry: query.entry } : {}),
+        // An entry left out on every page stays out; one read from each entry may be any (#6717).
+        ...(query.leaveOut && !bound('leaveOut') && !pinRead ? { leaveOut: query.leaveOut } : {})
       };
       const ids = bound('collection') ? Object.keys(state.collections ?? {}).sort() : [query.collection];
       return ids.flatMap((collection) => feedRows(state, { feed: 'entries' }, { entry, query: { collection, ...widened } }));
@@ -719,7 +723,7 @@ function nearestPart(def: ComponentDefinition, nodeId: string): string | undefin
 }
 
 /** Is this reference a useful selection target (a primitive, a declared part or bound content)? */
-function selectable(state: ProjectState, ref: ElementRef): boolean {
+export function selectable(state: ProjectState, ref: ElementRef): boolean {
   if (!ref.instancePath.length || isCodePart(state, ref)) return true;
   const r = resolveRef(state, ref);
   if (!r.node) return false;
@@ -746,9 +750,11 @@ function codeLinkPart(def: ComponentDefinition, partId: string): boolean {
  *  author's own structure and never count. A code placement has no design to read: any part its code marks counts
  *  (a hero's Container and Actions around its button, #3761) except one shown per item of a list and one that is a
  *  link of its own (a card's link around its picture), since a click selects it only when it is the innermost part
- *  under the pointer. */
+ *  under the pointer. A collection's layout is a design of the theme's too, so its own wrappers count
+ *  (layoutWrapper). */
 function layoutPart(state: ProjectState, ref: ElementRef): boolean {
-  if (!ref.instancePath.length || !ref.partId) return false;
+  if (!ref.instancePath.length) return layoutWrapper(state, ref);
+  if (!ref.partId) return false;
   if (isCodePart(state, ref)) {
     const def = resolveRef(state, ref).def!;
     return !repeatedPartList(def, ref.partId) && !codeLinkPart(def, ref.partId);
@@ -757,6 +763,21 @@ function layoutPart(state: ProjectState, ref: ElementRef): boolean {
   if (!tree || node?.kind !== 'element' || tree.rootIds[0] === node.id) return false;
   const parentId = findParent(tree, node.id)?.parentId;
   return !parentId || own(tree.nodes, parentId)?.kind !== 'repeat';
+}
+
+/** Whether a reference is a container of a collection's layout that a click passes over for what is in it (#6945): any
+ *  inside one of the layout's bands but a loop's row. The bands are what is at its top; in the layout of an entry's page
+ *  an `article` there is the entry itself, so it is passed over too and its children are bands, as a page's sections
+ *  are. A placed component is never one: it has settings of its own. */
+function layoutWrapper(state: ProjectState, ref: ElementRef): boolean {
+  if (ref.owner.kind !== 'template' && ref.owner.kind !== 'archive') return false;
+  const { tree, node } = resolveRef(state, ref);
+  if (!tree || node?.kind !== 'element') return false;
+  const wholeEntry = (n: GraphNode | undefined) => ref.owner.kind === 'template' && n?.kind === 'element' && n.tag === 'article';
+  const parentId = findParent(tree, node.id)?.parentId;
+  if (!parentId) return wholeEntry(node);
+  const parent = own(tree.nodes, parentId);
+  return parent?.kind !== 'repeat' && !(tree.rootIds.includes(parentId) && wholeEntry(parent));
 }
 
 /** Everything a reference sits inside: the components on its instance path and the containers and sections
@@ -822,7 +843,8 @@ export function selectionFromChain(state: ProjectState, chain: BridgeDesc[], cur
   );
   // Nor is a component's layout part (a hero's Container, a Grid, a row of Actions) around what was clicked: the
   // click goes on to the content in it. A click on the part's own space, with nothing inside it under the
-  // pointer, still selects it, and each repeated item (a Card) stays a step of its own.
+  // pointer, still selects it, and each repeated item (a Card) stays a step of its own. The same goes for the
+  // wrappers of a collection's layout: a click goes from its band to the content in it.
   levels = levels.filter((l, i) => i === levels.length - 1 || !layoutPart(state, l));
   if (!levels.length) return boundaryOf(state, refs[0]);
   // The pointer on an empty container's frame: the innermost element under it is that container, on the page itself.
@@ -1194,169 +1216,18 @@ export function shellPageNames(
 
 export { ownerLabel };
 
-export interface Crumb {
-  /** The short name shown. */
-  label: string;
-  /** The name with its excerpt unshortened, for the breadcrumb to shorten to the width it has (LayerLabel's `long`). */
-  long?: string;
-  /** The whole description, for the tooltip and the accessible name. */
-  full: string;
-  /** What selecting the crumb selects; null for the page (or component) the path starts at. */
-  ref: ElementRef | null;
-  /** A placed component: one from the theme, or one made in this project. */
-  component?: 'theme' | 'custom';
-  /** A slot of a placement, on the way down to what it holds (#6066): choosing it picks the slot for Insert, as its row
-   *  in Layers does, rather than selecting anything. */
-  target?: { owner: OwnerRef; parentId: string; slot: string };
-}
-
-/**
- * The slot of a placement that the next layer down sits in, named as a crumb, when the placement lists more than one
- * (shown, or holding something): which side of a Split layout, say. A placement with one slot needs no words for it,
- * as its content's rows in Layers have none.
- */
-function slotCrumb(state: ProjectState, tree: NodeTree, owner: OwnerRef, placementId: string, childId: string): Crumb | null {
-  const n = own(tree.nodes, placementId);
-  if (n?.kind !== 'instance') return null;
-  const at = findParent(tree, childId);
-  if (at?.parentId !== placementId || at.slot === undefined) return null;
-  const def = own(state.components, n.definitionId);
-  const placed =
-    def?.kind === 'managed' && def.tree ? new Set(Object.values(def.tree.nodes).flatMap((x) => (x.kind === 'slot' ? [x.slot] : []))) : null;
-  const listed = Object.keys(def?.slots ?? {}).filter((k) => !placed || placed.has(k) || (n.slots?.[k]?.length ?? 0) > 0);
-  if (listed.length < 2) return null;
-  return slotTargetCrumb(state, owner, placementId, at.slot);
-}
-
-/** A slot as a crumb: its name, and what it is a place for content in. */
-function slotTargetCrumb(state: ProjectState, owner: OwnerRef, placementId: string, slot: string): Crumb {
-  const placement: ElementRef = { owner, instancePath: [], nodeId: placementId };
-  const p = placedSlot(state, { ...placement, slot });
-  const label = p?.label ?? slot;
-  const tree = treeFor(state, owner);
-  const node = tree ? own(tree.nodes, placementId) : undefined;
-  const name = node && tree ? layerLabel(state, tree, node, undefined).label : 'Component';
-  return {
-    label,
-    full: `${label}, a place for content in ${name}`,
-    ref: { ...placement, slot },
-    target: { owner, parentId: placementId, slot }
-  };
-}
-
-/**
- * The path to a slot picked in Layers as where Insert puts the next thing (#6066): the page, the layers holding the
- * placement, the placement, then the slot itself, so the destination is named outside Layers too.
- */
-export function slotTargetPath(state: ProjectState, t: { owner: OwnerRef; parentId: string; slot: string }): Crumb[] {
-  const placement: ElementRef = { owner: t.owner, instancePath: [], nodeId: t.parentId };
-  const out = breadcrumb(state, placement);
-  out.push(slotTargetCrumb(state, t.owner, t.parentId, t.slot));
-  return out;
-}
-
 /** The nodes above `nodeId` in a tree, outermost first (the tree's roots included, `nodeId` not), each with how
  *  many repeats it sits outside of on the way down to `nodeId` (a repeat counts itself). */
-function ancestorsIn(tree: NodeTree, nodeId: string): Array<{ id: string; outside: number }> {
-  const out: Array<{ id: string; outside: number }> = [];
+export function ancestorsIn(tree: NodeTree, nodeId: string): Array<{ id: string; outside: number; slot?: string }> {
+  const out: Array<{ id: string; outside: number; slot?: string }> = [];
   const seen = new Set([nodeId]);
   let outside = 0;
   for (let p = findParent(tree, nodeId); p?.parentId && !seen.has(p.parentId); p = findParent(tree, p.parentId)) {
     seen.add(p.parentId);
     if (tree.nodes[p.parentId]?.kind === 'repeat') outside++;
-    out.push({ id: p.parentId, outside });
+    out.push({ id: p.parentId, outside, slot: p.slot });
   }
   return out.reverse();
-}
-
-/** The repeated items a layer above the selection is inside: the selection's own, less the repeats it is outside. */
-function itemsFor(itemPath: string[] | undefined, outside: number): Pick<ElementRef, 'itemPath'> {
-  const kept = itemPath?.slice(0, Math.max(0, itemPath.length - outside));
-  return kept?.length ? { itemPath: kept } : {};
-}
-
-/**
- * Breadcrumb from the page (or the component being edited) to the selection: every selectable layer it sits
- * in, outermost first. That is each container and component above it in the page's own tree, then for a
- * selection inside a placed component, the component and the parts of it that hold the selection.
- */
-export function breadcrumb(state: ProjectState, ref: ElementRef): Crumb[] {
-  const out: Crumb[] = [];
-  const ownerName = ownerLabel(state, ref.owner);
-  out.push({ label: ownerName, full: ownerName, ref: null });
-  const crumb = (r: ElementRef): Crumb => {
-    const res = resolveRef(state, r);
-    // A part is named by its component; anything else as Layers names it (in the component being edited
-    // everywhere, within that component: the settings its text shows, say).
-    const part = res.def && r.partId ? (res.def.parts[r.partId]?.label ?? 'Part') : undefined;
-    const l: { label: string; full: string; long?: string } = part
-      ? { label: part, full: `${part}, part of ${res.def!.name}` }
-      : res.node
-        ? layerLabel(state, res.tree!, res.node, res.def ?? (r.owner.kind === 'component' ? own(state.components, r.owner.id) : undefined))
-        : { label: 'Element', full: 'Element' };
-    // A placed component (also one that is a part of another) is marked as one.
-    const def = res.node?.kind === 'instance' ? own(state.components, res.node.definitionId) : undefined;
-    const long = l.long ? { long: l.long } : {};
-    if (!def) return { label: l.label, ...long, full: l.full, ref: r };
-    const custom = def.owner === 'project';
-    return {
-      label: l.label,
-      ...long,
-      full: `${l.full}, ${custom ? 'component made in this project' : 'component'}`,
-      ref: r,
-      component: custom ? 'custom' : 'theme'
-    };
-  };
-  const ownerTree = treeFor(state, ref.owner);
-  const anchor = ref.instancePath[0] ?? ref.nodeId;
-  // While a component is edited everywhere, its first crumb is the component's overview and the next its root. A
-  // placement with several slots is followed by the one the path goes down through (#6066).
-  if (ownerTree) {
-    const above = ancestorsIn(ownerTree, anchor);
-    for (const [i, a] of above.entries()) {
-      out.push(
-        crumb({ owner: ref.owner, instancePath: [], nodeId: a.id, ...(ref.instancePath.length ? {} : itemsFor(ref.itemPath, a.outside)) })
-      );
-      const side = slotCrumb(state, ownerTree, ref.owner, a.id, above[i + 1]?.id ?? anchor);
-      if (side) out.push(side);
-    }
-  }
-  for (let i = 0; i < ref.instancePath.length; i++) {
-    // A component placed inside another is reachable as that one's part, and only when it is one.
-    const boundary: ElementRef = { owner: ref.owner, instancePath: ref.instancePath.slice(0, i), nodeId: ref.instancePath[i] };
-    const outerPart = i > 0 ? partIdFor(resolveRef(state, boundary).def, boundary.nodeId) : undefined;
-    if (outerPart) boundary.partId = outerPart;
-    if (selectable(state, boundary)) out.push(crumb(boundary));
-    // Inside the component: the parts that hold the next component or the selection (other nodes there are
-    // not selectable on their own; the component's root is the placement itself).
-    const res = resolveRef(state, { owner: ref.owner, instancePath: ref.instancePath.slice(0, i + 1), nodeId: ref.nodeId });
-    const inner = res.def?.tree;
-    if (!res.def || !inner) continue;
-    const next = ref.instancePath[i + 1] ?? ref.nodeId;
-    const last = i === ref.instancePath.length - 1;
-    for (const a of ancestorsIn(inner, next)) {
-      const partId = partIdFor(res.def, a.id);
-      if (!partId || a.id === inner.rootIds[0]) continue;
-      out.push(
-        crumb({
-          owner: ref.owner,
-          instancePath: ref.instancePath.slice(0, i + 1),
-          nodeId: a.id,
-          partId,
-          ...(last ? itemsFor(ref.itemPath, a.outside) : {})
-        })
-      );
-    }
-  }
-  // A slot of a placement: the placement, then the slot in it.
-  const slot = placedSlot(state, ref);
-  if (slot) {
-    out.push(crumb(withoutSlot(ref)));
-    out.push({ label: slot.label, full: `${slot.label}, a place for content in ${out[out.length - 1].label}`, ref });
-    return out;
-  }
-  out.push(crumb(ref));
-  return out;
 }
 
 export function textPreview(v: unknown): string {

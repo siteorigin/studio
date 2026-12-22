@@ -18,6 +18,7 @@ import { WRITE_COMPONENT_CODE_ARGS } from './code-writer';
 import { updateThemeComponentTool, updateThemeReleaseTool, type UpdateReach } from './theme-update';
 import {
   TOOL_ARGS,
+  SITE_FIELD_TARGETS,
   TASK_READ_LIMIT,
   type ToolName,
   LAYOUT_OWNER,
@@ -94,7 +95,12 @@ export function askTools(
         ? TOOL_ARGS.request_clarification.omit({ widenScope: true })
         : name === 'inspect_layout' && focused
           ? TOOL_ARGS.inspect_layout.omit({ refs: true })
-          : TOOL_ARGS[name];
+          : name === 'locate_field' && focused && !hasCollections(state)
+            ? z.object({
+                // Ask is read-only. There can be no entry field in this project.
+                target: z.discriminatedUnion('kind', SITE_FIELD_TARGETS)
+              })
+            : TOOL_ARGS[name];
     const schema = z.toJSONSchema(args, { unrepresentable: 'any', io: 'input' }) as Record<string, unknown>;
     delete schema.$schema;
     // A question asks back only when it is ambiguous, which the question's own instructions say.
@@ -103,7 +109,9 @@ export function askTools(
         ? 'Ask the author one short question and wait for the answer, with up to four short, concrete choices ({label, description} for a trade-off); to choose between images, pass assetIds: they see the pictures.'
         : name === 'inspect_layout' && focused
           ? ASK_FOCUSED_INSPECT_BRIEF
-          : undefined;
+          : name === 'locate_field' && focused
+            ? 'Find a field, its value, path and direct link. Use style for Appearance, colors for shared colors. Shared fields use owner kind shell and id header or footer.'
+            : undefined;
     // A small native model reads the description rather than the brief: it says the same.
     return {
       name,
@@ -339,13 +347,13 @@ export function managedComponentTool(focused: boolean, details?: boolean): ToolD
   const name = 'upsert_managed_component';
   if (details === false) {
     const brief =
-      'Create a component from editable properties and flat nodes with one root. Bind $prop or $item. For rebuilds, slots, nested components, variants, interactions or layered styles request component_details.';
+      'Create a component with flat nodes and one root. Give editable fields defaults and bind $prop or $item. Use layout (stack, row, grid), gap and marginBlockStart. Use repair only for a rejected component call. For rebuilds, slots, nested components, variants, interactions or layered styles request component_details.';
     return {
       name,
       brief,
       description:
         brief +
-        ' Use children to name node IDs. Prefer theme tokens. Repeated children read list fields. After an error set repair to true and send the corrected nodes or properties.',
+        ' Use children to name node IDs. Prefer theme tokens. Repeated children read list fields. For a repair, send only the corrected nodes or properties.',
       parameters: compactComponentSchema(false)
     };
   }

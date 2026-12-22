@@ -1,8 +1,8 @@
 /**
- * Site styles' tabs in a real browser (#2896): with the site's own settings in Site settings, Site styles holds the theme
- * and the design tokens alone. Its tabs (Basics, Colors, Text, Elements, Buttons, Layout, Motion, Yours) keep 12px labels
- * at every panel width (#5227): two rows of four in the default and narrowest widths, one row once the panel is wide,
- * and each shows its own kind of style alone, from the pointer and the keys.
+ * Site styles' sections in a real browser (#2896, #6719): with the site's own settings in Site settings, Site styles holds
+ * the theme and the design tokens alone. It opens on a list of the kinds of style (Basics, Colors, Text, Elements,
+ * Buttons, Layout, Motion, Yours), a row each, and each opens alone under a way back to the list, from the pointer and
+ * the keys, and straight from elsewhere in the editor (`openSection`).
  */
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -31,6 +31,7 @@ const ENTRY = [
   'registerPacks(window.__packs);',
   // The panel as the dock holds it, at the width the test names.
   // The project changing under the mounted panel, as an undo or a change of theme does.
+  'window.refresh = (fields) => flushSync(() => useStore.setState(({snapshot})=>({ snapshot: { ...snapshot, ...fields } })));',
   "window.update = (state) => flushSync(() => useStore.setState({ snapshot: { state, revision: 2, workspaceKey: 'w1', conflicts: [], recentExports: [], diagnostics: [] } }));",
   "window.mount = (state, width) => { flushSync(() => useStore.setState({ screen: 'editor', snapshot: { state, revision: 1, workspaceKey: 'w1', conflicts: [], recentExports: [], diagnostics: [] } })); flushSync(() => createRoot(document.getElementById('root')).render(h('aside', { className: 'dock', style: { width: width + 'px', height: '860px', display: 'flex', flexDirection: 'column' } }, h('div', { className: 'dock-panel', style: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' } }, h(SiteStyles))))); };"
 ].join('\n');
@@ -62,6 +63,10 @@ async function bundle(): Promise<{ script: string; styles: string }> {
       {
         name: 'site-styles-tabs',
         enforce: 'pre',
+        transform(code, id) {
+          if (!id.replaceAll('\\', '/').endsWith('/panels/SiteStyles.tsx')) return null;
+          return code.replace('function ThemedSiteStyles() {', '$&\nglobalThis.panelDraws = (globalThis.panelDraws ?? 0) + 1;');
+        },
         resolveId: (id) => (id === '\0entry' ? id : null),
         load: (id) => (id === '\0entry' ? ENTRY : null)
       }
@@ -80,13 +85,13 @@ async function bundle(): Promise<{ script: string; styles: string }> {
   return { script: chunk.code, styles };
 }
 
-describe.skipIf(!browserInstalled)('Site styles’ tabs (#2896)', { timeout: 60_000 }, () => {
+describe.skipIf(!browserInstalled)('Site styles’ sections (#2896, #6719)', { timeout: 60_000 }, () => {
   let browser: Browser;
   let built: { script: string; styles: string };
   let context: BrowserContext;
   let page: Page;
   let errors: string[];
-  // A copy of the starter's theme with its button styles taken out: Site styles shows six tabs for it (no Buttons).
+  // A copy of the starter's theme with its button styles taken out: Site styles lists seven sections for it (no Buttons).
   const starter = createStarterState('business', 'Test Studio', false);
   const starterTheme = getTheme(starter.site.themeId);
   const buttonIds = new Set(Object.values(buttonStyleIds(starterTheme.tokens)).filter(Boolean));
@@ -127,43 +132,65 @@ describe.skipIf(!browserInstalled)('Site styles’ tabs (#2896)', { timeout: 60_
     expect(errors).toEqual([]);
   });
 
-  type Tab = { name: string; top: number; left: number; right: number; start: number; end: number; room: number; size: string };
-  /**
-   * Each tab's box and its label's ends (the word with its bold width kept, what the layout is measured by), from the
-   * panel's inner edge (the dock has a border), and its type size, in order.
-   */
-  const strip = () =>
-    page.evaluate<Tab[]>(
-      "[...document.querySelectorAll('.ss-head [role=tab]')].map((t) => { const f = t.closest('.ss-frame').getBoundingClientRect(); const r = t.getBoundingClientRect(); const w = t.querySelector('.ss-tab-label').getBoundingClientRect(); return { name: t.textContent, top: Math.round(r.top), left: r.left - f.left, right: r.right - f.left, start: w.left - f.left, end: w.right - f.left, room: f.width, size: getComputedStyle(t).fontSize }; })"
+  type Row = { name: string; left: number; right: number; top: number; chevStart: number; chevEnd: number; room: number; whole: boolean };
+  /** Each row of the list, its box and its chevron's from the panel's inner edge, and whether its contents fit it, in order. */
+  const listRows = () =>
+    page.evaluate<Row[]>(
+      "[...document.querySelectorAll('.ss-sections .ss-section-row')].map((r) => { const f = r.closest('.ss-frame').getBoundingClientRect(); const b = r.getBoundingClientRect(); const c = r.querySelector('.ss-section-chev').getBoundingClientRect(); return { name: document.getElementById(r.getAttribute('aria-labelledby')).textContent, left: b.left - f.left, right: b.right - f.left, top: b.top, chevStart: c.left - f.left, chevEnd: c.right - f.left, room: f.width, whole: r.scrollWidth <= r.clientWidth + 1 }; })"
     );
-  /** The tabs' names, row by row. */
-  const rows = (tabs: Tab[]) =>
-    [...new Set(tabs.map((t) => t.top))].sort((a, b) => a - b).map((top) => tabs.filter((t) => t.top === top).map((t) => t.name));
-  /** Whether every tab is whole inside the panel, its target clear of its neighbour's and its label at least `gap` from the next. */
-  const clear = (tabs: Tab[], gap: number) =>
-    tabs.every((t, i) => {
-      const next = tabs[i + 1];
-      const inside = t.left >= 0 && t.end <= t.room;
-      return inside && (!next || next.top !== t.top || (t.right <= next.left + 0.5 && next.start - t.end >= gap));
-    });
-  const dock = (width: number) => page.evaluate(`void (document.querySelector('.dock').style.width = '${width}px')`);
+  /** The sections on screen, by their headings. */
+  const shownSections = () =>
+    page.evaluate<string[]>(
+      "[...document.querySelectorAll('.ss-section')].filter((s) => s.getClientRects().length).map((s) => s.querySelector('.ss-section-title').textContent)"
+    );
+  const activeId = () => page.evaluate<string | undefined>('document.activeElement?.id');
+  const nav = () => page.getByRole('navigation', { name: 'Site styles sections' });
+  const NAMES = ['Basics', 'Colors', 'Text', 'Elements', 'Buttons', 'Layout', 'Motion', 'Yours'];
 
-  it('are the design sections alone, at 12px in two rows of four at the default panel width (#5227)', async () => {
+  it('redraws the styles for new permissions and skips an unrelated diagnostics refresh', async () => {
     await page.evaluate(`window.mount(${JSON.stringify(starter)}, ${PANEL_DEFAULTS.right})`);
-    const links = page.locator('.ss-head [role="tab"]');
-    await expect.poll(() => links.count()).toBeGreaterThanOrEqual(5);
-    expect(await links.first().isVisible()).toBe(true);
-    const tabs = await strip();
-    expect(tabs.map((t) => t.name)).toEqual(['Basics', 'Colors', 'Text', 'Elements', 'Buttons', 'Layout', 'Motion', 'Yours']);
-    expect(rows(tabs)).toEqual([
-      ['Basics', 'Colors', 'Text', 'Elements'],
-      ['Buttons', 'Layout', 'Motion', 'Yours']
-    ]);
-    expect(tabs.map((t) => t.size)).toEqual(Array(8).fill('12px'));
-    // The rows' labels line up in columns, from the panel's 14px inset.
-    for (let i = 0; i < 4; i++) expect(Math.abs(tabs[i + 4].start - tabs[i].start), tabs[i + 4].name).toBeLessThan(1);
-    expect(Math.round(tabs[0].start)).toBe(14);
-    expect(clear(tabs, 10), JSON.stringify(tabs)).toBe(true);
+    const draws = await page.evaluate<number[]>(`(()=>{
+      const before=window.panelDraws;
+      window.refresh({diagnostics:[]});
+      const refreshed=window.panelDraws;
+      window.refresh({readOnly:true});
+      return [before,refreshed,window.panelDraws];
+    })()`);
+    expect(draws[0]).toBeGreaterThan(0);
+    expect(draws[1]).toBe(draws[0]);
+    expect(draws[2]).toBeGreaterThan(draws[1]);
+  });
+
+  it('opens on the scope note and one column of section rows, each ending in a chevron, with no tabs (#6719)', async () => {
+    await page.evaluate(`window.mount(${JSON.stringify(starter)}, ${PANEL_DEFAULTS.right})`);
+    await expect.poll(() => nav().isVisible()).toBe(true);
+    expect(await page.locator('.ss-scope').isVisible()).toBe(true);
+    const rows = await listRows();
+    expect(rows.map((r) => r.name)).toEqual(NAMES);
+    // One column: every row the panel's width, each below the last, its chevron at its end.
+    for (const r of rows) {
+      expect(Math.abs(r.left - rows[0].left), r.name).toBeLessThan(0.5);
+      expect(Math.abs(r.right - rows[0].right), r.name).toBeLessThan(0.5);
+      expect(r.chevEnd, r.name).toBeLessThanOrEqual(r.right);
+      expect(r.chevStart, r.name).toBeGreaterThan((r.left + r.right) / 2);
+      expect(r.whole, r.name).toBe(true);
+    }
+    for (let i = 1; i < rows.length; i++) expect(rows[i].top).toBeGreaterThan(rows[i - 1].top);
+    expect(await page.locator('[role="tab"], [role="tablist"], [role="tabpanel"]').count()).toBe(0);
+    // No section shows until one is chosen.
+    expect(await shownSections()).toEqual([]);
+    // Basics, Colors, Text and Buttons show what they hold now; Basics' theme is said with its name.
+    const valued = await page
+      .locator('.ss-section-row')
+      .filter({ has: page.locator('.ss-section-value') })
+      .evaluateAll((els) => els.map((e) => (e as unknown as { id: string }).id));
+    expect(valued).toEqual(['tok-basics', 'tok-color', 'tok-text', 'tok-buttons'].map((id) => `site-styles-row-${id}`));
+    expect(await page.locator('#site-styles-value-tok-basics').textContent()).toBe(starterTheme.name);
+    expect(await nav().getByRole('button', { name: 'Basics', exact: true }).getAttribute('aria-describedby')).toBe(
+      'site-styles-value-tok-basics'
+    );
+    expect(await page.locator('#site-styles-row-tok-color .ss-section-swatches > i').count()).toBeGreaterThan(1);
+    expect(await page.locator('#site-styles-row-tok-text .ss-section-type').textContent()).toBe('Aa');
     // Only the design sections are in the panel: none of the site's own settings.
     const sections = await page.locator('.dock .section > .row .section-head').allTextContents();
     for (const gone of [
@@ -187,101 +214,200 @@ describe.skipIf(!browserInstalled)('Site styles’ tabs (#2896)', { timeout: 60_
     }
   });
 
-  it('keep 12px labels from the narrowest panel to the widest, one row once it fits, and whole at 200% text (#5227)', async () => {
-    const { min, max } = PANEL_LIMITS.right;
-    await page.evaluate(`window.mount(${JSON.stringify(starter)}, ${min})`);
-    const links = page.locator('.ss-head [role="tab"]');
-    await expect.poll(() => links.count()).toBe(8);
-    let tabs = await strip();
-    expect(rows(tabs).map((r) => r.length)).toEqual([4, 4]);
-    expect(tabs.map((t) => t.size)).toEqual(Array(8).fill('12px'));
-    // No two targets overlap, though a lower word may be longer than the one above it.
-    expect(clear(tabs, 10), JSON.stringify(tabs)).toBe(true);
-    // Dragged wide, the same strip takes one row, packed left from the inset, at least 11px between words.
-    await dock(max);
-    await expect.poll(async () => rows(await strip()).length).toBe(1);
-    tabs = await strip();
-    expect(Math.round(tabs[0].start)).toBe(14);
-    expect(clear(tabs, 11), JSON.stringify(tabs)).toBe(true);
-    // And back.
-    await dock(min);
-    await expect.poll(async () => rows(await strip()).map((r) => r.length)).toEqual([4, 4]);
-    // At 200% text the layout is measured again: every word whole in the panel, in order, none overlapping.
-    await page.evaluate("void (document.querySelector('.ss-head').style.fontSize = '24px')");
-    await expect.poll(async () => (await strip())[0].size).toBe('24px');
-    await expect.poll(async () => clear(await strip(), 10)).toBe(true);
-    expect(rows(await strip()).flat()).toEqual(['Basics', 'Colors', 'Text', 'Elements', 'Buttons', 'Layout', 'Motion', 'Yours']);
+  it('shows a chosen section alone, under a back button and its heading, and goes back to its row (#6719)', async () => {
+    await page.evaluate(`window.mount(${JSON.stringify(starter)}, ${PANEL_DEFAULTS.right})`);
+    await nav().getByRole('button', { name: 'Colors', exact: true }).click();
+    expect(await shownSections()).toEqual(['Colors']);
+    expect(await nav().isVisible()).toBe(false);
+    expect(await page.getByRole('heading', { level: 3, name: 'Colors' }).isVisible()).toBe(true);
+    expect(await page.getByRole('region', { name: 'Colors' }).isVisible()).toBe(true);
+    // Focus on the way back, the first stop in the section, which reads Site styles; the pane next.
+    expect(await activeId()).toBe('site-styles-back-tok-color');
+    expect(await page.locator('#site-styles-back-tok-color').textContent()).toBe('Site styles');
+    await page.keyboard.press('Tab');
+    expect(await activeId()).toBe('site-styles-panel-tok-color');
+    await page.locator('#site-styles-back-tok-color').click();
+    expect(await shownSections()).toEqual([]);
+    expect(await nav().isVisible()).toBe(true);
+    expect(await activeId()).toBe('site-styles-row-tok-color');
   });
 
-  it('lay seven tabs out whole without Buttons, one row once they fit, and keep keyboard focus in the strip when Buttons goes (#5227)', async () => {
-    const { min, max } = PANEL_LIMITS.right;
-    await page.evaluate(`window.mount(${JSON.stringify(starter)}, ${min})`);
-    const links = page.locator('.ss-head [role="tab"]');
-    await expect.poll(() => links.count()).toBe(8);
-    // Buttons chosen from the keys, and still focused when the theme's button styles go.
-    await links.first().focus();
-    for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');
-    expect(await page.evaluate<string | undefined>('document.activeElement?.textContent')).toBe('Buttons');
+  it('reaches every row with Tab and opens one with Enter or Space (#6719)', async () => {
+    await page.evaluate(`window.mount(${JSON.stringify(starter)}, ${PANEL_DEFAULTS.right})`);
+    // From the page's start: the rows are the panel's first stops, Basics first.
+    await expect.poll(() => nav().isVisible()).toBe(true);
+    await page.keyboard.press('Tab');
+    const reached = [await activeId()];
+    for (let i = 1; i < NAMES.length; i++) {
+      await page.keyboard.press('Tab');
+      reached.push(await activeId());
+    }
+    expect(reached).toEqual(
+      ['basics', 'color', 'text', 'elements', 'buttons', 'layout', 'motion', 'custom'].map((n) => `site-styles-row-tok-${n}`)
+    );
+    await page.keyboard.press('Enter');
+    expect(await shownSections()).toEqual(['Yours']);
+    expect(await activeId()).toBe('site-styles-back-tok-custom');
+    await page.keyboard.press('Enter');
+    expect(await shownSections()).toEqual([]);
+    expect(await activeId()).toBe('site-styles-row-tok-custom');
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Space');
+    expect(await shownSections()).toEqual(['Motion']);
+    expect(await activeId()).toBe('site-styles-back-tok-motion');
+  });
+
+  it('opens on the section last open, and on the list once it was left there (#6719)', async () => {
+    await page.evaluate(`window.mount(${JSON.stringify(starter)}, ${PANEL_DEFAULTS.right})`);
+    await nav().getByRole('button', { name: 'Layout', exact: true }).click();
+    // Opened again: Layout, and back leads to the list.
+    await page.goto(`${SITE}/`);
+    await page.evaluate(`window.mount(${JSON.stringify(starter)}, ${PANEL_DEFAULTS.right})`);
+    await expect.poll(shownSections).toEqual(['Layout']);
+    await page.locator('#site-styles-back-tok-layout').click();
+    expect(await nav().isVisible()).toBe(true);
+    await page.goto(`${SITE}/`);
+    await page.evaluate(`window.mount(${JSON.stringify(starter)}, ${PANEL_DEFAULTS.right})`);
+    await expect.poll(() => nav().isVisible()).toBe(true);
+    expect(await shownSections()).toEqual([]);
+  });
+
+  it('lists seven sections without Buttons, and shows the list when Buttons goes while open (#6719)', async () => {
+    await page.evaluate(`window.mount(${JSON.stringify(starter)}, ${PANEL_LIMITS.right.min})`);
+    await page.locator('#site-styles-row-tok-buttons').click();
+    // Focus on a field in Buttons when an undo takes the theme's button styles away.
+    await page.locator('#site-styles-panel-tok-buttons :is(input, select)').first().focus();
     await page.evaluate(`window.update(${JSON.stringify(plainState)})`);
-    await expect.poll(() => links.count()).toBe(7);
-    // Basics is shown in its place, and has the focus.
-    expect(await page.locator('.ss-head [role="tab"][aria-selected="true"]').textContent()).toBe('Basics');
-    expect(await page.evaluate<string | undefined>('document.activeElement?.textContent')).toBe('Basics');
-    // One row where seven keep 11px between words, else four over three, as a wider font takes them.
-    const tabs = await strip();
-    expect([[7], [4, 3]]).toContainEqual(rows(tabs).map((r) => r.length));
-    expect(rows(tabs).flat()).toEqual(['Basics', 'Colors', 'Text', 'Elements', 'Layout', 'Motion', 'Yours']);
-    expect(clear(tabs, 10), JSON.stringify(tabs)).toBe(true);
-    await dock(max);
-    await expect.poll(async () => rows(await strip()).length).toBe(1);
-    expect(clear(await strip(), 11)).toBe(true);
-    await dock(min);
-    // Focus elsewhere stays there when Buttons comes back and goes again.
+    await expect.poll(async () => (await listRows()).map((r) => r.name)).toEqual(NAMES.filter((n) => n !== 'Buttons'));
+    expect(await shownSections()).toEqual([]);
+    expect(await activeId()).toBe('site-styles-row-tok-basics');
+    // Buttons coming back doesn't open it by itself, and a request for it on a theme without it is let go.
     await page.evaluate(`window.update(${JSON.stringify(starter)})`);
-    await expect.poll(() => links.count()).toBe(8);
-    await page.locator('.ss-head [role="tab"]', { hasText: /^Buttons$/ }).click();
-    await page.evaluate("document.querySelector('.ss-head [role=tab][aria-selected=true]').blur()");
+    await expect.poll(async () => (await listRows()).length).toBe(8);
+    expect(await shownSections()).toEqual([]);
+    // Focus on Buttons' own row in the list when it goes: the first row takes it.
+    await page.locator('#site-styles-row-tok-buttons').focus();
+    await page.evaluate(`window.update(${JSON.stringify(plainState)})`);
+    await expect.poll(async () => (await listRows()).length).toBe(7);
+    expect(await activeId()).toBe('site-styles-row-tok-basics');
+    await page.evaluate(`window.update(${JSON.stringify(starter)})`);
+    await expect.poll(async () => (await listRows()).length).toBe(8);
+    // Focus elsewhere stays there when Buttons goes.
+    await page.locator('#site-styles-row-tok-buttons').click();
+    await page.evaluate('document.activeElement.blur()');
     await page.evaluate('new Promise((r) => setTimeout(r, 20))');
     await page.evaluate(`window.update(${JSON.stringify(plainState)})`);
-    await expect.poll(() => links.count()).toBe(7);
+    await expect.poll(async () => (await listRows()).length).toBe(7);
+    expect(await nav().isVisible()).toBe(true);
     expect(await page.evaluate<string>('document.activeElement?.tagName')).toBe('BODY');
+    // Forgotten as well as hidden: the panel won't open on Buttons next time.
+    expect(await page.evaluate<string | null>("localStorage.getItem('site-styles:section')")).toBeNull();
+    await page.evaluate("window.dispatchEvent(new CustomEvent('inspector-open-section', { detail: { id: 'tok-buttons', scroll: true } }))");
+    await page.evaluate('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+    expect(await shownSections()).toEqual([]);
+    // The request was let go, not kept for when Buttons comes back.
+    await page.evaluate(`window.update(${JSON.stringify(starter)})`);
+    await expect.poll(async () => (await listRows()).length).toBe(8);
+    expect(await shownSections()).toEqual([]);
+    expect(await page.evaluate<string | null>("localStorage.getItem('site-styles:section')")).toBeNull();
   });
 
-  it('show one kind of style at a time, chosen by pointer or by the arrow keys', async () => {
-    await page.evaluate(`window.mount(${JSON.stringify(createStarterState('business', 'Test Studio', false))}, ${PANEL_DEFAULTS.right})`);
-    const tabs = page.locator('.ss-head [role="tab"]');
-    await expect.poll(() => tabs.count()).toBe(8);
-    const shown = () =>
-      page.evaluate<string[]>(
-        "[...document.querySelectorAll('[role=tabpanel]')].filter((p) => !p.hidden && p.getClientRects().length).map((p) => document.getElementById(p.getAttribute('aria-labelledby')).textContent)"
+  it('samples each kind of style as the site has it now, beside its name (#6719)', async () => {
+    const own = (brand: string) => {
+      const s = createStarterState('business', 'Test Studio', false);
+      s.tokens.overrides = { ...s.tokens.overrides, 'color.brand': brand, 'color.on-brand': '#fefefe' };
+      return JSON.stringify(s);
+    };
+    const look = () =>
+      page.evaluate<{ swatch: string; button: string; label: string; type: string; display: string }>(`(() => {
+        const css = (sel) => getComputedStyle(document.querySelector(sel));
+        return {
+          swatch: css('#site-styles-row-tok-color .ss-section-swatches > i').backgroundColor,
+          button: css('#site-styles-row-tok-buttons .ss-section-button').backgroundColor,
+          label: css('#site-styles-row-tok-buttons .ss-section-button').color,
+          type: css('#site-styles-row-tok-text .ss-section-type').fontFamily,
+          display: css('#site-styles-panel-tok-basics [data-token-id="font.display"] .ss-font-sample').fontFamily
+        };
+      })()`);
+    await page.evaluate(`window.mount(${own('#123456')}, ${PANEL_DEFAULTS.right})`);
+    await expect.poll(look).toMatchObject({ swatch: 'rgb(18, 52, 86)', button: 'rgb(18, 52, 86)', label: 'rgb(254, 254, 254)' });
+    // The headings' "Aa" in the font Basics shows for headings.
+    const { type, display } = await look();
+    expect(type).toBe(display);
+    // A change to the site's brand shows in the list straight away.
+    await page.evaluate(`window.update(${own('#654321')})`);
+    await expect.poll(look).toMatchObject({ swatch: 'rgb(101, 67, 33)', button: 'rgb(101, 67, 33)' });
+  });
+
+  it('lands on the controls Get started and Unused styles ask for, from the list or another section (#6719)', async () => {
+    // The requests as FirstSteps' openColors and openChangeView (lib/open-destination, for Unused styles) send them.
+    const s = createStarterState('business', 'Test Studio', false);
+    s.tokens.custom = [{ id: 'color.custom-sea', label: 'Sea', group: 'color', value: '#0a7a8f' }];
+    await page.evaluate(`window.mount(${JSON.stringify(s)}, ${PANEL_DEFAULTS.right})`);
+    await expect.poll(() => nav().isVisible()).toBe(true);
+    const ask = (id: string, focus: string) =>
+      page.evaluate(
+        `window.dispatchEvent(new CustomEvent('inspector-open-section', { detail: { id: ${JSON.stringify(id)}, scroll: true, focus: ${JSON.stringify(focus)} } }))`
       );
-    const selected = () => page.locator('.ss-head [role="tab"][aria-selected="true"]').textContent();
-    const stops = () =>
-      page.evaluate<number>("[...document.querySelectorAll('.ss-head [role=tab]')].filter((t) => t.tabIndex === 0).length");
-    // Basics opens first, with the theme card at its top, and no other kind of style beside it.
-    expect(await shown()).toEqual(['Basics']);
-    expect(await page.locator('#site-styles-panel-tok-basics .ss-intro').isVisible()).toBe(true);
-    expect(await stops()).toBe(1);
-    // Yours, by pointer: its list alone, none of Motion's words above it.
-    await tabs.filter({ hasText: /^Yours$/ }).click();
-    expect(await shown()).toEqual(['Yours']);
-    expect(await page.locator('#site-styles-panel-tok-custom .ss-custom').isVisible()).toBe(true);
-    expect(await page.locator('#site-styles-panel-tok-motion').isVisible()).toBe(false);
-    // The keys: Right wraps from the last tab to the first, End and Home jump, each choosing as it moves.
-    await page.keyboard.press('ArrowRight');
-    await expect.poll(selected).toBe('Basics');
-    expect(await page.evaluate<string | undefined>('document.activeElement?.textContent')).toBe('Basics');
-    await page.keyboard.press('End');
-    await expect.poll(selected).toBe('Yours');
-    await page.keyboard.press('Home');
-    await expect.poll(selected).toBe('Basics');
-    await page.keyboard.press('ArrowLeft');
-    await expect.poll(selected).toBe('Yours');
-    expect(await shown()).toEqual(['Yours']);
-    expect(await stops()).toBe(1);
-    // Tab from the tabs goes into the panel shown, never to another tab.
-    await page.keyboard.press('Tab');
-    expect(await page.evaluate<string | undefined>('document.activeElement?.id')).toBe('site-styles-panel-tok-custom');
+    const brand = '#site-styles-panel-tok-basics button[data-color-pick]';
+    const sea = '#site-styles-panel-tok-custom [data-token-id="color.custom-sea"] .ss-custom-toggle';
+    // Get started's brand colour, from the list.
+    await ask('tok-basics', 'button[data-color-pick]');
+    await expect.poll(shownSections).toEqual(['Basics']);
+    await expect.poll(() => page.evaluate<boolean>(`!!document.activeElement?.matches(${JSON.stringify(brand)})`)).toBe(true);
+    // Unused styles' own style, from Basics.
+    await ask('tok-custom', '[data-token-id="color.custom-sea"] .ss-custom-toggle');
+    await expect.poll(shownSections).toEqual(['Yours']);
+    await expect.poll(() => page.evaluate<boolean>(`!!document.activeElement?.matches(${JSON.stringify(sea)})`)).toBe(true);
+    // And Get started again, from Yours.
+    await ask('tok-basics', 'button[data-color-pick]');
+    await expect.poll(shownSections).toEqual(['Basics']);
+    await expect.poll(() => page.evaluate<boolean>(`!!document.activeElement?.matches(${JSON.stringify(brand)})`)).toBe(true);
+  });
+
+  it('opens Colors at a colour from its line in Review, in place of Basics (#6719)', async () => {
+    const s = createStarterState('business', 'Test Studio', false);
+    s.tokens.overrides = { ...s.tokens.overrides, 'color.brand': '#123456' };
+    await page.evaluate(`window.mount(${JSON.stringify(s)}, ${PANEL_DEFAULTS.right})`);
+    await page.locator('#site-styles-row-tok-basics').click();
+    await page.locator('#site-styles-panel-tok-basics .ss-changes-toggle').click();
+    await page.locator('#site-styles-panel-tok-basics .ss-review-name', { hasText: /^Brand, go to it$/ }).click();
+    await expect.poll(shownSections).toEqual(['Colors']);
+    // Brand's picker opens from its row, at its value (#6742).
+    await expect.poll(() => focused('.color-pop .color-pop-hex')).toBe(true);
+    expect(await page.locator('[data-token-id="color.brand"] [data-color-pick]').getAttribute('aria-expanded')).toBe('true');
+    // Escape closes it, back on Brand's row in Colors.
+    await page.keyboard.press('Escape');
+    await expect.poll(() => focused('#site-styles-panel-tok-color [data-token-id="color.brand"] [data-color-pick]')).toBe(true);
+    // Back from it leads to Colors' row.
+    await page.locator('#site-styles-back-tok-color').click();
+    expect(await activeId()).toBe('site-styles-row-tok-color');
+  });
+
+  it('keeps every row whole in the narrowest panel at 200% text, its chevron pointing the way the editor reads (#6719)', async () => {
+    await page.evaluate(`window.mount(${JSON.stringify(starter)}, ${PANEL_LIMITS.right.min})`);
+    await expect.poll(() => nav().isVisible()).toBe(true);
+    // Text at twice its size, as a reader's zoom draws it, in the panel's width.
+    await page.evaluate("void (document.querySelector('.ss-frame').style.zoom = '2')");
+    const rows = await listRows();
+    expect(rows.map((r) => r.name)).toEqual(NAMES);
+    for (const r of rows) {
+      expect(r.whole, r.name).toBe(true);
+      expect(r.right, r.name).toBeLessThanOrEqual(r.room + 0.5);
+      expect(r.chevEnd, r.name).toBeLessThanOrEqual(r.right);
+    }
+    await page.evaluate("void (document.querySelector('.ss-frame').style.zoom = '')");
+    const flipped = (sel: string) => page.evaluate<string>(`getComputedStyle(document.querySelector(${JSON.stringify(sel)})).transform`);
+    expect(await flipped('#site-styles-row-tok-color .ss-section-chev')).toBe('none');
+    // Right to left: the rows' chevrons and the way back point the other way, the chevron at the row's left end.
+    await page.evaluate("void (document.documentElement.dir = 'rtl')");
+    expect(await flipped('#site-styles-row-tok-color .ss-section-chev')).toBe('matrix(-1, 0, 0, 1, 0, 0)');
+    const rtl = (await listRows())[1];
+    expect(rtl.chevEnd).toBeLessThan((rtl.left + rtl.right) / 2);
+    await page.locator('#site-styles-row-tok-color').click();
+    expect(await flipped('#site-styles-back-tok-color svg')).toBe('matrix(-1, 0, 0, 1, 0, 0)');
+    await page.evaluate("void (document.documentElement.dir = 'ltr')");
+    expect(await flipped('#site-styles-back-tok-color svg')).toBe('none');
   });
 
   it('list in Yours the elements that keep style values of their own, telling custom values from site styles (#4083)', async () => {
@@ -290,32 +416,40 @@ describe.skipIf(!browserInstalled)('Site styles’ tabs (#2896)', { timeout: 60_
     const id = home.rootIds[0];
     const section = home.nodes[id];
     if (section.kind !== 'instance') throw new Error('Home opens with a placed section');
-    section.overrides = { root: { base: { background: '#e8f0ec' }, phone: { color: { token: 'color.primary' } } } };
+    section.overrides = { root: { base: { background: '#e8f0ec' }, phone: { color: { token: 'color.brand' } } } };
     await page.evaluate(`window.mount(${JSON.stringify(state).replace(/</g, '\\u003c')}, ${PANEL_DEFAULTS.right})`);
-    await page
-      .locator('.ss-head [role="tab"]')
-      .filter({ hasText: /^Yours$/ })
-      .click();
+    await page.locator('#site-styles-row-tok-custom').click();
     const own = page.locator('#site-styles-panel-tok-custom .ss-own');
     await expect.poll(() => own.isVisible()).toBe(true);
-    const row = own.locator(`.ss-own-row[data-own-node="${id}"]`);
-    expect(await row.count()).toBe(1);
-    expect(await own.locator('.ss-own-row').count()).toBe(1);
-    // Grouped under the page it is on, with what it keeps and which of those a change to Site styles passes by.
-    expect(await own.locator('.ss-own-place').allTextContents()).toEqual([home.title]);
-    expect(await row.locator('.ss-own-sum').textContent()).toBe('1 custom value and 1 site style');
-    expect(await row.locator('.ss-own-rule.custom .ss-own-source').textContent()).toBe('Custom value');
-    expect(await row.locator('.ss-own-rule.token .ss-own-source').textContent()).toMatch(/^Follows /);
-    expect(await row.locator('button.ss-own-open').isVisible()).toBe(true);
-    expect(await own.locator('.ss-custom-intro').textContent()).not.toMatch(/^No element/);
+    // One element groups both editable values. Each opens its own control and names where its value comes from.
+    const block = own.locator(`.ss-own-block[data-own-node="${id}"]`);
+    expect(await block.count()).toBe(1);
+    expect(await own.locator('.ss-own-block').count()).toBe(1);
+    expect(await own.locator('.ss-own-place-name').allTextContents()).toEqual([home.title]);
+    expect(await block.locator('.ss-own-row').count()).toBe(2);
+    const custom = block.getByRole('button', { name: /, custom value$/ });
+    const linked = block.getByRole('button', { name: /, follows a site style$/ });
+    expect(await custom.isVisible()).toBe(true);
+    expect(await linked.isVisible()).toBe(true);
+    expect(await custom.locator('.ss-own-value').textContent()).toMatch(/#e8f0ec/i);
+    expect(await linked.locator('.ss-own-value.linked').isVisible()).toBe(true);
+    expect(await linked.locator('.ss-own-value.linked').textContent()).toMatch(/brand/i);
+    expect(await linked.locator('.ss-own-where').textContent()).toMatch(/phone/i);
+    expect(await own.locator('.ss-custom-intro').textContent()).toBe(
+      'A chosen site style follows changes to that style. A custom value stays fixed when site styles change. Open an element to reset it.'
+    );
+    // Two replacement snapshots at the same revision both reach the mounted panel.
+    for (const color of ['#99bbcc', '#112233']) {
+      section.overrides.root.base = { background: color };
+      await page.evaluate(`window.update(${JSON.stringify(state).replace(/</g, '\\u003c')})`);
+      await expect.poll(() => custom.locator('.ss-own-value').textContent()).toMatch(new RegExp(color, 'i'));
+      expect(await linked.isVisible()).toBe(true);
+    }
   });
 
   it('say in Yours that nothing keeps style values of its own in a new project (#4083)', async () => {
     await page.evaluate(`window.mount(${JSON.stringify(createStarterState('business', 'Test Studio', false))}, ${PANEL_DEFAULTS.right})`);
-    await page
-      .locator('.ss-head [role="tab"]')
-      .filter({ hasText: /^Yours$/ })
-      .click();
+    await page.locator('#site-styles-row-tok-custom').click();
     const own = page.locator('#site-styles-panel-tok-custom .ss-own');
     await expect.poll(() => own.isVisible()).toBe(true);
     expect(await own.locator('.ss-own-row').count()).toBe(0);
@@ -325,7 +459,7 @@ describe.skipIf(!browserInstalled)('Site styles’ tabs (#2896)', { timeout: 60_
   it('show the site grid in Layout as a group of its own beside the page widths, its count a whole number (#4899)', async () => {
     const pane = page.locator('#site-styles-panel-tok-layout');
     await page.evaluate(`window.mount(${JSON.stringify(createStarterState('business', 'Test Studio', false))}, ${PANEL_DEFAULTS.right})`);
-    await page.locator('.ss-head [role="tab"]', { hasText: /^Layout$/ }).click();
+    await page.locator('#site-styles-row-tok-layout').click();
     const grid = pane.getByRole('group', { name: 'Grid' });
     await expect.poll(() => grid.isVisible()).toBe(true);
     expect(
@@ -368,7 +502,7 @@ describe.skipIf(!browserInstalled)('Site styles’ tabs (#2896)', { timeout: 60_
       );
     // Untouched: it follows the text around it, as the sample shows, and the note says which colours each kind takes.
     await page.evaluate(`window.mount(${JSON.stringify(createStarterState('business', 'Test Studio', false))}, ${PANEL_DEFAULTS.right})`);
-    await page.locator('.ss-head [role="tab"]', { hasText: /^Buttons$/ }).click();
+    await page.locator('#site-styles-row-tok-buttons').click();
     const group = pane.getByRole('group', { name: 'Secondary buttons' });
     await expect.poll(() => group.isVisible()).toBe(true);
     expect(await pane.locator('.ss-btn-note').textContent()).toMatch(
@@ -384,8 +518,21 @@ describe.skipIf(!browserInstalled)('Site styles’ tabs (#2896)', { timeout: 60_
     expect(plain.width).toBe('1px');
     // The edge width is a button style: Layout leaves it out.
     expect(await page.locator('#site-styles-panel-tok-layout [data-token-id="space.button-secondary-edge"]').count()).toBe(0);
-    // Colors lists both colours under their own heading.
-    expect(await page.locator('#site-styles-panel-tok-color [role="group"][aria-label="Secondary buttons"] .ss-color').count()).toBe(2);
+    // Colors lists both colours with the forms and focus colours (#6742).
+    expect(
+      await page
+        .locator(
+          '#site-styles-panel-tok-color [role="group"][aria-label="Buttons, forms and focus"] [data-token-id^="color.button-secondary"]'
+        )
+        .count()
+    ).toBe(2);
+    // A colour named in Buttons' note leads to its picker in Colors, which opens in place of Buttons.
+    await pane.locator('.ss-btn-note .ss-jump', { hasText: /^Brand$/ }).click();
+    await expect.poll(shownSections).toEqual(['Colors']);
+    await expect.poll(() => focused('.color-pop .color-pop-hex')).toBe(true);
+    await page.keyboard.press('Escape');
+    await page.locator('#site-styles-back-tok-color').click();
+    await page.locator('#site-styles-row-tok-buttons').click();
 
     // Coloured by the site: the sample takes its text, edge and width.
     const s = createStarterState('business', 'Test Studio', false);
@@ -408,7 +555,7 @@ describe.skipIf(!browserInstalled)('Site styles’ tabs (#2896)', { timeout: 60_
     await expect.poll(() => group.locator('.ss-contrast-flags').count()).toBeGreaterThan(0);
   });
 
-  /** Whether the row of a control (the control itself when it has none) lies wholly inside its tab's pane. */
+  /** Whether the row of a control (the control itself when it has none) lies wholly inside its section's pane. */
   const rowInView = (tab: string, sel: string) =>
     page.evaluate<boolean>(`(() => {
       const pane = document.getElementById('site-styles-panel-${tab}');
@@ -425,31 +572,136 @@ describe.skipIf(!browserInstalled)('Site styles’ tabs (#2896)', { timeout: 60_
   const focused = (sel: string) => page.evaluate<boolean>(`!!document.activeElement?.matches(${JSON.stringify(sel)})`);
   const frames = () => page.evaluate('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
 
-  it('land on a control already in view without scrolling the theme card under the tabs (#5217)', async () => {
+  it('lists each colour as one line that opens its picker, and says a contrast problem once, on the colour to change (#6742)', async () => {
+    const pane = page.locator('#site-styles-panel-tok-color');
+    const pop = page.locator('.color-pop');
+    await page.evaluate(`window.mount(${JSON.stringify(createStarterState('business', 'Test Studio', false))}, ${PANEL_DEFAULTS.right})`);
+    await page.locator('#site-styles-row-tok-color').click();
+    await expect.poll(() => pane.locator('.ss-color-row').count()).toBeGreaterThan(10);
+    const groups = await pane
+      .locator('[role="group"]:has(.ss-color-list)')
+      .evaluateAll((els) => els.map((e) => (e as unknown as { getAttribute(name: string): string | null }).getAttribute('aria-label')));
+    expect(groups.slice(0, 4)).toEqual(['Brand', 'Page', 'Dark sections', 'Buttons, forms and focus']);
+    // At rest a colour is one line: no field, fold or contrast words in the list while nothing fails.
+    expect(await pane.locator('input.ss-hex, .ss-disclose, .ss-contrast-flags, .ss-color-warn').count()).toBe(0);
+    const tallest = await pane
+      .locator('.ss-color-row')
+      .evaluateAll((els) =>
+        Math.max(...els.map((e) => (e as unknown as { getBoundingClientRect(): { height: number } }).getBoundingClientRect().height))
+      );
+    expect(tallest).toBeLessThan(48);
+    // Make a palette from brand follows the colours.
+    expect(
+      await page.evaluate<boolean>(`(() => {
+        const pane = document.getElementById('site-styles-panel-tok-color');
+        const fold = pane.querySelector('.ss-harmony-fold');
+        const last = [...pane.querySelectorAll('.ss-color-list')].pop();
+        return !!fold && !!last && !!(last.compareDocumentPosition(fold) & 4);
+      })()`)
+    ).toBe(true);
+    // The row opens the picker, which holds what the row used to: what it is for, linking, and the site's colours as chips.
+    await pane.locator('[data-token-id="color.brand"] [data-color-pick]').click();
+    await expect.poll(() => pop.isVisible()).toBe(true);
+    expect(await pop.locator('.color-pop-about').count()).toBe(1);
+    expect(await pop.locator('.ss-pick-link select').count()).toBe(1);
+    expect(await pop.locator('.color-pop-presets.is-compact').count()).toBe(1);
+    expect(await pop.locator('.ss-pick-contrast').count()).toBe(0);
+    await page.keyboard.press('Escape');
+    await expect.poll(() => pop.count()).toBe(0);
+    expect(await focused('[data-token-id="color.brand"] [data-color-pick]')).toBe(true);
+
+    // A pale brand: one icon, on Brand, and the summary's Show the fix opens Brand's picker at the fix.
+    const s = createStarterState('business', 'Test Studio', false);
+    s.tokens.overrides = { ...s.tokens.overrides, 'color.brand': '#f4d35e' };
+    await page.evaluate(`window.mount(${JSON.stringify(s)}, ${PANEL_DEFAULTS.right})`);
+    await expect.poll(() => pane.locator('.ss-color-warn').count()).toBe(1);
+    expect(await pane.locator('[data-token-id="color.brand"] .ss-color-warn').count()).toBe(1);
+    expect(await pane.locator('.ss-contrast-flags').count()).toBe(0);
+    await pane.getByRole('button', { name: /Show the fix/ }).click();
+    await expect.poll(() => focused('.color-pop .ss-contrast-fix button')).toBe(true);
+    expect(await page.locator('[data-token-id="color.brand"] [data-color-pick]').getAttribute('aria-expanded')).toBe('true');
+    const said = await pop.locator('.ss-pick-contrast').textContent();
+    expect(said).toMatch(/hard to read/i);
+    expect(said).not.toMatch(/\d:1/);
+    // The ratios are in the fold at the bottom.
+    expect(await pop.locator('.ss-pick-fold .ss-contrast-block').count()).toBe(1);
+    await page.keyboard.press('Escape');
+  });
+
+  it('opens a colour whose link is lost at its Link to, and sends a pair only an element makes to Elements (#6742)', async () => {
+    const pane = page.locator('#site-styles-panel-tok-color');
+    const s = createStarterState('business', 'Test Studio', false);
+    s.tokens.overrides = { ...s.tokens.overrides, 'color.accent': { token: 'color.gone' } };
+    await page.evaluate(`window.mount(${JSON.stringify(s)}, ${PANEL_DEFAULTS.right})`);
+    await page.locator('#site-styles-row-tok-color').click();
+    await pane.locator('[data-token-id="color.accent"] [data-color-pick]').press('Enter');
+    // Nothing else to begin with: focus goes to the select that gives it a colour again.
+    await expect.poll(() => focused('.color-pop .ss-pick-link select')).toBe(true);
+    await page.keyboard.press('Escape');
+
+    // Paragraphs given the page's own colour: the one failing pair is in Elements, and the summary goes there.
+    const p = createStarterState('business', 'Test Studio', false);
+    p.tokens.elementDefaults = { p: { color: { token: 'color.background' } } };
+    // Mounted again, the panel opens on Colors, the section last open.
+    await page.evaluate(`window.mount(${JSON.stringify(p)}, ${PANEL_DEFAULTS.right})`);
+    await pane.getByRole('button', { name: /Show the first/ }).click();
+    await expect.poll(() => focused('[data-element-field="p:color"]')).toBe(true);
+  });
+
+  it('land on a control already in view without scrolling the theme card under the section’s head (#5217)', async () => {
     await page.evaluate(`window.mount(${JSON.stringify(createStarterState('business', 'Test Studio', false))}, ${PANEL_DEFAULTS.right})`);
     const brand = 'button[data-color-pick]';
-    await expect.poll(() => page.locator(`#site-styles-panel-tok-basics ${brand}`).isVisible()).toBe(true);
-    // The brand colour's row is in view at the top of Basics, as Get started finds it.
-    expect(await scrollTop('tok-basics')).toBe(0);
-    expect(await rowInView('tok-basics', brand)).toBe(true);
-    // Choose your brand color, from Get started: the control is focused where it is, and the theme card stays whole.
+    await expect.poll(() => nav().isVisible()).toBe(true);
+    // Choose your brand color, from Get started, while the list shows: Basics opens straight away, the control is
+    // focused where it is, at the top of Basics, and the theme card stays whole.
     await land('tok-basics', brand);
     await expect.poll(() => focused(brand)).toBe(true);
+    expect(await shownSections()).toEqual(['Basics']);
     await frames();
     expect(await scrollTop('tok-basics')).toBe(0);
+    expect(await rowInView('tok-basics', brand)).toBe(true);
+    // Nothing scrolled to show it, so the row it landed on is ringed: the one mark that says which control this is
+    // under the style variations (#6748).
+    expect(
+      await page.evaluate<boolean>(
+        `document.querySelector('#site-styles-panel-tok-basics ${brand}').closest('[data-ss-row]').classList.contains('field-located')`
+      )
+    ).toBe(true);
     const card = await page.evaluate<{ card: number; pane: number }>(
       "({ card: document.querySelector('#site-styles-panel-tok-basics .ss-intro').getBoundingClientRect().top, pane: document.getElementById('site-styles-panel-tok-basics').getBoundingClientRect().top })"
     );
     expect(card.card).toBeGreaterThanOrEqual(card.pane);
+    // Back from a section opened from elsewhere leads to its row.
+    await page.locator('#site-styles-back-tok-basics').click();
+    expect(await activeId()).toBe('site-styles-row-tok-basics');
   });
 
-  it('still bring a control out of view into sight, below the tabs (#5217)', async () => {
+  it('open a section asked for from elsewhere in place of another, at its back button when nothing in it is named (#6719)', async () => {
     await page.evaluate(`window.mount(${JSON.stringify(createStarterState('business', 'Test Studio', false))}, ${PANEL_DEFAULTS.right})`);
-    await page.locator('.ss-head [role="tab"]', { hasText: /^Colors$/ }).click();
-    const rows = page.locator('#site-styles-panel-tok-color [data-token-id]:has(input.ss-hex)');
+    await page.locator('#site-styles-row-tok-layout').click();
+    // Unused styles' way to one of the site's own styles: Yours, straight from Layout.
+    await page.evaluate("window.dispatchEvent(new CustomEvent('inspector-open-section', { detail: { id: 'tok-custom', scroll: true } }))");
+    await expect.poll(activeId).toBe('site-styles-back-tok-custom');
+    expect(await shownSections()).toEqual(['Yours']);
+    // A control that isn't there: the section still opens, with focus on its way back.
+    await land('tok-color', '[data-token-id="color.none"] input.ss-hex');
+    await expect.poll(activeId).toBe('site-styles-back-tok-color');
+    expect(await shownSections()).toEqual(['Colors']);
+    // Opened without being brought into view (scroll: false): shown, and focus left where it was, outside the panel.
+    await page.evaluate('document.activeElement.blur()');
+    await page.evaluate("window.dispatchEvent(new CustomEvent('inspector-open-section', { detail: { id: 'tok-motion', scroll: false } }))");
+    await frames();
+    expect(await shownSections()).toEqual(['Motion']);
+    expect(await page.evaluate<string>('document.activeElement?.tagName')).toBe('BODY');
+  });
+
+  it('still bring a control out of view into sight, below the section’s head (#5217)', async () => {
+    await page.evaluate(`window.mount(${JSON.stringify(createStarterState('business', 'Test Studio', false))}, ${PANEL_DEFAULTS.right})`);
+    await page.locator('#site-styles-row-tok-color').click();
+    const rows = page.locator('#site-styles-panel-tok-color [data-token-id]:has([data-color-pick])');
     await expect.poll(() => rows.count()).toBeGreaterThan(5);
-    // The last colour chosen by its own hex value starts below the pane's fold.
-    const focus = `[data-token-id="${await rows.last().getAttribute('data-token-id')}"] input.ss-hex`;
+    // The last colour starts below the pane's fold.
+    const focus = `[data-token-id="${await rows.last().getAttribute('data-token-id')}"] [data-color-pick]`;
     expect(await scrollTop('tok-color')).toBe(0);
     expect(await rowInView('tok-color', focus)).toBe(false);
     await land('tok-color', focus);
@@ -461,11 +713,11 @@ describe.skipIf(!browserInstalled)('Site styles’ tabs (#2896)', { timeout: 60_
   it('keep a control already in view there when an earlier jump is still scrolling (#5217)', async () => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.evaluate(`window.mount(${JSON.stringify(createStarterState('business', 'Test Studio', false))}, ${PANEL_DEFAULTS.right})`);
-    await page.locator('.ss-head [role="tab"]', { hasText: /^Colors$/ }).click();
-    const rows = page.locator('#site-styles-panel-tok-color [data-token-id]:has(input.ss-hex)');
+    await page.locator('#site-styles-row-tok-color').click();
+    const rows = page.locator('#site-styles-panel-tok-color [data-token-id]:has([data-color-pick])');
     await expect.poll(() => rows.count()).toBeGreaterThan(5);
     const ids = await rows.evaluateAll((els) => els.map((e) => (e as unknown as { dataset: { tokenId: string } }).dataset.tokenId));
-    const at = (id: string) => `[data-token-id="${id}"] input.ss-hex`;
+    const at = (id: string) => `[data-token-id="${id}"] [data-color-pick]`;
     // A smooth jump to the last colour is under way...
     await land('tok-color', at(ids[ids.length - 1]));
     await expect.poll(() => scrollTop('tok-color')).toBeGreaterThan(0);

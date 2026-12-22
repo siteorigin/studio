@@ -55,6 +55,7 @@ import {
   collectionHasBody,
   collectionKind,
   entryRoute,
+  entrySlugFollowsTitle,
   findEntry,
   hasArchivePages,
   hasDetailPages,
@@ -69,6 +70,7 @@ import {
   pagesPrefix,
   routeOwners,
   termNameKey,
+  titleSlugStem,
   underArchiveFolder,
   type RouteOwner
 } from '@shared/collections';
@@ -98,7 +100,7 @@ import { checkCollectionStructuredData, isEntryStructuredType, prunedStructuredD
 import { checkCollectionComments } from '@shared/comments';
 import { checkCanonicalUrl, storedCanonical } from '@shared/seo';
 import { AUTHOR_ID_RE, entryCreditsProblem, projectAuthors, storedCredits } from '@shared/authors';
-import { addressKey, addressSlug, isDeviceName, normalizeRoute, numberedSlug, validateRoute, validateSegment } from '@shared/routes';
+import { addressKey, isDeviceName, normalizeRoute, numberedSlug, validateRoute, validateSegment } from '@shared/routes';
 import { articleOnly, isImageBlock, isRichBlock, type RichImageBlock, type RichSpan } from '@shared/richtext';
 import { formerPage } from '@shared/former-pages';
 import { newId } from '@shared/ids';
@@ -119,7 +121,16 @@ import { isCellValue, listCellDefaults, listCellLabel, listFieldCells, listField
 import { libraryAlt } from '@shared/asset-alt';
 import { bindingSlots, checkPropName, normalizePropSchema } from './schema';
 import { listFieldValue, normalizeListField } from './list-field';
-import { collectionLinkUses, entryLinkUses, settleTermLinks, type LinkHolder, type PageLinkUse } from './page-links';
+import {
+  collectionLinkUses,
+  entryLinkUses,
+  linkAddress,
+  pointFieldDefaults,
+  settleTermLinks,
+  type LinkHolder,
+  type PageLinkUse
+} from './page-links';
+import { indexLinksChanged, settleIndexLinks } from './index-links';
 import type { ReviewBaseline } from './translation-review';
 import { defaultLayout, installLayoutComponents, isDefaultLayout } from './collection-layouts';
 
@@ -201,7 +212,7 @@ function explicitSlug(input: string): string {
  * anything else (a page, an old page address, a collection, another entry), kept within 60 characters.
  */
 function autoSlug(state: ProjectState, collection: Collection, title: string, entryId: string, taken?: ReadonlySet<string>): string {
-  const stem = addressSlug(title) || 'entry';
+  const stem = titleSlugStem(title);
   const prefix = pagesPrefix(collection);
   // An entry without a page holds no address: its slug only needs to be its own among the collection's.
   const holder = prefix === undefined ? undefined : routeIndex(state);
@@ -1502,9 +1513,7 @@ function everyLink(state: ProjectState, uses: PageLinkUse[]): string {
     // Two pages or entries of one title are told apart by where each one is.
     let at: string | undefined;
     if (named.some((o) => o.name === name && o.holder !== holder)) {
-      if (u.owner.kind === 'page') at = `at ${state.pages[u.owner.id]?.route}`;
-      else if (u.owner.kind === 'entry' && 'collectionId' in u.owner)
-        at = `with the slug ${state.collections[u.owner.collectionId]?.entries[u.owner.id]?.slug}`;
+      at = linkAddress(state, u.owner);
     }
     const full = at ? `${name} ${at}` : name;
     counts.set(full, (counts.get(full) ?? 0) + 1);
@@ -1516,7 +1525,8 @@ export function collectionUpdate(
   state: ProjectState,
   op: Op<'collection.update'>,
   atStart?: ReadonlyMap<string, EntryAddress>,
-  archivesAtStart?: ArchivesAtStart
+  archivesAtStart?: ArchivesAtStart,
+  review?: ReviewBaseline
 ): OpResult {
   const c = getCollection(state, op.collectionId);
   if (op.name !== undefined) c.settings.name = op.name.trim() || c.settings.name;
@@ -1539,13 +1549,25 @@ export function collectionUpdate(
   const route = op.route !== undefined && op.route !== c.settings.route ? prefixRoute(op.route) : was.route;
   // Its index can't go while anything links to it: text edited on the page keeps a link only by its address, so one
   // shown as words alone meanwhile would be lost, and a post's text holding one could no longer be saved.
-  if (was.archive && !pages.archive) {
+  const indexOff = was.archive && !pages.archive;
+  if (op.indexLinks && !indexOff) fail(`Links to the ${name} index can be changed with its settings only as the index is turned off.`);
+  // Whatever link is left, to the archives of its terms and authors as well: the website has those only with the index.
+  const refuseHeld = () => {
     const held = collectionLinkUses(state, c.settings.id);
-    if (held.length)
-      fail(
-        `${held.length} link${held.length === 1 ? '' : 's'} go${held.length === 1 ? 'es' : ''} to the ${name} index: ${everyLink(state, held)}. Point ${held.length === 1 ? 'it' : 'them'} elsewhere before turning the index off.`,
-        { references: held.length, linksTo: c.settings.route }
-      );
+    if (!held.length) return;
+    const archives = held.every((u) => u.link.term || u.link.authorId);
+    fail(
+      `${held.length} link${held.length === 1 ? '' : 's'} go${held.length === 1 ? 'es' : ''} to ${archives ? `the archives of ${name}’s terms or authors, which go with its index` : `the ${name} index`}: ${everyLink(state, held)}. Point ${held.length === 1 ? 'it' : 'them'} elsewhere before turning the index off.`,
+      { references: held.length, linksTo: was.route }
+    );
+  };
+  if (indexOff) {
+    // The author says where they go, or that menus let go of them: changed with the settings, as one step (#6929).
+    if (op.indexLinks) {
+      refuseSyncedHolders(state, indexLinksChanged(state, c.settings.id, op.indexLinks), `the ${name} index`);
+      settleIndexLinks(state, c.settings.id, op.indexLinks, review);
+    }
+    refuseHeld();
   }
   if (pages.detail && route === undefined) fail(`The ${name} collection needs an address for its pages, such as "/${c.settings.id}/".`);
   // The collection's pages take every address they did not have: moved, or turned on.
@@ -1713,7 +1735,12 @@ export function collectionUpdate(
     c.settings.taxonomies = taxonomies;
     let fields: typeof c.settings.fields;
     try {
-      fields = op.fields !== undefined ? normalizeFields(op.fields, state, c.settings.id) : c.settings.fields;
+      // Their defaults' links to an index this change turns off go where the stored ones went.
+      const given =
+        op.fields !== undefined && op.indexLinks?.pageId !== undefined
+          ? pointFieldDefaults(op.fields, c.settings.id, op.indexLinks.pageId)
+          : op.fields;
+      fields = given !== undefined ? normalizeFields(given, state, c.settings.id) : c.settings.fields;
     } finally {
       c.settings.taxonomies = had;
     }
@@ -1829,6 +1856,8 @@ export function collectionUpdate(
   if (op.archiveTemplate === 'start') setArchiveLayout(state, c, 'start');
   if (op.linkTranslationTo === null) leaveCollectionTranslations(state, c);
   else if (op.linkTranslationTo !== undefined) linkCollectionTranslation(state, c, op.linkTranslationTo);
+  // Nor may the rest of the change have brought one (a layout given with it).
+  if (indexOff) refuseHeld();
   return { collectionId: c.settings.id, ...(c.settings.route !== undefined ? { route: c.settings.route } : {}) };
 }
 
@@ -2036,7 +2065,8 @@ export function refuseSyncedHolders(state: ProjectState, holders: ReadonlyArray<
   if (synced)
     throw new EngineError(
       'VALIDATION_FAILED',
-      `${synced.where} links to ${what}, and its collection is synced from an external source, so its entries are read-only here. Change that link in the source, or detach the collection first.`
+      `${synced.where} links to ${what}, and its collection is synced from an external source, so its entries are read-only here. Change that link in the source, or detach the collection first.`,
+      { synced: true }
     );
 }
 
@@ -2268,17 +2298,22 @@ function date(v: string, what: string): string {
 /**
  * Applies the details an operation gives to an entry; anything it leaves out stays as it is. An entry given a new slug
  * keeps its old address working when visitors reached it there as the batch began (see keepsAddress), since a
- * draft's address is one no visitor has.
+ * draft's address is one no visitor has. One renamed without a slug of its own takes its new title's while that address
+ * was never published (#6936, entrySlugFollowsTitle), except in a guest's edit: an entry's address is the host's.
  */
 function applyEntryFields(
   state: ProjectState,
   c: Collection,
   entry: EntryDoc,
-  op: EntryFields,
-  atStart?: ReadonlyMap<string, EntryAddress>
+  op: EntryFields & { imported?: unknown },
+  atStart?: ReadonlyMap<string, EntryAddress>,
+  opts: { guest?: boolean } = {}
 ) {
   const label = `“${op.title ?? entry.title}”`;
   const wasPublished = entry.draft === false;
+  const oldTitle = entry.title;
+  const follows =
+    op.title !== undefined && op.slug === undefined && op.imported === undefined && !opts.guest && entrySlugFollowsTitle(state, c, entry);
   if (op.title !== undefined) entry.title = op.title.trim() || fail('An entry needs a title.');
   if (op.publishedAt !== undefined) entry.publishedAt = date(op.publishedAt, 'The publication date');
   if (op.updatedAt === null) delete entry.updatedAt;
@@ -2346,6 +2381,8 @@ function applyEntryFields(
   // The new address first, so the text and the fields can link to it.
   if (op.slug !== undefined) {
     const slug = explicitSlug(op.slug);
+    // Given, it is the one chosen: a new title leaves it from now on (#6936).
+    entry.slugSet = true;
     if (slug !== entry.slug) {
       const from = entryRoute(c, entry);
       refuseSlugTaken(state, c, slug, entry.id);
@@ -2357,6 +2394,14 @@ function applyEntryFields(
         if (keepsAddress(state, entry, from, wasPublished, atStart, routeIndex(state)))
           setKeptAddresses(state, [...keptAddresses(state), { from, entryId: entry.id }]);
       }
+    }
+  } else if (follows && titleSlugStem(entry.title) !== titleSlugStem(oldTitle)) {
+    // Numbered past whatever holds the address, as a new entry's is. No visitor had the old one, so nothing keeps it.
+    const slug = autoSlug(state, c, entry.title, entry.id);
+    if (slug !== entry.slug) {
+      entry.slug = slug;
+      const to = entryRoute(c, entry);
+      if (to !== undefined) claimOwnAddresses(state, new Map([[to.toLowerCase(), entry.id]]));
     }
   }
   if (op.values !== undefined) {
@@ -2538,6 +2583,7 @@ export function entryCreate(
     const slug = explicitSlug(op.slug);
     refuseSlugTaken(state, c, slug, id);
     entry.slug = slug;
+    entry.slugSet = true;
   } else entry.slug = autoSlug(state, c, title, id);
   // An old address kept for this ID (a document edited by hand) is the entry's own again.
   const route = entryRoute(c, entry);
@@ -2561,12 +2607,13 @@ export function entryUpdate(
   state: ProjectState,
   op: Op<'entry.update'>,
   atStart?: ReadonlyMap<string, EntryAddress>,
-  sync?: { collectionId: string }
+  sync?: { collectionId: string },
+  opts: { guest?: boolean } = {}
 ): OpResult {
   const c = getCollection(state, op.collectionId);
   const entry = getEntry(c, op.entryId);
   refuseSynced(c, 'changed', sync);
-  applyEntryFields(state, c, entry, op, atStart);
+  applyEntryFields(state, c, entry, op, atStart, opts);
   // A Webflow item's record names the item it is (#6271), so a later export finds it whatever its slug becomes. Only
   // an entry that remembers no origin takes one: where a post or another item came from is never replaced.
   if (op.imported !== undefined) {

@@ -13,40 +13,6 @@
     flex: 1;
     min-height: 0;
   }
-  /* Line the field up with the tiles, whose column stops at the body's scrollbar gutter. */
-  .insert-search.search {
-    margin-inline-end: 21px;
-  }
-  /* Search, with the Import menu beside it, lined up with the palette's right edge. */
-  .insert-search-row {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    margin-block-end: 6px;
-    margin-inline-end: 21px;
-  }
-  .insert-search-row > .insert-search.search {
-    flex: 1 1 0;
-    min-width: 0;
-    margin-block-end: 0;
-    margin-inline-end: 0;
-  }
-  .insert-search-row .insert-import {
-    flex: none;
-    color: var(--text-2);
-  }
-  .insert-search-row .insert-import svg {
-    width: 13px;
-    height: 13px;
-  }
-  /* A narrow sidebar keeps Import whole as an icon (named by aria-label and tooltip), as it does the header's actions. */
-  .insert-panel.narrow .insert-search-row .insert-import {
-    width: 28px;
-    padding: 0;
-  }
-  .insert-panel.narrow .insert-search-row .insert-import .lbl {
-    display: none;
-  }
   .insert-search .input:not(:placeholder-shown) {
     padding-inline-end: 30px;
   }
@@ -64,58 +30,6 @@
   }
   .insert-search .insert-clear:hover {
     color: var(--text);
-  }
-  /* Whose sections and blocks the palette shows (#3797), under search and lined up with it. */
-  .insert-theme {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-block: 0 6px;
-    margin-inline: 10px 21px;
-    font-size: 12px;
-    line-height: 16px;
-    color: var(--text-2);
-  }
-  .insert-theme > span {
-    flex: none;
-  }
-  .insert-theme .select {
-    flex: 1 1 0;
-    width: 0;
-    min-width: 0;
-    text-overflow: ellipsis;
-  }
-  .insert-panel .panel-head .insert-jump {
-    flex: none;
-    color: var(--text-2);
-  }
-  .insert-panel .panel-head .insert-jump svg {
-    width: 13px;
-    height: 13px;
-  }
-  .insert-panel .panel-head .insert-variants {
-    flex: none;
-    color: var(--text-2);
-  }
-  .insert-panel .panel-head .insert-variants svg {
-    width: 13px;
-    height: 13px;
-  }
-  /* A narrow sidebar keeps both header actions whole as icons (named by aria-label and tooltip). */
-  .insert-panel.narrow .panel-head :is(.insert-variants, .insert-jump) .lbl {
-    display: none;
-  }
-  /* The quiet ink is for rest: pointed at, pressed or open, an action takes the full ink (above the primitive's layer). */
-  :is(.insert-jump, .insert-variants, .insert-import, .insert-lib-new, .insert-more):is(
-    :hover,
-    [aria-pressed='true'],
-    [aria-expanded='true']
-  ) {
-    color: var(--text);
-  }
-  .insert-panel.narrow .panel-head :is(.insert-variants, .insert-jump) {
-    width: 28px;
-    padding: 0;
   }
   /* A section's thumbnail, drawn from its real implementation when the theme pack was built: the top of the section at desktop width. */
   .insert-shot {
@@ -156,185 +70,165 @@
   .insert-tile.section > .insert-label {
     padding-inline: 6px;
   }
-  /* The destination strip: a fixed height, so the list never moves when its wording changes. Normally one line of up
-     to two rows (what goes where); after an insert, the confirmation with its Undo above the next destination. */
-  .insert-where {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
+  /* A column layout's card is its picture too (#6831): its sketch runs to the card's top and side edges over its name,
+     twice as wide as it is tall, since a layout is a band of a page rather than a page. Two to a row at the sidebar's
+     usual width and three when it is wide, eight apart as the section pictures are; a name too long for its card wraps
+     under it, and only its own row grows. */
+  .insert-grid.layouts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .insert-grid.layouts.wide {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .insert-grid.layouts.list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .insert-tile.layout {
+    gap: 6px;
+    padding: 0 0 7px;
+  }
+  /* The bars start where the name does, 8px in. A wider card gets a wider picture, no taller than 64px: past that the
+     extra height says nothing more about the shape, and the basic elements stay close. */
+  .insert-tile.layout > .layout-sketch {
+    --layout-ticks: 5px;
+    height: auto;
+    max-height: 64px;
+    aspect-ratio: 2 / 1;
+    padding: 8px;
+    gap: 3px;
+    border-radius: var(--r-md) var(--r-md) 0 0;
+    box-shadow: 0 1px 0 var(--border);
+  }
+  /* The name beside the picture says which layout it is, so the plain blocks are drawn quieter than a sketch that stands
+     alone: about 2.2:1 on the ground in both modes, where 3:1 made ten cards of dark blocks the loudest thing in the
+     panel. The pinned block and the empty Grid keep the firm ink, and under the pointer or the keyboard, refused, or in
+     forced colours, every block is drawn as in any other sketch. */
+  @media (forced-colors: none) {
+    .insert-tile.layout:not(:hover, :focus-visible) > .layout-sketch:not(.off) {
+      --sketch-plain: color-mix(in srgb, var(--text-3) 55%, var(--panel-2));
+    }
+    :root[data-appearance='dark'] .insert-tile.layout:not(:hover, :focus-visible) > .layout-sketch:not(.off) {
+      --sketch-plain: color-mix(in srgb, var(--text-3) 40%, var(--panel-2));
+    }
+  }
+  .insert-tile.layout {
+    container: layout-card / inline-size;
+  }
+  .insert-tile.layout strong {
+    padding-inline: 2px;
+  }
+  /* A hyphenated word ("Twelve-column") wraps whole, never at its hyphen, while the card is wide enough to hold it:
+     narrower (two to a row just above the narrow sidebar), it breaks at the hyphen rather than run past the card. */
+  .insert-tile.layout .whole {
+    white-space: nowrap;
+  }
+  @container layout-card (width < 110px) {
+    .insert-tile.layout .whole {
+      white-space: normal;
+    }
+  }
+  /* The pin shows on the cards (12px), and on the small sketches of a narrow sidebar and of search (8px). */
+  .insert-grid.layouts:not(.list) .layout-sketch svg.pin-lg,
+  :is(.insert-grid.layouts.list, .insert-thumb) .layout-sketch svg.pin-sm {
+    display: block;
+  }
+  .insert-tile.layout > .insert-label {
+    padding-inline: 6px;
+  }
+  /* In a narrow sidebar, one to a row: a small sketch in the thumbnail's frame, as search shows it, beside the name. */
+  .insert-grid.layouts.list .insert-tile.layout {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    padding: 6px;
+  }
+  .insert-grid.layouts.list .insert-tile.layout > .layout-sketch {
+    --layout-ticks: 3px;
+    flex: none;
+    width: 56px;
+    height: 36px;
+    aspect-ratio: auto;
+    padding: 4px;
     gap: 2px;
-    height: 66px;
-    margin-block: 0 8px;
-    margin-inline: 10px 21px;
-    padding-block: 4px;
-    padding-inline: 10px 6px;
-    border-radius: var(--r-sm);
-    background: var(--panel-2);
+    border-radius: var(--r-xs);
+    box-shadow: 0 0 0 1px var(--border-strong);
+  }
+  .insert-grid.layouts.list .insert-tile.layout > .insert-label {
+    flex: 1;
+    padding: 0;
+  }
+  .insert-grid.layouts.list .insert-tile.layout strong {
+    padding: 0;
+  }
+  /* Under the pointer or the keyboard the picture takes the accent's ink, as the + popover's highlighted layout does. */
+  .insert-tile.layout:not([data-refused]):is(:hover, :focus-visible) > .layout-sketch,
+  .insert-result.active:not([data-refused]) .layout-sketch {
+    --sketch-ink: var(--sketch-lit);
+  }
+  /* Refused, a layout's picture is drawn unavailable (LayoutSketch's `off`), never faded on top of that. */
+  :is(.insert-tile, .insert-result)[data-refused] > :is(.layout-sketch, .insert-thumb.layout) {
+    opacity: 1;
+  }
+  /* Title, search, the two tabs and, on Sections, the category menu, then the list (#6828). One 14px edge on both sides,
+     12px between the parts, 8px between a heading and its list, and one line in the whole panel: under the tabs. */
+  .side-panel .insert-panel .panel-head.insert-title {
+    border-bottom: 0;
+    margin-bottom: 0;
+    padding-inline: 14px;
+  }
+  /* The list keeps a gutter for its thin scrollbar, as wide as the scrollbar when one takes room and none when
+     scrollbars overlay it. The edge around search and the category menu keeps the same gutter, so all of them end where
+     the tiles do. The 3px around the field is room for its focus ring, which the gutter's overflow would otherwise clip. */
+  .insert-edge {
+    flex: none;
+    overflow: hidden;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    padding: 3px 14px;
+    margin-block: -3px 9px;
+  }
+  .insert-category-edge {
+    margin-block: 9px -3px;
+  }
+  .insert-panel .search.insert-search {
+    margin: 0;
+    padding-inline: 0;
+  }
+  .insert-tabs {
+    display: flex;
+    flex: none;
+    gap: 2px;
+    padding-inline: 4px;
+    border-bottom: 1px solid var(--border);
+  }
+  .insert-tabs .tab {
+    height: 32px;
+  }
+  .insert-category.select {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    text-overflow: ellipsis;
+  }
+  .insert-body {
+    padding-block: 12px;
+    scrollbar-gutter: stable;
+  }
+  .insert-empty {
+    margin: 0 14px;
     font-size: 12px;
     line-height: 16px;
     color: var(--text-2);
   }
-  .insert-where-done,
-  .insert-where-next {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    min-width: 0;
+  /* Scrolled under the tabs or the category menu, the palette draws its top edge (#6827) without moving a pixel; at rest
+     the rule under the tabs is the panel's one line. */
+  .insert-body[data-scrolled] {
+    box-shadow: inset 0 1px 0 var(--border);
   }
-  .insert-where .txt {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-  }
-  .insert-where svg {
-    width: 13px;
-    height: 13px;
-    flex: none;
-    color: var(--accent-text);
-  }
-  /* The highlighted search result's line adds it, as Enter does: it answers the pointer like the result it names. */
-  .insert-where-next.go {
-    width: calc(100% + 12px);
-    margin: -2px -6px;
-    padding: 2px 6px;
-    border: 0;
-    border-radius: var(--r-xs);
-    background: transparent;
-    font: inherit;
-    color: inherit;
-    text-align: start;
-  }
-  .insert-where-next.go:hover {
-    background: var(--hover);
-    color: var(--text);
-  }
-  .insert-where-next.refused svg {
-    color: var(--text-2);
-  }
-  .insert-where b {
-    color: var(--text);
-    font-weight: 600;
-  }
-  .insert-where .kbd {
-    flex: none;
-    color: var(--text-2);
-  }
-  /* A narrow strip spends its width on the place: Enter is still named by the highlighted row's tooltip. */
-  .insert-panel.narrow .insert-where .kbd {
-    display: none;
-  }
-  .insert-where.added {
-    background: var(--accent-soft);
-  }
-  /* Nothing to say (a search with no results): the strip keeps its height and drops its fill, so the list never moves
-     and the card below speaks alone. */
-  .insert-where.blank {
-    background: transparent;
-  }
-  .insert-where.added .txt {
-    -webkit-line-clamp: 1;
-  }
-  /* An item's line: the item on one row, its placement on the other. A placement row keeps its relation whole and
-     shortens the place's name if it must; the full sentence is in the title and the tile's description. */
-  .insert-where .txt.split {
-    display: flex;
-    flex-direction: column;
-  }
-  .insert-where .nm,
-  .insert-where .rl {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  /* Why it goes beside the selected section rather than inside it: a third row, which the strip's height has room for. */
-  .insert-where .why {
-    display: block;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .insert-where .rl {
-    display: flex;
-    gap: 0.3em;
-  }
-  .insert-where .rl:has(.tgt) .rel {
-    max-width: 75%;
-  }
-  /* The next destination stacks its relation over its place, so each gets the row's full width. */
-  .insert-where .rl.stacked {
-    flex-direction: column;
-    gap: 0;
-  }
-  .insert-where .rl.stacked:has(.tgt) .rel {
-    max-width: none;
-  }
-  .insert-where .rl .rel {
-    flex: 0 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .insert-where .rl .tgt {
-    flex: 0 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .insert-where-done {
-    color: var(--text);
-    animation: insert-added 200ms ease-out;
-  }
-  .insert-where .insert-where-done .txt {
-    display: block;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .insert-where .insert-undo {
-    flex: none;
-    height: 24px;
-    padding: 0 7px;
-    gap: 4px;
-    color: var(--accent-text);
-  }
-  .insert-panel.narrow .insert-where .insert-undo {
-    width: 24px;
-    padding: 0;
-  }
-  .insert-panel.narrow .insert-where .insert-undo .lbl {
-    display: none;
-  }
-  .insert-where .insert-undo svg {
-    width: 13px;
-    height: 13px;
-    color: inherit;
-  }
-  .insert-where .insert-undo:hover {
-    background: var(--raised);
-  }
-  @keyframes insert-added {
-    from {
-      opacity: 0.4;
-    }
-    to {
-      opacity: 1;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .insert-where-done {
-      animation: none;
-    }
-  }
-  .insert-body {
-    padding-top: 2px;
-    border-top: 1px solid var(--border);
-    scrollbar-gutter: stable;
-  }
-  /* The search and destination line are pinned outside this scroll area, so a focused tile only needs a little room. */
+  /* The search is pinned outside this scroll area, so a focused tile only needs a little room. */
   .insert-body.panel-body :is(button) {
     scroll-margin-top: 10px;
     scroll-margin-bottom: 10px;
@@ -359,15 +253,15 @@
   .insert-more[aria-expanded='true'] svg {
     transform: rotate(180deg);
   }
-  .insert-group {
-    padding: 0 0 4px;
+  .insert-group + .insert-group {
+    margin-top: 12px;
   }
   .insert-head {
     display: flex;
     align-items: center;
     gap: 6px;
-    margin: 0;
-    padding: 12px 14px 6px;
+    margin: 0 0 8px;
+    padding: 0 14px;
     font-size: 12px;
     font-weight: 600;
     color: var(--text-2);
@@ -411,7 +305,11 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 6px;
-    padding: 0 10px 8px;
+    padding: 0 14px;
+  }
+  /* One section picture to a row, a little further apart than the compact tiles. */
+  .insert-grid.pictures {
+    gap: 8px;
   }
   .insert-row,
   .insert-cell {
@@ -492,26 +390,12 @@
     flex: 1;
     min-width: 0;
   }
-  /* A pictured tile reserves two lines for its name (12/16), so every row of a group steps by the same height; a
-     longer name is cut at two lines and its tooltip gives it whole. */
-  .insert-tile.section .insert-label {
-    flex-direction: column;
-    min-height: 32px;
-  }
+  /* One picture to a row, with its name on one line under it (12/16): a longer name is cut short and its tooltip gives
+     it whole. */
   .insert-tile.section .insert-label strong {
-    flex: none;
     overflow: hidden;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-  }
-  /* The theme's own look among its options in Variants: a small badge after its name, on the caption's line. */
-  .insert-default-mark {
-    display: inline-flex;
-    height: 16px;
-    padding: 0 5px;
-    font-size: 10px;
-    vertical-align: 1px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   /* The add badge shows on the tile under the pointer or keyboard (clicking adds it), and turns to a check on the tile
      just added while its confirmation shows. It sits on the tile's corner, clear of the thumbnail and the name. */
@@ -554,8 +438,9 @@
       0 0 0 1px var(--accent),
       var(--shadow-sm);
   }
-  /* An element tile already turns its own icon to a check when just added, so its corner badge waits for the pointer. */
-  .insert-tile.basic.just-added .insert-add {
+  /* An element tile already turns its own icon to a check when just added, so its corner badge waits for the pointer. A
+     layout keeps its picture, and its badge shows the check, as a section's does. */
+  .insert-tile.basic:not(.layout).just-added .insert-add {
     opacity: 0;
   }
   /* A refused item is still dragged, never clicked in: no add cue, and its edge stays quiet under the pointer. */
@@ -566,6 +451,16 @@
     box-shadow:
       0 0 0 1px var(--border-control),
       var(--shadow-sm);
+  }
+  /* Forced colours drop the tiles' rings, which are shadows: each tile draws its own edge instead, in the system's
+     highlight under the pointer and once just added, so every tile still shows where it ends. */
+  @media (forced-colors: active) {
+    .insert-tile {
+      border: 1px solid ButtonBorder;
+    }
+    .insert-tile:not([data-refused]):is(:hover, .just-added) {
+      border-color: Highlight;
+    }
   }
   /* In Variants, the theme's own look names its defaults under "Theme default". */
   .insert-defaults {
@@ -1176,6 +1071,17 @@
   .insert-result.active[data-refused] small {
     color: var(--text-3);
   }
+  /* Forced colours drop the highlighted result's tint and ring: an outline in the system's highlight marks the one
+     Enter adds, since focus stays in the search field. */
+  @media (forced-colors: active) {
+    .insert-result.active {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+    .insert-result.active[data-refused] {
+      outline-color: GrayText;
+    }
+  }
   /* The same sketch drawn small at its real size (never scaled), so every edge stays a whole pixel. */
   /* The hairline is on the frame, which clips the image's own. */
   .insert-thumb {
@@ -1209,6 +1115,10 @@
     height: 11px;
   }
   .insert-thumb .insert-shot {
+    box-shadow: none;
+  }
+  .insert-thumb > .layout-sketch {
+    border-radius: 0;
     box-shadow: none;
   }
   .insert-thumb :is(.sp-frame, .sp-fallback, .sp) {
@@ -1342,6 +1252,10 @@
     transform-origin: 0 0;
     pointer-events: none;
   }
+  /* Keep the paint underneath away from the antialiased corners of the sketch. */
+  .insert-live[data-preview-state='loading'] iframe {
+    clip-path: inset(0 8%);
+  }
   .insert-live.cropped::after {
     content: '';
     position: absolute;
@@ -1354,6 +1268,9 @@
   }
   .insert-live-wait {
     position: absolute;
+    /* Cover the iframe instead of hiding it. Chromium can throttle the animation
+       frames its layout check needs while it is waiting to be shown. */
+    background: var(--panel-2);
     inset: 0;
   }
   .insert-live-wait > .sketch {
@@ -1532,6 +1449,135 @@
   }
   .insert-none .btn {
     margin-top: 6px;
+  }
+
+  /* Column layout sketches (LayoutSketch): a layout's columns at desktop width, wherever a layout is offered (Insert's
+     Column layouts and its search, the canvas's + popover), each host setting its size. The ground is the section
+     sketches'. Every mark is structural (the whole picture), so each holds 3:1 on it, as a section sketch's headings and
+     buttons do: --text-3 at 78% in light and 62% in dark. Only Insert's cards, each named in text beside its picture,
+     draw their plain blocks softer (--sketch-plain, set there). A host's highlighted layout takes the accent's ink
+     (--sketch-lit). A refused one is drawn, not faded (tokens.css): its marks are outlines in the unavailable ink
+     (--sketch-off, 3:1), so its shape still reads where it can be dragged and it never looks like one on offer. A mark
+     drawn on a tint of the ink rather than on the ground (the pinned block and its pin, an empty layout's edges) takes
+     the firmer ink, --sketch-firm, so it keeps 3:1 there too. */
+  .layout-sketch {
+    --sketch-ink: color-mix(in srgb, var(--text-3) 78%, var(--panel-2));
+    --sketch-lit: color-mix(in srgb, var(--accent) 80%, var(--panel-2));
+    --sketch-off: var(--disabled-ink);
+    --sketch-firm: color-mix(in srgb, var(--sketch-ink) 70%, var(--text));
+    display: grid;
+    gap: 2px;
+    width: 100%;
+    height: 100%;
+    padding: 4px;
+    border-radius: var(--r-xs);
+    background: var(--panel-2);
+    box-shadow: inset 0 0 0 1px var(--border);
+  }
+  :where(:root[data-appearance='dark']) .layout-sketch {
+    --sketch-ink: color-mix(in srgb, var(--text-3) 62%, var(--panel-2));
+  }
+  /* Each mark is filled (--sketch-fill: nothing when the sketch is off) inside a 1px edge, both in the ink or in the
+     softer gray a host gives its plain blocks (--sketch-plain). */
+  .layout-sketch i {
+    min-width: 0;
+    border-radius: 2px;
+    background: var(--sketch-fill, var(--sketch-plain, var(--sketch-ink)));
+    box-shadow: inset 0 0 0 1px var(--sketch-plain, var(--sketch-ink));
+  }
+  .layout-sketch.off {
+    --sketch-ink: var(--sketch-off);
+    --sketch-fill: transparent;
+  }
+  /* A sidebar that stays in view as the page scrolls: one column, a tint of the ink inside its edge, with its content
+     a block at the top of it in a firmer ink (3:1 on the tint as well as the ground), and where the sketch is large
+     enough, a pin on that block. Refused, the column keeps its edge and the block is the tint, its pin in the firm ink. */
+  .layout-sketch i.pinned {
+    display: grid;
+    grid-template-rows: 1fr 1fr;
+    place-items: center;
+    background: linear-gradient(var(--sketch-firm) 0 50%, color-mix(in srgb, var(--sketch-ink) 26%, transparent) 0);
+    box-shadow: inset 0 0 0 1px var(--sketch-firm);
+  }
+  .layout-sketch.off i.pinned {
+    background: linear-gradient(color-mix(in srgb, var(--sketch-ink) 22%, transparent) 0 50%, transparent 0);
+    box-shadow: inset 0 0 0 1px var(--sketch-ink);
+  }
+  /* Two pins, each drawn on its own pixel grid: 12px where the sketch is a card's picture, 8px in the small sketches.
+     A host shows the one its size takes. */
+  .layout-sketch i.pinned svg {
+    display: none;
+    grid-row: 1;
+    fill: var(--panel-2);
+  }
+  .layout-sketch svg.pin-lg {
+    width: 12px;
+    height: 12px;
+  }
+  .layout-sketch svg.pin-sm {
+    width: 8px;
+    height: 8px;
+  }
+  .layout-sketch.off i.pinned svg {
+    fill: var(--sketch-firm);
+  }
+  /* A plain Grid or a Row goes in with nothing in it: its places are open, dashed areas waiting for content, as an
+     empty section's sketch draws its own, each with a quiet tint inside and a firm dashed edge (2px on a card). Refused,
+     they lose the tint and thin to a 1px edge in the unavailable ink, as every refused sketch is outline alone. */
+  .layout-sketch.empty i {
+    background: color-mix(in srgb, var(--sketch-ink) 16%, transparent);
+    box-shadow: none;
+    outline: 1.5px dashed var(--sketch-firm);
+    outline-offset: -1.5px;
+  }
+  .insert-tile.layout > .layout-sketch.empty:not(.off) i {
+    outline-width: 2px;
+    outline-offset: -2px;
+  }
+  .layout-sketch.empty.off i {
+    background: transparent;
+    outline: 1px dashed var(--sketch-ink);
+    outline-offset: -1px;
+  }
+  /* The twelve tracks a full-width cell spans, as ticks under it. */
+  .layout-sketch i.track {
+    border-radius: 1px;
+  }
+  /* A Row goes in empty too: one open place across its full width, half as tall as the picture. */
+  .layout-sketch.row {
+    display: flex;
+    align-items: center;
+  }
+  .layout-sketch.row i {
+    flex: 1;
+    height: 50%;
+  }
+  /* Forced colours flatten the sketch's ground and drop its edge: its marks take the text colour on the window's,
+     inside a drawn edge. */
+  @media (forced-colors: active) {
+    .layout-sketch {
+      --sketch-ink: CanvasText;
+      --sketch-lit: CanvasText;
+      --sketch-off: GrayText;
+      --sketch-firm: var(--sketch-ink);
+      border: 1px solid CanvasText;
+      background: Canvas;
+      box-shadow: none;
+    }
+    .layout-sketch i,
+    .layout-sketch i.pinned svg {
+      forced-color-adjust: none;
+    }
+    .layout-sketch i.pinned svg {
+      fill: Canvas;
+    }
+    /* A card's picture meets its name at a rule: the card draws its own edge. */
+    .insert-tile.layout > .layout-sketch {
+      border-width: 0 0 1px;
+    }
+    .insert-grid.layouts.list .insert-tile.layout > .layout-sketch {
+      border-width: 1px;
+    }
   }
 
   /* Section sketches: wireframes of each section's layout. Structural marks (headings, buttons, image and card

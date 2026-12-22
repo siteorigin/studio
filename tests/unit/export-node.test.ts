@@ -20,6 +20,7 @@ import type { EditOperation } from '@shared/ops';
 const env = vi.hoisted(() => ({
   userData: '',
   served: [] as string[],
+  serverWork: [] as Array<{ cwd: string; dir: string }>,
   unstartable: false,
   handoff: false as boolean | 'bypass',
   oldAddress: 'redirected' as 'redirected' | 'missing' | 'elsewhere' | 'queryless' | 'temporary' | 'page',
@@ -169,7 +170,8 @@ vi.mock('../../src/main/runtime/manager', async (original) => ({
     }
     return { ok: true, logs: [] };
   },
-  serveBuiltServer: async (dir: string) => {
+  serveBuiltServer: async (dir: string, { cwd }: { cwd: string }) => {
+    env.serverWork.push({ cwd, dir });
     if (env.unstartable) throw new Error('The website’s Node.js server could not start: Error: missing module');
     const { serveBuilt } = await import('../../src/runtime/serve-built');
     const { url, server } = await serveBuilt(dir);
@@ -213,6 +215,7 @@ const origin = process.env.ORIGIN;
 beforeEach(() => {
   env.userData = temp('userdata');
   env.served = [];
+  env.serverWork = [];
   env.unstartable = false;
   env.handoff = false;
   env.oldAddress = 'redirected';
@@ -318,7 +321,8 @@ describe('a website built as a Node.js server', () => {
     const { c, asked, answers } = await site('node', { base: '/harbour', endpoint: true, vercel: true });
     const dest = join(temp('out'), 'server');
     const r = await c.buildStaticTo(dest);
-    expect(r).toMatchObject({ ok: true, message: expect.stringContaining('as a Node.js server') });
+    expect(r).toMatchObject({ ok: true, message: expect.stringContaining('as a Node.js server'), nodeServer: true });
+    expect(r.pagesWorker).toBeUndefined();
     // Every page was opened under the base path, on the built server, which answered the endpoint as itself.
     expect(asked.length).toBeGreaterThan(1);
     expect(asked.every((u) => new URL(u).pathname.startsWith('/harbour/'))).toBe(true);
@@ -352,6 +356,29 @@ describe('a website built as a Node.js server', () => {
     expect(r.previewUrl).toBeUndefined();
     expect(c.snapshot()!.recentExports[0]).toMatchObject({ kind: 'site', path: dest });
     expect(c.snapshot()!.recentExports[0].previewUrl).toBeUndefined();
+  });
+
+  it('can check the built server when the system temporary folder is too long for a Windows worker', async () => {
+    const { c, answers } = await site('node', { endpoint: true });
+    const dest = join(temp('out'), 'server');
+    const deep = join(temp('temp'), 'Client projects/'.repeat(20), 'Scratch');
+    mkdirSync(deep, { recursive: true });
+    try {
+      for (const name of ['TEMP', 'TMP', 'TMPDIR']) vi.stubEnv(name, deep);
+      expect(tmpdir().length).toBeGreaterThan(259);
+      const result = await c.buildStaticTo(dest);
+      expect(result.ok, result.message).toBe(true);
+      expect(answers[0]).toMatchObject({ hello: 'check' });
+      expect(env.serverWork).toHaveLength(1);
+      const [{ cwd, dir }] = env.serverWork;
+      expect(cwd.length).toBeLessThan(259);
+      // A sibling of the staged project, never the build that the author receives.
+      expect(dirname(cwd)).toBe(dirname(dirname(dir)));
+      expect(cwd).not.toBe(dirname(dir));
+      expect(existsSync(cwd)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('stops, delivering nothing, when its server cannot be started to check its pages', async () => {
@@ -502,7 +529,8 @@ describe('a Node.js server that is Password protected (#2618)', () => {
     const { c } = await site('static', { visibility: 'password', password: 'harbour-pass' });
     const dest = join(temp('out'), 'site');
     const r = await c.buildStaticTo(dest, 'folder', undefined, undefined, PAGES);
-    expect(r).toMatchObject({ ok: true });
+    // Said of the files themselves, so the receipt sends them to Pages alone (#6840).
+    expect(r).toMatchObject({ ok: true, pagesWorker: true });
     expect(existsSync(join(dest, 'index.html'))).toBe(true);
     const gate = readFileSync(join(dest, PAGES_GATE_FILE), 'utf8');
     expect(isWorkerGate(gate)).toBe(true);
@@ -618,12 +646,15 @@ describe('a Password protected static website exported for any host (#2620, #310
     const { c } = await site('static', { vercel: true, visibility: 'password', password: 'harbour-pass' });
     const dest = join(temp('out'), 'files');
     const r = await c.buildStaticTo(dest);
-    expect(r).toMatchObject({ ok: true });
+    expect(r).toMatchObject({ ok: true, passwordUnchecked: true });
+    expect(r.pagesWorker).toBeUndefined();
     const note = r.notes!.find((n) => n.message.startsWith('Password protected is on'))!;
     expect(note).toEqual({
       message:
         'Password protected is on, but these files check no password: anyone who can reach them can open the site. A static website is plain files, so it can’t check a password. Turn on password protection at your host, export the website for Cloudflare Pages, or build the site as a Node.js server.',
-      destination: { kind: 'site', field: 'visibility' }
+      destination: { kind: 'site', field: 'visibility' },
+      // Said before the files go to anyone (#6865).
+      beforeSharing: true
     });
     const files = filesIn(dest);
     expect(files.some((f) => f.endsWith('about/index.html'))).toBe(true);
@@ -647,7 +678,8 @@ describe('a static website with built-in forms exported for Cloudflare Pages (#5
     const { c, dir } = await site('static', { builtinForm: true });
     const dest = join(temp('out'), 'site');
     const r = await c.buildStaticTo(dest, 'folder', undefined, undefined, PAGES);
-    expect(r).toMatchObject({ ok: true });
+    // The handler alone is as much Pages' own as the password check (#6840).
+    expect(r).toMatchObject({ ok: true, pagesWorker: true });
     expect(isPagesFormWorker(readFileSync(join(dest, PAGES_GATE_FILE), 'utf8'))).toBe(true);
     expect(readFileSync(join(dest, '_routes.json'), 'utf8')).toBe(pagesFormRoutesJson(''));
     const said = r.notes!.map((n) => n.message).join('\n');
@@ -663,6 +695,7 @@ describe('a static website with built-in forms exported for Cloudflare Pages (#5
     });
     const other = await c.buildStaticTo(dest);
     expect(other).toMatchObject({ ok: true, message: expect.stringContaining('Updated the website folder') });
+    expect(other.pagesWorker).toBeUndefined();
     expect(existsSync(join(dest, PAGES_GATE_FILE))).toBe(false);
     expect(existsSync(join(dest, '_routes.json'))).toBe(false);
     expect(other.notes!.map((n) => n.message).join('\n')).toContain('not connected to a form service');

@@ -16,6 +16,7 @@ import {
   Type,
   ArrowRightLeft,
   BookOpen,
+  CircleHelp,
   Keyboard,
   BadgeCheck,
   Bot,
@@ -117,7 +118,7 @@ import {
   useStore
 } from '../store';
 import { focusWritingShown } from '../lib/focus-writing';
-import { showGetStarted } from './FirstSteps';
+import { restoreContactStep, restorePageStep, showGetStarted } from './FirstSteps';
 import { pageShowing, partName } from '@shared/page-shell';
 import {
   insert,
@@ -164,6 +165,7 @@ import { selectCollectionPage } from './collection-preview';
 import { fold, folded } from '@shared/fold';
 import { Runs } from '../components/ListText';
 import { runCanvasCommand, toggleSizeCompare } from '../lib/canvas-commands';
+import { pageRoomOffered, pageRoomShown, roomListName } from '../lib/page-room';
 import { sizeCompareAllowed } from '../lib/size-compare';
 import { showCompareSelection, useCompareSelection } from '../lib/compare-pick';
 import { LucideIcon } from '../components/InsertIcon';
@@ -182,12 +184,16 @@ import { perfMark, perfMarkAtCommit, perfOn, perfWork } from '../lib/perf';
 import { contentMode, setContentMode } from '../lib/content-mode';
 import { openProjectSettings, openSiteSettings, SITE_TYPE_CONTROL } from '../lib/site-settings';
 import type { SiteDetailsField, SiteSettingsSection } from '@shared/api';
-import { aiFeaturesOn, aiUnconnected } from '../lib/ai-features';
+import { aiFeaturesOn, type PersonalizeSetup } from '../lib/ai-features';
+import { useEditorSetupIssue } from '../lib/editor-models';
+import { usePersonalizeModel } from '../lib/personalize-model';
+import { personalizeReopenable, personalizeWritable, reopenPersonalize } from '../lib/personalize-reopen';
 import { confirmLeaveLive, guestCommand, guestInsertsOn, remoteAiOffered, shellRole, viewRole } from '../lib/remote-session';
 import { backToAuthor, viewAsRole } from '../lib/view-as';
 import { guestCanSend } from '@shared/seoHandoff';
 import { Tooltip } from '../components/Tooltip';
 import { WideMonitor } from '../components/WideMonitor';
+import { designVariationsShown } from '../lib/design-variations';
 import { VIEWPORT_PRESETS } from '@shared/styles';
 
 /**
@@ -214,6 +220,24 @@ const SELECTION_COMMANDS: ReadonlyArray<{ command: SelectionCommand; label: stri
   // Found by its name alone: another word would let a search near it ("move" in "remove", "crash" for "trash") delete.
   { command: 'delete', label: 'Delete', keywords: '', icon: <Trash2 /> }
 ];
+/**
+ * Personalize with AI while the offline editor that drafts it is still to be set up (#6993). What Enter does is short, so
+ * the label beside it, which says what is needed, is never cut.
+ */
+const PERSONALIZE_SETUP: Record<PersonalizeSetup, { label: string; action: string }> = {
+  download: {
+    label: 'Personalize with AI (download Studio One first)…',
+    action: 'Open Downloads'
+  },
+  start: {
+    label: 'Personalize with AI (start Studio One first)…',
+    action: 'Open Downloads'
+  },
+  progress: {
+    label: 'Personalize with AI (Studio One is getting ready)…',
+    action: 'Open Downloads'
+  }
+};
 /** The AI's own commands, which AI features off take away (#3385). The working notes stay saved in Site settings. */
 const AI_COMMANDS: ReadonlySet<string> = new Set([
   'ai',
@@ -221,6 +245,7 @@ const AI_COMMANDS: ReadonlySet<string> = new Set([
   'ai:manage',
   'ai:ask',
   'ai:site',
+  'ai:personalize',
   'ai:chats',
   'ai:guide',
   'ai:compare',
@@ -388,8 +413,9 @@ const SHORT_SEARCH = 3;
 const REST_LEAD = ['find', 'preview', 'styles', 'settings:site', 'publish-changes', 'export', 'ai', 'outline'];
 /** At most this many things to insert are listed unavailable when Content mode leaves them out, so a search names them without a wall of them. */
 const LOCKED_INSERTS = 3;
-/** The commands that preview at a preset width, by the preset's name: Wide desktop, Desktop, Tablet and Phone. */
-const isPresetCommand = (id: string) => Object.hasOwn(VIEWPORT_PRESETS, id);
+/** The commands that preview at a preset width: by the preset's name (Wide desktop, Desktop, Tablet and Phone), or the
+ *  next one narrower or wider (#6985). */
+const isPresetCommand = (id: string) => Object.hasOwn(VIEWPORT_PRESETS, id) || id === 'size-narrower' || id === 'size-wider';
 /** Showing a panel and previewing at a width are a click away in the window: at rest they are found by name. */
 // A platform's ways in, and each narrower import tool (#5458), are found by name: a row each would bury the rest.
 const restLeftOut = (id: string) => id.startsWith('panel:') || id.startsWith('import:') || isPresetCommand(id);
@@ -712,11 +738,26 @@ export function CommandMenu() {
   // The guest's own role, in another computer's live session: closing the project is leaving it.
   const sessionRole = useStore(shellRole);
   const getStartedHidden = useStore((s) => !!s.firstSteps?.hidden);
+  // Add a page skipped in a list still showing (#6819): this brings the step back, where the list could show it (Content
+  // mode never does) and the choice can be saved.
+  const pageSkipped = useStore(
+    (s) => !!s.firstSteps?.skipPage && !s.firstSteps.hidden && !s.snapshot?.readOnly && !contentMode(s.snapshot)
+  );
+  // And Add your contact details (#6855), by the same rules.
+  const contactSkipped = useStore(
+    (s) => !!s.firstSteps?.skipContact && !s.firstSteps.hidden && !s.snapshot?.readOnly && !contentMode(s.snapshot)
+  );
   // AI features off (#3385): no AI commands, and AI assistant settings is the way back to them.
   const aiOn = useStore(aiFeaturesOn);
+  // Personalize with AI's brief, opened again on a starter (#6816): only where the card could write. While the
+  // offline editor that drafts it is still to be set up (#6993), the same search leads to its setup instead.
+  const personalizeHere = useStore(personalizeWritable);
+  const personalizeModel = usePersonalizeModel(personalizeHere);
+  const personalizeReady = personalizeModel.ready || personalizeModel.warming;
+  const personalizeNeeds = !personalizeReady && personalizeModel.setup ? PERSONALIZE_SETUP[personalizeModel.setup] : null;
   // A guest's AI is the host's, so its own providers say nothing.
-  const noProvider = useStore((s) => shellRole(s) === null && aiUnconnected(s.providers, s.settings?.ai.provider));
-  const noAi = noProvider ? ' (no AI provider connected yet)' : '';
+  const setupIssue = useEditorSetupIssue();
+  const noAi = setupIssue === 'editor' ? ' (start Studio One in Downloads)' : setupIssue ? ' (no AI provider connected yet)' : '';
   // Where an insert lands follows the selection and what is being edited (see currentOwner).
   const selection = useStore((s) => s.selection);
   const slotTarget = useStore((s) => s.slotTarget);
@@ -803,7 +844,16 @@ export function CommandMenu() {
         action: 'Choose a collection starter in Content',
         group: 'Project',
         icon: <Library />,
-        run: () => void toggleAddCollection('open')
+        run: () => {
+          // Returning the menu's focus to the writer mid-save looks like the author chose to keep writing.
+          // Let the chooser take it, or give it back if the entry couldn't be saved.
+          const entry = openedFrom.closest('.post-writer') && useStore.getState().post;
+          if (entry) claimDialogFocus();
+          void toggleAddCollection('open').then(() => {
+            if (entry && useStore.getState().post === entry && document.activeElement === document.body && openedFrom.isConnected)
+              openedFrom.focus();
+          });
+        }
       },
       // Every component of the project's own, placed or not, opens in Component Studio (issue #367): its own copy of the
       // header or footer too, and code only in Developer mode, as Insert lists it.
@@ -937,6 +987,23 @@ export function CommandMenu() {
               run: () => aiChatMode('site')
             }
           ]),
+      // The brief, after the card has given way to an edit or been closed (#6816): while the starter's words are left.
+      // Before its model is ready, the row says what is needed and opens Downloads, where the author does it (#6993).
+      ...(personalizeHere && (personalizeReady || personalizeNeeds) && personalizeReopenable(st)
+        ? [
+            {
+              id: 'ai:personalize',
+              keywords: 'rewrite starter sample words business brief draft local model',
+              group: 'AI',
+              icon: <Sparkles />,
+              label: personalizeNeeds?.label ?? 'Personalize with AI…',
+              action:
+                personalizeNeeds?.action ?? 'Answer a few questions and have the AI model on this computer rewrite the starter’s words',
+              run: () =>
+                personalizeNeeds ? setState({ modal: { kind: 'settings', tab: 'downloads' } }) : (claimDialogFocus(), reopenPersonalize())
+            }
+          ]
+        : []),
       // Get started, once hidden, comes back from here (#951): only in a project that has the list.
       ...(getStartedHidden
         ? [
@@ -948,6 +1015,32 @@ export function CommandMenu() {
               group: 'View',
               icon: <ListChecks />,
               run: () => showGetStarted()
+            }
+          ]
+        : []),
+      ...(pageSkipped
+        ? [
+            {
+              id: 'getstarted-page',
+              label: 'Bring back Add a page',
+              keywords: 'get started first steps checklist skip one page',
+              action: 'Ask for a new page in Get started again',
+              group: 'View',
+              icon: <ListChecks />,
+              run: () => restorePageStep()
+            }
+          ]
+        : []),
+      ...(contactSkipped
+        ? [
+            {
+              id: 'getstarted-contact',
+              label: 'Bring back Add your contact details',
+              keywords: 'get started first steps checklist skip phone email address',
+              action: 'Ask for your contact details in Get started again',
+              group: 'View',
+              icon: <ListChecks />,
+              run: () => restoreContactStep()
             }
           ]
         : []),
@@ -1281,6 +1374,22 @@ export function CommandMenu() {
               icon: <Percent />,
               run: () => void runCanvasCommand('zoom-100')
             },
+            // Hide sidebar and fit page (#6781): the sidebar's list put away and the page fitted beside the Inspector.
+            ...(pageRoomShown(useStore.getState()) || pageRoomOffered(useStore.getState())
+              ? [
+                  {
+                    id: 'page-room',
+                    shortcut: 'pageRoom' as const,
+                    label: pageRoomShown(useStore.getState())
+                      ? `Show ${roomListName(useStore.getState().pageRoom?.leftTab)} again`
+                      : 'Hide sidebar and fit page',
+                    keywords: 'canvas zoom bigger larger more room fit page focus layers laptop legible read',
+                    group: 'View',
+                    icon: <Scan />,
+                    run: () => void runCanvasCommand('page-room')
+                  }
+                ]
+              : []),
             // The column grid over the page (#4514), Edit's alone and never Component Studio's, as Zoom's menu and its key
             // show and hide it.
             ...(mode === 'edit' && !studio
@@ -1358,6 +1467,30 @@ export function CommandMenu() {
       },
       { id: 'tablet', label: 'Preview at tablet width', group: 'View', icon: <Tablet />, run: () => previewSize('tablet') },
       { id: 'phone', label: 'Preview at phone width', group: 'View', icon: <Smartphone />, run: () => previewSize('phone') },
+      // The next size down or up (#6985), after the named ones so a search for a size opens that size first. Design
+      // Variations picks its own width, so they are not offered over it.
+      ...(designVariationsShown(useStore.getState())
+        ? []
+        : [
+            {
+              id: 'size-narrower',
+              shortcut: 'sizeNarrower' as const,
+              label: 'Preview at the next narrower size',
+              keywords: 'canvas preview width screen size smaller step',
+              group: 'View',
+              icon: <Smartphone />,
+              run: () => void runCanvasCommand('size-narrower')
+            },
+            {
+              id: 'size-wider',
+              shortcut: 'sizeWider' as const,
+              label: 'Preview at the next wider size',
+              keywords: 'canvas preview width screen size bigger larger step',
+              group: 'View',
+              icon: <WideMonitor />,
+              run: () => void runCanvasCommand('size-wider')
+            }
+          ]),
       {
         id: 'export',
         shortcut: 'publish',
@@ -1431,6 +1564,17 @@ export function CommandMenu() {
               run: () => void requestAnimationFrame(() => openShareAt('live'))
             }
           ]),
+      // The installed manual, as Help → Studio Help opens it. It is handed what the menu was opened from, so closing the
+      // reader returns focus there rather than to the menu's field, which has gone.
+      {
+        id: 'studio-help',
+        label: 'Studio Help',
+        keywords: 'manual documentation docs guide instructions how to',
+        action: 'Search the manual on this computer',
+        group: 'App',
+        icon: <CircleHelp />,
+        run: () => setState({ modal: { kind: 'help', opener: openedFrom } })
+      },
       {
         id: 'keyboard-shortcuts',
         shortcut: 'keyboardShortcuts',
@@ -1663,6 +1807,8 @@ export function CommandMenu() {
     viewing,
     sessionRole,
     getStartedHidden,
+    pageSkipped,
+    contactSkipped,
     selection,
     slotTarget,
     pageId,
@@ -1673,6 +1819,9 @@ export function CommandMenu() {
     covered,
     aiOn,
     noAi,
+    personalizeHere,
+    personalizeReady,
+    personalizeNeeds,
     gridShown,
     studio,
     compareSizes,

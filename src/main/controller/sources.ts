@@ -433,6 +433,8 @@ export class SourceCoordinator {
               if (Object.keys(values).length) out.values = values;
               // An entry whose pictures are all its own already is left as it is.
               if (op.type === 'entry.update' && Object.keys(out).length === 3) return [];
+              // One a new picture changes is named by its slug, as a record's other changes name it (planRecordImport).
+              if (op.type === 'entry.update' && out.slug === undefined && entry) out.slug = entry.slug;
             }
             if (op.type === 'entry.create') {
               counts.creates++;
@@ -1220,8 +1222,11 @@ export class SourceCoordinator {
         : Promise.resolve({ ok: false, message: 'The project was closed before the source was synced.' })
   });
 
-  /** The source tools' host for one run (#680), ended with `signal`; a sync it makes lands as a change of run `runId` (#1964). */
-  agentSources(signal: AbortSignal, runId?: string): SourceToolHost {
-    return this.agentSourceHost(signal, runId);
+  /**
+   * The source tools' host for one run (#680), ended with `signal`, and what changes nothing with `reads`; a sync it
+   * makes lands as a change of run `runId` (#1964).
+   */
+  agentSources(signal: AbortSignal, runId?: string, reads?: AbortSignal): SourceToolHost {
+    return this.agentSourceHost(signal, runId, reads);
   }
 }

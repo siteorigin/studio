@@ -1,5 +1,8 @@
 /** The host an attempt's tools run against (ToolHost): each tool's reach into the project, as the request allows it. */
-import type { RestoreVersionResult, VersionReview } from '@shared/api';
+import { isLocalStudent } from '@shared/ai-students';
+import { ASTRA } from '@shared/frontier-endpoint';
+import type { ProviderId, RestoreVersionResult, VersionReview } from '@shared/api';
+import type { TeacherEndpointId } from '@shared/teacher-endpoints';
 import type { DownloadFormat } from '@shared/chat-downloads';
 import { maskCode, maskMentions } from '@shared/chat-mentions';
 import type { PaletteScheme } from '@shared/color-scheme';
@@ -12,6 +15,9 @@ import { FOCUSED_WINDOW_TOKENS } from '@shared/tokens';
 import { VERSION_NAME_MAX, versionNameKey } from '@shared/version-review';
 import { noteDescription } from './alt-text';
 import { type CodeWriterAnswer, askCodeWriter, codeWriterName } from './code-writer';
+import { type ConsultAnswer, type ConsultFile, CONSULT_TIMEOUT_MS, MAX_CONSULTS, askConsultant, consultText } from './frontier-consult';
+import { adviceRefusal } from './device-advice';
+import { quotedLabels } from './quoted-text';
 import { definitionTarget } from './definition';
 import { describedBy } from './describe-tool';
 import { asksForThisPage } from './editor-nav';
@@ -33,7 +39,7 @@ import type { RunAttempt } from './orchestrator-attempt';
 import { historyNext } from './orchestrator-context';
 import { applyChange } from './orchestrator-edits';
 import { keepDownload } from './orchestrator-ending';
-import { groupPossible, openedTools, runTools } from './orchestrator-groups';
+import { groupPossible, openedTools, runTools, sectionRead } from './orchestrator-groups';
 import { addLibraryFont, fontsourceFamilies, importImage, libraryWrites } from './orchestrator-inserts';
 import {
   adCaps,
@@ -57,26 +63,41 @@ import {
 } from './orchestrator-prompts';
 import { askUser, confirmWrite } from './orchestrator-questions';
 
-/**
- * The frontier model writes one component's code (#4923): checked as still offered by automatic routing, with
- * Developer mode still on, when a call needs it and again once its client is open, just before anything is sent;
- * sent one request with no tools; ended at once by Stop and by the run's time limit, whatever it is waiting on; and
- * recorded by learning mode in the run's conversation as a call of its own (`frontier_code`) beside the hosted
- * request whose tool call asked for it. It writes nothing to the project: the tool lands what comes back.
- */
-export async function writeCode(
-  attempt: RunAttempt,
-  target: RouteTarget,
-  request: { items: CanonicalItem[]; rewritten?: string },
-  callId: string
-): Promise<CodeWriterAnswer & { by?: string }> {
-  const { run, signal, limitMs, owner, deps } = attempt;
+/** How a call to another model ends without an answer: called off, out of time, or no longer allowed or reachable. */
+type SideFailure = { ok: false; reason: 'cancelled' | 'failed' | 'unavailable'; message: string };
 
-  const by = codeWriterName(target.recipient);
-  const cancelled = { ok: false as const, reason: 'cancelled' as const, message: 'Canceled', by };
-  const timedOut = (message = 'The request ran out of time.') => ({ ok: false as const, reason: 'failed' as const, message, by });
-  const withdrawn = (message: string) => ({ ok: false as const, reason: 'unavailable' as const, message, by });
-  const left = limitMs - (attempt.activeMs + Date.now() - attempt.lastResume);
+/**
+ * One request a run's tool call sends to another model (the frontier model writing code, #4923, or answering a
+ * question, frontier-consult.ts): checked as still `allowed` when the call needs it and again once its client is open,
+ * just before anything is sent; sent once, with no tools; ended at once by Stop, the run's time limit or the call's
+ * own (`limitMs`), whatever it is waiting on; and recorded by learning mode in the run's conversation as a call of its
+ * own (`call`) beside the request whose tool call (`callId`) asked for it. It writes nothing to the project.
+ */
+async function sideCall<A extends { ok: boolean }>(
+  attempt: RunAttempt,
+  c: {
+    call: 'frontier_code' | 'frontier_consult';
+    callId: string;
+    allowed: () => Promise<boolean>;
+    notAllowed: string;
+    /** Opens the model's client. `standIn`: a teacher run's open model standing in for the frontier, named on its records. */
+    open: (
+      signal: AbortSignal
+    ) => Promise<{ adapter: AgentModelAdapter; provider: ProviderId; model: string; standIn?: TeacherEndpointId } | { error: string }>;
+    /** Why the model that opened is not the one the call was offered for, or null. */
+    mismatch?: (opened: { provider: ProviderId; model: string }) => string | null;
+    ask: (adapter: AgentModelAdapter, model: string, signal: AbortSignal) => Promise<A>;
+    /** What a call the time limit ends while the model answers says. */
+    timedOutWhile: string;
+    limitMs?: number;
+  }
+): Promise<A | SideFailure> {
+  // A side call changes nothing, so either Stop ends it (#6943).
+  const { run, work: signal, limitMs } = attempt;
+  const cancelled = { ok: false as const, reason: 'cancelled' as const, message: 'Canceled' };
+  const timedOut = (message = 'The request ran out of time.') => ({ ok: false as const, reason: 'failed' as const, message });
+  const withdrawn = (message: string) => ({ ok: false as const, reason: 'unavailable' as const, message });
+  const left = Math.min(limitMs - (attempt.activeMs + Date.now() - attempt.lastResume), c.limitMs ?? Infinity);
   if (signal.aborted) return cancelled;
   if (left <= 0) return timedOut();
   const child = new AbortController();
@@ -95,27 +116,25 @@ export async function writeCode(
     child.signal.addEventListener('abort', halt, { once: true });
   });
   const ended = () => (expired && !signal.aborted ? timedOut() : cancelled);
-  // A key removed, another model chosen or Developer mode turned off in Settings meanwhile sends nothing.
-  const allowed = async () => (await owner.offeredNow(target)) && (await deps.codeEnabled?.().catch(() => false)) === true;
-  const notAllowed = 'automatic routing no longer offers it, or Developer mode is off, so nothing was sent.';
   try {
-    const offered = await Promise.race([allowed(), halted]);
+    const offered = await Promise.race([c.allowed(), halted]);
     if (child.signal.aborted) return ended();
-    if (!offered) return withdrawn(notAllowed);
+    if (!offered) return withdrawn(c.notAllowed);
     const opened = await Promise.race([
-      deps.adapter(child.signal, target.recipient).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) })),
+      c.open(child.signal).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) })),
       halted
     ]);
     if (child.signal.aborted || !opened) return ended();
     if ('error' in opened) return withdrawn(opened.error);
-    if (opened.provider !== target.recipient.provider || opened.model !== target.recipient.model)
-      return withdrawn('Settings would now send it to another model, so nothing was sent.');
-    const still = await Promise.race([allowed(), halted]);
+    const moved = c.mismatch?.(opened);
+    if (moved) return withdrawn(moved);
+    const still = await Promise.race([c.allowed(), halted]);
     if (child.signal.aborted) return ended();
-    if (!still) return withdrawn(notAllowed);
+    if (!still) return withdrawn(c.notAllowed);
     // Its own request index, taken only when the request is sent (one too long to send takes none), after the
-    // hosted request that asked for it, so no two requests of a turn share one.
-    const parentRequestIndex = attempt.requests;
+    // request that asked for it, so no two requests of a turn share one. Its parent is the turn whose reply asked for
+    // it, whatever side calls earlier in that reply took.
+    const parentRequestIndex = attempt.turnRequest;
     const learn = run.learn;
     let recorded: AgentModelAdapter | null = null;
     const adapter: AgentModelAdapter = learn
@@ -123,25 +142,151 @@ export async function writeCode(
           capabilities: () => opened.adapter.capabilities(),
           streamTurn: (req, s, note) =>
             (recorded ??= recordedAdapter(opened.adapter, learn, {
-              call: 'frontier_code',
+              call: c.call,
               provider: opened.provider,
               requestIndex: ++attempt.requests,
               step: attempt.turns,
               parentRequestIndex,
-              toolCallId: callId
+              toolCallId: c.callId,
+              ...(c.call === 'frontier_consult' ? { contextOnly: true, consultRole: 'adviser' } : {}),
+              ...(opened.standIn ? { standIn: { host: opened.standIn.host, model: opened.standIn.model } } : {})
             })).streamTurn(req, s, note)
         }
       : opened.adapter;
-    const answer = await askCodeWriter(adapter, opened.model, codeWriterInstructions(), request.items, child.signal, request.rewritten);
-    // The time limit, not Stop, ended it: the run's own clock ends the run at its next step.
-    if (!answer.ok && answer.reason === 'cancelled' && expired && !signal.aborted)
-      return timedOut('The request ran out of time while the code was being written.');
-    return { ...answer, by };
+    const answer = await c.ask(adapter, opened.model, child.signal);
+    // A time limit, not Stop, ended it: the run's own clock ends the run at its next step.
+    if (!answer.ok && (answer as unknown as SideFailure).reason === 'cancelled' && expired && !signal.aborted)
+      return timedOut(c.timedOutWhile);
+    return answer;
   } finally {
     clearTimeout(deadline);
     signal.removeEventListener('abort', stop);
     child.signal.removeEventListener('abort', halt);
   }
+}
+
+/**
+ * The frontier model writes one component's code (#4923): checked as still offered by automatic routing, with
+ * Developer mode still on (sideCall), the model it opens being the one routing chose.
+ */
+export async function writeCode(
+  attempt: RunAttempt,
+  target: RouteTarget,
+  request: { items: CanonicalItem[]; rewritten?: string },
+  callId: string
+): Promise<CodeWriterAnswer & { by?: string }> {
+  const { owner, deps } = attempt;
+  const by = codeWriterName(target.recipient);
+  const answer = await sideCall(attempt, {
+    call: 'frontier_code',
+    callId,
+    // A key removed, another model chosen or Developer mode turned off in Settings meanwhile sends nothing.
+    allowed: async () => (await owner.offeredNow(target)) && (await deps.codeEnabled?.().catch(() => false)) === true,
+    notAllowed: 'automatic routing no longer offers it, or Developer mode is off, so nothing was sent.',
+    open: (signal) => deps.adapter(signal, target.recipient),
+    mismatch: (opened) =>
+      opened.provider !== target.recipient.provider || opened.model !== target.recipient.model
+        ? 'Settings would now send it to another model, so nothing was sent.'
+        : null,
+    ask: (adapter, model, signal) => askCodeWriter(adapter, model, codeWriterInstructions(), request.items, signal, request.rewritten),
+    timedOutWhile: 'The request ran out of time while the code was being written.'
+  });
+  return { ...answer, by };
+}
+
+/** Advice for a local editor request. Every send is reviewed, never replayed on denial, failure or a new message. */
+async function consultDevice(attempt: RunAttempt, question: string, files: readonly ConsultFile[], callId: string): Promise<ConsultAnswer> {
+  const { run, deps, work: signal } = attempt;
+  const grant = run.deviceAdvice;
+  const unavailable = 'Design advice is closed for this request. Continue locally.';
+  const closed = { ok: false as const, reason: 'unavailable' as const, message: unavailable };
+  if (!grant || grant.closed || !attempt.consult || run.mode !== 'edit' || run.routed || run.delegation || run.teacher) return closed;
+  const most = MAX_CONSULTS[grant.level];
+  if (grant.questions.size >= most) return { ok: false, reason: 'limit', message: 'Continue locally.' };
+  const key = question.trim().replace(/\s+/g, ' ').toLowerCase();
+  if (grant.questions.has(key)) return { ok: false, reason: 'failed', message: 'This question was already answered. Use that advice.' };
+  const why = adviceRefusal(attempt, question, files);
+  if (why) return { ok: false, reason: 'failed', message: `Nothing was sent. ${why}` };
+  const stillAllowed = async () => !signal.aborted && !deps.offline?.() && (await grant.client.available().catch(() => false));
+  const close = () => {
+    grant.closed = true;
+    attempt.consult = null;
+  };
+  if (!(await stillAllowed())) {
+    close();
+    return closed;
+  }
+  const send = 'Send to OpenAI';
+  const detail = [question, ...files.map((f) => `${f.path} (${f.text.length.toLocaleString('en-US')} characters)`)].join('\n');
+  const answer = await askUser(
+    attempt,
+    `Send this design question${files.length ? ' and the full files shown below' : ''} to OpenAI GPT-6.3 Astra? OpenAI bills your account using your saved API key. Question ${grant.questions.size + 1} of ${most} for this edit. Keep local skips further questions to OpenAI.`,
+    ['Keep local', send],
+    false,
+    undefined,
+    'running',
+    undefined,
+    { detail, preview: consultText(question, files) }
+  );
+  if (answer !== send || signal.aborted) {
+    close();
+    return signal.aborted ? { ok: false, reason: 'cancelled', message: 'Canceled' } : closed;
+  }
+  grant.questions.add(key);
+  const result = await sideCall(attempt, {
+    call: 'frontier_consult',
+    callId,
+    allowed: stillAllowed,
+    notAllowed: unavailable,
+    open: (stop) => grant.client.open(stop),
+    mismatch: (opened) => (opened.provider === ASTRA.host && opened.model === ASTRA.model ? null : unavailable),
+    ask: (adapter, model, stop) => askConsultant(adapter, model, question, files, stop),
+    timedOutWhile: 'OpenAI did not finish in time.',
+    limitMs: CONSULT_TIMEOUT_MS
+  });
+  if (!result.ok || grant.questions.size >= most) close();
+  return result.ok || result.reason === 'cancelled' ? result : closed;
+}
+
+/** A local editor can open the adviser for one confirmed question at a time. */
+export async function consultFrontier(
+  attempt: RunAttempt,
+  question: string,
+  files: readonly ConsultFile[],
+  callId: string
+): Promise<ConsultAnswer> {
+  if (attempt.ad.onDevice) return consultDevice(attempt, question, files, callId);
+  const consultant = attempt.consult ? attempt.deps.consultant : undefined;
+  if (!consultant) return { ok: false, reason: 'unavailable', message: 'No frontier model can be consulted from this request.' };
+  const most = MAX_CONSULTS[attempt.consult ?? 'low'];
+  if (attempt.consults >= most)
+    return {
+      ok: false,
+      reason: 'limit',
+      message: `This request has asked ${most} question${most === 1 ? '' : 's'} already, the most its budget allows.`
+    };
+  attempt.consults++;
+  const answer = await sideCall(attempt, {
+    call: 'frontier_consult',
+    callId,
+    // The launch's own: nothing in Settings changes it.
+    allowed: async () => true,
+    notAllowed: '',
+    open: consultant,
+    ask: (adapter, model, signal) => askConsultant(adapter, model, question, files, signal),
+    timedOutWhile: 'The question ran out of time before it was answered.',
+    limitMs: CONSULT_TIMEOUT_MS
+  });
+  // A question never sent (no model could be opened for it) takes nothing from the budget.
+  if (!answer.ok && answer.reason === 'unavailable') attempt.consults--;
+  return answer;
+}
+
+/** The project files `paths` name, as the project stores them in the run's state now, or those it has none at. */
+function consultFiles(attempt: RunAttempt, paths: readonly string[]): { files: ConsultFile[] } | { missing: string[] } {
+  const all = attempt.deps.projectFiles?.(attempt.session.state);
+  const missing = paths.filter((p) => !all?.has(p));
+  return missing.length ? { missing } : { files: paths.map((path) => ({ path, text: all!.get(path)! })) };
 }
 
 function readStateDocs(attempt: RunAttempt, ref: string) {
@@ -156,12 +301,39 @@ function readStateDocs(attempt: RunAttempt, ref: string) {
   return docs;
 }
 
+function designReference(request: string) {
+  const headings = quotedLabels(request);
+  const words = (value: string) =>
+    value
+      .toLowerCase()
+      .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+      .trim();
+  const text = ' ' + words(request) + ' ';
+  return (heading: unknown, projectName?: string) => {
+    if (typeof heading === 'string' && headings.has(heading.trim())) return true;
+    if (!projectName) return false;
+    // A single generic word like "team" is often the new section being requested.
+    const label = words(projectName);
+    return label.includes(' ') && text.includes(' ' + label + ' ');
+  };
+}
+
 /** What the request is about and how far it may reach, as its scope stands when each is asked. */
 function scopeHost(attempt: RunAttempt) {
   const { userMsg, attachedCopy, session, ask, delegation, codeEnabled, selected, startDefinition, capabilities, ctx } = attempt;
   return {
     // Stays valid for the rest of a turn in which the user widens the scope.
     selection: () => selected,
+    selectionFocus: () => attempt.current.selectionFocus,
+    sectionRead: () => sectionRead(attempt),
+    deviceSections:
+      attempt.toolCaps.sectionEdits && !ask && !delegation && attempt.run.target !== 'draft'
+        ? {
+            canMove: !!attempt.toolCaps.sectionInserts && !attempt.rebuild,
+            sharedLinks: !!attempt.current.sharedLinks
+          }
+        : undefined,
+    pageEvidence: !!attempt.current.pageEvidence,
     definitionTarget: () => startDefinition,
     inspectionDefinition: () => (ask ? undefined : definitionTarget(attempt.authority)?.definitionId),
     selectionLimited: () => attempt.authority.kind === 'selection',
@@ -178,6 +350,10 @@ function scopeHost(attempt: RunAttempt) {
     ...(attempt.rebuildPin ? { rebuild: attempt.rebuildPin } : {}),
     // Another installed theme's components are found by a question, or a run that can place them (#3800).
     findsOtherThemes: () => findsOtherThemes(attempt.current.tools, { ask, delegated: !!delegation }),
+    designReference:
+      attempt.run.deviceAdvice?.component && !attempt.run.deviceAdvice.closed && !attempt.run.deviceAdvice.questions.size
+        ? designReference(maskCode(userMsg.text, true))
+        : undefined,
     // A small window takes a theme section's design reference in smaller parts (#3447), as a few reads would fill it.
     // The window as the adapter knows it now: a local server may report a smaller one part way through the run.
     designScale: () => designReferenceScale(Math.min(capabilities.contextWindowTokens, adCaps(attempt).contextWindowTokens)),
@@ -510,6 +686,7 @@ function readingHost(attempt: RunAttempt) {
   const {
     runId,
     signal,
+    work,
     runHost,
     session,
     ad,
@@ -524,15 +701,16 @@ function readingHost(attempt: RunAttempt) {
     deps
   } = attempt;
   return {
+    ...(runHost.keptSampleContacts && !attempt.delegation ? { keptSampleContacts: () => runHost.keptSampleContacts!() } : {}),
     ...(runHost.fileDiagnostics ? { fileDiagnostics: () => runHost.fileDiagnostics!() } : {}),
 
     ...(runHost.inspectComponent
       ? {
-          inspectComponent: (steps: ComponentPreviewStep[], scheme?: PaletteScheme) => runHost.inspectComponent!(steps, signal, scheme)
+          inspectComponent: (steps: ComponentPreviewStep[], scheme?: PaletteScheme) => runHost.inspectComponent!(steps, work, scheme)
         }
       : {}),
     // A collaborator's request never reaches the project's external sources, whose settings name the host's secrets.
-    ...(runHost.sources && !delegation ? { sources: runHost.sources(signal, runId) } : {}),
+    ...(runHost.sources && !delegation ? { sources: runHost.sources(signal, runId, work) } : {}),
     ...(endpointHost ? { endpoints: endpointHost } : {}),
     ...(shopifyHost ? { shopify: shopifyHost } : {}),
 
@@ -578,7 +756,7 @@ function readingHost(attempt: RunAttempt) {
             const compact = attempt.onlyFocused || now.contextWindowTokens < FOCUSED_WINDOW_TOKENS;
             const seesPictures = !!capabilities.vision && (!compact || ad.provider === 'local');
             // Stop never waits for the window to be set up or cleared: the inspector, told by the signal, ends on its own.
-            const result = await untilStopped(deps.inspectWebsite!(named, { signal, picture: seesPictures }), signal);
+            const result = await untilStopped(deps.inspectWebsite!(named, { signal: work, picture: seesPictures }), work);
             return { result, seesPictures, compact };
           }
         }
@@ -588,7 +766,7 @@ function readingHost(attempt: RunAttempt) {
       ? {
           describeImage: async (args: { assetId: string; pageId?: string; collectionId?: string; entryId?: string }) => {
             // Stop never waits for the describer: it is told by the signal, and sends nothing after.
-            const r = await untilStopped(runHost.describeImage!(session, args, signal, describer), signal);
+            const r = await untilStopped(runHost.describeImage!(session, args, work, describer), work);
             if (r.ok) noteDescription(described, args.assetId, r.description, describedBy(r.by));
             return r;
           }
@@ -604,7 +782,7 @@ function readingHost(attempt: RunAttempt) {
 export function toolHost(attempt: RunAttempt): ToolHost {
   const {
     run,
-    signal,
+    work,
     runHost,
     session,
     briefAllowance,
@@ -623,6 +801,11 @@ export function toolHost(attempt: RunAttempt): ToolHost {
   } = attempt;
   return {
     macros,
+    // The checks group can open after the host is created. Use this turn's menu.
+    get validationMenu() {
+      const limited = attempt.current.documentValidationOnly;
+      return limited === undefined ? undefined : limited ? ('summary' as const) : ('paged' as const);
+    },
     get basicComponent() {
       return offeredGroups(attempt.current.tools.find((t) => t.name === 'request_tools')).includes('component_details');
     },
@@ -666,7 +849,7 @@ export function toolHost(attempt: RunAttempt): ToolHost {
     ...(groupPossible(attempt, 'import_images') ? { importImage: (image, key) => importImage(attempt, image, key) } : {}),
 
     ...scopeHost(attempt),
-    ...(editor.preview ? { controlPreview: (settings: PreviewControlSettings) => runHost.controlPreview!(settings, signal) } : {}),
+    ...(editor.preview ? { controlPreview: (settings: PreviewControlSettings) => runHost.controlPreview!(settings, work) } : {}),
 
     requestTools: (asked) => requestTools(attempt, asked),
     ...versionsHost(attempt),
@@ -683,11 +866,12 @@ export function toolHost(attempt: RunAttempt): ToolHost {
     compileAll: () => runHost.compileAll(),
     // Stop never waits for a page the preview is still measuring: its answer, when it comes, goes unused.
     inspectLayout: (pageId, width, opts) =>
-      untilStopped(opts ? runHost.inspectLayout(pageId, width, opts) : runHost.inspectLayout(pageId, width), signal),
+      untilStopped(opts ? runHost.inspectLayout(pageId, width, opts) : runHost.inspectLayout(pageId, width), work),
     // The pages the preview check would measure before the run finishes: those it changed, and a few that show a shared change.
     changedPageIds: () => [...new Set(attempt.preview.plan(session.state).targets.map((t) => t.pageId))],
 
-    signal,
+    // Read by a tool before it changes anything, after a question or a lookup: either Stop (#6943) ends it there.
+    signal: work,
 
     ...readingHost(attempt),
     attachedFile: (id) => attachedFiles.get(id) ?? null,
@@ -699,13 +883,20 @@ export function toolHost(attempt: RunAttempt): ToolHost {
             (attempt.helpLookup ??= createHelpLookup({
               help: deps.help!.library,
               locale: deps.help!.locale(),
-              signal,
+              signal: work,
               topics: builderHelpTopics(() => readState(attempt))
             })).run(name, rawArgs)
         }
       : {}),
 
     ...(codeWriterTarget ? { writeComponentCode: (request, callId) => writeCode(attempt, codeWriterTarget, request, callId) } : {}),
+    ...(attempt.consult
+      ? {
+          consultFiles: (paths) => consultFiles(attempt, paths),
+          firstConsultAvailable: () => !!attempt.consult && (run.deviceAdvice?.questions.size ?? attempt.consults) === 0,
+          consultFrontier: (question, files, callId) => consultFrontier(attempt, question, files, callId)
+        }
+      : {}),
 
     ask: (question, choices, widenScope, images, descriptions) =>
       askUser(attempt, question, choices, widenScope, images, 'running', undefined, undefined, descriptions),
@@ -718,6 +909,26 @@ export function toolHost(attempt: RunAttempt): ToolHost {
     revertRun: (summary) => {
       attempt.keptAsset = summary;
     },
+    ...(attempt.ad.onDevice || isLocalStudent(attempt.teacher)
+      ? {
+          reviewReplacement: async (detail: string) => {
+            const allow = 'Replace text';
+            const answer = await askUser(
+              attempt,
+              'Replace this text on the site?',
+              ['Keep the text', allow],
+              false,
+              undefined,
+              run.status === 'awaiting-input' ? 'running' : run.status,
+              undefined,
+              { detail }
+            );
+            if (answer === allow && !work.aborted) return true;
+            attempt.declinedLocalChange = true;
+            return false;
+          }
+        }
+      : {}),
     confirm: (question, choices, detail) =>
       askUser(attempt, question, choices, false, undefined, run.status === 'awaiting-input' ? 'running' : run.status, undefined, {
         ...(detail ? { detail } : {})

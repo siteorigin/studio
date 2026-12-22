@@ -15,6 +15,7 @@ import { rememberPage } from './completeness';
 import { diagnosticRank, diagnosticsChars, pageGlance, pageGlanceChars } from './context';
 import { conversationMentions } from './conversation-digest';
 import { definitionTarget } from './definition';
+import { offerDeviceAdvice } from './device-advice';
 import { asksForDirections } from './directions';
 import { asksForDownload } from './downloads';
 import {
@@ -57,6 +58,7 @@ import {
   asksToRemoveSource,
   asksToShowPage
 } from './tools';
+import { namedPageRemoval } from './tool-requests';
 import { untilStopped } from './validation';
 import { asksAboutLivePage, newWebRoom } from './web-page-tool';
 import type { RunAttempt } from './orchestrator-attempt';
@@ -229,6 +231,8 @@ function readModel(attempt: RunAttempt) {
   attempt.constrainedJson = attempt.capabilities.toolCalling === 'constrained-json';
   attempt.minimal = attempt.capabilities.prompt === 'minimal';
   attempt.toolCaps = attempt.capabilities;
+  if (!ask && !delegation && !attempt.selected && attempt.startedSite && attempt.toolCaps.sectionEdits)
+    attempt.removalTarget = namedPageRemoval(gateText, session.state);
   attempt.briefShown = !delegation;
   attempt.editor = delegation
     ? {}
@@ -246,10 +250,9 @@ function readModel(attempt: RunAttempt) {
 
 /** The run's first tools, and what an unfinished request before this one still owes. */
 function startTools(attempt: RunAttempt) {
-  const { userMsg, earlier, start, request, signal, ask, steps, gateText, requestGate, masked, macros, delegation, capabilities, deps } =
-    attempt;
+  const { userMsg, earlier, start, request, ask, steps, gateText, requestGate, masked, macros, delegation, capabilities, deps } = attempt;
 
-  attempt.webPages = delegation ? null : (deps.webPages?.(signal) ?? null);
+  attempt.webPages = delegation ? null : (deps.webPages?.(attempt.work) ?? null);
   attempt.webRoom = newWebRoom(capabilities.contextWindowTokens);
   if (attempt.webPages) {
     const typed = (m: ChatMessage) => [
@@ -383,7 +386,7 @@ export async function setUpAttempt(attempt: RunAttempt) {
   attempt.imageLibrary = attempt.delegation || ask ? null : (runHost.images?.() ?? null);
   attempt.endpointHost =
     !attempt.delegation && attempt.codeEnabled && deps.codeEnabled && runHost.endpoints ? runHost.endpoints(session, runId, signal) : null;
-  attempt.shopifyHost = !attempt.delegation && runHost.shopify ? runHost.shopify(session, runId, signal) : null;
+  attempt.shopifyHost = !attempt.delegation && runHost.shopify ? runHost.shopify(session, runId, signal, attempt.work) : null;
   attempt.describer =
     !attempt.delegation && !teacher && !ad.onDevice && deps.describer && runHost.describeImage
       ? await deps
@@ -404,6 +407,12 @@ export async function setUpAttempt(attempt: RunAttempt) {
       ? ctl.next
       : null;
   attempt.codeWriter = attempt.codeWriterTarget ? codeWriterName(attempt.codeWriterTarget.recipient) : null;
+  // The two grants are separate. A teaching launch can use only its designated adviser.
+  attempt.consult = teacher
+    ? !attempt.delegation && !ask && teacher === 'siteorigin' && deps.consultant
+      ? (run.teacherFrontier ?? null)
+      : null
+    : await offerDeviceAdvice(attempt);
 
   readModel(attempt);
 

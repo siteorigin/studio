@@ -33,7 +33,8 @@ const website = {
   path: '/exports/site-1',
   format: 'folder' as const,
   revision: 1,
-  print: { 'page:pg_home': { h: 'abc', n: 'Home' }, header: { h: 'def' }, 'asset:a_font': { h: 'ghi', n: 'Serif', f: true as const } }
+  print: { 'page:pg_home': { h: 'abc', n: 'Home' }, header: { h: 'def' }, 'asset:a_font': { h: 'ghi', n: 'Serif', f: true as const } },
+  forms: { contact: '["contact","page:pg_home:n_form"]', host: 'cloudflare' as const, reach: ['footer:n_form:/'] }
 };
 
 describe('the export history file', () => {
@@ -59,6 +60,34 @@ describe('the export history file', () => {
     expect(unread).toBeUndefined();
     expect(history.exports).toEqual([source, site(1, { notes, laterEdits: true })]);
     expect(history.website).toEqual(website);
+  });
+
+  it('keeps what Recent exports says of each export, kept again after the dialog closes (#6865)', async () => {
+    const path = local();
+    const form = {
+      message: 'Contact: the contact form is not connected to a form service, so visitors cannot send it.',
+      place: 'Contact',
+      subject: 'contact form',
+      cause: 'Not connected to a form service, so visitors cannot send it.',
+      remedy: 'Add the address your form service gives this form.',
+      beforeSharing: true as const
+    };
+    const exports: RecentExport[] = [
+      site(3, {
+        kind: 'source',
+        format: 'zip',
+        path: '/exports/handoff.zip',
+        publishedOnly: true,
+        privateNotes: true,
+        sum: 'Zm9yIHRoZSBoYW5kb2ZmAA',
+        sampleContacts: ['hello@example.com', '+1 555 0134']
+      }),
+      site(2, { format: 'zip', path: '/exports/server.zip', server: true, sum: 'c2VydmVyIGJ1aWxkAAAAAA', notes: [form] }),
+      site(1, { holding: true, sum: 'aG9sZGluZyBwYWdlAAAAAA' })
+    ];
+    const kept = { ...website, outdatedBefore: '2026-09-02T09:00:00.000Z' };
+    expect(await writeExportHistory(path, { exports, website: kept })).toBe(true);
+    expect(await readExportHistory(path)).toEqual({ history: { exports, website: kept } });
   });
 
   it('keeps the newest ten exports only, and the first notes of each', () => {

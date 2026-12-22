@@ -3,18 +3,29 @@ import './ThemeReleaseCompare.css';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowDown,
+  ArrowRightLeft,
   Check,
   CircleAlert,
   CircleCheck,
   Component,
   Copy,
   Download,
+  EyeOff,
   FileDiff,
   FileText,
+  FolderX,
+  Gauge,
+  HardDriveDownload,
   Info,
+  ListChecks,
   Lock,
+  MonitorSmartphone,
   Newspaper,
+  Package,
+  Palette,
   RefreshCw,
+  Search,
+  Shapes,
   SquarePen,
   Stethoscope,
   TriangleAlert,
@@ -22,6 +33,8 @@ import {
 } from 'lucide-react';
 import type { ConflictChoice, Diagnostic, EditorDestination, ProjectSnapshot } from '@shared/api';
 import { diagnosticKey } from '@pipeline/validate';
+import { containerCollapseFix } from '@pipeline/container-collapse';
+import { canEditOperation } from '@shared/live/capabilities';
 import { isSampleFinding } from '@pipeline/sample-content';
 import {
   api,
@@ -46,7 +59,7 @@ import { refKey, type ElementRef, type ProjectState } from '@shared/types';
 import { findEntry } from '@shared/collections';
 import { ASSET_ALT_UNCHECKED } from '@shared/asset-alt';
 import type { GuestRole } from '@shared/live/limits';
-import { breadcrumb } from '@shared/model';
+import { breadcrumb } from '@shared/breadcrumb';
 import { themeToName } from '../../lib/theme-source';
 import { otherReleaseSections } from '../../lib/other-release-sections';
 import { themeUpdateLines } from '../../lib/theme-update-description';
@@ -55,7 +68,7 @@ import type { ThemeUpdates } from '@engine/theme-updates';
 import { saveFailureNotice } from '../../lib/savestate';
 import { damagedReply } from '../../lib/damaged-project';
 import { isRemoteOpening } from '@shared/remote-snapshot';
-import { aiHandoffOffered, guestReachesOwner, viewRole } from '../../lib/remote-session';
+import { aiHandoffOffered, guestReachesOwner, isRemoteShell, viewRole } from '../../lib/remote-session';
 import { openAsset, openOutline } from '../../lib/actions';
 import { destinationForDiagnostic, destinationLabel, diagnosticTarget, relatedTarget } from '../../lib/destinations';
 import { diagnosticAltField } from '../../lib/alt-targets';
@@ -74,6 +87,7 @@ import { plural, runtimeInfo, useHealthAnnouncement } from './status';
 import { conflictSubject, keptAs, deletedCodeOf, ConflictRow, CloudCopyRow } from './conflicts';
 import {
   capitalise,
+  commitWithUndo,
   reachable,
   reachableTarget,
   showPage,
@@ -88,7 +102,7 @@ import {
 } from './parts';
 import { SeoReadiness } from './SeoReadiness';
 import { PerformanceReadiness, performanceWarnings } from './Performance';
-import { SampleContent } from './SampleContent';
+import { SampleContent, focusRetireUndo } from './SampleContent';
 import { FormerLinkFix } from './FormerLink';
 import { PackagesGroup } from './Packages';
 import { RepairFolders } from './RepairFolders';
@@ -105,7 +119,10 @@ import { CLEANUP_ROWS, useMigrationCleanup } from './MigrationCleanup';
 import { useMigrationParity, WordpressMigration } from './WordpressMigration';
 import { migrationSeo } from '../../lib/migration-seo';
 import { contentModeOn } from '@shared/content-mode';
+import type { EditOperation } from '@shared/ops';
+import { contentMode } from '../../lib/content-mode';
 import { ResponsiveLayout } from './ResponsiveLayout';
+import { HealthNav, type HealthNavGroup, type HealthNavItem } from './HealthNav';
 import { useProjectAnswer } from '../../lib/project-worker/use-project-answer';
 import { tokenUsage, tokenUsageQuery, unusedStyles } from '../../lib/project-worker/queries/token-uses';
 import { healthRulesOf, performanceAsRuled } from '@shared/health-rules';
@@ -328,13 +345,16 @@ export function HealthModal() {
   const atWarnings = useStore((s) => s.modal?.kind === 'health' && s.modal.section === 'warnings');
   // Or at its sample content (from the export dialog's line about it).
   const atSamples = useStore((s) => s.modal?.kind === 'health' && s.modal.section === 'samples');
+  // Or at the first of the starter's contact details still to review (from Get started, #6855).
+  const atContacts = useStore((s) => s.modal?.kind === 'health' && s.modal.section === 'contacts');
   // Or at the theme's updates (from the Components tab).
   const askedUpdates = useStore((s) => s.modal?.kind === 'health' && s.modal.section === 'updates');
   // Or at the WordPress migration scorecard (from Redirects).
   const askedMigration = useStore((s) => s.modal?.kind === 'health' && s.modal.section === 'wordpress-migration');
   // The last keep of sample content, offered back in the footer until undone, in the project it was made in.
   const sampleKeep = useStore((s) => (s.sampleKeep && s.sampleKeep.workspaceKey === s.snapshot?.workspaceKey ? s.sampleKeep : null));
-  // Or the last change to the project's rules made here (#4553), offered back in the same place. Gone once History can't
+  // Or the last change to the project's rules made here (#4553), or a page or entries retired from its sample content
+  // (#6940), offered back in the same place. Gone once History can't
   // take it back: undone some other way, or no longer the newest step (a rule change is only ever undone as the newest).
   const ruleReceipt = useStore((s) => {
     const r = s.healthRuleReceipt;
@@ -471,6 +491,8 @@ export function HealthModal() {
   // Where the row just settled sat among its kind (`conflict:`, `cloud:`, `contact:`): focus carries on from the one
   // that took its place. `back`: an undone choice's row, awaited (for a moment) until it is listed again, and focused.
   const settledAt = useRef<{ rows: string; at: number; back?: { item: string; until: number } } | null>(null);
+  // Give it room (#6920) while its change is being made, so it is made once.
+  const givingRoom = useRef(false);
   // A newer release of the site's theme only the theme catalogue offers (#5460), to download before it can be taken.
   const catalogueRelease = useCatalogueRelease();
   // Sample content's place-keeping: the summary's way to it lands where the author left off (SampleContent sets it).
@@ -486,8 +508,66 @@ export function HealthModal() {
   // Opened at its sample content (from Get started, or the export dialog) once the author has gone from it to rewrite an
   // item: it carries on from there (#6367), as the summary's Resume sample content does. Run after the dialog has put
   // focus on the heading, which is where it stays when there is nowhere to carry on from.
+  // Opened there with no item to carry on from, before the checks above it are all in (#6783): each one that comes in
+  // (contact details, Search & AI readiness) grows the list above, so the heading is brought back to the top, with the
+  // start of its list below, for as long as it keeps the focus it opened with and the author hasn't scrolled.
   useEffect(() => {
-    if (atSamples) samplesResume.current?.();
+    const body = bodyRef.current;
+    // Back from retiring the last sample place in a dialog (#6940): with nothing left to carry on at, the footer's Undo
+    // of it, and the place is passed over for good (Sample content, when listed, does both in its resume).
+    const review = getState().sampleReview;
+    if (atSamples && !samplesResume.current && review?.at?.retired && review.workspaceKey === getState().snapshot?.workspaceKey) {
+      setState({ sampleReview: { ...review, at: { ...review.at, retired: undefined } } });
+      focusRetireUndo(review.workspaceKey, getState().healthRuleReceipt?.text, document.activeElement);
+    }
+    if (!atSamples || samplesResume.current?.() || !body) return;
+    const heading = body.querySelector<HTMLElement>('[data-group="samples"] h3');
+    if (!heading) return;
+    let frame = 0;
+    let held = false;
+    const keep = () => {
+      // Not until the dialog has put focus there; once it has gone elsewhere, never again.
+      if (document.activeElement !== heading) return void (held && stop());
+      held = true;
+      // The dialog's own scrolling is smooth: each correction lands at once, so the next never restarts an animation.
+      heading.scrollIntoView({ block: 'start', behavior: 'instant' });
+    };
+    const later = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(keep);
+    };
+    const sizes = new ResizeObserver(later);
+    const watch = () => {
+      [body, ...body.children].forEach((el) => sizes.observe(el));
+      later();
+    };
+    // A group mounted or gone: watched too, and the heading put back.
+    const added = new MutationObserver(watch);
+    const scrollKeys = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+    const onKey = (e: KeyboardEvent) => void (scrollKeys.has(e.key) && stop());
+    const onBlur = (e: FocusEvent) => void (e.target === heading && stop());
+    const intents = ['wheel', 'touchstart', 'pointerdown'] as const;
+    function stop() {
+      cancelAnimationFrame(frame);
+      sizes.disconnect();
+      added.disconnect();
+      intents.forEach((t) => body!.removeEventListener(t, stop));
+      body!.removeEventListener('keydown', onKey);
+      body!.removeEventListener('focusout', onBlur);
+    }
+    watch();
+    added.observe(body, { childList: true });
+    intents.forEach((t) => body.addEventListener(t, stop, { passive: true }));
+    body.addEventListener('keydown', onKey);
+    body.addEventListener('focusout', onBlur);
+    return stop;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Opened at the starter's contact details (#6855): the first of them, ready to act on, in whichever list has it (Review
+  // before publishing until the website first goes out, Warnings after, or the level its rule gives it). Run after the
+  // dialog has put focus on the summary, where it stays when none is left.
+  const toFirstContact = useRef<() => void>(undefined);
+  useEffect(() => {
+    if (atContacts) toFirstContact.current?.();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // F6 goes from a sample item to the footer's Undo and back (#5886): the item it came from.
   const undoFrom = useRef<HTMLElement | null>(null);
@@ -567,6 +647,73 @@ export function HealthModal() {
     },
     []
   );
+  // Where the author was in the list (#6777): the row last pressed or focused, so leaving the dialog from it (Show on
+  // page, Go to Site details) lets reopening it carry on there. Closing it on purpose forgets the place.
+  const closedHere = useRef(false);
+  const lastAt = useRef<{ group: string; index: number; text: string; words: string; place?: string; via?: string } | null>(null);
+  const resume = useStore((s) => (s.healthResume && s.healthResume.workspaceKey === s.snapshot?.workspaceKey ? s.healthResume : null));
+  const hasSnap = !!snap;
+  // The responsive check runs on this computer, on one of the site's pages: none in another computer's live session.
+  const responsiveHere = useStore(
+    (s) => !isRemoteShell(s) && !isRemoteOpening(s.snapshot?.workspaceKey) && !!s.snapshot?.state.site.pageOrder.length
+  );
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    // Noted as one of a row's own actions is chosen, before it runs: an action that takes the author away closes the
+    // dialog, and the place is kept then. Anything else chosen since (a fold, another list's control) forgets it.
+    const note = (e: Event) => {
+      const t = e.target instanceof Element ? e.target : null;
+      // A row's own actions, and the ways to each page a repeated finding is on (`.health-places`, Search & AI's pages).
+      const action = t?.closest('.health-row button:not(.health-rule-menu):not(.link-btn)');
+      const row = action?.closest<HTMLElement>('.health-row');
+      const group = row?.closest<HTMLElement>('[data-group]');
+      lastAt.current =
+        row && group?.dataset.group
+          ? {
+              group: group.dataset.group,
+              index: [...group.querySelectorAll('.health-row')].indexOf(row),
+              text: rowIdentity(row),
+              words: rowWords(row),
+              ...(rowPlace(row) ? { place: rowPlace(row) } : {}),
+              // Which of the row's ways out it was (one page of several), to be the one focused again.
+              ...(action instanceof HTMLElement ? { via: action.textContent?.trim() ?? '' } : {})
+            }
+          : null;
+    };
+    body.addEventListener('click', note, true);
+    return () => body.removeEventListener('click', note, true);
+  }, [hasSnap]);
+  useEffect(
+    () => () => {
+      const at = lastAt.current;
+      const workspaceKey = getState().snapshot?.workspaceKey;
+      if (closedHere.current || !at || !workspaceKey) return;
+      setState({ healthResume: { workspaceKey, ...at } });
+    },
+    []
+  );
+  // The words of the first item of the first list to check, which the summary's next step starts with.
+  const firstKey = useRef<string | null>(null);
+  const [firstWords, setFirstWords] = useState('');
+  useEffect(() => {
+    const key = firstKey.current;
+    const row =
+      key && key !== 'samples' ? bodyRef.current?.querySelector<HTMLElement>(`[data-group="${CSS.escape(key)}"] .health-row`) : null;
+    setFirstWords(row ? rowWords(row) : '');
+  });
+  // Whether the item the author left to fix is still listed: once it isn't, carrying on starts at the one after it.
+  const [resumeGone, setResumeGone] = useState(false);
+  const findResumed = () => {
+    if (!resume) return;
+    const group = bodyRef.current?.querySelector(`[data-group="${CSS.escape(resume.group)}"]`);
+    const rows = [...(group?.querySelectorAll<HTMLElement>('.health-row') ?? [])];
+    // A long list shows its first rows (Show more): one not among them may still be listed further on. The responsive
+    // check lists nothing while it measures, so what it finds is not known yet.
+    const partial = !!group?.querySelector('.health-more') || (resume.group === 'responsive' && !rows.length);
+    setResumeGone(!partial && !rows.some((r) => rowIdentity(r) === resume.text));
+  };
+  useEffect(findResumed);
   // Settling a problem (or removing a saved copy) removes the row holding the focused button, and one that failed may
   // have left focus nowhere: a settled file's place goes to the next file still to settle (its Compare versions), so
   // working down the list keeps its place; otherwise focus carries on from the summary, which says what is left.
@@ -655,7 +802,10 @@ export function HealthModal() {
   const { label } = runtimeInfo(runtime, null, true);
   // Until the page itself has loaded (a restart after a failure, say), nothing is settled yet.
   const phase = runtimeInfo(runtime, pageIssue, frameReady).phase;
-  const close = () => setState({ modal: null });
+  const close = () => {
+    closedHere.current = true;
+    setState({ modal: null, healthResume: null });
+  };
   /**
    * Settle a conflict. The dialog is held from the moment a choice is pressed, through `check` (the compared versions
    * read again, giving what a conversion or a merge expects to find, and a merge's file), so no other choice can start
@@ -953,7 +1103,6 @@ export function HealthModal() {
     return src ? `${c.name} (${src.removed ? `${src.name}, theme not installed` : src.name})` : c.name;
   };
   const saved = snap.savedCopies ?? [];
-  const tone = problems ? 'danger' : warned ? 'warn' : starting ? 'busy' : 'ok';
   const seoFindings = seoAudit?.ok ? seoAudit.findings : [];
   const seoDue = seoFindings.filter(needsFixing);
   // Search & AI readiness is still being worked out (#4300): nothing is said to check out until it is.
@@ -977,6 +1126,9 @@ export function HealthModal() {
   // What visitors would meet that the starter put there (its contact details, its sample content, an empty Home page):
   // said in so many words, since nothing in the project is wrong but the website isn't ready for them yet.
   const visitorsSee = visitorsWouldSee(reviewItems, samples.length);
+  // Green only once there is nothing left to check: lists still to review, or a Search & AI check not yet done or not
+  // able to run, take a neutral face rather than a tick (#6777).
+  const tone = problems ? 'danger' : warned ? 'warn' : starting ? 'busy' : beforePublishing || seoPending || seoFailed ? 'review' : 'ok';
   // The headline answers whether anything is wrong; how many of each is said once, by the Go to buttons (or the one
   // list's heading), never again here. With things still to review, it says only that none of them blocks publishing:
   // the checks are advisory, and "no problems" would read as ready for visitors.
@@ -1020,10 +1172,8 @@ export function HealthModal() {
                     : notes.length
                       ? `${notes.length === 1 ? 'A note below is' : 'The notes below are'} for your information.`
                       : 'Every page, component and style in this project checks out.';
-  // The summary also leads to each list, in the order they are listed: first what to fix or check (one family of
-  // controls: how urgent a list is is said by its heading and its rows, not by its way there), then, quieter, what is
-  // there for reference or recovery. A lone list the summary sits right above gets no way there.
-  // A check that couldn't run (Search & AI's) is still a place to go: listed by name, with no count.
+  // What to fix or check before publishing, in the order the lists have it: the first is the summary's next step.
+  // A check that couldn't run (Search & AI's) is still one to go to, with no count.
   const checks: Array<{ key: string; label: string; count: number | null }> = [
     { key: 'problems', label: 'Problems', count: problems },
     { key: 'warnings', label: 'Warnings', count: warned },
@@ -1042,40 +1192,232 @@ export function HealthModal() {
     },
     { key: 'wordpress-migration', label: 'WordPress migration', count: migrationDue }
   ].filter((j) => j.count !== 0);
-  // A reference with no count (a report, the tools) is listed by name.
-  const jumpsAfter: Array<{ key: string; label: string; count: number | null }> = [
-    // Search & AI's notes, when they are all it has: optional, so read for reference.
-    { key: 'seo', label: 'Search & AI notes', count: seoDue.length || seoFailed ? 0 : seoFindings.length },
-    { key: 'notes', label: 'Notes', count: notes.length },
-    { key: 'unused-styles', label: 'Unused styles', count: unusedTokens.length },
-    ...(migration && !migrationDue ? [{ key: 'wordpress-migration', label: 'WordPress migration', count: null }] : []),
-    // The last export's report, when there is nothing in it to check now: out of date, or nothing over budget.
-    ...(performance !== undefined && perfDue === 0
-      ? [{ key: 'performance', label: perfStale ? 'Performance, last export' : 'Performance', count: perfWarnings || null }]
-      : []),
-    { key: 'updates', label: 'Updates', count: updatesListed },
-    { key: 'saved', label: 'Saved copies', count: saved.length }
-  ];
-  // Built from the sections shown, counted or not: with a second place to go, the row leads to both. A lone one gets the
-  // row only when it is counted and the summary doesn't sit right above it. The tools join the row, never make it.
-  const dests = [...checks, ...jumpsAfter.filter((j) => j.count !== 0)];
-  const lone = dests.length === 1 ? dests[0] : null;
-  // A Search & AI check that couldn't run keeps its way there even alone: the summary names it, and why is said there.
-  const showJumps =
-    dests.length > 1 ||
-    (!!lone && (lone.count !== null || (lone.key === 'seo' && seoFailed)) && !['problems', 'warnings', 'review'].includes(lone.key));
-  const references = [
-    ...jumpsAfter.filter((j) => j.count !== 0),
-    ...(snap?.backup && !snap.backup.checking && !role ? [{ key: 'backup', label: 'Backup', count: null }] : []),
-    ...(toolsFailed ? [] : [{ key: 'tools', label: 'Website tools', count: null }])
-  ];
-  const jumpTo = (key: string) => {
-    if (key === 'samples' && samplesResume.current?.()) return;
+  /** To a list's heading; Sample content's, unless asked to carry on where its review left off. */
+  const jumpTo = (key: string, resumeSamples = true) => {
+    if (resumeSamples && key === 'samples' && samplesResume.current?.()) return;
+    // A section with no heading of its own (the checks turned off, a fold) is gone to by its first control.
     const heading = bodyRef.current?.querySelector<HTMLElement>(
-      key === 'conflicts' ? '[data-anchor="conflicts"]' : `[data-group="${key}"] h3`
+      key === 'conflicts'
+        ? '[data-anchor="conflicts"]'
+        : `[data-group="${key}"] h3, [data-group="${key}"] summary, [data-group="${key}"] button`
     );
     heading?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     heading?.focus({ preventScroll: true });
+  };
+
+  // The overview (#6777): every section listed, by whom it is for, in the order the list has them. What visitors will
+  // meet comes first, with what to fix or check counted; then the checks the author runs or reads when they choose to;
+  // then what keeps this copy of the project well. Only sections that are listed are offered.
+  const seoListed = !!seoAudit && !!projectState;
+  const sampleLabel = checks.find((c) => c.key === 'samples')?.label ?? 'Sample content';
+  const visitorItems: HealthNavItem[] = [
+    ...(problems > 0
+      ? [{ key: 'problems', label: 'Problems', count: problems, tone: 'danger' as const, icon: <CircleAlert aria-hidden="true" /> }]
+      : []),
+    ...(warned > 0
+      ? [{ key: 'warnings', label: 'Warnings', count: warned, tone: 'warn' as const, icon: <TriangleAlert aria-hidden="true" /> }]
+      : []),
+    ...(reviewItems.length > 0
+      ? [{ key: 'review', label: 'Review before publishing', count: reviewItems.length, icon: <SquarePen aria-hidden="true" /> }]
+      : []),
+    ...(seoListed
+      ? [
+          {
+            key: 'seo',
+            label: 'Search & AI',
+            // What to fix when there is any, else its notes, as its heading counts them.
+            count: seoFailed ? null : seoDue.length || seoFindings.length,
+            tone: seoDue.length ? ('warn' as const) : undefined,
+            icon: <Search aria-hidden="true" />
+          }
+        ]
+      : []),
+    ...(samples.length > 0
+      ? [{ key: 'samples', label: 'Sample content', count: samples.length, icon: <Shapes aria-hidden="true" /> }]
+      : []),
+    ...(migration
+      ? [
+          {
+            key: 'wordpress-migration',
+            label: 'WordPress migration',
+            count: migrationDue || null,
+            icon: <ArrowRightLeft aria-hidden="true" />
+          }
+        ]
+      : []),
+    ...(notes.length > 0 ? [{ key: 'notes', label: 'Notes', count: notes.length, icon: <Info aria-hidden="true" /> }] : [])
+  ];
+  const onDemandItems: HealthNavItem[] = [
+    ...(responsiveHere ? [{ key: 'responsive', label: 'Responsive layout', icon: <MonitorSmartphone aria-hidden="true" /> }] : []),
+    ...(performance !== undefined
+      ? [
+          {
+            key: 'performance',
+            label: 'Performance',
+            count: perfDue,
+            tone: perfDue ? ('warn' as const) : undefined,
+            icon: <Gauge aria-hidden="true" />
+          }
+        ]
+      : [])
+  ];
+  const projectItems: HealthNavItem[] = [
+    ...(unusedTokens.length > 0
+      ? [{ key: 'unused-styles', label: 'Unused styles', count: unusedTokens.length, icon: <Palette aria-hidden="true" /> }]
+      : []),
+    ...(updatesListed > 0 ? [{ key: 'updates', label: 'Updates', count: updatesListed, icon: <RefreshCw aria-hidden="true" /> }] : []),
+    ...(saved.length > 0 ? [{ key: 'saved', label: 'Saved copies', count: saved.length, icon: <Copy aria-hidden="true" /> }] : []),
+    ...(snap.repairFolders?.length
+      ? [{ key: 'repairs', label: 'Folders to repair', count: snap.repairFolders.length, icon: <FolderX aria-hidden="true" /> }]
+      : []),
+    ...(snap.backup && !snap.backup.checking && !role
+      ? [{ key: 'backup', label: 'Backup', icon: <HardDriveDownload aria-hidden="true" /> }]
+      : []),
+    ...(toolsFailed ? [] : [{ key: 'tools', label: 'Website tools', icon: <Wrench aria-hidden="true" /> }]),
+    // Shown in the overview only while the list has them (HealthNav leaves out a section with nothing in it).
+    ...(codeEnabled && !isRemoteOpening(snap.workspaceKey)
+      ? [{ key: 'packages', label: 'Packages', icon: <Package aria-hidden="true" /> }]
+      : []),
+    { key: 'turned-off', label: 'Checks turned off', icon: <EyeOff aria-hidden="true" /> }
+  ];
+  const navGroups: HealthNavGroup[] = [
+    { title: 'What visitors will meet', items: visitorItems, empty: starting || seoPending ? undefined : 'Nothing to fix' },
+    { title: 'Checks to run', items: onDemandItems },
+    { title: 'Project upkeep', items: projectItems }
+  ];
+  // The one thing to do next (#6777): carry on where the author left off, or else the first list to fix or check, with
+  // what comes after it said in a line. With nothing to fix, the check worth running before publishing.
+  const resumeItem = resume ? [...visitorItems, ...onDemandItems, ...projectItems].find((i) => i.key === resume.group) : undefined;
+  const sampleContacts = reviewItems.length > 0 && reviewItems.every((d) => !!sampleKeyOf(d));
+  const firstCheck = checks[0];
+  firstKey.current = firstCheck?.key ?? null;
+  const nextLabel = !firstCheck
+    ? null
+    : firstCheck.key === 'problems'
+      ? problems === 1
+        ? 'Fix the problem'
+        : 'Fix the problems'
+      : firstCheck.key === 'warnings'
+        ? warned === 1
+          ? 'Check the warning'
+          : 'Check the warnings'
+        : firstCheck.key === 'review'
+          ? sampleContacts
+            ? 'Review the contact details'
+            : 'Review before publishing'
+          : firstCheck.key === 'seo'
+            ? 'Check Search & AI'
+            : firstCheck.key === 'performance'
+              ? 'Check performance'
+              : firstCheck.key === 'samples'
+                ? sampleLabel === 'Resume sample content'
+                  ? sampleLabel
+                  : 'Review sample content'
+                : 'Check the WordPress migration';
+  const laterWords = (c: { key: string; count: number | null }) => {
+    const n = c.count ?? 0;
+    if (!n) return '';
+    switch (c.key) {
+      case 'warnings':
+        return plural(n, 'warning');
+      case 'review':
+        return sampleContacts ? plural(n, 'contact detail') : `${plural(n, 'item')} to review`;
+      case 'seo':
+        return plural(n, 'Search & AI finding');
+      case 'performance':
+        return plural(n, 'performance warning');
+      case 'samples':
+        return plural(n, 'sample item');
+      case 'wordpress-migration':
+        return plural(n, 'WordPress migration item');
+      default:
+        return '';
+    }
+  };
+  // Back after leaving to fix something: carry on there, unless a problem has been found since, which comes first.
+  // A list with nothing left to act on (Search & AI down to its optional notes) is done with: the next check comes first.
+  const resumeOpen = !!resume && !!resumeItem && (resume.group !== 'seo' || seoDue.length > 0);
+  const resumeActive = resumeOpen && !(problems > 0 && resume!.group !== 'problems');
+  const settledPhase = !starting && phase !== 'unavailable' && phase !== 'stopped';
+  const later = checks
+    .filter((c) => (resumeActive ? c.key !== resume!.group : c !== firstCheck))
+    .map(laterWords)
+    .filter(Boolean);
+  const laterList = later.length === 1 ? later[0] : `${later.slice(0, -1).join(', ')} and ${later[later.length - 1]}`;
+  const leadIsItem = resumeActive || (!!firstCheck && !!firstWords);
+  const lead = resumeActive
+    ? resumeGone
+      ? 'What you went to fix is no longer listed, so carry on with the next one.'
+      : resume!.place && ['problems', 'warnings', 'notes'].includes(resume!.group)
+        ? `You went to fix this on the ${resume!.place}: ${resume!.words}`
+        : `You went to fix this: ${resume!.words}`
+    : firstCheck && firstWords
+      ? firstCheck.key === 'review' && sampleContacts
+        ? `${firstWords} came with the starter and is still on the website, so visitors who use it reach no one.`
+        : firstWords
+      : firstCheck && settledPhase && !problems && !warned && visitorsSee
+        ? visitorsSee
+        : guidance;
+  // What comes after the next step, said once: never again when the lead is already the summary's guidance.
+  const after =
+    lead === guidance || !settledPhase
+      ? ''
+      : later.length
+        ? `After that, review ${laterList} before you publish.${seoUnchecked}`
+        : seoUnchecked.trim();
+  /**
+   * Take the author to a row from the summary: brought into view, its meaningful action focused, and marked as where they
+   * have arrived (a tint and ring) until they move on, since a row already in view would otherwise give no sign.
+   */
+  const arrive = (row: HTMLElement, action?: HTMLElement, opening = false) => {
+    const still = opening || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    row.scrollIntoView({ block: 'center', behavior: still ? 'instant' : 'smooth' });
+    (action ?? rowAction(row) ?? row.closest('[data-group]')?.querySelector<HTMLElement>('h3'))?.focus({
+      preventScroll: true,
+      focusVisible: true
+    });
+    for (const was of bodyRef.current?.querySelectorAll('.health-row.arrived') ?? []) was.classList.remove('arrived');
+    row.classList.add('arrived');
+    const leave = (e: Event) => {
+      if (e.type === 'focusout' && row.contains((e as FocusEvent).relatedTarget as Node | null)) return;
+      row.classList.remove('arrived');
+      row.removeEventListener('focusout', leave);
+      bodyRef.current?.removeEventListener('wheel', leave);
+    };
+    row.addEventListener('focusout', leave);
+    bodyRef.current?.addEventListener('wheel', leave, { passive: true, once: true });
+  };
+  toFirstContact.current = () => {
+    const row = bodyRef.current?.querySelector<HTMLElement>('[data-item^="contact:"]');
+    if (row) arrive(row, undefined, true);
+  };
+  /** The next step: the list's first item, its first action focused; a list with no actions in reach, its heading. */
+  const startAt = (key: string) => {
+    if (key === 'samples' && samplesResume.current?.()) return;
+    const row = bodyRef.current?.querySelector<HTMLElement>(`[data-group="${CSS.escape(key)}"] .health-row`);
+    if (!row || !rowAction(row)) return jumpTo(key);
+    arrive(row);
+  };
+  const carryOn = (r: NonNullable<typeof resume>, tries = 0) => {
+    setState({ healthResume: null });
+    if (r.group === 'samples' && samplesResume.current?.()) return;
+    const group = bodyRef.current?.querySelector<HTMLElement>(`[data-group="${CSS.escape(r.group)}"]`);
+    const rows = [...(group?.querySelectorAll<HTMLElement>('.health-row') ?? [])];
+    // The row in the same place first: in some lists several say the same (two pages of one title).
+    const found = [rows[r.index], ...rows].find((x) => x && rowIdentity(x) === r.text);
+    // Further down a long list than it first shows: its rows are shown a batch at a time until the item, or its place,
+    // is among them.
+    const more = [...(group?.querySelectorAll<HTMLElement>('.health-more button') ?? [])].find((b) => !b.closest('.health-row'));
+    if (!found && more && rows.length <= r.index && tries < 200) {
+      more.click();
+      return void requestAnimationFrame(() => carryOn(r, tries + 1));
+    }
+    const row = found ?? rows[Math.min(r.index, rows.length - 1)];
+    if (!row) return jumpTo(r.group);
+    // The way out the author took, when the row is still the one they left from: one page of several, say.
+    const via =
+      found && r.via ? [...row.querySelectorAll<HTMLElement>('button:not(:disabled)')].find((b) => b.textContent?.trim() === r.via) : null;
+    arrive(row, via ?? undefined);
   };
 
   /** The saved copy a receipt is about, its newest for that file: its row's first action, or the list's heading. */
@@ -1119,9 +1461,64 @@ export function HealthModal() {
   };
   /** Fix with AI for a warning the AI can settle, about `places` elements of its page when they are listed as one. */
   const aiFix = (d: Diagnostic, places = 1) =>
-    offeredFix(offersAi, role, () => diagnosticHandoff(st, d, places)) ? (
+    // A design change Content mode refuses, from the AI as from Give it room.
+    !(d.code === 'CONTAINER_COLLAPSE' && contentMode(snap)) && offeredFix(offersAi, role, () => diagnosticHandoff(st, d, places)) ? (
       <AiHandoffButton label="Fix with AI" request={() => diagnosticHandoff(getState().snapshot?.state ?? st, d, places)} />
     ) : null;
+  /** The change that gives a squeezed box its room (#6920), when it can be changed here. */
+  const roomOps = (d: Diagnostic, state: ProjectState): EditOperation[] | null =>
+    readOnly ||
+    contentMode(snap) ||
+    !d.owner ||
+    (role && !(canEditOperation(role, 'node.setStyle') && guestReachesOwner(state, d.owner, d.nodeId)))
+      ? null
+      : containerCollapseFix(state, d);
+  /** Give it room, for a box that can squeeze its text out, or every one of several that can be: one change, undone as one. */
+  const roomFix = (ds: Diagnostic[], unit?: string) => {
+    if (ds[0].code !== 'CONTAINER_COLLAPSE' || !ds.some((d) => roomOps(d, st))) return null;
+    const give = async () => {
+      const now = getState().snapshot;
+      if (givingRoom.current || !now || now.workspaceKey !== snap.workspaceKey) return;
+      const fixes = ds.map((d) => roomOps(d, now.state)).filter((ops) => ops !== null);
+      if (!fixes.length) return;
+      givingRoom.current = true;
+      // Read before the change, which takes the row away: focus carries on from the one in its place.
+      const rows = unit ? unit.slice(0, unit.lastIndexOf(':') + 1) : '';
+      const at = unit
+        ? [...(bodyRef.current?.querySelectorAll<HTMLElement>(`[data-item^="${rows}"]`) ?? [])].findIndex((el) => el.dataset.item === unit)
+        : -1;
+      if (at >= 0) settledAt.current = { rows, at };
+      const undoing = 'Undoing…';
+      const many = fixes.length > 1;
+      try {
+        const made = await commitWithUndo(
+          fixes.flat(),
+          many ? `Give ${fixes.length} boxes room` : 'Give a box room',
+          {
+            done: many ? `${fixes.length} boxes now take the room around them.` : 'The box now takes the room around it.',
+            undone: 'Change undone.'
+          },
+          (text, undo) => {
+            // An Undo refused brings no row back to wait for.
+            if (!undo && text !== undoing && text !== 'Change undone.') settledAt.current = null;
+            setStatus(text, { undo });
+          },
+          () => {
+            if (unit && at >= 0) settledAt.current = { rows, at, back: { item: unit, until: Date.now() + 3000 } };
+          },
+          now.revision
+        );
+        if (!made) settledAt.current = null;
+      } finally {
+        givingRoom.current = false;
+      }
+    };
+    return (
+      <button className="btn btn-sm" onClick={() => void give()}>
+        {ds.length > 1 ? 'Give them room' : 'Give it room'}
+      </button>
+    );
+  };
   /**
    * One item's row. `review`: listed under Review before publishing (#3763), in neutral ink with the review mark rather
    * than as a warning, and a starter contact detail said by its value and where it is: the group says once why.
@@ -1215,7 +1612,7 @@ export function HealthModal() {
         : d.code === 'ALT_MISSING' && d.assetId && Object.hasOwn(st.assets.assets, d.assetId)
           ? d.assetId
           : null;
-    const fix = altField ? null : aiFix(d);
+    const fix = altField ? null : (roomFix([d], unit) ?? aiFix(d));
     const contact = review && sample ? sampleGroups(st).find((g) => g.key === sample) : undefined;
     // A row describing its image is known by the field, not its place in the list: another row going leaves it running.
     const key = sample
@@ -1362,7 +1759,14 @@ export function HealthModal() {
             <Info />
           )
         }
-        actions={aiFix(first, items.length) ?? undefined}
+        actions={
+          roomFix(
+            items.map(({ d }) => d),
+            unit
+          ) ??
+          aiFix(first, items.length) ??
+          undefined
+        }
         details={
           <div className="health-places" role="group" aria-labelledby={`${rowId} ${rowId}-p`}>
             <span className="health-places-label" id={`${rowId}-p`}>
@@ -1565,7 +1969,8 @@ export function HealthModal() {
             {arrowHint && !status && !ruleReceipt && !sampleKeep && (
               <span className="health-receipt-hint">Up and Down move between items, and Tab between their actions.</span>
             )}
-            {/* The last change to the project's rules made here (#4553) takes the keep's place while it can be undone. */}
+            {/* The last change to the project's rules made here (#4553), or a page or entries retired from its sample
+                content (#6940), takes the keep's place while it can be undone. */}
             <span className={`health-receipt-item${ruleReceipt || sampleKeep ? '' : ' empty'}`}>
               {(ruleReceipt ? !!ruleReceipt.entryId : !!sampleKeep) && <Check aria-hidden="true" />}
               <span className="health-receipt-line">
@@ -1574,7 +1979,7 @@ export function HealthModal() {
                 </span>
                 {ruleReceipt?.entryId && (
                   <button
-                    className="btn btn-sm btn-ghost"
+                    className="btn btn-sm btn-ghost health-receipt-undo"
                     aria-describedby={`${summaryId}-kept`}
                     disabled={undoingRule}
                     onClick={() => void undoRule(ruleReceipt)}
@@ -1622,487 +2027,393 @@ export function HealthModal() {
         </>
       }
     >
-      <div className="health-body" ref={bodyRef}>
-        <div
-          ref={summaryRef}
-          className={`health-summary ${tone}`}
-          tabIndex={-1}
-          role="group"
-          aria-labelledby={`${summaryId}-head`}
-          aria-describedby={`${summaryId}-text`}
-          data-autofocus={((!atSeo || seoPending) && !toWarnings && !atSamples && !atUpdates && !atMigration) || undefined}
-        >
-          <span className="health-badge" aria-hidden="true">
-            {tone === 'danger' ? (
-              <CircleAlert />
-            ) : tone === 'warn' ? (
-              <TriangleAlert />
-            ) : tone === 'busy' ? (
-              <Spinner decorative />
-            ) : (
-              <CircleCheck />
-            )}
+      <div className="health-layout">
+        <HealthNav groups={navGroups} scroller={bodyRef} onGo={(key) => jumpTo(key, false)} />
+        <div className="health-body" ref={bodyRef}>
+          <div
+            ref={summaryRef}
+            className={`health-summary ${tone}`}
+            tabIndex={-1}
+            role="group"
+            aria-labelledby={`${summaryId}-head`}
+            aria-describedby={`${summaryId}-text`}
+            data-autofocus={((!atSeo || seoPending) && !toWarnings && !atSamples && !atUpdates && !atMigration) || undefined}
+          >
+            <span className="health-badge" aria-hidden="true">
+              {tone === 'danger' ? (
+                <CircleAlert />
+              ) : tone === 'warn' ? (
+                <TriangleAlert />
+              ) : tone === 'busy' ? (
+                <Spinner decorative />
+              ) : tone === 'review' ? (
+                <ListChecks />
+              ) : (
+                <CircleCheck />
+              )}
+            </span>
+            <div className="health-summary-text">
+              <p>
+                <strong id={`${summaryId}-head`}>{headline}</strong>
+                {/* What the next step is about, in full: the item it starts with, or the one the author went to fix. */}
+                <span id={`${summaryId}-text`} className={leadIsItem ? 'health-review-line' : undefined}>
+                  {lead}
+                </span>
+              </p>
+              {resumeActive ? (
+                <div className="health-next">
+                  <button className="btn btn-sm btn-primary" onClick={() => carryOn(resume!)}>
+                    Carry on in {resumeItem!.label}
+                  </button>
+                </div>
+              ) : firstCheck && nextLabel ? (
+                <div className="health-next">
+                  <button className="btn btn-sm btn-primary" onClick={() => startAt(firstCheck.key)}>
+                    {nextLabel}
+                  </button>
+                  {/* A problem found since the author left comes first; where they were is still a click away. */}
+                  {resume && resumeItem && resumeOpen && (
+                    <button className="btn btn-sm btn-ghost" onClick={() => carryOn(resume)}>
+                      Carry on in {resumeItem.label}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                responsiveHere &&
+                !starting &&
+                !seoPending && (
+                  <div className="health-next">
+                    <button className="btn btn-sm" onClick={() => jumpTo('responsive')}>
+                      Check responsive layout
+                    </button>
+                  </div>
+                )
+              )}
+              {after && <p className="health-after">{after}</p>}
+            </div>
+          </div>
+          <span className="sr-only" role="status">
+            {previewNews}
           </span>
-          <div className="health-summary-text">
-            <p>
-              <strong id={`${summaryId}-head`}>{headline}</strong>
-              {/* Nothing wrong but something to review: the line that says so carries the summary, not the headline. */}
-              <span
-                id={`${summaryId}-text`}
-                className={
-                  !problems && !warned && beforePublishing && !starting && phase !== 'unavailable' && phase !== 'stopped'
-                    ? 'health-review-line'
-                    : undefined
-                }
-              >
-                {guidance}
-              </span>
-            </p>
-            {showJumps && (
-              <div className="health-jumps" role="group" aria-label="Go to">
-                {checks.map((j) => (
-                  <button key={j.key} className="health-jump" onClick={() => jumpTo(j.key)}>
-                    {j.label}
-                    {j.count !== null && (
+          {snap.readOnly && (
+            <div className="scope-note site health-callout" data-lock>
+              <Lock aria-hidden="true" />
+              <div className="grow">
+                <strong>Read-only.</strong> {snap.readOnly.reason}
+                {snap.readOnly.themeMissing && <MissingTheme opening={snap.workspaceKey} />}
+              </div>
+              {snap.readOnly.canUnlock && (
+                <button className="btn btn-sm" onClick={() => void unlock()}>
+                  Unlock…
+                </button>
+              )}
+            </div>
+          )}
+          {problems > 0 && (
+            <HealthGroup title="Problems" count={problems} tone="danger" anchor="problems">
+              {/* First: until a save succeeds again, the project on disk is behind what the editor shows. */}
+              {failure && (
+                <HealthRow
+                  tone="danger"
+                  icon={<CircleAlert />}
+                  // Where the save stopped, it is finished in place, as reopening the project would finish it (#3840).
+                  actions={
+                    snap.saveFailure!.kind === 'unfinished' && !readOnly ? (
+                      <button
+                        className={`btn btn-sm btn-primary${retrying ? ' running' : ''}`}
+                        aria-disabled={retrying || undefined}
+                        onClick={() => void retrySave()}
+                      >
+                        {retrying && <Spinner decorative />}
+                        {retrying ? 'Retrying…' : 'Retry'}
+                      </button>
+                    ) : snap.saveFailure!.kind === 'partial' && !readOnly ? (
+                      <button
+                        className={`btn btn-sm${markingChecked ? ' running' : ''}`}
+                        aria-disabled={markingChecked || undefined}
+                        onClick={() => void settlePartial()}
+                      >
+                        {markingChecked && <Spinner decorative />}
+                        Mark as checked
+                      </button>
+                    ) : undefined
+                  }
+                  details={
+                    snap.saveFailure!.kind !== 'unfinished' ? (
+                      <ErrorDetails text={snap.saveFailure!.message} />
+                    ) : (
+                      <div className="health-inline-result" role="status">
+                        {retryWhy && <p className="health-hint">{retryWhy}</p>}
+                      </div>
+                    )
+                  }
+                >
+                  <strong>{failure.what}</strong> {failure.next}
+                </HealthRow>
+              )}
+              {toolsFailed && (
+                <HealthRow
+                  tone="danger"
+                  icon={<CircleAlert />}
+                  actions={maintains ? reinstall('Reinstall website tools', 'primary') : undefined}
+                  details={
+                    <>
+                      {runtime.detail || runtime.message ? <ErrorDetails text={runtime.detail || runtime.message} /> : null}
+                      {maintains && repairFailed}
+                    </>
+                  }
+                >
+                  <strong>The preview couldn’t start.</strong>{' '}
+                  {!maintains
+                    ? 'The error details show what went wrong.'
+                    : 'Reinstalling the website tools may help. If it doesn’t, the error details show what went wrong.'}
+                </HealthRow>
+              )}
+              {pageFailed && (
+                <HealthRow tone="danger" icon={<CircleAlert />} details={<ErrorDetails text={pageIssue!} />}>
+                  <strong>This page couldn’t be previewed.</strong> Something on it failed to show.{' '}
+                  {readOnly || role
+                    ? 'The error details show what went wrong.'
+                    : 'Undo your last change, or choose Try again on the preview.'}
+                </HealthRow>
+              )}
+              {diagnosticRows(errors, 'e')}
+              {/* Conflicts come after the problems that stand alone: each is a decision, and they take more room. */}
+              {snap.conflicts.length > 0 && (
+                <li className="health-place">
+                  {/* Where Updates' way to the files lands. */}
+                  <h4 tabIndex={-1} data-anchor="conflicts">
+                    <FileDiff aria-hidden="true" />
+                    {snap.conflicts.length === 1 ? 'A file changed in two places' : `${snap.conflicts.length} files changed in two places`}
+                  </h4>
+                  <p className="health-place-note" id={recoveryNote}>
+                    {/* Said once for every file: read-only, the rows offer only their comparisons. */}
+                    {conflictsNote(
+                      snap.conflicts,
+                      st,
+                      readOnly ? (snap.readOnly?.canUnlock ? 'unlock' : 'locked') : 'editable',
+                      codeEnabled
+                    )}
+                    {/* The lock is above the lists, and a long Problems list can have scrolled it away: the way back to it. */}
+                    {readOnly && snap.readOnly?.canUnlock && (
                       <>
                         {' '}
-                        <span className="health-jump-count">{j.count}</span>
+                        <button type="button" className="link-btn" onClick={goToUnlock}>
+                          Go to Unlock
+                        </button>
                       </>
                     )}
-                    <ArrowDown className="health-jump-go" aria-hidden="true" />
-                  </button>
-                ))}
-                {references.length > 0 && (
-                  <span className={`health-jumps-more${checks.length ? ' after' : ''}`} role="group" aria-label="For reference">
-                    {references.map((j) => (
-                      <button key={j.key} className="health-jump quiet" onClick={() => jumpTo(j.key)}>
-                        {j.label}
-                        {j.count !== null && (
-                          <>
-                            {' '}
-                            <span className="health-jump-count">{j.count}</span>
-                          </>
-                        )}
-                        <ArrowDown className="health-jump-go" aria-hidden="true" />
-                      </button>
+                  </p>
+                  <ul>
+                    {snap.conflicts.map((c) => (
+                      <ConflictRow
+                        // A deleted code component's file that turns into a changed one (or back) is a new decision: what was compared goes.
+                        key={`${c.path}:${c.deletedCode ? 'deleted' : 'changed'}`}
+                        conflict={c}
+                        state={st}
+                        dir={snap.dir}
+                        busy={!!busy}
+                        settling={busy === c.path}
+                        readOnly={readOnly}
+                        codeEnabled={codeEnabled}
+                        recoveryNote={recoveryNote}
+                        onResolve={(choice, check, onRefused, diskDeleted) => void resolve(c.path, choice, check, onRefused, diskDeleted)}
+                      />
                     ))}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-        <span className="sr-only" role="status">
-          {previewNews}
-        </span>
-        {snap.readOnly && (
-          <div className="scope-note site health-callout" data-lock>
-            <Lock aria-hidden="true" />
-            <div className="grow">
-              <strong>Read-only.</strong> {snap.readOnly.reason}
-              {snap.readOnly.themeMissing && <MissingTheme opening={snap.workspaceKey} />}
-            </div>
-            {snap.readOnly.canUnlock && (
-              <button className="btn btn-sm" onClick={() => void unlock()}>
-                Unlock…
-              </button>
-            )}
-          </div>
-        )}
-        {problems > 0 && (
-          <HealthGroup title="Problems" count={problems} tone="danger" anchor="problems">
-            {/* First: until a save succeeds again, the project on disk is behind what the editor shows. */}
-            {failure && (
-              <HealthRow
-                tone="danger"
-                icon={<CircleAlert />}
-                // Where the save stopped, it is finished in place, as reopening the project would finish it (#3840).
-                actions={
-                  snap.saveFailure!.kind === 'unfinished' && !readOnly ? (
-                    <button
-                      className={`btn btn-sm btn-primary${retrying ? ' running' : ''}`}
-                      aria-disabled={retrying || undefined}
-                      onClick={() => void retrySave()}
-                    >
-                      {retrying && <Spinner decorative />}
-                      {retrying ? 'Retrying…' : 'Retry'}
-                    </button>
-                  ) : snap.saveFailure!.kind === 'partial' && !readOnly ? (
-                    <button
-                      className={`btn btn-sm${markingChecked ? ' running' : ''}`}
-                      aria-disabled={markingChecked || undefined}
-                      onClick={() => void settlePartial()}
-                    >
-                      {markingChecked && <Spinner decorative />}
-                      Mark as checked
-                    </button>
-                  ) : undefined
-                }
-                details={
-                  snap.saveFailure!.kind !== 'unfinished' ? (
-                    <ErrorDetails text={snap.saveFailure!.message} />
-                  ) : (
-                    <div className="health-inline-result" role="status">
-                      {retryWhy && <p className="health-hint">{retryWhy}</p>}
-                    </div>
-                  )
-                }
-              >
-                <strong>{failure.what}</strong> {failure.next}
-              </HealthRow>
-            )}
-            {toolsFailed && (
-              <HealthRow
-                tone="danger"
-                icon={<CircleAlert />}
-                actions={maintains ? reinstall('Reinstall website tools', 'primary') : undefined}
-                details={
+                  </ul>
+                </li>
+              )}
+            </HealthGroup>
+          )}
+          {warned > 0 && (
+            <HealthGroup
+              title="Warnings"
+              count={warned}
+              tone="warn"
+              anchor="warnings"
+              focusOnOpen={toWarnings}
+              note={
+                // An image without alt text is one warning here; every image's words, right or not, are in one list (#4143).
+                warnings.some((d) => d.code === 'ALT_MISSING') ? (
                   <>
-                    {runtime.detail || runtime.message ? <ErrorDetails text={runtime.detail || runtime.message} /> : null}
-                    {maintains && repairFailed}
+                    {warnings.filter((d) => d.code === 'ALT_MISSING').length === 1 ? 'An image has' : 'Images have'} no alt text.{' '}
+                    <button type="button" className="link-btn" onClick={() => setState({ modal: { kind: 'alt-text', missing: true } })}>
+                      Review every image’s alt text
+                    </button>
                   </>
-                }
-              >
-                <strong>The preview couldn’t start.</strong>{' '}
-                {!maintains
-                  ? 'The error details show what went wrong.'
-                  : 'Reinstalling the website tools may help. If it doesn’t, the error details show what went wrong.'}
-              </HealthRow>
-            )}
-            {pageFailed && (
-              <HealthRow tone="danger" icon={<CircleAlert />} details={<ErrorDetails text={pageIssue!} />}>
-                <strong>This page couldn’t be previewed.</strong> Something on it failed to show.{' '}
-                {readOnly || role
-                  ? 'The error details show what went wrong.'
-                  : 'Undo your last change, or choose Try again on the preview.'}
-              </HealthRow>
-            )}
-            {diagnosticRows(errors, 'e')}
-            {/* Conflicts come after the problems that stand alone: each is a decision, and they take more room. */}
-            {snap.conflicts.length > 0 && (
-              <li className="health-place">
-                {/* Where Updates' way to the files lands. */}
-                <h4 tabIndex={-1} data-anchor="conflicts">
-                  <FileDiff aria-hidden="true" />
-                  {snap.conflicts.length === 1 ? 'A file changed in two places' : `${snap.conflicts.length} files changed in two places`}
-                </h4>
-                <p className="health-place-note" id={recoveryNote}>
-                  {/* Said once for every file: read-only, the rows offer only their comparisons. */}
-                  {conflictsNote(snap.conflicts, st, readOnly ? (snap.readOnly?.canUnlock ? 'unlock' : 'locked') : 'editable', codeEnabled)}
-                  {/* The lock is above the lists, and a long Problems list can have scrolled it away: the way back to it. */}
-                  {readOnly && snap.readOnly?.canUnlock && (
-                    <>
-                      {' '}
-                      <button type="button" className="link-btn" onClick={goToUnlock}>
-                        Go to Unlock
-                      </button>
-                    </>
-                  )}
-                </p>
-                <ul>
-                  {snap.conflicts.map((c) => (
-                    <ConflictRow
-                      // A deleted code component's file that turns into a changed one (or back) is a new decision: what was compared goes.
-                      key={`${c.path}:${c.deletedCode ? 'deleted' : 'changed'}`}
-                      conflict={c}
-                      state={st}
-                      dir={snap.dir}
-                      busy={!!busy}
-                      settling={busy === c.path}
-                      readOnly={readOnly}
-                      codeEnabled={codeEnabled}
-                      recoveryNote={recoveryNote}
-                      onResolve={(choice, check, onRefused, diskDeleted) => void resolve(c.path, choice, check, onRefused, diskDeleted)}
-                    />
-                  ))}
-                </ul>
-              </li>
-            )}
-          </HealthGroup>
-        )}
-        {warned > 0 && (
-          <HealthGroup
-            title="Warnings"
-            count={warned}
-            tone="warn"
-            anchor="warnings"
-            focusOnOpen={toWarnings}
-            note={
-              // An image without alt text is one warning here; every image's words, right or not, are in one list (#4143).
-              warnings.some((d) => d.code === 'ALT_MISSING') ? (
-                <>
-                  {warnings.filter((d) => d.code === 'ALT_MISSING').length === 1 ? 'An image has' : 'Images have'} no alt text.{' '}
-                  <button type="button" className="link-btn" onClick={() => setState({ modal: { kind: 'alt-text', missing: true } })}>
-                    Review every image’s alt text
-                  </button>
-                </>
-              ) : undefined
-            }
-          >
-            {diagnosticRows(warnings, 'w')}
-            {copies.length > 0 && (
-              <li className="health-place">
-                <h4>
-                  <Copy aria-hidden="true" />
-                  {cloudCopiesHeading(copies.length)}
-                </h4>
-                <p className="health-place-note" id={cloudCopiesNote}>
-                  {/* Said once for every copy: what happened, and what choosing does. Each row names its file, each choice
+                ) : undefined
+              }
+            >
+              {diagnosticRows(warnings, 'w')}
+              {copies.length > 0 && (
+                <li className="health-place">
+                  <h4>
+                    <Copy aria-hidden="true" />
+                    {cloudCopiesHeading(copies.length)}
+                  </h4>
+                  <p className="health-place-note" id={cloudCopiesNote}>
+                    {/* Said once for every copy: what happened, and what choosing does. Each row names its file, each choice
                       where the version not kept goes. */}
-                  {copies.length === 1
-                    ? 'It changed on two computers before the drive synced.'
-                    : 'Each changed on two computers before the drive synced.'}{' '}
-                  {!readOnly
-                    ? `Choose which to keep${copies.length === 1 ? '' : ' for each'}: the other isn’t deleted.`
-                    : snap.readOnly?.canUnlock
-                      ? 'Unlock the project above to choose which to keep.'
-                      : 'Which to keep can be chosen once the project is editable.'}
-                </p>
-                <ul>
-                  {copies.map((c, i) => (
-                    <CloudCopyRow
-                      key={c.path}
-                      copy={c}
-                      state={st}
-                      dir={snap.dir}
-                      readOnly={readOnly}
-                      note={cloudCopiesNote}
-                      busy={!!busy}
-                      onSettling={(going) => {
-                        // One decision at a time across the dialog: a file conflict waits for this copy, and it for them.
-                        settledAt.current = going ? { rows: 'cloud:', at: i } : null;
-                        setBusy(going ? `cloud:${c.path}` : null);
-                      }}
-                      onSettled={(text, savedOriginal) => {
-                        setBusy(null);
-                        setStatus(text, { saved: savedOriginal ? c.original : null });
-                      }}
-                    />
-                  ))}
-                </ul>
-              </li>
-            )}
-          </HealthGroup>
-        )}
-        {reviewItems.length > 0 && (
-          <HealthGroup
-            title="Review before publishing"
-            count={reviewItems.length}
-            tone="quiet"
-            anchor="review"
-            // Why each starter contact detail is listed is said once, for all of them.
-            note={
-              reviewItems.some((d) => sampleKeyOf(d))
-                ? reviewItems.length === 1
-                  ? `This contact detail came with the starter and is still on the website, so visitors who use it reach no one. ${
-                      readOnly
-                        ? 'It can be replaced or kept once the project is editable.'
-                        : 'Replace it with your own, or keep it if it is meant to be there.'
-                    }`
-                  : `These contact details came with the starter and are still on the website, so visitors who use them reach no one. ${
-                      readOnly
-                        ? 'They can be replaced or kept once the project is editable.'
-                        : 'Replace each with your own, or keep it if it is meant to be there.'
-                    }`
-                : undefined
-            }
-          >
-            {diagnosticRows(reviewItems, 'r', true)}
-          </HealthGroup>
-        )}
-        {/* A page measured at every width, on demand: checked before publishing, never as the site is edited (#5307). */}
-        <ResponsiveLayout state={st} />
-        {/* Search & AI with findings to fix is checked before publishing; with only notes, it is read for reference. */}
-        {seoAudit && projectState && (!seoAudit.ok || seoDue.length > 0) && (
-          <SeoReadiness audit={seoAudit} state={projectState} focusOnOpen={atSeo} />
-        )}
-        {/* With warnings that still measure the project, the last export's report is checked before publishing, beside
-            Search & AI; otherwise it is for reference, after the notes. */}
-        {performance !== undefined && perfDue > 0 && <PerformanceReadiness status={performance} />}
-        {samples.length > 0 && (
-          <SampleContent
-            samples={samples}
-            state={st}
-            readOnly={readOnly}
-            focusOnOpen={atSamples}
-            resume={samplesResume}
-            onArrowKeys={() => {
-              setByKeyboard(true);
-              if (!arrowHintGone.current) setArrowHint(true);
+                    {copies.length === 1
+                      ? 'It changed on two computers before the drive synced.'
+                      : 'Each changed on two computers before the drive synced.'}{' '}
+                    {!readOnly
+                      ? `Choose which to keep${copies.length === 1 ? '' : ' for each'}: the other isn’t deleted.`
+                      : snap.readOnly?.canUnlock
+                        ? 'Unlock the project above to choose which to keep.'
+                        : 'Which to keep can be chosen once the project is editable.'}
+                  </p>
+                  <ul>
+                    {copies.map((c, i) => (
+                      <CloudCopyRow
+                        key={c.path}
+                        copy={c}
+                        state={st}
+                        dir={snap.dir}
+                        readOnly={readOnly}
+                        note={cloudCopiesNote}
+                        busy={!!busy}
+                        onSettling={(going) => {
+                          // One decision at a time across the dialog: a file conflict waits for this copy, and it for them.
+                          settledAt.current = going ? { rows: 'cloud:', at: i } : null;
+                          setBusy(going ? `cloud:${c.path}` : null);
+                        }}
+                        onSettled={(text, savedOriginal) => {
+                          setBusy(null);
+                          setStatus(text, { saved: savedOriginal ? c.original : null });
+                        }}
+                      />
+                    ))}
+                  </ul>
+                </li>
+              )}
+            </HealthGroup>
+          )}
+          {reviewItems.length > 0 && (
+            <HealthGroup
+              title="Review before publishing"
+              count={reviewItems.length}
+              tone="quiet"
+              anchor="review"
+              // Why each starter contact detail is listed is said once, for all of them.
+              note={
+                reviewItems.some((d) => sampleKeyOf(d))
+                  ? reviewItems.length === 1
+                    ? `This contact detail came with the starter and is still on the website, so visitors who use it reach no one. ${
+                        readOnly
+                          ? 'It can be replaced or kept once the project is editable.'
+                          : 'Replace it with your own, or keep it if it is meant to be there.'
+                      }`
+                    : `These contact details came with the starter and are still on the website, so visitors who use them reach no one. ${
+                        readOnly
+                          ? 'They can be replaced or kept once the project is editable.'
+                          : 'Replace each with your own, or keep it if it is meant to be there.'
+                      }`
+                  : undefined
+              }
+            >
+              {diagnosticRows(reviewItems, 'r', true)}
+            </HealthGroup>
+          )}
+          {/* Search & AI keeps its place among what visitors meet, whether it has findings to fix or only notes. */}
+          {seoAudit && projectState && <SeoReadiness audit={seoAudit} state={projectState} focusOnOpen={atSeo} />}
+          {samples.length > 0 && (
+            <SampleContent
+              samples={samples}
+              state={st}
+              readOnly={readOnly}
+              focusOnOpen={atSamples}
+              resume={samplesResume}
+              onArrowKeys={() => {
+                setByKeyboard(true);
+                if (!arrowHintGone.current) setArrowHint(true);
+              }}
+            />
+          )}
+          {/* How the old site's addresses fare, to look over before the domain moves (#5783). */}
+          {migration && (
+            <WordpressMigration
+              parity={migration}
+              seo={coverage}
+              seoUpdating={!!seoReport && seoReport.state !== projectState}
+              cleanup={cleanup}
+              readOnly={readOnly}
+              focusOnOpen={atMigration}
+              said={(text, undo) => setStatus(text, { undo })}
+              settling={(at) => (settledAt.current = at === null ? null : { rows: 'migration-url:', at })}
+              // Focus carries on from the item that took the marked one's place, or goes back to the one its Undo returns.
+              leaving={(to) => {
+                const back = to?.back ? { back: { item: to.back, until: Date.now() + 3000 } } : {};
+                settledAt.current = to && { rows: CLEANUP_ROWS, at: to.at, ...back };
+              }}
+            />
+          )}
+          {notes.length > 0 && (
+            <HealthGroup title="Notes" count={notes.length} tone="quiet" anchor="notes">
+              {diagnosticRows(notes, 'n')}
+            </HealthGroup>
+          )}
+          {/* Checks to run (#6777): a page measured at every width, only when asked (#5307), and the last export's
+            performance, measured as the website is exported. Each keeps its place whatever it found. */}
+          <ResponsiveLayout state={st} onListed={findResumed} />
+          {performance !== undefined && <PerformanceReadiness status={performance} />}
+          <UnusedStyles
+            styles={unusedTokens}
+            checking={!usage.current}
+            onRemoved={(text, undo, at) => {
+              // Focus carries on from the style that took the removed one's place, as a settled file's does.
+              if (at >= 0) settledAt.current = { rows: 'style:', at };
+              setStatus(text, { undo });
             }}
           />
-        )}
-        {/* How the old site's addresses fare, to look over before the domain moves (#5783). */}
-        {migration && (
-          <WordpressMigration
-            parity={migration}
-            seo={coverage}
-            seoUpdating={!!seoReport && seoReport.state !== projectState}
-            cleanup={cleanup}
-            readOnly={readOnly}
-            focusOnOpen={atMigration}
-            said={(text, undo) => setStatus(text, { undo })}
-            settling={(at) => (settledAt.current = at === null ? null : { rows: 'migration-url:', at })}
-            // Focus carries on from the item that took the marked one's place, or goes back to the one its Undo returns.
-            leaving={(to) => {
-              const back = to?.back ? { back: { item: to.back, until: Date.now() + 3000 } } : {};
-              settledAt.current = to && { rows: CLEANUP_ROWS, at: to.at, ...back };
-            }}
-          />
-        )}
-        {/* For information: after everything to fix or check before publishing. */}
-        {seoAudit?.ok && projectState && seoDue.length === 0 && <SeoReadiness audit={seoAudit} state={projectState} focusOnOpen={atSeo} />}
-        {notes.length > 0 && (
-          <HealthGroup title="Notes" count={notes.length} tone="quiet" anchor="notes">
-            {diagnosticRows(notes, 'n')}
-          </HealthGroup>
-        )}
-        <UnusedStyles
-          styles={unusedTokens}
-          checking={!usage.current}
-          onRemoved={(text, undo, at) => {
-            // Focus carries on from the style that took the removed one's place, as a settled file's does.
-            if (at >= 0) settledAt.current = { rows: 'style:', at };
-            setStatus(text, { undo });
-          }}
-        />
-        {performance !== undefined && perfDue === 0 && <PerformanceReadiness status={performance} />}
-        {updatesListed > 0 && (
-          <HealthGroup title="Updates" count={updatesListed} tone="quiet" anchor="updates" focusOnOpen={atUpdates}>
-            {release && (
-              // The site keeps the release it adopted until its author takes this one (#5351, #5353): what moves is said first.
-              <HealthRow
-                tone="quiet"
-                item="release"
-                icon={<RefreshCw />}
-                actions={
-                  readOnly || release.blocked.length ? undefined : (
-                    <>
-                      {/* Held, not disabled, while busy: focus stays on it. */}
-                      <button
-                        className={`btn btn-sm${busy === 'release' ? ' running' : ''}`}
-                        aria-disabled={!!busy || undefined}
-                        disabled={!!snap.conflicts.length}
-                        onClick={() => !busy && void updateRelease()}
-                      >
-                        {busy === 'release' && <Spinner decorative />}
-                        Update to {release.name} {release.version}
-                      </button>
-                      <button className="btn btn-sm" aria-disabled={!!busy || undefined} onClick={() => !busy && setComparing(true)}>
-                        Compare your pages
-                      </button>
-                    </>
-                  )
-                }
-                details={
-                  <Disclosure label={`What updating to ${release.version} changes`}>
-                    <ul className="health-hint health-changes">
-                      {releaseStylingLines(release).map((line, k) => (
-                        <li key={k}>{line}</li>
-                      ))}
-                      <li>{releaseComponentsLine(release)}</li>
-                    </ul>
-                    {release.available.length > 0 && (
-                      // Each that updates with it, by name, with what it changes.
-                      <ul className="health-kept">
-                        {release.available.map((u) => (
-                          <li key={u.id}>
-                            <strong>{withTheme(u)}.</strong> {themeUpdateLines(u.changes).join(' ')}
-                          </li>
+          {updatesListed > 0 && (
+            <HealthGroup title="Updates" count={updatesListed} tone="quiet" anchor="updates" focusOnOpen={atUpdates}>
+              {release && (
+                // The site keeps the release it adopted until its author takes this one (#5351, #5353): what moves is said first.
+                <HealthRow
+                  tone="quiet"
+                  item="release"
+                  icon={<RefreshCw />}
+                  actions={
+                    readOnly || release.blocked.length ? undefined : (
+                      <>
+                        {/* Held, not disabled, while busy: focus stays on it. */}
+                        <button
+                          className={`btn btn-sm${busy === 'release' ? ' running' : ''}`}
+                          aria-disabled={!!busy || undefined}
+                          disabled={!!snap.conflicts.length}
+                          onClick={() => !busy && void updateRelease()}
+                        >
+                          {busy === 'release' && <Spinner decorative />}
+                          Update to {release.name} {release.version}
+                        </button>
+                        <button className="btn btn-sm" aria-disabled={!!busy || undefined} onClick={() => !busy && setComparing(true)}>
+                          Compare your pages
+                        </button>
+                      </>
+                    )
+                  }
+                  details={
+                    <Disclosure label={`What updating to ${release.version} changes`}>
+                      <ul className="health-hint health-changes">
+                        {releaseStylingLines(release).map((line, k) => (
+                          <li key={k}>{line}</li>
                         ))}
+                        <li>{releaseComponentsLine(release)}</li>
                       </ul>
-                    )}
-                    {release.kept.length > 0 && (
-                      <ul className="health-kept">
-                        {release.kept.map((k) => (
-                          <li key={k.id}>
-                            <strong>{withTheme(k)}.</strong> {keptReason(k.reason)}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </Disclosure>
-                }
-              >
-                <strong>
-                  {release.name} {release.version} is available.
-                </strong>{' '}
-                {release.blocked.length
-                  ? `Before this site can update to it: ${release.blocked.join(' ')}`
-                  : readOnly
-                    ? `This site uses ${release.from}, and can be updated once the project is editable.`
-                    : `This site uses ${release.from}, and keeps its look until you update it. Your pages’ content and settings stay, and you can undo this.`}
-                {!!snap.conflicts.length && !readOnly && !release.blocked.length && (
-                  <span className="health-hint">
-                    Updating waits until each file changed in two places is settled.{' '}
-                    <button type="button" className="link-btn" onClick={() => jumpTo('conflicts')}>
-                      Go to file conflicts
-                    </button>
-                  </span>
-                )}
-              </HealthRow>
-            )}
-            {catalogueRelease && (
-              // Downloaded beside the project's own release, it is offered as the release above is (#5460).
-              <HealthRow
-                tone="quiet"
-                item="catalogue-release"
-                icon={<Download />}
-                actions={
-                  <CatalogueReleaseActions
-                    offer={catalogueRelease}
-                    // Once the release is in, focus goes on to its update when that is listed (releaseFocus).
-                    onDone={(version) => {
-                      if (!version) return;
-                      releaseFocus.current = { version, until: Date.now() + 15_000 };
-                      setReleaseFocusAsked((n) => n + 1);
-                    }}
-                  />
-                }
-              >
-                <strong>
-                  {catalogueRelease.name} {catalogueRelease.version} is in the theme catalog.
-                </strong>{' '}
-                This site uses {catalogueRelease.from}. Download it to see what updating to it changes. The site keeps its look until you
-                update it.
-                <CatalogueReleaseProblem offer={catalogueRelease} />
-              </HealthRow>
-            )}
-            {updates.length > 0 && (
-              <HealthRow
-                tone="quiet"
-                icon={<RefreshCw />}
-                actions={
-                  // One update is taken from its own row below; more can be taken all at once here.
-                  readOnly || updates.length < 2 ? undefined : (
-                    // Held, not disabled, while busy: focus stays on it.
-                    <button
-                      className={`btn btn-sm${busy === 'theme' ? ' running' : ''}`}
-                      aria-disabled={!!busy || undefined}
-                      disabled={!!snap.conflicts.length}
-                      onClick={() => !busy && void updateTheme()}
-                    >
-                      {busy === 'theme' && <Spinner decorative />}
-                      Update {plural(updates.length, 'component')}
-                    </button>
-                  )
-                }
-                details={
-                  // What the update leaves alone says why; what each one changes is listed below.
-                  kept.length ? (
-                    <Disclosure
-                      label={
-                        kept.length === 1
-                          ? `Why ${withTheme(kept[0])} is left as it is`
-                          : `Why ${kept.length} components are left as they are`
-                      }
-                    >
-                      {kept.length === 1 ? (
-                        // The fold's label names it: what is left is why.
-                        <p className="health-kept">{keptReason(kept[0].reason)}</p>
-                      ) : (
+                      {release.available.length > 0 && (
+                        // Each that updates with it, by name, with what it changes.
                         <ul className="health-kept">
-                          {kept.map((k) => (
+                          {release.available.map((u) => (
+                            <li key={u.id}>
+                              <strong>{withTheme(u)}.</strong> {themeUpdateLines(u.changes).join(' ')}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {release.kept.length > 0 && (
+                        <ul className="health-kept">
+                          {release.kept.map((k) => (
                             <li key={k.id}>
                               <strong>{withTheme(k)}.</strong> {keptReason(k.reason)}
                             </li>
@@ -2110,150 +2421,241 @@ export function HealthModal() {
                         </ul>
                       )}
                     </Disclosure>
-                  ) : undefined
-                }
-              >
-                <strong>
-                  {plural(updates.length, 'theme component')} {updates.length === 1 ? 'has' : 'have'} an update.
-                </strong>{' '}
-                {readOnly
-                  ? `${updates.length === 1 ? 'It' : 'They'} can be updated once the project is editable.`
-                  : 'Your pages’ content and settings stay, and you can undo this.'}
-                {/* A theme updated in App settings left them on its older release (#4997): what they lack until then. */}
-                {!!otherRelease?.updatable.length &&
-                  ` Until then, ${otherRelease.updatable.length === updates.length ? (updates.length === 1 ? 'its sections' : 'their sections') : `the sections of ${namesText(otherRelease.updatable.map((u) => withTheme(u)))}`} don’t offer copy editing or outlines, since they come from another release of their theme than the one installed.`}
-                {/* Held by the files changed in two places, with the way to them. */}
-                {!!snap.conflicts.length && !readOnly && (
-                  <span className="health-hint">
-                    Updating waits until each file changed in two places is settled.{' '}
-                    <button type="button" className="link-btn" onClick={() => jumpTo('conflicts')}>
-                      Go to file conflicts
-                    </button>
-                  </span>
-                )}
-              </HealthRow>
-            )}
-            {/* Each update with what it changes (#5358), to take on its own: a long list a batch at a time. */}
-            {updates.slice(0, batches.limit('u')).map((u, i) => {
-              const lines = themeUpdateLines(u.changes);
-              return (
+                  }
+                >
+                  <strong>
+                    {release.name} {release.version} is available.
+                  </strong>{' '}
+                  {release.blocked.length
+                    ? `Before this site can update to it: ${release.blocked.join(' ')}`
+                    : readOnly
+                      ? `This site uses ${release.from}, and can be updated once the project is editable.`
+                      : `This site uses ${release.from}, and keeps its look until you update it. Your pages’ content and settings stay, and you can undo this.`}
+                  {!!snap.conflicts.length && !readOnly && !release.blocked.length && (
+                    <span className="health-hint">
+                      Updating waits until each file changed in two places is settled.{' '}
+                      <button type="button" className="link-btn" onClick={() => jumpTo('conflicts')}>
+                        Go to file conflicts
+                      </button>
+                    </span>
+                  )}
+                </HealthRow>
+              )}
+              {catalogueRelease && (
+                // Downloaded beside the project's own release, it is offered as the release above is (#5460).
                 <HealthRow
-                  key={u.id}
-                  item={`update:${u.id}`}
+                  tone="quiet"
+                  item="catalogue-release"
+                  icon={<Download />}
+                  actions={
+                    <CatalogueReleaseActions
+                      offer={catalogueRelease}
+                      // Once the release is in, focus goes on to its update when that is listed (releaseFocus).
+                      onDone={(version) => {
+                        if (!version) return;
+                        releaseFocus.current = { version, until: Date.now() + 15_000 };
+                        setReleaseFocusAsked((n) => n + 1);
+                      }}
+                    />
+                  }
+                >
+                  <strong>
+                    {catalogueRelease.name} {catalogueRelease.version} is in the theme catalog.
+                  </strong>{' '}
+                  This site uses {catalogueRelease.from}. Download it to see what updating to it changes. The site keeps its look until you
+                  update it.
+                  <CatalogueReleaseProblem offer={catalogueRelease} />
+                </HealthRow>
+              )}
+              {updates.length > 0 && (
+                <HealthRow
                   tone="quiet"
                   icon={<RefreshCw />}
                   actions={
-                    readOnly ? undefined : (
+                    // One update is taken from its own row below; more can be taken all at once here.
+                    readOnly || updates.length < 2 ? undefined : (
+                      // Held, not disabled, while busy: focus stays on it.
                       <button
-                        className={`btn btn-sm${busy === `theme:${u.id}` ? ' running' : ''}`}
-                        aria-label={`Update ${withTheme(u)}`}
+                        className={`btn btn-sm${busy === 'theme' ? ' running' : ''}`}
                         aria-disabled={!!busy || undefined}
                         disabled={!!snap.conflicts.length}
-                        onClick={() => !busy && void updateTheme(u, i)}
+                        onClick={() => !busy && void updateTheme()}
                       >
-                        {busy === `theme:${u.id}` && <Spinner decorative />}
-                        Update
+                        {busy === 'theme' && <Spinner decorative />}
+                        Update {plural(updates.length, 'component')}
                       </button>
                     )
                   }
+                  details={
+                    // What the update leaves alone says why; what each one changes is listed below.
+                    kept.length ? (
+                      <Disclosure
+                        label={
+                          kept.length === 1
+                            ? `Why ${withTheme(kept[0])} is left as it is`
+                            : `Why ${kept.length} components are left as they are`
+                        }
+                      >
+                        {kept.length === 1 ? (
+                          // The fold's label names it: what is left is why.
+                          <p className="health-kept">{keptReason(kept[0].reason)}</p>
+                        ) : (
+                          <ul className="health-kept">
+                            {kept.map((k) => (
+                              <li key={k.id}>
+                                <strong>{withTheme(k)}.</strong> {keptReason(k.reason)}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </Disclosure>
+                    ) : undefined
+                  }
                 >
-                  <strong>{withTheme(u)}</strong>
-                  {lines.length === 1 ? (
-                    <span className="health-hint">{lines[0]}</span>
-                  ) : (
-                    <ul className="health-hint health-changes">
-                      {lines.map((line, k) => (
-                        <li key={k}>{line}</li>
-                      ))}
-                    </ul>
+                  <strong>
+                    {plural(updates.length, 'theme component')} {updates.length === 1 ? 'has' : 'have'} an update.
+                  </strong>{' '}
+                  {readOnly
+                    ? `${updates.length === 1 ? 'It' : 'They'} can be updated once the project is editable.`
+                    : 'Your pages’ content and settings stay, and you can undo this.'}
+                  {/* A theme updated in App settings left them on its older release (#4997): what they lack until then. */}
+                  {!!otherRelease?.updatable.length &&
+                    ` Until then, ${otherRelease.updatable.length === updates.length ? (updates.length === 1 ? 'its sections' : 'their sections') : `the sections of ${namesText(otherRelease.updatable.map((u) => withTheme(u)))}`} don’t offer copy editing or outlines, since they come from another release of their theme than the one installed.`}
+                  {/* Held by the files changed in two places, with the way to them. */}
+                  {!!snap.conflicts.length && !readOnly && (
+                    <span className="health-hint">
+                      Updating waits until each file changed in two places is settled.{' '}
+                      <button type="button" className="link-btn" onClick={() => jumpTo('conflicts')}>
+                        Go to file conflicts
+                      </button>
+                    </span>
                   )}
                 </HealthRow>
-              );
-            })}
-            {updates.length > batches.limit('u') && (
-              <ShowMore
-                label="Show more updates"
-                shown={batches.limit('u')}
-                total={updates.length}
-                onMore={() => {
-                  const next = updates[batches.limit('u')].id;
-                  batches.more('u', () => bodyRef.current?.querySelector<HTMLElement>(`[data-item="update:${CSS.escape(next)}"]`));
-                }}
-              />
-            )}
-            {stranded.length > 0 && (
-              // Never lost without a word (#4997): the update can't bring these onto the release installed.
-              <HealthRow
-                tone="quiet"
-                icon={<Info />}
-                details={
-                  <Disclosure
-                    label={
-                      stranded.length === 1
-                        ? `Why ${withTheme(stranded[0])} can’t be updated`
-                        : `Why ${stranded.length} components can’t be updated`
+              )}
+              {/* Each update with what it changes (#5358), to take on its own: a long list a batch at a time. */}
+              {updates.slice(0, batches.limit('u')).map((u, i) => {
+                const lines = themeUpdateLines(u.changes);
+                return (
+                  <HealthRow
+                    key={u.id}
+                    item={`update:${u.id}`}
+                    tone="quiet"
+                    icon={<RefreshCw />}
+                    actions={
+                      readOnly ? undefined : (
+                        <button
+                          className={`btn btn-sm${busy === `theme:${u.id}` ? ' running' : ''}`}
+                          aria-label={`Update ${withTheme(u)}`}
+                          aria-disabled={!!busy || undefined}
+                          disabled={!!snap.conflicts.length}
+                          onClick={() => !busy && void updateTheme(u, i)}
+                        >
+                          {busy === `theme:${u.id}` && <Spinner decorative />}
+                          Update
+                        </button>
+                      )
                     }
                   >
-                    {stranded.length === 1 ? (
-                      <p className="health-kept">{keptReason(stranded[0].reason)}</p>
+                    <strong>{withTheme(u)}</strong>
+                    {lines.length === 1 ? (
+                      <span className="health-hint">{lines[0]}</span>
                     ) : (
-                      <ul className="health-kept">
-                        {stranded.map((k) => (
-                          <li key={k.id}>
-                            <strong>{withTheme(k)}.</strong> {keptReason(k.reason)}
-                          </li>
+                      <ul className="health-hint health-changes">
+                        {lines.map((line, k) => (
+                          <li key={k}>{line}</li>
                         ))}
                       </ul>
                     )}
-                  </Disclosure>
-                }
+                  </HealthRow>
+                );
+              })}
+              {updates.length > batches.limit('u') && (
+                <ShowMore
+                  label="Show more updates"
+                  shown={batches.limit('u')}
+                  total={updates.length}
+                  onMore={() => {
+                    const next = updates[batches.limit('u')].id;
+                    batches.more('u', () => bodyRef.current?.querySelector<HTMLElement>(`[data-item="update:${CSS.escape(next)}"]`));
+                  }}
+                />
+              )}
+              {stranded.length > 0 && (
+                // Never lost without a word (#4997): the update can't bring these onto the release installed.
+                <HealthRow
+                  tone="quiet"
+                  icon={<Info />}
+                  details={
+                    <Disclosure
+                      label={
+                        stranded.length === 1
+                          ? `Why ${withTheme(stranded[0])} can’t be updated`
+                          : `Why ${stranded.length} components can’t be updated`
+                      }
+                    >
+                      {stranded.length === 1 ? (
+                        <p className="health-kept">{keptReason(stranded[0].reason)}</p>
+                      ) : (
+                        <ul className="health-kept">
+                          {stranded.map((k) => (
+                            <li key={k.id}>
+                              <strong>{withTheme(k)}.</strong> {keptReason(k.reason)}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </Disclosure>
+                  }
+                >
+                  <strong>
+                    {stranded.length > UPDATES_NAMED ? `${stranded.length} theme components` : namesText(stranded.map((k) => withTheme(k)))}{' '}
+                    {stranded.length === 1 ? 'comes' : 'come'} from another release of {stranded.length === 1 ? 'its' : 'their'} theme than
+                    the one installed, and can’t be updated.
+                  </strong>{' '}
+                  {stranded.length === 1 ? 'Its sections don’t' : 'Their sections don’t'} offer copy editing or outlines.
+                </HealthRow>
+              )}
+            </HealthGroup>
+          )}
+          {/* Kept mounted with no copies: one just taken off the list keeps its Undo in its place. */}
+          <SavedCopies copies={saved} state={st} dir={snap.dir} readOnly={readOnly} />
+          <RepairFolders folders={snap.repairFolders ?? []} dir={snap.dir} />
+          {/* Whether the editable project has a copy off this computer (#5514): this computer's own, never a guest's. */}
+          {snap.backup && !snap.backup.checking && !role && (
+            <HealthGroup title="Backups" tone={backupTone(snap.backup)} anchor="backup">
+              <li className="health-row backup-row">
+                <BackupStatusLine status={snap.backup} onOpenSettings={() => setState({ modal: null })} />
+              </li>
+            </HealthGroup>
+          )}
+          {!toolsFailed && (
+            <HealthGroup title="Website tools" tone="quiet" anchor="tools">
+              <HealthRow
+                tone="quiet"
+                icon={toolsBusy ? <Spinner decorative /> : <Wrench />}
+                actions={maintains && runtime.state !== 'unavailable' && !toolsBusy ? reinstall('Reinstall', 'quiet') : undefined}
+                details={maintains && repair && repair !== 'asking' ? repairFailed : undefined}
               >
-                <strong>
-                  {stranded.length > UPDATES_NAMED ? `${stranded.length} theme components` : namesText(stranded.map((k) => withTheme(k)))}{' '}
-                  {stranded.length === 1 ? 'comes' : 'come'} from another release of {stranded.length === 1 ? 'its' : 'their'} theme than
-                  the one installed, and can’t be updated.
-                </strong>{' '}
-                {stranded.length === 1 ? 'Its sections don’t' : 'Their sections don’t'} offer copy editing or outlines.
+                <strong>{runtime.state === 'ready' ? 'Ready' : label}.</strong>{' '}
+                {toolsBusy
+                  ? 'This can take a minute.'
+                  : runtime.state === 'unavailable'
+                    ? runtime.message
+                    : role
+                      ? 'The website tools run on the host’s computer.'
+                      : readOnly
+                        ? 'The website tools are set up inside this project folder.'
+                        : 'The website tools are set up inside this project folder. Reinstall them if the preview won’t start.'}
               </HealthRow>
-            )}
-          </HealthGroup>
-        )}
-        {/* Kept mounted with no copies: one just taken off the list keeps its Undo in its place. */}
-        <SavedCopies copies={saved} state={st} dir={snap.dir} readOnly={readOnly} />
-        <RepairFolders folders={snap.repairFolders ?? []} dir={snap.dir} />
-        {/* Whether the editable project has a copy off this computer (#5514): this computer's own, never a guest's. */}
-        {snap.backup && !snap.backup.checking && !role && (
-          <HealthGroup title="Backup" tone={backupTone(snap.backup)} anchor="backup">
-            <li className="health-row backup-row">
-              <BackupStatusLine status={snap.backup} onOpenSettings={() => setState({ modal: null })} />
-            </li>
-          </HealthGroup>
-        )}
-        {!toolsFailed && (
-          <HealthGroup title="Website tools" tone="quiet" anchor="tools">
-            <HealthRow
-              tone="quiet"
-              icon={toolsBusy ? <Spinner decorative /> : <Wrench />}
-              actions={maintains && runtime.state !== 'unavailable' && !toolsBusy ? reinstall('Reinstall', 'quiet') : undefined}
-              details={maintains && repair && repair !== 'asking' ? repairFailed : undefined}
-            >
-              <strong>{runtime.state === 'ready' ? 'Ready' : label}.</strong>{' '}
-              {toolsBusy
-                ? 'This can take a minute.'
-                : runtime.state === 'unavailable'
-                  ? runtime.message
-                  : role
-                    ? 'The website tools run on the host’s computer.'
-                    : readOnly
-                      ? 'The website tools are set up inside this project folder.'
-                      : 'The website tools are set up inside this project folder. Reinstall them if the preview won’t start.'}
-            </HealthRow>
-          </HealthGroup>
-        )}
-        {/* Outside the tools' group: a package whose setup failed keeps the controls that can take it out again. */}
-        {codeEnabled && !isRemoteOpening(snap.workspaceKey) && <PackagesGroup opening={snap.workspaceKey} />}
-        {/* The checks this project has turned off (#4553), last: each can be turned on again here. */}
-        <TurnedOffRules fallbackFocus={() => summaryRef.current} />
+            </HealthGroup>
+          )}
+          {/* Outside the tools' group: a package whose setup failed keeps the controls that can take it out again. */}
+          {codeEnabled && !isRemoteOpening(snap.workspaceKey) && <PackagesGroup opening={snap.workspaceKey} />}
+          {/* The checks this project has turned off (#4553), last: each can be turned on again here. */}
+          <div data-group="turned-off">
+            <TurnedOffRules fallbackFocus={() => summaryRef.current} />
+          </div>
+        </div>
       </div>
       {comparing && comparable && release && (
         <ThemeReleaseCompare
@@ -2267,6 +2669,47 @@ export function HealthModal() {
         />
       )}
     </Modal>
+  );
+}
+
+/**
+ * A row's own words, as they read on screen: what it is about, without the hint under it, its controls or what only a
+ * screen reader hears. What the author left Project health to fix is known again by them.
+ */
+function rowWords(row: HTMLElement): string {
+  const text = row.querySelector<HTMLElement>('.health-text')?.cloneNode(true) as HTMLElement | undefined;
+  if (!text) return '';
+  for (const el of text.querySelectorAll('.sr-only, .health-hint, .facts, button, details')) el.remove();
+  // Words in elements of their own (a picture's name, then its description) are words apart.
+  for (const el of text.querySelectorAll('*')) el.after(' ');
+  return (text.textContent ?? '')
+    .replace(/\s+/g, ' ')
+    .replace(/ ([.,:;!?”’)])/g, '$1')
+    .trim();
+}
+
+/**
+ * A row as it is known again: its words, after the place it is listed under when it has one (the same words on two
+ * pages). A responsive finding is known by its page and element: two can say the same (two small “Read more” buttons).
+ */
+function rowIdentity(row: HTMLElement): string {
+  if (row.dataset.item?.startsWith('responsive:')) return row.dataset.item;
+  const place = rowPlace(row);
+  return `${place ? `${place}: ` : ''}${rowWords(row)}`;
+}
+
+/** The place a row is listed under (a page, a component, an area of the site), when its list groups rows by place. */
+function rowPlace(row: HTMLElement): string | undefined {
+  return row.closest('.health-place')?.querySelector('h4')?.textContent?.trim() || undefined;
+}
+
+/** A row's meaningful action: its first, never the menu that turns its check off. */
+function rowAction(row: HTMLElement | null | undefined): HTMLElement | null {
+  // Its own actions first; else the first of the pages it is on (a repeated finding, Search & AI's shared ones).
+  return (
+    row?.querySelector<HTMLElement>('.health-actions button:not(:disabled):not(.health-rule-menu)') ??
+    row?.querySelector<HTMLElement>('.health-places button:not(:disabled), .seo-shared-actions button:not(:disabled)') ??
+    null
   );
 }
 

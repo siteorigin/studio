@@ -10,6 +10,7 @@ import { isInside } from '../../controller';
 import { whenPrepared } from '../../ipc-handle';
 import { DESIGN_GOES_NOW } from '@agent/orchestrator-conversations';
 import { TEXT_FILE_FILTERS, readChosenTextFiles } from '../../chat-text-files';
+import { readPageFolder } from '../../chat-page-folder';
 import {
   readCaptureRequest,
   captureChatScreenshot,
@@ -50,7 +51,7 @@ export function registerConversations(handle: ReturnType<typeof whenPrepared>) {
   handle('ai:readConversation', async (id: unknown, key?: unknown) => {
     const changed = 'The project changed, so the conversation was not read.';
     if (typeof key !== 'string' || key !== controller.openingKey) throw new Error(changed);
-    const read = await projectAssistant.ready.readConversation(id).catch((e: unknown) => {
+    const read = await projectAssistant.ready.readConversation(id, { forDisplay: true }).catch((e: unknown) => {
       throw key === controller.openingKey ? e : new Error(changed);
     });
     if (key !== controller.openingKey) throw new Error(changed);
@@ -144,6 +145,22 @@ export function registerConversations(handle: ReturnType<typeof whenPrepared>) {
       filters: TEXT_FILE_FILTERS
     });
     return r.canceled || !r.filePaths.length ? null : readChosenTextFiles(r.filePaths);
+  });
+  handle('ai:choosePageFolder', async (dropped?: string) => {
+    let path = dropped;
+    if (path === undefined) {
+      const r = await dialog.showOpenDialog(win!, {
+        title: 'Attach a page or site folder',
+        buttonLabel: 'Choose folder',
+        message: 'Attach Markdown from this folder and add pictures here or in an images, photos, pictures or media subfolder to Assets.',
+        properties: ['openDirectory']
+      });
+      if (r.canceled || !r.filePaths.length) return null;
+      path = r.filePaths[0];
+    }
+    if (!path) return { error: 'Drop a folder from this computer.' };
+    const page = await readPageFolder(path, { site: true });
+    return 'error' in page ? page : { files: page.files, pictures: page.pictures };
   });
   // A region of the editor window for an AI message (#4538), taken as the window shows it and kept in the project's
   // private chat folder; only in the opening it was asked from, and never in a project open read-only.
@@ -326,8 +343,8 @@ export function registerConversations(handle: ReturnType<typeof whenPrepared>) {
       giveBack(Math.max(0, admitted - started.length));
     }
   });
-  // With a request ID, stop exactly that request and answer once it has ended and its changes are rolled back.
-  handle('ai:stop', (runId) => projectAssistant.ready.stopRun(runId));
+  // Stop exactly that request, and answer once it has ended and its changes are rolled back, or kept (#6943).
+  handle('ai:stop', (runId, how) => projectAssistant.ready.stopRun(runId, how));
   handle('ai:answer', (runId: string, questionId: string, answer: string | { assetId: string }) =>
     projectAssistant.ready.answer(runId, questionId, answer)
   );

@@ -1,4 +1,5 @@
 /** The state of one attempt at a request, which every part of the run reads and changes (orchestrator-loop.ts). */
+import type { FrontierLevel } from './frontier-consult';
 import type { Diagnostic } from '@pipeline/validate';
 import type {
   ChatActivity,
@@ -158,6 +159,15 @@ export class RunAttempt {
   readonly attachedCopy: ChatCopiedComponent | null;
   readonly runId: string;
   readonly signal: AbortSignal;
+  /**
+   * Stopped either way (#6943): what changes nothing (the model, side calls, reads, questions) listens to this one, and
+   * ends at once. A change, and the checks of what is kept, listen to `signal`: only Stop and undo cuts those short.
+   */
+  readonly work: AbortSignal;
+  /** The project's revision as the call in hand began (applyChange); null for a change of the app's own. */
+  callRevision: number | null = null;
+  /** Ending as the author asked, what it finished being checked and kept (stopAsAsked). */
+  endingAsAsked = false;
   /** Where the run's steps reach the project and its preview, bound when it was admitted (#5167). */
   readonly runHost: RunHost;
   readonly session: RunSession;
@@ -218,6 +228,10 @@ export class RunAttempt {
   reviewQueued: { pages: ReviewPage[]; widths: ReviewWidth[] } | null = null;
   /** The last change the run tried was refused and none landed after it: an edition now would show the site without it. */
   editRefused = false;
+  /** Includes assignments of the existing value, even when no operation was needed. */
+  triedSiteWrite = false;
+  /** Evidence for one existing page link. A second attempted write makes it ambiguous. */
+  checkedDeviceLink?: { revision: number; target: string; route: string };
   /**
    * Files the run made for the author to save (#1926), held until it ends: written with the conversation then, when
    * it is kept, and let go when it is stopped or fails.
@@ -280,6 +294,8 @@ export class RunAttempt {
   /** The request as its tools are chosen from: a pinned note quoted in it (Fix with AI, #2000) is a participant's words, never the author's,
    *  and code added from the code editor (#4545) is material to read, never the author asking for anything. */
   gateText!: string;
+  /** On device, a named deletion needs the page tool, never a substitute draft. */
+  removalTarget?: string;
   /** And the request a "Continue" carries on, read the same way. */
   requestGate!: string | undefined;
   /**
@@ -383,6 +399,14 @@ export class RunAttempt {
    */
   codeWriterTarget!: RouteTarget | null;
   codeWriter!: string | null;
+  /**
+   * Frontier access (frontier-consult.ts): only a teacher's attempt (#4919) for the hosted model, in a launch recorded
+   * with it, whose questions go to the adviser the launch opened
+   * (OrchestratorDeps.consultant), at the launch's level. Null: the attempt is never offered consult_frontier.
+   */
+  consult!: FrontierLevel | null;
+  /** How many questions this attempt has sent to it (MAX_CONSULTS). */
+  consults = 0;
   /** What the describer made of each library picture this run had described, for the result card. */
   readonly described = new Map<string, Described>();
 
@@ -434,6 +458,12 @@ export class RunAttempt {
   restored: { name: string } | null = null;
   /** The author declined, in this response, a write the model opened itself (#2342): set by confirmWrite, cleared per response. */
   declinedWrite = false;
+  /** After declining a local change the author can ask for a different edit in a fresh turn. */
+  declinedLocalChange = false;
+  /** One chance to compare a proposed heading with its near match before asking the author. */
+  checkedSimilarHeading = false;
+  /** Pages the author has explicitly declined to remove during this request. */
+  readonly retainedPages = new Set<string>();
   /**
    * The editor's own controls (#1405), for the author's own requests: a guest's request never moves the host's view
    * or History. Undo and Redo only for a request that may change the site, from a session that can run them.
@@ -554,6 +584,11 @@ export class RunAttempt {
   /** The run's requests to the model, counted from 1, for learning mode: a step asked again keeps its step. */
   // Counted across a handoff (#3866), so learning mode never records two requests with one index in a turn.
   requests!: number;
+  /**
+   * The request index of the run's latest turn, whose reply the tools now running came from: the parent of each side
+   * call they make (sideCall), however many side calls before it in that reply took their own index.
+   */
+  turnRequest = 0;
   /** The frontier tier was confirmed still offered as its first request went out (#3866). */
   frontierCleared = false;
   toolCalls = 0;
@@ -561,17 +596,38 @@ export class RunAttempt {
   activeMs = 0;
   lastResume!: number;
   readonly failures = new Map<string, number>();
+  /**
+   * Failed changes not made since, by retryKeyFor (#6941), each with what an implicit target was read from: the request's
+   * reach and the section read (none for a change that names its target). A later call that makes the same change from
+   * the same reach marks each as retried.
+   */
+  readonly failedChanges = new Map<string, Array<{ step: ChatActivity; reach: Authority | null; read: string }>>();
+  /** Failed local writes since the last applied change or author response, including retries with new arguments. */
+  deviceWriteFailures = 0;
+  /** Offered only as plain text on an unsuccessful local edit once rollback is confirmed. */
+  replacementDraft?: string;
   // Small models sometimes send the successful edit again as their answer, with a fresh call ID each time.
   // Keep the first change and give them a chance to finish or do other work, without another save or activity.
-  assignment: { key: string; revision: number; reminded?: number } | undefined;
+  assignment: { key: string; revision: number; reminded?: number; unchanged?: boolean; recovery?: CanonicalItem } | undefined;
   /**
    * Each snapshot read a question made (#2858), by snapshotReadKey: the result it was sent, as sent. A read whose result
    * the context budget has since cut short or dropped may run again.
    */
   readonly readsDone = new Map<string, { item: CanonicalItem; content: string; turn: number }>();
+  /** Original results of recent editing reads, before the request budget shortens them. */
+  readonly recentReadResults = new Map<CanonicalItem, string>();
   /** How many times a question asked for a read it already had, and whether it was told to answer (#2858). */
   repeatedReads = 0;
   repeatNudged = false;
+  /** Only the reply immediately following this local directions reminder is text only. */
+  answerOnly?: CanonicalItem;
+  /** A clear word-count miss, repeat or unsupported visual claim gets one answer-only correction. */
+  answerCorrected = false;
+  /** One option the model already chose for a headline revision. */
+  reviseOption?: { previous: Extract<CanonicalItem, { kind: 'assistant' }>; option: string; number: number };
+  copyNudged = false;
+  /** The only omission at validation was the label on a newly linked button. */
+  buttonRepair?: { revision: number; pageId: string; nodeId: string; field: string; text: string; target: string };
   /** How often each design change Content mode refused (#2407) was asked for, by the same key as failures. */
   readonly designRefusals = new Map<string, number>();
   /** The run's tokens, and each model turn's as the provider reported them (#977). */
@@ -582,6 +638,8 @@ export class RunAttempt {
 
   finalText = '';
   truncations = 0;
+  /** At most one retry of an unparseable native response across the whole run attempt. */
+  deviceReplyRetried = false;
   nudged = false;
   /** The pages the completeness nudge named as stubs: only those has the model been told it may leave as they are. */
   readonly stubsNamed = new Set<string>();
@@ -601,6 +659,9 @@ export class RunAttempt {
   rebuildNudged = false;
   /** Whether the run had any change refused, to the site or off it, such as its notes (#2762). */
   writeRefused = false;
+  /** A wrong field on a section can be read again. Other refused writes must
+   * not gain a fresh attempt from a later malformed native reply. */
+  blockNativeRetry = false;
 
   // ---- what its tools keep between calls
 
@@ -646,6 +707,7 @@ export class RunAttempt {
     this.attachedCopy = readCopiedComponent(userMsg.context?.copiedComponent) ?? null;
     this.runId = run.id;
     this.signal = run.abort.signal;
+    this.work = AbortSignal.any([run.abort.signal, run.keep.signal]);
     this.runHost = run.host;
     this.session = run.host.session;
     this.activities = msg.activities!;
@@ -661,5 +723,10 @@ export class RunAttempt {
     this.applyKey = ctl.carried ? `${run.id}:${ctl.carried.to.tier}` : run.id;
     this.perf = deps.perf?.on ? deps.perf : null;
     this.endRun = this.perf ? this.perf.span('ai.run', { mode: run.mode }) : NO_SPAN;
+  }
+
+  /** The author stopped the run and keeps what it finished (#6943), and has not asked to undo it since. */
+  get keepAsked(): boolean {
+    return this.run.keep.signal.aborted && !this.run.abort.signal.aborted;
   }
 }

@@ -223,7 +223,9 @@ const DESIGN_REQUESTS: Record<string, (where: string) => string> = {
   LAYOUT_STICKY_CLIPPED: (where) => `Let the sticky element in ${where} stick while the page scrolls`,
   LAYOUT_ABSOLUTE_UNANCHORED: (where) =>
     `Place the absolutely positioned element in ${where} against a container rather than the whole page`,
-  LAYOUT_SPAN_OVERFLOW: (where) => `Make the grid item in ${where} fit the columns of its grid without squeezing the other items`
+  LAYOUT_SPAN_OVERFLOW: (where) => `Make the grid item in ${where} fit the columns of its grid without squeezing the other items`,
+  CONTAINER_COLLAPSE: (where) =>
+    `Give ${where} the room its parent has for it, so its text is never squeezed out, and keep its Query container setting`
 };
 
 /** A design warning's own words without the name of its page or part it opens with (“About: …”). */
@@ -310,7 +312,11 @@ function forDiagnostic(state: ProjectState, d: Diagnostic, places: number): SeoH
   const ref: ElementRef = { owner: d.owner as ElementRef['owner'], instancePath: [], nodeId: d.nodeId };
   const place = page ? `on the ${pageName(state, page)} page` : `in the site ${id}`;
   const where = places > 1 ? `${places} places ${place}` : `the ${refLabel(state, ref)} ${place}`;
-  const words = d.sample?.words ? ` ${quoted(d.sample.words)}` : '';
+  // With the rest of the sample a list item still shows: its price, say, which only the author can give.
+  const rest = (d.sample?.also ?? []).map((a) => `, ${a.label} ${quoted(a.words)}`).join('');
+  // Which of a list's items it is: two can show the same words.
+  const item = at?.kind === 'prop' && at.itemId && d.sample ? ` (${d.sample.what})` : '';
+  const words = d.sample?.words ? ` ${quoted(d.sample.words)}${rest}${item}` : '';
   const asked = request ? request(where) : `Replace the sample text${words} in ${where} with wording that fits this site, ${NO_FACTS}`;
   // One element's warning says which it is and how its check would fix it; several are said once, for the page.
   const detail = design && places === 1 ? designDetail(state, d) : '';

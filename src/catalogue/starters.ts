@@ -1,4 +1,14 @@
-import type { ComponentDefinition, GraphNode, InstanceNode, LinkValue, NodeTree, PageDoc, ProjectState } from '@shared/types';
+import type {
+  ComponentDefinition,
+  GraphNode,
+  InstanceNode,
+  LinkNode,
+  LinkValue,
+  NodeTree,
+  PageDoc,
+  ProjectState,
+  TextNode
+} from '@shared/types';
 import { SCHEMA_VERSION, GENERATOR_VERSION } from '@shared/types';
 import { installComponent, makeInstance } from '@engine/install';
 import { newId } from '@shared/ids';
@@ -111,6 +121,8 @@ function inst(state: ProjectState, componentId: string, props: Record<string, un
 export interface StarterCopy {
   /** Each placement's own values, as the kit gives them (a section's defaults are its design's, not the kit's). */
   placed: Array<{ componentId: string; props: Record<string, unknown> }>;
+  /** Each text and button element it writes itself, on its pages, in its header and footer, and in the layouts it gives its collections. */
+  elements: Array<TextNode | LinkNode>;
   /** The site's description and its pages' search descriptions. */
   descriptions: string[];
   /** The site's description alone, which the footer's tagline may say and follow. */
@@ -127,8 +139,18 @@ export function kitStarterCopy(themeId: string, kitId: string, siteName: string)
     (componentId, props) => void placed.push({ componentId, props }),
     () => createStarterState(kitId, siteName, false, themeId)
   );
+  // A collection's layout is the kit's where the kit gives one: the one a collection starts with otherwise is the app's.
+  const layouts = (findKit(siteTheme(s), kitId).collections ?? []).flatMap((c) => {
+    const made = s.collections[c.key]?.settings;
+    const given = c.settings.archiveTemplate;
+    return [c.entryLayout ? made?.template : undefined, c.archiveLayout || typeof given === 'object' ? made?.archiveTemplate : undefined];
+  });
+  const trees = [...Object.values(s.pages), s.site.shell.header, s.site.shell.footer, ...layouts];
   return {
     placed,
+    elements: trees.flatMap((t) =>
+      Object.values(t?.nodes ?? {}).filter((n): n is TextNode | LinkNode => n.kind === 'text' || n.kind === 'link')
+    ),
     descriptions: [s.site.description, ...Object.values(s.pages).map((p) => p.seo.description ?? '')].filter((d) => !!d),
     siteDescription: s.site.description
   };
@@ -178,18 +200,26 @@ export function createStarterState(
 
   if (starter === 'blank') {
     // Nothing the author did not write is published: the page starts with no sections (the canvas offers to add the
-    // first one, in the editor only), and the footer has no tagline or contact links to fill in.
+    // first one, in the editor only), and the footer has no tagline or contact links to fill in. Neither menu links to
+    // Home: on a site of one page that is a menu to the page it is on (#6866). Home's link joins with the first new
+    // page's (engine/home-link.ts).
     s.pages[home] = page(home, 'Home', '/', []);
     s.site.homePageId = home;
     s.site.pageOrder = [home];
-    if (shellComponent(s, 'header'))
-      s.site.shell.header = tree(inst(s, 'shell.header', { siteName, links: [{ id: 'i1', label: 'Home', link: pageLink(home) }] }));
+    const links = (part: 'header' | 'footer') => {
+      const schema = shellComponent(s, part)?.properties.links;
+      // A theme whose menu must hold a link gets the only one there is.
+      return schema?.type === 'list' && (schema.required || (schema.min ?? 0) > 0)
+        ? [{ id: 'i1', label: 'Home', link: pageLink(home) }]
+        : [];
+    };
+    if (shellComponent(s, 'header')) s.site.shell.header = tree(inst(s, 'shell.header', { siteName, links: links('header') }));
     if (shellComponent(s, 'footer'))
       s.site.shell.footer = tree(
         inst(s, 'shell.footer', {
           siteName,
           tagline: '',
-          links: [{ id: 'i1', label: 'Home', link: pageLink(home) }],
+          links: links('footer'),
           contact: [],
           copyright: fillSiteName('© {year} {siteName}.', siteName)
         })
@@ -242,8 +272,13 @@ export function createStarterState(
   buildKit(s, pack, kit, { siteName, withSampleImages, variation });
   // The kit's own email and phone links, which the export reviews until they lead somewhere (#6416): only those the
   // theme writes out itself, never one made from the site's name.
-  const themeText = JSON.stringify(pack).toLowerCase();
-  const contacts = starterContacts(s, (d) => [d, encodeURIComponent(d)].some((written) => themeText.includes(written.toLowerCase())));
+  // Most kits have only the catalogue’s samples. Only a destination of the kit’s own needs a
+  // search through the whole theme, including the source of every component.
+  let themeText: string | undefined;
+  const contacts = starterContacts(s, (d) => {
+    const text = (themeText ??= JSON.stringify(pack).toLowerCase());
+    return [d, encodeURIComponent(d)].some((written) => text.includes(written.toLowerCase()));
+  });
   if (contacts.length) s.manifest.starterKit.contacts = contacts;
   markStarterPages(s);
   // Each part as the kit made it, so Personalize with AI knows which still hold only the kit's words (#5507).

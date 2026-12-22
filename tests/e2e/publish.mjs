@@ -240,7 +240,7 @@ try {
   assert.equal(await dialog.isVisible(), true, 'Escape called the publish off, and left the dialog open');
   assert.match(
     await dialog.getByTestId('publish-url-set').innerText(),
-    /Search and sharing links now use https:\/\/harbour-lane\.netlify\.app/
+    /Your website’s address is now https:\/\/harbour-lane\.netlify\.app\. Search and sharing links use it once the website’s files are published/
   );
   assert.equal((await fake()).deploys, 0, 'nothing went live');
   assert.equal((await hosting('hostingBinding')).binding.receipt, null, 'and nothing was recorded');
@@ -280,6 +280,34 @@ try {
   await eventually(async () => assert.equal(await target.getByTestId('publish-receipt-url').innerText(), LIVE));
   assert.match(await target.innerText(), /Last published (today at|on) .+\./);
 
+  step('Share copies the published address, and says visitors see the last published version once edits wait (#6848)');
+  await win.locator('.modal-foot').getByRole('button', { name: 'Close' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  const shared = win.getByTestId('share-published');
+  const openShare = async () => {
+    await win.locator('.toolbar .share-btn').click();
+    await shared.waitFor();
+  };
+  await win.evaluate(() => void (window.__copied = []));
+  await openShare();
+  await eventually(async () => assert.match(await shared.innerText(), /This link keeps working after you close SiteOrigin Studio\./));
+  await shared.getByRole('button', { name: 'Copy published address' }).click();
+  await eventually(async () => assert.deepEqual(await win.evaluate(() => window.__copied), [LIVE], 'Share copies the live address'));
+  await win.keyboard.press('Escape');
+  await shared.waitFor({ state: 'hidden' });
+  const renamed = await win.evaluate(() =>
+    window.builder.project.apply({ operations: [{ type: 'site.update', name: 'Harbour Lane Edited' }] }, { label: 'Author edit' })
+  );
+  assert.equal(renamed.ok, true, `the edit is saved: ${renamed.error?.message}`);
+  await openShare();
+  await eventually(async () => assert.match(await shared.innerText(), /Visitors see the last published version\./));
+  assert.ok((await shared.innerText()).includes(LIVE), 'the address is the one published to');
+  await win.keyboard.press('Escape');
+  await shared.waitFor({ state: 'hidden' });
+  assert.equal((await win.evaluate(() => window.builder.project.undo())).ok, true, 'the edit is undone');
+  await win.keyboard.press(`${MOD}+e`);
+  await dialog.waitFor();
+
   step('disconnected, the project keeps its site and receipt, and publishing waits');
   await eventually(async () => assert.equal(await account.innerText(), 'Connected as Sam Example'));
   await openPublishDestinations(dialog);
@@ -308,7 +336,7 @@ try {
   assert.equal(made.length, 1, `one export folder: ${made.join(', ')}`);
   assert.ok(existsSync(join(exportsDir, made[0], 'index.html')), 'the website has its home page');
   assert.ok((await result.innerText()).includes(join(exportsDir, made[0])), 'the result gives the exported folder');
-  await result.getByRole('button', { name: 'Show in folder' }).waitFor();
+  await dialog.locator('.export-done').getByRole('button', { name: 'Show in folder' }).waitFor();
   await win.locator('.modal-foot').getByRole('button', { name: 'Close' }).click();
   await dialog.waitFor({ state: 'hidden' });
 

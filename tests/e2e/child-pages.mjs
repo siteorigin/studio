@@ -103,15 +103,11 @@ try {
   assert.equal(await win.locator('#pages-add-inside').inputValue(), lookbook.id, 'the form starts inside Lookbook');
   await win.getByLabel('New page title').fill('Kitchens');
   assert.equal(await win.locator('#pages-add-route .value').innerText(), '/lookbook/kitchens/', 'the address previews inside Lookbook');
-  assert.match(
-    await win.locator('.pages-add-form').innerText(),
-    /Add to header menu, under Lookbook/,
-    'the form says where the menu link goes'
-  );
-  // A page inside another starts out of the menu; asked for, its link goes under its parent's.
-  const navBox = win.locator('.pages-add-form').getByRole('checkbox', { name: /Add to header menu/ });
+  // A page inside another starts out of the menu; asked for, its link goes under its parent's, and the form says so.
+  const navBox = win.locator('.pages-add-form').getByRole('checkbox', { name: 'Header menu', exact: true });
   assert.equal(await navBox.isChecked(), false, 'a page inside another is left out of the menu unless asked');
   await navBox.check();
+  assert.match(await win.locator('.pages-add-form').innerText(), /A link under Lookbook/, 'the form says where the menu link goes');
   await win.locator('.pages-add-actions .btn-primary').click();
   await eventually(async () =>
     assert.equal((await pageBy('Kitchens'))?.route, '/lookbook/kitchens/', 'Kitchens gets the previewed address')
@@ -143,10 +139,10 @@ try {
     )
   );
   await eventually(async () => assert.equal(await nested.count(), 1, 'one link is under another'));
-  assert.match(await nested.locator('.title').innerText(), /Kitchens/);
+  // The closed link names its parent for screen readers. Opening it shows the parent beside its name.
+  await nested.getByRole('button', { name: /Kitchens.*Under Lookbook/ }).click();
   assert.match(await nested.locator('.list-editor-meta').first().innerText(), /Under Lookbook/);
-  await nested.locator('.title').click();
-  const sub = nested.getByRole('switch', { name: 'Show under the link above' });
+  const sub = nested.getByRole('switch', { name: 'Show under Lookbook' });
   assert.equal(await sub.getAttribute('aria-checked'), 'true');
   await sub.click();
   await eventually(async () =>
@@ -160,7 +156,7 @@ try {
     assert.equal(await list.locator('.list-editor-item.nested').count(), 0, 'the row is no longer shown under Lookbook')
   );
   assert.equal((await pageBy('Kitchens')).route, '/lookbook/kitchens/', 'the page stays inside Lookbook');
-  await list.locator('.list-editor-item', { hasText: 'Kitchens' }).getByRole('switch', { name: 'Show under the link above' }).click();
+  await list.locator('.list-editor-item', { hasText: 'Kitchens' }).getByRole('switch', { name: 'Show under Lookbook' }).click();
   await eventually(async () =>
     assert.deepEqual(
       (await menuRows()).map((r) => r.row),
@@ -233,8 +229,7 @@ try {
   await win.getByLabel('New page title').fill('お問い合わせ');
   assert.equal(await win.locator('#pages-add-route .value').innerText(), '/お問い合わせ/', 'the address previews as the title reads');
   // Left out of both menus: the menu the keyboard steps below walk through stays as it is, and Home looks no different.
-  for (const name of [/Add to header menu/, 'Add to footer links'])
-    await win.locator('.pages-add-form').getByRole('checkbox', { name }).uncheck();
+  for (const name of ['Header menu', 'Footer links']) await win.locator('.pages-add-form').getByRole('checkbox', { name }).uncheck();
   await win.locator('.pages-add-actions .btn-primary').click();
   await eventually(async () =>
     assert.equal((await pageBy('お問い合わせ'))?.route, '/お問い合わせ/', 'the page gets the previewed address')

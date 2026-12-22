@@ -1,0 +1,404 @@
+@layer components {
+  /* Setting AI up (AiOnboarding.tsx): one column, the recommended way first and largest. Each step ends in a row of
+     actions drawn as the dialog's footer, kept in view while the step scrolls. */
+  .ai-onboarding {
+    display: flex;
+    flex-direction: column;
+  }
+  .ai-onboarding-choose,
+  .ai-onboarding-step {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .ai-onboarding-lede {
+    margin: 0;
+    color: var(--text-2);
+    line-height: 19px;
+  }
+  .ai-onboarding-note {
+    margin: 0;
+    color: var(--text-2);
+    line-height: 18px;
+  }
+  .ai-onboarding-note.warn {
+    color: var(--amber);
+  }
+  .ai-onboarding-error {
+    margin: 0;
+    color: var(--red-ink);
+  }
+  .ai-onboarding-problem {
+    margin: 0;
+  }
+  .ai-onboarding-problem p {
+    margin: 0;
+  }
+
+  /* The footer: the step's own actions, as a dialog footer, stuck to the bottom of the scrolling body. */
+  .ai-onboarding-actions {
+    position: sticky;
+    bottom: -18px;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 4px -18px -18px;
+    padding: 12px 18px;
+    border-top: 1px solid var(--border);
+    background: var(--panel-2);
+  }
+  :where(:root[data-appearance='dark']) .ai-onboarding-actions {
+    background: color-mix(in srgb, var(--panel) 55%, var(--bg));
+  }
+  .ai-onboarding-actions .btn svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  /* The ways to run AI. */
+  .ai-option {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px 16px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-md);
+    background: var(--raised);
+  }
+  .ai-option.featured {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong));
+    box-shadow: var(--shadow-sm);
+  }
+  .ai-option.loading {
+    min-height: 132px;
+    align-items: center;
+    justify-content: center;
+  }
+  .ai-option-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .ai-option-head h3 {
+    margin: 0;
+    font-size: 15px;
+    line-height: 20px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .ai-option-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 30px;
+    height: 30px;
+    border-radius: var(--r-md);
+    background: var(--accent-soft);
+    color: var(--accent-text);
+  }
+  .ai-option-icon svg {
+    width: 16px;
+    height: 16px;
+  }
+  .ai-option.unavailable .ai-option-icon {
+    background: var(--active);
+    color: var(--text-2);
+  }
+  .ai-option:is(.featured, .unavailable) > p {
+    margin: 0;
+    padding-inline-start: 40px;
+    color: var(--text-2);
+    line-height: 19px;
+  }
+  .ai-option-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-inline-start: 40px;
+    margin-top: 2px;
+  }
+  .ai-option-facts {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+    color: var(--text-2);
+  }
+  .ai-option-foot .btn svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  .ai-option-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  /* The other ways: one row each, a button across its whole width. */
+  .ai-option.row {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 11px 14px;
+    text-align: start;
+    border-color: var(--border-control);
+    font: inherit;
+    color: var(--text);
+  }
+  .ai-option.row:hover:not([aria-disabled='true']) {
+    border-color: var(--border-control);
+    background: color-mix(in srgb, var(--hover) 60%, var(--raised));
+  }
+  .ai-option.row:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .ai-option.row .ai-option-icon {
+    background: var(--active);
+    color: var(--text-2);
+  }
+  .ai-option-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+  }
+  .ai-option-text strong {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+  }
+  .ai-option-text > span {
+    color: var(--text-2);
+    line-height: 18px;
+  }
+  .ai-option-go {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: var(--text-3);
+  }
+  /* Coming soon: found and read, never chosen. Its words stay at full strength; only the surface recedes. */
+  .ai-option.row[aria-disabled='true'] {
+    cursor: default;
+    border-color: var(--border-strong);
+    border-style: dashed;
+    background: transparent;
+  }
+  .ai-option.row[aria-disabled='true'] .ai-option-icon {
+    background: transparent;
+    border: 1px dashed var(--border-strong);
+  }
+  .ai-onboarding-more {
+    color: var(--text-2);
+  }
+
+  /* Download Studio One: three facts, aligned. */
+  .ai-facts {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 6px 16px;
+    margin: 0;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--raised);
+  }
+  .ai-facts > div {
+    display: contents;
+  }
+  .ai-facts dt {
+    color: var(--text-2);
+  }
+  .ai-facts dd {
+    margin: 0;
+    color: var(--text);
+    font-weight: 500;
+  }
+  .ai-facts-quiet {
+    font-weight: 400;
+    color: var(--text-2);
+  }
+  .ai-onboarding-fit {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+    color: var(--text-2);
+  }
+
+  .ai-sizes > summary {
+    width: fit-content;
+  }
+  .ai-sizes fieldset {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 10px 0 0;
+    padding: 0;
+    border: 0;
+  }
+  .ai-size {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border: 1px solid var(--border-control);
+    border-radius: var(--r-md);
+    background: var(--raised);
+  }
+  .ai-size:has(input:checked) {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent-soft) 60%, var(--raised));
+  }
+  .ai-size input {
+    margin: 0;
+    flex: none;
+  }
+  .ai-size-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    flex: 1;
+    min-width: 0;
+  }
+  .ai-size-text strong {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+  }
+  .ai-size-text > span {
+    color: var(--text-2);
+  }
+  .ai-size-bytes {
+    flex: none;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* The download running. */
+  .ai-download {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--raised);
+  }
+  .ai-download-numbers {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .ai-download-percent {
+    font-size: 22px;
+    line-height: 28px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--text);
+  }
+  .ai-download progress {
+    height: 8px;
+  }
+  .ai-download-time {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 18px;
+    margin: 0;
+    color: var(--text-2);
+  }
+
+  /* Ready. */
+  .ai-onboarding-done {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .ai-onboarding-done p {
+    margin: 4px 0 0;
+    line-height: 19px;
+  }
+  .ai-onboarding-done-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--green-soft);
+    color: var(--green);
+  }
+  .ai-onboarding-done-mark svg {
+    width: 16px;
+    height: 16px;
+  }
+  .ai-onboarding-tip {
+    padding: 12px 14px;
+    border-radius: var(--r-md);
+    background: var(--panel-2);
+  }
+  .ai-onboarding-tip p {
+    margin: 4px 0 0;
+    color: var(--text-2);
+  }
+
+  /* Your own key. */
+  .ai-key-providers {
+    display: inline-flex;
+    gap: 6px;
+  }
+  .ai-key-provider {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 12px;
+    border: 1px solid var(--border-control);
+    border-radius: var(--r-md);
+    background: var(--raised);
+    font-weight: 500;
+  }
+  .ai-key-provider:has(input:checked) {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent-soft) 60%, var(--raised));
+  }
+  .ai-key-provider input {
+    margin: 0;
+  }
+  .ai-key-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .ai-key-field > label {
+    font-weight: 600;
+  }
+  .ai-key-input {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .ai-key-get {
+    width: fit-content;
+  }
+
+  /* A step's title takes focus when the step changes, for screen readers and the keyboard: it is a place to start
+     reading, not a control, so it draws no ring. */
+  .modal:has(.ai-onboarding) .modal-head h2[tabindex='-1']:focus {
+    outline: none;
+  }
+}

@@ -14,20 +14,21 @@ import { GenerationCache } from '@generator/cache';
 import { RSS_PATH, collectionFeedPath } from '@generator/rss';
 import { publishedState } from '@engine/published-state';
 import { validateState } from '@pipeline/validate';
-import { instantMs, scheduledMoment } from '@shared/dates';
+import { instantMs, scheduledMoment, todayDate } from '@shared/dates';
 import { validateOperation } from '@shared/ops';
 import { isDraftEntry, isScheduledEntry, scheduleClock } from '@shared/collections';
 import { inGenerationDay, nextScheduledTime } from '@shared/generation-day';
 import { guestEditProblem } from '@engine/guest-edits';
+import { applyOperations } from '@pipeline/apply';
 import { parseRedirectImport } from '@shared/redirect-import';
-import { planRedirectImport } from '@engine/redirect-import';
+import { planRedirectImport } from '@pipeline/redirect-import';
 import { cellText } from '../../src/renderer/src/lib/entry-table';
 import { entryListView } from '../../src/renderer/src/lib/entry-list';
 import { draftLinksStop, draftSourceNotes, heldDraftAssetsNote, leaveOutDrafts, withheldRoutes } from '../../src/main/export';
 import { linkableDue, linkableEntries, linkableLabel } from '../../src/renderer/src/lib/linkable-entries';
 import { publicationPlan } from '@generator/checks';
 import { ValidationCache } from '@engine/validation-cache';
-import { websitePrint } from '../../src/main/later-edits';
+import { changedParts, websitePrint, websitePrintFor } from '../../src/main/later-edits';
 import { ProjectSession } from '../../src/main/project/session';
 import {
   bulkStatusOps,
@@ -180,9 +181,11 @@ describe('a scheduled time', () => {
 
   it('is the host’s to set: a live session’s guest never schedules a draft', () => {
     const s = run(scheduledSite(), create('en_draft', 'Glaze notes', { draft: true }));
-    expect(guestEditProblem(s, run(s, update('en_draft', { publishAt: AT })))).toMatch(/publishAt/);
-    expect(guestEditProblem(s, run(s, create('en_new', 'New', { draft: true, publishAt: AT })))).toMatch(/Only the host/);
-    expect(guestEditProblem(s, run(s, update('en_draft', { title: 'Glaze' })))).toBeNull();
+    // Applied as the host applies a guest's batch.
+    const guest = (...ops: EditOperation[]) => applyOperations(s, ops, { guest: true }).state;
+    expect(guestEditProblem(s, guest(update('en_draft', { publishAt: AT })))).toMatch(/publishAt/);
+    expect(guestEditProblem(s, guest(create('en_new', 'New', { draft: true, publishAt: AT })))).toMatch(/Only the host/);
+    expect(guestEditProblem(s, guest(update('en_draft', { title: 'Glaze' })))).toBeNull();
   });
 
   it('is the moment of the generator run in progress, so one run agrees with itself', () => {
@@ -210,6 +213,24 @@ describe('the website around a scheduled time', () => {
     expect(Object.keys(websitePrint(s))).not.toContain('entry:en_kiln');
     vi.setSystemTime(AFTER);
     expect(Object.keys(websitePrint(s))).toContain('entry:en_kiln');
+  });
+
+  it('prints the website a preview was built as once the time has come, beside the website now (#6977)', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const s = scheduledSite();
+    vi.setSystemTime(BEFORE);
+    const day = todayDate();
+    const previewed = websitePrint(s);
+    vi.setSystemTime(AFTER);
+    for (let i = 0; i < 2; i++) {
+      expect(websitePrintFor(s, day, BEFORE)).toEqual(previewed);
+      expect(Object.keys(websitePrint(s))).toContain('entry:en_kiln');
+    }
+    // An edit since is still a change, judged at the preview's moment.
+    const edited = run(s, { type: 'site.update', name: 'The other bookshop' });
+    const changed = changedParts(previewed, websitePrintFor(edited, day, BEFORE));
+    expect(changed).toContain('site');
+    expect(changed).not.toContain('entry:en_kiln');
   });
 
   it('keeps the scheduled post’s address: no other post can take it meanwhile', () => {

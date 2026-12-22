@@ -5,7 +5,7 @@ import type { EditOperation } from '@shared/ops';
 import type { AltReview, GraphNode, ImageValue, OwnerRef, PageDoc, ProjectState, PropSchema } from '@shared/types';
 import { isBinding, isEntryBinding } from '@shared/types';
 import { ARCHIVE_LAYOUT_OPTIONS, resolveArchivePreset } from '@shared/archive-presets';
-import { findEntry, hasArchivePages, hasDetailPages } from '@shared/collections';
+import { entryRoute, findEntry, hasArchivePages, hasDetailPages } from '@shared/collections';
 import { entryFieldLabel } from '@shared/entry-fields';
 import { normalizeCollectionQuery } from '@shared/collection-query';
 import { listEmptyMessage, normalizeConnection } from '@shared/collection-rows';
@@ -74,6 +74,7 @@ const SITE_FIELDS: Record<string, string> = {
   notFoundLinkText: 'not-found page recovery link label',
   visitorText: 'visitor text',
   identity: 'publisher details',
+  reconnectDetails: 'contact details on the pages',
   llmsTxt: 'llms.txt',
   llmsFull: 'llms-full.txt',
   markdownMirrors: 'Markdown copies',
@@ -765,6 +766,17 @@ export function describeOps(ops: EditOperation[], before: ProjectState, after: P
         return plain(op, label, linkTo(op.owner, op.nodeId));
       }
       case 'instance.setProp': {
+        // A page write may echo every property to preserve the section. Only
+        // name the values that actually changed on this placement.
+        const was = nodeIn(before, op.owner, op.nodeId);
+        const now = nodeIn(after, op.owner, op.nodeId);
+        if (
+          was?.kind === 'instance' &&
+          now?.kind === 'instance' &&
+          was.definitionId === now.definitionId &&
+          sameValue(was.props[op.prop], now.props[op.prop])
+        )
+          return;
         const schema = propSchema(op.owner, op.nodeId, op.prop);
         const label = inSentence(schema?.label ?? op.prop);
         if (op.itemId) {
@@ -777,8 +789,6 @@ export function describeOps(ops: EditOperation[], before: ProjectState, after: P
           return;
         }
         if (schema?.type !== 'image') return contentEdit(op, label);
-        const was = nodeIn(before, op.owner, op.nodeId);
-        const now = nodeIn(after, op.owner, op.nodeId);
         const wasValue = was?.kind === 'instance' ? shownImage(before, op.owner, was.props[op.prop]) : {};
         const nowValue = shownImage(after, op.owner, now?.kind === 'instance' ? now.props[op.prop] : op.value);
         return imageParts(wasValue, nowValue, label).forEach((p) => contentEdit(op, p));
@@ -1054,8 +1064,10 @@ export function describeOps(ops: EditOperation[], before: ProjectState, after: P
         const fields = Object.keys(SITE_FIELDS).filter((f) => (op as Record<string, unknown>)[f] !== undefined);
         if (!fields.length) return add(op, 'site', render);
         return fields.forEach((f) => {
-          if (isSiteDetailsField(f))
-            return add(op, 'site:details', render, view({ kind: 'siteSettings', group: 'details', field: f }), SITE_FIELDS[f]);
+          // The pages take the publisher's details from its fields there.
+          const details = f === 'reconnectDetails' ? 'identity' : f;
+          if (isSiteDetailsField(details))
+            return add(op, 'site:details', render, view({ kind: 'siteSettings', group: 'details', field: details }), SITE_FIELDS[f]);
           // Not-found wording is edited in the Not-found page section, the rest of the visitor text in Visitor text.
           const text = f === 'visitorText' ? (op as { visitorText?: { text?: Record<string, unknown> } }).visitorText?.text : undefined;
           const section =
@@ -1477,8 +1489,20 @@ export function describeOps(ops: EditOperation[], before: ProjectState, after: P
           `Added the entry ${quoted(op.title)} to ${quoted(collectionName(op.collectionId))}`,
           entryLink(op.collectionId, res.entryId ?? op.entryId)
         );
-      case 'entry.update':
-        return plain(op, `Changed the entry ${quoted(entryTitle(op.collectionId, op.entryId))}`, entryLink(op.collectionId, op.entryId));
+      case 'entry.update': {
+        // A new slug is said, with the address the run left it at: a rename moves one no export delivered with its
+        // title (#6936). Only its own slug: a collection that moved takes every entry along, and says so itself.
+        const own = (s: ProjectState) => {
+          const c = Object.hasOwn(s.collections, op.collectionId) ? s.collections[op.collectionId] : undefined;
+          const e = c && Object.hasOwn(c.entries, op.entryId) ? c.entries[op.entryId] : undefined;
+          return c && e ? { c, e } : undefined;
+        };
+        const was = own(before)?.e.slug;
+        const now = own(after);
+        const to = now && was !== undefined && now.e.slug !== was ? entryRoute(now.c, now.e) : undefined;
+        const label = `Changed the entry ${quoted(entryTitle(op.collectionId, op.entryId))}`;
+        return plain(op, to !== undefined ? `${label} and moved it to ${to}` : label, entryLink(op.collectionId, op.entryId));
+      }
       case 'entry.reorder':
         return plain(op, `Reordered the entries of ${quoted(collectionName(op.collectionId))}`, collectionLink(op.collectionId));
       case 'entry.remove':
@@ -1799,7 +1823,7 @@ export class InspectionLog {
   /** `good`: the last measurement that ran, kept while a later check of the unchanged page could not run. */
   private latest = new Map<
     string,
-    { pageId: string; ok: boolean; content: unknown; report?: unknown; stale: boolean; good?: { report?: unknown } }
+    { pageId: string; viewport: string; ok: boolean; content: unknown; report?: unknown; stale: boolean; good?: { report?: unknown } }
   >();
   /**
    * Component checks (inspect_component), by component and sample, each window of cases kept by its offset;
@@ -1820,7 +1844,7 @@ export class InspectionLog {
     const known = this.latest.get(key);
     const good = ok || !known || known.stale ? undefined : known.ok ? { report: known.report } : known.good;
     // Setting an existing key keeps the order of first inspection while the result is the latest one.
-    this.latest.set(key, { pageId, ok, content, report, stale: false, ...(good ? { good } : {}) });
+    this.latest.set(key, { pageId, viewport, ok, content, report, stale: false, ...(good ? { good } : {}) });
   }
 
   /**
@@ -1866,7 +1890,7 @@ export class InspectionLog {
    */
   checks(state: ProjectState): ChatCheck[] {
     const stale = (rows: ChatCheck[]) =>
-      rows.map((r): ChatCheck => ({ status: 'unverified', text: `${r.text.replace(/\.$/, '')}, before later changes.` }));
+      rows.map((r): ChatCheck => ({ ...r, status: 'unverified', text: `${r.text.replace(/\.$/, '')}, before later changes.` }));
     const unknownRows = new Set<string>();
     const pages = [...this.latest.values()].flatMap((e) => {
       const page = Object.hasOwn(state.pages, e.pageId) ? state.pages[e.pageId] : undefined;
@@ -1884,7 +1908,11 @@ export class InspectionLog {
         e.ok && e.report && typeof e.content === 'object' ? { ...(e.content as object), report: e.report } : e.content,
         on ? ` on ${on}` : ''
       );
-      const said = e.stale ? stale(rows) : rows;
+      // A page of the site says where it was measured, so the card can open it there (#6772).
+      const placed = page
+        ? rows.map((r): ChatCheck => ({ ...r, pageId: e.pageId, ...(e.viewport ? { viewport: e.viewport } : {}) }))
+        : rows;
+      const said = e.stale ? stale(placed) : placed;
       // Refused targets are keyed by their raw arguments, so several can come to the same words.
       return page || entry || index ? said : said.filter((r) => !unknownRows.has(r.text) && !!unknownRows.add(r.text));
     });

@@ -20,13 +20,16 @@ import { ITEM_REACH_EVENT, itemReachKey, reachByItem, showReach } from '../../li
 import { gridAreasAround, gridAround, isGridChild, isOrderedChild } from '../../lib/grid-child';
 import { countsLinks } from '@shared/link-count';
 import { useRevealedItem, CountsLinks, PropField, ScalarField, ContactMismatch } from '../PropEditors';
+import { pairedWords, propWords } from '../prop-editors/shared';
 import { asCodeTakes } from '../../lib/richtext';
 import { StyleControls } from '../StyleControls';
 import { useStyleCopyItems } from '../StylePaste';
 import { resolveRef, refLabel, placedFeedRows } from '@shared/model';
 import { partInInteractionGroup } from '@shared/interaction-groups';
 import { followChange } from '../../lib/actions';
-import { unlinkedAt, hideButtonOp, unlinkedNote } from '../../lib/unlinked';
+import { contentMode } from '../../lib/content-mode';
+import { isRemoteShell } from '../../lib/remote-session';
+import { unlinkedAt, hideButtonOp, noLinkSaid, noLinkScope, unlinkedNote } from '../../lib/unlinked';
 import { teaserFieldNote } from '../../lib/page-teasers';
 import { forwardedBinding } from '../../lib/design-content';
 import { pickImagesField } from '../../lib/gallery-picks';
@@ -34,7 +37,18 @@ import { EntrySourceNote } from '../CollectionListControls';
 import { connectedListItems } from '@generator/collection-loops';
 import { entryAt, feedAt, listSourceCollection } from '../../lib/entry-source';
 import { FeedEntriesSection } from './feed-entries';
-import { CodeImportantNote, elementKind, Header, LEVEL, Problem, Problems, Section, siteNameHint, type Tokens } from './chrome';
+import {
+  BrokenLink,
+  CodeImportantNote,
+  elementKind,
+  Header,
+  LEVEL,
+  LinkSetElsewhere,
+  Problems,
+  Section,
+  siteNameHint,
+  type Tokens
+} from './chrome';
 import { SelectionActions, useDeletePartItems } from './selection-actions';
 import {
   changes,
@@ -81,6 +95,7 @@ export function PartInspector({
   const styleItems = useStyleCopyItems(selection);
   const deleteItems = useDeletePartItems(selection);
   const devUrl = useDevUrl();
+  const designLocked = useStore((s) => !!s.snapshot?.readOnly || contentMode(s.snapshot) || isRemoteShell(s));
   const r = resolveRef(state, selection);
   const def = r.def!;
   const inst = r.instance!;
@@ -300,7 +315,17 @@ export function PartInspector({
         }
       }
     : undefined;
-  const flagged = (kind: string) => (kind === 'link' && unlinked?.link ? { error: unlinkedNote(unlinked), action: hideAction } : {});
+  const flagged = (kind: string): { error?: string; warning?: string; action?: typeof hideAction } =>
+    kind === 'link' && unlinked?.link ? { ...unlinkedNote(unlinked), action: hideAction } : {};
+  // Its link has no field here: the design sets it, or the entry its card shows.
+  const setElsewhere = unlinked && !unlinked.link && !everywhere;
+  const linkHidden = !!unlinked?.link && ruleHidden.has(unlinked.link.prop);
+  const editEverywhere =
+    def.kind === 'managed' && !designLocked ? () => setState({ modal: { kind: 'edit-definition', ref: parent } }) : undefined;
+  const elsewhereNote = (setElsewhere || linkHidden) && !unlinked!.broken && (
+    <LinkSetElsewhere by={linkHidden ? 'hidden' : unlinked!.fed ? 'entry' : 'design'} noun={noun} onEdit={editEverywhere} />
+  );
+  const said = unlinked && (unlinked.link || setElsewhere) ? [unlinked] : [];
   // The field that sets the flagged button's link, for the problem row's way to it.
   const linkBinding = bindings.find((b) => b.kind === 'link');
   const linkSlot = linkBinding?.prop ?? linkBinding?.item;
@@ -377,7 +402,8 @@ export function PartInspector({
         }
       >
         {everywhere ? (
-          <EverywhereScope state={state} def={everywhere} />
+          // A part of a placed component takes its styles on the design as a whole, whatever option Style styles.
+          <EverywhereScope state={state} def={everywhere} lookable={false} />
         ) : (
           <OwnerScope
             owner={owner}
@@ -397,20 +423,20 @@ export function PartInspector({
       </Header>
       {/* A part of the placement itself, not of a component inside it or of a design edited everywhere. */}
       {!everywhere && !nested && partId && <SectionLayoutNote parent={parent} def={def} node={inst} partId={partId} />}
-      <Problems>
-        {unlinked?.link && linkSlot && (
-          <Problem onGo={() => revealContentField('part-content', linkSlot)} go="Choose a link">
-            <strong>Visitors won’t see this button.</strong> It has no link yet.
-          </Problem>
+      <Problems said={noLinkSaid(said)}>
+        {unlinked?.broken && unlinked.link && (
+          <BrokenLink
+            onGo={
+              linkSlot && !linkHidden
+                ? () => revealContentField('part-content', linkSlot, unlinked.link!.itemId === undefined ? unlinked.link!.field : undefined)
+                : undefined
+            }
+          />
         )}
-        {unlinked && !unlinked.link && !everywhere && (
-          <Problem
-            onGo={def.kind === 'managed' ? () => setState({ modal: { kind: 'edit-definition', ref: parent } }) : undefined}
-            go="Edit everywhere…"
-          >
-            <strong>Visitors won’t see this button.</strong> Its link is set in the {noun}’s design: edit it everywhere and select the
-            button to give it one.
-          </Problem>
+        {unlinked?.broken && setElsewhere && (
+          <BrokenLink onGo={unlinked.fed ? undefined : editEverywhere} go="Edit everywhere…">
+            {unlinked.fed ? 'Its link comes from its collection.' : `Its link is set in the ${noun}’s design.`}
+          </BrokenLink>
         )}
       </Problems>
       {fromEntry && (
@@ -425,7 +451,13 @@ export function PartInspector({
             This belongs to a component inside {def.name}. Change it with Edit everywhere on that component, or make {def.name} unique.
           </p>
         </Section>
-      ) : ((fromEntry && connectedRows) || fromFeed) && !bindings.some((b) => b.prop) ? null : bindings.length ? (
+      ) : ((fromEntry && connectedRows) || fromFeed) && !bindings.some((b) => b.prop) ? (
+        elsewhereNote && (
+          <Section title="Content" id="part-content" level={LEVEL} closedScope={noLinkScope(said)}>
+            {elsewhereNote}
+          </Section>
+        )
+      ) : bindings.length ? (
         // When some of this part's words are the card's own and some every card shares, each field says which instead.
         <Section
           title="Content"
@@ -444,7 +476,9 @@ export function PartInspector({
                   ? 'Same in every placement'
                   : undefined
           }
+          closedScope={noLinkScope(said)}
         >
+          {elsewhereNote}
           {/* The placement this part belongs to: the same place its whole-section fields have. */}
           <FieldHome root={`${instOwner.kind}:${instOwner.id}:${instNodeId}`} alive={nodeAlive(instOwner, instNodeId)}>
             {bindings.map((b, i) => {
@@ -468,6 +502,7 @@ export function PartInspector({
                         name={b.prop}
                         schema={asCodeTakes(state, def, b.prop, ruled.schema(b.prop, schema))}
                         value={inst.props[b.prop] ?? ruled.fallback(b.prop)}
+                        {...propWords(def, b.prop, (p) => inst.props[p] ?? ruled.fallback(p))}
                         state={state}
                         hint={
                           mixedReach
@@ -551,6 +586,7 @@ export function PartInspector({
                         linkPairs={schema.type === 'list' ? itemLinkPairs(def, b.prop!) : undefined}
                         hiddenFields={schema.type === 'list' ? itemActionHiddenFields(def, b.prop!) : undefined}
                         {...flagged(b.kind)}
+                        fieldWarning={(field) => (unlinked?.link?.field === field ? flagged(b.kind).warning : undefined)}
                         place={schema.type === 'list' ? { ref: parent, list: b.prop! } : undefined}
                         pickImages={pickImagesField(def, b.prop, schema)}
                       />
@@ -603,6 +639,7 @@ export function PartInspector({
                           value={value}
                           state={state}
                           onChange={edit}
+                          linkWords={pairedWords(itemLinkPairs(def, listProp), listSchema.fields, item, b.item!)}
                           hint={teaser?.hint ?? (mixedReach ? `This ${itemLabel} only.` : undefined)}
                           placeholder={teaser?.placeholder}
                           onLive={field.type === 'string' ? reveal.typed(b.item!) : undefined}
@@ -665,12 +702,15 @@ export function PartInspector({
         </Section>
       ) : node.kind === 'element' ? null : (
         // A structural part (a container) has nothing to write in, so it opens on Style. Fixed words or pictures say where they are set.
-        <Section title="Content" id="part-content" level={LEVEL}>
-          <p className="muted insp-note">
-            {everywhere
-              ? `This is fixed in the ${def.name} design. To change it, click Done editing, then edit ${def.name} everywhere.`
-              : `This is fixed in the ${noun}’s design. To change it, select ${parentName} and choose Edit everywhere, or Make unique for just this placement.`}
-          </p>
+        <Section title="Content" id="part-content" level={LEVEL} closedScope={noLinkScope(said)}>
+          {elsewhereNote}
+          {!linkHidden && (
+            <p className="muted insp-note">
+              {everywhere
+                ? `This is fixed in the ${def.name} design. To change it, click Done editing, then edit ${def.name} everywhere.`
+                : `This is fixed in the ${noun}’s design. To change it, select ${parentName} and choose Edit everywhere, or Make unique for just this placement.`}
+            </p>
+          )}
         </Section>
       )}
       {part && !nested && def.kind === 'managed' && (

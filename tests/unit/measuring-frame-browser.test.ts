@@ -60,6 +60,15 @@ describe('the frame a page is measured in', () => {
           document.body.appendChild(frame);
         })`);
         expect(await frameWait(measuringFrameStyle(1280), 'so-here')).toBeLessThan(1000);
+        // The host window is already hidden. Chromium can otherwise throttle this cross-origin
+        // frame to 1 Hz on a subsequent load, even if the first pair of frames arrived promptly.
+        expect(
+          await page.evaluate(`(() => {
+          const frame = document.querySelector('iframe[name="so-here"]');
+          const style = getComputedStyle(frame);
+          return [style.opacity, style.visibility, style.pointerEvents, frame.clientWidth, frame.clientHeight];
+        })()`)
+        ).toEqual(['1', 'visible', 'none', 1280, 900]);
         // Outside the window, the same page never gets its frames: it waits until its 4 s are up.
         expect(await frameWait(OUTSIDE, 'so-outside')).toBeGreaterThanOrEqual(3900);
       } finally {
@@ -115,14 +124,15 @@ describe('the frame a page is measured in', () => {
             // Loaded again (a full reload by the preview server): a new document in the same frame, with its name.
             if (--left > 0) return void (frame.src = 'http://preview.test/page?again=' + left);
             frame.contentWindow.postMessage({ protocolVersion: 1, sessionId: ${JSON.stringify(name)}, type: 'mode', payload: { mode: 'preview' } }, '*');
+            frame.contentWindow.postMessage({ protocolVersion: 1, sessionId: ${JSON.stringify(name)}, type: 'handoff', payload: { next: 'so-next' } }, '*');
             setTimeout(() => frame.contentWindow.postMessage({ playRevision: true }, '*'), 50);
             setTimeout(() => done(got), 800);
           };
           document.body.appendChild(frame);
         })`);
-        expect(await sent('so-canvas')).toContain('siteorigin:applied');
-        expect(await sent(`${MEASURING_SESSION_PREFIX}one`)).not.toContain('siteorigin:applied');
-        expect(await sent(`${MEASURING_SESSION_PREFIX}two`, 2)).not.toContain('siteorigin:applied');
+        expect(await sent('so-canvas')).toEqual(['siteorigin:loaded', 'siteorigin:opening', 'siteorigin:applied']);
+        expect(await sent(`${MEASURING_SESSION_PREFIX}one`)).toEqual([]);
+        expect(await sent(`${MEASURING_SESSION_PREFIX}two`, 2)).toEqual([]);
       } finally {
         await browser.close();
       }

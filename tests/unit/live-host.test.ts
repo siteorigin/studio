@@ -1844,6 +1844,8 @@ function withAi(h: ReturnType<typeof editor>) {
     start: (runId?: string) => string | null;
   }> = [];
   const stops: string[] = [];
+  /** What each stop said of the request's changes (#6943): nothing, unless the guest chose. */
+  const hows: Array<string | undefined> = [];
   const answers: Array<[string, string, LiveAiAnswerValue]> = [];
   h.manager.ai = {
     send: (opening, text, context, delegation) =>
@@ -1860,10 +1862,10 @@ function withAi(h: ReturnType<typeof editor>) {
           }
         });
       }),
-    stop: async (runId) => void stops.push(runId),
+    stop: async (runId, how) => void (stops.push(runId), hows.push(how)),
     answer: (runId, questionId, answer) => (answers.push([runId, questionId, answer]), true)
   };
-  return { sends, stops, answers };
+  return { sends, stops, hows, answers };
 }
 
 const PAGE_REQUEST: LiveAiContext = { scope: 'page', pageId: 'pg_home', selection: null, viewport: 1280 };
@@ -1920,6 +1922,31 @@ describe('the host’s AI for collaborators (#769)', () => {
       expect(h.manager.setAi(h.manager.state as LiveRun & object as LiveRun, 'g1', { allowed: true, turnLimit })).toMatchObject({
         ok: false
       });
+  });
+
+  it('tells the guest how long its request has worked as of each send, a resent turn included (#6942)', async () => {
+    const { h, socket } = await running();
+    let now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const workingMs = () => (aiEvents(socket, 'ai:turn').at(-1)!.payload as { turn: { workingMs?: number } }).turn.workingMs;
+      h.manager.aiEvent(event('run-1', { kind: 'message', message: reply('run-1', '') }));
+      h.manager.aiEvent(event('run-1', { kind: 'status', status: 'running', mode: 'edit', workingSince: now - 45_000 }));
+      expect(workingMs()).toBe(45_000);
+      now += 60_000;
+      h.manager.aiEvent(event('run-1', { kind: 'message', message: reply('run-1', 'Bigger now.') }));
+      expect(workingMs()).toBe(105_000);
+      // A guest back from a dropped connection asks for the project, and is told its turn again as of now.
+      now += 15_000;
+      const sent = aiEvents(socket, 'ai:turn').length;
+      call(socket, 'again', 'project.snapshot');
+      await until(() => aiEvents(socket, 'ai:turn').length > sent, 'the turn again');
+      expect(workingMs()).toBe(120_000);
+      h.manager.aiEvent(event('run-1', { kind: 'status', status: 'awaiting-input', mode: 'edit' }));
+      expect(workingMs()).toBeUndefined();
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('runs an allowed collaborator’s request in the host’s AI, tells only that guest, and counts it against its limit', async () => {
@@ -2028,6 +2055,26 @@ describe('the host’s AI for collaborators (#769)', () => {
     expect(aiEvents(socket, 'ai:turn')).toHaveLength(count);
     aiCall(socket, 'q9', 'ai.stop', ['run-1']);
     expect(await answerTo(socket, 'q9')).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENT' } });
+  });
+
+  it('stops a guest’s request and keeps its changes as the guest asks, telling it so until it ends (#6943)', async () => {
+    const { h, socket, ai } = await running();
+    h.manager.aiEvent(event('run-1', { kind: 'message', message: userMessage('run-1', 'Make the heading bigger') }));
+    h.manager.aiEvent(event('run-1', { kind: 'message', message: reply('run-1', 'Making it bigger.') }));
+    aiCall(socket, 'q1', 'ai.stop', ['run-1', 'keep']);
+    expect(await answerTo(socket, 'q1')).toMatchObject({ ok: true, result: { stopped: true } });
+    expect([ai.stops, ai.hows]).toEqual([['run-1'], ['keep']]);
+    const turns = () => aiEvents(socket, 'ai:turn').map((f) => (f.payload as { turn: Record<string, unknown> }).turn);
+    h.manager.aiEvent(event('run-1', { kind: 'status', status: 'validating', mode: 'edit', keeping: true }));
+    await until(() => turns().at(-1)?.keeping, 'the turn that says it');
+    expect(turns().at(-1)).toMatchObject({ status: 'validating', keeping: true, result: null });
+    // Stop and undo after it says nothing of keeping any more.
+    aiCall(socket, 'q2', 'ai.stop', ['run-1']);
+    expect(await answerTo(socket, 'q2')).toMatchObject({ ok: true });
+    expect(ai.hows).toEqual(['keep', undefined]);
+    h.manager.aiEvent(event('run-1', { kind: 'status', status: 'stopping', mode: 'edit' }));
+    await until(() => turns().at(-1)?.status === 'stopping', 'the turn being undone');
+    expect(turns().at(-1)).not.toHaveProperty('keeping');
   });
 
   it('tells a guest coming back how its request stands, and ends it when the host loses the relay', async () => {

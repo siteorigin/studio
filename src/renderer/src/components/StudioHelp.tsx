@@ -5,13 +5,14 @@ import { CircleHelp } from 'lucide-react';
 import { deferred, type DeferredLoad } from '../lib/deferred';
 import type { HelpHere } from '../lib/help-destinations';
 import { useI18n } from '../lib/i18n';
-import { setState } from '../store';
-import { Modal, Spinner } from './ui';
+import { useState } from 'react';
+import { getState, setState } from '../store';
+import { DialogHandoff, Modal, Spinner } from './ui';
 
-function LoadingHelp({ load }: { load: DeferredLoad }) {
+function LoadingHelp({ load, onClose }: { load: DeferredLoad; onClose?: () => void }) {
   const { t } = useI18n('help');
   return (
-    <Modal title={t('title')} icon={<CircleHelp />} closeLabel={t('close')} onClose={() => setState({ modal: null })}>
+    <Modal title={t('title')} icon={<CircleHelp />} closeLabel={t('close')} onClose={onClose ?? (() => setState({ modal: null }))}>
       <div className="help-body">
         {load.failed ? (
           <div className="dialog-loading" role="alert">
@@ -30,8 +31,24 @@ function LoadingHelp({ load }: { load: DeferredLoad }) {
   );
 }
 
-export const HelpReader = deferred<{ start?: string; here?: HelpHere }>(
+const Reader = deferred<{ start?: string; here?: HelpHere; onClose?: () => void }>(
   () => import('../panels/HelpReader').then((m) => m.HelpReader),
-  (_p, load) => <LoadingHelp load={load} />,
+  (p, load) => <LoadingHelp load={load} onClose={p.onClose} />,
   { dialog: true }
 );
+
+/** Studio Help, returning focus to the `opener` its modal names (the Command Menu's), else to what had it. */
+export function HelpReader(props: { start?: string; here?: HelpHere; onClose?: () => void }) {
+  const [opener] = useState(() => {
+    if (props.onClose) return null;
+    const modal = getState().modal;
+    return (modal?.kind === 'help' && modal.opener) || null;
+  });
+  return opener ? (
+    <DialogHandoff.Provider value={opener}>
+      <Reader {...props} />
+    </DialogHandoff.Provider>
+  ) : (
+    <Reader {...props} />
+  );
+}

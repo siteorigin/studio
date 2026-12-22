@@ -1,6 +1,6 @@
 // Design capture for setting up AI before a provider is connected (#6137): the editor's AI panel as it first opens, the
 // free tier's confirm step, the empty chat once it is chosen, the step with a used-up allowance, a project with earlier
-// conversations, the smallest window, App settings as the panel opens it, and Welcome's Find a theme with AI column in
+// conversations, the smallest window, App settings as the panel opens it, and Welcome's Ask AI column in
 // its setup and ready states. Opt-in only, never part of `npm run test:e2e`, and it never calls a real provider:
 //
 //   npm run build && DESIGN_CAPTURE=1 [DESIGN_CAPTURE_DIR=/abs/out] node tests/e2e/design/ai-setup.mjs
@@ -75,7 +75,8 @@ const hasConfirm = async (within = COLUMN) => (await button('Set up free SiteOri
 
 /** Providers as main holds them now: Settings reads them again as it opens, and Escape puts it away. */
 async function refreshProviders() {
-  await button('Use your own key or local model').click();
+  // App settings, by its shortcut: the setup's own-key button now opens the key step, not Settings.
+  await win.keyboard.press('Meta+,');
   await win.locator('.modal').first().waitFor();
   await pause(800);
   await win.keyboard.press('Escape');
@@ -94,7 +95,7 @@ if (await win.locator(FINDER).count()) {
     await button('Back', FINDER).click();
     await pause(300);
   }
-} else console.log('Welcome shows no Find a theme with AI column; its states are not captured');
+} else console.log('Welcome shows no Ask AI column; its states are not captured');
 
 // ---- A project with no provider: the panel as it first opens ----
 await createProject(win, { name: 'Harbour Lane Studio', parentDir: join(WORK, 'sites'), starter: 'business', sampleImages: true });
@@ -213,9 +214,9 @@ await button('Set up free SiteOrigin AI').click();
 await shot('quota', `${COLUMN} :text("allowance is used up")`, { themes: BOTH });
 await button('Back').click();
 
-// ---- Use your own key or local model: App settings at AI assistant ----
-await button('Use your own key or local model').click();
-await shot('settings', '.modal :text("AI assistant")', { clip: '.modal' });
+// ---- Use your own API key: the AI setup's key step ----
+await button('Use your own API key').click();
+await shot('settings', '.modal :text("Use your own API key")', { clip: '.modal' });
 await win.keyboard.press('Escape');
 await pause(400);
 

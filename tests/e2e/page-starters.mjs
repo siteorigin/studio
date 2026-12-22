@@ -15,7 +15,7 @@ try {
   const snapshot = () => win.evaluate(() => window.builder.project.snapshot());
   const form = win.locator('#pages-add-form');
   const startsWith = form.getByRole('combobox', { name: 'Starts with' });
-  const navBox = form.getByRole('checkbox', { name: /Add to header menu/ });
+  const navBox = form.getByRole('checkbox', { name: 'Header menu', exact: true });
   const pageRow = (title) => win.locator('.side-panel-view:not([hidden]) .pages-list [data-page]', { hasText: title }).first();
   const pageByTitle = async (title) => Object.values((await snapshot()).state.pages).find((p) => p.title === title);
   /** The page's sections, as the components they place. */
@@ -24,9 +24,9 @@ try {
     const page = Object.values(state.pages).find((p) => p.title === title);
     return page.rootIds.map((id) => state.components[page.nodes[id].definitionId].componentId);
   };
-  const headerLinks = async () => {
+  const headerLinks = async (part = 'header') => {
     const { state } = await snapshot();
-    const header = state.site.shell.header;
+    const header = state.site.shell[part];
     return header.nodes[header.rootIds[0]].props.links.map((l) => l.label);
   };
   const addPage = async (title, starter) => {
@@ -84,6 +84,9 @@ try {
   await startsWith.selectOption('');
   assert.equal(await form.getByLabel('Publication date').count(), 0);
   assert.equal(await navBox.isChecked(), true, 'a blank page joins the menu');
+  // A blank site of one page has no menu to itself (#6866), so the form says Home's link comes with the new page's.
+  assert.deepEqual(await headerLinks(), []);
+  await form.getByText('The header menu and footer links are empty, so a link to Home joins too.', { exact: true }).waitFor();
   await form.getByRole('button', { name: 'Cancel' }).click();
   await form.waitFor({ state: 'detached' });
 
@@ -91,13 +94,20 @@ try {
   await addPage('Wholesale', '');
   assert.deepEqual(await sectionsOf('Wholesale'), []);
   assert.deepEqual(await headerLinks(), ['Home', 'Wholesale']);
+  assert.deepEqual(await headerLinks('footer'), ['Home', 'Wholesale']);
   // The same first actions sit in the page card when it fits, or in the canvas strip when the measured room is short.
   const startActions = win.locator('[data-testid="canvas-empty-page"], [data-testid="canvas-start-strip"]').first();
   await startActions.waitFor({ timeout: 30000 });
-  // The card is in the page before its buttons are: wait for them, not only for it.
-  await eventually(async () =>
-    assert.deepEqual(await startActions.getByRole('button').allInnerTexts(), ['Add a section', 'Write with AI'])
-  );
+  // The card is in the page before its buttons are: wait for them, not only for it. The card offers the theme's opening
+  // sections first (an inner page's introduction leading, #6759); the strip, only the other ways in.
+  await eventually(async () => {
+    const ways = await startActions.getByRole('button').allInnerTexts();
+    const card = ['Page introduction', 'Centered hero', 'Split hero', 'Browse all sections', 'Write with AI'];
+    assert.ok(
+      [card, ['Add a section', 'Write with AI']].some((w) => JSON.stringify(w) === JSON.stringify(ways)),
+      `the first steps: ${JSON.stringify(ways)}`
+    );
+  });
 
   step('with no AI provider, Write with AI still opens a message box for the page’s copy');
   await startActions.getByRole('button', { name: 'Write with AI' }).click();
@@ -106,7 +116,7 @@ try {
   await scopeIs('Wholesale');
   await win.keyboard.type('Cafés and restaurants can order daily.');
   assert.equal(await composer().inputValue(), 'Cafés and restaurants can order daily.', 'the copy goes straight into the box');
-  await win.getByRole('button', { name: 'Use your own key or local model', exact: true }).waitFor();
+  await win.getByRole('button', { name: 'Use your own API key', exact: true }).waitFor();
   await composer().fill('');
 
   step('with a provider connected, Write with AI focuses the message box about the empty page');
@@ -123,11 +133,7 @@ try {
   await scopeIs('Wholesale');
   await win.keyboard.type('Order by 4pm');
   assert.equal(await composer().inputValue(), 'Order by 4pm');
-  assert.equal(
-    await win.getByRole('button', { name: 'Use your own key or local model', exact: true }).count(),
-    0,
-    'the provider is connected now'
-  );
+  assert.equal(await win.getByRole('button', { name: 'Use your own API key', exact: true }).count(), 0, 'the provider is connected now');
   await composer().fill('');
 
   step('a page with only its introduction offers Write with AI in the strip');

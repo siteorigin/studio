@@ -205,8 +205,9 @@ describe('the project brief as standing context (#519)', () => {
   it('sends a request without the brief when only that keeps it inside a known window', async () => {
     const caps = { contextWindowKnown: true, maxOutputTokens: 2000, contextWindowTokens: 60_000 } as const;
     const ask = { mode: 'ask' as const };
-    // Measured without a brief: the request that has to fit.
-    const bare = await setup([() => finish('Fine.')], { capabilities: caps });
+    // Measure the request with the same document-only validation tools the
+    // narrow window gets. A large window also includes launch review guidance.
+    const bare = await setup([() => finish('Fine.')], { capabilities: { ...caps, contextWindowTokens: 20_000 } });
     await bare.run('Who is this site for?', ask);
     const req = bare.adapter.requests[0];
     const needed = estimateRequestTokens(req.system, req.tools, req.items);
@@ -400,6 +401,22 @@ describe('the project diagnostics in the editor context (#757)', () => {
     expect(env.session.diagnostics().filter(inContext)).toEqual([]);
     await env.run('Tidy up the footer', pageCtx(env.session.state.site.homePageId, 'Home', { scope: 'page' }));
     expect(editorContext(env.adapter.requests[0])).not.toHaveProperty('diagnostics');
+  });
+
+  it('identifies starter copy as examples when drafting, without treating it as a diagnostic or quoting user text as a task', async () => {
+    const env = await setup([() => finish('A short draft.'), () => finish('Done.')]);
+    const home = env.session.state.site.homePageId;
+    const samples = env.session.diagnostics().filter((d) => isSampleFinding(d) && d.owner?.id === home);
+    expect(samples.length).toBeGreaterThan(0);
+    await env.run('Rewrite the introduction and team story.', pageCtx(home, 'Home', { scope: 'page' }));
+    expect(editorContext(env.adapter.requests[0]).copySource).toContain('sample wording');
+    expect(editorContext(env.adapter.requests[0])).not.toHaveProperty('diagnostics');
+    await env.run('Where is the placeholder “Rewrite the introduction”?', pageCtx(home, 'Home', { mode: 'ask' }));
+    const current = env.adapter.requests
+      .at(-1)!
+      .items.filter((item) => item.kind === 'user')
+      .at(-1);
+    expect(editorContext({ items: [current] })).not.toHaveProperty('copySource');
   });
 
   it('cuts a long list to its room and says how many of each it left out', async () => {
@@ -665,7 +682,12 @@ describe('the preview check before a changed run finishes (#742)', () => {
       [homeId, 390, 0],
       [homeId, 1280, 1]
     ]);
-    expect(result!.checks?.[0]).toEqual({ status: 'pass', text: 'Fits the screen at desktop width on Home.' });
+    expect(result!.checks?.[0]).toEqual({
+      status: 'pass',
+      text: 'Fits the screen at desktop width on Home.',
+      pageId: homeId,
+      viewport: 'desktop'
+    });
     expect(env.adapter.requests).toHaveLength(2);
   });
 
@@ -723,7 +745,12 @@ describe('the preview check before a changed run finishes (#742)', () => {
       [homeId, 390],
       [homeId, 1920]
     ]);
-    expect(result!.checks?.[0]).toEqual({ status: 'pass', text: 'Fits the screen at wide desktop width on Home.' });
+    expect(result!.checks?.[0]).toEqual({
+      status: 'pass',
+      text: 'Fits the screen at wide desktop width on Home.',
+      pageId: homeId,
+      viewport: 'wide'
+    });
 
     const seen: Array<[string, number]> = [];
     const again = await setup([() => [restyle(again.session)], () => finish('Gave the hero more room.')], {
@@ -768,7 +795,12 @@ describe('the preview check before a changed run finishes (#742)', () => {
     expect(prompts[0]).toMatch(/Fix them, then finish:\n- Home \(page pg_\w+\) at phone width: The page is 520px wide on a 390px screen\./);
     expect(env.events.some((e) => e.kind === 'status' && e.status === 'repairing')).toBe(true);
     // The card has the latest check, after the fix.
-    expect(result!.checks?.[0]).toEqual({ status: 'pass', text: 'Fits the screen at phone width on Home.' });
+    expect(result!.checks?.[0]).toEqual({
+      status: 'pass',
+      text: 'Fits the screen at phone width on Home.',
+      pageId: env.session.state.site.homePageId,
+      viewport: 'phone'
+    });
     expect(result?.canUndo).toBe(true);
   });
 
@@ -792,7 +824,12 @@ describe('the preview check before a changed run finishes (#742)', () => {
     const prompts = repairPrompts(env.adapter);
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toMatch(/- Home \(page pg_\w+\) at wide desktop width: The page is 2050px wide on a 1920px screen\./);
-    expect(result!.checks?.[0]).toEqual({ status: 'pass', text: 'Fits the screen at wide desktop width on Home.' });
+    expect(result!.checks?.[0]).toEqual({
+      status: 'pass',
+      text: 'Fits the screen at wide desktop width on Home.',
+      pageId: env.session.state.site.homePageId,
+      viewport: 'wide'
+    });
   });
 
   it('reverts the run when the overflow is still there after the repairs, like an error validation found', async () => {
@@ -831,9 +868,10 @@ describe('the preview check before a changed run finishes (#742)', () => {
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain('Home (page');
     expect(prompts[0]).toContain('at phone width: The page is 520px wide on a 390px screen.');
+    const homeId = env.session.state.site.homePageId;
     expect(result!.checks?.slice(0, 2)).toEqual([
-      { status: 'pass', text: 'Fits the screen at phone width on Home.' },
-      { status: 'pass', text: 'Fits the screen at desktop width on Home.' }
+      { status: 'pass', text: 'Fits the screen at phone width on Home.', pageId: homeId, viewport: 'phone' },
+      { status: 'pass', text: 'Fits the screen at desktop width on Home.', pageId: homeId, viewport: 'desktop' }
     ]);
   });
 
@@ -885,7 +923,12 @@ describe('the preview check before a changed run finishes (#742)', () => {
     });
     const { result } = await env.run('Give the hero more room');
     expect(result?.status).toBe('completed');
-    expect(result!.checks).toContainEqual({ status: 'unverified', text: "Couldn't check the layout at desktop width on Home." });
+    expect(result!.checks).toContainEqual({
+      status: 'unverified',
+      text: "Couldn't check the layout at desktop width on Home.",
+      pageId: env.session.state.site.homePageId,
+      viewport: 'desktop'
+    });
     expect(result!.checks?.some((c) => /Fits the screen/.test(c.text))).toBe(false);
     expect(repairPrompts(env.adapter)).toHaveLength(0);
     expect(env.adapter.requests).toHaveLength(2);
@@ -898,7 +941,12 @@ describe('the preview check before a changed run finishes (#742)', () => {
     const second = await late.run('Give the hero more room');
     expect(second.result?.status).toBe('completed');
     expect(repairPrompts(late.adapter)).toHaveLength(0);
-    expect(second.result!.checks).toContainEqual({ status: 'issue', text: 'Content is wider than the screen at desktop width on Home.' });
+    expect(second.result!.checks).toContainEqual({
+      status: 'issue',
+      text: 'Content is wider than the screen at desktop width on Home.',
+      pageId: late.session.state.site.homePageId,
+      viewport: 'desktop'
+    });
   });
 
   it('measures nothing again that the model already checked, before or after its change', async () => {
@@ -924,7 +972,7 @@ describe('the preview check before a changed run finishes (#742)', () => {
       [homeId, 1280]
     ]);
     expect(result!.checks?.filter((c) => /desktop width on Home/.test(c.text))).toEqual([
-      { status: 'pass', text: 'Fits the screen at desktop width on Home.' }
+      { status: 'pass', text: 'Fits the screen at desktop width on Home.', pageId: homeId, viewport: 'desktop' }
     ]);
   });
 
@@ -968,7 +1016,12 @@ describe('the preview check before a changed run finishes (#742)', () => {
     const { result } = await env.run('Give the hero more room');
     expect(result?.status).toBe('completed');
     expect(repairPrompts(env.adapter)).toHaveLength(0);
-    expect(result!.checks).toContainEqual({ status: 'issue', text: 'Content is wider than the screen at desktop width on Home.' });
+    expect(result!.checks).toContainEqual({
+      status: 'issue',
+      text: 'Content is wider than the screen at desktop width on Home.',
+      pageId: env.session.state.site.homePageId,
+      viewport: 'desktop'
+    });
   });
 
   it('sends a script error the run brought in back, never one the page already had, and puts both on the card', async () => {
@@ -991,7 +1044,12 @@ describe('the preview check before a changed run finishes (#742)', () => {
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain('A script failed: TypeError: price is undefined');
     expect(prompts[0]).not.toContain('Old error');
-    expect(result!.checks).toContainEqual({ status: 'issue', text: 'Found a script error at desktop width on Home (Old error).' });
+    expect(result!.checks).toContainEqual({
+      status: 'issue',
+      text: 'Found a script error at desktop width on Home (Old error).',
+      pageId: env.session.state.site.homePageId,
+      viewport: 'desktop'
+    });
   });
 
   it('checks the shared navigation on the existing pages as well as the page it just added', async () => {
@@ -1049,7 +1107,7 @@ describe('the preview check before a changed run finishes (#742)', () => {
       [about.id, 1280]
     ]);
     expect(result!.checks?.slice(0, 2)).toEqual([
-      { status: 'pass', text: 'Fits the screen at desktop width on About.' },
+      { status: 'pass', text: 'Fits the screen at desktop width on About.', pageId: about.id, viewport: 'desktop' },
       { status: 'unverified', text: 'Some pages that show this change were not checked in the preview.' }
     ]);
   });
@@ -1075,7 +1133,12 @@ describe('the preview check before a changed run finishes (#742)', () => {
     const { result } = await env.run('Make the brand colour navy and give the second page more room');
     expect(result?.status).toBe('completed');
     expect(repairPrompts(env.adapter)).toHaveLength(0);
-    expect(result!.checks).toContainEqual({ status: 'issue', text: 'Content is wider than the screen at desktop width on About.' });
+    expect(result!.checks).toContainEqual({
+      status: 'issue',
+      text: 'Content is wider than the screen at desktop width on About.',
+      pageId: aboutOf(env.session).id,
+      viewport: 'desktop'
+    });
   });
 
   it('checks every page the run changed, however many, and nothing for a component not placed yet', async () => {
@@ -1187,7 +1250,12 @@ describe('the preview check before a changed run finishes (#742)', () => {
       status: 'issue',
       text: 'Found problems at desktop width on Home that could not be checked again after the last change.'
     });
-    expect(result!.checks).toContainEqual({ status: 'unverified', text: "Couldn't check the layout at desktop width on Home." });
+    expect(result!.checks).toContainEqual({
+      status: 'unverified',
+      text: "Couldn't check the layout at desktop width on Home.",
+      pageId: env.session.state.site.homePageId,
+      viewport: 'desktop'
+    });
   });
 
   it("counts a kind of overflow the page had none of as new, even when the preview's list of findings was full", () => {
@@ -1370,7 +1438,12 @@ describe('the preview check before a changed run finishes (#742)', () => {
     const { result } = await env.run('Give the intro more room');
     expect(result?.status).toBe('completed');
     expect(new Set(inspected)).toEqual(new Set([about.id]));
-    expect(result!.checks?.[0]).toEqual({ status: 'pass', text: 'Fits the screen at desktop width on About.' });
+    expect(result!.checks?.[0]).toEqual({
+      status: 'pass',
+      text: 'Fits the screen at desktop width on About.',
+      pageId: about.id,
+      viewport: 'desktop'
+    });
   });
 
   it('never lands a change when the request is stopped while the page is measured before it', async () => {

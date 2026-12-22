@@ -16,6 +16,8 @@ import { VIDEO_EXTENSIONS, VIDEO_FORMATS, videoFormat } from '@shared/video-file
 import { AUDIO_EXTENSIONS, AUDIO_FORMATS, audioFormat } from '@shared/audio-files';
 import { audioInfo } from './audio';
 import {
+  IMAGE_EXTENSIONS,
+  IMPORT_IMAGE_EXTENSIONS,
   CONVERT_LABELS,
   CONVERT_MAX_BYTES,
   CONVERTED_PICTURE_EXTENSIONS,
@@ -29,7 +31,7 @@ import {
   type ConvertMime,
   type CopyMime
 } from '@shared/picture-formats';
-import { atomicWrite, safeJoin, sha } from './fsutil';
+import { safeJoin, sha, withSharedSync } from './fsutil';
 import { damagedCopy, IMPORTED_MEDIA_FILE } from './asset-files';
 import { countMediaRead, perf } from '../perf';
 import { readRegularFile } from '../packs/files';
@@ -51,7 +53,7 @@ import {
 } from './media-client';
 import type { FontInfo } from './media';
 import type { SanitizeResult } from '../editorial/picture';
-import { stampOf } from './stable-read';
+import { sameStamp } from './stable-read';
 import type { SiteIconRenderer } from './site-icons';
 import { DESKTOP_FONT_EXTENSIONS, FONT_COLLECTION_EXTENSIONS, sfntKind } from './woff2';
 
@@ -90,7 +92,7 @@ const MAX_BYTES = 25 * 1024 * 1024;
 /** The largest image the library takes as it is. */
 export const MAX_IMAGE_BYTES = MAX_BYTES;
 /** File extensions of the images the library stores (for file pickers that need one as it is). */
-export const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'svg'];
+export { IMAGE_EXTENSIONS };
 /** The type of a picture the library takes, by its extension (".jpg"), or undefined for anything else. */
 export const pictureMime = (ext: string): string | undefined =>
   IMAGE_EXTENSIONS.includes(ext.slice(1).toLowerCase()) ? MIME[ext.toLowerCase()] : undefined;
@@ -105,7 +107,7 @@ const isDesktopFont = (path: string) =>
 /** Phone photos and TIFF images browsers can't show: the importer stores a web-sized copy of each instead. */
 const PHOTO_EXTENSIONS = CONVERTED_PICTURE_EXTENSIONS;
 /** File extensions the import chooser offers: every image the library stores, and the photos it converts. */
-export const IMPORT_IMAGE_EXTENSIONS = [...IMAGE_EXTENSIONS, ...PHOTO_EXTENSIONS];
+export { IMPORT_IMAGE_EXTENSIONS };
 /** Above this a JPEG or PNG is offered a web-sized copy at import: the size Assets flags as a large file. */
 export const LARGE_PHOTO_BYTES = 1_500_000;
 
@@ -1055,13 +1057,20 @@ const isFile = (path: string) =>
  */
 async function writeFiles(projectDir: string, files: PendingFile[], onlyMissing = false): Promise<string[]> {
   const written: string[] = [];
-  for (const f of files) {
-    const at = safeJoin(projectDir, f.rel);
-    // Asked again once the new file is ready: what another program saved there meanwhile is left.
-    const free = async () => !onlyMissing || !(await isFile(at)) || !!(await f.replace?.(at));
-    if (!(await free()) || !(await atomicWrite(at, f.data, onlyMissing ? { beforeReplace: free, retryCheck: free } : {}))) continue;
-    written.push(f.rel);
-  }
+  // Write the original and its copies in order inside the fence. Only the final folder flush is shared.
+  await withSharedSync(projectDir, async (put) => {
+    for (const f of files) {
+      // Ask before staging and again before every attempt at the rename. Someone might have put a file back.
+      const free = onlyMissing
+        ? async () => {
+            const at = safeJoin(projectDir, f.rel);
+            return !(await isFile(at)) || !!(await f.replace?.(at));
+          }
+        : undefined;
+      if (free && !(await free())) continue;
+      if (await put(f.rel, f.data, free)) written.push(f.rel);
+    }
+  });
   return written;
 }
 
@@ -2279,7 +2288,7 @@ export async function storeImageConversion(
   const written = await fence(async () => {
     // The old file stays for Undo: it must still be the one the picture was made from.
     const now = await fs.lstat(at, { bigint: true }).catch(() => null);
-    if (!now?.isFile() || stampOf(now) !== stampOf(before)) throw gone;
+    if (!now?.isFile() || !sameStamp(now, before)) throw gone;
     await writeMadePicture(
       projectDir,
       stored,

@@ -359,11 +359,12 @@
       background: var(--bg);
     }
   }
-  .select.inherit,
+  /* A held (disabled) select keeps the disabled treatment above, inherited or not. */
+  .select.inherit:not(:disabled),
   .input.inherit::placeholder {
     color: var(--text-3);
   }
-  .select.inherit {
+  .select.inherit:not(:disabled) {
     background-color: transparent;
   }
   input::placeholder,
@@ -441,18 +442,42 @@
     align-items: center;
     gap: 6px;
   }
+  /* Wrapped as the Inspector's scope lines are, without one word or a count left alone on the last line. */
   .field-hint {
     font-size: 12px;
     color: var(--text-3);
+    text-wrap: pretty;
   }
   .field-hint .field-warning {
     display: block;
     color: var(--amber);
     font-weight: 600;
   }
+  /* With a triangle (FieldWarning), centred on the first line however many the words take. */
+  .field-hint .field-warning.marked {
+    display: flex;
+    align-items: flex-start;
+    gap: 5px;
+    line-height: 17px;
+  }
+  .field-warning.marked > svg {
+    flex: none;
+    width: 13px;
+    height: 13px;
+    margin-top: 2px;
+  }
+  /* What puts right the thing a warning names: its own line under the words. */
+  .field-warning .field-warning-fix {
+    display: block;
+    margin-top: 6px;
+  }
   .field-hint .field-hint-note {
     display: block;
     margin-top: 4px;
+  }
+  /* A link's own words and address can be one long word. */
+  .field-hint .own-links {
+    overflow-wrap: anywhere;
   }
   /* A label with its info button beside it (see InfoTip): the button follows the label's words, extras go right. */
   .field-head {
@@ -1195,7 +1220,8 @@
      unavailable keeps its knob, drawn off: the --raised face without the lift, in --disabled-ink. A tray with nothing
      available takes the --border-strong edge of an unavailable control. Options are 22px tall; each one's hit area covers the tray's
      padding, so the target is the tray's full 28px (a tray that wraps keeps 6px between rows, so rows' targets
-     never overlap). A label reserves its bold width, so choosing never shifts it. */
+     never overlap). A label reserves its bold width, so choosing never shifts it. The size trays' edge is lighter
+     (.segmented.sizes, below). */
   .segmented {
     display: inline-flex;
     align-self: flex-start;
@@ -1204,6 +1230,14 @@
     border-radius: var(--r-sm);
     background: var(--seg-tray);
     gap: 6px 2px;
+    /* The chosen option's face, named so the halo of a mark over its glyph can match it. */
+    --seg-chosen: var(--seg-face);
+  }
+  /* The light tray is deep enough to need a darker edge and unavailable ink to hold 3:1 on it; in dark the surface's
+     own do. */
+  :where(:root:not([data-appearance='dark'])) .segmented {
+    border-color: var(--border-control-tinted);
+    --disabled-ink: var(--seg-disabled-ink);
   }
   .segmented:not(:has(button:not(:disabled, [aria-disabled='true']))) {
     border-color: var(--border-strong);
@@ -1227,6 +1261,11 @@
     content: '';
     position: absolute;
     inset: -3px -1px;
+  }
+  /* The options are positioned, so a later one paints over an earlier one's focus ring: the focused one is lifted
+     above its neighbours, and its ring is whole. */
+  .segmented button:focus-visible {
+    z-index: 1;
   }
   .segmented button svg {
     width: 14px;
@@ -1253,43 +1292,35 @@
     color: var(--disabled-ink);
   }
   .segmented button:is([aria-checked='true'], [aria-selected='true'], [aria-pressed='true']):not(:disabled, [aria-disabled='true']) {
-    background: var(--seg-face);
+    background: var(--seg-chosen);
     color: var(--text);
     font-weight: 600;
     box-shadow: var(--shadow-sm);
   }
+  /* A count beside the chosen option's words takes their ink: the quiet one falls under 4.5:1 on the dark face. */
+  .segmented:not(.cards) button:is([aria-checked='true'], [aria-selected='true']):not(:disabled, [aria-disabled='true']) {
+    --text-2: var(--text);
+    --text-3: var(--text);
+  }
   .segmented button:is([aria-checked='true'], [aria-selected='true'], [aria-pressed='true']):is(:disabled, [aria-disabled='true']) {
-    background: var(--raised);
+    --seg-chosen: var(--raised);
+    background: var(--seg-chosen);
     font-weight: 600;
   }
-  /* A ringed tray (Segmented's `ringed`): the chosen face takes the 3:1 control ring as well as its lift, on a tray a
-     step lighter in light so the ring clears 3:1 against it (--seg-tray-ringed), as the toolbar's preview sizes are
-     drawn (Toolbar.css). For a tray that mirrors them: the Inspector's Edit styles for (#4139). */
-  .segmented.ringed {
-    background: var(--seg-tray-ringed);
+  /* The size trays (Segmented's `sizes`: the toolbar's Preview width and the Style area's sizes, #7030). Their labels
+     and glyphs identify them, so the edge is a light one rather than the 3:1 edge of the other trays; hover is a
+     lighter version of the chosen face, lying flat. Every chosen size has the one face, a size styled alone included
+     (`narrowed`): the toolbar's pencil and the line under the Inspector's tray say that in more than colour. A chosen
+     glyph takes a heavier line, as a chosen label takes bold; the smaller Phone glyphs set their own beside their size
+     (Toolbar.css, StyleControls.css). */
+  .segmented.sizes {
+    border-color: var(--seg-sizes-edge);
   }
-  .segmented.ringed button[aria-checked='true']:not(:disabled, [aria-disabled='true']) {
-    box-shadow:
-      var(--shadow-sm),
-      inset 0 0 0 1px var(--border-control);
+  .segmented.sizes button:hover:not(:disabled, [aria-disabled='true'], [aria-checked='true']) {
+    background: var(--seg-hover);
   }
-  /* A narrowed choice (Segmented's `narrowed`, the Style section's size tray): the chosen option is one size of
-     several rather than all of them, and takes the accent's tint and a 1px accent ring, so it never reads as the
-     neutral default (#4139). The ring is the cue that does not rest on hue. Plum while a component's design is edited,
-     as everything there is. */
-  .segmented.narrowed button[aria-checked='true']:not(:disabled, [aria-disabled='true']) {
-    background: color-mix(in srgb, var(--accent) 12%, var(--raised));
-    color: var(--accent-text);
-    box-shadow:
-      inset 0 0 0 1px var(--accent),
-      var(--shadow-sm);
-  }
-  .editor.defining .segmented.narrowed button[aria-checked='true']:not(:disabled, [aria-disabled='true']) {
-    background: color-mix(in srgb, var(--plum) 12%, var(--raised));
-    color: var(--plum);
-    box-shadow:
-      inset 0 0 0 1px var(--plum),
-      var(--shadow-sm);
+  .segmented.sizes button[aria-checked='true'] svg:not(.narrowed-pencil) {
+    stroke-width: 3;
   }
   .segmented.full {
     display: flex;
@@ -1412,30 +1443,21 @@
      (as specific as the rules they replace, so they win), and a chosen but unavailable one a GrayText edge. */
   @media (forced-colors: active) {
     .segmented button:is([aria-checked='true'], [aria-selected='true'], [aria-pressed='true']):not(:disabled, [aria-disabled='true']),
+    .segmented.cards button[aria-checked='true']:not(:disabled, [aria-disabled='true']),
     :is(.icon-btn, .btn-ghost)[aria-pressed='true']:not(:disabled, [aria-disabled='true']),
     :is(.icon-btn, .btn-ghost)[aria-pressed='true']:hover:not(:disabled, [aria-disabled='true']) {
+      --seg-chosen: SelectedItem;
       forced-color-adjust: none;
       background: SelectedItem;
       color: SelectedItemText;
+      /* A count inside sets an ink of its own: it takes the selected one too. */
+      --text: SelectedItemText;
+      --text-2: SelectedItemText;
+      --text-3: SelectedItemText;
       box-shadow: none;
     }
     .segmented button:is([aria-checked='true'], [aria-selected='true'], [aria-pressed='true']):is(:disabled, [aria-disabled='true']) {
       border: 1px solid GrayText;
-    }
-    /* The ringed and narrowed faces are more specific than the rule above: the system's colours win over theirs too,
-       and a narrowed choice keeps a ring in the selected ink inside its face, its cue that does not rest on hue. */
-    .segmented:is(.ringed, .narrowed) button[aria-checked='true']:not(:disabled, [aria-disabled='true']),
-    .editor.defining .segmented.narrowed button[aria-checked='true']:not(:disabled, [aria-disabled='true']) {
-      forced-color-adjust: none;
-      background: SelectedItem;
-      color: SelectedItemText;
-      box-shadow: none;
-    }
-    .segmented.narrowed button[aria-checked='true']:not(:disabled, [aria-disabled='true']),
-    .editor.defining .segmented.narrowed button[aria-checked='true']:not(:disabled, [aria-disabled='true']) {
-      box-shadow:
-        inset 0 0 0 2px SelectedItem,
-        inset 0 0 0 3px SelectedItemText;
     }
   }
 
@@ -1822,7 +1844,8 @@
      --accent-fill face with an --on-accent tick, dash or dot, as the on switch and a primary button do, so the state
      is a shape as well as a colour. Unavailable is drawn, never faded: --disabled-fill, a --border-strong edge, and
      when on it keeps its mark in --disabled-ink inside a --disabled-ink ring.
-     Invalid is a red edge and ring; the consumer adds the error line. Focus is the house outline (reset.css). The
+     Held (aria-disabled, as a choice running holds its controls so focus stays put) is drawn as unavailable, as a held
+     button is. Invalid is a red edge and ring; the consumer adds the error line. Focus is the house outline (reset.css). The
      margin makes the box exactly one line tall, so it sits on the first line of a label that wraps and centres on
      one that does not, whatever the row's alignment. A surface remaps the colours with the --check-* properties (the
      notices do, below). The hit area reaches 24px where no label surrounds it. */
@@ -1853,7 +1876,7 @@
     inset: -5px;
   }
   :where(input[type='checkbox'], input[type='radio']):where(:hover, label:hover *):where(
-      :not(:disabled, :checked, [type='checkbox']:indeterminate)
+      :not(:disabled, [aria-disabled='true'], :checked, [type='checkbox']:indeterminate)
     ) {
     border-color: var(--check-edge-hover, var(--text-2));
   }
@@ -1862,7 +1885,7 @@
     border-color: var(--check-on, var(--accent-fill));
   }
   :where(input[type='checkbox']:is(:checked, :indeterminate), input[type='radio']:checked):where(:hover, label:hover *):where(
-      :not(:disabled)
+      :not(:disabled, [aria-disabled='true'])
     ) {
     background: var(--check-on-hover, var(--accent-fill-hover));
     border-color: var(--check-on-hover, var(--accent-fill-hover));
@@ -1891,13 +1914,13 @@
     border-radius: 50%;
     background: var(--check-mark-now);
   }
-  :where(input[type='checkbox'], input[type='radio']):where(:disabled) {
+  :where(input[type='checkbox'], input[type='radio']):where(:disabled, [aria-disabled='true']) {
     --check-mark-now: var(--check-off-mark, var(--disabled-ink));
     background: var(--check-off-face, var(--disabled-fill));
     border-color: var(--check-off-edge, var(--border-strong));
     cursor: not-allowed;
   }
-  :where(input[type='checkbox']:is(:checked, :indeterminate), input[type='radio']:checked):where(:disabled) {
+  :where(input[type='checkbox']:is(:checked, :indeterminate), input[type='radio']:checked):where(:disabled, [aria-disabled='true']) {
     background: var(--check-off-face, var(--disabled-fill));
     border-color: var(--check-off-mark, var(--disabled-ink));
   }
@@ -3430,5 +3453,34 @@
   }
   :is(a[href]:where(:read-only), [data-external-link]):where(:not(:disabled, [aria-disabled='true'])) {
     cursor: pointer;
+  }
+  /* A download's progress (the first-run AI setup, Settings' offline models): a quiet track and the accent fill, grey
+     while paused and red once it has stopped, so the bar never says it is moving when it isn't. */
+  progress.meter {
+    appearance: none;
+    display: block;
+    width: 100%;
+    height: 6px;
+    border: none;
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--border);
+    /* The track's own edge, so an empty or barely started bar can still be found (3:1 against the card). */
+    box-shadow: inset 0 0 0 1px var(--border-control);
+  }
+  progress.meter::-webkit-progress-bar {
+    background: var(--border);
+    box-shadow: inset 0 0 0 1px var(--border-control);
+    border-radius: 6px;
+  }
+  progress.meter::-webkit-progress-value {
+    background: var(--accent);
+    border-radius: 6px;
+  }
+  progress.meter.paused::-webkit-progress-value {
+    background: var(--text-3);
+  }
+  progress.meter.stopped::-webkit-progress-value {
+    background: var(--red);
   }
 }

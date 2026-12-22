@@ -1,5 +1,5 @@
 import { useCallback, useId, useRef, useState } from 'react';
-import { RotateCcw, Search, TriangleAlert } from 'lucide-react';
+import { RotateCcw, Search } from 'lucide-react';
 import type { ProjectState, SiteDoc } from '@shared/types';
 import { collectionLanguage, directionIn, isLanguageCode, pageLanguage, siteLanguage, type TextDirection } from '@shared/languages';
 import { hasArchivePages, hasDetailPages } from '@shared/collections';
@@ -16,7 +16,7 @@ import {
   type VisitorTextField,
   type VisitorTextKey
 } from '@shared/visitor-text';
-import { DraftInput, Field, Segmented, type DraftHandle } from '../components/ui';
+import { DraftInput, Field, FieldWarning, Segmented, type DraftHandle } from '../components/ui';
 import { Tooltip } from '../components/Tooltip';
 import { languageName } from '../lib/language-name';
 
@@ -178,10 +178,9 @@ export function WordingField({
         />
         <div className="field-hint vt-notes" id={`${id}-note`}>
           {missing.length > 0 && (
-            <span className="field-warning">
-              <TriangleAlert aria-hidden />
+            <FieldWarning>
               Leaves out {fillList(missing)}, so visitors won’t see {missing.length > 1 ? 'them' : 'it'}.
-            </span>
+            </FieldWarning>
           )}
           {/* What an empty field uses (the built-in wording, or the author's for the language it falls back to), kept in
               view once the field holds wording of its own, typed or saved, right under it to compare with: as soon as

@@ -23,6 +23,8 @@ import type { EndpointToolHost } from './endpoint-tools';
 import type { ShopifyToolHost } from './shopify-tools';
 import type { SourceToolHost } from './source-tools';
 import type { SelectionTarget } from './selection';
+import type { SelectionFocus } from './selection-focus';
+import type { SectionRead } from './section-edit';
 import type { DefinitionTarget } from './definition';
 import type { VersionToolHost } from './version-tools';
 import type { BriefWriteAllowance } from './brief-tools';
@@ -42,8 +44,9 @@ import type { WebsiteInspectionAnswer } from './website-tools';
 import type { DescribeToolHost } from './describe-tool';
 import type { VariationToolHost } from './variation-tool';
 import type { CodeWriterHost } from './code-writer';
+import type { ConsultToolHost } from './frontier-consult';
 
-export interface ToolHost extends DescribeToolHost, VariationToolHost, CodeWriterHost {
+export interface ToolHost extends DescribeToolHost, VariationToolHost, CodeWriterHost, ConsultToolHost {
   state(): ProjectState;
   revision(): number;
   diagnostics(): Diagnostic[];
@@ -130,6 +133,8 @@ export interface ToolHost extends DescribeToolHost, VariationToolHost, CodeWrite
    * shown whole beneath it. Their held edits are not saved while it waits. Without it an endpoint tool asks with `ask`.
    */
   confirm?(question: string, choices: string[], detail?: string): Promise<string>;
+  /** On-device edits review the actual replacement plan before applying it. */
+  reviewReplacement?(detail: string): Promise<boolean>;
   /** The project as this run started (#2838): where a library file it deletes was used before the run changed anything. */
   runStart?(): ProjectState;
   /** The author's answer about deleting each library file in use, asked in this run (#2838), kept for the rest of it. */
@@ -169,8 +174,17 @@ export interface ToolHost extends DescribeToolHost, VariationToolHost, CodeWrite
   importImage?(image: RemoteImageRequest, key: string): Promise<ImportedImage | { ok: false; revision: number; error: ToolError }>;
   /** What the macro tools remember during a run. */
   macros?: MacroMemory;
+  /** The last page read supplied to a local model in this request, if it may edit a section. */
+  sectionRead?(): SectionRead | undefined;
+  /** The focused validation menu omits filters and can also omit pagination. */
+  readonly validationMenu?: 'summary' | 'paged';
+  /** Augment page reads with a desktop preview measurement in a local Ask session. */
+  readonly pageEvidence?: boolean;
+  /** Extra on-device page evidence, including link destinations and the saved position of a section. */
+  readonly deviceSections?: { canMove: boolean; sharedLinks?: boolean };
   /** The element a selection-scoped run is working on. */
   selection?(): SelectionTarget | null;
+  selectionFocus?(): SelectionFocus | undefined;
   /** The component design a run started limited to (see definition.ts), for its definition tools. */
   definitionTarget?(): DefinitionTarget | null;
   /** Whether the run is still limited to its selection: the user has not let it change more. */
@@ -191,6 +205,8 @@ export interface ToolHost extends DescribeToolHost, VariationToolHost, CodeWrite
   layoutLimit?(): { owner: LayoutOwner; label: string } | null;
   /** Whether search_components lists other installed themes' components (#3800; see findsOtherThemes). Left out, it does. */
   findsOtherThemes?(): boolean;
+  /** Does the author name this placement as a potential design reference? */
+  designReference?(heading: unknown, projectName?: string): boolean;
   /** The share of a design reference's allowances this run's window takes (designReferenceScale); all of them when absent. */
   designScale?(): number;
   /** Whether the run may change the whole site (#1408): its collections' layouts are then its to read and change. */
@@ -201,6 +217,8 @@ export interface ToolHost extends DescribeToolHost, VariationToolHost, CodeWrite
   changedPageIds?(): string[];
   /** Problems with the project's files on disk, such as image files missing from the project folder, looked for again. */
   fileDiagnostics?(): Promise<Diagnostic[]>;
+  /** Starter contact values deliberately kept by the author in this workspace. */
+  keptSampleContacts?(): readonly string[];
   /** What the last website export measured of each page's first visit (#1488), and whether the project changed since. */
   performance?(): PerformanceStatus | null;
   /** Aborted when the run is stopped. */

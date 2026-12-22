@@ -10,13 +10,20 @@ import {
   type DragEvent,
   type FocusEvent,
   type KeyboardEvent,
-  type PointerEvent
+  type MouseEvent
 } from 'react';
+import { useOffline } from './lib/connection';
+import { useEditorModels } from './lib/editor-models';
+import { offlineEditorNote, type OfflineEditorNote } from './lib/offline-editor-note';
+import { AiOnboarding } from './components/AiOnboarding';
+import { downloadPercent } from './lib/download-progress';
+import type { EditorModelStatus } from '@shared/editor-models';
 import { flushSync } from 'react-dom';
 import {
   ArrowRight,
   ArrowUp,
   CircleAlert,
+  CircleHelp,
   ChevronDown,
   Cpu,
   FileText,
@@ -38,7 +45,16 @@ import {
   Wrench,
   X
 } from 'lucide-react';
-import type { DifferentProject, RecentProject, SiteDiscovery, TrustRequest, WebsiteStart, WordPressStart } from '@shared/api';
+import type {
+  AppSettings,
+  DifferentProject,
+  ProviderStatus,
+  RecentProject,
+  SiteDiscovery,
+  TrustRequest,
+  WebsiteStart,
+  WordPressStart
+} from '@shared/api';
 import type { ChosenDesign } from './lib/design-gallery-state';
 import {
   api,
@@ -74,6 +90,7 @@ import { welcomePicks } from './components/welcome-picks';
 import { setDesignSort } from './lib/design-gallery-sort';
 import {
   browseDesigns,
+  filterWelcomeDesigns,
   moreLabel,
   useFirstRunLayout,
   useKnownDesigns,
@@ -81,8 +98,10 @@ import {
   useTallWelcome,
   useWideWelcome,
   WelcomeDesigns,
-  WelcomeDesignsTools
+  WelcomeDesignsTools,
+  WelcomeFilterBar
 } from './components/WelcomeDesigns';
+import type { SiteType } from '@catalogue/content';
 import { loadEditor } from './lib/editor-module';
 import { peekEarlyRecents, takeEarlyRecents, type EarlyRecents } from './lib/early-recents';
 import { RecentPreviewIntent } from './lib/recent-preview-intent';
@@ -234,6 +253,61 @@ function fitPath(path: string, others: string[], budget: number, width: number, 
   return best;
 }
 
+/** Offered on its own once per run of the app: a window reloaded or reopened doesn't ask again before the answer is saved. */
+let offeredAiSetup = false;
+
+/** What Welcome's AI assistant row says: whether AI is set up, and how, or the download on its way. */
+function welcomeAiRow(
+  settings: AppSettings | null,
+  providers: ProviderStatus[],
+  models: EditorModelStatus | null,
+  note: OfflineEditorNote | null
+): { setup: boolean; badge?: string; tone: string; detail: string } {
+  const chosen = settings?.ai.editorModel ?? null;
+  const precision = settings?.ai.editorPrecision ?? models?.recommendedPrecision ?? 'q6';
+  const row = chosen
+    ? (models?.models.find((m) => m.target === chosen && m.precision === precision) ?? models?.models.find((m) => m.target === chosen))
+    : undefined;
+  const running = !!row && models?.active === row.target && models.activePrecision === row.precision;
+  if (chosen && row && !running && row.phase !== 'ready') {
+    // Studio One chosen and on its way, or waiting on the author: where it stands, in the setup's words.
+    const percent = downloadPercent(row.received, row.bytes);
+    switch (row.phase) {
+      case 'downloading':
+        return { setup: true, badge: `${percent}%`, tone: 'accent', detail: 'Downloading Studio One' };
+      case 'paused':
+        return { setup: true, badge: 'Paused', tone: 'amber', detail: `Studio One download, ${percent}% done` };
+      case 'verifying':
+        return { setup: true, badge: 'Checking', tone: 'accent', detail: 'Checking the Studio One download' };
+      case 'loading':
+        return { setup: true, badge: 'Starting', tone: 'accent', detail: 'Studio One is starting' };
+      case 'installed':
+        return { setup: true, badge: 'Downloaded', tone: 'accent', detail: 'Start Studio One to use it' };
+      case 'error':
+        return row.canReload
+          ? { setup: true, badge: 'Couldn’t start', tone: 'red', detail: 'Your Studio One download is saved' }
+          : { setup: true, badge: 'Stopped', tone: 'red', detail: 'The Studio One download stopped' };
+      default:
+        return { setup: true, tone: '', detail: note?.detail ?? 'Download Studio One to use it' };
+    }
+  }
+  // Ready: the setup's own ready step, with the first edit to try, rather than the download controls in Settings.
+  if (chosen && row) return { setup: true, badge: 'Ready', tone: 'green', detail: 'Studio One, on this computer' };
+  // The provider new chats use: ready once it can take a message, as Settings judges it, and otherwise a problem to fix
+  // there rather than a setup to start again.
+  const current = providers.find((p) => p.id === settings?.ai.provider);
+  // A saved key that can't be read is a repair in Settings, not a setup to start again.
+  if (current?.keysProblem && !current.comingSoon)
+    return { setup: false, badge: 'Check', tone: 'red', detail: `${current.label}’s key can’t be read` };
+  if (current?.configured && !current.comingSoon) {
+    const failed = current.id === 'local' ? current.check?.ok === false : !!current.keysProblem || current.keyCheck?.ok === false;
+    const unknown = current.id === 'local' && !current.check;
+    if (failed) return { setup: false, badge: 'Check', tone: 'red', detail: `${current.label} needs attention` };
+    if (!unknown) return { setup: false, tone: '', detail: `Using ${current.label}` };
+  }
+  return { setup: true, tone: '', detail: 'Set up AI to write and edit with you' };
+}
+
 /** A project's folder on one line, shortened at whole folders to fit the width the line has. */
 function FolderLine({ path, others, budget }: { path: string; others: string[]; budget: number }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -279,6 +353,19 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
   const knownDesigns = useKnownDesigns(showcase.designs.length, showcase.pending);
   const designCount = knownDesigns ?? showcase.designs.length;
   const knownThemes = useKnownThemes(showcase.designs, showcase.pending);
+  const [welcomeQuery, setWelcomeQuery] = useState('');
+  const [welcomeCategory, setWelcomeCategory] = useState<SiteType | null>(null);
+  const welcomeSearchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!showcase.pending && welcomeCategory && !showcase.designs.some((d) => d.kit.siteTypes.includes(welcomeCategory))) {
+      setWelcomeCategory(null);
+    }
+  }, [showcase.pending, showcase.designs, welcomeCategory]);
+  const filteringDesigns = welcomeQuery.trim() !== '' || welcomeCategory !== null;
+  const filteredDesigns = filterWelcomeDesigns(showcase.designs, welcomeQuery, welcomeCategory, (id) => t(`siteType.${id}`));
+  const filteredOrdered = showcase.ordered
+    ? filterWelcomeDesigns(showcase.ordered, welcomeQuery, welcomeCategory, (id) => t(`siteType.${id}`))
+    : undefined;
   const themesId = useId();
   const themesEntry = useRef<HTMLButtonElement>(null);
   // The design finder (#5339): a conversation with the AI about the site to build, which suggests designs to start from.
@@ -287,7 +374,34 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
   const providers = useStore((s) => s.providers);
   const aiOn = !!settings && settings.ai.enabled !== false;
   const [bundled] = useBundledModel(aiOn);
-  const finderChat = useStartupChat();
+  const editorModels = useEditorModels(aiOn);
+  const offline = useOffline();
+  const editorNote =
+    editorModels && settings
+      ? offlineEditorNote(editorModels, settings.ai.editorModel ?? null, editorModels.downloads && !offline, settings.ai.editorPrecision)
+      : null;
+  const aiRow = welcomeAiRow(settings, providers, editorModels, editorNote);
+  // First run: setting AI up is offered once, before anything else is asked. Set up later, or closed, it isn't offered
+  // again on its own; Welcome's AI assistant row opens it.
+  const modalNow = useStore((s) => s.modal);
+  useEffect(() => {
+    if (!settings || !aiOn || settings.ai.setupAcknowledged || offeredAiSetup || modalNow || covered) return;
+    offeredAiSetup = true;
+    setState({ modal: { kind: 'ai-setup' } });
+  }, [settings, aiOn, modalNow, covered]);
+  // A project an answer of the finder was asked to open (#6720), opened as its card is: set beside `open` below.
+  // `current`: whether what asked for it still stands (its conversation not cleared), checked once main has answered.
+  // `chosen`: the author's own click on a project the finder found, which no answer's open arriving after it overrides.
+  const openFromFinder = useRef<(dir: string, current: () => boolean, chosen?: boolean) => void>(() => undefined);
+  // The click on a found project still waiting on main, by its number, if any.
+  const finderChosen = useRef<number | null>(null);
+  // Whether the editor's outline covers Welcome now, for an open that waited on main.
+  const coveredNow = useRef(covered);
+  coveredNow.current = covered;
+  // Each finder open waiting on main, by its number: any open begun since, or Welcome going, leaves it to nothing.
+  const finderAsk = useRef(0);
+  useEffect(() => () => void finderAsk.current++, []);
+  const finderChat = useStartupChat((project, current) => openFromFinder.current(project.dir, current));
   const [finderChoice, setFinderChoice] = useStartupChoice();
   const finderTarget = settings ? startupTarget(finderChoice, settings.ai, bundled) : null;
   const finderReady = !!finderTarget && !!settings && startupReadiness(finderTarget, providers, bundled, settings.ai).kind === 'ready';
@@ -350,11 +464,13 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
   const finderId = useId();
   const finderEntry = useRef<HTMLButtonElement>(null);
   // What showed the finder, which takes the focus back when it is hidden: the strip, or the hero's prompt (which steps
-  // aside while the finder is shown, the conversation going on there, and is back once it is hidden).
-  const finderFrom = useRef<'entry' | 'hero'>('entry');
+  // aside while the finder is shown, the conversation going on there, and is back once it is hidden), or the empty
+  // gallery's Ask AI for designs (#6927), while it is still there.
+  const finderFrom = useRef<'entry' | 'hero' | 'gallery'>('entry');
+  const finderAsker = useRef<HTMLElement | null>(null);
   const [heroPrompt, setHeroPrompt] = useState('');
   const heroPromptBox = useRef<HTMLTextAreaElement>(null);
-  const openFinder = (from: 'entry' | 'hero') => {
+  const openFinder = (from: 'entry' | 'hero' | 'gallery') => {
     finderFrom.current = from;
     if (narrow) setOverlayOpen(true);
     else {
@@ -370,7 +486,23 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
       writeFinderHidden(true);
     }
     const from = finderFrom.current;
-    requestAnimationFrame(() => ((from === 'hero' && heroPromptBox.current) || finderEntry.current)?.focus());
+    requestAnimationFrame(() => {
+      const asker = from === 'gallery' && finderAsker.current?.isConnected ? finderAsker.current : null;
+      (asker ?? ((from === 'hero' && heroPromptBox.current) || finderEntry.current))?.focus();
+    });
+  };
+  /**
+   * The words a gallery search found no design for (#6927), written into the finder's box for the author to send, or
+   * not: nothing goes to a model until they do. A message already being written is kept, the request added after it.
+   */
+  const askForDesigns = (query: string) => {
+    const request = `Suggest designs for my business. I searched for “${query}”.`.slice(0, STARTUP_CHAT_TEXT_MAX);
+    const written = finderChat.draft.trim();
+    const next = !written ? request : written.includes(request) ? finderChat.draft : `${written}\n\n${request}`;
+    if (next.length <= STARTUP_CHAT_TEXT_MAX) finderChat.setDraft(next);
+    else toast('Your message has no room for this request. Shorten it, then ask again.', 'info');
+    finderAsker.current = document.activeElement as HTMLElement | null;
+    openFinder('gallery');
   };
   /** First run: the hero's prompt starts the conversation, which carries on in the finder. */
   const sendHeroPrompt = () => {
@@ -713,6 +845,8 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
     // The disabled buttons show it; this also stops the Open project menu command, which no button state reaches.
     if (openingRef.current) return;
     openingRef.current = true;
+    // A finder open still waiting on main is this one, or gives way to it.
+    finderAsk.current++;
     // A project or folder named now takes the place of one the system handed over that has waited (lib/folder-handoff);
     // one chosen in a chooser does once it is chosen, so a chooser cancelled leaves the handed one to open.
     if (dir !== undefined) forgetHandedPath();
@@ -796,6 +930,35 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
   // File → Open Recent's project (#4146), opened as its card would. Whether its folder is still there is asked again
   // rather than taken from the cards, which may be older than the menu: a missing one is looked for by Find folder… (#217).
   openRecent.current = (dir: string) => void open(dir, { recent: true });
+  // A recent project the finder found and was asked to open, or one of its matches chosen there (#6720), opened as its
+  // card is, unless another open, a dialog or the editor's outline is in the way.
+  openFromFinder.current = (dir: string, current: () => boolean, chosen = false) => {
+    if (openingRef.current || covered || openDialogs.length) return;
+    // The author's click waiting on main goes first: an answer that asks to open something else after it gives way.
+    if (!chosen && finderChosen.current !== null && finderChosen.current === finderAsk.current) return;
+    const ask = ++finderAsk.current;
+    finderChosen.current = chosen ? ask : null;
+    const stands = () => ask === finderAsk.current && current();
+    // Only a project the list holds now, its folder answering: asked of main as it is now (the cards may be older, or
+    // still loading), so one removed since the answer, or whose folder has gone or stopped answering, is said to be so
+    // rather than opened from an old answer (or looked for with a chooser nobody asked for).
+    void Promise.resolve()
+      .then(() => api.projects.recentChoices())
+      .then(
+        (choices) => {
+          if (finderChosen.current === ask) finderChosen.current = null;
+          if (!stands()) return;
+          const listed = choices.find((r) => r.dir === dir);
+          if (!listed || listed.missing) return toast(t('finder.projects.unavailable'), 'error');
+          if (openingRef.current || coveredNow.current || openDialogs.length) return;
+          void open(dir);
+        },
+        (e: unknown) => {
+          if (finderChosen.current === ask) finderChosen.current = null;
+          if (stands()) toast(`Could not open the project: ${errorText(e)}`, 'error');
+        }
+      );
+  };
   // A folder or file the system handed to the app (#4563), opened as one dropped here is, once nothing is in the way.
   openDropped.current = (dir: string) => {
     if (openingRef.current || covered || openDialogs.length) return false;
@@ -872,9 +1035,12 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
     const card = target instanceof Element ? target.closest<HTMLButtonElement>('.recent-card') : null;
     return card && !card.disabled ? (card.dataset.warm ?? null) : null;
   };
-  const pointAt = (e: PointerEvent<HTMLElement>) => {
-    // A touch has no resting pointer, and a pointer with a button down is dragging, not pointing.
-    if (e.pointerType === 'touch' || e.buttons !== 0) return;
+  // Chromium sends pointermove as the list reappears under the mouse on close, which would restart
+  // the preview we just stopped. A real move also sends mousemove, even when the first delta is zero.
+  const pointAt = (e: MouseEvent<HTMLElement>) => {
+    const event = e.nativeEvent as UIEvent & { sourceCapabilities?: { firesTouchEvents: boolean } | null };
+    // Neither the mouse events synthesized for a tap nor a drag indicate a resting pointer.
+    if (event.sourceCapabilities?.firesTouchEvents || e.buttons !== 0) return;
     intent.current?.pointer(warmCard(e.target), e.clientX, e.clientY);
   };
   // Only focus the keyboard brought: a click's focus comes with the click itself.
@@ -1208,6 +1374,8 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
   const startFrom = async (chooser: typeof WORDPRESS_CHOOSER | typeof WEBSITE_CHOOSER) => {
     if (openingRef.current) return;
     openingRef.current = true;
+    // A finder open still waiting on main is this one, or gives way to it.
+    finderAsk.current++;
     returnFocus.current =
       document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     setOpening(chooser);
@@ -1481,8 +1649,35 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
             </Disclosure>
           )}
         </div>
+        {aiOn && settings && (
+          <button
+            className="welcome-action welcome-offline no-drag"
+            disabled={!!opening}
+            onClick={() =>
+              setState({
+                // Not set up, or Studio One on its way: the setup, where it stands. Set up: Settings, at what is in use.
+                modal: aiRow.setup
+                  ? { kind: 'ai-setup', ...(settings.ai.editorModel ? { step: 'offline' as const } : {}) }
+                  : { kind: 'settings', tab: 'ai', ...(settings.ai.editorModel ? { editorModel: settings.ai.editorModel } : {}) }
+              })
+            }
+          >
+            <Sparkles aria-hidden="true" className="ico" />
+            {/* No live region: the name of the row says it, and progress would be read out at every step. */}
+            <span className="welcome-offline-text">
+              <span className="welcome-offline-line">
+                <span className="label">AI assistant</span> {aiRow.badge && <span className={`badge ${aiRow.tone}`}>{aiRow.badge}</span>}
+              </span>{' '}
+              <span className="sub">{aiRow.detail}</span>
+            </span>
+          </button>
+        )}
+        <button type="button" className="welcome-action no-drag" disabled={!!opening} onClick={() => setState({ modal: { kind: 'help' } })}>
+          <CircleHelp className="ico" aria-hidden="true" />
+          <span className="label">{t('foot.help')}</span>
+        </button>
         {/* Outside the part that scrolls, so Settings stays in its place however much the notices above it say. */}
-        {/* App settings, and the light and dark switch beside it: the app's own things, at the foot, out of the way. */}
+        {/* App settings and the light and dark switch beside it: the app's own things, at the foot. */}
         <footer className="welcome-foot no-drag">
           <button
             className="welcome-action"
@@ -1518,6 +1713,7 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
             after={designsAfter}
             galleryRequest={designsRun}
             onClose={closeThemes}
+            onAskForDesigns={aiOn ? askForDesigns : undefined}
           />
         ) : recents === null || groups === null || shown === null ? null : recents.length === 0 ? (
           // First run leads with the catalogue's designs (#5151): its one action is the way to every design, and a card
@@ -1559,6 +1755,18 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
                   shown={Math.min(firstRunMax, showcase.designs.length)}
                   pending={showcase.pending}
                   disabled={!!opening}
+                />
+              )}
+              {hasShowcase && (showcase.designs.length > 6 || filteringDesigns) && (
+                <WelcomeFilterBar
+                  designs={showcase.designs}
+                  query={welcomeQuery}
+                  category={welcomeCategory}
+                  total={designCount}
+                  disabled={!!opening}
+                  searchRef={welcomeSearchRef}
+                  onQuery={setWelcomeQuery}
+                  onCategory={setWelcomeCategory}
                 />
               )}
               {/* With designs on show the cards are the choice to make and the counted way to the rest ends them, so the
@@ -1633,28 +1841,54 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
             </div>
             {hasShowcase ? (
               <>
-                <WelcomeDesigns
-                  className="hero-designs"
-                  designs={showcase.designs}
-                  ordered={showcase.ordered}
-                  featured={showcase.featured}
-                  fresh={showcase.fresh}
-                  pending={showcase.pending}
-                  max={firstRunMax}
-                  cols={firstRunGrid.cols}
-                  reserve
-                  marks={false}
-                  disabled={!!opening}
-                />
+                <div className="sr-only" role="status">
+                  {filteringDesigns
+                    ? filteredDesigns.length === 0
+                      ? t('designs.noMatches')
+                      : t('designs.matchStatus', { count: filteredDesigns.length })
+                    : ''}
+                </div>
+                {filteringDesigns && filteredDesigns.length === 0 ? (
+                  <div className="welcome-filter-empty">
+                    <p>{t('designs.noMatches')}</p>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        setWelcomeQuery('');
+                        setWelcomeCategory(null);
+                        requestAnimationFrame(() => welcomeSearchRef.current?.focus());
+                      }}
+                    >
+                      {t('designs.showAll')}
+                    </button>
+                  </div>
+                ) : (
+                  <WelcomeDesigns
+                    className="hero-designs"
+                    designs={filteringDesigns ? filteredDesigns : showcase.designs}
+                    ordered={filteringDesigns ? filteredOrdered : showcase.ordered}
+                    featured={filteringDesigns ? undefined : showcase.featured}
+                    activeCategory={welcomeCategory}
+                    totalCount={showcase.designs.length}
+                    fresh={showcase.fresh}
+                    pending={showcase.pending}
+                    max={firstRunMax}
+                    cols={firstRunGrid.cols}
+                    reserve={!filteringDesigns}
+                    marks={false}
+                    disabled={!!opening}
+                  />
+                )}
                 {/* Where the designs end: the way to the rest of them, counted so the few above are never taken for the
-                    lot, and quietly beside it the way to a blank site. */}
+                    lot, and clearly beside it the way to a blank site. */}
                 <div className="hero-designs-foot">
                   {showcase.blank && (
                     <p className="welcome-blank">
-                      {t('hero.blankLead')}
+                      <span>{t('hero.blankLead')}</span>
                       <button
                         type="button"
-                        className="btn btn-sm btn-ghost"
+                        className="btn btn-sm"
                         data-home-return="blank"
                         disabled={!!opening}
                         onClick={(e) => browseDesigns(e, showcase.blank)}
@@ -1664,7 +1898,11 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
                     </p>
                   )}
                   {(() => {
-                    const label = moreLabel(t, knownDesigns, Math.min(firstRunMax, showcase.designs.length));
+                    const label = filteringDesigns
+                      ? designCount > filteredDesigns.length
+                        ? t('designs.browseAll', { count: designCount })
+                        : null
+                      : moreLabel(t, knownDesigns, Math.min(firstRunMax, showcase.designs.length));
                     return (
                       label && (
                         <button
@@ -1678,7 +1916,9 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
                             browseDesigns(
                               e,
                               null,
-                              welcomePicks(showcase.designs, firstRunMax, showcase.featured, showcase.ordered).map((p) => p.design.key)
+                              filteringDesigns
+                                ? undefined
+                                : welcomePicks(showcase.designs, firstRunMax, showcase.featured, showcase.ordered).map((p) => p.design.key)
                             );
                           }}
                         >
@@ -1784,7 +2024,14 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
               className="recent-scroll scroll"
               onScroll={(e) => e.currentTarget.toggleAttribute('data-scrolled', e.currentTarget.scrollTop > 0)}
               onKeyDown={moveBetweenCards}
-              onPointerMove={pointAt}
+              onMouseMove={pointAt}
+              onPointerMove={(e) => {
+                if (e.pointerType === 'pen') pointAt(e);
+              }}
+              onPointerOut={(e) => {
+                // A scroll can take a card away without moving the mouse.
+                if (warmCard(e.target) !== warmCard(e.relatedTarget)) intent.current?.pointer(null);
+              }}
               onPointerLeave={() => intent.current?.pointer(null)}
               onFocus={focusOn}
               onBlur={focusOff}
@@ -1865,10 +2112,10 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
                 {/* A blank site, said as first run says it, so starting from scratch is in sight on every Home. */}
                 {!filtering && showcase.blank && (
                   <p className="welcome-blank">
-                    {t('hero.blankLead')}
+                    <span>{t('hero.blankLead')}</span>
                     <button
                       type="button"
-                      className="btn btn-sm btn-ghost"
+                      className="btn btn-sm"
                       data-home-return="blank"
                       disabled={!!opening}
                       onClick={(e) => browseDesigns(e, showcase.blank)}
@@ -1902,7 +2149,7 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
             >
               <Sparkles aria-hidden="true" />
               {/* Its name, on the strip itself, read down the edge: a bare glyph would leave the finder unfound. */}
-              <span className="welcome-finder-show-label">{t('actions.findDesign')}</span>
+              <span className="welcome-finder-show-label">{t('actions.askAi')}</span>
             </button>
           </Tooltip>
         </div>
@@ -1921,6 +2168,8 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
             over={finderOver}
             opening={!!opening}
             onStart={(design) => !opening && openCreating({ design })}
+            help={helpHere}
+            onOpenProject={(dir) => openFromFinder.current(dir, () => true, true)}
           />
         </Suspense>
       )}
@@ -1996,6 +2245,7 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
         />
       )}
       {modal?.kind === 'settings' && !covered && <SettingsModal />}
+      {modal?.kind === 'ai-setup' && !covered && <AiOnboarding />}
       {modal?.kind === 'help' && !covered && <HelpReader start={modal.ref} here={helpHere} />}
     </div>
   );

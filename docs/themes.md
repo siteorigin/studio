@@ -77,6 +77,14 @@ before any theme names it.
   redesigned copy starts a new project from one of its site kits, carrying the site's details, collections and
   entries, and library over (`src/engine/redesign.ts`), and leaves the old project as it is. A catalogue theme is
   downloaded in the picker first (`installCatalogueChoice`), then offered as either.
+- A theme the site can switch to is shown on the site's own pages first (#6763): Preview on your pages, the picker's
+  primary action, opens the same side-by-side comparison as a theme update (`ThemeCompare` in
+  `src/renderer/src/panels/health/ThemeReleaseCompare.tsx`), one page at a time at a desktop's or a phone's width, with
+  the site's words, pictures and changed styles, labelled Now and If you switch. Main makes both pages from one revision,
+  the switch applied to a copy in memory (`prepareThemeReleasePages` with a `theme.apply`), so nothing of the project
+  changes until Switch to the theme is pressed; Keep closes it with the picker as it was. A page found to break in the
+  other theme holds the switch, there and in the picker, until that page is compared again at that width and works. The
+  picker's own Switch theme stays beside it for when the preview isn't running.
 
 ## The theme contract
 
@@ -189,8 +197,10 @@ links, with the conditions that decide whether they show.
 - Nodes are `element` (`tag`, `children`, and a whole-card `link` or `action`), `text` (a text `tag`, or the choice
   property that sets one, and its words: a binding, or a few words of its own), `rich` (rich text the markup shows
   through `SoRichText`), `link` (`link`, `label`, `appearance`) and `repeat` (once per item of the `list` property,
-  read with `{ "$item": "field" }`, never one inside another). `when` and `unless` take a binding, as `{#if has(x)}`
-  renders it. Bindings are `{ "$prop": "name" }`, `{ "$prop": "object", "field": "name" }` and `{ "$item": "name" }`.
+  read with `{ "$item": "field" }`, never one inside another) and `slot` (where the markup renders one of the section's
+  declared slots, such as `{@render slot_supplement?.()}`: `{ "kind": "slot", "id": "supporting-block", "slot":
+"supplement" }`, read as what the placement puts there, and nothing while it puts nothing). `when` and `unless` take a binding, as
+  `{#if has(x)}` renders it. Bindings are `{ "$prop": "name" }`, `{ "$prop": "object", "field": "name" }` and `{ "$item": "name" }`.
 - An element takes the ID of the part the markup styles on it, so a placement that hides that part at every size
   hides its words in the Markdown too. Other nodes' IDs are free, and unique.
 - Flags say what the markup does that a managed node cannot: `itemHeading` on an item's title the markup renders one
@@ -198,15 +208,18 @@ links, with the conditions that decide whether they show.
   doesn't make one (a step's title on a button); `shownWhenChosen` on an element in a repeat that the page keeps but
   hides until a visitor chooses its item (a tab's panel). `"buttonsOnly": true` beside `root` marks an outline of a
   section's buttons alone, for one the Markdown copies write another way (Foundation's plan comparison, a table).
-- Only a code section without slots, and without a table it shows in full (its rows are written from the property,
-  #3443), declares one. The loader (`outlineProblems` in `src/shared/section-outline.ts`) refuses a release whose
-  outline names an unknown node kind, key, tag, appearance, property or item field, binds words, rich text, a
-  destination or a click to a property of another type, reads an item outside a repeat, or is larger than an outline
-  needs. Leave out styles, pictures, icons, controls (tabs, toggles, filters) and
+- Only a code section without a table it shows in full (its rows are written from the property, #3443) declares one.
+  A section with slots places each of them with one `slot` node, outside any repeat, where its markup renders it. The
+  loader (`outlineProblems` in `src/shared/section-outline.ts`) refuses a release whose outline names an unknown node
+  kind, key, tag, appearance, property or item field, binds words, rich text, a destination or a click to a property
+  of another type, reads an item outside a repeat, places a slot the section doesn't declare, leaves one out, or places
+  one twice or inside a repeat, or is larger than an outline needs. Leave out styles, pictures, icons, controls (tabs, toggles, filters) and
   decoration (a window frame's title, a speaker's initials).
 - `tests/unit/shipped-outlines.test.ts` holds every bundled release's outlines to its markup: every word the markup
   marks for the canvas (`data-so-text`) is in its outline, in order, inside the same parts, read as the markup makes it
-  (a heading, an item of a list, a quote, a link and where it goes), and nothing else is, except what is listed there
+  (a heading, an item of a list, a quote, a link and where it goes), each slot it renders is placed in the same order
+  and inside the same parts (and every slot an outline places, one of its buttons alone included, is rendered once,
+  outside every `{#each}` and snippet), and nothing else is, except what is listed there
   for that release with a reason: decoration left out, unmarked words shown, and words read otherwise. A section with
   no outline needs a reason listed there too.
 - The Markdown copies and the page's heading outline (its review in Project health included) read every first-party

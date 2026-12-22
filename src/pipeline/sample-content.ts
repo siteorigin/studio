@@ -1,34 +1,71 @@
 /**
  * Sample content the published site still shows (#1640), for Project health to name: a placed component's defaults its
  * design marks as sample content (shared/sample-defaults.ts), a basic element's words as it was inserted
- * (shared/element-stubs.ts), the Business starter's own copy and photos, and each collection entry its kit made that is
- * still as it made it (shared/starter-entries.ts, #6443). Each finding leads to the field, element or entry that holds it,
- * and the author can keep one as it is: that value at that place stops being named, and nothing else does
+ * (shared/element-stubs.ts), the starter's own copy (in its sections' fields and in its own text and buttons, on its
+ * pages and in its collections' layouts, #6939) and photos, and each collection entry its kit made that still holds any
+ * of what the kit wrote (shared/starter-entries.ts, #6443, #6931). Each finding leads to the field, element or entry that holds it,
+ * and the author can keep one as it is: that value at that place (or that entry) stops being named, and nothing else does
  * (withoutKeptSamples). Only what the published site shows counts: drafts, values a list's collection fills
  * in, words the site leaves out (a button with nowhere to go, text a section shows only in another
  * state), and fields only code reads, whose markup decides, are left out. The sample contact details and images not
  * chosen yet are reviewed elsewhere, so none of these names them.
  */
-import type { ComponentDefinition, InstanceNode, NodeTree, OwnerRef, ProjectState, PropSchema } from '@shared/types';
+import type {
+  Collection,
+  ComponentDefinition,
+  EntryDoc,
+  GraphNode,
+  InstanceNode,
+  NodeTree,
+  OwnerRef,
+  ProjectState,
+  PropSchema
+} from '@shared/types';
 import { isBinding } from '@shared/types';
-import { hiddenInTree, renderedContentKnown, treeParents, type RenderedContent } from '@generator/checks';
+import {
+  archiveLayout,
+  codePartsHidden,
+  entryArticle,
+  hiddenInTree,
+  renderedContentKnown,
+  shownWords,
+  treeParents,
+  type RenderedContent,
+  type Visit
+} from '@generator/checks';
+import type { LoopPlace } from '@generator/collection-loops';
+import { prepareLoops } from '@generator/prepare-loops';
 import { tableOccurrencesIn } from '@generator/table-content';
 import { teaserFields } from '@shared/page-teasers';
 import { resolveLink } from '@generator/index';
 import { kitStarterCopy, type StarterAsset } from '@catalogue/starters';
 import { findTheme, listThemes } from '@catalogue/index';
 import { sampleAssetId } from '@engine/theme-content';
+import { rendersAsShipped } from '@engine/shipped-copy';
 import { ELEMENT_STUBS } from '@shared/element-stubs';
 import { holdsSampleContact } from '@shared/sample-contact';
 import { richTextToPlain, toRichText } from '@shared/richtext';
 import { stableHash } from '@shared/ids';
 import { allTrees } from '@engine/tree';
 import { entryKeptFiles } from '@engine/published-files';
-import { entryNoun, inSentence, orderedEntries, siteEntries } from '@shared/collections';
-import { isUntouchedStarterEntry } from '@shared/starter-entries';
+import { archivePages } from '@shared/archives';
+import { collectionHasBody, entryNoun, hasDetailPages, inSentence, isDraftEntry, orderedEntries, siteEntries } from '@shared/collections';
+import {
+  customField,
+  type EntryPiece,
+  isStarterEntry,
+  isUntouchedStarterEntry,
+  type OwnEntryField,
+  ownPieces,
+  shownPieces,
+  shownValue,
+  starterPieces
+} from '@shared/starter-entries';
 import { showsPart } from '@shared/page-shell';
+import { pageProtected } from '@shared/route-protection';
 import { isBackgroundPath } from '@engine/image-uses';
 import type { Diagnostic, SampleNaming } from './validate';
+import type { EntryFieldPlace, SampleEntryField } from '@shared/api';
 import type { CheckedTree, Keeper } from '@engine/validation-cache';
 import { cellWords } from '@shared/table-cells';
 import { samplePricesOf } from '@shared/sample-prices';
@@ -37,7 +74,7 @@ import { COPYRIGHT_PROP, TAGLINE_PROP, fillSiteName } from '@shared/site-name';
 /**
  * The codes of these findings: a design's sample default, an element's first words, the Business starter's copy and
  * photos, a sample photo's description left on a picture of the author's, a price the AI made up as a placeholder, and
- * an entry of the starter's collections nobody has changed.
+ * an entry of the starter's collections, as the starter made it or with some of that left.
  */
 export const SAMPLE_CODES: ReadonlySet<string> = new Set([
   'SAMPLE_DEFAULT',
@@ -144,6 +181,10 @@ const naming = (what: string, words?: string, photo?: string): SampleNaming => (
   ...(photo ? { photo } : {})
 });
 
+/** Names as a sentence lists them: "Scope", "Scope and Best for", "Scope, Best for and Timescale". */
+const listed = (names: readonly string[]) =>
+  names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : (names[0] ?? '');
+
 /** "Hero’s", "Contact details’". */
 const whose = (name: string) => (/s$/i.test(name.trim()) ? `${name}’` : `${name}’s`);
 
@@ -171,6 +212,8 @@ const NAME = 'Starter-Site-Name-9d41';
 interface CopyLookup {
   fields: Map<string, string[]>;
   byProp: Map<string, string[]>;
+  /** The words of the text and of the buttons it writes as elements of its own (elementWords), `{siteName}` for the site's name. */
+  elements: Record<'text' | 'link', ReadonlySet<string>>;
   descriptions: string[];
   /**
    * The shared footer's copyright lines that add the kit's sample words to the holder (#6243), such as "© {year}
@@ -240,7 +283,7 @@ export function isStarterTagline(state: ProjectState, value: unknown): boolean {
   const { copy, made } = siteCopy(state);
   if (!copy || !made || typeof value !== 'string' || !value.trim()) return false;
   // Said with other spacing or line breaks, a tagline still follows the description (taglinePlacements' rule).
-  const description = shortWords(copy.siteDescription.split(NAME).join(made));
+  const description = shortWords(fillSiteName(copy.siteDescription.split(NAME).join('{siteName}'), made));
   return isStarterCopy(copy.fields.get(`shell.footer|${TAGLINE_PROP}|`), value, [made]) && shortWords(value) !== description;
 }
 
@@ -281,9 +324,16 @@ function starterCopy(kit: { theme: string; kit: string }): CopyLookup | null {
             for (const [field, x] of Object.entries(it)) field !== 'id' && add(componentId, `${prop}|${field}`, x);
         else add(componentId, `${prop}|`, v);
       }
+    const elements = { text: new Set<string>(), link: new Set<string>() };
+    for (const n of made.elements) {
+      const words = elementWords(n)?.split(NAME).join('{siteName}');
+      // A divider's mark, or the site's name alone, is nothing to write over.
+      if (words && /[\p{L}\p{N}]/u.test(words.split('{siteName}').join(''))) elements[n.kind].add(words);
+    }
     const lookup = {
       fields,
       byProp,
+      elements,
       descriptions: made.descriptions.map(stableJson),
       copyright,
       siteDescription: made.siteDescription
@@ -294,6 +344,75 @@ function starterCopy(kit: { theme: string; kit: string }): CopyLookup | null {
     // Its theme not loaded yet, say: read again next time.
     return null;
   }
+}
+
+/** The words a text or button element holds itself, on one line whatever its formatting; undefined for any it is bound to. */
+function elementWords(n: GraphNode | undefined): string | undefined {
+  const v: unknown = n?.kind === 'text' ? n.text : n?.kind === 'link' ? n.label : undefined;
+  if (v === undefined || isBinding(v)) return undefined;
+  return shortWords(n?.kind === 'text' && n.rich && typeof v === 'string' ? richTextToPlain(toRichText(v)) : wordsOf(v));
+}
+
+/** The text and button elements of a tree that say what the kit wrote in one (#6939), with the site's name as one of `names`. */
+function kitElements(tree: NodeTree, copy: CopyLookup | null, names: readonly string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!copy) return out;
+  // Formatting can part the name from the full stop after it, which then keeps its own.
+  const filled = (written: ReadonlySet<string>) =>
+    new Set(
+      [...written].flatMap((t) =>
+        t.includes('{siteName}') ? names.flatMap((n) => [fillSiteName(t, n), t.split('{siteName}').join(n)].map(shortWords)) : [t]
+      )
+    );
+  const said = { text: filled(copy.elements.text), link: filled(copy.elements.link) };
+  for (const [id, n] of Object.entries(tree.nodes)) {
+    const words = elementWords(n);
+    if (words && (n.kind === 'text' || n.kind === 'link') && said[n.kind].has(words)) out.set(id, words);
+  }
+  return out;
+}
+
+/**
+ * Which of `wanted`, text and button elements of `t`, the website shows on some page, each with the entry whose page
+ * shows it in a collection's entry layout. A layout is read as its published entries or archive pages fill it, since an
+ * entry decides a layout's conditions and whether a button it links goes anywhere, and a list of entries by its rows.
+ * Read until each has been seen, and only where those not seen yet are.
+ */
+function shownElements(live: ProjectState, { owner, tree }: CheckedTree, wanted: ReadonlySet<string>): Map<string, string | undefined> {
+  const shown = new Map<string, string | undefined>();
+  const parents = treeParents(tree);
+  const read = (filled: NodeTree, place: LoopPlace) => {
+    const needed = new Set<string>();
+    for (const id of wanted)
+      if (!shown.has(id)) for (let at: string | null | undefined = id; at && !needed.has(at); at = parents.get(at)) needed.add(at);
+    // Only the lists of entries around them are worked out. The rest stays, since a feed may leave out what one above it lists.
+    const nodes = Object.fromEntries(Object.entries(filled.nodes).filter(([id, n]) => n.kind !== 'repeat' || needed.has(id)));
+    const { tree: ready, loops } = prepareLoops(live, { rootIds: filled.rootIds, nodes }, { state: live, ...place });
+    const { entry, archive } = place;
+    const prune: Visit['prune'] = (n, _scope, _reportId, def) => !def && !needed.has(n.id);
+    for (const id of shownWords(live, ready, { loops, prune, ...(entry && { entry }), ...(archive && { archive }) }))
+      if (wanted.has(id) && !shown.has(id)) shown.set(id, entry?.entryId);
+    return loops.size;
+  };
+  if (owner.kind === 'template') {
+    for (const { collection, entry } of siteEntries(live)) {
+      if (collection.settings.id !== owner.id || isDraftEntry(entry)) continue;
+      read(entryArticle(live, collection, entry, { body: true }), { entry: { collectionId: owner.id, entryId: entry.id } });
+      if (shown.size === wanted.size) break;
+    }
+  } else if (owner.kind === 'archive') {
+    const layout = archiveLayout(live, owner.id);
+    for (const { collectionId, entryIds } of layout ? archivePages(live) : []) {
+      if (collectionId !== owner.id) continue;
+      // With no list of entries left to read, the layout shows the same on every archive page.
+      if (!read(layout!, { archive: { collectionId, entryIds } }) || shown.size === wanted.size) break;
+    }
+  } else {
+    // A password protected page lists a protected collection's entries too, as it is written (generatePage).
+    const locked = owner.kind === 'page' && pageProtected(live, own(live.pages, owner.id));
+    read(tree, locked ? { private: true } : {});
+  }
+  return shown;
 }
 
 /** Every installed theme's sample pictures, as the assets a project gets for them. */
@@ -406,6 +525,78 @@ interface ShownRow {
   prop: string;
   itemId: string;
   fields: Array<{ field: string; value: unknown; words: string }>;
+  /** Other fields of it the page shows, which its section's markup does not mark (MENU_UNMARKED). */
+  unmarked: Array<{ field: string; words: string }>;
+}
+
+/**
+ * The words a price list's item shows that Foundation's release does not mark for typing over, each with the part that
+ * holds it: its category, as the heading over its group, and its badges. SiteOrigin Studio vouches for its own release,
+ * only while the section renders exactly as the app ships it.
+ */
+const MENU_UNMARKED: Readonly<Record<string, string>> = { category: 'category', tags: 'item' };
+
+/** How many words make a sample item's text its own: fewer ("Full service", "Monday to Friday, 9am – 5pm") is anyone's. */
+const DISTINCTIVE_WORDS = 6;
+
+const WORDS = new Intl.Segmenter('en', { granularity: 'word' });
+
+/**
+ * Whether words are long enough that a site would not have the same by chance, in a language that puts no spaces between
+ * them too. Figures are no words.
+ */
+const distinctive = (words: string) => {
+  let n = 0;
+  for (const s of WORDS.segment(words)) if (s.isWordLike && /\p{L}/u.test(s.segment) && ++n >= DISTINCTIVE_WORDS) return true;
+  return false;
+};
+
+/** Whether words end as a question, which as a title any answer can follow. */
+const isQuestion = (words: string) => /[?？؟]$/.test(words);
+
+/** A list's item as its design compares it: each field it has, or that field's default, and never its ID. */
+const itemShape = (schema: Extract<PropSchema, { type: 'list' }>, it: unknown): string =>
+  it && typeof it === 'object'
+    ? stableJson(
+        Object.fromEntries(
+          Object.entries(schema.fields).map(([k, f]) => [k, Object.hasOwn(it, k) ? (it as Record<string, unknown>)[k] : f.default])
+        )
+      )
+    : '';
+
+/**
+ * What an item written over in part still shows of the sample items its list starts with (#6851): the text of one long
+ * enough to be that sample's own, and with it whatever else the item has the same as that sample, such as its price. An
+ * item with no such text left is the author's, whatever short values it shares (#3153), and so is one that keeps only a
+ * question (an FAQ's "Do you work outside the local area?"), which any answer can follow. The telling text comes first.
+ * Fields another finding has `named` tell of their sample as any do, and are not listed again.
+ */
+function sampleLeft(
+  schema: Extract<PropSchema, { type: 'list' }>,
+  row: ShownRow,
+  named: ReadonlySet<string>
+): Array<{ field: string; words: string }> {
+  const marked = row.fields.map(({ field, words }) => ({ field, words: shortWords(words) }));
+  const shown = [...marked, ...row.unmarked.map(({ field, words }) => ({ field, words: shortWords(words) }))];
+  const tells = ({ field, words }: { field: string; words: string }) =>
+    distinctive(words) && !(field === schema.titleField && isQuestion(words));
+  const left = new Set<string>();
+  const telling = new Set<string>();
+  for (const it of Array.isArray(schema.default) ? schema.default : []) {
+    const starts = (field: string) => {
+      const v = own(it as Record<string, unknown>, field);
+      return shortWords(wordsOf(v === undefined ? own(schema.fields, field)?.default : v));
+    };
+    const same = new Set(shown.filter((f) => f.words === starts(f.field)).map((f) => f.field));
+    const told = marked.filter((f) => same.has(f.field) && tells(f));
+    if (!told.length) continue;
+    for (const f of told) telling.add(f.field);
+    for (const f of same) left.add(f);
+  }
+  const rest = (fields: typeof shown) => fields.filter((f) => left.has(f.field) && !named.has(f.field));
+  // One of the fields its markup marks leads, so words it does not mark are never listed by themselves.
+  if (!rest(marked).length) return [];
+  return [...rest(shown).filter((f) => telling.has(f.field)), ...rest(shown).filter((f) => !telling.has(f.field))];
 }
 
 const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
@@ -419,15 +610,33 @@ function treeFindings(
   t: CheckedTree,
   copy: CopyLookup | null,
   names: readonly string[],
-  photos: Map<string, StarterAsset>
+  photos: Map<string, StarterAsset>,
+  keep: Keeper
 ): Diagnostic[] {
   const { owner, tree, label } = t;
   const out: Diagnostic[] = [];
   const parents = treeParents(tree);
-  const found = (code: string, message: string, nodeId: string, at: SamplePlace, value: unknown, sample: SampleNaming) => {
+  const found = (
+    code: string,
+    message: string,
+    nodeId: string,
+    at: SamplePlace,
+    value: unknown,
+    sample: SampleNaming,
+    entryId?: string
+  ) => {
     // What the site hides at every size, its own styles or a container's around it, shows nothing to replace.
     if (!hiddenInTree(tree, nodeId, parents))
-      out.push({ severity: 'warning', code, message: `${label}: ${message}`, owner, nodeId, site: siteOf(at, value), sample });
+      out.push({
+        severity: 'warning',
+        code,
+        message: `${label}: ${message}`,
+        owner,
+        nodeId,
+        site: siteOf(at, value),
+        ...(entryId ? { entryId } : {}),
+        sample
+      });
   };
   const placed = (nodeId: string) => {
     const n = own(tree.nodes, nodeId);
@@ -451,16 +660,31 @@ function treeFindings(
     (owner.kind === 'shell' &&
       live.site.pageOrder.some((id) => Object.hasOwn(live.pages, id) && showsPart(live.pages[id], owner.id as 'header' | 'footer')));
 
+  const kit = kitElements(tree, copy, names);
+  const wanted = new Set(kit.keys());
+  // Reading a layout can take every entry's page: what it shows is kept while only pages' own content changes.
+  const layout = owner.kind === 'template' || owner.kind === 'archive';
+  const shown = !kit.size
+    ? new Map<string, string | undefined>()
+    : layout
+      ? keep.shared(`sample-elements:${owner.kind}:${owner.id}`, () => shownElements(live, t, wanted))
+      : shownElements(live, t, wanted);
+  const said = new Set<string>();
+
   for (const c of content) {
     if (c.kind !== 'text' || c.computed) continue;
     if (c.source?.kind === 'node') {
-      stub(c);
+      if (kit.has(c.nodeId)) kitElement(c.nodeId);
+      else stub(c);
       continue;
     }
-    if (c.source?.kind !== 'prop' || !known.has(c)) continue;
+    if (c.source?.kind !== 'prop') continue;
     const { prop, itemId, field } = c.source;
     const p = placed(c.nodeId);
     const schema = own(p?.def.properties, prop);
+    const part =
+      p?.contract === 'pricing.menu' && prop === 'items' && itemId !== undefined && !known.has(c) ? own(MENU_UNMARKED, field) : undefined;
+    if (!known.has(c) && !(p && part && rendersAsShipped(p.def) && !codePartsHidden(p.def, p.n, [part], itemId))) continue;
     if (!p || !schema || isBinding(stored(p.n, schema, prop))) continue;
     const words = wordsOf(c.value);
     if (!words.trim() || (reviewed && holdsSampleContact(words))) continue;
@@ -476,8 +700,9 @@ function treeFindings(
           : (own(schema.fields, field) as { default?: unknown } | undefined)?.default;
       if (schema.pageTeaser && teaserFields(schema.pageTeaser).some(([f]) => f === field) && !wordsOf(ownValue).trim()) continue;
       const key = JSON.stringify([c.nodeId, prop, itemId]);
-      const row = rows.get(key) ?? { nodeId: c.nodeId, prop, itemId, fields: [] };
-      row.fields.push({ field, value: c.value, words });
+      const row = rows.get(key) ?? { nodeId: c.nodeId, prop, itemId, fields: [], unmarked: [] };
+      if (part) row.unmarked.push({ field, words });
+      else row.fields.push({ field, value: c.value, words });
       rows.set(key, row);
       continue;
     }
@@ -526,8 +751,12 @@ function treeFindings(
       );
   }
 
+  // Then what only a page's own entries show: a row's words, or a button an entry links.
+  for (const id of kit.keys()) kitElement(id, true);
+
   // Each list item shown: one of the items a sample list starts with (one finding for the item), or else each field
-  // of it that is the starter's copy, or a new item's sample text.
+  // of it that is the starter's copy, or a new item's sample text, and then what is left of a sample item written over
+  // in part (one finding for all of it).
   const seeded = new Map<string, Set<string>>();
   const seededRows = (nodeId: string, prop: string, schema: Extract<PropSchema, { type: 'list' }>, list: unknown[]): Set<string> => {
     const key = JSON.stringify([nodeId, prop]);
@@ -536,14 +765,7 @@ function treeFindings(
     // The items a placement's copy starts with get IDs of their own, so an item is one of them by what it holds. Each
     // default item is taken by one item alone, the same one however the list is ordered: two copies of it, where it
     // starts with one, are one sample and one copy.
-    const shape = (it: unknown) =>
-      it && typeof it === 'object'
-        ? stableJson(
-            Object.fromEntries(
-              Object.entries(schema.fields).map(([k, f]) => [k, Object.hasOwn(it, k) ? (it as Record<string, unknown>)[k] : f.default])
-            )
-          )
-        : '';
+    const shape = (it: unknown) => itemShape(schema, it);
     const left = new Map<string, number>();
     for (const it of Array.isArray(schema.default) ? schema.default : []) left.set(shape(it), (left.get(shape(it)) ?? 0) + 1);
     const ids = new Set<string>();
@@ -558,13 +780,21 @@ function treeFindings(
     seeded.set(key, ids);
     return ids;
   };
+  const starts = new Map<object, Set<string>>();
+  const startShapes = (schema: Extract<PropSchema, { type: 'list' }>): Set<string> => {
+    let shapes = starts.get(schema);
+    if (!shapes)
+      starts.set(schema, (shapes = new Set((Array.isArray(schema.default) ? schema.default : []).map((it) => itemShape(schema, it)))));
+    return shapes;
+  };
   for (const row of rows.values()) {
     const p = placed(row.nodeId)!;
     const schema = p.def.properties[row.prop] as Extract<PropSchema, { type: 'list' }>;
     const list = stored(p.n, schema, row.prop);
     if (!Array.isArray(list)) continue;
     const index = list.findIndex((it) => !!it && typeof it === 'object' && (it as { id?: unknown }).id === row.itemId);
-    if (index < 0) continue;
+    // An item showing only words its markup does not mark has no field of its own to lead to.
+    if (index < 0 || !row.fields.length) continue;
     const item = `${schema.itemLabel?.trim() || 'Item'} ${index + 1} of ${whose(p.def.name)} ${schema.label}`;
     // Within its section: "Card 2", or "Logos item 2" for a list whose items have no name of their own.
     const itemShort = schema.itemLabel?.trim() ? `${schema.itemLabel.trim()} ${index + 1}` : `${schema.label} item ${index + 1}`;
@@ -614,7 +844,9 @@ function treeFindings(
     const stillNew =
       !Object.keys(schema.fields).some(sampleWords) ||
       row.fields.some((f) => sampleWords(f.field) && same(f.value, own(schema.fields, f.field)!.default));
+    const named = new Set<string>();
     for (const f of row.fields) {
+      const before = out.length;
       const fs = own(schema.fields, f.field);
       const name = `${item} → ${fs?.label ?? f.field}`;
       const short = naming(`${itemShort} → ${fs?.label ?? f.field}`, f.words);
@@ -638,7 +870,24 @@ function treeFindings(
           f.value,
           short
         );
+      if (out.length > before) named.add(f.field);
     }
+    // A second copy of a whole sample item is the author's (seededRows).
+    if (!schema.sampleDefault || startShapes(schema).has(itemShape(schema, list[index]))) continue;
+    const [first, ...also] = sampleLeft(schema, row, named).map((f) => ({ ...f, label: own(schema.fields, f.field)?.label ?? f.field }));
+    if (!first) continue;
+    const said = [first, ...also].map((f) => `${f.label} ${quoted(f.words)}`);
+    found(
+      'SAMPLE_DEFAULT',
+      `${item} still shows sample ${also.length ? 'details' : 'text'} its design starts with: ${listed(said)}. Write your own, remove it, or keep it as it is.`,
+      row.nodeId,
+      at(first.field),
+      Object.fromEntries([first, ...also].map((f) => [f.field, f.words])),
+      {
+        ...naming(`${itemShort} → ${first.label}`, first.words),
+        ...(also.length ? { also: also.map((f) => ({ label: f.label, words: f.words })) } : {})
+      }
+    );
   }
 
   // A table its design starts with, every cell and column as it was: each table the tree shows in full (the table
@@ -763,6 +1012,39 @@ function treeFindings(
     );
   }
 
+  /**
+   * A text or button element that still says what the kit wrote in it, named once. The export's review of sample contact
+   * details reads no list of entries, so one only a row shows (`inRows`) is named here.
+   */
+  function kitElement(nodeId: string, inRows = false) {
+    const n = own(tree.nodes, nodeId);
+    const words = kit.get(nodeId);
+    if (!n || !words || !shown.has(nodeId) || said.has(nodeId)) return;
+    said.add(nodeId);
+    if (reviewed && !inRows && holdsSampleContact(words)) return;
+    const [where, what] =
+      n.kind === 'link'
+        ? n.appearance === 'link' || n.appearance === 'plain'
+          ? ['a link', 'Link']
+          : ['a button', 'Button']
+        : n.kind === 'text' && n.rich
+          ? ['a text block', 'Text block']
+          : n.kind === 'text' && typeof n.tag === 'string' && HEADING_TAGS.has(n.tag)
+            ? ['a heading', 'Heading']
+            : n.kind === 'text' && n.tag === 'p'
+              ? ['a paragraph', 'Paragraph']
+              : ['a line of text', 'Text'];
+    found(
+      'SAMPLE_STARTER_COPY',
+      `${where} still shows sample text, ${quoted(words)}. Write your own, or keep it as it is.`,
+      nodeId,
+      { kind: 'element', nodeId },
+      words,
+      naming(what, words),
+      shown.get(nodeId)
+    );
+  }
+
   /** A basic element still showing the words it was inserted with, in the shape it was inserted as. */
   function stub(c: RenderedContent) {
     const n = own(tree.nodes, c.nodeId);
@@ -798,10 +1080,119 @@ function treeFindings(
   }
 }
 
+/** A field of an entry that may hold the kit's words or pictures. */
+interface EntryField {
+  /** The name its pieces are marked under. */
+  mark: string;
+  label: string;
+  place: Pick<EntryFieldPlace, 'field' | 'value'>;
+  pieces: EntryPiece[];
+  /** Whether it holds nothing but its collection's own default. */
+  preset: boolean;
+  /** Whether a piece is a list row's title, which as a question any answer can follow. */
+  titles: (p: EntryPiece) => boolean;
+}
+
+/** The entry's fields of words and pictures that its form shows, in the form's order: its own, then its collection's. */
+function entryFields(collection: Collection, entry: EntryDoc): EntryField[] {
+  const ours = (field: OwnEntryField, label: string): EntryField => ({
+    mark: field,
+    label,
+    place: { field },
+    pieces: ownPieces(entry, field),
+    preset: false,
+    titles: () => false
+  });
+  const theirs = Object.entries(collection.settings.fields ?? {}).flatMap(([name, schema]): EntryField[] => {
+    if (!schema || !['string', 'richtext', 'number', 'image', 'gallery', 'list'].includes(schema.type)) return [];
+    // One cleared shows its collection's default, which can be the very words the kit wrote.
+    const value = shownValue(entry, name, schema);
+    const pieces = shownPieces(entry, name, schema).filter((p) => {
+      if (schema.type !== 'list') return true;
+      const cell = own(schema.fields, p.row?.cell);
+      return !!cell && ['string', 'richtext', 'number', 'image'].includes(cell.type);
+    });
+    return [
+      {
+        mark: customField(name),
+        label: schema.label,
+        place: { field: 'body', value: name },
+        pieces,
+        preset: same(value, schema.default),
+        titles: (p) => schema.type === 'list' && !!p.row && p.row.cell === schema.titleField
+      }
+    ];
+  });
+  return [
+    ours('title', 'Title'),
+    ours('excerpt', 'Excerpt'),
+    ours('featuredImage', 'Featured image'),
+    ...theirs,
+    ...(collectionHasBody(collection.settings) ? [ours('body', 'Text')] : []),
+    // Search settings belong to an entry's own page.
+    ...(hasDetailPages(collection.settings)
+      ? [
+          ours('seoTitle', 'Search title'),
+          ours('seoDescription', 'Search description'),
+          ours('socialTitle', 'Sharing title'),
+          ours('socialDescription', 'Sharing description'),
+          ours('socialImage', 'Sharing image')
+        ]
+      : [])
+  ];
+}
+
 /**
- * The collection entries the site's kit made that the website still includes as it made them (#6443): each one out of
- * drafts with a page of its own, or with files its own fields keep on the website though nothing shows it. One finding
- * for each, whatever it holds, since a layout's own findings say nothing of the entries it shows.
+ * The fields of an entry written over in part that still hold what the kit gave them (#6931): those with words long
+ * enough to be the kit's own, or one of its photos, and with them each short field left as the kit wrote it, such as a
+ * timescale. An entry with no such words or photos left is the author's, whatever short values it shares. The telling
+ * fields come first. For an entry with no page of its own (`unseen`), only the photos its galleries and lists keep on
+ * the website count.
+ */
+function starterLeft(live: ProjectState, collection: Collection, entry: EntryDoc, unseen: boolean): SampleEntryField[] {
+  const written = starterPieces(live, entry.id);
+  // A picture the kit chose, while its file is still the kit's: one the author picked to replace it has its own name.
+  const photo = (id: string) => {
+    const asset = own(live.assets.assets, id);
+    return asset?.kind === 'image' && !asset.originalName;
+  };
+  const telling: SampleEntryField[] = [];
+  const rest: SampleEntryField[] = [];
+  for (const f of entryFields(collection, entry)) {
+    const kits = (p: EntryPiece | undefined) => !!p && (p.kind !== 'picture' || photo(p.value)) && written(f.mark, p);
+    // A picture's alt text goes with the kit's photo while it stays: one replaced can leave it behind.
+    const shown = f.pieces.filter((p, i) => !(p.kind === 'alt' && kits(f.pieces[i - 1])));
+    const left = shown.filter(kits);
+    const tells = shown.find((p) => {
+      if (p.kind === 'picture') return kits(p) && (!unseen || !!p.row);
+      if (unseen) return false;
+      const says = (words: string) => distinctive(words) && !(p.kind === 'words' && f.titles(p) && isQuestion(words));
+      if (kits(p)) return says(p.value);
+      // A text rewritten in part still tells by a line of it long enough to be the kit's own.
+      return !!p.lines?.some((value) => says(value) && written(f.mark, { ...p, value }));
+    });
+    // A short field rides along only while all it says is the kit's, and its own rather than its collection's default.
+    if (!tells && (unseen || !left.length || left.length < shown.length || f.preset)) continue;
+    const p = tells ?? left[0];
+    (tells ? telling : rest).push({
+      label: p.kind === 'alt' ? `${f.label} alt text` : f.label,
+      at: {
+        ...f.place,
+        ...(p.row ? { row: p.row } : {}),
+        ...(p.text && !f.place.value ? { text: p.text } : {}),
+        ...(p.picture && !f.place.value ? { picture: p.picture } : {}),
+        ...(p.kind === 'alt' ? { control: 'alt' as const } : p.kind === 'picture' && !p.picture ? { control: 'replace' as const } : {})
+      }
+    });
+  }
+  return telling.length ? [...telling, ...rest] : [];
+}
+
+/**
+ * The collection entries the site's kit made that the website still includes with any of what it wrote (#6443, #6931):
+ * each one out of drafts with a page of its own, or with files its own fields keep on the website though nothing shows
+ * it. One finding for each, whatever it holds, since a layout's own findings say nothing of the entries it shows: one
+ * nobody has changed as a whole, and one written over in part by the fields that are left.
  */
 function entryFindings(live: ProjectState): Diagnostic[] {
   if (!live.manifest.starterEntries) return [];
@@ -810,24 +1201,40 @@ function entryFindings(live: ProjectState): Diagnostic[] {
   for (const collection of Object.values(live.collections ?? {})) {
     if (!collection?.settings || !collection.entries || typeof collection.entries !== 'object') continue;
     for (const entry of orderedEntries(collection)) {
-      if (!isUntouchedStarterEntry(live, entry)) continue;
-      const unseen = !paged.has(entry.id);
-      if (unseen && !entryKeptFiles(live, collection, entry).size) continue;
-      const noun = entryNoun(collection);
-      out.push({
-        severity: 'warning',
-        code: 'SAMPLE_STARTER_ENTRY',
-        message: `${collection.settings.name}: ${quoted(entry.title)} is still a sample ${inSentence(noun)} from the starter${
-          unseen ? ', and the website includes its files though it has no page of its own' : ''
-        }. Write your own, delete it or move it to drafts, or keep it as it is.`,
-        owner: { kind: 'entry', id: entry.id },
-        // Known by its ID alone: one kept stays kept when a picture replaced everywhere, say, rewrites it.
-        site: siteOf({ kind: 'entry', collectionId: collection.settings.id, entryId: entry.id }, entry.id),
-        sample: naming(noun, entry.title)
-      });
+      if (!isStarterEntry(live, entry.id)) continue;
+      try {
+        const found = entryFinding(live, collection, entry, !paged.has(entry.id));
+        if (found) out.push(found);
+      } catch {
+        // One damaged by hand hides none of the others.
+      }
     }
   }
   return out;
+}
+
+/** The finding for one of the kit's entries, `unseen` when it has no page of its own; null when it is the author's now. */
+function entryFinding(live: ProjectState, collection: Collection, entry: EntryDoc, unseen: boolean): Diagnostic | null {
+  if (unseen && !entryKeptFiles(live, collection, entry).size) return null;
+  const untouched = isUntouchedStarterEntry(live, entry);
+  const fields = untouched ? [] : starterLeft(live, collection, entry, unseen);
+  if (!untouched && !fields.length) return null;
+  const noun = entryNoun(collection);
+  return {
+    severity: 'warning',
+    code: 'SAMPLE_STARTER_ENTRY',
+    message: `${collection.settings.name}: ${quoted(entry.title)} ${
+      untouched
+        ? `is still a sample ${inSentence(noun)} from the starter`
+        : `still has the starter’s sample content in ${listed(fields.map((f) => f.label))}`
+    }${unseen ? ', and the website includes its files though it has no page of its own' : ''}. ${
+      untouched ? 'Write your own, delete it or move it to drafts' : 'Replace that with your own'
+    }, or keep it as it is.`,
+    owner: { kind: 'entry', id: entry.id },
+    // Known by its ID alone: one kept stays kept as it is written over, or when a picture replaced everywhere rewrites it.
+    site: siteOf({ kind: 'entry', collectionId: collection.settings.id, entryId: entry.id }, entry.id),
+    sample: { ...naming(noun, entry.title), ...(fields.length ? { fields } : {}) }
+  };
 }
 
 /**
@@ -842,7 +1249,7 @@ export function sampleContentDiagnostics(
   trees: ReadonlyArray<{ owner: OwnerRef; tree: NodeTree; label: string }>,
   keep: Keeper
 ): Diagnostic[] {
-  // Only a site the Business starter made holds its copy; in any other, the same words are the author's own. Its copy
+  // Only a site made from a kit holds that kit's copy; in any other, the same words are the author's own. Its copy
   // may name the site as the starter wrote it or by the site's name now: a rebrand that only swaps the name leaves the
   // sample sentence, and the export records the current name as the starter's once the old one is gone (#6375).
   const { copy, made } = siteCopy(state);
@@ -852,7 +1259,7 @@ export function sampleContentDiagnostics(
   for (const t of trees) {
     let found: Diagnostic[] = [];
     try {
-      found = keep.tree(t, 'sample-content', () => treeFindings(live, t, copy, names, photos));
+      found = keep.tree(t, 'sample-content', () => treeFindings(live, t, copy, names, photos, keep));
     } catch {
       /* the structural checks say what is wrong with it */
     }

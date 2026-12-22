@@ -11,7 +11,7 @@ import { _electron as electron } from 'playwright';
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { showRightPanel } from '../harness.mjs';
+import { showRightPanel, showStylesSection } from '../harness.mjs';
 
 if (process.env.DESIGN_CAPTURE !== '1') {
   console.log('site styles capture: set DESIGN_CAPTURE=1 to run');
@@ -24,10 +24,20 @@ mkdirSync(OUT, { recursive: true });
 const WORK = realpathSync(mkdtempSync(join(tmpdir(), 'so-design-styles-')));
 const THEMES = ['light', 'dark'];
 const PANEL = '#dock-panel-styles';
-// The scroller shown: each of Site styles' tabs scrolls on its own, and only the chosen one is drawn.
-const SCROLLER = `${PANEL} .panel-body:not([hidden])`;
-const TABS = ['Basics', 'Colors', 'Text', 'Buttons', 'Layout', 'Motion', 'Yours'];
-const tabOf = (name) => win.locator(`${PANEL} :is(.insp-jump button, [role="tab"])`, { hasText: new RegExp(`^${name}$`) });
+// The scroller shown: the list of kinds of style, or the one section open, each scrolling on its own (#6719).
+const SCROLLER = `${PANEL} :is(.ss-sections:not([hidden]), .ss-section:not([hidden]) > .panel-body)`;
+const TABS = ['Basics', 'Colors', 'Text', 'Elements', 'Buttons', 'Layout', 'Motion', 'Yours'];
+const IDS = {
+  Basics: 'tok-basics',
+  Elements: 'tok-elements',
+  Colors: 'tok-color',
+  Text: 'tok-text',
+  Buttons: 'tok-buttons',
+  Layout: 'tok-layout',
+  Motion: 'tok-motion',
+  Yours: 'tok-custom'
+};
+const tabOf = (name) => win.locator(`${PANEL} #site-styles-row-${IDS[name]}`);
 
 const app = await electron.launch({
   args: ['.'],
@@ -83,19 +93,16 @@ async function shot(state, check, { themes = THEMES, whole = false, before } = {
 }
 
 const scrollTo = (top) => win.evaluate(([sel, t]) => (document.querySelector(sel).scrollTop = t), [SCROLLER, top]);
-/** Choose a section from the strip under the column's head. */
+/** Open a section from the list under the column's head. */
 const showTab = async (name) => {
-  await tabOf(name).click();
+  await showStylesSection(win, IDS[name]);
   await pause(450);
 };
-/** Show the tab whose panel holds `sel`, when the sections are tabs. */
+/** Open the section that holds `sel`. */
 const reveal = async (sel) => {
-  const tab = await win.evaluate(
-    (s) => document.querySelector(s)?.closest('[role="tabpanel"]')?.getAttribute('aria-labelledby') ?? null,
-    sel
-  );
-  if (tab && (await win.locator(`#${tab}`).getAttribute('aria-selected')) !== 'true') {
-    await win.locator(`#${tab}`).click();
+  const id = await win.evaluate((s) => document.querySelector(s)?.closest('.ss-section')?.dataset.section ?? null, sel);
+  if (id) {
+    await showStylesSection(win, id);
     await pause(400);
   }
 };
@@ -144,7 +151,7 @@ await pause(600);
 await shot('context', PANEL, { whole: true });
 await shot('rest', PANEL, { before: () => scrollTo(0) });
 
-// ---- Each section as its link or tab in the strip shows it ----
+// ---- Each section as its row in the list opens it ----
 for (const name of TABS) {
   if (!(await tabOf(name).count())) continue;
   await showTab(name);
@@ -153,9 +160,9 @@ for (const name of TABS) {
 await showTab('Basics');
 await scrollTo(0);
 
-// ---- Every section open, the whole panel screen by screen (tab by tab, when the sections are tabs) ----
+// ---- Every section open, the whole panel screen by screen (section by section) ----
 await expandAll();
-if (await win.locator(`${PANEL} [role="tabpanel"]`).count()) {
+if (await win.locator(`${PANEL} .ss-section`).count()) {
   for (const name of TABS) {
     if (!(await tabOf(name).count())) continue;
     await showTab(name);
@@ -206,21 +213,25 @@ if (await h1.count()) {
   await shot('text-open', `${PANEL} .ss-text.open`, { before: () => scrollTo(top) });
   await h1.click();
 }
-const linked = win.locator(`${PANEL} .ss-disclose[aria-label^="Keyboard focus outline"]`).first();
-if (await linked.count()) {
+// A colour's picker in Colors (#6742): what it is for, its value, the site's colours, linking, and the fold with its
+// contrast and where it is used.
+{
   await showTab('Colors');
-  await linked.click();
-  await pause(300);
+  const focusRow = `${PANEL} .ss-color-row[data-token-id="color.focus"]`;
   const top = await win.evaluate(
     ([sel, scr]) => {
       const el = document.querySelector(sel);
       const s = document.querySelector(scr);
       return el.getBoundingClientRect().top - s.getBoundingClientRect().top + s.scrollTop - 200;
     },
-    [`${PANEL} .ss-color.open`, SCROLLER]
+    [focusRow, SCROLLER]
   );
-  await shot('color-detail', `${PANEL} .ss-detail:not([hidden])`, { themes: ['light'], before: () => scrollTo(top) });
-  await linked.click();
+  await scrollTo(top);
+  await win.locator(`${focusRow} [data-color-pick]`).click();
+  await win.locator('.color-pop .ss-pick-fold > summary').click();
+  await pause(300);
+  await shot('color-detail', '.color-pop .ss-pick-foot', { themes: ['light'] });
+  await win.keyboard.press('Escape');
 }
 
 // ---- Keyboard focus on a control in the panel ----
@@ -260,20 +271,21 @@ await shot('changed-context', PANEL, { whole: true, themes: ['light'], before: (
 // ---- A brand colour the button text cannot be read on: where it is set, and on the colour's own row ----
 await mustApply([{ type: 'token.set', tokenId: 'color.brand', value: '#f4d35e' }], 'Design capture: low contrast brand');
 await shot('contrast-fail', `${PANEL} .ss-contrast .ss-pair.fail`, { before: () => scrollToEl(`${PANEL} .ss-contrast`, 220) });
-await shot('contrast-flag', `${PANEL} .ss-color .ss-flag`, {
+// In Colors, one warning, on the colour whose picker holds the fix (#6742).
+await shot('contrast-flag', `${PANEL} .ss-color-row .ss-color-warn`, {
   themes: ['light'],
-  before: () => scrollToEl(`${PANEL} .ss-color:has(.ss-flag)`, 160)
+  before: () => scrollToEl(`${PANEL} .ss-color-row:has(.ss-color-warn)`, 160)
 });
 await mustApply([{ type: 'token.set', tokenId: 'color.brand', value: '#2b5d8a' }], 'Design capture: readable brand');
 
 // ---- Colour rows side by side: a see-through colour, and one that follows another ----
 await mustApply([{ type: 'token.set', tokenId: 'color.border', value: 'rgb(25 26 24 / 0.14)' }], 'Design capture: see-through border');
-await shot('color-rows', `${PANEL} .ss-color[data-token-id="color.border"]`, {
-  before: () => scrollToEl(`${PANEL} .ss-color[data-token-id="color.border"]`, 160)
+await shot('color-rows', `${PANEL} .ss-color-row[data-token-id="color.border"]`, {
+  before: () => scrollToEl(`${PANEL} .ss-color-row[data-token-id="color.border"]`, 160)
 });
 await mustApply([{ type: 'token.set', tokenId: 'color.border', value: null }], 'Design capture: plain border');
 
-// ---- Palette from brand, opened from its fold at the top of Colors ----
+// ---- Palette from brand, opened from its fold under the colours ----
 await reveal(`${PANEL} [data-testid="ss-harmony-fold"]`);
 await win.locator(`${PANEL} [data-testid="ss-harmony-fold"] > summary`).click();
 await pause(300);

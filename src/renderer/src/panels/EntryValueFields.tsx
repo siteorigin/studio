@@ -35,6 +35,7 @@ import { editGallery, nextBase, type GalleryEdit, type GallerySending } from '..
 import { changeList, type ListEdit } from '../lib/list-value';
 import { getState, setState, useStore, type PendingEdit } from '../store';
 import { inSentence } from '@shared/content';
+import { entryStep } from '../lib/entry-table';
 
 /** The value an entry shows for a field: its own, else the field's default. */
 export function entryValue(entry: EntryDoc, name: string, schema: CollectionFieldSchema): unknown {
@@ -94,6 +95,9 @@ export function EntryValueFields({
   const fields = Object.entries(collection.settings.fields ?? {});
   if (!fields.length) return null;
   const half = halfFields(fields);
+  // Every field's save names the entry it changed in History.
+  const setNamed = (name: string, value: unknown, label: string, edit?: PendingEdit) =>
+    set(name, value, entryStep(label, entry.title), edit);
   // A field's value as the project holds it now (an edit that waited for the one before builds on it); undefined once
   // the entry is gone.
   const readValue = (name: string): unknown => {
@@ -121,7 +125,7 @@ export function EntryValueFields({
                     given={!!entry.values && Object.hasOwn(entry.values, name)}
                     self={entry.id}
                     readOnly={locked}
-                    set={set}
+                    set={setNamed}
                     refuse={refuse}
                     readValue={readValue}
                   />
@@ -174,7 +178,9 @@ function EntryValueField({
       />
     );
   if (schema.type === 'gallery')
-    return <GalleryValue state={state} name={name} schema={schema} value={value} read={() => readValue(name)} set={set} />;
+    return (
+      <GalleryValue key={self} self={self} state={state} name={name} schema={schema} value={value} read={() => readValue(name)} set={set} />
+    );
   if (schema.type === 'list')
     return (
       <ListValue
@@ -212,12 +218,22 @@ function EntryValueField({
   );
 }
 
+/** A row of a field asked for from elsewhere (Find's Open, Project health): the editor opens it as it hears of it, once. */
+function useAskedRow(entryId: string, name: string) {
+  const asked = useStore((s) => (s.openRow?.entryId === entryId && s.openRow.field === name ? s.openRow : undefined));
+  useEffect(() => {
+    if (asked) setState({ openRow: null });
+  }, [asked]);
+  return asked;
+}
+
 /**
  * A gallery's photos (#1320), in the list editor a Gallery's images have in the Inspector: Choose images… adds several
  * from Assets at once, in the order chosen, and each photo can be moved, removed, given a caption, or described. Each
  * of those is the gallery's whole new value, one undo step. A photo is only ever added with its picture.
  */
 function GalleryValue({
+  self,
   state,
   name,
   schema,
@@ -225,6 +241,7 @@ function GalleryValue({
   read,
   set
 }: {
+  self: string;
   state: ProjectState;
   name: string;
   schema: GalleryFieldSchema;
@@ -232,6 +249,7 @@ function GalleryValue({
   /** The gallery as the project holds it now; undefined once the entry is gone. */ read: () => unknown;
   set: (name: string, value: unknown, label: string) => unknown;
 }) {
+  const asked = useAskedRow(self, name);
   const list = galleryListProp(schema);
   const rows = galleryRows(value);
   const field = schema.label.toLowerCase();
@@ -292,6 +310,7 @@ function GalleryValue({
           onList={onList}
           onTable={() => Promise.resolve(false)}
           state={state}
+          openItem={asked}
           pickImages="image"
           pickOnly
         />
@@ -324,11 +343,7 @@ function ListValue({
   /** The list as the project holds it now; undefined once the entry is gone. */ read: () => unknown;
   set: (name: string, value: unknown, label: string, edit?: PendingEdit) => unknown;
 }) {
-  // A row asked for from elsewhere (Find's Open): the editor opens it as it hears of it, once.
-  const asked = useStore((s) => (s.openRow?.entryId === self && s.openRow.field === name ? s.openRow : undefined));
-  useEffect(() => {
-    if (asked) setState({ openRow: null });
-  }, [asked]);
+  const asked = useAskedRow(self, name);
   // The most it holds: the list's own, never past what a field can hold (so Add is not offered at the hard cap).
   const list = { ...listFieldProp(schema), max: Math.min(schema.max ?? MAX_LIST_FIELD_ROWS, MAX_LIST_FIELD_ROWS) };
   const saved = listFieldRows(schema, value);

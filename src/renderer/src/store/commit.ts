@@ -4,7 +4,7 @@ import type { ProjectSnapshot } from '@shared/api';
 import type { ApplyResult, EditOperation } from '@shared/ops';
 import type { ProjectState } from '@shared/types';
 import { activeWorkspace } from '../lib/workspace';
-import { renameLabels, type RenameLabel } from '../lib/page-navigation';
+import type { RenameLabel } from '../lib/page-navigation';
 import { trackApply, type ApplyOutcome } from '../lib/pending';
 import { picksSoFar } from '../lib/pick-gate';
 import {
@@ -22,7 +22,7 @@ import {
 import { liveDelivery } from '@shared/remote-snapshot';
 import type { PendingRename, KeptDraftRef, RenameOffer } from './types';
 import { api } from './api';
-import { getState, setState } from './instance';
+import { getState, setState, useStore } from './instance';
 import { inPageEditor } from './workspace';
 import {
   toastMark,
@@ -30,6 +30,7 @@ import {
   copyTextAction,
   saidElsewhere,
   toastHere,
+  toastAiBusy,
   toast,
   refusedEditText,
   refusesValue,
@@ -45,6 +46,7 @@ import {
   inTurn,
   sendEdit,
   recordOwnRevision,
+  forgetOwnRevisions,
   ownGestures,
   saveKind,
   heldNote,
@@ -207,7 +209,7 @@ export async function commitOps(
         ? null
         : sent.then(
             (a) => {
-              if (a.ok && workspaceKey) recordOwnRevision(workspaceKey, a.revision);
+              if (a.ok && workspaceKey) recordSaveAnswer(workspaceKey, a.revision);
             },
             () => undefined
           );
@@ -314,6 +316,24 @@ export async function commitOps(
 /** The latest typed save of this window's own, with the project as it was written to (sent on its revision): what it left
  *  in its field is read from that only when a later edit of the field needs it (savedFields). Only the latest is kept. */
 let lastTypedSave: { field: string; revision: number; from: ProjectState; operations: EditOperation[] } | null = null;
+
+/** Ignore late answers from a previous opening. A typed or checked save may be ahead of the screen. */
+function recordSaveAnswer(opening: string, revision: number, ahead = false): boolean {
+  if (getState().snapshot?.workspaceKey !== opening) return false;
+  if (ahead) latestOwnSave.set(opening, Math.max(revision, latestOwnSave.get(opening) ?? -1));
+  recordOwnRevision(opening, revision);
+  return true;
+}
+
+// These answers are useful only in the opening that sent them. In particular, lastTypedSave owns a
+// whole copy of the project. Saves still on their way keep their place in the queue until they settle.
+useStore.subscribe((next, before) => {
+  if (!before.snapshot || before.snapshot.workspaceKey === next.snapshot?.workspaceKey) return;
+  newestCommit.clear();
+  unshownTyped.clear();
+  lastTypedSave = null;
+  forgetOwnRevisions();
+});
 
 /** Whether every field read holds what a save left in it (savedFields). */
 const sameFields = (current: unknown[], saved: unknown[] | null) =>
@@ -495,13 +515,13 @@ async function writeTyped(
       throw e;
     }
     if (r.ok) {
-      const [op] = operations;
-      const text = operations.length === 1 && tableStep(op)?.action === 'setCell' ? typed.text : null;
-      ownSaves.set(field, { revision: r.revision, text, control: typed.control });
-      // Read again only for a save sent on `snap`'s own revision (never one of the caller's).
-      lastTypedSave = expected === undefined ? { field, revision: r.revision, from: snap.state, operations } : null;
-      latestOwnSave.set(base.workspaceKey, Math.max(r.revision, latestOwnSave.get(base.workspaceKey) ?? -1));
-      recordOwnRevision(base.workspaceKey, r.revision);
+      if (recordSaveAnswer(base.workspaceKey, r.revision, true)) {
+        const [op] = operations;
+        const text = operations.length === 1 && tableStep(op)?.action === 'setCell' ? typed.text : null;
+        ownSaves.set(field, { revision: r.revision, text, control: typed.control });
+        // Read again only for a save sent on `snap`'s own revision (never one of the caller's).
+        lastTypedSave = expected === undefined ? { field, revision: r.revision, from: snap.state, operations } : null;
+      }
       settled();
       return { held: false, result: r };
     }
@@ -543,12 +563,16 @@ function refuseWhileAiBusy(
     return HELD_MESSAGE;
   // With AI features off (#3385) the request is already stopping, its changes being undone: nothing to stop.
   const off = getState().settings?.ai?.enabled === false;
+  // Stopped already, what it finished being checked and kept (#6943): undoing that is for the chat's own button.
+  const keeping = getState().runKeeping;
   const message = off
     ? 'The AI’s last changes are being undone. Edit again in a moment.'
-    : 'The AI is making changes. Stop it to edit manually.';
-  // The notice outlives the request, so Stop AI is offered only for a request it can name, never a later one.
-  const stops = off ? undefined : getState().snapshot?.aiRunId;
-  toast(message, 'error', stops ? { label: 'Stop AI', stops, run: () => void stopAiRun(stops) } : undefined);
+    : keeping
+      ? 'The AI is stopping and its changes are being checked. Edit again in a moment.'
+      : 'The AI is making changes. To edit manually, stop it and undo them, or wait for it to finish.';
+  // Bind Stop to this edit even if the action runs just as another request starts.
+  const stops = off || keeping ? undefined : getState().snapshot?.aiRunId;
+  toastAiBusy(message, stops ? { label: 'Stop and undo', stops, run: () => void stopAiRun(stops) } : undefined);
   return message;
 }
 /** The rename renamePage is committing, during its call to commitOps, which hands it to the typed edit it makes. */
@@ -610,6 +634,7 @@ export async function updateRenameLabels(
       { replanStale: true }
     );
     if (r && !r.ok) {
+      const { renameLabels } = await import('../lib/page-navigation');
       const now = await api.project.snapshot().catch(() => null);
       const page =
         now && now.workspaceKey === offer.opening && Object.hasOwn(now.state.pages, offer.pageId)
@@ -733,8 +758,7 @@ async function checkAndApply(
       ).catch((e: unknown) => ({ ok: false as const, revision: 0, error: { code: 'FAILED' as const, message: errorText(e) } }));
       if (r.ok) {
         // The author's own save: a typed save in turn after it reads the project's own copy rather than spend a try.
-        latestOwnSave.set(base.workspaceKey, Math.max(r.revision, latestOwnSave.get(base.workspaceKey) ?? -1));
-        recordOwnRevision(base.workspaceKey, r.revision);
+        recordSaveAnswer(base.workspaceKey, r.revision, true);
         done(r, snap.revision);
         return { kind: 'applied', where };
       }

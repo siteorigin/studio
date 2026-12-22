@@ -24,6 +24,7 @@ export function ScalarField({
   label,
   hint,
   error,
+  warning,
   action,
   onLive,
   onRevert,
@@ -34,6 +35,7 @@ export function ScalarField({
   copyOnly,
   sameTab,
   linkStart,
+  linkWords,
   clearable,
   tooLong,
   undescribed
@@ -46,6 +48,8 @@ export function ScalarField({
   label?: string;
   hint?: ReactNode;
   error?: string;
+  /** For a link: what its button has yet to do (LinkEditor's `warning`). An error of the field's own comes first. */
+  warning?: string;
   action?: FieldAction;
   onLive?: (text: string) => void;
   onRevert?: () => void;
@@ -57,6 +61,8 @@ export function ScalarField({
   sameTab?: boolean;
   /** For a link: the kind it opens as while it goes nowhere (LinkEditor's `startAs`). */
   linkStart?: 'url';
+  /** For a link: the words it shows, where they are a field of their own (LinkEditor's `detailWords`). */
+  linkWords?: string;
   clearable?: boolean;
   tooLong?: (text: string) => string | undefined;
   /** For an image: why a picture in it needs no description (see ImageEditor). */
@@ -76,7 +82,8 @@ export function ScalarField({
       {mark}
     </>
   );
-  error ??= missingNote(schema, value);
+  // An empty required link of a button is said by its warning.
+  if (!warning) error ??= missingNote(schema, value);
   // A set of choices names itself and says what it is under its own rows.
   if (schema.type === 'choices')
     return <ChoicesEditor schema={schema} value={value} onChange={onChange} read={read} label={shown} error={error} />;
@@ -143,8 +150,10 @@ export function ScalarField({
           everywhere={everywhere}
           invalid={!!error}
           describedBy={[error ? `${id}-note` : '', notedBy ?? ''].filter(Boolean).join(' ') || undefined}
+          warning={error ? undefined : warning}
           sameTab={sameTab}
           startAs={linkStart}
+          detailWords={linkWords}
         />
         {error ? (
           <div className="field-error" id={`${id}-note`}>

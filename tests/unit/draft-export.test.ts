@@ -226,6 +226,9 @@ describe('exporting a project with a draft', () => {
       { type: 'page.update', pageId: 'pg_winter01', draft: true },
       { type: 'node.insert', newNodeId: 'n_winter', owner: home, parentId: null, componentId: 'cta.banner' },
       { type: 'instance.setProp', owner: home, nodeId: 'n_winter', prop: 'primaryLink', value: { type: 'page', target: 'pg_winter01' } },
+      { type: 'node.insert', newNodeId: 'n_enquire', owner: home, parentId: null, componentId: 'contact.form' },
+      { type: 'instance.setProp', owner: home, nodeId: 'n_enquire', prop: 'provider', value: 'endpoint' },
+      { type: 'instance.setProp', owner: home, nodeId: 'n_enquire', prop: 'endpoint', value: 'https://forms.books.example/ask' },
       { type: 'site.update', visibility: 'coming-soon', holdingTitle: 'The bookshop opens in May' }
     ]).state;
     state.site.redirects = [{ from: '/old-about/', pageId: Object.values(state.pages).find((p) => p.route === '/about/')!.id }];
@@ -266,10 +269,13 @@ describe('exporting a project with a draft', () => {
     expect(readFileSync(join(dir, 'src/routes/+page.svelte'), 'utf8')).not.toContain('so-holding');
     // The files hold no post, and the record says so, after a reopening too (#5709).
     expect(c.snapshot()!.heldExport).toBe(true);
+    // Nor any form (#6859).
+    expect(c.snapshot()!.exportedForms).toEqual({});
     await vi.waitFor(() => expect(readFileSync(join(dir, '.siteorigin/export-history.json'), 'utf8')).toContain('"holding": true'));
     await c.close();
     c = await open(dir);
     expect(c.snapshot()!.heldExport).toBe(true);
+    expect(c.snapshot()!.exportedForms).toEqual({});
 
     // Public again, the next export is the whole website.
     expect(
@@ -298,6 +304,7 @@ describe('exporting a project with a draft', () => {
       ])
     );
     expect(c.snapshot()!.heldExport).toBeUndefined();
+    expect(c.snapshot()!.exportedForms?.contact).toContain('https://forms.books.example/ask');
     expect(readFileSync(join(whole.path!, 'index.html'), 'utf8')).not.toContain('so-holding');
   });
 
@@ -385,7 +392,8 @@ describe('exporting a project with a draft', () => {
     const r = await c.exportSourceTo(join(temp('out'), 'handoff'));
     expect(r).toMatchObject({
       ok: true,
-      message: 'Source project exported. Private files such as .env, keys and credentials were left out.'
+      message: 'Editable project exported.',
+      contents: ['Private files such as .env, keys and credentials were left out.']
     });
     expect(r.warnings).toEqual([]);
     expect(r.notes).toEqual([]);
@@ -393,7 +401,8 @@ describe('exporting a project with a draft', () => {
     const zip = await c.exportSourceTo(join(temp('out'), 'handoff.zip'), 'zip');
     expect(zip).toMatchObject({
       ok: true,
-      message: 'Source project exported as a ZIP file. Private files such as .env, keys and credentials were left out.',
+      message: 'Editable project exported.',
+      contents: ['Private files such as .env, keys and credentials were left out.'],
       warnings: [],
       notes: []
     });
@@ -422,7 +431,8 @@ describe('exporting a project with a draft', () => {
     const plain = await c.exportSourceTo(join(temp('out'), 'plain'));
     expect(plain).toMatchObject({
       ok: true,
-      message: 'Source project exported. Private files such as .env, keys and credentials were left out.'
+      message: 'Editable project exported.',
+      contents: ['Private files such as .env, keys and credentials were left out.']
     });
     expect(notesIn(plain.path!)).toEqual([]);
     expect(c.snapshot()!.recentExports[0]).not.toHaveProperty('privateNotes');
@@ -430,8 +440,11 @@ describe('exporting a project with a draft', () => {
     const handover = await c.exportSourceTo(join(temp('out'), 'handover'), 'folder', BOTH);
     expect(handover).toMatchObject({
       ok: true,
-      message:
-        'Source project exported. Private files such as .env, keys and credentials were left out. The project brief and to-do list are included: anyone with this copy can read them.',
+      message: 'Editable project exported.',
+      contents: [
+        'Private files such as .env, keys and credentials were left out.',
+        'The project brief and to-do list are included: anyone with this copy can read them.'
+      ],
       warnings: plain.warnings
     });
     expect(notesIn(handover.path!)).toEqual(['brief.json', 'tasks.json']);
@@ -446,7 +459,7 @@ describe('exporting a project with a draft', () => {
     // Only what was asked for: a brief the tick never named stays behind.
     const listOnly = await c.exportSourceTo(join(temp('out'), 'list-only'), 'folder', { brief: false, tasks: true });
     expect(notesIn(listOnly.path!)).toEqual(['tasks.json']);
-    expect(listOnly.message).toMatch(/The to-do list is included/);
+    expect(listOnly.contents).toContainEqual(expect.stringMatching(/^The to-do list is included/));
 
     const briefOnly = await c.exportSourceTo(join(temp('out'), 'brief-only'), 'folder', { brief: true, tasks: false });
     expect(notesIn(briefOnly.path!)).toEqual(['brief.json']);
@@ -464,14 +477,15 @@ describe('exporting a project with a draft', () => {
     const bare = await c.exportSourceTo(join(temp('out'), 'bare'), 'folder', BOTH);
     expect(bare).toMatchObject({
       ok: true,
-      message: 'Source project exported. Private files such as .env, keys and credentials were left out.'
+      message: 'Editable project exported.',
+      contents: ['Private files such as .env, keys and credentials were left out.']
     });
     expect(c.snapshot()!.recentExports[0]).not.toHaveProperty('privateNotes');
     expect(await c.apply({ operations: [{ type: 'task.add', taskId: 'task_spring001', title: 'Update the spring dates' }] })).toMatchObject(
       { ok: true }
     );
     const listed = await c.exportSourceTo(join(temp('out'), 'listed'), 'folder', BOTH);
-    expect(listed.message).toMatch(/The to-do list is included: anyone with this copy can read it\.$/);
+    expect(listed.contents?.at(-1)).toBe('The to-do list is included: anyone with this copy can read it.');
     expect(existsSync(join(listed.path!, 'siteorigin/brief.json'))).toBe(false);
     expect(existsSync(join(listed.path!, 'siteorigin/tasks.json'))).toBe(true);
   });

@@ -44,6 +44,7 @@ const ENTRY = [
   "  flushSync(() => useStore.setState({ snapshot: { workspaceKey: 'w', state }, pageId: state.site.homePageId, selection: null, leftTab: null, workspace: null, postView: 'write', mode: 'edit', post: null, postPreviewAt: null, seoSubject: null, ...patch }));",
   "  flushSync(() => root.render(h('div', null, h('div', { id: 'dock-panel-inspect' }, h(Inspector)), h(Centre))));",
   '};',
+  'window.chosen = () => { const s = useStore.getState(); return { pageId: s.pageId, nodeId: s.selection?.nodeId }; };',
   "window.where = () => { const s = useStore.getState(); const a = document.activeElement; return { leftTab: s.leftTab, group: s.siteSettingsGroup, toasts: s.toasts.map((t) => t.text), focused: a && a !== document.body ? a.id || a.closest('[id]')?.id || a.tagName : null }; };"
 ].join('\n');
 
@@ -171,6 +172,57 @@ describe.skipIf(!browserInstalled)('Inspector notes that link where they send th
     const link = note().getByRole('button', { name: 'Site details' });
     await link.click();
     await expect.poll(where).toMatchObject({ leftTab: 'site', group: 'details', toasts: [], focused: 'site-identity-email' });
+  });
+
+  /** Contact details with two link-less rows, one saying the site's email address, under a button that says `action`. */
+  const linkless = (action: string) => {
+    const shown = contactDetails();
+    shown.s.site.identity = { ...shown.s.site.identity, email: 'ann@shop.test' };
+    const node = shown.s.pages[shown.pageId].nodes[shown.nodeId] as InstanceNode;
+    const none = { type: 'none' as const, target: '' };
+    const rows: ListItem[] = [
+      { id: 'press', label: 'Press', value: 'Press office', link: none },
+      { id: 'mail', label: 'Email', value: 'ann@shop.test', link: none }
+    ];
+    node.props = { ...node.props, items: rows, actionLabel: action, actionLink: none };
+    return shown;
+  };
+  const offer = (within: string) => page.locator(within).getByRole('button', { name: 'Use email from Site details' });
+  const emailKind = (within: string) => page.locator(`${within} select`).filter({ has: page.locator('option[value="email"]') });
+  const action = '[data-field="actionLink"]';
+
+  it('offers the site’s email for a button and a row whose own words are that address, and no other (#6868)', async () => {
+    await show(linkless('ann@shop.test'));
+    await emailKind(action).selectOption('email');
+    await offer(action).waitFor();
+    for (const id of ['press', 'mail']) {
+      await page.locator(`#list-head-${id}`).click();
+      await emailKind(`#list-item-${id}`).selectOption('email');
+      await page
+        .locator(`#list-item-${id}`)
+        .getByRole('textbox', { name: /Email address/i })
+        .waitFor();
+      expect(await offer(`#list-item-${id}`).count()).toBe(id === 'mail' ? 1 : 0);
+    }
+  });
+
+  it('offers it on the one row selected on the page, and not for a button that says something else (#6868)', async () => {
+    const shown = linkless('Email us');
+    await show(shown);
+    await emailKind(action).selectOption('email');
+    await page
+      .locator(action)
+      .getByRole('textbox', { name: /Email address/i })
+      .waitFor();
+    expect(await offer(action).count()).toBe(0);
+    const owner = { kind: 'page', id: shown.pageId };
+    const selection = { owner, instancePath: [shown.nodeId], nodeId: 'method', partId: 'method', itemPath: ['mail'] };
+    await page.evaluate(
+      ([st, sel, pg]) => (globalThis as unknown as { show: (a: unknown, b: unknown) => void }).show(st, { selection: sel, pageId: pg }),
+      [shown.s, selection, shown.pageId] as const
+    );
+    await emailKind('[data-field="link"]').selectOption('email');
+    await offer('[data-field="link"]').waitFor();
   });
 
   it('opens Site details from a list row’s note, as for sample opening hours before a local business is chosen', async () => {
@@ -315,6 +367,44 @@ describe.skipIf(!browserInstalled)('Inspector notes that link where they send th
     expect(await tagline.textContent()).toBe('Shows the site’s description, so changing it in Site details changes this too.');
     await tagline.getByRole('button', { name: 'Site details' }).click();
     await expect.poll(where).toMatchObject({ leftTab: 'site', group: 'details', toasts: [], focused: 'site-description' });
+  });
+
+  it('goes from Telephone to the call button with its own number, and says so beside the field (#6856)', async () => {
+    const { s, pageId, nodeId } = contactDetails();
+    const node = s.pages[pageId].nodes[nodeId] as InstanceNode;
+    node.props.actionLabel = 'Call to book';
+    node.props.actionLink = { type: 'tel', target: '+27215550146' };
+    s.site.identity = { ...s.site.identity, telephone: '+27 21 555 0157' };
+    await page.evaluate(
+      ([st, pg]) =>
+        (globalThis as unknown as { show: (a: unknown, b: unknown) => void }).show(st, {
+          pageId: pg,
+          leftTab: 'site',
+          workspace: 'site',
+          siteSettingsGroup: 'details'
+        }),
+      [s, s.site.homePageId] as const
+    );
+    const telephone = page.locator('#site-identity-telephone');
+    await telephone.waitFor();
+    const hint = page.locator('.own-links');
+    const title = s.pages[pageId].title;
+    const says = `“Call to book” on “${title}” dials +27215550146. Changing Telephone here won’t change that link.`;
+    expect(await hint.textContent()).toBe(says);
+    const foot = page.locator('.field-hint', { has: hint });
+    const described = async () => (await telephone.getAttribute('aria-describedby'))!.split(' ');
+    expect(await described()).toContain(await foot.getAttribute('id'));
+    // A number the field can't take leaves the note and its shortcut where they are.
+    await telephone.fill('call us');
+    await telephone.blur();
+    await page.getByText('is not a telephone number', { exact: false }).first().waitFor();
+    expect(await hint.textContent()).toBe(says);
+    expect(await described()).toContain(await foot.getAttribute('id'));
+    await hint.getByRole('button', { name: `“Call to book” on “${title}”` }).click();
+    const selected = () => page.evaluate(() => (globalThis as unknown as { chosen: () => { pageId: string; nodeId?: string } }).chosen());
+    await expect.poll(selected).toEqual({ pageId, nodeId });
+    // It lands in the link's own field.
+    await expect.poll(() => page.locator('[data-field="actionLink"]:focus-within').count()).toBe(1);
   });
 
   it('leaves the words plain where Site details is closed to the author, in Content mode', async () => {

@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, useState, useEffect, useId, useRef, Fragment } from 'react';
+import { type CSSProperties, type ReactNode, useState, useEffect, useId, useLayoutEffect, useRef, Fragment } from 'react';
 import { EyeOff, Images, TriangleAlert, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Plus, Trash2, Copy } from 'lucide-react';
 import { filesWrong } from '@shared/api';
 import type { ListItem, ListProp, ProjectState, ScalarPropSchema } from '@shared/types';
@@ -7,7 +7,7 @@ import { isShopifyConnection } from '@shared/shopify/connection';
 import { getState, useStore, toast } from '../../store';
 import type { ListPlace } from '../../lib/reveal';
 import { holdTooltipsForPointer, quietFocus, Tooltip } from '../../components/Tooltip';
-import { RequiredMark, missingNote, DisclosureMark, FieldHome } from '../../components/ui';
+import { RequiredMark, missingNote, DisclosureMark, FieldHome, Facts, Spinner } from '../../components/ui';
 import { ImagePlaceItem } from '../../components/AltWriter';
 import { refusedWithin } from '../../lib/pending';
 import { announcementText } from '../../lib/announce';
@@ -36,12 +36,15 @@ import { AssetImage } from '../../components/AssetImage';
 import { contactMismatch } from '@shared/contact-links';
 import { pagesToAdd, teaserFieldNote } from '../../lib/page-teasers';
 import { effectiveItem, teaserPage } from '@shared/page-teasers';
-import { listItemImage, listRowTitle, groupFields } from '@shared/fields';
+import { listItemImage, listRowTitle, groupFields, listPreviewField, listFieldText, listItemEmphasis } from '@shared/fields';
 import { menuGroups, shownUnder, menuRoom } from '@engine/tree';
 import { ImagesPicker, missingKey } from '../ImagesPicker';
-import { ConnectStoreNote } from '../ShopifyBindingField';
+import { ConnectStoreNote, ShopifyPlacesContext } from '../ShopifyBindingField';
+import { StoreThumb } from '../../components/StoreThumb';
+import { useShopifyRows } from './shopify-rows';
 import {
   MOVE_PENDING_MS,
+  pairedWords,
   type LinkPairs,
   type ListFill,
   type ListItemNotes,
@@ -54,6 +57,7 @@ import { useRevealedItem } from './use-revealed-item';
 import { FieldGroups } from './field-groups';
 import { ScalarField } from './scalar-field';
 import { ContactMismatch } from './contact-mismatch';
+import { IconGlyph } from './icon-picker';
 import { PagePicker } from './link-editor';
 import { isDraftPage } from '@engine/published-state';
 import { rowWords } from '../../lib/image-placement';
@@ -74,14 +78,49 @@ const fillRoots = new Map<string, HTMLElement>();
 /** The drag data a list row carries: its item ID, for a move within the same list. */
 const LIST_DRAG = 'application/x-siteorigin-list-item';
 
-/** The first words of a text, up to about 60 characters and ending on a whole word, for a row with no title. */
-const openingWords = (text: string | undefined): string | undefined => {
-  const t = text?.replace(/\s+/g, ' ').trim();
-  if (!t) return undefined;
-  if (t.length <= 60) return t;
-  const cut = t.slice(0, 60);
-  return `${cut.slice(0, cut.lastIndexOf(' ') > 30 ? cut.lastIndexOf(' ') : 60).replace(/[,;:.]$/, '')}…`;
-};
+/**
+ * A preview's text, bounded well past anything two lines of the row could show so fitExcerpt's work stays small: cut on a
+ * whole word near the bound, or at the bound itself (by character, not code unit) where no word ends near it.
+ */
+function clip(text: string) {
+  const chars = Array.from(text);
+  if (chars.length <= 240) return text;
+  const head = chars.slice(0, 240).join('');
+  const at = head.lastIndexOf(' ');
+  return `${at > 120 ? head.slice(0, at) : head}…`;
+}
+
+/** Words ending in an ellipsis, without a stop or comma before it. */
+const cutAt = (words: string[], n: number) =>
+  `${words
+    .slice(0, n)
+    .join(' ')
+    .replace(/[\s,;:.!?\u2026-]+$/, '')}…`;
+
+/**
+ * Fits a row's preview to the lines its style allows (#6756): the whole text when it fits, else as many whole words as
+ * fit, then an ellipsis, rather than the clamp's cut through a word. Measured only when the text or the row's width
+ * changed since it was last fitted. A single word too long for the lines is left to the clamp.
+ */
+function fitExcerpt(el: HTMLElement) {
+  const full = el.dataset.full ?? '';
+  const key = `${el.clientWidth}|${full}`;
+  if (el.dataset.fitted === key) return;
+  el.dataset.fitted = key;
+  el.textContent = full;
+  const fits = () => el.scrollHeight <= el.clientHeight + 1;
+  if (fits()) return;
+  const words = full.split(' ');
+  let lo = 1;
+  let hi = words.length - 1;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    el.textContent = cutAt(words, mid);
+    if (fits()) lo = mid;
+    else hi = mid - 1;
+  }
+  el.textContent = cutAt(words, lo);
+}
 
 /** "A", "A and B", "A, B and C". */
 const listWords = (names: string[]) =>
@@ -116,9 +155,12 @@ function scrollRowIntoView(head: HTMLElement, body: HTMLElement) {
 }
 
 /**
- * A repeatable list. Each row is a disclosure named by its item, with what is wrong with the item said under its name
- * in words while it is closed, and a submenu link says which link it shows under. Focus follows the edit: a new item
- * opens with its row focused and is announced, and removing an item moves focus to the row that takes its place (or
+ * A repeatable list. Each row is a disclosure named by its item and recognisable by what the page shows of it (#6756):
+ * its picture or icon in a column every row keeps, a badge for how the page sets it apart (a quote set large), and under
+ * its name the copy it shows (listPreviewField: a quote, a description), fitted to two lines on whole words, then what
+ * is wrong with the item in words while it is closed; open, its held head says its place in the list. All of that
+ * describes the disclosure rather than naming it. A submenu link says which link it shows under. Focus follows the edit:
+ * a new item opens with its row focused and is announced, and removing an item moves focus to the row that takes its place (or
  * to Add when the list is empty) while a notice offers Undo. A row moves one place with its buttons, or anywhere by
  * dragging it; a moved item keeps focus on the button that moved it, and on its own disclosure once that button is
  * disabled at the end of the list, and the new position (and any link that changed submenu with it) is announced. In a
@@ -453,6 +495,17 @@ export function ListEditor({
     };
   }, [openId, picking]);
   const reveal = useRevealedItem(place, openId ? items.find((x) => x.id === openId) : undefined);
+  // Each row's preview is fitted to its two lines once it is drawn, and again when the Inspector's width changes.
+  useLayoutEffect(() => {
+    rootRef.current?.querySelectorAll<HTMLElement>('.list-editor-excerpt[data-full]').forEach(fitExcerpt);
+  });
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => root.querySelectorAll<HTMLElement>('.list-editor-excerpt[data-full]').forEach(fitExcerpt));
+    ro.observe(root);
+    return () => ro.disconnect();
+  }, []);
   // While a photograph's settings are open, the sequence is a strip of small pictures held at the top of the Inspector,
   // so the whole gallery and this photograph's place in it stay in view as its settings scroll under it. Its height is
   // kept on the list, so the photograph's own held heading sits under it, and a focused field clears both.
@@ -480,10 +533,15 @@ export function ListEditor({
   }, [compact, seqSlot, openId, ids]);
   // A page list names each card by the title it shows: the page's own while the card has none. A row without a
   // title is named by the image it shows.
+  // A list of a Shopify store's products (a Product grid's chosen ones) shows each by what the store says of it (#6870).
+  const shop = useShopifyRows(schema, items, state, everywhere);
+  const lookOf = (raw: ListItem) => shop?.look(raw);
   const imageOf = (raw: ListItem) => listItemImage(schema, effectiveItem(state, schema, raw), state.assets.assets);
-  const titleOf = (raw: ListItem, i: number) => listRowTitle(schema, effectiveItem(state, schema, raw), i, imageOf(raw)?.name);
+  const titleOf = (raw: ListItem, i: number) =>
+    lookOf(raw)?.title ?? listRowTitle(schema, effectiveItem(state, schema, raw), i, imageOf(raw)?.name);
   // A page list's cards that share a title are told apart by their page's address, seen and in their buttons' names.
-  // A page card's page, or a menu link's (#5926): two rows of the same name are told apart by its address.
+  // A page card's page, or a menu link's (#5926): two rows of the same name are told apart by its address; two products
+  // of the same name by their handles.
   const routeOf = (raw: ListItem) => {
     if (schema.pageTeaser) return teaserPage(state, schema.pageTeaser, raw)?.route;
     const link = menuGroups(schema) ? (raw.link as { type?: unknown; target?: unknown } | undefined) : undefined;
@@ -494,10 +552,18 @@ export function ListEditor({
   const titleCount = new Map<string, number>();
   if (schema.pageTeaser || menuGroups(schema))
     items.forEach((x, i) => titleCount.set(titleOf(x, i), (titleCount.get(titleOf(x, i)) ?? 0) + 1));
-  const twinRoute = (raw: ListItem, i: number) => ((titleCount.get(titleOf(raw, i)) ?? 0) > 1 ? routeOf(raw) : undefined);
-  const nameOf = (raw: ListItem, i: number) => (twinRoute(raw, i) ? `${titleOf(raw, i)} (${twinRoute(raw, i)})` : titleOf(raw, i));
+  // A store's products say for themselves which need their handles (shopify-rows.tsx: names alike, case aside).
+  const twinRoute = (raw: ListItem, i: number) =>
+    shop ? lookOf(raw)?.tellApart : (titleCount.get(titleOf(raw, i)) ?? 0) > 1 ? routeOf(raw) : undefined;
+  const twinName = (raw: ListItem, i: number) => (twinRoute(raw, i) ? `${titleOf(raw, i)} (${twinRoute(raw, i)})` : titleOf(raw, i));
+  // The same product chosen twice is still one name: its buttons say its place too, so each is told from the other.
+  const nameCount = new Map<string, number>();
+  if (shop) items.forEach((x, i) => nameCount.set(twinName(x, i), (nameCount.get(twinName(x, i)) ?? 0) + 1));
+  const nameOf = (raw: ListItem, i: number) =>
+    (nameCount.get(twinName(raw, i)) ?? 0) > 1 ? `${twinName(raw, i)} (${schema.itemLabel.toLowerCase()} ${i + 1})` : twinName(raw, i);
   // The text a row is named by when it has some (see listRowTitle), so a blank row is told from one titled "Card 4".
   const ownTitle = (x: ListItem) => {
+    if (shop) return lookOf(x)?.title ?? '';
     const t = schema.titleField ? x[schema.titleField] : Object.values(x).find((v) => typeof v === 'string' && v && v !== x.id);
     return typeof t === 'string' ? t.trim() : '';
   };
@@ -756,17 +822,34 @@ export function ListEditor({
       ? groupFields(ordered.filter(([key]) => !hidden.includes(key)).map(([key, s]) => ({ key, schema: s, data: null })))
       : fields;
   };
+  // What each row previews under its name (#6756): the copy the page shows of the item, the same field on every row, so
+  // a row is found by what the page says. Not a menu's links, whose destination says where each goes, nor a gallery's
+  // photographs, which are their pictures.
+  const effective = items.map((x) => effectiveItem(state, schema, x));
+  const hiddenEverywhere = hiddenFields
+    ? Object.keys(schema.fields).filter((k) => items.length > 0 && items.every((x) => hiddenFields(x).includes(k)))
+    : [];
+  const previewKey = places || board ? undefined : listPreviewField(schema, effective, hiddenEverywhere);
+  // The picture or icon each row leads with, in one column: a list whose items show either keeps the column on every
+  // row, empty where an item has none, so the names line up and a missing picture is seen.
+  const mediaFields = Object.entries(schema.fields).filter(([, f]) => f.type === 'image' || f.type === 'icon');
+  const iconOf = (raw: ListItem) => {
+    const key = mediaFields.find(([k, f]) => f.type === 'icon' && typeof raw[k] === 'string' && raw[k])?.[0];
+    return key ? (raw[key] as string) : undefined;
+  };
+  const mediaColumn = !!shop || (!board && !places && mediaFields.length > 0 && items.some((x) => imageOf(x) || iconOf(x)));
   /** What a row says about its item: its name and picture, and what is wrong with it, in words. */
   const rowState = (it: ListItem, i: number) => {
     const notes = annotate?.(it, i);
     const noteOf = (field: string) => notes?.fields.find((n) => n.field === field);
     const thumb = imageOf(it);
+    const icon = thumb ? undefined : iconOf(it);
     const title = titleOf(it, i);
     // A row with nothing to name it by says so, rather than passing its place in the list off as a title.
     const untitled = !thumb && !ownTitle(effectiveItem(state, schema, it));
     // Fields the component requires that this item leaves empty: the closed row says it is incomplete.
     const empty = Object.entries(schema.fields).filter(
-      ([k, f]) => !hiddenFields?.(it).includes(k) && missingNote(f, Object.hasOwn(it, k) ? it[k] : f.default)
+      ([k, f]) => !hiddenFields?.(it).includes(k) && !noteOf(k)?.warning && missingNote(f, Object.hasOwn(it, k) ? it[k] : f.default)
     );
     const required = empty.length
       ? `${listWords(empty.map(([, f]) => f.label))} ${empty.length === 1 ? 'is' : 'are'} required.`
@@ -781,9 +864,10 @@ export function ListEditor({
     // A contact link that opens something other than its text is a caution; the rest are problems to fix.
     const mismatch = linkPairs?.map((p) => contactMismatch(it[p.text], it[p.link])).find(Boolean);
     // Where the link goes, as the open row's note words it (ContactMismatch): the visible text is already the name.
+    const look = lookOf(it);
     const caution = mismatch
       ? `${/^mailto:/i.test(mismatch.opens) ? 'Link emails' : /^tel:/i.test(mismatch.opens) ? 'Link calls' : 'Link opens'} ${mismatch.opens.replace(/^(mailto|tel):/i, '')}.`
-      : undefined;
+      : (notes?.fields.find((n) => n.warning)?.warning ?? look?.caution);
     const problem = refusedHere ?? notes?.fields.find((n) => n.error)?.error;
     const flag = problem ?? caution ?? incomplete;
     // What the closed row says under its name, in words: red as its field says it once open, amber for a caution.
@@ -791,15 +875,24 @@ export function ListEditor({
       problem ? { text: problem, tone: 'error' } : caution ? { text: caution, tone: 'caution' } : null,
       required && required !== problem ? { text: required, tone: 'error' } : null
     ].filter((x): x is { text: string; tone: string } => !!x);
-    // An item with nothing to name it by is told from others like it by the opening words of what it does have.
-    const excerpt = untitled
-      ? openingWords(
-          Object.entries(it).find(
-            ([k, v]) => k !== 'id' && k !== schema.titleField && schema.fields[k] && typeof v === 'string' && v.trim()
-          )?.[1] as string | undefined
-        )
-      : undefined;
-    return { notes, noteOf, thumb, title, untitled, flag, says, excerpt };
+    // The copy the page shows of it, under its name; an item with nothing to name it by is told from others like it by
+    // the opening words of what it does have. Not when its row already says what it is (a form question's kind).
+    const own = effectiveItem(state, schema, it);
+    const shown = previewKey && !hiddenFields?.(it).includes(previewKey) ? listFieldText(schema.fields[previewKey], own[previewKey]) : '';
+    // An untitled row whose list previews nothing, or whose preview is empty, shows the copy it does have, by the same
+    // rules (listPreviewField): never a hidden field, a badge or an icon's name.
+    const fallbackKey =
+      untitled && !(shown && shown !== title)
+        ? listPreviewField(schema, [own], [...(previewKey ? [previewKey] : []), ...(hiddenFields?.(it) ?? [])])
+        : undefined;
+    const fallback = fallbackKey ? listFieldText(schema.fields[fallbackKey], own[fallbackKey]) : '';
+    // Heard whole; seen bounded, then fitted to its lines.
+    const spoken = notes?.summary ? undefined : shown && shown !== title ? shown : fallback || undefined;
+    const excerpt = spoken && clip(spoken);
+    const emphasis = listItemEmphasis(schema, it) ?? look?.badge;
+    // What a row with nothing to name it by says in its place.
+    const blank = look?.placeholder ?? `Untitled ${schema.itemLabel.toLowerCase()}`;
+    return { notes, noteOf, thumb, icon, title, untitled, flag, says, excerpt, spoken, emphasis, look, blank };
   };
   return (
     <div
@@ -841,7 +934,8 @@ export function ListEditor({
           {error}
         </div>
       )}
-      <div className="list-editor" data-drag={drag ? '' : undefined}>
+      <div className="list-editor" data-drag={drag ? '' : undefined} data-previews={previewKey || shop ? '' : undefined}>
+        {shop?.note}
         {order && (
           <div className="list-editor-order">
             {typeof order.control === 'function' ? order.control(locked ? lockedNoteId : undefined) : order.control}
@@ -874,7 +968,7 @@ export function ListEditor({
                   return {
                     id: it.id,
                     asset: st.thumb ?? null,
-                    name: st.untitled ? `Untitled ${schema.itemLabel.toLowerCase()}` : nameOf(it, i),
+                    name: st.untitled ? st.blank : nameOf(it, i),
                     fresh: fresh.includes(it.id),
                     missing: gone ? filesWrong(gone) : null,
                     problem: st.says.map((x) => x.text).join(' ') || undefined,
@@ -922,12 +1016,17 @@ export function ListEditor({
                 hidden
               />
             );
-          const { notes, noteOf, thumb, title, untitled, flag, says, excerpt } = rowState(it, i);
+          const { notes, noteOf, thumb, icon, title, untitled, flag, says, excerpt, spoken, emphasis, look, blank } = rowState(it, i);
           const isOpen = openId === it.id;
-          // A closed row that says what it is takes the line under its name across the whole row, under its actions too
-          // (#5851): how many there are sets the room its name leaves them.
+          // A closed row's lines under its name (what it is, the copy it shows, what is wrong) run across the whole row,
+          // under its actions too (#5851, #6756): how many there are sets the room its name leaves them.
           const actions = (canDrag ? 2 : 0) + (addUnder && underId[i] === null ? 1 : 0) + 1;
-          const wide = !isOpen && !!notes?.summary;
+          // A store's product runs its price, handle and where else it is under the buttons too (#6870), as every row of the
+          // list does, so rows of one list keep one layout.
+          const wide = !isOpen && (!!notes?.summary || !!excerpt || says.length > 0 || !!look);
+          // The open item's place in the list, said in its held head: a menu link says its place in its submenu instead,
+          // and a gallery's photograph its place in the sequence.
+          const position = isOpen && !places && !board && items.length > 1 ? `${schema.itemLabel} ${i + 1} of ${items.length}` : null;
           return (
             <div
               key={it.id}
@@ -979,7 +1078,19 @@ export function ListEditor({
                   id={board ? `list-open-${it.id}` : `list-head-${it.id}`}
                   aria-expanded={openId === it.id}
                   aria-controls={`list-item-${it.id}`}
-                  aria-describedby={flag ? `list-flag-${it.id}` : undefined}
+                  // Named by the item alone; what the row says under the name describes it, so a preview of its copy is
+                  // heard after the name rather than as part of it.
+                  aria-labelledby={`list-name-${it.id}`}
+                  aria-describedby={[
+                    // Open, its place is said in its head instead.
+                    untitled && !position && `list-ord-${it.id}`,
+                    heads?.[i]?.length && `list-sub-mark-${it.id}`,
+                    emphasis && `list-badge-${it.id}`,
+                    `list-says-${it.id}`,
+                    flag && `list-flag-${it.id}`
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
                   onClick={(e) => {
                     const head = e.currentTarget;
                     const opening = openId !== it.id;
@@ -998,91 +1109,151 @@ export function ListEditor({
                   }}
                 >
                   <DisclosureMark />
-                  {thumb && devUrl && (
+                  {look?.pending ? (
+                    // Waiting for the store: its picture's place says so.
+                    <span className="list-editor-thumb list-editor-store-thumb is-blank is-pending">
+                      <Spinner decorative />
+                    </span>
+                  ) : look ? (
+                    <StoreThumb url={look.image} className="list-editor-thumb list-editor-store-thumb" />
+                  ) : thumb && devUrl ? (
                     <span className="list-editor-thumb" aria-hidden="true">
                       <AssetImage key={missingKey(snapshot, thumb.id)} asset={thumb} devUrl={devUrl} cover alt="" loading="lazy" />
                     </span>
-                  )}
-                  <span className="list-editor-text">
-                    <span className={`list-editor-name${untitled ? ' untitled' : ''}`} dir="auto">
-                      {untitled ? `Untitled ${schema.itemLabel.toLowerCase()}` : title}
-                      {/* Its place in the list, which its move and remove buttons are named by. */}
-                      {untitled && <span className="sr-only">, {title}</span>}
-                      {/* A link that opens a submenu for visitors says so, beside its name, as the visitor's menu marks it. */}
-                      {heads?.[i]?.length ? (
-                        <span className="list-editor-sub-mark">
-                          <span className="sr-only">, </span>Submenu
-                        </span>
-                      ) : null}
+                  ) : icon && mediaColumn ? (
+                    <span className="list-editor-thumb list-editor-icon" aria-hidden="true">
+                      <IconGlyph name={icon} size={16} />
                     </span>
-                    {/* The submenu shows which link a closed row is under; open, its held head says so in words. */}
-                    {underOf[i] &&
-                      (isOpen ? (
-                        <span className="list-editor-meta">
-                          <span className="sr-only">, </span>Under {underOf[i]}
-                          {places && `, ${places[i].position + 1} of ${places[i].count}`}
+                  ) : mediaColumn ? (
+                    <span className="list-editor-thumb list-editor-no-media" aria-hidden="true" />
+                  ) : null}
+                  <span className="list-editor-text">
+                    <span className="list-editor-line">
+                      <span
+                        className={`list-editor-name${untitled ? ' untitled' : ''}${look?.code ? ' code' : ''}${look?.pending ? ' pending' : ''}`}
+                        dir="auto"
+                      >
+                        <span id={`list-name-${it.id}`}>{untitled ? blank : title}</span>
+                        {/* Its place in the list, which its move and remove buttons are named by: heard after its name. */}
+                        {untitled && (
+                          <span className="sr-only" id={`list-ord-${it.id}`}>
+                            , {title}
+                          </span>
+                        )}
+                        {/* A link that opens a submenu for visitors says so, beside its name, as the visitor's menu marks it. */}
+                        {heads?.[i]?.length ? (
+                          <span className="list-editor-sub-mark" id={`list-sub-mark-${it.id}`}>
+                            <span className="sr-only">, </span>Submenu
+                          </span>
+                        ) : null}
+                      </span>
+                      {/* How the page sets it apart (a quote set large), beside its name and heard after it. */}
+                      {emphasis && (
+                        <span className="badge list-editor-badge" id={`list-badge-${it.id}`}>
+                          {emphasis}
                         </span>
-                      ) : (
-                        <span className="sr-only">
-                          , Under {underOf[i]}
-                          {places && `, ${places[i].position + 1} of ${places[i].count}`}
+                      )}
+                    </span>
+                    {/* Everything under the name describes the row (aria-describedby), apart from what is wrong, which its
+                      own description says once. */}
+                    <span className="list-editor-says" id={`list-says-${it.id}`}>
+                      {position && (
+                        <span className="list-editor-meta list-editor-place">
+                          <span className="sr-only">, </span>
+                          {position}
                         </span>
-                      ))}
-                    {/* A menu link says its page's address in its destination line instead (menu-links.ts). */}
-                    {!places && twinRoute(it, i) && (
-                      <span className="list-editor-meta">
-                        <span className="sr-only">, </span>
-                        {twinRoute(it, i)}
-                      </span>
-                    )}
-                    {excerpt && (
-                      <span className="list-editor-meta list-editor-excerpt">
-                        <span className="sr-only">, </span>
-                        {excerpt}
-                      </span>
-                    )}
-                    {/* Its place in the gallery, as its picture's number in the sequence above says it. */}
-                    {board && (
-                      <span className="list-editor-meta">
-                        <span className="sr-only">, </span>
-                        {schema.itemLabel} {i + 1} of {items.length}
-                      </span>
-                    )}
-                    {notes?.meta && (
-                      <span className="list-editor-meta">
-                        <span className="sr-only">, </span>
-                        {notes.meta}
-                      </span>
-                    )}
-                    {/* What of it the page hides, and where: plainer at the size the preview shows (#6434). */}
-                    {notes?.hidden?.map((h) => (
-                      <span key={h.partId} className="list-editor-meta list-editor-hidden" data-here={h.here || undefined}>
-                        <span className="sr-only">, </span>
-                        <EyeOff aria-hidden="true" />
-                        {h.text}
-                      </span>
-                    ))}
-                    {/* What the item is, while its own settings are out of sight; open, they say it. */}
-                    {!isOpen && notes?.summary && (
-                      <span className="list-editor-meta">
-                        <span className="sr-only">, </span>
-                        {notes.summary}
-                      </span>
-                    )}
-                    {/* Read once, as the row's description (below); seen here while the row is closed. */}
-                    {!isOpen &&
-                      says.map((x) =>
-                        x.tone === 'error' ? (
-                          <span key={x.text} className="field-error list-editor-status" aria-hidden="true">
-                            {x.text}
+                      )}
+                      {/* The submenu shows which link a closed row is under; open, its held head says so in words. */}
+                      {underOf[i] &&
+                        (isOpen ? (
+                          <span className="list-editor-meta">
+                            <span className="sr-only">, </span>Under {underOf[i]}
+                            {places && `, ${places[i].position + 1} of ${places[i].count}`}
                           </span>
                         ) : (
-                          <span key={x.text} className="insp-check list-editor-status" aria-hidden="true">
-                            <TriangleAlert />
-                            {x.text}
+                          <span className="sr-only">
+                            , Under {underOf[i]}
+                            {places && `, ${places[i].position + 1} of ${places[i].count}`}
                           </span>
-                        )
+                        ))}
+                      {/* A product says what the page shows of it under its name (its price), and its handle when another row
+                        has its name. */}
+                      {look && (look.preview || look.also || (twinRoute(it, i) && !look.code && !isOpen)) && (
+                        <span className="list-editor-meta">
+                          <span className="sr-only">, </span>
+                          <Facts>
+                            {look.preview ?? ''}
+                            {/* Open, the Product button just under the head says it, at full width. */}
+                            {twinRoute(it, i) && !look.code && !isOpen ? (
+                              <span className="list-editor-handle">{twinRoute(it, i)}</span>
+                            ) : (
+                              ''
+                            )}
+                            {look.also ?? ''}
+                          </Facts>
+                        </span>
                       )}
+                      {/* A menu link says its page's address in its destination line instead (menu-links.ts). */}
+                      {!look && !places && twinRoute(it, i) && (
+                        <span className="list-editor-meta">
+                          <span className="sr-only">, </span>
+                          {twinRoute(it, i)}
+                        </span>
+                      )}
+                      {/* Open, its own field shows the copy just under it. */}
+                      {excerpt && !isOpen && (
+                        <>
+                          {/* Heard whole; seen fitted to two lines on whole words (fitExcerpt). */}
+                          <span className="sr-only" dir="auto">
+                            , {spoken}
+                          </span>
+                          {/* Its own direction, so a quote in another script ends where it ends. */}
+                          <span className="list-editor-meta list-editor-excerpt" dir="auto" data-full={excerpt} aria-hidden="true" />
+                        </>
+                      )}
+                      {/* Its place in the gallery, as its picture's number in the sequence above says it. */}
+                      {board && (
+                        <span className="list-editor-meta">
+                          <span className="sr-only">, </span>
+                          {schema.itemLabel} {i + 1} of {items.length}
+                        </span>
+                      )}
+                      {notes?.meta && (
+                        <span className="list-editor-meta">
+                          <span className="sr-only">, </span>
+                          {notes.meta}
+                        </span>
+                      )}
+                      {/* What of it the page hides, and where: plainer at the size the preview shows (#6434). */}
+                      {notes?.hidden?.map((h) => (
+                        <span key={h.partId} className="list-editor-meta list-editor-hidden" data-here={h.here || undefined}>
+                          <span className="sr-only">, </span>
+                          <EyeOff aria-hidden="true" />
+                          {h.text}
+                        </span>
+                      ))}
+                      {/* What the item is, while its own settings are out of sight; open, they say it. */}
+                      {!isOpen && notes?.summary && (
+                        <span className="list-editor-meta">
+                          <span className="sr-only">, </span>
+                          {notes.summary}
+                        </span>
+                      )}
+                      {/* Read once, as the row's description (below); seen here while the row is closed. */}
+                      {!isOpen &&
+                        says.map((x) =>
+                          x.tone === 'error' ? (
+                            <span key={x.text} className="field-error list-editor-status" aria-hidden="true">
+                              {x.text}
+                            </span>
+                          ) : (
+                            <span key={x.text} className="insp-check list-editor-status" aria-hidden="true">
+                              <TriangleAlert />
+                              {x.text}
+                            </span>
+                          )
+                        )}
+                    </span>
                   </span>
                 </button>
                 {/* Outside the button, so the problem describes the row without becoming part of its name. */}
@@ -1229,42 +1400,46 @@ export function ListEditor({
                         const editor = (
                           <FieldHome key={key} part={`item:${it.id}:${key}`} alive={itemAlive?.(it.id, key)}>
                             <ImagePlaceItem.Provider value={{ id: it.id, text: rowWords(it, key) }}>
-                              <ScalarField
-                                schema={fs as ScalarPropSchema}
-                                label={(key === 'sub' && subWords(i).label) || label}
-                                value={Object.hasOwn(it, key) ? it[key] : (fs as { default?: unknown }).default}
-                                onChange={(v, edit) => {
-                                  // Once the gallery is worked on, the photographs just added stop saying New.
-                                  if (fresh.length) setFresh([]);
-                                  L({ kind: 'field', itemId: it.id, field: key, value: v, edit });
-                                }}
-                                read={read && (() => readItemField(read(), it.id, key))}
-                                state={state}
-                                hint={
-                                  // A page card's picture says where it comes from, and then that it has a focus point of its own.
-                                  note?.hint && teaser?.hint ? (
-                                    <>
-                                      {teaser.hint} {note.hint}
-                                    </>
-                                  ) : (
-                                    (note?.hint ?? teaser?.hint)
-                                  )
-                                }
-                                placeholder={teaser?.placeholder}
-                                error={refused?.({ itemId: it.id, field: key }) ?? note?.error}
-                                action={note?.action}
-                                onLive={fs.type === 'string' ? reveal.typed(key) : undefined}
-                                onRevert={fs.type === 'string' ? reveal.reverted(key) : undefined}
-                                notedBy={
-                                  subNote
-                                    ? `list-sub-${it.id}`
-                                    : linkPairs?.some((p) => p.link === key && contactMismatch(it[p.text], it[p.link]))
-                                      ? `contact-${it.id}-${key}`
-                                      : undefined
-                                }
-                                everywhere={everywhere}
-                                linkStart={linkStarts?.[key]}
-                              />
+                              <ShopifyPlacesContext.Provider value={shop ? shop.places(i) : null}>
+                                <ScalarField
+                                  schema={fs as ScalarPropSchema}
+                                  label={(key === 'sub' && subWords(i).label) || label}
+                                  value={Object.hasOwn(it, key) ? it[key] : (fs as { default?: unknown }).default}
+                                  onChange={(v, edit) => {
+                                    // Once the gallery is worked on, the photographs just added stop saying New.
+                                    if (fresh.length) setFresh([]);
+                                    L({ kind: 'field', itemId: it.id, field: key, value: v, edit });
+                                  }}
+                                  read={read && (() => readItemField(read(), it.id, key))}
+                                  state={state}
+                                  hint={
+                                    // A page card's picture says where it comes from, and then that it has a focus point of its own.
+                                    note?.hint && teaser?.hint ? (
+                                      <>
+                                        {teaser.hint} {note.hint}
+                                      </>
+                                    ) : (
+                                      (note?.hint ?? teaser?.hint)
+                                    )
+                                  }
+                                  placeholder={teaser?.placeholder}
+                                  error={refused?.({ itemId: it.id, field: key }) ?? note?.error}
+                                  warning={note?.warning}
+                                  action={note?.action}
+                                  onLive={fs.type === 'string' ? reveal.typed(key) : undefined}
+                                  onRevert={fs.type === 'string' ? reveal.reverted(key) : undefined}
+                                  notedBy={
+                                    subNote
+                                      ? `list-sub-${it.id}`
+                                      : linkPairs?.some((p) => p.link === key && contactMismatch(it[p.text], it[p.link]))
+                                        ? `contact-${it.id}-${key}`
+                                        : undefined
+                                  }
+                                  everywhere={everywhere}
+                                  linkStart={linkStarts?.[key]}
+                                  linkWords={pairedWords(linkPairs, schema.fields, it, key)}
+                                />
+                              </ShopifyPlacesContext.Provider>
                             </ImagePlaceItem.Provider>
                           </FieldHome>
                         );
