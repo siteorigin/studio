@@ -48,8 +48,9 @@ async function run(adapter: AgentModelAdapter, req = request, signal = new Abort
 describe('SiteOrigin Studio’s own model loader', () => {
   it('passes on real progress from a slow read even when it fits the short window', async () => {
     const device = new DeviceModels();
-    const loader = loaded(async function* (input) {
-      input.onInputProgress?.(75);
+    const loader = loaded(async function* (input, _signal, report) {
+      expect(structuredClone(input)).toEqual(input);
+      report?.(75);
       yield { ...reply, toolCalls: [] };
     });
     device.attach({ ...loader, countInputTokens: () => 12000 });
@@ -578,14 +579,14 @@ describe('SiteOrigin Studio’s own model loader', () => {
         ...(calls.some((c) => 'response' in c && c.progress)
           ? { windowTokens: 131_072, countInputTokens: () => 70_000 }
           : { windowTokens: student === 'local-0.8b' ? 12_288 : 16_384 }),
-        async *generate(body) {
+        async *generate(body, _signal, report) {
           const action = calls[bodies.length];
           bodies.push(body);
           if (action && 'malformed' in action)
             yield { type: 'error', code: 'invalid_request', malformed: true, message: 'Never replay this raw failure.' };
           else if (action && 'cutOff' in action) yield { ...reply, stopReason: 'max_tokens', text: 'A cut-off response', toolCalls: [] };
           else if (action && 'response' in action) {
-            for (const percent of action.progress ?? []) body.onInputProgress?.(percent);
+            for (const percent of action.progress ?? []) report?.(percent);
             yield { ...reply, text: action.response, toolCalls: [] };
           } else if (action)
             yield {

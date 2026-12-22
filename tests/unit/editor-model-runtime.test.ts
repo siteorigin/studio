@@ -133,7 +133,7 @@ describe('the token pipe to a verified native model', () => {
         args[5]?.(40);
         return { tokens: [34, 35], stop: 'eos' };
       });
-      await collect(runtime.generate({ ...input(), onInputProgress }, signal()));
+      await collect(runtime.generate(input(), signal(), onInputProgress));
       await collect(runtime.generate(input(), signal()));
       expect(onInputProgress.mock.calls).toEqual([[20], [40]]);
     } finally {

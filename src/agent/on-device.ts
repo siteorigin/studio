@@ -39,9 +39,9 @@ export interface DevicePrompt {
 }
 export interface DeviceInput extends DevicePrompt {
   localChat?: CanonicalModelRequest['localChat'];
-  onInputProgress?: (percent: number) => void;
   maxOutputTokens: number;
 }
+export type InputProgress = (percent: number) => void;
 export interface LoadedStudent {
   readonly target: LocalStudent;
   /** Match the prompt and tool descriptions used to train this particular checkpoint. */
@@ -63,7 +63,8 @@ export interface LoadedStudent {
   /** Count the fully templated prompt, including tools and any image. A loader that tokenizes
    * inside generate instead must cap the reply to the space remaining there. */
   countInputTokens?(prompt: DevicePrompt, signal: AbortSignal): number | Promise<number>;
-  generate(input: DeviceInput, signal: AbortSignal): AsyncIterable<ModelEvent>;
+  /** Keep the live callback separate so the prompt can be cloned for review. */
+  generate(input: DeviceInput, signal: AbortSignal, onInputProgress?: InputProgress): AsyncIterable<ModelEvent>;
 }
 
 const UNAVAILABLE = 'The on-device model is no longer loaded. Try again when it is ready.';
@@ -160,9 +161,8 @@ export function deviceAdapter(
           }
           maxOutputTokens = Math.min(maxOutputTokens, room);
         }
-        const progress = onInputProgress ? { onInputProgress } : {};
         const cache = chat ? { localChat: chat } : {};
-        for await (const event of model.generate({ ...prompt, maxOutputTokens, ...cache, ...progress }, stop)) {
+        for await (const event of model.generate({ ...prompt, maxOutputTokens, ...cache }, stop, onInputProgress)) {
           if (stop.aborted) break;
           if (event.type === 'done') {
             // A cutoff can leave a complete edit followed by half a second call. Retry the whole turn.

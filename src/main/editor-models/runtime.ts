@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { trailingEditorContext } from '@agent/editor-message';
-import type { DeviceInput, DevicePrompt, LoadedStudent } from '@agent/on-device';
+import type { DeviceInput, DevicePrompt, InputProgress, LoadedStudent } from '@agent/on-device';
 import type { ModelEvent } from '@agent/types';
 import { InvalidStudentCall } from '@agent/student-wire';
 import type { EditorBackend } from '@shared/editor-models';
@@ -284,15 +284,22 @@ export class EditorRuntime implements LoadedEditor {
     }
     return checkpoint;
   }
-  private async infer(prompt: number[], limit: number, signal: AbortSignal, context?: ToolContext, input?: DeviceInput) {
+  private async infer(
+    prompt: number[],
+    limit: number,
+    signal: AbortSignal,
+    input: DeviceInput,
+    context?: ToolContext,
+    report?: InputProgress
+  ) {
     signal.throwIfAborted();
     const engine = await this.restart(signal);
     const generate = async (session: NativeSession) => {
       const send = (...options: [ToolContext?, number?]) =>
-        input?.onInputProgress
-          ? session.generate(prompt, limit, signal, options[0], options[1], input.onInputProgress)
+        report
+          ? session.generate(prompt, limit, signal, options[0], options[1], report)
           : session.generate(prompt, limit, signal, ...options);
-      if (!session.supportsToolContext || !context || !input) return send();
+      if (!session.supportsToolContext || !context) return send();
       if (session.supportsChatContext && input.localChat) return send(context, await this.checkpoint(input, prompt, context, signal));
       return input.tools.length ? send(context) : send();
     };
@@ -310,7 +317,7 @@ export class EditorRuntime implements LoadedEditor {
     signal.throwIfAborted();
     return frame;
   }
-  private async request(input: DeviceInput, signal: AbortSignal) {
+  private async request(input: DeviceInput, signal: AbortSignal, report?: InputProgress) {
     const pending = this.pending;
     this.pending = undefined;
     const cached = this.encoded.get(input.messages);
@@ -330,7 +337,7 @@ export class EditorRuntime implements LoadedEditor {
         ? last?.role === 'tool' && last.tool_call_id === pending.tool
         : chat && (last?.role === 'user' || questionBeforeRead(input)));
     const context = !input.thinking && !input.image && (input.tools.length || chat) ? (follow ? 'continue' : 'start') : undefined;
-    const generate: Generate = (ids, count) => this.infer(ids, count, signal, context, input);
+    const generate: Generate = (ids, count) => this.infer(ids, count, signal, input, context, report);
     const retry = last?.role === 'tool' ? () => this.encode({ ...input, thinking: undefined }, signal) : undefined;
     const thought = input.thinking ? await think(prompt, limit, this.windowTokens, generate, retry) : undefined;
     const frame: NativeReply = thought ?? (await generate(prompt, Math.min(limit, EDITOR_OUTPUT)));
@@ -351,10 +358,10 @@ export class EditorRuntime implements LoadedEditor {
         };
     return { type: 'done' as const, stopReason: reply.stopReason, text: reply.text, toolCalls, usage };
   }
-  async *generate(input: DeviceInput, signal: AbortSignal): AsyncIterable<ModelEvent> {
+  async *generate(input: DeviceInput, signal: AbortSignal, report?: InputProgress): AsyncIterable<ModelEvent> {
     let done;
     try {
-      done = await this.run(signal, (stop) => this.request(input, stop));
+      done = await this.run(signal, (stop) => this.request(input, stop, report));
     } catch (e) {
       if (e instanceof Qwen35WireError) throw new InvalidStudentCall('');
       throw e;
