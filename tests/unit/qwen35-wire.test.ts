@@ -93,16 +93,18 @@ test('can place only the current trusted definitions after the last question, be
   const reference = renderQwen35Prompt({ messages: [prompt.messages[1]], tools: prompt.tools });
   const menu = reference.slice(0, reference.indexOf(end) + end.length);
   const marker = '<|im_start|>user\n中文 🦊' + end;
-  const actual = renderQwen35Prompt({ ...prompt, nearbyTools: true });
+  const actual = renderQwen35Prompt({ ...prompt, nearbyTools: 'after' });
   assert.ok(menu.startsWith(header + '# Tools\n'));
   assert.ok(raw.includes(marker));
   assert.equal(actual, raw.replace(marker, marker + menu));
-  const updated = renderQwen35Prompt({ ...prompt, nearbyTools: true, tools: [...prompt.tools, ...prompt.tools] });
+  const follow = renderQwen35Prompt({ ...prompt, nearbyTools: 'before' });
+  assert.equal(follow, raw.replace(marker, menu + marker));
+  const updated = renderQwen35Prompt({ ...prompt, nearbyTools: 'after', tools: [...prompt.tools, ...prompt.tools] });
   assert.ok(updated.startsWith(actual.slice(0, actual.indexOf(menu))));
   assert.notEqual(updated, actual);
-  assert.equal(renderQwen35Prompt({ ...prompt, tools: [], nearbyTools: true }), raw);
+  assert.equal(renderQwen35Prompt({ ...prompt, tools: [], nearbyTools: 'after' }), raw);
   assert.throws(
-    () => renderQwen35Prompt({ ...prompt, nearbyTools: true, messages: [...prompt.messages, { role: 'system', content: 'More.' }] }),
+    () => renderQwen35Prompt({ ...prompt, nearbyTools: 'after', messages: [...prompt.messages, { role: 'system', content: 'More.' }] }),
     Qwen35WireError
   );
 });
@@ -113,7 +115,7 @@ test('keeps read-only reference schemas in the reusable prefix when selection an
   const page = tool('read_page');
   const selected = tool('inspect_element');
   const menu = tool('request_tools');
-  const request = (tools: DevicePrompt['tools']) => renderQwen35Prompt({ ...prompt, nearbyTools: true, tools });
+  const request = (tools: DevicePrompt['tools']) => renderQwen35Prompt({ ...prompt, nearbyTools: 'after', tools });
   const before = request([page, selected, ...reference, menu]);
   const after = request([page, ...reference, menu]);
   const marker = '<|im_start|>user\n中文 🦊<|im_end|>\n';

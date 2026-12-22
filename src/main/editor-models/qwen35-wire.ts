@@ -104,6 +104,7 @@ export function renderQwen35Prompt(input: DevicePrompt): string {
   const out: string[] = [];
   const menu = trailingToolMenu(input);
   const current = questionTools(input);
+  const nearby = current.length ? renderToolPrefix(current) + '\n</tools>' + TOOL_END + END : '';
   const initial = current.length ? tools.filter((tool) => REFERENCE_TOOLS.has(tool.function.name)) : tools;
   if (menu && system) out.push(SYSTEM, system, menu, END);
   else if (initial.length) {
@@ -120,11 +121,12 @@ export function renderQwen35Prompt(input: DevicePrompt): string {
         assert(i === 0);
         break;
       case 'user':
-        out.push('<|im_start|>user\n', text, END);
         // Clearing a selection can change even the first tool. Keep the
         // exact current menu in a separate system block so the model
         // can still reuse the document without retaining stale tools.
-        if (current.length && i === lastUser) out.push(renderToolPrefix(current), '\n</tools>', TOOL_END, END);
+        if (i === lastUser && input.nearbyTools === 'before') out.push(nearby);
+        out.push('<|im_start|>user\n', text, END);
+        if (i === lastUser && input.nearbyTools === 'after') out.push(nearby);
         break;
       case 'assistant': {
         // The editor never passes hidden reasoning. Do not infer it from a transcript.

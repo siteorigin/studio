@@ -719,8 +719,8 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(next.bodies[0].messages.some((m) => m.role === 'user' && m.content === text)).toBe(true);
     expect(names(first.bodies[0])).toContain('inspect_element');
     expect(names(next.bodies[0])).not.toContain('inspect_element');
-    expect(first.bodies[0].nearbyTools).toBe(true);
-    expect(next.bodies[0].nearbyTools).toBe(true);
+    expect(first.bodies[0].nearbyTools).toBe('after');
+    expect(next.bodies[0].nearbyTools).toBe('before');
     expect(next.bodies[0].messages[0]).toEqual(first.bodies[0].messages[0]);
     expect(next.bodies[0].messages.at(-1)).toMatchObject({ role: 'tool', name: 'read_page' });
   });

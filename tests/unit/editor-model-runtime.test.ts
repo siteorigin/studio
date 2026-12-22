@@ -613,7 +613,7 @@ describe('the token pipe to a verified native model', () => {
       const withRead = (id: string): DeviceInput => ({
         ...input(),
         localChat: chat,
-        ...(nearby ? { nearbyTools: true as const } : {}),
+        ...(nearby ? { nearbyTools: 'after' as const } : {}),
         tools: [{ type: 'function', function: { name: 'read_page', description: 'Read a page.', parameters: { type: 'object' } } }],
         messages: [
           { role: 'system', content: 'Read only.' },
@@ -649,7 +649,7 @@ describe('the token pipe to a verified native model', () => {
     const { runtime, open, encode } = setup();
     const engine = mockNative('mlx');
     open.mockResolvedValue(engine);
-    const ask: DeviceInput = { ...input(), nearbyTools: true };
+    const ask: DeviceInput = { ...input(), nearbyTools: 'after' };
     ask.tools.push({ type: 'function', function: { name: 'read_page', description: 'Read a page.', parameters: {} } });
     try {
       await runtime.countInputTokens(ask, signal());
@@ -706,6 +706,12 @@ describe('the token pipe to a verified native model', () => {
       await collect(runtime.generate(ask, signal()));
       expect(engine.generate.mock.calls[0].slice(3)).toEqual(['start', n]);
       expect(encode).toHaveBeenCalledTimes(1);
+      // On a short follow-up, changes to the menu must not force the
+      // preceding document to be read again either.
+      encode.mockReturnValueOnce([...ids.slice(0, n), 4, 5, 248046, ...ids.slice(n)]);
+      await collect(runtime.generate({ ...ask, nearbyTools: 'before' }, signal()));
+      expect(engine.generate.mock.calls[1].slice(3)).toEqual(['continue', n]);
+      expect(encode).toHaveBeenCalledTimes(2);
     } finally {
       await runtime.close();
     }

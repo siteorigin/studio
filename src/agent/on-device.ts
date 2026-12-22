@@ -30,8 +30,8 @@ export function deviceCapabilities(windowTokens: number = NATIVE_CONTEXT): Model
 export interface DevicePrompt {
   messages: WireMessage[];
   tools: WireTool[];
-  /** Keep changing tool definitions after the document in long interactive questions. */
-  nearbyTools?: true;
+  /** Position the changing definitions relative to the latest user message in a long chat. */
+  nearbyTools?: 'before' | 'after';
   /** Enable private deliberation only for this request on a supported local editor. */
   thinking?: true;
   /** Only on a dedicated image description request, with a single user message and no tools. */
@@ -133,13 +133,14 @@ export function deviceAdapter(
         const shaped = model.editorPrompt === 'brief' ? briefDevicePrompt(native) : native;
         const chat = purpose === 'assistant' && model.editorPrompt === 'brief' && !request.once ? request.localChat : undefined;
         const prompt: DevicePrompt = purpose === 'thinking' ? { ...shaped, thinking: true } : shaped;
-        if (
-          chat?.ask &&
-          caps.contextWindowTokens > EDITOR_CONTEXT &&
-          shaped.tools.length &&
-          shaped.messages.some((m) => m.role === 'user' && m.content.length >= LONG_QUESTION_CHARS)
-        )
-          prompt.nearbyTools = true;
+        if (chat?.ask && caps.contextWindowTokens > EDITOR_CONTEXT && shaped.tools.length) {
+          // Keep a pasted document in the reusable prefix. On follow-ups
+          // leave the question last so the model answers the author instead
+          // of treating the list of available reads as a new instruction.
+          const question = shaped.messages.findLastIndex((m) => m.role === 'user');
+          const paste = shaped.messages.findLastIndex((m) => m.role === 'user' && m.content.length >= LONG_QUESTION_CHARS);
+          if (paste >= 0) prompt.nearbyTools = question === paste ? 'after' : 'before';
+        }
         let maxOutputTokens = Math.min(caps.maxOutputTokens, request.maxOutputTokens);
         if (model.countInputTokens) {
           const promptTokens = await model.countInputTokens(prompt, stop);

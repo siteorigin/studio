@@ -256,6 +256,8 @@ export class EditorRuntime implements LoadedEditor {
     if (read) {
       for (let i = 0; i < 2 && end > 0; i++) end = prompt.lastIndexOf(QWEN35_EOS, end - 1);
     }
+    // With a nearby menu the checkpoint precedes both blocks. For a
+    // pasted question the first block is the text plus editor details.
     if (end > 0 && questionTools(input).length) end = prompt.lastIndexOf(QWEN35_EOS, end - 1);
     let checkpoint = end > 0 ? prompt.lastIndexOf(QWEN35_EOS, end - 1) + 1 : 0;
     // A long pasted question is already in replay order. Count only
