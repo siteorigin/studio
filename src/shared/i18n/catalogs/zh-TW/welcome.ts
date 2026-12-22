@@ -52,6 +52,7 @@ export default {
   'recents.removeNameWhere': '從最近的專案中移除 {name}（{where}）',
   'recents.removedMissing': '已從此清單中移除 {name}。',
   'recents.removed': '已從此清單中移除 {name}。其資料夾保持不變。',
+  'recents.removeFailed': '{name} 仍在此清單中。{reason}',
   'recents.pinnedToast': '已釘選 {name}。無論你再開啟多少其他專案，它都會留在此清單中。',
   'recents.unpinnedToast': '{name} 已取消釘選。',
   'recents.pinFailed': '無法釘選 {name}：{error}',

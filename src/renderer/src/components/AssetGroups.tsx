@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { FolderCheck, FolderPlus, FolderMinus, X } from 'lucide-react';
 import {
   addToGroupOps,
@@ -340,11 +340,14 @@ export function ImageGroups({ image, disabled }: { image: AssetRecord; disabled?
 export function GroupTools({
   group,
   follow,
-  unfollow
+  unfollow,
+  renamed
 }: {
   group: AssetGroup;
   follow: (to: string, from: string) => void;
   unfollow: (to: string, from: string) => void;
+  /** Set as a rename is sent. The group shown is another once its images arrive, with controls of its own, which take the focus. */
+  renamed: React.RefObject<boolean>;
 }) {
   const id = useId();
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -352,6 +355,12 @@ export function GroupTools({
   // One rename at a time: a second sent before the first lands would be refused, and take the filter back with it.
   const [sending, setSending] = useState(false);
   const renameButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!renamed.current || renaming !== null) return;
+    if (!document.activeElement || document.activeElement === document.body) renameButton.current?.focus();
+  }, [renaming, renamed]);
+  // The renamed group's own controls have the focus by now: nothing is left to hand on.
+  useEffect(() => () => void requestAnimationFrame(() => (renamed.current = false)), [renamed]);
   /** Put the name's field away unchanged, focus back on the button that opened it. */
   const cancelRename = () => {
     setRenaming(null);
@@ -380,14 +389,16 @@ export function GroupTools({
             const first = plan(images);
             if ('problem' in first) return setProblem(first.problem);
             // Every image already spelled that way: nothing to change.
-            if (!changes) return setRenaming(null);
+            if (!changes) return cancelRename();
             if (sending) return;
             setSending(true);
+            renamed.current = true;
             if (toKey !== group.key) follow(toKey, group.key);
             try {
               const r = await applyGroupChange(plan);
               if (r === true) setRenaming(null);
               else {
+                renamed.current = false;
                 if (toKey !== group.key) unfollow(toKey, group.key);
                 if (typeof r === 'string') setProblem(r);
               }

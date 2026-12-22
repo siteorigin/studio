@@ -69,19 +69,19 @@ export const SanityDraftsDialog = deferred(
 );
 export const ExportModal = deferred(
   () => import('./ExportModal').then((m) => m.ExportModal),
-  (_p, load) => <DialogSkeleton title="Publish your website" icon={<Upload />} load={load} onClose={closeModal} />,
+  (_p, load) => <DialogSkeleton title="Publish your website" icon={<Upload />} load={load} cancelable onClose={closeModal} />,
   dialog
 );
 /** A theme update's pages before and after it, opened from Project health, whose code has its styles (#6335). */
 export const ThemeReleaseCompare = deferred(
   () => import('./health/ThemeReleaseCompare').then((m) => m.ThemeReleaseCompare),
-  (p, load) => <DialogSkeleton wide title="Compare your pages" icon={<Columns2 />} load={load} onClose={p.onClose} />,
+  (p, load) => <DialogSkeleton wide title="Compare your pages" icon={<Columns2 />} load={load} cancelable onClose={p.onClose} />,
   dialog
 );
 /** Another theme on the site's own pages beside its theme, opened from Site styles' theme picker (#6763). */
 export const ThemeCompare = deferred(
   () => import('./health/ThemeReleaseCompare').then((m) => m.ThemeCompare),
-  (p, load) => <DialogSkeleton wide title={p.change.title} icon={<Eye />} load={load} onClose={p.onClose} />,
+  (p, load) => <DialogSkeleton wide title={p.change.title} icon={<Eye />} load={load} cancelable onClose={p.onClose} />,
   dialog
 );
 /**

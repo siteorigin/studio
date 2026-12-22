@@ -9,7 +9,7 @@ import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
 import { contentFields, planAltText } from '@shared/find-content';
 import { copyEditorOperationProblem } from '@shared/live/copy-editor';
-import { altGroups, altName, altPlace, altRows, THEME_HELD, type AltRow } from '../../src/renderer/src/lib/alt-text-list';
+import { altGroups, altName, altPlace, altPlaces, altRows, THEME_HELD, type AltRow } from '../../src/renderer/src/lib/alt-text-list';
 
 const HERO = 'A bright living room with oak furniture and linen curtains';
 const starter = () => createStarterState('business', 'Test Studio', true);
@@ -49,6 +49,17 @@ function withPost(): ProjectState {
 }
 
 describe('listing every image’s alt text', () => {
+  it('gives images that read the same their place among them, and any other none', () => {
+    const row = (key: string, label: string, section = 'Gallery', where = 'Home') =>
+      ({ key, label, assetId: null, field: { section, where } }) as AltRow;
+    const rows = [row('a', 'Image'), row('b', 'Image'), row('c', 'Image', 'Gallery', 'About'), row('d', 'Logo'), row('e', 'Image')];
+    expect([...altPlaces(undefined, rows)]).toEqual([
+      ['a', '1 of 3'],
+      ['b', '2 of 3'],
+      ['e', '3 of 3']
+    ]);
+  });
+
   it('lists the Business starter’s sample words with their picture, page and field, and nothing without a picture', () => {
     const s = starter();
     const rows = altRows(s);

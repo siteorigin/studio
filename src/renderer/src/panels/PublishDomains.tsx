@@ -1990,13 +1990,16 @@ export function PublishDomainsSection({
     if (!name) return setProblem('Enter a domain you own, like yourbusiness.com or www.yourbusiness.com, without https:// or a path.');
     setProblem('');
     rowAdds.current.delete(name);
-    if (await state.add(name, { www: wwwOf(name) !== null && sendWww })) showAdded(name);
+    if (await state.add(name, { www: wwwOf(name) !== null && sendWww })) (clearForm(), showAdded(name));
   };
-  /** The domain just added: open on what it needs, with focus on it once its form or choice has gone. */
-  const showAdded = (name: string) => {
+  /** The form's domain was added: put it away, empty. */
+  const clearForm = () => {
     setTyped('');
     setSendWww(wwwFirst);
     setAddingAnother(false);
+  };
+  /** The domain just added: open on what it needs, with focus on it once its form or choice has gone. One being typed in the form stays. */
+  const showAdded = (name: string) => {
     setRowOpen((now) => ({ ...now, [name]: true }));
     refocus({ name, index: list.length, first: '[data-testid="publish-domain-toggle"]' });
   };
@@ -2207,7 +2210,7 @@ export function PublishDomainsSection({
     // Its record asked for from its row (#4006): never its www, and the field is left as it is.
     const fromRow = rowAdds.current.has(asked.name);
     if (await state.add(asked.name, { www: !fromRow && wwwOf(asked.name) !== null && sendWww, replace: confirm })) {
-      if (!fromRow) showAdded(asked.name);
+      if (!fromRow) (clearForm(), showAdded(asked.name));
     }
     // Refused: the Replace button went as the add began, so the field it was offered under takes the focus.
     else if (scopeRef.current === at && (!document.activeElement || document.activeElement === document.body)) inputRef.current?.focus();

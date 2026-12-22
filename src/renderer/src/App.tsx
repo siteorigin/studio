@@ -79,6 +79,7 @@ import { takeEarlyRecents } from './lib/early-recents';
 import { followForTrace, reasonOf, traceEditor } from './lib/trace';
 import { followDialogsForMenu, refusedUnderDialog } from './lib/menu-dialogs';
 import { takeLinkPrompt } from './lib/deep-links';
+import { watchCutPastes } from './lib/paste-cut';
 import { DeepLinkDialog } from './components/DeepLinkDialog';
 import { useI18n } from './lib/i18n';
 
@@ -198,6 +199,7 @@ export function App() {
 
   // The project's imported fonts, loaded into the editor for its samples.
   useEffect(() => startEditorFonts(), []);
+  useEffect(() => watchCutPastes(), []);
 
   useEffect(() => {
     // Both wait for the theme packs: when verifying them fails, the page shows why instead, and these go unanswered.

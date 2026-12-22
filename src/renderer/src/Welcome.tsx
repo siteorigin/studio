@@ -1073,7 +1073,7 @@ export function Welcome({ covered = false }: { covered?: boolean }) {
       await api.projects.removeRecent(r.dir);
     } catch (e) {
       // Not saved: it would be back at the next launch, so it is never said to have gone.
-      toast(errorText(e), 'error');
+      toast(t('recents.removeFailed', { name: r.name, reason: errorText(e) }), 'error');
       return;
     } finally {
       focusRead.current = refresh();

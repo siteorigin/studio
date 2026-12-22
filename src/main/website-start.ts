@@ -14,8 +14,8 @@ import { siteNameOfTitle } from './site-title';
 
 /** How much of the home page is read for the site's name: its title is in its head. */
 const NAME_BYTES = 64 * 1024;
-/** The longest site name suggested for the project. */
-const MAX_NAME = 80;
+/** The most of a site's name that is read. New project cuts one too long for its field itself, and says so. */
+const MAX_READ = 500;
 
 /** The site's name as its home page's title gives it, or null when the start of the page names none. */
 export function htmlSiteName(head: string): string | null {
@@ -27,7 +27,7 @@ export function htmlSiteName(head: string): string | null {
     .replace(/[\u0000-\u001f\u007f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return name ? [...siteNameOfTitle(name)].slice(0, MAX_NAME).join('').trim() : null;
+  return name ? [...siteNameOfTitle(name)].slice(0, MAX_READ).join('').trim() : null;
 }
 
 /** Whether the folder at `path` holds a website SiteOrigin Studio exported (near-project.ts says so when it is opened). */

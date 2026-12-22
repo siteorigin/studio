@@ -53,6 +53,11 @@ const BRIDGE = `
       if (held) await held;
       return { ok: true, family: 'Library ' + ref.id, stack: "'Library " + ref.id + "', system-ui, sans-serif", assetIds: ['a_lib'] };
     },
+    apply: async (batch) => {
+      window.calls.push(['apply', batch]);
+      if (held) await held;
+      return { ok: false, error: { code: 'INVALID_ARGUMENT', message: 'Refused for the test.', recoverable: true } };
+    },
     fontLibraryPreview: async () => ({ ok: false, message: 'offline' })
   };
   window.builder = new Proxy({}, { get: (_, key) => (key === 'project' ? new Proxy(project, { get: (t, k) => (k in t ? t[k] : any('project.' + String(k))) }) : any(String(key))) });
@@ -236,5 +241,30 @@ describe.skipIf(!browserInstalled)('A custom style length (#4100)', { timeout: 6
     await field.press('Enter');
     await expect.poll(() => sets()).toEqual([['maxWidth', '500px']]);
     expect(await page.getByRole('alert').count()).toBe(0);
+  });
+
+  it('locks a new style’s form while it is being added, and gives it back as typed when that is refused', async () => {
+    await page.route(`${SITE}/custom`, (route) =>
+      route.fulfill({
+        contentType: 'text/html; charset=utf-8',
+        body: `<!doctype html><meta charset="utf-8"><body><div id="root"></div><script>${BRIDGE}window.__theme = ${theme}; window.__project = ${project}; window.__view = "custom";</script><script src="/app.js"></script>`
+      })
+    );
+    await page.goto(`${SITE}/custom`);
+    await page.getByRole('button', { name: 'Add style' }).click();
+    const form = page.getByRole('form', { name: 'New style' });
+    await form.getByLabel('Kind').selectOption('space');
+    await form.getByLabel('Name').fill('Roomy');
+    const value = form.getByLabel('Value', { exact: true });
+    await value.fill('48px');
+    await page.evaluate('window.hold()');
+    await value.press('Enter');
+    await expect.poll(() => form.getByLabel('Kind').isDisabled()).toBe(true);
+    expect(await form.getByLabel('Name').isEditable()).toBe(false);
+    expect(await value.isEditable()).toBe(false);
+    await page.evaluate('window.release()');
+    await expect.poll(() => form.getByLabel('Kind').isDisabled()).toBe(false);
+    expect(await form.getByLabel('Name').inputValue()).toBe('Roomy');
+    expect(await value.inputValue()).toBe('48px');
   });
 });

@@ -100,4 +100,8 @@ describe('htmlSiteName', () => {
     expect(htmlSiteName(head(''))).toBeNull();
     expect(htmlSiteName('<html><head></head>')).toBeNull();
   });
+
+  it('gives a name longer than a project’s whole, for New project to cut and say so', () => {
+    expect(htmlSiteName(head('a'.repeat(200)))).toBe('a'.repeat(200));
+  });
 });

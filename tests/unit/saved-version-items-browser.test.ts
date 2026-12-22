@@ -45,6 +45,9 @@ const ENTRY = [
 const BRIDGE = `
   window.calls = [];
   const project = {
+    // As main does: the list goes out with the change before the answer.
+    pinVersion: async (id, pinned) => (window.calls.push(['pin', id, pinned]), window.afterPin?.(), { ok: true }),
+    deleteVersion: async (id) => (window.calls.push(['delete', id]), { ok: true }),
     reviewVersion: async (id) => {
       window.calls.push(['review', id]);
       if (window.holdReview) await new Promise((r) => (window.releaseReview = r));
@@ -202,7 +205,7 @@ describe.skipIf(!browserInstalled)('restoring one item from a saved version’s 
     expect(errors).toEqual([]);
   });
 
-  async function open() {
+  async function open(toReview = true) {
     const context = await browser.newContext({ viewport: { width: 1000, height: 900 }, reducedMotion: 'reduce' });
     context.setDefaultTimeout(5_000);
     page = await context.newPage();
@@ -218,6 +221,7 @@ describe.skipIf(!browserInstalled)('restoring one item from a saved version’s 
       });
     });
     await page.goto(`${SITE}/`);
+    if (!toReview) return void (await page.locator('li[data-version="v1"]').waitFor());
     await page.locator('li[data-version="v1"] [data-row-action="restore"]').click();
     await rows().first().waitFor();
   }
@@ -388,5 +392,48 @@ describe.skipIf(!browserInstalled)('restoring one item from a saved version’s 
     // A file is held for what it is, not for being a file: the font is the design's, the picture isn't.
     expect(await button('Restore file brand.woff2').isDisabled()).toBe(true);
     expect(await button('Restore file logo.png').isEnabled()).toBe(true);
+  });
+
+  /** The version whose row has focus and what it does there, or the words of what has it instead. */
+  const focused = () =>
+    page.evaluate<string>(
+      "(() => { const a = document.activeElement; const row = a.closest('li[data-version]'); return row ? row.dataset.version + ' ' + a.dataset.rowAction : a.textContent.trim() })()"
+    );
+  const versionsNow = (list: unknown[]) => run(`window.bump(2, { versions: ${json({ list })} })`);
+
+  it('keeps focus in the list when the version unpinned leaves the Pinned filter', async () => {
+    await open(false);
+    await versionsNow([{ ...versions.list[0], pinned: true }, versions.list[1]]);
+    await page.getByRole('radio', { name: /^Pinned/ }).click();
+    const pin = page.locator('li[data-version="v1"] [data-row-action="pin"]');
+    await run(`window.afterPin = () => window.bump(3, { versions: ${json(versions)} })`);
+    await pin.focus();
+    await pin.press('Enter');
+    await expect.poll(async () => (await calls()).at(-1)).toEqual(['pin', 'v1', false]);
+    await expect.poll(focused).toBe('Clear filters');
+  });
+
+  it('moves focus to the version beside one that was deleted', async () => {
+    await open(false);
+    const row = page.locator('li[data-version="v1"]');
+    await row.getByRole('button', { name: /^Delete/ }).focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => run('window.question()')).toBe('Delete saved version?');
+    await run('window.answer(true)');
+    await expect.poll(async () => (await calls()).at(-1)).toEqual(['delete', 'v1']);
+    await versionsNow([versions.list[1]]);
+    await expect.poll(focused).toBe('v2 view');
+  });
+
+  it('moves focus to Clear filters when the only version a search found is deleted', async () => {
+    await open(false);
+    await page.getByRole('searchbox').fill(versions.list[0].name);
+    const row = page.locator('li[data-version="v1"]');
+    await page.locator('li[data-version="v2"]').waitFor({ state: 'detached' });
+    await row.getByRole('button', { name: /^Delete/ }).press('Enter');
+    await expect.poll(() => run('window.question()')).toBe('Delete saved version?');
+    await run('window.answer(true)');
+    await versionsNow([versions.list[1]]);
+    await expect.poll(focused).toBe('Clear filters');
   });
 });

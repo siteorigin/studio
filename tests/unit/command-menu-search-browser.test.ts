@@ -462,6 +462,16 @@ describe.skipIf(!browserInstalled)('Command menu search (#1809)', { timeout: 60_
     expect((await page.locator('[role="option"]').allTextContents()).join(' ')).not.toMatch(/Duplicate this page|Delete this page/);
     expect((await found('page settings'))[0]).toContain('Page settings');
     expect((await found('duplicate page'))[0]).toContain('Duplicate this page');
+    // Unnamed, they are listed under the selection's own, so Enter never takes the whole page for it.
+    for (const [typed, page] of [
+      ['duplicate', 'Duplicate this page'],
+      ['delete', 'Delete this page']
+    ]) {
+      const rows = await found(typed);
+      const own = rows.findIndex((r) => r.includes('Nothing selected'));
+      expect(own).toBeGreaterThanOrEqual(0);
+      expect(rows.findIndex((r) => r.includes(page))).toBeGreaterThan(own);
+    }
     // Its title typed in full still finds the page itself.
     expect((await found('Home')).join(' ')).toContain('Go to Home');
     expect((await pick('delete page')).modal).toEqual({ kind: 'delete-page', pageId: home });

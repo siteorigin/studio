@@ -217,6 +217,28 @@ describe.skipIf(!browserInstalled)(
         await page.locator(`${GRID} [role="option"]`).first().waitFor();
       };
 
+      it('stays open while Escape gives up a word being composed in its search', async () => {
+        await open(order()[0]);
+        const search = page.getByRole('searchbox', { name: 'Search images' });
+        await search.fill('Pic');
+        const escape = (isComposing: boolean) =>
+          search.evaluate(
+            (el: any, composing) =>
+              el.dispatchEvent(
+                new (globalThis as any).document.defaultView.KeyboardEvent('keydown', {
+                  key: 'Escape',
+                  bubbles: true,
+                  cancelable: true,
+                  isComposing: composing
+                })
+              ),
+            isComposing
+          );
+        await escape(true);
+        await page.waitForTimeout(100);
+        expect(await search.inputValue()).toBe('Pic');
+      });
+
       it('opens on whole rows with the chosen image in view, its options a few rows of the library', async () => {
         const chosen = order()[100];
         // The rows above it taller than its own: images there share a name, so each says which file it came from.

@@ -56,6 +56,7 @@ const ENTRY = [
   'window.__holdEdits = () => { let release; const held = new Promise((r) => (release = r)); const gone = registerFlush(() => held); return () => (release(), gone()); };',
   // Another project opened, or this one changed (by a collaborator, say), for a test to send.
   'window.__setOpening = (workspaceKey) => flushSync(() => useStore.setState((s) => ({ snapshot: { ...s.snapshot, workspaceKey } })));',
+  'window.__goTo = (route) => useStore.setState((s) => ({ pageId: Object.values(s.snapshot.state.pages).find((p) => p.route === route).id }));',
   'window.__setProject = (state) => flushSync(() => useStore.setState((s) => ({ snapshot: { ...s.snapshot, state, revision: s.snapshot.revision + 1 } })));'
 ].join('\n');
 
@@ -648,6 +649,25 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     await open({ state: business, at: '/about/' });
     expect(await pageBox('/about/').isChecked()).toBe(true);
     expect(await checked()).toBe(1);
+  });
+
+  it('keeps a round only once something in it was chosen, so an untouched one starts from the page open next', async () => {
+    await open({ state: business, at: '/about/' });
+    const reopenAt = async (route: string) => {
+      await closeButton().click();
+      await dialog().waitFor({ state: 'detached' });
+      await page.evaluate(`window.__goTo(${JSON.stringify(route)}); window.__reopen()`);
+      await dialog().waitFor();
+    };
+    await reopenAt('/contact/');
+    expect(await pageBox('/contact/').isChecked()).toBe(true);
+    expect(await checked()).toBe(1);
+    // With a page of the author's own choosing, it is kept as it was.
+    await pageBox('/about/').check();
+    await reopenAt('/');
+    expect(await pageBox('/about/').isChecked()).toBe(true);
+    expect(await pageBox('/contact/').isChecked()).toBe(true);
+    expect(await checked()).toBe(2);
   });
 
   it('lets go of a chosen page when another takes its address while the dialog is open', async () => {

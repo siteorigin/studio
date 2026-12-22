@@ -380,8 +380,8 @@ export interface VersionReviewItem {
 export type VersionDiff = { ok: true; now: FileText; saved: FileText } | { ok: false; message: string };
 
 /**
- * A page of a saved version, as its view lists the pages to choose from (#4062), or a collection entry's own page
- * (#5897), whose ID is savedEntryTarget's.
+ * A page of a saved version, as its view lists the pages to choose from (#4062), a collection's index, whose ID is
+ * savedIndexTarget's, or a collection entry's own page (#5897), whose ID is savedEntryTarget's.
  */
 export interface SavedVersionPageInfo {
   id: string;
@@ -389,7 +389,7 @@ export interface SavedVersionPageInfo {
   title: string;
   /** Its address in the version's site. */
   route: string;
-  /** An entry's collection, by its ID and its name as the version has them: absent for a page. */
+  /** An index's or entry's collection, by its ID and its name as the version has them: absent for a page. */
   collection?: { id: string; name: string };
 }
 

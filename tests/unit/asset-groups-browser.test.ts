@@ -300,7 +300,8 @@ describe.skipIf(!browserInstalled)('The author’s groups of images in Assets an
       { type: 'asset.update', assetId: 'img-hannah', groups: ['Staff'] },
       { type: 'asset.update', assetId: 'img-porch', groups: ['Listing 4', 'Staff'] }
     ]);
-    // The renamed group stays the one shown.
+    // The renamed group stays the one shown, with focus on its own Rename group.
+    await expect.poll(() => page.evaluate('document.activeElement?.textContent')).toBe('Rename group');
     await expect.poll(async () => (await assetsGroup()).inputValue()).toBe('staff');
     await page.keyboard.press('Escape');
     await expect.poll(tiles).toEqual(['img-hannah', 'img-porch']);

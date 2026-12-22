@@ -6,7 +6,7 @@ import { perf } from '../../perf';
 import type { LeaveAnswer } from '../../leave-gate';
 import { isEditorViewMenuSnapshot, isMenuDialogState } from '@shared/view-menu';
 import { tracing, trace } from '../../trace';
-import { win, appearance, setCanvasScheme } from '../state';
+import { win, appearance, applyWindowAppearance, setCanvasScheme, setWindowDimmed, windowDimmed } from '../state';
 import { isEditorUrl } from '../launch';
 import { leaveGate, menuCommands } from '../commands';
 import { cachedViewState, setCachedViewState, updateViewMenu, windowDialogState, setDialogWindow, updateProjectMenu } from '../menu';
@@ -91,6 +91,11 @@ export function registerEditorEvents() {
       !isMenuDialogState(state)
     )
       return;
+    // Before the check: a page loaded again says none, which the menu knew once the last page went.
+    if (windowDimmed !== (state !== 'none')) {
+      setWindowDimmed(state !== 'none');
+      applyWindowAppearance();
+    }
     if (state === windowDialogState()) return;
     setDialogWindow(state === 'none' ? null : { win, state });
     updateProjectMenu();

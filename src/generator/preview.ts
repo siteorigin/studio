@@ -21,6 +21,7 @@ import {
 import { axesOf } from '@shared/variants';
 import { hasConditionalDefaults } from '@shared/prop-rules';
 import { collectionDirection, collectionLanguage, pageDirection, pageLanguage, siteDirection, siteLanguage } from '@shared/languages';
+import { archivePages, isIndexArchive } from '@shared/archives';
 import { siteEntries } from '@shared/collections';
 import { catalogueComponent, siteTheme } from '@catalogue/index';
 import { NEWSLETTER_RUNTIME_FILE, namesFormFields } from '@shared/form-contract';
@@ -46,6 +47,7 @@ import {
   type LibraryFile
 } from './index';
 import { defFile } from '@shared/component-paths';
+import { archiveFile, generateArchive } from './archive';
 import { inGenerationRun } from './structured-data';
 import { iconsJs } from './runtime-files';
 import { newsletterJs } from './newsletter';
@@ -331,6 +333,28 @@ export function generateSavedEntryPreview(state: ProjectState, collectionId: str
       { lang: language, dir: collectionDirection(state, collection.settings) }
     );
     return { files, title: entry.title?.trim() || 'Untitled entry' };
+  });
+}
+
+/**
+ * The files of a saved version's view of a collection's index (its first page), as generateSavedEntryPreview's are for
+ * an entry: made as the site makes it from `state` alone, listing the version's published entries as the website would.
+ * A collection the version has no index for is refused. `state` is never changed.
+ */
+export function generateSavedIndexPreview(state: ProjectState, collectionId: string): PagePreview {
+  return inGenerationRun(() => {
+    const index = archivePages(state).find((a) => a.collectionId === collectionId && isIndexArchive(a) && a.page === 1);
+    if (!index) return { error: 'That collection isn’t in this saved version, or has no index there.' };
+    const { settings } = state.collections[collectionId];
+    const language = collectionLanguage(state, settings);
+    const files = viewFiles(
+      state,
+      archiveFile(index.route),
+      generateArchive(state, collectionId, index.route, { instrument: true }),
+      { language, showHeader: true, showFooter: true },
+      { lang: language, dir: collectionDirection(state, settings) }
+    );
+    return { files, title: `${settings.name?.trim() || collectionId} index` };
   });
 }
 

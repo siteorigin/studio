@@ -1267,7 +1267,13 @@ export const INTERACTIONS: Interaction[] = [
     area: 'pages',
     intent: 'Rename a page or change its address, and have its heading, menu link and old links follow',
     start: 'Business site with a page added under one name',
-    routes: ['item:Pages:Rename', 'inspector:Page settings › Title', 'item:Pages:Page settings', 'inspector:Page settings › Page address'],
+    routes: [
+      'item:Pages:Rename',
+      'inspector:Page settings › Title',
+      'item:Pages:Page settings',
+      'command:page-settings',
+      'inspector:Page settings › Page address'
+    ],
     outcome:
       'A rename offers the heading and header link that still say the old name and updates the chosen ones in one undo step while the address stays; a label the author changed is not offered; an inline rename over the limit keeps the old title; a typed address is kept, a Japanese title gets its natural address, and the static export sends the old address on to the new one',
     scenario: 'Business starter · none',
@@ -1389,10 +1395,12 @@ export const INTERACTIONS: Interaction[] = [
     start: 'Business site, a page’s options open in Pages',
     routes: [
       'item:Pages:Duplicate',
+      'command:duplicate-page',
       'item:Pages:Duplicate as draft',
       'item:Pages:Make draft',
       'item:Pages:Publish page',
-      'item:Pages:Delete page…'
+      'item:Pages:Delete page…',
+      'command:delete-page'
     ],
     outcome:
       'A duplicated draft stays a draft; a draft is previewed but left out of the export and sitemap, and Home can never be one; the export lists drafts left out and published links to them; links to a deleted page go to the replacement chosen; its old addresses are named, and go there or stop working as the author says, and its own address can be kept working too; removing Home hands Home to the first published page',
@@ -1512,9 +1520,9 @@ export const INTERACTIONS: Interaction[] = [
   {
     id: 'pages.collection-switch',
     area: 'pages',
-    intent: 'Go to a collection or one of its entries from anywhere',
+    intent: 'Go to a collection or one of its entries, or start a new entry, from anywhere',
     start: 'A site with two collections, one of them a large archive',
-    routes: ['command:collection:*', 'command:entry:*:*', 'command:entry:more'],
+    routes: ['command:new-entry:*', 'command:collection:*', 'command:entry:*:*', 'command:entry:more'],
     outcome:
       'The command menu finds a collection or entry by words of its title or collection name in any order, by slug or by address, lists a few of a large collection with the rest a row away, and opens the collection’s list or the entry in the writer once what the open entry holds is saved',
     scenario: 'unit fixtures · none',

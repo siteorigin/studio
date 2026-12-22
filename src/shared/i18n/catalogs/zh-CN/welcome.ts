@@ -52,6 +52,7 @@ export default {
   'recents.removeNameWhere': '从最近的项目中移除 {name}（{where}）',
   'recents.removedMissing': '已从此列表中移除 {name}。',
   'recents.removed': '已从此列表中移除 {name}。其文件夹保持不变。',
+  'recents.removeFailed': '{name} 仍在此列表中。{reason}',
   'recents.pinnedToast': '已固定 {name}。无论你再打开多少其他项目，它都会留在此列表中。',
   'recents.unpinnedToast': '{name} 已取消固定。',
   'recents.pinFailed': '无法固定 {name}：{error}',

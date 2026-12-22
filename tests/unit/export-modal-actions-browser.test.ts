@@ -10961,6 +10961,53 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
       expect(await domain('test-studio.org').getByTestId('publish-domain-managed').count()).toBe(0);
     });
 
+    it('keeps another domain being typed when a row’s www address is added', async () => {
+      await open({
+        setup: `${DOMAINS} window.__domains = [{ name: 'test-studio.org', status: 'waiting-dns', records: [], needsManagedDns: true }];`
+      });
+      await openDomains();
+      await section().getByTestId('publish-domain-add-another').click();
+      await section().getByRole('textbox', { name: 'Your domain' }).fill('another-studio.org');
+      const choices = domain('test-studio.org').getByTestId('publish-domain-managed');
+      await choices.getByRole('radio', { name: 'Use www instead' }).click();
+      await choices.getByRole('button', { name: 'Add www.test-studio.org' }).click();
+      await expect.poll(() => status('www.test-studio.org')).toBe('Record needed');
+      expect(await section().getByRole('textbox', { name: 'Your domain' }).inputValue()).toBe('another-studio.org');
+    });
+
+    it('goes back to a destination’s unsaved new name instead of dropping it for another’s', async () => {
+      const place = (id: string, name: string) => ({
+        id,
+        name,
+        mode: 'static',
+        target: {
+          via: 'alias',
+          provider: 'netlify',
+          connectionId: 'hc_0123456789abcdef01234567',
+          bindingId: 'hb_0123456789abcdef01234567',
+          alias: id
+        },
+        receipt: null
+      });
+      await open({
+        setup: `${DOMAINS} window.__destinations = ${JSON.stringify([place('staging', 'Staging'), place('client', 'Client')])};`
+      });
+      const names = () => page.locator('.publish-destination-rename input');
+      await page.getByRole('button', { name: 'Rename Staging' }).click();
+      await names().fill('Staging two');
+      await page.getByRole('button', { name: 'Rename Client' }).click();
+      await expect
+        .poll(() => page.getByTestId('publish-destinations-problem').innerText())
+        .toBe('Save or cancel the new name for Staging first.');
+      expect(await names().inputValue()).toBe('Staging two');
+      expect(await names().evaluate((el) => el === (globalThis as any).document.activeElement)).toBe(true);
+      // Canceled, the other can be renamed, and nothing is said of it any more.
+      await page.locator('.publish-destination-rename').getByRole('button', { name: 'Cancel' }).click();
+      expect(await page.getByTestId('publish-destinations-problem').count()).toBe(0);
+      await page.getByRole('button', { name: 'Rename Client' }).click();
+      await expect.poll(() => names().inputValue()).toBe('Client');
+    });
+
     const NAMECHEAP = `window.__dnsManager = () => ({ zone: 'test-studio.org', companies: [{ name: 'Namecheap', help: 'https://www.namecheap.com/support/dns' }], nameservers: [] });`;
     const UNKNOWN_DNS = `window.__dnsManager = () => ({ zone: 'test-studio.org', companies: [], nameservers: ['a.example', 'b.example', 'c.example'] });`;
     const text = (name: string) => domain(name).getByTestId('publish-domain-text').innerText();

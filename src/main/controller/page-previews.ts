@@ -25,9 +25,15 @@ import {
   writeComponentPreview
 } from '../runtime/component-preview';
 import { inlinePackFonts } from '../runtime/ai-turn-captures';
-import { generateComponentPreview, generatePagePreview, generateSavedEntryPreview, generateSavedPagePreview } from '@generator/preview';
+import {
+  generateComponentPreview,
+  generatePagePreview,
+  generateSavedEntryPreview,
+  generateSavedIndexPreview,
+  generateSavedPagePreview
+} from '@generator/preview';
 import { PREVIEW_MEDIA_DIR } from '@shared/component-preview';
-import { savedEntryOf, savedVersionFirstPage, savedVersionPages, savedVersionTargets } from '@shared/version-review';
+import { savedEntryOf, savedIndexOf, savedVersionFirstPage, savedVersionPages, savedVersionTargets } from '@shared/version-review';
 import { normalizeRoute } from '@shared/routes';
 import { readPackFile } from '../packs/files';
 import { perf } from '../perf';
@@ -238,8 +244,9 @@ export class PagePreviews {
    * version's own documents (its pages, header, footer, components and every stylesheet) with the saved bytes of the
    * media the page shows, so nothing the project holds now changes how it looks, and nothing of the project is changed.
    * `pageId` null opens its Home, else its first page; an entry's (#5897, savedEntryTarget) opens that entry's own page,
-   * made from the version's entry and its collection's layout, whatever the site holds there now. Gives back the page
-   * shown and every page and entry the version has, to choose another. Release it with releaseComponentPreview once it
+   * made from the version's entry and its collection's layout, whatever the site holds there now, and a collection's
+   * index (savedIndexTarget) its first page, listing the version's entries. Gives back the page shown and every page,
+   * index and entry the version has, to choose another. Release it with releaseComponentPreview once it
    * is no longer shown.
    */
   async prepareSavedVersionPage(versionId: string, pageId: string | null, opening: string): Promise<SavedVersionPage> {
@@ -261,9 +268,12 @@ export class PagePreviews {
     // A page that can't be shown still leaves the version's other pages to choose from.
     const failed = (message: string): SavedVersionPage => ({ ok: false, message, pages, pageId: shown });
     const entry = savedEntryOf(shown);
+    const index = savedIndexOf(shown);
     const made = entry
       ? generateSavedEntryPreview(site.state, entry.collectionId, entry.entryId)
-      : generateSavedPagePreview(site.state, shown);
+      : index !== null
+        ? generateSavedIndexPreview(site.state, index)
+        : generateSavedPagePreview(site.state, shown);
     if ('error' in made) return failed(made.error);
     const inlined = await inlinePackFonts(made.files, site.state, readPackFile);
     if ('error' in inlined) return failed(inlined.error);
@@ -360,7 +370,8 @@ export class PagePreviews {
    * files, its History and the release it is on stay as they are whatever becomes of this. Their files go under keys of
    * their own, like a component preview's: both are there, or neither is. Asked of a revision or an offer that is another
    * by now, at the start or once both are written, it says so and leaves nothing. Release each with
-   * releaseComponentPreview. A collection's archive pages and the not-found page are not among the pages it makes.
+   * releaseComponentPreview. A collection's category, tag and later pages and the not-found page are not among the pages
+   * it makes.
    */
   async prepareThemeReleasePages(request: unknown, opening: string): Promise<ThemeReleasePages> {
     const failed = (message: string) => ({ ok: false as const, reason: 'failed' as const, message });
@@ -389,8 +400,8 @@ export class PagePreviews {
         reason: 'unreached',
         message:
           asked.operation.type === 'theme.apply'
-            ? 'None of the site’s pages can be compared here. Listing pages, such as a blog’s index, aren’t shown.'
-            : 'This update changes none of the pages that can be compared here. Listing pages, such as a blog’s index, aren’t shown.'
+            ? 'None of the site’s pages can be compared here. Category, tag and author pages aren’t shown.'
+            : 'This update changes none of the pages that can be compared here. Category, tag and author pages aren’t shown.'
       };
     // A page that can't be shown still leaves the others to choose from.
     const notThis = (message: string): ThemeReleasePages => ({ ...failed(message), pages, pageId });

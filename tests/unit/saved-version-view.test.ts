@@ -20,17 +20,27 @@ import {
   PREVIEW_SITE_STYLES,
   SAVED_PAGE_STYLES
 } from '@shared/component-preview';
-import { savedEntryOf, savedEntryTarget, savedVersionFirstPage, savedVersionPages, savedVersionTargets } from '@shared/version-review';
+import {
+  savedEntryOf,
+  savedEntryTarget,
+  savedIndexOf,
+  savedIndexTarget,
+  savedVersionFirstPage,
+  savedVersionPages,
+  savedVersionTargets
+} from '@shared/version-review';
 import { siteEntries } from '@shared/collections';
 import { toRichText } from '@shared/richtext';
 import {
   generateComponentPreview,
   generateSavedEntryPreview,
+  generateSavedIndexPreview,
   generateSavedPagePreview,
   relativeImports,
   rootedUrls
 } from '@generator/preview';
 import { entryFile, generateEntry, generateLibrary, generatePage, generateSiteCss, pageFile } from '@generator/index';
+import { archiveFile } from '@generator/archive';
 import { devPlugin, savedMediaRequest } from '@runtime/dev-plugin';
 import { referencedMedia, writeComponentPreview } from '../../src/main/runtime/component-preview';
 
@@ -232,13 +242,46 @@ describe('a saved version’s entry as its view shows it (#5897)', () => {
   });
 });
 
+describe('a collection’s index as a saved version has it', () => {
+  it('lists the version’s own entries at the index’s address, whatever the project holds now', () => {
+    const saved = createStarterState('journal', 'Saved Journal', false);
+    const { entry } = siteEntries(saved)[0];
+    saved.collections.journal.entries[entry.id] = { ...entry, title: 'The title it had then' };
+    const before = JSON.stringify(saved);
+    const out = generateSavedIndexPreview(saved, 'journal');
+    if ('error' in out) throw new Error(out.error);
+    expect(out.title).toBe('Journal index');
+    const module = out.files.get(archiveFile('/journal/'))!;
+    expect(module).toContain('The title it had then');
+    expect(out.files.has(PREVIEW_MODULE)).toBe(true);
+    expect(JSON.stringify(saved)).toBe(before);
+  });
+
+  it('is neither offered nor shown for a collection without one', () => {
+    const state = createStarterState('journal', 'Saved Journal', false);
+    state.collections.journal.settings.pages = { detail: true, archive: false } as never;
+    expect(savedVersionTargets(state).some((t) => t.id === savedIndexTarget('journal'))).toBe(false);
+    const refusal = { error: 'That collection isn’t in this saved version, or has no index there.' };
+    expect(generateSavedIndexPreview(state, 'journal')).toEqual(refusal);
+    expect(generateSavedIndexPreview(state, 'nope')).toEqual(refusal);
+  });
+});
+
 describe('the pages a saved version’s view offers', () => {
-  it('lists its entries after its pages (#5897), each naming its collection, and still opens on Home', () => {
+  it('lists its indexes and entries after its pages (#5897), each naming its collection, and still opens on Home', () => {
     const state = createStarterState('journal', 'Saved Journal', false);
     const targets = savedVersionTargets(state);
     const pages = savedVersionPages(state);
     expect(targets.slice(0, pages.length)).toEqual(pages);
-    const entries = targets.slice(pages.length);
+    expect(targets[pages.length]).toEqual({
+      id: savedIndexTarget('journal'),
+      title: 'Journal index',
+      route: '/journal/',
+      collection: { id: 'journal', name: 'Journal' }
+    });
+    expect(savedIndexOf(savedIndexTarget('journal'))).toBe('journal');
+    expect(savedIndexOf(state.site.homePageId)).toBeNull();
+    const entries = targets.slice(pages.length + 1);
     expect(entries.map((t) => t.id)).toEqual(siteEntries(state).map((e) => savedEntryTarget(e.collection.settings.id, e.entry.id)));
     for (const t of entries) {
       expect(t.collection).toEqual({ id: 'journal', name: 'Journal' });
@@ -248,6 +291,23 @@ describe('the pages a saved version’s view offers', () => {
     expect(savedVersionFirstPage(targets)).toBe(state.site.homePageId);
     // A page's ID names no entry.
     expect(savedEntryOf(state.site.homePageId)).toBeNull();
+  });
+
+  it('lists each collection’s index just before its own entries, as the picker groups them', () => {
+    const state = createStarterState('journal', 'Saved Journal', false);
+    const { journal } = state.collections;
+    state.collections.notes = {
+      ...structuredClone(journal),
+      settings: { ...structuredClone(journal.settings), id: 'notes', name: 'Notes', route: '/notes/' }
+    };
+    const grouped = savedVersionTargets(state).flatMap((t) => (t.collection ? [t] : []));
+    const ids = grouped.map((t) => t.collection!.id);
+    expect(new Set(ids)).toEqual(new Set(['journal', 'notes']));
+    // Each collection is one run, its index first.
+    for (const id of ['journal', 'notes']) {
+      expect(ids.lastIndexOf(id) - ids.indexOf(id) + 1).toBe(ids.filter((x) => x === id).length);
+      expect(grouped[ids.indexOf(id)].id).toBe(savedIndexTarget(id));
+    }
   });
 
   it('lists them in the site’s order, then any the order leaves out by title, and opens on Home', () => {

@@ -7,13 +7,13 @@
 import type { SavedVersionPageInfo } from '@shared/api';
 import { validateOperation, type Op } from '@shared/ops';
 import type { ComponentDefinition, ProjectState } from '@shared/types';
-import { savedEntryOf, savedVersionFirstPage, savedVersionTargets } from '@shared/version-review';
+import { savedEntryOf, savedIndexOf, savedVersionFirstPage, savedVersionTargets } from '@shared/version-review';
 import { effectiveMotion } from '@catalogue/motion';
 import { instancesOf } from '@engine/tree';
 import { themeCss } from '@generator/element-defaults';
 import { websiteState } from '@generator/primitives';
 import { heroCode } from '@generator/photo-tone';
-import { generatePagePreview, generateSavedEntryPreview, type PagePreview } from '@generator/preview';
+import { generatePagePreview, generateSavedEntryPreview, generateSavedIndexPreview, type PagePreview } from '@generator/preview';
 import { generateTokensCss, packFileCopies } from '@generator/tokens';
 import { applyOperations } from '@pipeline/apply';
 import { cachedCodeNames } from './code-names-cache';
@@ -70,27 +70,30 @@ function siteWide(state: ProjectState): string {
 const unstamped = (def: ComponentDefinition | undefined) => JSON.stringify(def && { ...def, version: null, provenance: null });
 
 /**
- * The pages the update changes something of, and the entries with a page of their own, as a saved version's view lists
+ * The pages the update changes something of, and the collection indexes and entries with a page of their own, as a saved version's view lists
  * them: all of them when it changes the styling they share, else each that places a component it changes, in its own
- * content, the header or footer it shows or its collection's layout. A component placed inside another is never updated
+ * content, the header or footer it shows or its collection's layout for its entries or its index. A component placed inside another is never updated
  * (theme-updates.ts componentUpdates), so a placement is always one of these.
  */
 export function themeReleasePages({ before, after }: ThemeReleaseSides): SavedVersionPageInfo[] {
   const targets = savedVersionTargets(after);
   if (siteWide(before) !== siteWide(after)) return targets;
-  const placed = { page: new Set<string>(), shell: new Set<string>(), template: new Set<string>() };
+  const placed = { page: new Set<string>(), shell: new Set<string>(), template: new Set<string>(), archive: new Set<string>() };
   for (const [id, def] of Object.entries(after.components)) {
     const was = before.components[id];
     // A hero made unique stays as it is, but takes its tone from its photo only while its code is still the release's.
     const tone = !!was && heroCode(before, was) !== heroCode(after, def);
     if (!tone && (was === def || unstamped(was) === unstamped(def))) continue;
     for (const { owner } of instancesOf(after, id))
-      if (owner.kind === 'page' || owner.kind === 'shell' || owner.kind === 'template') placed[owner.kind].add(owner.id);
+      if (owner.kind === 'page' || owner.kind === 'shell' || owner.kind === 'template' || owner.kind === 'archive')
+        placed[owner.kind].add(owner.id);
   }
   return targets.filter((t) => {
     const entry = savedEntryOf(t.id);
     // Every entry shows the shared header and footer.
     if (entry) return placed.template.has(entry.collectionId) || placed.shell.size > 0;
+    const index = savedIndexOf(t.id);
+    if (index !== null) return placed.archive.has(index) || placed.shell.size > 0;
     const page = after.pages[t.id];
     return placed.page.has(t.id) || (page.showHeader && placed.shell.has('header')) || (page.showFooter && placed.shell.has('footer'));
   });
@@ -105,7 +108,9 @@ export function themeReleasePage(pages: readonly SavedVersionPageInfo[], asked: 
 export function themeReleasePageFiles(state: ProjectState, target: string): PagePreview {
   const site = websiteState(state);
   const entry = savedEntryOf(target);
-  return entry
-    ? generateSavedEntryPreview(site, entry.collectionId, entry.entryId)
+  if (entry) return generateSavedEntryPreview(site, entry.collectionId, entry.entryId);
+  const index = savedIndexOf(target);
+  return index !== null
+    ? generateSavedIndexPreview(site, index)
     : generatePagePreview(site, target, 'That page isn’t in this project any more.');
 }

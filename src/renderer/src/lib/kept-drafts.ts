@@ -115,6 +115,28 @@ export function limitNote(length: number, limit: number, refused: boolean, words
 /** A count as it reads in a sentence, its thousands grouped: 65,536. */
 export const grouped = (n: number) => n.toLocaleString('en');
 
+/** The start of `text` that fits a field holding `limit`, counted as the field counts it, never ending in half an emoji. */
+export function cutToFit(text: string, limit: number): string {
+  const cut = text.slice(0, limit);
+  return cut.length < text.length && /[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut;
+}
+
+/**
+ * What to say of a paste a length-limited field cuts short, which Chromium does without a word (finding 14 of
+ * docs/usability-audit.md): how much of it went in, and how much the field holds. Null when all of it fits. `held` is
+ * what the field holds beside the text selected in it, which the paste replaces.
+ */
+export function pasteCutNotice(pasted: string, held: number, limit: number): string | null {
+  // As the field counts it: a line break is one character, however the clipboard writes it.
+  const text = pasted.replace(/\r\n?/g, '\n');
+  if (text.length <= limit - held) return null;
+  // Said in characters as a person counts them: an emoji takes two of the field's, and is one.
+  const length = [...text].length;
+  const room = [...cutToFit(text, Math.max(0, limit - held))].length;
+  const holds = `This field holds up to ${grouped(limit)} characters.`;
+  return room ? `Only the first ${grouped(room)} of ${grouped(length)} characters were pasted. ${holds}` : `Nothing was pasted. ${holds}`;
+}
+
 /** What is said about kept text that is not over the limit any more but not saved yet (shortened, still being typed). */
 export function unsavedReport(name: string): string {
   return `${name ? `What you typed in ${name}` : 'Something you typed'} has not been saved.`;

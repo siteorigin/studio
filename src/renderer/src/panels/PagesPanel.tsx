@@ -971,7 +971,9 @@ export const PagesPanel = memo(function PagesPanel() {
       // A folder row that went (its pages no longer share it) hands focus to the list's tab stop.
       (
         [focusedNow, ...ancestorsOf(place, focusedNow)].map(row).find(Boolean) ??
-        (isFolder(focusedNow) ? list.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]') : null)
+        (isFolder(focusedNow) ? list.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]') : null) ??
+        // Renamed out of the find: back to the find that left it out.
+        (query ? findInput.current : null)
       )?.focus();
     });
   });

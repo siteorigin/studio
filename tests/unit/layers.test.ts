@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ElementRef, InstanceNode, ProjectState } from '@shared/types';
+import type { ElementRef, GraphNode, InstanceNode, ProjectState } from '@shared/types';
 import type { EditOperation } from '@shared/ops';
 import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
@@ -161,6 +161,22 @@ describe('layer names', () => {
       // The breadcrumb and a menu's heading have room to spare: they shorten the whole excerpt to their own width.
       long: 'Text “Meet the makers. Download the exhibitor guide.”'
     });
+  });
+
+  it('tell unnamed images apart by their library picture, a name the author gave still winning', () => {
+    let s = createStarterState('business', 'Test Studio', true);
+    const owner = { kind: 'page' as const, id: s.site.homePageId };
+    const asset = Object.values(s.assets.assets).find((a) => a.kind === 'image')!;
+    s = applyOperations(s, [{ type: 'node.insert', owner, parentId: null, index: 0, primitive: 'image' }]).state;
+    const id = s.pages[owner.id].rootIds[0];
+    const label = () => layerLabel(s, s.pages[owner.id], s.pages[owner.id].nodes[id]).label;
+    const node = s.pages[owner.id].nodes[id] as Extract<GraphNode, { kind: 'image' }>;
+    node.image = {} as never;
+    expect(label()).toBe('Image');
+    node.image = { assetId: asset.id, alt: '' } as never;
+    expect(label()).toBe(`Image “${asset.name}”`);
+    node.name = 'Shop front';
+    expect(label()).toBe('Shop front');
   });
 
   it('name a button by its label, and cap what is read out', () => {

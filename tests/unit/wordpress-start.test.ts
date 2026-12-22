@@ -40,9 +40,10 @@ describe('wxrSiteName', () => {
     );
     expect(wxrSiteName('<channel><title>  Two\n\tlines  </title>')).toBe('Two lines');
     expect(wxrSiteName('<channel><title>   </title>')).toBeNull();
-    expect(wxrSiteName(`<channel><title>${'a'.repeat(200)}</title>`)).toBe('a'.repeat(80));
+    // One longer than a project's name is given whole: New project cuts it to its field, and says so.
+    expect(wxrSiteName(`<channel><title>${'a'.repeat(200)}</title>`)).toBe('a'.repeat(200));
     // Cut by characters, never through one.
-    expect(wxrSiteName(`<channel><title>${'a'.repeat(79)}🌸🌸</title>`)).toBe(`${'a'.repeat(79)}🌸`);
+    expect(wxrSiteName(`<channel><title>${'a'.repeat(499)}🌸🌸</title>`)).toBe(`${'a'.repeat(499)}🌸`);
   });
 });
 

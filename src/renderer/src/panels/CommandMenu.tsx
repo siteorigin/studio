@@ -2013,7 +2013,7 @@ export function CommandMenu() {
       const element = `${owner.kind}-${owner.id}-${x.ref.nodeId}`;
       return {
         id: `sec:${element}:${x.label}`,
-        label: x.name,
+        label: x.apart ?? x.name,
         // Always the section first and its page under it, so the two lines mean the same thing on every row.
         place: trail(owner, x.where),
         rank: x.rank,
@@ -2182,6 +2182,16 @@ export function CommandMenu() {
   const NEAR_RANK = 4.5; // 4.75 where it cannot run now
   let nearIds = new Set<string>();
   const typedWords = folds.split(/\s+/).filter((w) => w.length > 2);
+  const namesPage = (c: Cmd) =>
+    folds.split(/\s+/).some(
+      (w) =>
+        w &&
+        ('page'.startsWith(w) ||
+          w === 'pages' ||
+          fold(c.detail ?? '')
+            .split(/\s+/)
+            .includes(w))
+    );
   const rankOf = (c: Cmd) => {
     if (c.rank !== undefined) return c.rank;
     // A near miss ("stlyes") answers after everything that matched as typed, whatever else ranks it.
@@ -2191,6 +2201,9 @@ export function CommandMenu() {
     // A command Content mode locks still answers a search that names it, so the reason shows where the author looks;
     // every other command that cannot run now never outranks one that can.
     if (unavailable(c) && !c.locked) return 4;
+    // "Duplicate" or "Delete" alone means the selection, whose own action comes first even where it cannot run: Enter
+    // never takes the whole page in its place. The page is named for its action to lead.
+    if ((c.id === 'duplicate-page' || c.id === 'delete-page') && !namesPage(c)) return 4.2;
     // A tie goes to the command that can run.
     const match = strength(nameOf(c), folds);
     // Found by its keywords alone, one that has a word of the search in its name still comes before one that has none

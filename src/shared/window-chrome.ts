@@ -48,11 +48,15 @@ export const MENU_BUTTON_ROOM = 36;
 /** The caption buttons' width before the window reports it (three of 46px on Windows 11). */
 export const CAPTION_BUTTONS_WIDTH = 138;
 
-/** The caption buttons' colors: the top bar's --panel behind them and its --text for their symbols (styles/tokens.css). */
-export function titleBarOverlay(scheme: 'light' | 'dark'): { color: string; symbolColor: string; height: number } {
+/**
+ * The caption buttons' colors: the top bar's --panel behind them and its --text for their symbols (styles/tokens.css).
+ * `dimmed`: under a dialog, when what is behind them is --panel with --scrim over it, as the rest of the top bar is. Their
+ * symbols stay as they are, since the buttons still work.
+ */
+export function titleBarOverlay(scheme: 'light' | 'dark', dimmed = false): { color: string; symbolColor: string; height: number } {
   return scheme === 'dark'
-    ? { color: '#191f2e', symbolColor: '#e7edf6', height: TOP_BAR_HEIGHT }
-    : { color: '#f4f6f9', symbolColor: '#1c2742', height: TOP_BAR_HEIGHT };
+    ? { color: dimmed ? '#0e131e' : '#191f2e', symbolColor: '#e7edf6', height: TOP_BAR_HEIGHT }
+    : { color: dimmed ? '#b1b5bd' : '#f4f6f9', symbolColor: '#1c2742', height: TOP_BAR_HEIGHT };
 }
 
 /**

@@ -24,8 +24,8 @@ import { deferred } from ${renderer('lib/deferred')};
 import { DialogSkeleton } from ${renderer('panels/DialogSkeleton')};
 
 // Each load waits for the test: window.settle(name, ok) settles the oldest load asked for under that name.
-const waiting = { dialog: [], flaky: [] };
-window.loads = { dialog: 0, flaky: 0 };
+const waiting = { dialog: [], flaky: [], cancelable: [] };
+window.loads = { dialog: 0, flaky: 0, cancelable: 0 };
 window.settle = (name, ok) => waiting[name].shift()(ok);
 const loader = (name, Real) => () => {
   window.loads[name]++;
@@ -36,6 +36,7 @@ function Real({ onClose }) {
 }
 const skeleton = ({ onClose }, load) => h(DialogSkeleton, { title: 'Loading dialog', onClose, load });
 const Dialog = deferred(loader('dialog', Real), skeleton, { dialog: true });
+const Cancelable = deferred(loader('cancelable', Real), ({ onClose }, load) => h(DialogSkeleton, { title: 'Loading dialog', onClose, load, cancelable: true }), { dialog: true });
 const Flaky = deferred(loader('flaky', Real), skeleton, { dialog: true });
 
 function App() {
@@ -47,6 +48,8 @@ function App() {
   return h('div', null,
     h('button', { onClick: () => setShown('dialog') }, 'Open dialog'),
     h('button', { onClick: () => setShown('flaky') }, 'Open flaky'),
+    h('button', { onClick: () => setShown('cancelable') }, 'Open cancelable'),
+    shown === 'cancelable' && h(Cancelable, { onClose: close }),
     shown === 'dialog' && h(Dialog, { onClose: close }),
     shown === 'flaky' && h(Flaky, { onClose: close }),
     confirming && h(Modal, { title: 'Confirm', onClose: () => setConfirming(false) }, h('button', { 'data-autofocus': '' }, 'Leave')));
@@ -196,6 +199,19 @@ describe.skipIf(!browserInstalled)('a dialog loaded on first use', { timeout: 12
     expect(await backdrop(page)).toEqual({ settled: true, animations: ['none', 'none'] });
     await page.keyboard.press('Escape');
     await expect.poll(() => focused(page)).toBe('Open dialog');
+    expect(errors).toEqual([]);
+  });
+
+  it('closes one that can be called off while it loads, and does not open it once its code arrives', async () => {
+    const { page, errors } = await open();
+    await page.getByRole('button', { name: 'Open cancelable' }).click();
+    await page.getByRole('dialog', { name: 'Loading dialog' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.overlay-backdrop').waitFor({ state: 'detached' });
+    await expect.poll(() => focused(page)).toBe('Open cancelable');
+    await settle(page, 'cancelable', true);
+    await page.waitForTimeout(200);
+    expect(await page.getByRole('dialog').count()).toBe(0);
     expect(errors).toEqual([]);
   });
 

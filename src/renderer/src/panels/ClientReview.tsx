@@ -43,6 +43,7 @@ import { archivePages } from '@shared/archives';
 import { siteEntries } from '@shared/collections';
 import { publishedState } from '@engine/published-state';
 import { draftTarget, publicationPlan, scheduledTarget, type DraftLink } from '@generator/checks';
+import { pageAddress } from '../lib/preview-place';
 import { useScheduleTick } from '../lib/schedule-tick';
 import { api, confirmDialog, editRunStatus, getState, setState, useStore, withdrawConfirm } from '../store';
 import { Facts, Modal, Spinner } from '../components/ui';
@@ -339,7 +340,8 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
   // Chosen by choiceKey: a draft only when the author ticks it, never by default.
   // The page open in the editor comes first, as Share's other ways start from it; then Home, then any published page.
   const firstChoice = () => {
-    const open = state && getState().pageId ? state.pages[getState().pageId!]?.route : undefined;
+    const s = getState();
+    const open = pageAddress(s) ?? (state && s.pageId ? state.pages[s.pageId]?.route : undefined);
     const published = pages.filter((p) => !p.draft);
     const first = published.find((p) => p.route === open) ?? published.find((p) => p.route === '/') ?? published[0];
     return first ? [choiceKey(first)] : [];
@@ -368,7 +370,15 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
     note,
     owners: Object.fromEntries(held)
   };
-  useEffect(() => () => void (preparedNow.current && preparedRounds.set(opening, preparedNow.current)), [opening]);
+  // Only a round the author has done something to is kept: left as it was offered, the next one starts from the page open then.
+  const touched = useRef(false);
+  useEffect(
+    () => () => {
+      if (preparedNow.current && touched.current) preparedRounds.set(opening, preparedNow.current);
+      else preparedRounds.delete(opening);
+    },
+    [opening]
+  );
   const [query, setQuery] = useState('');
   const [editions, setEditions] = useState<ReviewEditionManifest[] | null>(null);
   // The rounds could not be read: said as such, never as a project with none.
@@ -658,6 +668,7 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
       DEFAULT_REVIEW_WIDTHS.map((w) => w.width)
         .sort()
         .join();
+  touched.current = preparing;
   const reuse = async (m: ReviewEditionManifest) => {
     if (busy) return;
     if (

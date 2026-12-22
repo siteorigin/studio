@@ -118,6 +118,21 @@ export function altName(state: ProjectState | undefined, r: Pick<AltRow, 'label'
   return a?.name?.trim() || r.label;
 }
 
+/**
+ * What sets apart the images whose name, section and page all read the same (finding 4 of docs/usability-audit.md): each
+ * one's place among them in the order the site reads, "1 of 3", by its key. An image that reads like no other has none.
+ */
+export function altPlaces(state: ProjectState | undefined, rows: readonly AltRow[]): Map<string, string> {
+  const alike = new Map<string, string[]>();
+  for (const r of rows) {
+    const reads = JSON.stringify([altName(state, r), r.field.section, r.field.where]);
+    alike.set(reads, [...(alike.get(reads) ?? []), r.key]);
+  }
+  const out = new Map<string, string>();
+  for (const keys of alike.values()) if (keys.length > 1) keys.forEach((key, i) => out.set(key, `${i + 1} of ${keys.length}`));
+  return out;
+}
+
 const words = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 
 /** The page or part's own props for the placement showing a field, when it is a placement on a page or part. */

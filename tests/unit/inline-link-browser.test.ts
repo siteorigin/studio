@@ -365,6 +365,15 @@ describe.skipIf(!browserInstalled)('the link field on the canvas', () => {
     expect(await hrefs()).toEqual(['/about/']);
   });
 
+  it('says an address is too long, not that it is no address', async () => {
+    await openField();
+    await page.keyboard.insertText(`https://example.com/${'a'.repeat(2000)}`);
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await field()).error).toBe('This address is longer than 2,000 characters. Shorten it to use this link.');
+    expect(await checks()).toBe(0);
+    expect(await hrefs()).toEqual(['/about/']);
+  });
+
   it('puts back the saved text on Escape from an edit opened again before the editor said it kept nothing', async () => {
     await page.evaluate(`window.seen = []`);
     await frame.evaluate(`document.querySelector('[data-so-node="r"]').innerHTML = ${JSON.stringify(RICH)}`);

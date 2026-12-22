@@ -187,6 +187,31 @@ describe.skipIf(!browserInstalled)('an element’s style presets in the Inspecto
       .toEqual([link(['sp_pillpill', 'sp_cardcard']), link(['sp_cardcard']), link(['sp_cardcard', 'sp_pillpill', 'sp_quietone'])]);
   });
 
+  it('keeps keyboard focus when linking the last preset takes the picker away, and when an unlinked row goes', async () => {
+    const withLinks = (ids: string[]) => {
+      const next = structuredClone(s);
+      (next.pages[home].nodes.n_linked as ElementNode).stylePresets = ids;
+      return next;
+    };
+    const show = (st: ProjectState) =>
+      page.evaluate(([state, p]) => (globalThis as unknown as Win).show(state, p), [
+        st,
+        { selection: { owner, instancePath: [], nodeId: 'n_linked' } }
+      ] as const);
+    const focused = () => page.evaluate(() => (globalThis as any).document.activeElement?.getAttribute('aria-label') ?? '');
+    await select('n_linked');
+    const pick = presets().getByRole('combobox', { name: /^Link a style preset to / });
+    await pick.focus();
+    await pick.selectOption('sp_quietone');
+    await show(withLinks(['sp_cardcard', 'sp_pillpill', 'sp_quietone']));
+    await expect.poll(focused).toBe('Edit the style preset Quiet note');
+    await presets()
+      .getByRole('button', { name: /^Unlink Quiet note from / })
+      .press('Enter');
+    await show(withLinks(['sp_cardcard', 'sp_pillpill']));
+    await expect.poll(focused).toMatch(/^Link a style preset to /);
+  });
+
   it('moves an element’s own resting styles a preset can hold into a new preset linked to it, in one change', async () => {
     await select('n_own');
     await presets().getByRole('button', { name: 'New preset' }).click();

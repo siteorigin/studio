@@ -27,23 +27,26 @@ export function Loading({ load }: { load: DeferredLoad }) {
  * A deferred dialog's frame while its code loads. Until the load settles it cannot be closed (Escape, the close button
  * or the backdrop), as the dialog it stands for may not end that way: one over a publish under way calls it off, one
  * with an assistant's draft keeps it. Loading a chunk from the app's own files takes a moment; one that failed (a
- * damaged install) can be closed.
+ * damaged install) can be closed. One that holds nothing to lose and calls nothing off (`cancelable`: Publish) closes at
+ * once, so a dialog put away while it loads never opens anyway.
  */
 export function DialogSkeleton({
   title,
   icon,
   wide,
   load,
+  cancelable = false,
   onClose
 }: {
   title: ReactNode;
   icon?: ReactNode;
   wide?: boolean;
   load: DeferredLoad;
+  cancelable?: boolean;
   onClose: () => void;
 }) {
   return (
-    <Modal title={title} icon={icon} wide={wide} onClose={onClose} busy={!load.failed} dismissOnBackdrop={false}>
+    <Modal title={title} icon={icon} wide={wide} onClose={onClose} busy={!load.failed && !cancelable} dismissOnBackdrop={false}>
       <Loading load={load} />
     </Modal>
   );

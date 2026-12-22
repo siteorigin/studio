@@ -8,6 +8,8 @@
  */
 import type { GuestRole } from '@shared/live/limits';
 import { fold } from '@shared/fold';
+import { layerLabel } from '@shared/layers';
+import { treeFor } from '@shared/model';
 import type { ProjectState } from '@shared/types';
 import {
   contentFieldsInParts,
@@ -45,6 +47,8 @@ export interface SectionHit {
   label: string;
   /** Its name alone. */
   name: string;
+  /** What sets it apart from others of its name in the same place: its heading ("Hero “Meet the team”"), else the order it comes in. */
+  apart?: string;
   /** The page's title, or Header or Footer. */
   where: string;
   rank: number;
@@ -125,6 +129,29 @@ export function commandIndex(state: ProjectState): CommandIndex {
   };
 }
 
+/**
+ * What each of `sections` is called where others in the same place share its name: the name Layers gives it, with its
+ * heading, and its place among those that still read the same ("Hero “Welcome”, 2 of 3"), in the page's own order.
+ */
+function tellApart(state: ProjectState, sections: readonly PlacedSection[]): Map<PlacedSection, string> {
+  const grouped = (of: readonly PlacedSection[], key: (x: PlacedSection) => string) => {
+    const out = new Map<string, PlacedSection[]>();
+    for (const x of of) out.set(key(x), [...(out.get(key(x)) ?? []), x]);
+    return [...out.values()].filter((g) => g.length > 1);
+  };
+  const placeOf = (x: PlacedSection) => `${x.ref.owner.kind}:${x.ref.owner.id}`;
+  const out = new Map<PlacedSection, string>();
+  for (const alike of grouped(sections, (x) => `${placeOf(x)}:${x.name}`)) {
+    for (const x of alike) {
+      const tree = treeFor(state, x.ref.owner);
+      const node = tree && Object.hasOwn(tree.nodes, x.ref.nodeId) ? tree.nodes[x.ref.nodeId] : undefined;
+      out.set(x, tree && node ? layerLabel(state, tree, node).label : x.name);
+    }
+    for (const same of grouped(alike, (x) => out.get(x)!)) same.forEach((x, i) => out.set(x, `${out.get(x)!}, ${i + 1} of ${same.length}`));
+  }
+  return out;
+}
+
 const NOTHING: CommandSearchResult = {
   sections: [],
   sectionTotal: 0,
@@ -198,6 +225,10 @@ export function* commandSearch(
       return { ...m, rank: (sharing.get(m.name) ?? 0) > 1 ? Math.max(own, 2.5) : own };
     })
     .sort((a, b) => a.rank - b.rank);
+  const told = tellApart(
+    state,
+    named.map((m) => m.x)
+  );
 
   // A guest is shown only what it can be taken to: never a post (Content is the host's) or a part only a collection's
   // layout shows, and a setting only where its role has that view. A copy editor's Inspector is its own, which these
@@ -243,9 +274,10 @@ export function* commandSearch(
     .sort((a, b) => (a.kind === 'link' ? 1 : 0) - (b.kind === 'link' ? 1 : 0));
 
   return {
-    sections: matching
-      .slice(0, SECTIONS_SENT)
-      .map(({ x, where, name, rank }) => ({ label: x.label, name, where, rank, pageId: x.pageId, ref: x.ref })),
+    sections: matching.slice(0, SECTIONS_SENT).map(({ x, where, name, rank }) => {
+      const apart = told.get(x);
+      return { label: x.label, name, ...(apart ? { apart } : {}), where, rank, pageId: x.pageId, ref: x.ref };
+    }),
     sectionTotal: matching.length,
     targets: matches.slice(0, CONTENT_MAX + 1).map(({ target: m, rank }) => ({
       collectionId: m.collectionId,

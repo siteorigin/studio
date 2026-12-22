@@ -37,11 +37,16 @@ export function setAppearance(next: Appearance): void {
 }
 export const windowScheme = () => editorScheme(appearance, nativeTheme.shouldUseDarkColors);
 export const windowBackground = () => editorBackground(windowScheme());
+/** Whether a dialog dims the editor window's screen, its caption buttons with it. */
+export let windowDimmed = false;
+export function setWindowDimmed(next: boolean): void {
+  windowDimmed = next;
+}
 /** The window's backing color and, on Windows, its caption buttons follow the editor's Appearance (#1355). */
 export function applyWindowAppearance() {
   if (!win || win.isDestroyed()) return;
   win.setBackgroundColor(windowBackground());
-  if (windowChrome(process.platform).titleBar === 'overlay') win.setTitleBarOverlay(titleBarOverlay(windowScheme()));
+  if (windowChrome(process.platform).titleBar === 'overlay') win.setTitleBarOverlay(titleBarOverlay(windowScheme(), windowDimmed));
 }
 /** The palette the editor's canvas previews (#4279), as the editor last said: the AI's layout checks show pages in it. */
 export let canvasScheme: PreviewSchemeChoice = 'system';

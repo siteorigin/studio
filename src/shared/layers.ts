@@ -265,19 +265,27 @@ function boundTo(n: GraphNode, def: ComponentDefinition | undefined): string | n
   return propBindingSchema(def.properties, v)?.label ?? null;
 }
 
+/** The name of the library picture an image layer shows; null when it shows none, or one a setting gives it. */
+function pictureName(state: ProjectState, n: GraphNode): string | null {
+  if (n.kind !== 'image' || isBinding(n.image)) return null;
+  const id = n.image?.assetId;
+  const asset = typeof id === 'string' && Object.hasOwn(state.assets.assets, id) ? state.assets.assets[id] : undefined;
+  return (typeof asset?.name === 'string' && squash(asset.name)) || null;
+}
+
 /**
  * The name Layers and the breadcrumb give a layer. A name the author gave always wins, whatever the content
  * says later. Otherwise text and buttons are told apart by their words, quoted ("Text “Meet the makers…”"), and
  * placed sections by their heading ("Testimonials “What clients say…”"); empty text says so ("Text (empty)"), words
  * that only repeat the kind are not said twice, and one in a component's design names the setting it shows
- * ("Text (Heading)"). `tree` is what holds the node, and `def` the component whose design that is, if any.
+ * ("Text (Heading)"). An image is told apart by its library picture's name ("Image “Kitchen”"). `tree` is what holds the node, and `def` the component whose design that is, if any.
  */
 export function layerLabel(state: ProjectState, tree: NodeTree, n: GraphNode, def?: ComponentDefinition): LayerLabel {
   const kind = displayName(state, n, def);
   const plain = { label: kind, kind, full: kind };
   if (n.name) return plain;
   const heading = n.kind === 'instance' ? sectionHeading(state, tree, n, def) : null;
-  const words = heading && 'words' in heading ? heading.words : contentText(n);
+  const words = heading && 'words' in heading ? heading.words : (pictureName(state, n) ?? contentText(n));
   if (words === null) {
     const prop = heading && 'setting' in heading ? heading.setting : boundTo(n, def);
     return prop ? { label: `${kind} (${prop})`, kind, excerpt: prop, full: `${kind} (${prop})` } : plain;
