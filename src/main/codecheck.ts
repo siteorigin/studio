@@ -2689,14 +2689,33 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
   if (has !== null && bound.has(has)) has = null;
   for (const name of inPlace) if (bound.has(name)) inPlace.delete(name);
   for (const name of pictures) if (bound.has(name)) pictures.delete(name);
-  /** Whether an identifier is the one value `has()` is asked about. */
-  const presence = (n: Node, parent: Node | undefined) =>
-    !!has &&
-    parent?.type === 'CallExpression' &&
-    (parent.callee as Node)?.type === 'Identifier' &&
-    (parent.callee as Node).name === has &&
-    ((parent.arguments as Node[]) ?? []).length === 1 &&
-    (parent.arguments as Node[])[0] === n;
+  /** A form can test text with has(), !!(title || lead), or a conditional attribute.
+   * Logical expressions can also return the text itself. Follow them only to a boolean test. */
+  const presence = (n: Node, around: Node[]) => {
+    const parent = around.at(-1);
+    if (
+      has &&
+      parent?.type === 'CallExpression' &&
+      (parent.callee as Node)?.type === 'Identifier' &&
+      (parent.callee as Node).name === has &&
+      ((parent.arguments as Node[]) ?? []).length === 1 &&
+      (parent.arguments as Node[])[0] === n
+    )
+      return true;
+    let value = n;
+    for (let i = around.length - 1; i >= 0; --i) {
+      const test = around[i];
+      if (test.type === 'LogicalExpression' && (test.operator === '||' || test.operator === '&&')) {
+        value = test;
+        continue;
+      }
+      return (
+        (test.type === 'UnaryExpression' && test.operator === '!' && test.argument === value) ||
+        (test.type === 'ConditionalExpression' && test.test === value)
+      );
+    }
+    return false;
+  };
   /** The property a name reads: one the code takes, or its store (`$label`). */
   const readsProp = (name: string) => propOf.get(name) ?? (name.startsWith('$') ? propOf.get(name.slice(1)) : undefined);
   /** What a node reads, each name with whether it is only asked whether it is there. */
@@ -2704,7 +2723,7 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
     const used: Array<{ name: string; presence: boolean }> = [];
     walkAst(root, (n, around) => {
       if (n.type === 'Identifier' && isRead(n, around[around.length - 1]) && !inBinding(n, around))
-        used.push({ name: String(n.name), presence: presence(n, around[around.length - 1]) });
+        used.push({ name: String(n.name), presence: presence(n, around) });
     });
     return used;
   };
@@ -2835,7 +2854,7 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
   const reads: Array<{ prop: string; field?: string | null; presence: boolean; direct: boolean; node: Node; around: Node[] }> = [];
   const readName = (name: string, n: Node, parent: Node | undefined, around: Node[]) => {
     const prop = readsProp(name);
-    if (prop !== undefined) reads.push({ prop, presence: presence(n, parent), direct: true, node: n, around });
+    if (prop !== undefined) reads.push({ prop, presence: presence(n, around), direct: true, node: n, around });
     // `$shown` reads the store `shown` holds.
     for (const [p, kind] of [...(derived.get(name) ?? []), ...(name.startsWith('$') ? (derived.get(name.slice(1)) ?? []) : [])])
       reads.push({ prop: p, presence: kind === 'presence', direct: false, node: n, around });
@@ -2918,13 +2937,21 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
     const own = new Set((hosts.get(part) ?? []).map((h) => h.node));
     /** A part shown once per item of a list: its elements are inside an {#each}. */
     const repeated = (hosts.get(part) ?? []).some((h) => h.around.some((a) => a.type === 'EachBlock'));
+    // A heading can be written as a choice of literal tags. Every branch must show only this part.
+    const onlyPart = (fragment: Node): boolean => {
+      const shown = ((fragment.nodes as Node[]) ?? []).filter((c) => !(c.type === 'Text' && !String(c.data).trim()));
+      if (shown.length !== 1) return false;
+      const node = shown[0];
+      return (
+        own.has(node) ||
+        (node.type === 'IfBlock' && !!node.alternate && onlyPart(node.consequent as Node) && onlyPart(node.alternate as Node))
+      );
+    };
     /** An {#if} that shows the part's element and nothing else: its test decides only whether the part shows. */
     const guardsPart = (r: { node: Node; around: Node[] }) =>
-      r.around.some((a, i) => {
-        if (a.type !== 'IfBlock' || a.alternate || (r.around[i + 1] ?? r.node) !== a.test) return false;
-        const shown = (((a.consequent as Node)?.nodes as Node[]) ?? []).filter((c) => !(c.type === 'Text' && !String(c.data).trim()));
-        return shown.length === 1 && own.has(shown[0]);
-      });
+      r.around.some(
+        (a, i) => a.type === 'IfBlock' && !a.alternate && (r.around[i + 1] ?? r.node) === a.test && onlyPart(a.consequent as Node)
+      );
     /** Whether a read is in an {#if}'s test. */
     const tested = (r: { node: Node; around: Node[] }) =>
       r.around.some((a, i) => a.type === 'IfBlock' && (r.around[i + 1] ?? r.node) === a.test);
@@ -2955,7 +2982,7 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
         if (field === undefined) {
           if (r.field !== undefined || within || (r.field === undefined && guardsPart(r))) continue;
           // A form can point aria-labelledby at its heading when present, and give its introduction
-          // a column when it has copy. Keeping the same has() result preserves those attributes too.
+          // a column when it has copy. The edit must preserve both has() and ordinary truth tests.
           if (r.presence && (tested(r) || r.around.some((a) => a.type === 'Attribute'))) keep.add(prop);
           else outside.add(p);
           continue;

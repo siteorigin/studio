@@ -261,6 +261,37 @@ ${HAS}  let { heading = '', lead = '', so_text, so_o } = $props();
     expect(await paths(form.replace('has(lead)', 'lead.length > 20'))).toMatchObject({ lead: [] });
   });
 
+  it('can reword a signup heading when the layout and the form only test for its presence', async () => {
+    const signup = findTheme('foundation')!.components.find((c) => c.componentId === 'block.signup')!.source!;
+    expect(await codePartTexts(signup)).toMatchObject({
+      heading: { paths: ['heading'], keep: ['heading'] },
+      lead: { paths: ['lead'], keep: ['lead'] }
+    });
+  });
+
+  it('distinguishes a boolean test from copying the value outside a heading', async () => {
+    const form = `<script>
+  let { title = '', other = '', level = 'h2', so_text, so_o } = $props();
+  const intro = $derived(!!(other || title));
+</script>
+<section hidden={!intro}>
+  {#if title}
+    {#if level === 'h1'}<h1 class={so_o?.title} data-so-text={so_text?.('title')}>{title}</h1>
+    {:else}<h2 class={so_o?.title} data-so-text={so_text?.('title')}>{title}</h2>{/if}
+  {/if}
+  <form aria-labelledby={title ? 'intro' : undefined}></form>
+</section>`;
+    expect(await codePartTexts(form)).toMatchObject({ title: { paths: ['title'], keep: ['title'] } });
+    for (const changed of [
+      form.replace('!!(other || title)', 'other || title'),
+      form.replace('!!(other || title)', '!!(other || title.length > 5)'),
+      form.replace("title ? 'intro'", 'title ? title'),
+      form.replace("title ? 'intro'", "title === 'A' ? 'intro'"),
+      form.replace('{:else}', '{:else}<span>Another element</span>')
+    ])
+      expect(await paths(changed)).toMatchObject({ title: [] });
+  });
+
   it('takes the part an element is only where it is certain: its written-out marker, else its one part class', async () => {
     expect(
       await paths(`${script(`label = '', note = '', tip = '', hint = '', flip = false, kind = '', extra = ''`)}
@@ -527,6 +558,10 @@ describe('a selected part of a code component', () => {
     const emptied = structuredClone(state);
     ((emptied.pages[owner.id].nodes[nodeId] as InstanceNode).props as Record<string, unknown>).label = '';
     expect(checkAuthority(emptied, [set('See plans')], part('actions'))).toMatch(/would fill "label"/);
+    // A Svelte truth test distinguishes empty text from spaces even though has() treats both as empty.
+    expect(checkAuthority(emptied, [set('  ')], part('actions'))).toMatch(/would fill "label"/);
+    ((emptied.pages[owner.id].nodes[nodeId] as InstanceNode).props as Record<string, unknown>).label = '  ';
+    expect(checkAuthority(emptied, [set('')], part('actions'))).toMatch(/would empty "label"/);
   });
 
   it('may change the selected card’s marked field, never another card’s or an unmarked field', async () => {
