@@ -239,5 +239,10 @@ describe('the canvas menu', () => {
       menus.elementMenu({ ai: false, structure: false }, { ...parts, entry }).map((m) => m.label ?? m.heading ?? '-');
     expect(labels([item('Edit Hannah Wells')])).toEqual(['Card', 'Edit text', 'Edit Hannah Wells', 'Select Team', 'Inspect']);
     expect(labels()).toEqual(['Card', 'Edit text', 'Select Team', 'Inspect']);
+    const unnamed = menus.elementMenu(
+      { ai: false, structure: false },
+      { ...parts, heading: undefined, entry: [item('Edit Hannah Wells')] }
+    );
+    expect(unnamed.map((m) => m.label ?? m.heading ?? '-')).toEqual(['Edit text', 'Edit Hannah Wells', 'Select Team', 'Inspect']);
   });
 });

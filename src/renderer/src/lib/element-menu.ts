@@ -2,7 +2,8 @@ import type { MenuItem } from '../components/ui';
 
 /** An element's menu on the canvas, in its parts: elementMenu puts together those the role shown offers. */
 export interface ElementMenuParts {
-  heading: MenuItem;
+  /** The element's name, left out where what opened the menu already shows it (the bar above the element). */
+  heading?: MenuItem;
   /** Edit text, where the element's words can be typed on the page now. */
   editText: MenuItem[];
   /** Select the placed component a part is in. */
@@ -27,14 +28,14 @@ export interface ElementMenuParts {
 }
 
 /**
- * An element's menu on the canvas (#2778): its name, Edit text, its parent and Inspect for everyone who can open it;
+ * An element's menu on the canvas (#2778): its name where given, Edit text, its parent and Inspect for everyone who can open it;
  * Edit with AI where that is offered (editWithAiOffered); and the style and structural commands only where the page's
  * structure can be changed (structureOffered). A live session's viewer or copy editor is never offered a command its
  * role can't use.
  */
 export function elementMenu(offer: { ai: boolean; structure: boolean }, p: ElementMenuParts): MenuItem[] {
   return [
-    p.heading,
+    ...(p.heading ? [p.heading] : []),
     ...p.editText,
     ...(p.entry ?? []),
     ...p.selectParent,

@@ -135,6 +135,8 @@
     place-items: center;
     width: 30px;
     height: 30px;
+    /* The browser's own button padding leaves a small button less room than its icon, which then sits off centre. */
+    padding: 0;
     border-radius: var(--r-sm);
     border: 0;
     background: transparent;
