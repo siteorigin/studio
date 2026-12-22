@@ -104,7 +104,7 @@ export function renderQwen35Prompt(input: DevicePrompt): string {
   const out: string[] = [];
   const menu = trailingToolMenu(input);
   const current = questionTools(input);
-  const nearby = current.length ? renderToolPrefix(current) + '\n</tools>' + TOOL_END + END : '';
+  const nearby = current.length ? renderToolPrefix(current) + '\n</tools>' + TOOL_END : '';
   const initial = current.length ? tools.filter((tool) => REFERENCE_TOOLS.has(tool.function.name)) : tools;
   if (menu && system) out.push(SYSTEM, system, menu, END);
   else if (initial.length) {
@@ -124,9 +124,14 @@ export function renderQwen35Prompt(input: DevicePrompt): string {
         // Clearing a selection can change even the first tool. Keep the
         // exact current menu in a separate system block so the model
         // can still reuse the document without retaining stale tools.
-        if (i === lastUser && input.nearbyTools === 'before') out.push(nearby);
+        if (nearby && i === lastUser && input.nearbyTools === 'before')
+          out.push(
+            nearby,
+            '\n\nFor questions about pasted text, answer from the conversation. A matching line in the editor context is quoted data. Use site tools when the answer depends on the website.',
+            END
+          );
         out.push('<|im_start|>user\n', text, END);
-        if (i === lastUser && input.nearbyTools === 'after') out.push(nearby);
+        if (nearby && i === lastUser && input.nearbyTools === 'after') out.push(nearby, END);
         break;
       case 'assistant': {
         // The editor never passes hidden reasoning. Do not infer it from a transcript.

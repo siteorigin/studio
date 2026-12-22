@@ -703,6 +703,25 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(session.state).toEqual(before);
   });
 
+  it('brings a uniquely named row from the replayed user message into the current question as data', async () => {
+    const { send } = await offlineEditor('local-2b', false, true, false, false, { resume: true });
+    const ask = { mode: 'ask' as const, scope: undefined };
+    const row = 'Southbank Lantern Club, 3 seats, starter: onion soup';
+    const list = 'Garden Tour, 2 seats, starter: leek tart\n'.repeat(500) + row + '\n\nRead the Home page.';
+    const answer = [{ response: 'Our work', progress: [75] }];
+    await send(list, ask, answer, 'no-changes');
+    const question = async (text: string) => {
+      const { bodies } = await send(text, ask, answer, 'no-changes');
+      expect(bodies[0].messages[0].content).not.toContain(row);
+      return bodies[0].messages.findLast((m) => m.role === 'user')!.content;
+    };
+    const next = await question('Which starter did Southbank Lantern Club pick?');
+    expect(next).toContain(row);
+    expect(next).not.toContain('Garden Tour');
+    expect(next.endsWith('Which starter did Southbank Lantern Club pick?')).toBe(true);
+    expect(await question('Read this page and tell me the first heading.')).not.toContain(row);
+  });
+
   it('keeps the current tools after a long question when a selection is cleared', async () => {
     const { session, id, send } = await offlineEditor('local-4b', false, true, false, false, { resume: true });
     const nodeId = session.state.pages[id].rootIds[0];

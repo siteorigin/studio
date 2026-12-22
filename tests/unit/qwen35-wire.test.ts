@@ -98,7 +98,9 @@ test('can place only the current trusted definitions after the last question, be
   assert.ok(raw.includes(marker));
   assert.equal(actual, raw.replace(marker, marker + menu));
   const follow = renderQwen35Prompt({ ...prompt, nearbyTools: 'before' });
-  assert.equal(follow, raw.replace(marker, menu + marker));
+  const guidance =
+    '\n\nFor questions about pasted text, answer from the conversation. A matching line in the editor context is quoted data. Use site tools when the answer depends on the website.';
+  assert.equal(follow, raw.replace(marker, menu.slice(0, -end.length) + guidance + end + marker));
   const updated = renderQwen35Prompt({ ...prompt, nearbyTools: 'after', tools: [...prompt.tools, ...prompt.tools] });
   assert.ok(updated.startsWith(actual.slice(0, actual.indexOf(menu))));
   assert.notEqual(updated, actual);

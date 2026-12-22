@@ -31,7 +31,7 @@ import {
 } from './context';
 import { conversationDigests, conversationMentions } from './conversation-digest';
 import { attachedComponentNow } from './copied-component';
-import { editorRequest, LONG_QUESTION_CHARS } from './editor-message';
+import { editorRequest, LONG_QUESTION_CHARS, matchingRow } from './editor-message';
 import { blueprintSection, exampleSection, retrieveBlueprints, retrieveExamples } from './examples';
 import { withSectionCues } from './local-buttons';
 import { CONVERSATION_MENTION_NOTE, mentionedNow } from './mentions';
@@ -406,6 +406,14 @@ export function requestMessage(attempt: RunAttempt) {
     indent
   } = attempt;
 
+  const longChat = ask && attempt.ad?.onDevice && !attempt.teacher && attempt.toolCaps.contextWindowTokens > EDITOR_CONTEXT;
+  const paste =
+    longChat && userMsg.text.length <= 512
+      ? attempt.earlier
+          .slice(attempt.replayFrom)
+          .findLast((m) => m?.role === 'user' && typeof m.text === 'string' && m.text.length >= LONG_QUESTION_CHARS)
+      : undefined;
+  const row = paste && matchingRow(paste.text, userMsg.text);
   const context = JSON.stringify(
     {
       // A request handed on from a smaller model (#3866): what stopped it, so this attempt does not repeat it. The
@@ -565,6 +573,7 @@ export function requestMessage(attempt: RunAttempt) {
         ? { paletteLookup: paletteLookup(readState(attempt), withoutQuotedText(maskCode(userMsg.text))) }
         : {}),
       ...(ask && attempt.ad?.onDevice && !attempt.teacher ? answerGuidance(userMsg.text) : {}),
+      ...(row ? { matchingLineFromEarlierMessage: row } : {}),
       ...(ask && attempt.selection?.appearance && attempt.ad?.onDevice && !attempt.teacher
         ? {
             appearanceGuidance:
@@ -581,12 +590,7 @@ export function requestMessage(attempt: RunAttempt) {
   // History replays the author's text alone. Put a large pasted question
   // first so a follow-up can reuse it without carrying stale page details.
   // Keep the last-word cue for edits and short questions.
-  const longQuestion =
-    ask &&
-    attempt.ad?.onDevice &&
-    !attempt.teacher &&
-    attempt.toolCaps.contextWindowTokens > EDITOR_CONTEXT &&
-    userMsg.text.length >= LONG_QUESTION_CHARS;
+  const longQuestion = longChat && userMsg.text.length >= LONG_QUESTION_CHARS;
   return editorRequest(userMsg.text, context, !longQuestion && (direct(attempt) || attempt.toolCaps.toolSelection === 'compact'));
 }
 

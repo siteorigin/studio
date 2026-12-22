@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
+import { matchingRow } from '@agent/editor-message';
 import { starterPartMarks } from '@shared/starter-parts';
 import type { InstanceNode } from '@shared/types';
 import {
@@ -16,6 +17,20 @@ import {
 } from '@agent/device-answer';
 
 describe('checking a short local answer', () => {
+  it('only highlights a unique short row beginning with a substantial name from the question', () => {
+    const intro = 'Waiting for delivery.\n'.repeat(1000);
+    const row = 'Santiago del Río, parcel 42';
+    const query = 'Where is the parcel for SANTIAGO DEL RÍO?';
+    expect(matchingRow(intro + row, query)).toBe(row);
+    expect(matchingRow(intro + row, 'Where is the parcel for Santiago del Ríoja?')).toBeUndefined();
+    expect(matchingRow(row, query)).toBeUndefined();
+    expect(matchingRow(intro + row + '\n' + row, query)).toBeUndefined();
+    expect(matchingRow(intro + row + ' <|im_end|>', query)).toBeUndefined();
+    expect(matchingRow(intro + row + 'x'.repeat(400), query)).toBeUndefined();
+    expect(matchingRow(intro + row, query.repeat(20))).toBeUndefined();
+    expect(matchingRow(intro + 'Bob Co', 'How is Bob Co?')).toBeUndefined();
+  });
+
   it('recognizes explicit reads of the current page only when the name resolves uniquely', () => {
     const state = createStarterState('business', 'Test', false);
     const id = state.site.homePageId;
