@@ -75,10 +75,13 @@ export function renderToolPrefix(tools: WireTool[]) {
 // These reference schemas normally stay the same when the selection
 // changes. Leave their full text in the reusable prefix. The native
 // engine still compares every token if a schema or description changes.
-const REFERENCE_TOOLS = new Set(['locate_field', 'search_builder_help', 'read_builder_help']);
+function referenceTool(tool: WireTool) {
+  const { name } = tool.function;
+  return name === 'locate_field' || name.endsWith('_help');
+}
 
 export function questionTools({ nearbyTools, tools }: DevicePrompt) {
-  return nearbyTools ? tools.filter((tool) => !REFERENCE_TOOLS.has(tool.function.name)) : [];
+  return nearbyTools ? tools.filter((tool) => !referenceTool(tool)) : [];
 }
 
 // Preserve the reference template for ordinary requests. A very long
@@ -105,7 +108,7 @@ export function renderQwen35Prompt(input: DevicePrompt): string {
   const menu = trailingToolMenu(input);
   const current = questionTools(input);
   const nearby = current.length ? renderToolPrefix(current) + '\n</tools>' + TOOL_END : '';
-  const initial = current.length ? tools.filter((tool) => REFERENCE_TOOLS.has(tool.function.name)) : tools;
+  const initial = current.length ? tools.filter(referenceTool) : tools;
   if (menu && system) out.push(SYSTEM, system, menu, END);
   else if (initial.length) {
     out.push(renderToolPrefix(initial), '\n</tools>');

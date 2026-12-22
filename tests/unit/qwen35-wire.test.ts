@@ -113,7 +113,7 @@ test('can place only the current trusted definitions after the last question, be
 
 test('keeps read-only reference schemas in the reusable prefix when selection and group tools change', () => {
   const tool = (name: string) => ({ type: 'function' as const, function: { ...prompt.tools[0].function, name } });
-  const reference = ['locate_field', 'search_builder_help', 'read_builder_help'].map(tool);
+  const reference = ['locate_field', 'search_builder_help', 'read_builder_help', 'ask_siteorigin_help'].map(tool);
   const page = tool('read_page');
   const selected = tool('inspect_element');
   const menu = tool('request_tools');
