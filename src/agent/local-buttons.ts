@@ -3,7 +3,7 @@
 import type { EditOperation } from '@shared/ops';
 import { isUntouchedStarterPart } from '@shared/starter-parts';
 import type { InstanceNode, ProjectState } from '@shared/types';
-import { quotedLabels, quotes } from './quoted-text';
+import { fieldQuotes, quotedLabels, quotes } from './quoted-text';
 import { copyOnly, requestedCopy, starterRewrite } from './paragraph';
 import { libraryImage } from './asset-tools';
 
@@ -191,17 +191,48 @@ function picturedSection(state: ProjectState, nodes: InstanceNode[], request: st
   return matches.length === 1 ? matches[0].id : undefined;
 }
 
+// The first quote identifies a section. A request to replace its heading
+// must leave the small label above that heading alone. Match only explicit
+// instructions so a direct request to rename the label can still go through.
+const sectionHeading = [
+  /(?:^| )(?:change|set|replace|update|rename) (?:only )?(?:the )?(?:main )?(?:heading|headline|title) (?:of|in|for) (?:the )?(?:section|block)$/u,
+  /(?:^| )(?:cambia|sustituye|reemplaza|actualiza) (?:(?:solo|sólo|únicamente) )?el (?:título|encabezado) (?:de la sección|del bloque)$/u,
+  /(?:^| )(?:change|remplace|modifie) (?:uniquement )?le titre (?:de la section|du bloc)$/u,
+  /(?:^| )(?:mude|altere|substitua|troque) (?:apenas )?o título (?:da sec?ção|do bloco)$/u
+];
+
+function replacesSectionLabel(node: InstanceNode, text: string, proposed: unknown) {
+  const { eyebrow, heading } = node.props;
+  if (typeof eyebrow !== 'string' || typeof heading !== 'string' || !heading.trim() || normalize(heading) === normalize(eyebrow))
+    return false;
+  const pair = fieldQuotes(text);
+  if (pair.length !== 2) return false;
+  const [label, replacement] = pair;
+  if (!label.value || label.value !== eyebrow.trim() || replacement.value !== proposed || !replacement.value) return false;
+  if (!/^(?:to|with|por|a|par|para)$/u.test(normalize(text.slice(label.end, replacement.start)))) return false;
+  const prefix = normalize(text.slice(0, label.start));
+  return sectionHeading.some((pattern) => pattern.test(prefix));
+}
+
 /** A direct heading replacement can name a section by its short label
  * or the description of its photo. A unique conflict calls for another
  * read, never silently redirect the model's edit or quote site text. */
 export function misplacedHeading(state: ProjectState, text: string, operations: EditOperation[]) {
   if (operations.length !== 1 || text.length > 400) return;
   const [op] = operations;
-  if (op.type !== 'instance.setProp' || op.owner.kind !== 'page' || op.prop !== 'heading' || op.itemId || op.field) return;
-  const pair = quotes(text);
-  if (pair.length !== 1 || !pair[0].value || op.value !== pair[0].value) return;
+  if (op.type !== 'instance.setProp' || op.owner.kind !== 'page' || op.itemId || op.field) return;
+  if (op.prop !== 'heading' && op.prop !== 'eyebrow') return;
   const page = state.pages[op.owner.id];
   if (!page?.rootIds.includes(op.nodeId)) return;
+  if (op.prop === 'eyebrow') {
+    const section = page.nodes[op.nodeId];
+    if (section?.kind !== 'instance' || !replacesSectionLabel(section, text, op.value)) return;
+    const schema = state.components[section.definitionId]?.properties.heading;
+    if (schema?.type !== 'string' || schema.format) return;
+    return 'Nothing changed. The quoted section name is the small label above its heading. Keep the label and retry edit_section on this section with field "heading" and the requested text.';
+  }
+  const pair = quotes(text);
+  if (pair.length !== 1 || !pair[0].value || op.value !== pair[0].value) return;
   const request = normalize(text.slice(0, pair[0].start));
   if (!/\b(?:change|set|rename|replace|update)\b/u.test(request) || /\b(?:not|except|keep|leave|ignore|skip|instead)\b/u.test(request))
     return;

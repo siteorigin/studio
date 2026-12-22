@@ -56,6 +56,35 @@ describe('quoted button names in local editing', () => {
     expect(misplacedDestination(state, request, [set('/unknown/')])).toBeUndefined();
   });
 
+  it('distinguishes a quoted section label from the heading the author asked to edit', () => {
+    const { state, first, page, rename } = fixture();
+    const section = page.nodes[first] as InstanceNode;
+    section.props.eyebrow = 'Open studios';
+    const label = rename(first, 'eyebrow');
+    const heading = rename(first, 'heading');
+    for (const request of [
+      'Change the heading of the section “Open studios” to “Our work”.',
+      'Cambia el título de la sección «Open studios» por «Our work».',
+      'Remplace le titre de la section «Open studios» par «Our work».',
+      "Mude o título da seção 'Open studios' para 'Our work'."
+    ]) {
+      expect(misplacedHeading(state, request, [label])).toContain('heading');
+      expect(misplacedHeading(state, request, [heading])).toBeUndefined();
+    }
+    for (const request of [
+      'Change “Open studios” to “Our work”.',
+      'Change the small label above the heading of the section “Open studios” to “Our work”.',
+      'Change the heading of the section “Meet the artists” to “Our work”.',
+      'Keep the heading of the section “Open studios” and change the small label to “Our work”.',
+      'Cambia el texto pequeño de la sección «Open studios» por «Our work».'
+    ])
+      expect(misplacedHeading(state, request, [label])).toBeUndefined();
+    const named = 'Change the heading of the section “Open studios” to “Our work”.';
+    expect(misplacedHeading(state, named, [label, heading])).toBeUndefined();
+    section.props.heading = section.props.eyebrow;
+    expect(misplacedHeading(state, named, [label])).toBeUndefined();
+  });
+
   it('asks for a comparison only on an unambiguous one-word revision to a different heading', () => {
     const { state, page, first, last } = fixture();
     const proposed = 'Soirées musicales pour les jeunes artistes';

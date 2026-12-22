@@ -47,6 +47,36 @@ export function fieldQuotes(request: string) {
   return [...request.matchAll(fieldPattern)].map(position);
 }
 
+/** Both lines have explicit new text. A subtitle or a line below a heading
+ * is not the eyebrow. Never infer the second value from the current page. */
+export function quotedHeroCopy(request: string, title: string) {
+  if (request.length > 560 || maskCode(request) !== request) return;
+  const pair = fieldQuotes(request);
+  if (pair.length !== 2) return;
+  const [heading, label] = pair;
+  if (!heading.value || !label.value) return;
+  const prefix = request.slice(0, heading.start).trim();
+  const command =
+    /^(?:on (?:the )?(.+?)(?: page)?,? )?(?:please )?(?:replace|set|change|update) (?:the )?(?:hero|opening|first)(?: (?:big|main))? (?:heading|headline|title) (?:with|to)$/i.exec(
+      prefix
+    );
+  if (!command || (command[1] && command[1].toLowerCase() !== title.toLowerCase())) return;
+  if (
+    !/^,?\s*and (?:the |its )?(?:eyebrow|(?:small )?(?:line|label) above (?:it|the (?:headline|heading))) (?:with|to)$/i.test(
+      request.slice(heading.end, label.start).trim()
+    )
+  )
+    return;
+  const after = request.slice(label.end).trim();
+  if (
+    !/^[.!]?(?:\s*(?:keep|leave) (?:everything else|the rest|(?:the|both) buttons)(?: (?:alone|unchanged|as (?:they are|it is)))?[.!]?)?$/i.test(
+      after
+    )
+  )
+    return;
+  return { text: heading.value, eyebrow: label.value };
+}
+
 /** A direct instruction to change one quoted field on this page. Exclude
  * discussion, compound requests, attachments and references to other pages. */
 export function quotedReplacement(request: string, title: string) {

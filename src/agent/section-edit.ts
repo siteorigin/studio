@@ -14,7 +14,7 @@ import { libraryImage } from './asset-tools';
 import { definitionRole } from '@engine/insert-role';
 import { newId } from '@shared/ids';
 import { sectionDefinition } from './macros';
-import { fieldQuotes, quotedLabels, quotedReplacement, withoutQuotedText } from './quoted-text';
+import { fieldQuotes, quotedHeroCopy, quotedLabels, quotedReplacement, withoutQuotedText } from './quoted-text';
 import { quotedLinkTarget, unchangedLink } from './local-buttons';
 import { newButtonCopy } from './selection-focus';
 import { maskCode } from '@shared/chat-mentions';
@@ -183,8 +183,8 @@ export interface SectionRead {
   copy?: Addresses;
   /** The whole outline with unrelated content folded for this text edit. */
   focusedCopy?: boolean;
-  /** Section-local colors explicitly paired with a heading edit. */
-  hero?: { nodeId: string; background: string; color: string; text: string };
+  /** Local colors or the line above the heading, explicitly requested together. */
+  hero?: { nodeId: string; text: string } & ({ background: string; color: string } | { eyebrow: string });
   /** One fully read list the author explicitly asked to replace. */
   listRewrite?: { nodeId: string; field: string; fields: string[] };
   /** Exactly one visible field matched a literal replacement or a verified missing button label. */
@@ -192,28 +192,20 @@ export interface SectionRead {
 }
 
 // A page request has no selection tools. Offer the local editor one
-// placement edit when both colors and the heading are explicit, never a
+// placement edit when every requested value is explicit, never a
 // change to shared tokens or the component definition.
 export function heroEdit(state: ProjectState, pageId: string, request: string, read?: SectionRead): SectionRead['hero'] {
-  if (read?.shared || contentModeOn(state) || maskCode(request) !== request) return;
-  const words = withoutQuotedText(request);
-  if (!/\bhero\b/i.test(words) || /\b(?:site[- ]wide|palette|never|don't|don’t|not|avoid)\b/i.test(words)) return;
-  const colors = words.match(/#[\da-f]{6}\b/gi);
-  if (colors?.length !== 2) return;
-  // Existing colors can be supplied as context for a heading-only edit.
-  const paint =
-    /\b(?:set|change|make|give|use|apply|update|switch|paint)\b[^#.!?]{0,64}\bbackground\b[^#.!?]{0,80}#[\da-f]{6}\b[^#.!?]{0,80}\b(?:text|foreground)\b[^#.!?]{0,80}#[\da-f]{6}\b/i.exec(
-      words
-    );
-  if (!paint || /\b(?:keep|preserve|leave|retain|unchanged)\b/i.test(paint[0])) return;
-  const quotes = fieldQuotes(request);
-  if (quotes.length !== 1 || !/\b(?:heading|headline|title)\s+(?:to|with)\s*$/i.test(request.slice(0, quotes[0].start))) return;
+  if ((read && (read.shared || read.pageId !== pageId)) || contentModeOn(state) || maskCode(request) !== request) return;
   const page = state.pages[pageId];
-  const heroes = page?.rootIds.filter((id) => {
+  if (!page) return;
+  const copy = quotedHeroCopy(request, page.title);
+  const words = withoutQuotedText(request);
+  if (!copy && (!/\bhero\b/i.test(words) || /\b(?:site[- ]wide|palette|never|don't|don’t|not|avoid)\b/i.test(words))) return;
+  const heroes = page.rootIds.filter((id) => {
     const node = page.nodes[id];
     return node?.kind === 'instance' && state.components[node.definitionId]?.category === 'hero';
   });
-  if (heroes?.length !== 1) return;
+  if (heroes.length !== 1) return;
   const [nodeId] = heroes;
   const node = page.nodes[nodeId];
   if (
@@ -226,14 +218,30 @@ export function heroEdit(state: ProjectState, pageId: string, request: string, r
   )
     return;
   const def = state.components[node.definitionId];
+  if (def.properties.heading?.type !== 'string' || def.properties.heading.format) return;
+  if (copy) {
+    if (
+      page.rootIds[0] !== nodeId ||
+      typeof node.props.eyebrow !== 'string' ||
+      def.properties.eyebrow?.type !== 'string' ||
+      def.properties.eyebrow.format ||
+      (read && read.props.get(nodeId)?.eyebrow !== node.props.eyebrow)
+    )
+      return;
+    return { nodeId, ...copy };
+  }
   const root = def.parts.root?.styleControls;
-  if (
-    !root?.includes('background') ||
-    !root.includes('color') ||
-    def.properties.heading?.type !== 'string' ||
-    def.properties.heading.format
-  )
-    return;
+  if (!root?.includes('background') || !root.includes('color')) return;
+  const colors = words.match(/#[\da-f]{6}\b/gi);
+  if (colors?.length !== 2) return;
+  // Existing colors can be supplied as context for a heading-only edit.
+  const paint =
+    /\b(?:set|change|make|give|use|apply|update|switch|paint)\b[^#.!?]{0,64}\bbackground\b[^#.!?]{0,80}#[\da-f]{6}\b[^#.!?]{0,80}\b(?:text|foreground)\b[^#.!?]{0,80}#[\da-f]{6}\b/i.exec(
+      words
+    );
+  if (!paint || /\b(?:keep|preserve|leave|retain|unchanged)\b/i.test(paint[0])) return;
+  const quotes = fieldQuotes(request);
+  if (quotes.length !== 1 || !/\b(?:heading|headline|title)\s+(?:to|with)\s*$/i.test(request.slice(0, quotes[0].start))) return;
   return { nodeId, background: colors[0], color: colors[1], text: quotes[0].value };
 }
 
@@ -1213,6 +1221,10 @@ async function oneSectionEdit(
       : invalid('Choose an editable list to insert a new item.');
   if (read.hero) {
     const hero = read.hero;
+    const retry =
+      'eyebrow' in hero
+        ? 'Set the exact heading in text and the line above it in values.eyebrow together.'
+        : 'Send the exact heading and both requested colors together.';
     if (
       nodeId !== hero.nodeId ||
       action !== 'set' ||
@@ -1220,12 +1232,24 @@ async function oneSectionEdit(
       text !== hero.text ||
       item !== undefined ||
       to !== undefined ||
-      !values ||
-      Object.keys(values).length !== 2 ||
-      values.background !== hero.background ||
-      values.color !== hero.color
+      !values
     )
-      return invalid('Send the exact heading and both requested colors together.');
+      return invalid(retry);
+    if ('eyebrow' in hero) {
+      if (Object.keys(values).length !== 1 || values.eyebrow !== hero.eyebrow) return invalid(retry);
+      const result = await write(
+        [
+          { type: 'instance.setProp', ...base, value: text },
+          { type: 'instance.setProp', ...base, prop: 'eyebrow', value: hero.eyebrow }
+        ],
+        host,
+        'Edit hero heading and label',
+        callId
+      );
+      if (result.ok) Object.assign(result.content, hero);
+      return result;
+    }
+    if (Object.keys(values).length !== 2 || values.background !== hero.background || values.color !== hero.color) return invalid(retry);
     const style = { type: 'node.setStyle' as const, owner: base.owner, nodeId, scope: 'base' as const };
     const ops: EditOperation[] = [
       { type: 'instance.setProp', ...base, value: text },

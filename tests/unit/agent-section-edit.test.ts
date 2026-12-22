@@ -71,6 +71,31 @@ describe('independent text fields from one page read', () => {
     expect(heroEdit(state, home, heading + 'Avoid setting ' + colors)).toBeUndefined();
   });
 
+  it('pairs a literal first heading with the label above it only on the named page and a complete hero read', () => {
+    const state = createStarterState('business', 'Test', false);
+    const page = state.pages[state.site.homePageId];
+    const nodeId = page.rootIds[0];
+    const node = page.nodes[nodeId] as InstanceNode;
+    const copy = 'Change the hero heading to “Try the wheel” and its eyebrow to “Pottery classes”.';
+    const request = 'On ' + page.title + ', ' + copy;
+    const read = { pageId: page.id, revision: 1, wholePage: false, props: new Map([[nodeId, node.props]]) };
+    const change = { nodeId, text: 'Try the wheel', eyebrow: 'Pottery classes' };
+    expect(heroEdit(state, page.id, request, read)).toEqual(change);
+    expect(heroEdit(state, page.id, request, { ...read, pageId: 'elsewhere' })).toBeUndefined();
+    expect(heroEdit(state, page.id, 'On Another page, ' + copy)).toBeUndefined();
+    expect(heroEdit(state, page.id, 'Do not ' + copy)).toBeUndefined();
+    expect(heroEdit(state, page.id, copy + ' Also edit the button.')).toBeUndefined();
+    expect(heroEdit(state, page.id, copy.replace('eyebrow', 'subheading'))).toBeUndefined();
+    expect(heroEdit(state, page.id, copy.replace('hero', 'second'))).toBeUndefined();
+    expect(heroEdit(state, page.id, copy, { ...read, props: new Map([[nodeId, { heading: node.props.heading }]]) })).toBeUndefined();
+    expect(heroEdit(state, page.id, copy, { ...read, props: new Map([[nodeId, { ...node.props, eyebrow: 'Stale' }]]) })).toBeUndefined();
+    node.locked = true;
+    expect(heroEdit(state, page.id, copy)).toBeUndefined();
+    delete node.locked;
+    page.rootIds.unshift(page.rootIds.pop()!);
+    expect(heroEdit(state, page.id, copy)).toBeUndefined();
+  });
+
   it('recognizes literal replacements with contractions and keeps the exact typography of quoted copy', () => {
     const command = "Could you replace the heading 'Can we help?' on this page with 'Let's get started'?";
     expect(quotedReplacement(command, 'Home')).toEqual({ original: 'Can we help?', text: "Let's get started" });

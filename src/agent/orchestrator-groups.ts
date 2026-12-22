@@ -14,6 +14,7 @@ import {
   pageCopyFields,
   pageCopyHint,
   quotedField,
+  type SectionRead,
   sectionEditProperties,
   sharedPageHint
 } from './section-edit';
@@ -560,6 +561,14 @@ function sectionEditAuthority(attempt: RunAttempt) {
     : undefined;
 }
 
+// With a selection, "first heading" might refer to the selected block.
+// Keep explicit hero color instructions available in page scope.
+function pageHero(attempt: RunAttempt, pageId: string, read?: SectionRead) {
+  const hero = heroEdit(attempt.session.state, pageId, attempt.userMsg.text, read);
+  if (hero && 'eyebrow' in hero && attempt.selected) return;
+  return hero;
+}
+
 /** A section is only addressable from the current request's most recent page read.
  * This runs before there is any history on the first turn, and again when the tool runs. */
 export function sectionRead(attempt: RunAttempt) {
@@ -592,7 +601,7 @@ export function sectionRead(attempt: RunAttempt) {
       if (read.replacement) return read;
     }
     if (authority.kind === 'page' && attempt.ad.onDevice && !attempt.teacher && !attempt.mutated) {
-      read.hero = heroEdit(attempt.session.state, read.pageId, attempt.userMsg.text, read);
+      read.hero = pageHero(attempt, read.pageId, read);
       read.listRewrite = listRewrite(attempt.session.state, read, attempt.userMsg.text);
     }
     read.copy = pageCopyFields(attempt.session.state, read, attempt.userMsg.text);
@@ -818,7 +827,7 @@ export function runTools(attempt: RunAttempt): RunTools {
       const item =
         selected?.partId && selected.owner.kind === 'page' && quotedItem(session.state, selected.owner.id, selected.nodeId, userMsg.text);
       const pageId = authority.kind === 'page' ? authority.pageId : undefined;
-      const hero = pageId ? heroEdit(session.state, pageId, userMsg.text) : undefined;
+      const hero = pageId ? pageHero(attempt, pageId) : undefined;
       const nodeId = hero?.nodeId ?? (pageId && !selected ? namedList(session.state, pageId, userMsg.text)?.node.id : undefined);
       const target =
         item && selected ? { pageId: selected.owner.id, nodeId: item.nodeId } : pageId && nodeId ? { pageId, nodeId } : undefined;
@@ -826,7 +835,9 @@ export function runTools(attempt: RunAttempt): RunTools {
         const description = item
           ? 'Read the selected section to locate the quoted item.'
           : hero
-            ? 'Read the hero to check its heading and local color controls.'
+            ? 'eyebrow' in hero
+              ? 'Read the hero to check its heading and the line above it.'
+              : 'Read the hero to check its heading and local color controls.'
             : 'Read the named list to check its rows and fields.';
         const properties = { pageId: { type: 'string', enum: [target.pageId] }, nodeId: { type: 'string', enum: [target.nodeId] } };
         return {
@@ -849,15 +860,20 @@ export function runTools(attempt: RunAttempt): RunTools {
     }
     if (read && read.revision === attempt.session.revision) {
       if (read.hero) {
-        const { nodeId, background, color, text } = read.hero;
-        const description = 'Set the hero heading and its local background and text colors together. Keep the site palette unchanged.';
+        const hero = read.hero;
+        const description =
+          'eyebrow' in hero
+            ? 'Set the heading in text and the line above it in values.eyebrow in one call.'
+            : 'Set the hero heading and its local background and text colors together. Keep the site palette unchanged.';
         const exact = (value: string) => ({ type: 'string', enum: [value] });
         const form = sectionForm(description, {
-          nodeId: exact(nodeId),
+          nodeId: exact(hero.nodeId),
           field: exact('heading'),
           action: exact('set'),
-          text: exact(text),
-          values: requiredFields({ background: exact(background), color: exact(color) })
+          text: exact(hero.text),
+          values: requiredFields(
+            'eyebrow' in hero ? { eyebrow: exact(hero.eyebrow) } : { background: exact(hero.background), color: exact(hero.color) }
+          )
         });
         return { ...actual, tools: [form] };
       }

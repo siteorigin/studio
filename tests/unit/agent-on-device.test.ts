@@ -848,6 +848,39 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(session.state).toEqual(before);
   });
 
+  it('keeps a new opening headline and the line above it in a single validated edit and undo', async () => {
+    const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
+    const before = structuredClone(session.state);
+    const nodeId = before.pages[id].rootIds[0];
+    const args = { nodeId, action: 'set', field: 'heading', text: 'Meet the potters' };
+    const eyebrow = 'Open studio';
+    const { bodies, undo } = await send(
+      'Replace the first big headline with “Meet the potters” and the line above it with “Open studio”. Leave the buttons unchanged.',
+      { scope: 'page' },
+      [
+        { id: 'partial', name: 'edit_section', args },
+        { id: 'mixed', name: 'edit_section', args: { ...args, values: { eyebrow, lead: 'Extra' } } },
+        { id: 'both', name: 'edit_section', args: { ...args, values: { eyebrow } } }
+      ]
+    );
+    expect(bodies[0].messages.at(-1)).toMatchObject({ role: 'tool', name: 'read_page' });
+    expect(bodies[0].tools.map((t) => t.function.name)).toEqual(['edit_section']);
+    expect(bodies[0].tools[0].function.parameters).toMatchObject({
+      properties: { text: { enum: [args.text] }, values: { properties: { eyebrow: { enum: [eyebrow] } } } }
+    });
+    for (const turn of [1, 2]) {
+      expect(JSON.parse(String(bodies[turn].messages.at(-1)?.content))).toMatchObject({
+        ok: false,
+        error: { code: 'INVALID_ARGUMENT', recoverable: true, message: expect.stringContaining('eyebrow') }
+      });
+    }
+    const expected = structuredClone(before);
+    Object.assign((expected.pages[id].nodes[nodeId] as InstanceNode).props, { heading: args.text, eyebrow });
+    expect(session.state).toEqual(expected);
+    expect((await undo()).ok).toBe(true);
+    expect(session.state).toEqual(before);
+  });
+
   it.each([true, false])('asks before leaving page scope for a site-wide palette and respects approval %s', async (allow) => {
     const { session, send } = await offlineEditor('local-4b', false, false, true, true);
     const before = structuredClone(session.state);
@@ -1035,6 +1068,28 @@ describe('SiteOrigin Studio’s own model loader', () => {
       expect(session.state).toEqual(expected);
       expect((await undo()).ok).toBe(true);
     }
+    expect(session.state).toEqual(before);
+  });
+
+  it('lets the local editor correct a heading edit that would overwrite the section label', async () => {
+    const { session, id, send } = await offlineEditor('local-4b', false, false, true, true);
+    const before = structuredClone(session.state);
+    const nodeId = before.pages[id].rootIds[0];
+    const section = before.pages[id].nodes[nodeId] as InstanceNode;
+    const text = 'Ven al taller de cerámica';
+    const { bodies, undo } = await send(`Cambia solo el título de la sección «${section.props.eyebrow}» por «${text}».`, {}, [
+      { id: 'read', name: 'read_page', args: { pageId: id, nodeId } },
+      { id: 'label', name: 'edit_section', args: { nodeId, action: 'set', field: 'eyebrow', text } },
+      { id: 'heading', name: 'edit_section', args: { nodeId, action: 'set', field: 'heading', text } }
+    ]);
+    expect(JSON.parse(String(bodies[2].messages.at(-1)?.content))).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_ARGUMENT', recoverable: true, message: expect.stringContaining('heading') }
+    });
+    const expected = structuredClone(before);
+    (expected.pages[id].nodes[nodeId] as InstanceNode).props.heading = text;
+    expect(session.state).toEqual(expected);
+    expect((await undo()).ok).toBe(true);
     expect(session.state).toEqual(before);
   });
 
