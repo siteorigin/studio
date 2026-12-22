@@ -73,6 +73,25 @@ async function think(prompt: number[], limit: number, windowTokens: number, gene
   };
 }
 
+// A direct page read may already have its result when the first inference
+// for a question starts. Only recognize a matching pair after the question.
+// When the model itself has a pending call, that call's ID still has to match.
+function questionBeforeRead({ localChat, messages }: DeviceInput) {
+  if (!localChat?.ask) return;
+  const result = messages.at(-1);
+  if (result?.role !== 'tool' || result.name !== 'read_page') return;
+  const call = messages.at(-2);
+  const question = messages.at(-3);
+  if (
+    question?.role === 'user' &&
+    call?.role === 'assistant' &&
+    call.tool_calls?.length === 1 &&
+    call.tool_calls[0].function.name === result.name &&
+    call.tool_calls[0].id === result.tool_call_id
+  )
+    return question;
+}
+
 /** A single helper per active model. Serialize requests and release
  * the weights after a few idle minutes or a shorter tool timeout. */
 export class EditorRuntime implements LoadedEditor {
@@ -213,6 +232,43 @@ export class EditorRuntime implements LoadedEditor {
     this.encoded.set(prompt.messages, { thinking: prompt.thinking, ids });
     return ids.length;
   }
+  private async checkpoint(input: DeviceInput, prompt: number[], context: ToolContext, signal: AbortSignal) {
+    // Prefer the completed conversation before the current question and
+    // changing editor context. Native still checks every token it skips.
+    const read = questionBeforeRead(input);
+    const question = read ?? input.messages.at(-1);
+    const history =
+      question?.role === 'user' && (input.localChat?.ask || context === 'continue' || input.messages.length > 2 || !input.tools.length);
+    let end = history ? prompt.lastIndexOf(QWEN35_EOS) : -1;
+    // Skip the page result and its call to reach the user's end marker.
+    if (read) {
+      for (let i = 0; i < 2 && end > 0; i++) end = prompt.lastIndexOf(QWEN35_EOS, end - 1);
+    }
+    let checkpoint = end > 0 ? prompt.lastIndexOf(QWEN35_EOS, end - 1) + 1 : 0;
+    // A long pasted question is already in replay order. Count only
+    // its volatile suffix. A token at the join can merge, so stop just
+    // short and let the helper check the actual prefix on the next call.
+    const suffix = input.localChat?.ask && question?.role === 'user' ? trailingEditorContext(question.content) : undefined;
+    if (suffix && end > 0) {
+      const ids = await this.tokens(signal, { encode: suffix });
+      if (Array.isArray(ids)) checkpoint = Math.max(checkpoint, end - ids.length - 1);
+    }
+    const tail = trailingToolMenu(input);
+    if (tail) {
+      const systemEnd = prompt.indexOf(QWEN35_EOS);
+      if (systemEnd > 0 && checkpoint <= systemEnd + 1) {
+        const ids = await this.tokens(signal, { encode: tail });
+        if (Array.isArray(ids) && ids.length + 1 < systemEnd) checkpoint = systemEnd - ids.length - 1;
+      }
+    } else if (checkpoint < 1024 && prompt.length >= 1024 && prompt.length <= EDITOR_CONTEXT && input.tools.length) {
+      // For short edits, wireOrder keeps existing tools ahead of newly
+      // opened ones, with the shrinking request_tools menu at the end.
+      const menu = input.tools.at(-1)?.function.name === 'request_tools' ? input.tools.slice(0, -1) : input.tools;
+      const ids = await this.tokens(signal, { encode: renderToolPrefix(menu) });
+      if (Array.isArray(ids) && ids.length < prompt.length) checkpoint = ids.length;
+    }
+    return checkpoint;
+  }
   private async infer(prompt: number[], limit: number, signal: AbortSignal, context?: ToolContext, input?: DeviceInput) {
     signal.throwIfAborted();
     const engine = await this.restart(signal);
@@ -222,40 +278,7 @@ export class EditorRuntime implements LoadedEditor {
           ? session.generate(prompt, limit, signal, options[0], options[1], input.onInputProgress)
           : session.generate(prompt, limit, signal, ...options);
       if (!session.supportsToolContext || !context || !input) return send();
-      if (session.supportsChatContext && input.localChat) {
-        // On a question or a follow-up, keep the system and prior chat.
-        // The final user message includes this request's editor context,
-        // which changes even when its instructions and tools don't. The
-        // previous end marker is only a hint. Native checks every token.
-        const last = input.messages.at(-1);
-        const history =
-          last?.role === 'user' && (input.localChat.ask || context === 'continue' || input.messages.length > 2 || !input.tools.length);
-        const end = history ? prompt.lastIndexOf(QWEN35_EOS) : -1;
-        let checkpoint = end > 0 ? prompt.lastIndexOf(QWEN35_EOS, end - 1) + 1 : 0;
-        // A long pasted question is already in replay order. Count only
-        // its volatile suffix. A token at the join can merge, so stop just
-        // short and let the helper check the actual prefix on the next call.
-        const suffix = input.localChat.ask && last?.role === 'user' ? trailingEditorContext(last.content) : undefined;
-        if (suffix && end > 0) {
-          const ids = await this.tokens(signal, { encode: suffix });
-          if (Array.isArray(ids)) checkpoint = Math.max(checkpoint, end - ids.length - 1);
-        }
-        const tail = trailingToolMenu(input);
-        if (tail) {
-          const systemEnd = prompt.indexOf(QWEN35_EOS);
-          if (systemEnd > 0 && checkpoint <= systemEnd + 1) {
-            const ids = await this.tokens(signal, { encode: tail });
-            if (Array.isArray(ids) && ids.length + 1 < systemEnd) checkpoint = systemEnd - ids.length - 1;
-          }
-        } else if (checkpoint < 1024 && prompt.length >= 1024 && prompt.length <= EDITOR_CONTEXT && input.tools.length) {
-          // For short edits, wireOrder keeps existing tools ahead of newly
-          // opened ones, with the shrinking request_tools menu at the end.
-          const menu = input.tools.at(-1)?.function.name === 'request_tools' ? input.tools.slice(0, -1) : input.tools;
-          const ids = await this.tokens(signal, { encode: renderToolPrefix(menu) });
-          if (Array.isArray(ids) && ids.length < prompt.length) checkpoint = ids.length;
-        }
-        return send(context, checkpoint);
-      }
+      if (session.supportsChatContext && input.localChat) return send(context, await this.checkpoint(input, prompt, context, signal));
       return input.tools.length ? send(context) : send();
     };
     let frame;
@@ -283,7 +306,11 @@ export class EditorRuntime implements LoadedEditor {
     const chat = input.localChat;
     const sameChat = pending?.chat?.opening === chat?.opening && pending?.chat?.id === chat?.id;
     const follow =
-      pending && sameChat && (pending.tool ? last?.role === 'tool' && last.tool_call_id === pending.tool : chat && last?.role === 'user');
+      pending &&
+      sameChat &&
+      (pending.tool
+        ? last?.role === 'tool' && last.tool_call_id === pending.tool
+        : chat && (last?.role === 'user' || questionBeforeRead(input)));
     const context = !input.thinking && !input.image && (input.tools.length || chat) ? (follow ? 'continue' : 'start') : undefined;
     const generate: Generate = (ids, count) => this.infer(ids, count, signal, context, input);
     const retry = last?.role === 'tool' ? () => this.encode({ ...input, thinking: undefined }, signal) : undefined;

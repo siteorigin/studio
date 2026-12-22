@@ -185,6 +185,24 @@ export function draftFromBrief(state: ProjectState, pageId: string, request: str
   );
 }
 
+/** An explicit instruction at the start of the final paragraph, separate
+ * from pasted material. Defer other or ambiguous pages to the model. */
+export function readCurrentPageFirst(state: ProjectState, pageId: string, request: string): boolean {
+  const page = state.pages[pageId];
+  if (!page || request.includes('```')) return false;
+  const text = request.trimEnd().replaceAll('\r\n', '\n');
+  const last = text.lastIndexOf('\n\n');
+  const paragraph = (last < 0 ? text : text.slice(last + 2)).trimStart();
+  const match = /^(?:please )?(?:first[, ]+)?read (?:the )?([^\n.!?]{1,120}?) page\b/iu.exec(paragraph);
+  if (!match) return false;
+  const name = match[1].trim().toLowerCase();
+  if (name === 'this' || name === 'current') return true;
+  return (
+    name === page.title.trim().toLowerCase() &&
+    !Object.values(state.pages).some((other) => other.id !== pageId && other.title.trim().toLowerCase() === name)
+  );
+}
+
 export function orderQuestion(request: string) {
   return /\b(?:reading order|screen ?readers?)\b/i.test(request) && /\b(?:order|reorder|layout)\b/i.test(request);
 }

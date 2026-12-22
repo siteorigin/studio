@@ -1,7 +1,7 @@
 /** The tools an attempt offers the model: which groups its request opens, and the tools those bring (#2342, #3863). */
 import { turnSteers } from '@shared/api';
 import { CONTINUE } from '@shared/chat-route';
-import { draftFromBrief, revisingDraft } from './device-answer';
+import { draftFromBrief, readCurrentPageFirst, revisingDraft } from './device-answer';
 import { designStep } from './device-advice';
 import { itemPositionHint, listRewrite, namedList, quotedItem } from './local-items';
 import { copyOnly, requestedCopy, requestedOpening, starterRewrite } from './paragraph';
@@ -743,11 +743,33 @@ export function runTools(attempt: RunAttempt): RunTools {
     attempt.run.target !== 'draft' &&
     !turnSteers(attempt.msg).length &&
     attempt.turns <= 1 &&
-    actual.tools.some((t) => t.name === 'read_page') &&
-    (draftFromBrief(attempt.startState, context.pageId, attempt.userMsg.text) ||
-      revisingDraft(attempt.userMsg.text, attempt.earlier.slice(attempt.replayFrom).findLast((m) => m?.role === 'user')?.text))
-  )
-    return { ...actual, freshDraft: true, tools: [] };
+    actual.tools.some((t) => t.name === 'read_page')
+  ) {
+    const { pageId } = context;
+    const { text } = attempt.userMsg;
+    if (
+      draftFromBrief(attempt.startState, pageId, text) ||
+      revisingDraft(text, attempt.earlier.slice(attempt.replayFrom).findLast((m) => m?.role === 'user')?.text)
+    )
+      return { ...actual, freshDraft: true, tools: [] };
+    if (
+      attempt.toolCaps.pageEvidence &&
+      !attempt.run.learn &&
+      !context.component &&
+      !context.template &&
+      !context.listing &&
+      !context.seo &&
+      readCurrentPageFirst(attempt.startState, pageId, text)
+    ) {
+      const parameters = requiredFields({ pageId: { type: 'string', enum: [pageId] } });
+      return {
+        ...actual,
+        pageEvidence: true,
+        initialPageRead: { pageId },
+        tools: actual.tools.filter((t) => t.name === 'read_page').map((t) => ({ ...t, parameters }))
+      };
+    }
+  }
   const limited = focusedSelection(attempt, actual);
   if (limited) return limited;
   if (attempt.localBrandColor && actual.mode === 'site' && !turnSteers(attempt.msg).length) {
@@ -809,7 +831,7 @@ export function runTools(attempt: RunAttempt): RunTools {
         const properties = { pageId: { type: 'string', enum: [target.pageId] }, nodeId: { type: 'string', enum: [target.nodeId] } };
         return {
           ...actual,
-          initialSectionRead: target,
+          initialPageRead: target,
           tools: actual.tools
             .filter((t) => t.name === 'read_page')
             .map((t) => ({

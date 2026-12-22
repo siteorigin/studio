@@ -10,11 +10,27 @@ import {
   openingPhoto,
   photoCheck,
   pickedHeadline,
+  readCurrentPageFirst,
   revisedOption,
   revisingDraft
 } from '@agent/device-answer';
 
 describe('checking a short local answer', () => {
+  it('recognizes explicit reads of the current page only when the name resolves uniquely', () => {
+    const state = createStarterState('business', 'Test', false);
+    const id = state.site.homePageId;
+    const page = state.pages[id];
+    page.title = 'Terms & charges';
+    const request = 'Event data\r\n\r\nPlease read the Terms & Charges page and list the rates.';
+    expect(readCurrentPageFirst(state, id, request)).toBe(true);
+    expect(readCurrentPageFirst(state, id, 'Read this page. What is the heading?')).toBe(true);
+    expect(readCurrentPageFirst(state, 'unknown', request)).toBe(false);
+    expect(readCurrentPageFirst(state, id, '```\nExample\n\nRead this page.\n```')).toBe(false);
+    state.pages.another = { ...page, id: 'another' };
+    expect(readCurrentPageFirst(state, id, request)).toBe(false);
+    expect(readCurrentPageFirst(state, id, 'First, read the current page.')).toBe(true);
+  });
+
   it('corrects invented requirements only for controls that are available here', () => {
     const ask = 'How can I set the colors on just this section?';
     const selection = { backgroundParts: ['Section'], textColorParts: ['Name'], editable: true, variants: { tone: {} } };

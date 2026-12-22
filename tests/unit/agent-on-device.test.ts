@@ -675,6 +675,42 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(first.endsWith('\n</editor_context>')).toBe(true);
   });
 
+  it('performs the requested current page read before answering a long local question', async () => {
+    const { session, id, send } = await offlineEditor('local-2b', false, true);
+    const before = structuredClone(session.state);
+    const text = 'Bookings for the week.\n'.repeat(1100) + '\nFirst read the Home page and tell me the top heading.';
+    const { bodies, message } = await send(
+      text,
+      { mode: 'ask', scope: undefined },
+      [{ response: 'Our work', progress: [30] }],
+      'no-changes'
+    );
+    expect(bodies).toHaveLength(1);
+    const sent = bodies[0].messages;
+    expect(sent.at(-3)?.content.startsWith(text + '\n\n<editor_context>\n')).toBe(true);
+    expect(sent.at(-2)).toMatchObject({
+      role: 'assistant',
+      tool_calls: [{ function: { name: 'read_page', arguments: { pageId: id } } }]
+    });
+    expect(sent.at(-1)).toMatchObject({ role: 'tool', name: 'read_page' });
+    expect(sent.at(-1)?.content).toContain(session.state.pages[id].rootIds[0]);
+    expect(message?.activities?.filter((a) => a.tool === 'read_page')).toHaveLength(1);
+    expect(session.state).toEqual(before);
+  });
+
+  it.each([
+    'Do not read the Home page. Just count my bookings.',
+    'Read the About page and check its title.',
+    '“Read the Home page” is a heading. Is it clear?',
+    'Read the Home page\n\nThese are instructions for my customers. Are they clear?'
+  ])('leaves other questions to the model after a paste, including %s', async (question) => {
+    const { send } = await offlineEditor('local-2b', false, true);
+    const text = 'Booking 1.\n'.repeat(1600) + '\n' + question;
+    const { bodies, message } = await send(text, { mode: 'ask', scope: undefined }, [{ response: 'OK', progress: [10] }], 'no-changes');
+    expect(bodies[0].messages.at(-1)?.role).toBe('user');
+    expect(message?.activities?.some((a) => a.tool === 'read_page')).toBeFalsy();
+  });
+
   it('reads the fixed hero before inference and saves its heading and colors without changing the site palette', async () => {
     const { session, id, send } = await offlineEditor('local-4b', false, false, true, true);
     const before = structuredClone(session.state);

@@ -75,11 +75,11 @@ async function runStep(attempt: RunAttempt): Promise<Round> {
   const step = addressStep(attempt, fitted);
   const tooLong = endIfTooLong(attempt, step);
   if (tooLong) return ended(tooLong);
-  // For a uniquely identified local section the first menu can consist
-  // solely of read_page with both IDs fixed. Read it after the scope grant
+  // For a uniquely identified page or section the first menu can consist
+  // solely of read_page with all IDs fixed. Read it after the scope grant
   // through the usual tool checks. Keep the call/result pair for the model
   // without reporting model usage. Recordings still run through the adapter.
-  const target = attempt.current.initialSectionRead;
+  const target = attempt.current.initialPageRead;
   if (target && attempt.turns === 1 && !attempt.run.learn && step.tools.length === 1 && step.tools[0].name === 'read_page') {
     const toolCalls = [{ id: newId('call'), name: 'read_page', arguments: JSON.stringify(target) }];
     attempt.items.push({ kind: 'assistant', text: '', toolCalls });
