@@ -668,13 +668,48 @@ describe('the token pipe to a verified native model', () => {
     }
   });
 
+  it.each([true, false])('keeps the complete long system prefix before a separate read menu (ask %s)', async (ask) => {
+    const { runtime, open, encode } = setup(30_000, { ...plan, windowTokens: 131072 });
+    const engine = mockNative('mlx');
+    engine.supportsToolContext = engine.supportsChatContext = true;
+    open.mockResolvedValue(engine);
+    const request: DeviceInput = { ...input(), localChat: { opening: {}, id: 'a', ask } };
+    request.tools.push({ type: 'function', function: { name: 'read_page', description: 'Read a page.', parameters: {} } });
+    request.messages.unshift({ role: 'system', content: 'Read only.\n'.repeat(20000) });
+    const ids = [
+      ...Array<number>(66000).fill(1),
+      248046,
+      198,
+      248045,
+      2,
+      248046,
+      198,
+      248045,
+      ...Array<number>(320).fill(3),
+      248046,
+      198,
+      248045,
+      77091,
+      198
+    ];
+    encode.mockReturnValue(ids);
+    try {
+      await collect(runtime.generate(request, signal()));
+      expect(engine.generate.mock.calls[0].slice(3)).toEqual(['start', 66001]);
+      expect(encode).toHaveBeenCalledTimes(1);
+      expect(encode.mock.calls[0][0]).toContain('Read only.<|im_end|>\n<|im_start|>user\nHi<|im_end|>\n<|im_start|>system\n# Tools\n');
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it('keeps the long system prefix reusable when the tool menu changes, without counting the whole prompt twice', async () => {
     const { runtime, open, encode } = setup(30_000, { ...plan, windowTokens: 131072 });
     const engine = mockNative('mlx');
     engine.supportsToolContext = engine.supportsChatContext = true;
     open.mockResolvedValue(engine);
     const ask: DeviceInput = { ...input(), localChat: { opening: {}, id: 'a', ask: true } };
-    ask.tools.push({ type: 'function', function: { name: 'read_page', description: 'Read a page.', parameters: {} } });
+    ask.tools.push({ type: 'function', function: { name: 'edit_section', description: 'Edit a section.', parameters: {} } });
     ask.messages.unshift({ role: 'system', content: 'Read only.\n'.repeat(20000) });
     const block = Array<number>(320).fill(3);
     const ids = [...Array<number>(66000).fill(1), ...block, 248046, 198, 248045, 2, 248046, 198, 248045, 77091, 198];

@@ -86,6 +86,39 @@ test('keeps long system material ahead of a changing tool menu in the same role'
   assert.equal(pasted, reference.replace(user.content, content));
 });
 
+test('keeps a site read next to the question after a long system message and before the answer', () => {
+  const read = { type: 'function' as const, function: { name: 'read_page', description: 'Read a page.', parameters: { type: 'object' } } };
+  const context = 'Menu for the evening.\n'.repeat(4000);
+  const user = { role: 'user' as const, content: 'Read the home page and tell me its heading.' };
+  const call = { type: 'function' as const, id: 'r1', function: { name: 'read_page', arguments: { pageId: 'home' } } };
+  const request: DevicePrompt = {
+    messages: [{ role: 'system', content: context }, user],
+    tools: [read]
+  };
+  const first = renderQwen35Prompt(request);
+  const question = '<|im_start|>user\n' + user.content + '<|im_end|>\n';
+  const start = '<|im_start|>system\n' + context.trim() + '<|im_end|>\n';
+  assert.ok(first.startsWith(start + question + '<|im_start|>system\n# Tools\n'));
+  assert.equal(first, renderQwen35Prompt({ ...request, nearbyTools: 'after' }));
+  assert.equal(first.split('"name": "read_page"').length, 2);
+  const follow = renderQwen35Prompt({
+    ...request,
+    messages: [
+      ...request.messages,
+      { role: 'assistant', content: '', tool_calls: [call] },
+      { role: 'tool', tool_call_id: call.id, name: call.function.name, content: 'Heading: Dinner' }
+    ]
+  });
+  assert.ok(follow.startsWith(first + '<tool_call>'));
+  assert.ok(follow.endsWith('Heading: Dinner\n</tool_response><|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n'));
+  const explicit = renderQwen35Prompt({ ...request, nearbyTools: 'before' });
+  assert.ok(explicit.startsWith(start + '<|im_start|>system\n# Tools\n'));
+  assert.ok(explicit.includes(question));
+  const short = renderQwen35Prompt({ ...request, messages: [{ role: 'system', content: 'Short.' }, user] });
+  assert.ok(short.startsWith('<|im_start|>system\n# Tools\n'));
+  assert.ok(short.includes('Short.<|im_end|>\n' + question));
+});
+
 test('can place only the current trusted definitions after the last question, before any call or receipt', () => {
   const raw = renderQwen35Prompt({ ...prompt, tools: [] });
   const end = '<|im_end|>\n';

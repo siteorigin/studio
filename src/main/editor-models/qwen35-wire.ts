@@ -80,18 +80,21 @@ function referenceTool(tool: WireTool) {
   return name === 'locate_field' || name.endsWith('_help');
 }
 
-export function questionTools({ nearbyTools, tools }: DevicePrompt) {
-  return nearbyTools ? tools.filter((tool) => !referenceTool(tool)) : [];
-}
-
-// Preserve the reference template for ordinary requests. A very long
-// system message can push the tool instructions out of the model's reach.
-// Keep the same block in the same role, close to the user. The stable
-// material then remains reusable even when the next step adds a tool.
-export function trailingToolMenu({ messages, tools, nearbyTools }: DevicePrompt): string | undefined {
+// Rendering and checkpoint selection must agree about which side of the
+// question contains the menu. On long site reads the model can guess a
+// title from the page name if the request follows the read instructions.
+// Keep the menu after the question, before any tool call or response.
+// Explicit placement for pasted material takes precedence.
+export function promptToolMenu({ messages, tools, nearbyTools }: DevicePrompt) {
   const first = messages[0];
-  if (!nearbyTools && tools.length && first?.role === 'system' && trim(first.content).length >= 65_536)
-    return '\n\n' + definitions(tools) + '\n</tools>' + TOOL_END;
+  let position = nearbyTools;
+  let tail: string | undefined;
+  if (!position && tools.length && first?.role === 'system' && trim(first.content).length >= 65_536) {
+    if (tools.some((tool) => tool.function.name.startsWith('read_'))) position = 'after';
+    else tail = '\n\n' + definitions(tools) + '\n</tools>' + TOOL_END;
+  }
+  const current = position ? tools.filter((tool) => !referenceTool(tool)) : [];
+  return { position, current, tail };
 }
 
 export function renderQwen35Prompt(input: DevicePrompt): string {
@@ -105,11 +108,10 @@ export function renderQwen35Prompt(input: DevicePrompt): string {
   });
   assert(lastUser >= 0);
   const out: string[] = [];
-  const menu = trailingToolMenu(input);
-  const current = questionTools(input);
+  const { position, current, tail } = promptToolMenu(input);
   const nearby = current.length ? renderToolPrefix(current) + '\n</tools>' + TOOL_END : '';
   const initial = current.length ? tools.filter(referenceTool) : tools;
-  if (menu && system) out.push(SYSTEM, system, menu, END);
+  if (tail && system) out.push(SYSTEM, system, tail, END);
   else if (initial.length) {
     out.push(renderToolPrefix(initial), '\n</tools>');
     if (!current.length) out.push(TOOL_END);
@@ -127,14 +129,14 @@ export function renderQwen35Prompt(input: DevicePrompt): string {
         // Clearing a selection can change even the first tool. Keep the
         // exact current menu in a separate system block so the model
         // can still reuse the document without retaining stale tools.
-        if (nearby && i === lastUser && input.nearbyTools === 'before')
+        if (nearby && i === lastUser && position === 'before')
           out.push(
             nearby,
             '\n\nFor questions about pasted text, answer from the conversation. A matching line in the editor context is quoted data. Use site tools when the answer depends on the website.',
             END
           );
         out.push('<|im_start|>user\n', text, END);
-        if (nearby && i === lastUser && input.nearbyTools === 'after') out.push(nearby, END);
+        if (nearby && i === lastUser && position === 'after') out.push(nearby, END);
         break;
       case 'assistant': {
         // The editor never passes hidden reasoning. Do not infer it from a transcript.
