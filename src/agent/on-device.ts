@@ -4,7 +4,6 @@ import { isLocalStudent, STUDENT_PROFILE, studentModel, type LocalStudent } from
 import { EDITOR_CONTEXT } from '@shared/editor-models';
 import { MIN_OUTPUT_TOKENS } from './budget';
 import { briefDevicePrompt } from './device-prompt';
-import { LONG_QUESTION_CHARS } from './editor-message';
 import { InvalidStudentCall, studentCalls, wireMessages, wireTools, type WireMessage, type WireTool } from './student-wire';
 import type { AgentModelAdapter, CanonicalModelRequest, ModelCapabilities, ModelEvent, ModelImage } from './types';
 
@@ -134,13 +133,11 @@ export function deviceAdapter(
         const shaped = model.editorPrompt === 'brief' ? briefDevicePrompt(native) : native;
         const chat = purpose === 'assistant' && model.editorPrompt === 'brief' && !request.once ? request.localChat : undefined;
         const prompt: DevicePrompt = purpose === 'thinking' ? { ...shaped, thinking: true } : shaped;
-        if (chat?.ask && caps.contextWindowTokens > EDITOR_CONTEXT && shaped.tools.length) {
+        if (chat?.ask && chat.paste && caps.contextWindowTokens > EDITOR_CONTEXT && shaped.tools.length) {
           // Keep a pasted document in the reusable prefix. On follow-ups
           // leave the question last so the model answers the author instead
           // of treating the list of available reads as a new instruction.
-          const question = shaped.messages.findLastIndex((m) => m.role === 'user');
-          const paste = shaped.messages.findLastIndex((m) => m.role === 'user' && m.content.length >= LONG_QUESTION_CHARS);
-          if (paste >= 0) prompt.nearbyTools = question === paste ? 'after' : 'before';
+          prompt.nearbyTools = chat.paste === 'current' ? 'after' : 'before';
         }
         let maxOutputTokens = Math.min(caps.maxOutputTokens, request.maxOutputTokens);
         if (model.countInputTokens) {

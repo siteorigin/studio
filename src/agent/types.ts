@@ -83,7 +83,7 @@ export type CanonicalItem =
 
 export interface CanonicalModelRequest {
   /** In-process identity for the local editor alone. Never recorded or sent to a provider. */
-  localChat?: { opening: object; id: string; ask?: boolean };
+  localChat?: { opening: object; id: string; ask?: boolean; paste?: 'current' | 'earlier' };
   /** Request the hosted Welcome adapter. Never part of the prompt, including on the final tool-free turn. */
   themeFinder?: true;
   model: string;

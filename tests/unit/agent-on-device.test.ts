@@ -529,7 +529,16 @@ describe('SiteOrigin Studio’s own model loader', () => {
     pageEvidence = false,
     sectionEdits = false,
     sectionInserts = false,
-    { developerMode = true, studio = false, story = false, emptyButton = false, grid = false, resume = false } = {}
+    {
+      developerMode = true,
+      studio = false,
+      story = false,
+      emptyButton = false,
+      grid = false,
+      resume = false,
+      compact = false,
+      windowSize = () => 131_072
+    } = {}
   ) {
     const dir = mkdtempSync(join(tmpdir(), 'so-device-'));
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
@@ -570,6 +579,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
       answer?: (choices: string[], detail?: string) => string
     ) => {
       const bodies: DeviceInput[] = [];
+      const windowTokens = windowSize();
       device.attach({
         target: student,
         editorPrompt: resume ? 'brief' : undefined,
@@ -577,7 +587,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
         sectionEdits,
         sectionInserts,
         ...(calls.some((c) => 'response' in c && c.progress)
-          ? { windowTokens: 131_072, countInputTokens: () => 70_000 }
+          ? { windowTokens, countInputTokens: () => Math.min(70_000, windowTokens - 4096) }
           : { windowTokens: student === 'local-0.8b' ? 12_288 : 16_384 }),
         async *generate(body, _signal, report) {
           const action = calls[bodies.length];
@@ -613,6 +623,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
         routes: async () =>
           offeredTiers({ on: true, local: device.target, offline: !online, frontier: { provider: 'openai', model: null, key: true } }),
         offline: () => !online,
+        ...(compact ? { autoCompact: async () => 70 } : {}),
         codeEnabled: async () => developerMode,
         adapter: async (_signal, want) => {
           if (!want?.onDevice) throw new Error('Unexpected provider');
@@ -721,6 +732,50 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(next).not.toContain('Garden Tour');
     expect(next.endsWith('Which starter did Southbank Lantern Club pick?')).toBe(true);
     expect(await question('Read this page and tell me the first heading.')).not.toContain(row);
+  });
+
+  it.each(['compaction', 'a smaller window'])('drops a nearby line when %s removes its source from the replay', async (cause) => {
+    let size = 131_072;
+    const compact = cause === 'compaction';
+    const { send } = await offlineEditor('local-2b', false, true, false, false, { resume: true, compact, windowSize: () => size });
+    const ask = { mode: 'ask' as const, scope: undefined };
+    const row = 'Southbank Lantern Club, 3 seats, starter: onion soup';
+    const list = 'Garden Tour, 2 seats, starter: leek tart\n'.repeat(9500) + row;
+    const answer = [{ response: 'Thanks.', progress: [75] }];
+    await send(list, ask, answer, 'no-changes');
+    const query = 'Which starter did Southbank Lantern Club pick?';
+    const before = await send(query, ask, answer, 'no-changes');
+    expect(before.bodies[0].messages.at(-1)?.content).toContain(row);
+    if (!compact) size = 65_536;
+    const after = await send(query, ask, answer, 'no-changes');
+    const messages = after.bodies[0].messages;
+    expect(messages.some((m) => m.content.includes(list))).toBe(false);
+    expect(after.bodies[0].nearbyTools).toBeUndefined();
+    expect(messages.at(-1)?.content).not.toContain('matchingLineFromEarlierMessage');
+    expect(messages.at(-1)?.content).not.toContain(row);
+    if (!compact) {
+      size = 131_072;
+      const restored = await send(query, ask, answer, 'no-changes');
+      expect(restored.bodies[0].messages.at(-1)?.content).toContain(row);
+      expect(restored.bodies[0].nearbyTools).toBe('before');
+    }
+  });
+
+  it('keeps a short follow-up last even when its attachment is larger than a long question', async () => {
+    const { send } = await offlineEditor('local-2b', false, true, false, false, { resume: true });
+    const ask = { mode: 'ask' as const, scope: undefined };
+    const doc = { id: 'tf_notes', name: 'notes.txt', text: 'Working notes. '.repeat(1300) };
+    const answer = [{ response: 'Thanks.', progress: [75] }];
+    const query = 'Which starter did Southbank Lantern Club pick?';
+    const row = 'Southbank Lantern Club, 3 seats, starter: onion soup';
+    const list = 'Garden Tour, 2 seats, starter: leek tart\n'.repeat(500) + row;
+    await send(list, ask, answer, 'no-changes');
+    const { bodies } = await send(query, { ...ask, textFiles: [doc] }, answer, 'no-changes');
+    const user = bodies[0].messages.at(-1)!.content;
+    expect(user.length).toBeGreaterThan(16_384);
+    expect(user).toContain(row);
+    expect(user.endsWith(query)).toBe(true);
+    expect(bodies[0].nearbyTools).toBe('before');
   });
 
   it('keeps the current tools after a long question when a selection is cleared', async () => {

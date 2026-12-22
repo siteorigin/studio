@@ -126,6 +126,16 @@ export function carriedOut(attempt: RunAttempt) {
   return continuing && !!requestGate && !earlier.slice(attempt.replayFrom).some((m) => m.role === 'user' && m.text === request);
 }
 
+/** Keep the question, tool placement and optional nearby line tied to
+ * the same pasted text. Attachments and editor details are separate. */
+export function localPaste(attempt: RunAttempt) {
+  if (!attempt.ask || !attempt.ad?.onDevice || attempt.teacher || attempt.toolCaps.contextWindowTokens <= EDITOR_CONTEXT) return;
+  if (attempt.userMsg.text.length >= LONG_QUESTION_CHARS) return attempt.userMsg;
+  return attempt.earlier
+    .slice(attempt.replayFrom)
+    .findLast((m) => m?.role === 'user' && typeof m.text === 'string' && m.text.length >= LONG_QUESTION_CHARS);
+}
+
 /** The earlier conversation as the model hears it: the summary, labelled, then the recent messages as they were said. */
 export function historyItems(attempt: RunAttempt): CanonicalItem[] {
   const { earlier, steps } = attempt;
@@ -406,14 +416,8 @@ export function requestMessage(attempt: RunAttempt) {
     indent
   } = attempt;
 
-  const longChat = ask && attempt.ad?.onDevice && !attempt.teacher && attempt.toolCaps.contextWindowTokens > EDITOR_CONTEXT;
-  const paste =
-    longChat && userMsg.text.length <= 512
-      ? attempt.earlier
-          .slice(attempt.replayFrom)
-          .findLast((m) => m?.role === 'user' && typeof m.text === 'string' && m.text.length >= LONG_QUESTION_CHARS)
-      : undefined;
-  const row = paste && matchingRow(paste.text, userMsg.text);
+  const paste = localPaste(attempt);
+  const row = paste && paste !== userMsg ? matchingRow(paste.text, userMsg.text) : undefined;
   const context = JSON.stringify(
     {
       // A request handed on from a smaller model (#3866): what stopped it, so this attempt does not repeat it. The
@@ -590,7 +594,7 @@ export function requestMessage(attempt: RunAttempt) {
   // History replays the author's text alone. Put a large pasted question
   // first so a follow-up can reuse it without carrying stale page details.
   // Keep the last-word cue for edits and short questions.
-  const longQuestion = longChat && userMsg.text.length >= LONG_QUESTION_CHARS;
+  const longQuestion = paste === userMsg;
   return editorRequest(userMsg.text, context, !longQuestion && (direct(attempt) || attempt.toolCaps.toolSelection === 'compact'));
 }
 

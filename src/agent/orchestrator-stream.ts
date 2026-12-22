@@ -12,7 +12,7 @@ import { offeredGroups } from './tool-groups';
 import { roomToFix } from './orchestrator-checks';
 import type { AdapterNote, CanonicalModelRequest, ModelEvent } from './types';
 import type { RunAttempt } from './orchestrator-attempt';
-import { diagnostics, heardSteers, requestMessage } from './orchestrator-context';
+import { diagnostics, heardSteers, localPaste, requestMessage } from './orchestrator-context';
 import { type Leave, type Round, failForContext, revertAndFinish, stopAsAsked, stopAtLimit } from './orchestrator-ending';
 import { dropRouted, runTools } from './orchestrator-groups';
 import { addActivity, changedHere, readRevision, readState } from './orchestrator-project';
@@ -147,9 +147,13 @@ export async function streamStep(
       // Keep local cache ownership and editing mode off recorded requests.
       const outgoing: CanonicalModelRequest = {
         ...request,
-        ...(attempt.constrainedJson && !attempt.ask ? { edits: true } : {}),
-        ...(ad.onDevice && !teacher ? { localChat: { opening: run.transcript.opening, id: run.conversationId, ask: attempt.ask } } : {})
+        ...(attempt.constrainedJson && !attempt.ask ? { edits: true } : {})
       };
+      if (ad.onDevice && !teacher) {
+        const paste = localPaste(attempt);
+        outgoing.localChat = { opening: run.transcript.opening, id: run.conversationId, ask: attempt.ask };
+        if (paste) outgoing.localChat.paste = paste === attempt.userMsg ? 'current' : 'earlier';
+      }
       const send = (note?: (n: AdapterNote) => void): AsyncIterable<ModelEvent> =>
         refused
           ? (async function* () {
