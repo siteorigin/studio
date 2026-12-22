@@ -10,7 +10,7 @@ import { quotedPassages, quotedReplacement } from './quoted-text';
 import { buttonRequest, phoneStackRequest } from './selection';
 import { projectReadWindow, repeatedProjectReads } from './read-guard';
 import {
-  heroEdit,
+  headingEdit,
   latestSectionRead,
   pageCopyFields,
   pageCopyHint,
@@ -564,10 +564,45 @@ function sectionEditAuthority(attempt: RunAttempt) {
 
 // With a selection, "first heading" might refer to the selected block.
 // Keep explicit hero color instructions available in page scope.
-function pageHero(attempt: RunAttempt, pageId: string, read?: SectionRead) {
-  const hero = heroEdit(attempt.session.state, pageId, attempt.userMsg.text, read);
-  if (hero && 'eyebrow' in hero && attempt.selected) return;
-  return hero;
+function pageHeadingEdit(attempt: RunAttempt, pageId: string, read?: SectionRead) {
+  const pair = headingEdit(attempt.session.state, pageId, attempt.userMsg.text, read);
+  if (pair && !('background' in pair) && attempt.selected) return;
+  return pair;
+}
+
+function headingReadDescription(pair: NonNullable<SectionRead['pairedHeading']>) {
+  if ('paragraphs' in pair) return 'Read the named section to check its heading and all paragraphs.';
+  if ('eyebrow' in pair) return 'Read the hero to check its heading and the line above it.';
+  if ('lead' in pair) return 'Read the first section to check its heading and introduction.';
+  return 'Read the hero to check its heading and local color controls.';
+}
+
+function headingForm(pair: NonNullable<SectionRead['pairedHeading']>) {
+  const exact = (value: string) => ({ type: 'string', enum: [value] });
+  if ('paragraphs' in pair)
+    return sectionForm(
+      'Set the heading and all supplied paragraphs in one call. Studio has the paragraphs. Send only nodeId, field, action and the exact new heading in text.',
+      {
+        nodeId: exact(pair.nodeId),
+        field: exact('heading'),
+        action: exact('set'),
+        text: exact(pair.text)
+      }
+    );
+  const { nodeId, text, ...values } = pair;
+  const description =
+    'eyebrow' in pair
+      ? 'Set the heading in text and the line above it in values.eyebrow in one call.'
+      : 'lead' in pair
+        ? 'Set both requested passages in one call. Put the heading in text and the introduction in values.lead.'
+        : 'Set the hero heading and its local background and text colors together. Keep the site palette unchanged.';
+  return sectionForm(description, {
+    nodeId: exact(nodeId),
+    field: exact('heading'),
+    action: exact('set'),
+    text: exact(text),
+    values: requiredFields(Object.fromEntries(Object.entries(values).map(([key, value]) => [key, exact(value)])))
+  });
 }
 
 /** A section is only addressable from the current request's most recent page read.
@@ -618,7 +653,7 @@ export function sectionRead(attempt: RunAttempt) {
       }
     }
     if (authority.kind === 'page' && attempt.ad.onDevice && !attempt.teacher && !attempt.mutated) {
-      read.hero = pageHero(attempt, read.pageId, read);
+      read.pairedHeading = pageHeadingEdit(attempt, read.pageId, read);
       read.listRewrite = listRewrite(attempt.session.state, read, attempt.userMsg.text);
     }
     read.copy = pageCopyFields(attempt.session.state, read, attempt.userMsg.text);
@@ -844,17 +879,15 @@ export function runTools(attempt: RunAttempt): RunTools {
       const item =
         selected?.partId && selected.owner.kind === 'page' && quotedItem(session.state, selected.owner.id, selected.nodeId, userMsg.text);
       const pageId = authority.kind === 'page' ? authority.pageId : undefined;
-      const hero = pageId ? pageHero(attempt, pageId) : undefined;
-      const nodeId = hero?.nodeId ?? (pageId && !selected ? namedList(session.state, pageId, userMsg.text)?.node.id : undefined);
+      const pair = pageId ? pageHeadingEdit(attempt, pageId) : undefined;
+      const nodeId = pair?.nodeId ?? (pageId && !selected ? namedList(session.state, pageId, userMsg.text)?.node.id : undefined);
       const target =
         item && selected ? { pageId: selected.owner.id, nodeId: item.nodeId } : pageId && nodeId ? { pageId, nodeId } : undefined;
       if (target) {
         const description = item
           ? 'Read the selected section to locate the quoted item.'
-          : hero
-            ? 'eyebrow' in hero
-              ? 'Read the hero to check its heading and the line above it.'
-              : 'Read the hero to check its heading and local color controls.'
+          : pair
+            ? headingReadDescription(pair)
             : 'Read the named list to check its rows and fields.';
         const properties = { pageId: { type: 'string', enum: [target.pageId] }, nodeId: { type: 'string', enum: [target.nodeId] } };
         return {
@@ -876,33 +909,26 @@ export function runTools(attempt: RunAttempt): RunTools {
       if (first) return first;
     }
     if (read && read.revision === attempt.session.revision) {
-      if (read.hero) {
-        const hero = read.hero;
-        const description =
-          'eyebrow' in hero
-            ? 'Set the heading in text and the line above it in values.eyebrow in one call.'
-            : 'Set the hero heading and its local background and text colors together. Keep the site palette unchanged.';
-        const exact = (value: string) => ({ type: 'string', enum: [value] });
-        const form = sectionForm(description, {
-          nodeId: exact(hero.nodeId),
-          field: exact('heading'),
-          action: exact('set'),
-          text: exact(hero.text),
-          values: requiredFields(
-            'eyebrow' in hero ? { eyebrow: exact(hero.eyebrow) } : { background: exact(hero.background), color: exact(hero.color) }
-          )
-        });
-        return { ...actual, tools: [form] };
-      }
+      if (read.pairedHeading) return { ...actual, tools: [headingForm(read.pairedHeading)] };
       if (read.listRewrite) {
-        const { nodeId, field, fields } = read.listRewrite;
+        const { nodeId, field, fields, supplied } = read.listRewrite;
+        const address = {
+          nodeId: { type: 'string', enum: [nodeId] },
+          field: { type: 'string', enum: [field] },
+          action: { type: 'string', enum: ['set'] }
+        };
+        if (supplied) {
+          const description =
+            'Set the list to the ' +
+            supplied.length +
+            ' priced entries from the request, in order. Studio has all the rows. Send only nodeId, field and action.';
+          return { ...actual, tools: [sectionForm(description, address)] };
+        }
         const keys = fields.length === 1 ? `the ${fields[0]} key` : `all ${fields.length} keys (${fields.join(', ')})`;
         const description = `Replace the entire list in one call. Send all new rows in order in values.rows. Omit IDs. Each row must include ${keys} even if a value is empty. Use "" for missing details.`;
         const row = requiredFields(Object.fromEntries(fields.map((k) => [k, { type: 'string' }])));
         const form = sectionForm(description, {
-          nodeId: { type: 'string', enum: [nodeId] },
-          field: { type: 'string', enum: [field] },
-          action: { type: 'string', enum: ['set'] },
+          ...address,
           values: requiredFields({ rows: { type: 'array', items: row, minItems: 3, maxItems: 40 } })
         });
         return { ...actual, tools: [form] };

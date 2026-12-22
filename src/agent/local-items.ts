@@ -4,7 +4,7 @@
 import { contentModeOn } from '@pipeline/content-mode';
 import { maskCode } from '@shared/chat-mentions';
 import { placementItems } from '@shared/item-styles';
-import type { ListProp, ProjectState } from '@shared/types';
+import type { ListItem, ListProp, ProjectState } from '@shared/types';
 import { fieldQuotes } from './quoted-text';
 import type { SectionRead } from './section-edit';
 
@@ -155,7 +155,7 @@ export function quotedItem(state: ProjectState, pageId: string, nodeId: string, 
 export function namedList(state: ProjectState, pageId: string, request: string) {
   const match =
     /(?:^|[.!?]\s+)(?:please )?replace (?:only )?(?:the )?([^.!?:\n]{1,80}?) (items|rows|points|entries) with:\s*([^\n]+)/i.exec(request);
-  if (!match || !/;.*;/.test(match[3]) || contentModeOn(state) || maskCode(request) !== request) return;
+  if (!match || contentModeOn(state) || maskCode(request) !== request) return;
   const heading = words(match[1]);
   const page = state.pages[pageId];
   if (!heading || !page) return;
@@ -177,7 +177,79 @@ export function namedList(state: ProjectState, pageId: string, request: string) 
   const fields = Object.keys(list.fields);
   const rows = placementItems(def, node, field);
   if (!fields.length || !rows.length || rows.some((r) => fields.some((k) => typeof r[k] !== 'string'))) return;
-  return { node, field, fields, rows };
+  const before = request.slice(0, match.index).trim();
+  const after = request.slice(match.index + match[0].length).trim();
+  const supplied = !after && (!before || priceListIntro(before, page.title)) ? pricedRows(match[3], fields, rows) : undefined;
+  if (!supplied && !/;.*;/.test(match[3])) return;
+  return { node, field, fields, rows, supplied };
+}
+
+// A list can follow a short instruction to create it on this page. An example,
+// a condition or a request for another page must never become a ready-made edit.
+function priceListIntro(before: string, title: string) {
+  const command = /^(?:on (?:the )?(.+?)(?: page)?, )?(?:please )?(?:create|write|prepare|update|rewrite) ([^.!?;\n]{1,160})$/iu.exec(
+    before
+  );
+  return (
+    !!command &&
+    (!command[1] || command[1].toLowerCase() === title.toLowerCase()) &&
+    !/\b(?:example|sample|if|unless|without|don't|don’t|not|except|keep|instead|draft|suggestion)\b/iu.test(command[2])
+  );
+}
+
+// Separate trailing instructions from the last description only when they
+// do not contain more prices or ask us to keep old row data.
+function afterPrices(sentence: string) {
+  if (/[\p{Sc}—–]|\b(?:market price|price on request|instead|unless|except|replace|add|insert)\b/iu.test(sentence)) return false;
+  if (/^(?:keep|leave) [^;]+ unchanged$/iu.test(sentence))
+    return !/\b(?:items?|rows?|prices?|names?|descriptions?|tags?|badges?|categor(?:y|ies)|order)\b/iu.test(sentence);
+  if (/^(?:remove|clear|drop) (?:\w+ ){0,4}(?:tags|badges)\b/iu.test(sentence)) return !/\bkeep\b/iu.test(sentence);
+  return /^(?:check|review|report|verify) [^;]+$/iu.test(sentence);
+}
+
+/** Grouped price lists can be pasted as "Category — Name $5, detail; Name $6, detail."
+ * Keep the author's strings instead of asking a small model to transcribe a long
+ * JSON array. Only offer this for a complete, unambiguous match to the existing
+ * columns and categories. A different format still gets the regular row editor. */
+export function pricedRows(source: string, fields: string[], previous: readonly ListItem[]) {
+  const tags = fields.includes('tags');
+  if (
+    source.length > 8000 ||
+    fields.length !== (tags ? 5 : 4) ||
+    !['category', 'name', 'price', 'description'].every((key) => fields.includes(key)) ||
+    /[\n\r<>]/u.test(source)
+  )
+    return;
+  const categories = new Set(previous.map((row) => row.category));
+  const names = new Set<string>();
+  const rows: Record<string, string>[] = [];
+  let finished = false;
+  for (const sentence of source.trim().replace(/\.$/, '').split(/\.\s+/u)) {
+    const group = /^([^.;—–]{1,80})\s+[—–]\s+(.+)$/u.exec(sentence);
+    if (!group) {
+      if (!rows.length || !afterPrices(sentence)) return;
+      finished = true;
+      continue;
+    }
+    const category = group[1].trim();
+    if (finished || !categories.has(category)) return;
+    for (const cell of group[2].split(';')) {
+      const entry =
+        /^([^,\p{Sc}—–]{1,160}?)(?:\s+(\p{Sc}\s?\d{1,6}(?:\.\d{1,2})?)|,\s*(market price|price on request)),\s*([^\p{Sc}—–]+)$/iu.exec(
+          cell.trim()
+        );
+      if (!entry || rows.length === 40) return;
+      const name = entry[1].trim();
+      const description = entry[4].trim();
+      const key = words(name);
+      if (!key || !description || names.has(key) || (tags && previous.some((row) => row.tags && words(String(row.name)) === key))) return;
+      names.add(key);
+      const row: Record<string, string> = { category, name, price: entry[2] ?? entry[3], description };
+      if (tags) row.tags = '';
+      rows.push(row);
+    }
+  }
+  return rows.length >= 3 ? rows : undefined;
 }
 
 /** Require a complete and current read of the same list before offering a write. */
@@ -195,5 +267,5 @@ export function listRewrite(state: ProjectState, read: SectionRead, request: str
     rows.some((r, i) => shown[i]?.id !== r.id || fields.some((k) => shown[i][k] !== r[k]))
   )
     return;
-  return { nodeId: node.id, field, fields };
+  return { nodeId: node.id, field, fields, supplied: target.supplied };
 }
