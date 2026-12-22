@@ -117,6 +117,13 @@ describe('the selection’s controls for a live session’s guest (#2778)', () =
     });
     const labels = (items: Item[]) => items.map((i) => i.label ?? i.heading ?? '—');
 
+    it('starts at its first command where the name is left out', () => {
+      const { heading: _name, ...rest } = parts();
+      const offer = { ai: true, structure: true };
+      expect(labels(menus.elementMenu(offer, rest))).toEqual(labels(menus.elementMenu(offer, parts())).slice(1));
+      expect(menus.elementMenu(offer, rest)[0]).toEqual({ label: 'Edit text' });
+    });
+
     it('offers everything where the AI and the structure are offered', () => {
       expect(labels(menus.elementMenu({ ai: true, structure: true }, parts()))).toEqual([
         'Hero',

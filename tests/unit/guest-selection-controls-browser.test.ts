@@ -10,6 +10,7 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { build, type Rolldown } from 'vite';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
+import { appCss } from './control-heights';
 
 const browserInstalled = existsSync(chromium.executablePath());
 const SITE = 'http://guest-selection-controls.test';
@@ -173,6 +174,37 @@ describe.skipIf(!browserInstalled)('the selection’s controls for a live sessio
     await sections().nth(1).locator('.layer-name').click();
     await page.keyboard.press('F2');
     await page.locator('.layers-tree input').waitFor();
+  });
+
+  it('centers each icon on the bar in its button, at rest, focused and with the menu open (#7046)', async () => {
+    await open(null);
+    await page.addStyleTag({ content: appCss('panels/Canvas.css') });
+    /** How far each icon sits from its button's middle, across and down, to a tenth of a pixel. */
+    const off = () =>
+      page.evaluate<
+        Array<{ name: string; x: number; y: number }>
+      >(`[...document.querySelectorAll('#chip .ov-chip button.icon-btn')].map((b) => {
+        const button = b.getBoundingClientRect();
+        const icon = b.querySelector('svg').getBoundingClientRect();
+        const gap = (a, c) => Math.round((a - c) * 10) / 10 + 0;
+        return {
+          name: b.getAttribute('aria-label'),
+          x: gap(icon.left - button.left, button.right - icon.right),
+          y: gap(icon.top - button.top, button.bottom - icon.bottom)
+        };
+      })`);
+    const centered = async () => {
+      const icons = await off();
+      expect(icons.map((i) => i.name)).toEqual(expect.arrayContaining(['Move up', 'Duplicate', 'More actions']));
+      expect(icons).toEqual(icons.map((i) => ({ name: i.name, x: 0, y: 0 })));
+    };
+    await centered();
+    const more = page.locator('#chip button[aria-label="More actions"]');
+    await page.keyboard.press('Tab');
+    await more.focus();
+    await centered();
+    await more.evaluate((b) => (b as unknown as { setAttribute: (n: string, v: string) => void }).setAttribute('aria-expanded', 'true'));
+    await centered();
   });
 
   it('steps Edit with AI aside while the AI column shows aimed at the selection, and offers it again once the AI is aimed elsewhere (#3357)', async () => {
