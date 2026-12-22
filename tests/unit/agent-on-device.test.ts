@@ -892,70 +892,81 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(session.state).toEqual(before);
   });
 
-  it('saves all supplied paragraphs with the matching heading, even if the model sends just the last paragraph', async () => {
-    const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
-    const nodeId = 'n_classes';
-    const setup = await session.apply(
-      {
-        operations: [
-          {
-            type: 'node.insert',
-            owner: { kind: 'page', id },
-            componentId: 'content.text',
-            newNodeId: nodeId,
-            parentId: null,
-            props: {
-              heading: 'Your first lesson',
-              body: ['Old introduction.', 'Old details.'].map((text) => ({ type: 'p', spans: [{ text }] }))
+  it.each(['heading only', 'heading first', 'body first'])(
+    'saves all supplied paragraphs with the matching heading (%s)',
+    async (order) => {
+      const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
+      const nodeId = 'n_classes';
+      const setup = await session.apply(
+        {
+          operations: [
+            {
+              type: 'node.insert',
+              owner: { kind: 'page', id },
+              componentId: 'content.text',
+              newNodeId: nodeId,
+              parentId: null,
+              props: {
+                heading: 'Your first lesson',
+                body: ['Old introduction.', 'Old details.'].map((text) => ({ type: 'p', spans: [{ text }] }))
+              }
             }
-          }
+          ]
+        },
+        { source: 'user', label: 'Add class details' }
+      );
+      expect(setup.ok).toBe(true);
+      const before = structuredClone(session.state);
+      const page = before.pages[id];
+      const first = 'Bring a spare shirt and an apron. ' + 'The workshop opens at nine on Saturday mornings. '.repeat(3).trim();
+      const second = 'Pick up your **prints** on Monday.';
+      const args = { nodeId, action: 'set', field: 'heading', text: 'In the print room' };
+      const heading = { id: 'together', name: 'edit_section', args };
+      const body = { id: 'copy', name: 'edit_section', args: { ...args, field: 'body', text: first + '\n\n' + second } };
+      const split = order !== 'heading only';
+      const { bodies, undo } = await send(
+        'On ' +
+          page.title +
+          ' only, replace the heading “Your first lesson” with “' +
+          args.text +
+          '”. Replace the two paragraphs in that section with: “' +
+          first +
+          '” and “' +
+          second +
+          '” Keep the images, links and other pages unchanged. Check desktop and phone and report any limitations.',
+        { scope: 'page' },
+        [
+          { id: 'partial', name: 'edit_section', args: { ...args, field: 'body', text: second } },
+          { id: 'mixed', name: 'edit_section', args: { ...args, values: { body: second } } },
+          split ? (order === 'body first' ? [body, heading] : [heading, body]) : heading
         ]
-      },
-      { source: 'user', label: 'Add class details' }
-    );
-    expect(setup.ok).toBe(true);
-    const before = structuredClone(session.state);
-    const page = before.pages[id];
-    const first = 'Bring a spare shirt and an apron. ' + 'The workshop opens at nine on Saturday mornings. '.repeat(3).trim();
-    const second = 'Pick up your **prints** on Monday.';
-    const args = { nodeId, action: 'set', field: 'heading', text: 'In the print room' };
-    const { bodies, undo } = await send(
-      'On ' +
-        page.title +
-        ' only, replace the heading “Your first lesson” with “' +
-        args.text +
-        '”. Replace the two paragraphs in that section with: “' +
-        first +
-        '” and “' +
-        second +
-        '” Keep the images, links and other pages unchanged. Check desktop and phone and report any limitations.',
-      { scope: 'page' },
-      [
-        { id: 'partial', name: 'edit_section', args: { ...args, field: 'body', text: second } },
-        { id: 'mixed', name: 'edit_section', args: { ...args, values: { body: second } } },
-        { id: 'together', name: 'edit_section', args }
-      ]
-    );
-    expect(bodies[0].messages.at(-1)).toMatchObject({ role: 'tool', name: 'read_page' });
-    expect(bodies[0].tools.map((t) => t.function.name)).toEqual(['edit_section']);
-    expect(bodies[0].tools[0].function.parameters).toMatchObject({
-      properties: { nodeId: { enum: [nodeId] }, field: { enum: ['heading'] }, text: { enum: [args.text] } }
-    });
-    for (const turn of [1, 2]) {
-      expect(JSON.parse(String(bodies[turn].messages.at(-1)?.content))).toMatchObject({
-        ok: false,
-        error: { code: 'INVALID_ARGUMENT', recoverable: true, message: expect.stringContaining('paragraphs') }
+      );
+      expect(bodies[0].messages.at(-1)).toMatchObject({ role: 'tool', name: 'read_page' });
+      expect(bodies[0].tools.map((t) => t.function.name)).toEqual(['edit_section']);
+      expect(bodies[0].tools[0].function.parameters).toMatchObject({
+        properties: { nodeId: { enum: [nodeId] }, field: { enum: ['heading'] }, text: { enum: [args.text] } }
       });
+      for (const turn of [1, 2]) {
+        expect(JSON.parse(String(bodies[turn].messages.at(-1)?.content))).toMatchObject({
+          ok: false,
+          error: { code: 'INVALID_ARGUMENT', recoverable: true, message: expect.stringContaining('paragraphs') }
+        });
+      }
+      if (split) {
+        const receipts = bodies[3].messages.slice(-2);
+        expect(receipts.map((m) => m.role === 'tool' && m.tool_call_id).sort()).toEqual(['copy', 'together']);
+        for (const receipt of receipts) expect(JSON.parse(String(receipt.content))).toMatchObject({ ok: true, appliedTogether: 2 });
+      }
+      const expected = structuredClone(before);
+      Object.assign((expected.pages[id].nodes[nodeId] as InstanceNode).props, {
+        heading: args.text,
+        body: [first, second].map((text) => ({ type: 'p', spans: [{ text }] }))
+      });
+      expect(session.state).toEqual(expected);
+      expect((await undo()).ok).toBe(true);
+      expect(session.state).toEqual(before);
     }
-    const expected = structuredClone(before);
-    Object.assign((expected.pages[id].nodes[nodeId] as InstanceNode).props, {
-      heading: args.text,
-      body: [first, second].map((text) => ({ type: 'p', spans: [{ text }] }))
-    });
-    expect(session.state).toEqual(expected);
-    expect((await undo()).ok).toBe(true);
-    expect(session.state).toEqual(before);
-  });
+  );
 
   it('keeps a new opening headline and the line above it in a single validated edit and undo', async () => {
     const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);

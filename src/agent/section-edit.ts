@@ -1121,7 +1121,26 @@ async function commitCopy(
   const reject = (error: ToolOutcome) => assignments.map(() => error);
   const ops: EditOperation[] = [];
   const proposed: ToolOutcome[] = [];
+  // The exact heading already writes the author's paragraphs. A model may
+  // echo that same body in a second call. Acknowledge it in either order,
+  // but only after validating the entire pair as one edit.
+  const pair = read.pairedHeading;
+  let repeatedBody: SectionEdit | undefined;
+  if (pair && 'paragraphs' in pair) {
+    repeatedBody = assignments.find((a) => a.field === 'body');
+    if (
+      assignments.length !== 2 ||
+      !assignments.some((a) => a.field === 'heading') ||
+      repeatedBody?.nodeId !== pair.nodeId ||
+      repeatedBody.text !== pair.paragraphs.join('\n\n')
+    )
+      return reject(invalid('Set the exact heading in text. Studio will apply all supplied paragraphs with it.'));
+  }
   for (const [index, a] of assignments.entries()) {
+    if (a === repeatedBody) {
+      proposed.push({ ok: true, content: { nodeId: a.nodeId, field: a.field, action: a.action } });
+      continue;
+    }
     if (assignments.slice(0, index).some((b) => a.nodeId === b.nodeId && a.field === b.field))
       return reject(invalid('Send just one replacement for each field.'));
     const result = await oneSectionEdit(

@@ -221,6 +221,46 @@ describe('independent text fields from one page read', () => {
     return { name: 'edit_section', id, arguments: JSON.stringify({ action: 'set', nodeId, field, text }) };
   }
 
+  it('accepts a second body call only when every paragraph exactly matches the same section', async () => {
+    const { host, node, history, apply, after } = await example(true, (state) => {
+      const def = state.components['foundation.content.media'];
+      def.properties.body = { type: 'richtext', label: 'Details', default: [] };
+      for (const n of Object.values(state.pages[state.site.homePageId].nodes))
+        if (n.kind === 'instance' && n.definitionId === 'foundation.content.media')
+          n.props.body = ['Before', 'After'].map((text) => ({ type: 'p', spans: [{ text }] }));
+    });
+    const read = latestSectionRead(history)!;
+    const pair = { nodeId: node.id, text: 'A new heading', paragraphs: ['First paragraph.', '**Second** paragraph.'] };
+    host.sectionRead = () => ({ ...read, pairedHeading: pair });
+    const first = set('title', node.id, pair.text);
+    const copy = pair.paragraphs.join('\n\n');
+    const second = set('body', node.id, copy, 'body');
+    const other = host.state().pages[read.pageId].rootIds[0];
+    for (const calls of [
+      [first, set('partial', node.id, pair.paragraphs[1], 'body')],
+      [first, set('rewritten', node.id, copy + ' Extra.', 'body')],
+      [first, set('wrong', other, copy)],
+      [first, second, set('extra', other, 'New title')],
+      [second, set('title', node.id, 'Different heading')]
+    ]) {
+      const rejected = await editPageCopy(calls, host);
+      expect(rejected?.map((r) => r.ok)).toEqual(calls.map(() => false));
+    }
+    expect(apply).not.toHaveBeenCalled();
+    expect(await editPageCopy([first, second], host)).toMatchObject([
+      { ok: true, mutated: true, content: { field: 'heading', revision: 3, appliedTogether: 2 } },
+      { ok: true, content: { field: 'body', revision: 3, appliedTogether: 2 } }
+    ]);
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply.mock.calls[0][0]).toHaveLength(2);
+    expect(after().props).toEqual({
+      ...node.props,
+      heading: pair.text,
+      body: pair.paragraphs.map((text) => ({ type: 'p', spans: [{ text }] }))
+    });
+    expect(await editPageCopy([first, second], host)).toBeUndefined();
+  });
+
   async function siblings() {
     const editor = await example();
     const { host, node, history, receipt } = editor;
