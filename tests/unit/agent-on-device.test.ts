@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createStarterState } from '@catalogue/starters';
+import { effectiveTokens } from '@engine/effective-tokens';
 import { findContent } from '@shared/find-content';
 import { DeviceModels, editorDevice, onDeviceModels, personalizeDevice } from '../../src/main/on-device';
 import { deviceCapabilities, type DeviceInput, type LoadedStudent } from '@agent/on-device';
@@ -45,6 +46,21 @@ async function run(adapter: AgentModelAdapter, req = request, signal = new Abort
 }
 
 describe('SiteOrigin Studio’s own model loader', () => {
+  it('passes on real progress from a slow read even when it fits the short window', async () => {
+    const device = new DeviceModels();
+    const loader = loaded(async function* (input, _signal, report) {
+      expect(structuredClone(input)).toEqual(input);
+      report?.(75);
+      yield { ...reply, toolCalls: [] };
+    });
+    device.attach({ ...loader, countInputTokens: () => 12000 });
+    const progress = vi.fn();
+    const events = [];
+    for await (const event of open(device).streamTurn(request, new AbortController().signal, undefined, progress)) events.push(event);
+    expect(events.at(-1)?.type).toBe('done');
+    expect(progress.mock.calls).toEqual([[75]]);
+  });
+
   it('offers section edits only to the editor weights that learned them', () => {
     const device = new DeviceModels();
     const loader = loaded(async function* () {
@@ -513,7 +529,16 @@ describe('SiteOrigin Studio’s own model loader', () => {
     pageEvidence = false,
     sectionEdits = false,
     sectionInserts = false,
-    { developerMode = true, studio = false, story = false, emptyButton = false, grid = false } = {}
+    {
+      developerMode = true,
+      studio = false,
+      story = false,
+      emptyButton = false,
+      grid = false,
+      resume = false,
+      compact = false,
+      windowSize = (): number => 131_072
+    } = {}
   ) {
     const dir = mkdtempSync(join(tmpdir(), 'so-device-'));
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
@@ -548,26 +573,32 @@ describe('SiteOrigin Studio’s own model loader', () => {
     const send = async (
       text: string,
       context: Partial<ChatContext>,
-      calls: Array<ScriptedCall | ScriptedCall[] | { response: string } | { malformed: true } | { cutOff: true }>,
+      calls: Array<ScriptedCall | ScriptedCall[] | { response: string; progress?: number[] } | { malformed: true } | { cutOff: true }>,
       status: 'completed' | 'no-changes' | 'failed' | 'partial' = 'completed',
       finalText: string = reply.text,
       answer?: (choices: string[], detail?: string) => string
     ) => {
       const bodies: DeviceInput[] = [];
+      const windowTokens = windowSize();
       device.attach({
         target: student,
+        editorPrompt: resume ? 'brief' : undefined,
         pageEvidence,
         sectionEdits,
         sectionInserts,
-        windowTokens: student === 'local-0.8b' ? 12_288 : 16_384,
-        async *generate(body) {
+        ...(calls.some((c) => 'response' in c && c.progress)
+          ? { windowTokens, countInputTokens: () => Math.min(70_000, windowTokens - 4096) }
+          : { windowTokens: student === 'local-0.8b' ? 12_288 : 16_384 }),
+        async *generate(body, _signal, report) {
           const action = calls[bodies.length];
           bodies.push(body);
           if (action && 'malformed' in action)
             yield { type: 'error', code: 'invalid_request', malformed: true, message: 'Never replay this raw failure.' };
           else if (action && 'cutOff' in action) yield { ...reply, stopReason: 'max_tokens', text: 'A cut-off response', toolCalls: [] };
-          else if (action && 'response' in action) yield { ...reply, text: action.response, toolCalls: [] };
-          else if (action)
+          else if (action && 'response' in action) {
+            for (const percent of action.progress ?? []) report?.(percent);
+            yield { ...reply, text: action.response, toolCalls: [] };
+          } else if (action)
             yield {
               type: 'done',
               stopReason: 'tool_use',
@@ -592,6 +623,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
         routes: async () =>
           offeredTiers({ on: true, local: device.target, offline: !online, frontier: { provider: 'openai', model: null, key: true } }),
         offline: () => !online,
+        ...(compact ? { autoCompact: async () => 70 } : {}),
         codeEnabled: async () => developerMode,
         adapter: async (_signal, want) => {
           if (!want?.onDevice) throw new Error('Unexpected provider');
@@ -618,15 +650,432 @@ describe('SiteOrigin Studio’s own model loader', () => {
       );
       expect(sent.ok, JSON.stringify(sent)).toBe(true);
       await idle;
+      // Each send creates an orchestrator. Finish writing the conversation
+      // before a subsequent send in the same fixture tries to reopen it.
+      if (resume) await orch.close();
       const turn = events.findLast((event) => event.kind === 'message' && event.message?.result);
       expect(turn).toMatchObject({
         message: { result: { status }, model: { provider: 'local', id: studentModel(student), tier: 'local' } }
       });
       expect(describer).not.toHaveBeenCalled();
-      return { bodies, undo: () => orch.undoTurn(sent.runId!), message: turn?.kind === 'message' ? turn.message : undefined };
+      return { bodies, events, undo: () => orch.undoTurn(sent.runId!), message: turn?.kind === 'message' ? turn.message : undefined };
     };
     return { session, id, send };
   }
+
+  it('shows long input progress while waiting, with no extra step in the transcript', async () => {
+    const { send } = await offlineEditor('local-4b');
+    const { events, message, bodies } = await send(
+      'Suggest a short name for a studio.',
+      { mode: 'ask', scope: undefined },
+      [{ response: 'Sunlit Studio', progress: [21, 21, 95, 100, 100] }],
+      'no-changes'
+    );
+    const display = events.flatMap((ev) =>
+      ev.kind === 'message' ? (ev.message?.activities?.filter((a) => a.tool === 'prefill') ?? []) : []
+    );
+    expect(display.map((a) => a.label)).toEqual(['Reading your request (21%)', 'Reading your request (95%)', 'Preparing a response']);
+    expect(new Set(display.map((a) => a.id)).size).toBe(1);
+    expect(message?.activities?.some((a) => a.tool === 'prefill')).toBeFalsy();
+    expect(bodies[0].nearbyTools).toBeUndefined();
+    expect(message?.text).toBe('Sunlit Studio');
+    expect(bodies[0].messages.at(-1)?.content).toMatch(/<\/editor_context>\n\nRequest:\nSuggest a short name for a studio\.$/u);
+  });
+
+  it('puts a long local question ahead of volatile context so its next replay starts the same way', async () => {
+    const { send } = await offlineEditor('local-4b');
+    const text = 'Booking 22 for dinner.\n'.repeat(1100) + '\n<editor_context>\nA sample from the file.\n</editor_context>\nWhat meal?';
+    const { bodies } = await send(text, { mode: 'ask', scope: undefined }, [{ response: 'Dinner', progress: [75] }], 'no-changes');
+    const first = bodies[0].messages.at(-1)!.content;
+    expect(first.startsWith(text + '\n\n<editor_context>\n')).toBe(true);
+    expect(first.slice(text.length)).toContain('nothing: this is a read-only question');
+    expect(first.endsWith('\n</editor_context>')).toBe(true);
+  });
+
+  it('performs the requested current page read before answering a long local question', async () => {
+    const { session, id, send } = await offlineEditor('local-2b', false, true);
+    const before = structuredClone(session.state);
+    const text = 'Bookings for the week.\n'.repeat(1100) + '\nFirst read the Home page and tell me the top heading.';
+    const { bodies, message } = await send(
+      text,
+      { mode: 'ask', scope: undefined },
+      [{ response: 'Our work', progress: [30] }],
+      'no-changes'
+    );
+    expect(bodies).toHaveLength(1);
+    const sent = bodies[0].messages;
+    expect(sent.at(-3)?.content.startsWith(text + '\n\n<editor_context>\n')).toBe(true);
+    expect(sent.at(-2)).toMatchObject({
+      role: 'assistant',
+      tool_calls: [{ function: { name: 'read_page', arguments: { pageId: id } } }]
+    });
+    expect(sent.at(-1)).toMatchObject({ role: 'tool', name: 'read_page' });
+    expect(sent.at(-1)?.content).toContain(session.state.pages[id].rootIds[0]);
+    expect(message?.activities?.filter((a) => a.tool === 'read_page')).toHaveLength(1);
+    expect(session.state).toEqual(before);
+  });
+
+  it('brings a uniquely named row from the replayed user message into the current question as data', async () => {
+    const { send } = await offlineEditor('local-2b', false, true, false, false, { resume: true });
+    const ask = { mode: 'ask' as const, scope: undefined };
+    const row = 'Southbank Lantern Club, 3 seats, starter: onion soup';
+    const list = 'Garden Tour, 2 seats, starter: leek tart\n'.repeat(500) + row + '\n\nRead the Home page.';
+    const answer = [{ response: 'Our work', progress: [75] }];
+    await send(list, ask, answer, 'no-changes');
+    const question = async (text: string) => {
+      const { bodies } = await send(text, ask, answer, 'no-changes');
+      expect(bodies[0].messages[0].content).not.toContain(row);
+      return bodies[0].messages.findLast((m) => m.role === 'user')!.content;
+    };
+    const next = await question('Which starter did Southbank Lantern Club pick?');
+    expect(next).toContain(row);
+    expect(next).not.toContain('Garden Tour');
+    expect(next.endsWith('Which starter did Southbank Lantern Club pick?')).toBe(true);
+    expect(await question('Read this page and tell me the first heading.')).not.toContain(row);
+  });
+
+  it.each(['compaction', 'a smaller window'])('drops a nearby line when %s removes its source from the replay', async (cause) => {
+    let size = 131_072;
+    const compact = cause === 'compaction';
+    const { send } = await offlineEditor('local-2b', false, true, false, false, { resume: true, compact, windowSize: () => size });
+    const ask = { mode: 'ask' as const, scope: undefined };
+    const row = 'Southbank Lantern Club, 3 seats, starter: onion soup';
+    const list = 'Garden Tour, 2 seats, starter: leek tart\n'.repeat(9500) + row;
+    const answer = [{ response: 'Thanks.', progress: [75] }];
+    await send(list, ask, answer, 'no-changes');
+    const query = 'Which starter did Southbank Lantern Club pick?';
+    const before = await send(query, ask, answer, 'no-changes');
+    expect(before.bodies[0].messages.at(-1)?.content).toContain(row);
+    if (!compact) size = 65_536;
+    const after = await send(query, ask, answer, 'no-changes');
+    const messages = after.bodies[0].messages;
+    expect(messages.some((m) => m.content.includes(list))).toBe(false);
+    expect(after.bodies[0].nearbyTools).toBeUndefined();
+    expect(messages.at(-1)?.content).not.toContain('matchingLineFromEarlierMessage');
+    expect(messages.at(-1)?.content).not.toContain(row);
+    if (!compact) {
+      size = 131_072;
+      const restored = await send(query, ask, answer, 'no-changes');
+      expect(restored.bodies[0].messages.at(-1)?.content).toContain(row);
+      expect(restored.bodies[0].nearbyTools).toBe('before');
+    }
+  });
+
+  it('keeps a short follow-up last even when its attachment is larger than a long question', async () => {
+    const { send } = await offlineEditor('local-2b', false, true, false, false, { resume: true });
+    const ask = { mode: 'ask' as const, scope: undefined };
+    const doc = { id: 'tf_notes', name: 'notes.txt', text: 'Working notes. '.repeat(1300) };
+    const answer = [{ response: 'Thanks.', progress: [75] }];
+    const query = 'Which starter did Southbank Lantern Club pick?';
+    const row = 'Southbank Lantern Club, 3 seats, starter: onion soup';
+    const list = 'Garden Tour, 2 seats, starter: leek tart\n'.repeat(500) + row;
+    await send(list, ask, answer, 'no-changes');
+    const { bodies } = await send(query, { ...ask, textFiles: [doc] }, answer, 'no-changes');
+    const user = bodies[0].messages.at(-1)!.content;
+    expect(user.length).toBeGreaterThan(16_384);
+    expect(user).toContain(row);
+    expect(user.endsWith(query)).toBe(true);
+    expect(bodies[0].nearbyTools).toBe('before');
+  });
+
+  it('keeps the current tools after a long question when a selection is cleared', async () => {
+    const { session, id, send } = await offlineEditor('local-4b', false, true, false, false, { resume: true });
+    const nodeId = session.state.pages[id].rootIds[0];
+    const ask = { mode: 'ask' as const, scope: undefined };
+    const text = 'Bookings for the week.\n'.repeat(1100) + '\nWhich period do these bookings cover?';
+    const first = await send(
+      text,
+      { ...ask, selection: { owner: { kind: 'page', id }, nodeId, instancePath: [] } },
+      [{ response: 'A week.', progress: [75] }],
+      'no-changes'
+    );
+    const next = await send('Read this page and tell me the first heading.', ask, [{ response: 'Our work', progress: [90] }], 'no-changes');
+    const names = (body: DeviceInput) => body.tools.map((t) => t.function.name);
+    expect(next.bodies[0].messages.some((m) => m.role === 'user' && m.content === text)).toBe(true);
+    expect(names(first.bodies[0])).toContain('inspect_element');
+    expect(names(next.bodies[0])).not.toContain('inspect_element');
+    expect(first.bodies[0].nearbyTools).toBe('after');
+    expect(next.bodies[0].nearbyTools).toBe('before');
+    expect(next.bodies[0].messages[0]).toEqual(first.bodies[0].messages[0]);
+    expect(next.bodies[0].messages.at(-1)).toMatchObject({ role: 'tool', name: 'read_page' });
+  });
+
+  it.each([
+    'Do not read the Home page. Just count my bookings.',
+    'Read the About page and check its title.',
+    '“Read the Home page” is a heading. Is it clear?',
+    'Read the Home page\n\nThese are instructions for my customers. Are they clear?'
+  ])('leaves other questions to the model after a paste, including %s', async (question) => {
+    const { send } = await offlineEditor('local-2b', false, true);
+    const text = 'Booking 1.\n'.repeat(1600) + '\n' + question;
+    const { bodies, message } = await send(text, { mode: 'ask', scope: undefined }, [{ response: 'OK', progress: [10] }], 'no-changes');
+    expect(bodies[0].messages.at(-1)?.role).toBe('user');
+    expect(message?.activities?.some((a) => a.tool === 'read_page')).toBeFalsy();
+  });
+
+  it('reads the fixed hero before inference and saves its heading and colors without changing the site palette', async () => {
+    const { session, id, send } = await offlineEditor('local-4b', false, false, true, true);
+    const before = structuredClone(session.state);
+    const nodeId = before.pages[id].rootIds[0];
+    const { bodies, undo } = await send(
+      'Set the hero background to teal #153D43 and its text to oyster #F7EEDF. Change the main heading to “First light”.',
+      { scope: 'page' },
+      [
+        {
+          name: 'edit_section',
+          id: 'set',
+          args: { nodeId, action: 'set', field: 'heading', text: 'First light', values: { background: '#153D43', color: '#F7EEDF' } }
+        }
+      ]
+    );
+    expect(bodies[0].messages.at(-2)).toMatchObject({
+      role: 'assistant',
+      tool_calls: [{ function: { name: 'read_page', arguments: { pageId: id, nodeId } } }]
+    });
+    expect(bodies[0].messages.at(-1)).toMatchObject({ role: 'tool', name: 'read_page' });
+    expect(bodies[0].tools.map((t) => t.function.name)).toEqual(['edit_section']);
+    // The model edits and then reports the result. The later menu may
+    // offer a read for verification, but no generation requests that read.
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1].messages.at(-1)).toMatchObject({ role: 'tool', name: 'edit_section', tool_call_id: 'set' });
+    expect(bodies[1].messages.filter((m) => m.role === 'tool').map((m) => m.name)).toEqual(['read_page', 'edit_section']);
+    expect(session.state.tokens).toEqual(before.tokens);
+    expect(session.state.pages[id].nodes[nodeId]).toMatchObject({
+      props: { heading: 'First light' },
+      overrides: { root: { base: { background: '#153D43', color: '#F7EEDF' } } }
+    });
+    await undo();
+    expect(session.state).toEqual(before);
+  });
+
+  it('keeps the requested introduction with its opening heading and rejects partial or mixed writes', async () => {
+    const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
+    const before = structuredClone(session.state);
+    const page = before.pages[id];
+    const nodeId = page.rootIds[0];
+    const first = page.nodes[nodeId] as InstanceNode;
+    const name = before.components[first.definitionId].name.toLowerCase();
+    const args = { nodeId, action: 'set', field: 'heading', text: 'Paint with us' };
+    const lead = 'Bring a friend to our Saturday watercolour class.';
+    const { bodies, undo } = await send(
+      'On the ' +
+        page.title +
+        ' page, replace only the opening ' +
+        name +
+        ' heading with “' +
+        args.text +
+        '” and the text below it with “' +
+        lead +
+        '” Keep the images, captions and layout unchanged.',
+      { scope: 'page' },
+      [
+        { id: 'partial', name: 'edit_section', args },
+        { id: 'mixed', name: 'edit_section', args: { ...args, values: { lead, eyebrow: 'Unrequested' } } },
+        { id: 'both', name: 'edit_section', args: { ...args, values: { lead } } }
+      ]
+    );
+    expect(bodies[0].messages.at(-1)).toMatchObject({ role: 'tool', name: 'read_page' });
+    expect(bodies[0].tools.map((t) => t.function.name)).toEqual(['edit_section']);
+    expect(bodies[0].tools[0].function.parameters).toMatchObject({
+      properties: { text: { enum: [args.text] }, values: { properties: { lead: { enum: [lead] } } } }
+    });
+    for (const turn of [1, 2]) {
+      expect(JSON.parse(String(bodies[turn].messages.at(-1)?.content))).toMatchObject({
+        ok: false,
+        error: { code: 'INVALID_ARGUMENT', recoverable: true, message: expect.stringContaining('lead') }
+      });
+    }
+    const expected = structuredClone(before);
+    Object.assign((expected.pages[id].nodes[nodeId] as InstanceNode).props, { heading: args.text, lead });
+    expect(session.state).toEqual(expected);
+    expect((await undo()).ok).toBe(true);
+    expect(session.state).toEqual(before);
+  });
+
+  it.each(['heading only', 'heading first', 'body first'])(
+    'saves all supplied paragraphs with the matching heading (%s)',
+    async (order) => {
+      const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
+      const nodeId = 'n_classes';
+      const setup = await session.apply(
+        {
+          operations: [
+            {
+              type: 'node.insert',
+              owner: { kind: 'page', id },
+              componentId: 'content.text',
+              newNodeId: nodeId,
+              parentId: null,
+              props: {
+                heading: 'Your first lesson',
+                body: ['Old introduction.', 'Old details.'].map((text) => ({ type: 'p', spans: [{ text }] }))
+              }
+            }
+          ]
+        },
+        { source: 'user', label: 'Add class details' }
+      );
+      expect(setup.ok).toBe(true);
+      const before = structuredClone(session.state);
+      const page = before.pages[id];
+      const first = 'Bring a spare shirt and an apron. ' + 'The workshop opens at nine on Saturday mornings. '.repeat(3).trim();
+      const second = 'Pick up your **prints** on Monday.';
+      const args = { nodeId, action: 'set', field: 'heading', text: 'In the print room' };
+      const heading = { id: 'together', name: 'edit_section', args };
+      const body = { id: 'copy', name: 'edit_section', args: { ...args, field: 'body', text: first + '\n\n' + second } };
+      const split = order !== 'heading only';
+      const { bodies, undo } = await send(
+        'On ' +
+          page.title +
+          ' only, replace the heading “Your first lesson” with “' +
+          args.text +
+          '”. Replace the two paragraphs in that section with: “' +
+          first +
+          '” and “' +
+          second +
+          '” Keep the images, links and other pages unchanged. Check desktop and phone and report any limitations.',
+        { scope: 'page' },
+        [
+          { id: 'partial', name: 'edit_section', args: { ...args, field: 'body', text: second } },
+          { id: 'mixed', name: 'edit_section', args: { ...args, values: { body: second } } },
+          split ? (order === 'body first' ? [body, heading] : [heading, body]) : heading
+        ]
+      );
+      expect(bodies[0].messages.at(-1)).toMatchObject({ role: 'tool', name: 'read_page' });
+      expect(bodies[0].tools.map((t) => t.function.name)).toEqual(['edit_section']);
+      expect(bodies[0].tools[0].function.parameters).toMatchObject({
+        properties: { nodeId: { enum: [nodeId] }, field: { enum: ['heading'] }, text: { enum: [args.text] } }
+      });
+      for (const turn of [1, 2]) {
+        expect(JSON.parse(String(bodies[turn].messages.at(-1)?.content))).toMatchObject({
+          ok: false,
+          error: { code: 'INVALID_ARGUMENT', recoverable: true, message: expect.stringContaining('paragraphs') }
+        });
+      }
+      if (split) {
+        const receipts = bodies[3].messages.slice(-2);
+        expect(receipts.map((m) => m.role === 'tool' && m.tool_call_id).sort()).toEqual(['copy', 'together']);
+        for (const receipt of receipts) expect(JSON.parse(String(receipt.content))).toMatchObject({ ok: true, appliedTogether: 2 });
+      }
+      const expected = structuredClone(before);
+      Object.assign((expected.pages[id].nodes[nodeId] as InstanceNode).props, {
+        heading: args.text,
+        body: [first, second].map((text) => ({ type: 'p', spans: [{ text }] }))
+      });
+      expect(session.state).toEqual(expected);
+      expect((await undo()).ok).toBe(true);
+      expect(session.state).toEqual(before);
+    }
+  );
+
+  it('keeps a new opening headline and the line above it in a single validated edit and undo', async () => {
+    const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
+    const before = structuredClone(session.state);
+    const nodeId = before.pages[id].rootIds[0];
+    const args = { nodeId, action: 'set', field: 'heading', text: 'Meet the potters' };
+    const eyebrow = 'Open studio';
+    const { bodies, undo } = await send(
+      'Replace the first big headline with “Meet the potters” and the line above it with “Open studio”. Leave the buttons unchanged.',
+      { scope: 'page' },
+      [
+        { id: 'partial', name: 'edit_section', args },
+        { id: 'mixed', name: 'edit_section', args: { ...args, values: { eyebrow, lead: 'Extra' } } },
+        { id: 'both', name: 'edit_section', args: { ...args, values: { eyebrow } } }
+      ]
+    );
+    expect(bodies[0].messages.at(-1)).toMatchObject({ role: 'tool', name: 'read_page' });
+    expect(bodies[0].tools.map((t) => t.function.name)).toEqual(['edit_section']);
+    expect(bodies[0].tools[0].function.parameters).toMatchObject({
+      properties: { text: { enum: [args.text] }, values: { properties: { eyebrow: { enum: [eyebrow] } } } }
+    });
+    for (const turn of [1, 2]) {
+      expect(JSON.parse(String(bodies[turn].messages.at(-1)?.content))).toMatchObject({
+        ok: false,
+        error: { code: 'INVALID_ARGUMENT', recoverable: true, message: expect.stringContaining('eyebrow') }
+      });
+    }
+    const expected = structuredClone(before);
+    Object.assign((expected.pages[id].nodes[nodeId] as InstanceNode).props, { heading: args.text, eyebrow });
+    expect(session.state).toEqual(expected);
+    expect((await undo()).ok).toBe(true);
+    expect(session.state).toEqual(before);
+  });
+
+  it.each([true, false])('asks before leaving page scope for a site-wide palette and respects approval %s', async (allow) => {
+    const { session, send } = await offlineEditor('local-4b', false, false, true, true);
+    const before = structuredClone(session.state);
+    const { bodies, message } = await send(
+      'Change the site-wide brand color in the theme palette to #153D43.',
+      { scope: 'page' },
+      [{ id: 'brand', name: 'update_site_brand', args: { brandColor: '#153D43' } }],
+      allow ? 'completed' : 'no-changes',
+      'Updated the site palette.',
+      (choices) => (allow ? choices[0] : choices.at(-1)!)
+    );
+    expect(message?.questions?.[0]).toMatchObject({ widen: true });
+    if (allow) {
+      expect(bodies[0].tools.map((t) => t.function.name)).toContain('update_site_brand');
+      expect(session.state.tokens.overrides['color.brand']).toBe('#153d43');
+    } else {
+      expect(bodies).toHaveLength(0);
+      expect(session.state).toEqual(before);
+    }
+  });
+
+  it.each([{ brandColor: '#153D43', paletteMood: 'warm' }, { brandColor: '#223344' }])(
+    'keeps the original backgrounds on a single brand change even when the model sends %j',
+    async (args) => {
+      const { session, send } = await offlineEditor('local-4b', false, false, true, true);
+      const before = structuredClone(session.state);
+      const { bodies, message, undo } = await send(
+        'Change the site-wide brand/accent color in the theme palette to deep teal #153D43, keeping the warm light backgrounds and readable contrast. Check Home at desktop and phone widths.',
+        { scope: 'page' },
+        [
+          { id: 'wrong', name: 'update_site_brand', args },
+          { id: 'brand', name: 'update_site_brand', args: { brandColor: '#153d43' } }
+        ],
+        'completed',
+        'Changed the brand and its related colors.',
+        (choices) => choices[0]
+      );
+      expect(message?.questions?.[0]).toMatchObject({ widen: true });
+      const tool = bodies[0].tools.find((t) => t.function.name === 'update_site_brand')!.function;
+      expect(tool.parameters).toEqual({
+        type: 'object',
+        properties: { brandColor: { type: 'string', enum: ['#153D43'] } },
+        required: ['brandColor'],
+        additionalProperties: false
+      });
+      expect(bodies[1].messages.at(-1)?.content).toContain('brandColor');
+      expect(bodies[2].tools.map((t) => t.function.name)).toContain('inspect_layout');
+      expect(bodies[2].tools.map((t) => t.function.name)).not.toContain('update_site_brand');
+      // This starter already has white on-brand text. Compare the entire
+      // palette, including the values that did not need a change.
+      const palette = (state: typeof before) => Object.fromEntries(effectiveTokens(state).map((t) => [t.id, t.value]));
+      expect(palette(session.state)).toEqual({
+        ...palette(before),
+        'color.brand': '#153d43',
+        'color.brand-strong': '#002328',
+        'color.inverse': '#001a1e',
+        'color.on-brand': '#ffffff'
+      });
+      await undo();
+      expect(session.state.tokens).toEqual(before.tokens);
+    }
+  );
+
+  it.each([
+    'Regenerate the site-wide palette in warm tones. Set the brand color to #153D43.',
+    'Change the site-wide brand color to #153D43 and accent to #e3ab22, keeping the light backgrounds.',
+    'Change the site-wide brand color to #153D43 and accent to coral, keeping the current backgrounds.',
+    'Set the site-wide brand color to #153D43, preserving the light backgrounds. Change the heading font to Georgia too.'
+  ])('leaves the full brand tool open for a broader request, %s', async (request) => {
+    const { send } = await offlineEditor('local-4b', false, false, true, true);
+    const { bodies } = await send(request, { scope: 'site' }, [], 'no-changes');
+    const tool = bodies[0].tools.find((t) => t.function.name === 'update_site_brand')!.function;
+    expect(tool.parameters).toHaveProperty('properties.paletteMood');
+    expect(tool.parameters).toHaveProperty('properties.headingFont');
+  });
 
   it.each([true, false])('requires a fresh section read when parallel page and component lookups disagree, reverse %s', async (reverse) => {
     const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
@@ -742,6 +1191,28 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(session.state).toEqual(before);
   });
 
+  it('lets the local editor correct a heading edit that would overwrite the section label', async () => {
+    const { session, id, send } = await offlineEditor('local-4b', false, false, true, true);
+    const before = structuredClone(session.state);
+    const nodeId = before.pages[id].rootIds[0];
+    const section = before.pages[id].nodes[nodeId] as InstanceNode;
+    const text = 'Ven al taller de cerámica';
+    const { bodies, undo } = await send(`Cambia solo el título de la sección «${section.props.eyebrow}» por «${text}».`, {}, [
+      { id: 'read', name: 'read_page', args: { pageId: id, nodeId } },
+      { id: 'label', name: 'edit_section', args: { nodeId, action: 'set', field: 'eyebrow', text } },
+      { id: 'heading', name: 'edit_section', args: { nodeId, action: 'set', field: 'heading', text } }
+    ]);
+    expect(JSON.parse(String(bodies[2].messages.at(-1)?.content))).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_ARGUMENT', recoverable: true, message: expect.stringContaining('heading') }
+    });
+    const expected = structuredClone(before);
+    (expected.pages[id].nodes[nodeId] as InstanceNode).props.heading = text;
+    expect(session.state).toEqual(expected);
+    expect((await undo()).ok).toBe(true);
+    expect(session.state).toEqual(before);
+  });
+
   it('recovers from a wrong heading on repeated numbered sections before anything is saved', async () => {
     const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
     const owner = { kind: 'page', id } as const;
@@ -778,6 +1249,42 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect((await undo()).ok).toBe(true);
     expect(session.state).toEqual(before);
   });
+
+  it.each(['page', 'site'] as const)(
+    'preserves a link when the model tries to activate a different empty button in %s scope',
+    async (scope) => {
+      const { session, id, send } = await offlineEditor('local-0.8b', false, false, true, true);
+      const before = structuredClone(session.state);
+      const [first] = before.pages[id].rootIds;
+      const last = before.pages[id].rootIds.at(-1)!;
+      const original = (before.pages[id].nodes[first] as InstanceNode).props.secondaryLabel;
+      const text = 'Our potters';
+      const read = (nodeId: string) => ({ id: 'read' + nodeId, name: 'read_page', args: { pageId: id, nodeId } });
+      const label = (nodeId: string) => ({
+        id: 'label' + nodeId,
+        name: 'edit_section',
+        args: { nodeId, action: 'set', field: 'secondaryLabel', text }
+      });
+      const { bodies, undo } = await send(`Change the “${original}” link label to “${text}”. Keep the destination.`, { scope }, [
+        read(last),
+        label(last),
+        { id: 'guess', name: 'edit_section', args: { nodeId: last, action: 'set', field: 'secondaryLink', text: '/about/' } },
+        read(first),
+        label(first)
+      ]);
+      for (const turn of [2, 3]) {
+        expect(JSON.parse(String(bodies[turn].messages.at(-1)?.content))).toMatchObject({
+          ok: false,
+          error: { code: 'INVALID_ARGUMENT', recoverable: true, message: expect.stringContaining(first) }
+        });
+      }
+      const expected = structuredClone(before);
+      (expected.pages[id].nodes[first] as InstanceNode).props.secondaryLabel = text;
+      expect(session.state).toEqual(expected);
+      expect((await undo()).ok).toBe(true);
+      expect(session.state).toEqual(before);
+    }
+  );
 
   it('shows the quoted label and lets the model repair a wrong button choice without touching either link', async () => {
     const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
@@ -1148,6 +1655,46 @@ describe('SiteOrigin Studio’s own model loader', () => {
     const insert = { nodeId: stats.id, action: 'insert', field: 'items', values: { value: text, unit: '', label: text, context: '' } };
     return { session, id, send, before, text, media, stats, insert };
   }
+
+  it('reads a uniquely named list before inference and specifies every column in the replacement', async () => {
+    const { session, id, send, before, stats } = await localListEntry();
+    const rows = ['designer', 'studios', 'projects'].map((label, i) => ({ value: String(i + 1), unit: '', label, context: '' }));
+    const { bodies, undo } = await send(
+      'Replace only the ' + stats.props.heading + ' items with: 1 designer; 2 studios; 3 projects.',
+      { scope: 'page' },
+      [{ id: 'write', name: 'edit_section', args: { nodeId: stats.id, field: 'items', action: 'set', values: { rows } } }],
+      'completed',
+      'Saved the three figures.',
+      () => 'Remove content'
+    );
+    expect(bodies[0].messages.at(-2)).toMatchObject({
+      role: 'assistant',
+      tool_calls: [{ function: { name: 'read_page', arguments: { pageId: id, nodeId: stats.id } } }]
+    });
+    expect(bodies[0].messages.at(-1)).toMatchObject({ role: 'tool', name: 'read_page' });
+    expect(bodies[0].tools.map((t) => t.function.name)).toEqual(['edit_section']);
+    expect(bodies[0].tools[0].function.description).toContain('value, unit, label, context');
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1].messages.at(-1)).toMatchObject({ role: 'tool', name: 'edit_section', tool_call_id: 'write' });
+    expect(session.state.pages[id].nodes[stats.id]).toMatchObject({ props: { items: rows } });
+    await undo();
+    expect(session.state).toEqual(before);
+  });
+
+  it.each([
+    ['Check desktop and phone.', true],
+    ['Verify on large screens.', true],
+    ['Check the phone number.', false],
+    ['', false]
+  ])('offers layout checks immediately after a local edit only when requested (%s)', async (followUp, check) => {
+    const { id, send, media } = await localListEntry();
+    const text = 'Lunch under the trees';
+    const { bodies } = await send(('Set the image section heading to “' + text + '”. ' + followUp).trim(), { scope: 'page' }, [
+      { id: 'read', name: 'read_page', args: { pageId: id, nodeId: media.id } },
+      { id: 'edit', name: 'edit_section', args: { nodeId: media.id, field: 'heading', action: 'set', text } }
+    ]);
+    expect(bodies.map((body) => body.tools.some((t) => t.function.name === 'validate_project'))).toEqual([false, false, check]);
+  });
 
   it('recovers when a local model tries to insert a quoted point twice into the wrong list', async () => {
     const { session, id, send, before, text, media, stats, insert } = await localListEntry();

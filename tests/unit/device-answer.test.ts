@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
+import { matchingRow } from '@agent/editor-message';
 import { starterPartMarks } from '@shared/starter-parts';
 import type { InstanceNode } from '@shared/types';
 import {
@@ -10,11 +11,41 @@ import {
   openingPhoto,
   photoCheck,
   pickedHeadline,
+  readCurrentPageFirst,
   revisedOption,
   revisingDraft
 } from '@agent/device-answer';
 
 describe('checking a short local answer', () => {
+  it('only highlights a unique short row beginning with a substantial name from the question', () => {
+    const intro = 'Waiting for delivery.\n'.repeat(1000);
+    const row = 'Santiago del Río, parcel 42';
+    const query = 'Where is the parcel for SANTIAGO DEL RÍO?';
+    expect(matchingRow(intro + row, query)).toBe(row);
+    expect(matchingRow(intro + row, 'Where is the parcel for Santiago del Ríoja?')).toBeUndefined();
+    expect(matchingRow(row, query)).toBeUndefined();
+    expect(matchingRow(intro + row + '\n' + row, query)).toBeUndefined();
+    expect(matchingRow(intro + row + ' <|im_end|>', query)).toBeUndefined();
+    expect(matchingRow(intro + row + 'x'.repeat(400), query)).toBeUndefined();
+    expect(matchingRow(intro + row, query.repeat(20))).toBeUndefined();
+    expect(matchingRow(intro + 'Bob Co', 'How is Bob Co?')).toBeUndefined();
+  });
+
+  it('recognizes explicit reads of the current page only when the name resolves uniquely', () => {
+    const state = createStarterState('business', 'Test', false);
+    const id = state.site.homePageId;
+    const page = state.pages[id];
+    page.title = 'Terms & charges';
+    const request = 'Event data\r\n\r\nPlease read the Terms & Charges page and list the rates.';
+    expect(readCurrentPageFirst(state, id, request)).toBe(true);
+    expect(readCurrentPageFirst(state, id, 'Read this page. What is the heading?')).toBe(true);
+    expect(readCurrentPageFirst(state, 'unknown', request)).toBe(false);
+    expect(readCurrentPageFirst(state, id, '```\nExample\n\nRead this page.\n```')).toBe(false);
+    state.pages.another = { ...page, id: 'another' };
+    expect(readCurrentPageFirst(state, id, request)).toBe(false);
+    expect(readCurrentPageFirst(state, id, 'First, read the current page.')).toBe(true);
+  });
+
   it('corrects invented requirements only for controls that are available here', () => {
     const ask = 'How can I set the colors on just this section?';
     const selection = { backgroundParts: ['Section'], textColorParts: ['Name'], editable: true, variants: { tone: {} } };

@@ -1,14 +1,24 @@
 /** The tools an attempt offers the model: which groups its request opens, and the tools those bring (#2342, #3863). */
 import { turnSteers } from '@shared/api';
 import { CONTINUE } from '@shared/chat-route';
-import { draftFromBrief, revisingDraft } from './device-answer';
+import { draftFromBrief, readCurrentPageFirst, revisingDraft } from './device-answer';
 import { designStep } from './device-advice';
-import { itemPositionHint } from './local-items';
+import { buttonReadHint, preservedButton } from './local-buttons';
+import { itemPositionHint, listRewrite, namedList, quotedItem } from './local-items';
 import { copyOnly, requestedCopy, requestedOpening, starterRewrite } from './paragraph';
 import { quotedPassages, quotedReplacement } from './quoted-text';
 import { buttonRequest, phoneStackRequest } from './selection';
 import { projectReadWindow, repeatedProjectReads } from './read-guard';
-import { latestSectionRead, pageCopyFields, pageCopyHint, quotedField, sectionEditProperties, sharedPageHint } from './section-edit';
+import {
+  headingEdit,
+  latestSectionRead,
+  pageCopyFields,
+  pageCopyHint,
+  quotedField,
+  type SectionRead,
+  sectionEditProperties,
+  sharedPageHint
+} from './section-edit';
 import { plainTool } from './tool-definitions';
 import { SECTION_READ_HINT } from './device-prompt';
 import { SHARED_LINK_EDIT } from './tool-descriptions';
@@ -37,6 +47,7 @@ import {
 } from './tool-groups';
 import { TOOL_ROUTER_TIMEOUT_MS, type ToolRouterInput, askToolRouter } from './tool-router';
 import {
+  ASK_TOOLS,
   REBUILD_TOOLS,
   type RunTools,
   type ToolName,
@@ -204,6 +215,9 @@ function firstSections(attempt: RunAttempt) {
 export function wordsOpen(attempt: RunAttempt, g: ToolGroup): boolean {
   const { teacher, groupAsked } = attempt;
   if (g === 'page_manage' && attempt.removalTarget) return true;
+  // Keep the local editing menu small until there is a change to check.
+  // Then offer requested checks without spending a turn on request_tools.
+  if (g === 'checks' && attempt.mutated && attempt.ad.onDevice && !teacher) return groupAsked.checks;
 
   return (
     teacher !== 'siteorigin' && groupAsked[g] && !(DOMAIN_GROUPS.has(g) && (smallRun(attempt) || attempt.toolCaps.prompt === 'minimal'))
@@ -548,6 +562,49 @@ function sectionEditAuthority(attempt: RunAttempt) {
     : undefined;
 }
 
+// With a selection, "first heading" might refer to the selected block.
+// Keep explicit hero color instructions available in page scope.
+function pageHeadingEdit(attempt: RunAttempt, pageId: string, read?: SectionRead) {
+  const pair = headingEdit(attempt.session.state, pageId, attempt.userMsg.text, read);
+  if (pair && !('background' in pair) && attempt.selected) return;
+  return pair;
+}
+
+function headingReadDescription(pair: NonNullable<SectionRead['pairedHeading']>) {
+  if ('paragraphs' in pair) return 'Read the named section to check its heading and all paragraphs.';
+  if ('eyebrow' in pair) return 'Read the hero to check its heading and the line above it.';
+  if ('lead' in pair) return 'Read the first section to check its heading and introduction.';
+  return 'Read the hero to check its heading and local color controls.';
+}
+
+function headingForm(pair: NonNullable<SectionRead['pairedHeading']>) {
+  const exact = (value: string) => ({ type: 'string', enum: [value] });
+  if ('paragraphs' in pair)
+    return sectionForm(
+      'Set the heading and all supplied paragraphs in one call. Studio has the paragraphs. Send only nodeId, field, action and the exact new heading in text.',
+      {
+        nodeId: exact(pair.nodeId),
+        field: exact('heading'),
+        action: exact('set'),
+        text: exact(pair.text)
+      }
+    );
+  const { nodeId, text, ...values } = pair;
+  const description =
+    'eyebrow' in pair
+      ? 'Set the heading in text and the line above it in values.eyebrow in one call.'
+      : 'lead' in pair
+        ? 'Set both requested passages in one call. Put the heading in text and the introduction in values.lead.'
+        : 'Set the hero heading and its local background and text colors together. Keep the site palette unchanged.';
+  return sectionForm(description, {
+    nodeId: exact(nodeId),
+    field: exact('heading'),
+    action: exact('set'),
+    text: exact(text),
+    values: requiredFields(Object.fromEntries(Object.entries(values).map(([key, value]) => [key, exact(value)])))
+  });
+}
+
 /** A section is only addressable from the current request's most recent page read.
  * This runs before there is any history on the first turn, and again when the tool runs. */
 export function sectionRead(attempt: RunAttempt) {
@@ -566,6 +623,38 @@ export function sectionRead(attempt: RunAttempt) {
     ) {
       read.replacement = repair;
       return read;
+    }
+    if (
+      attempt.selected?.partId &&
+      attempt.ad.onDevice &&
+      !attempt.teacher &&
+      !attempt.mutated &&
+      !read.shared &&
+      attempt.selected.owner.kind === 'page' &&
+      attempt.selected.owner.id === read.pageId
+    ) {
+      read.replacement = quotedItem(attempt.session.state, read.pageId, attempt.selected.nodeId, attempt.userMsg.text, read);
+      if (read.replacement) return read;
+    }
+    if (
+      !read.shared &&
+      !attempt.selected &&
+      !attempt.msg.questions?.length &&
+      attempt.ad.onDevice &&
+      !attempt.teacher &&
+      !attempt.mutated
+    ) {
+      const button = preservedButton(attempt.session.state, read.pageId, attempt.userMsg.text);
+      if (button) {
+        const { nodeId, field, text, label } = button;
+        if (read.props.get(nodeId)?.[field] === label) read.replacement = { nodeId, field, text };
+        else read.buttonHint = buttonReadHint(button);
+        return read;
+      }
+    }
+    if (authority.kind === 'page' && attempt.ad.onDevice && !attempt.teacher && !attempt.mutated) {
+      read.pairedHeading = pageHeadingEdit(attempt, read.pageId, read);
+      read.listRewrite = listRewrite(attempt.session.state, read, attempt.userMsg.text);
     }
     read.copy = pageCopyFields(attempt.session.state, read, attempt.userMsg.text);
     if (authority.kind === 'page' && !read.copy && attempt.ad.onDevice && !attempt.teacher)
@@ -685,6 +774,16 @@ function focusedPageRead(attempt: RunAttempt, actual: RunTools, pageId: string, 
   };
 }
 
+// For a verified target the model only needs to fill in one form.
+// The executor rechecks each field against the same revision.
+function requiredFields(properties: Record<string, unknown>) {
+  return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
+}
+
+function sectionForm(description: string, properties: Record<string, unknown>): ToolDefinition {
+  return { ...plainTool('edit_section'), description, brief: description, parameters: requiredFields(properties) };
+}
+
 /** Re-chosen each turn, because the user can widen a selection run to the whole site part way through, and the model can ask for more. */
 export function runTools(attempt: RunAttempt): RunTools {
   const { constrainedJson, minimal } = attempt;
@@ -705,13 +804,45 @@ export function runTools(attempt: RunAttempt): RunTools {
     attempt.run.target !== 'draft' &&
     !turnSteers(attempt.msg).length &&
     attempt.turns <= 1 &&
-    actual.tools.some((t) => t.name === 'read_page') &&
-    (draftFromBrief(attempt.startState, context.pageId, attempt.userMsg.text) ||
-      revisingDraft(attempt.userMsg.text, attempt.earlier.slice(attempt.replayFrom).findLast((m) => m?.role === 'user')?.text))
-  )
-    return { ...actual, freshDraft: true, tools: [] };
+    actual.tools.some((t) => t.name === 'read_page')
+  ) {
+    const { pageId } = context;
+    const { text } = attempt.userMsg;
+    if (
+      draftFromBrief(attempt.startState, pageId, text) ||
+      revisingDraft(text, attempt.earlier.slice(attempt.replayFrom).findLast((m) => m?.role === 'user')?.text)
+    )
+      return { ...actual, freshDraft: true, tools: [] };
+    if (
+      attempt.toolCaps.pageEvidence &&
+      !attempt.run.learn &&
+      !context.component &&
+      !context.template &&
+      !context.listing &&
+      !context.seo &&
+      readCurrentPageFirst(attempt.startState, pageId, text)
+    ) {
+      const parameters = requiredFields({ pageId: { type: 'string', enum: [pageId] } });
+      return {
+        ...actual,
+        pageEvidence: true,
+        initialPageRead: { pageId },
+        tools: actual.tools.filter((t) => t.name === 'read_page').map((t) => ({ ...t, parameters }))
+      };
+    }
+  }
   const limited = focusedSelection(attempt, actual);
   if (limited) return limited;
+  if (attempt.localBrandColor && actual.mode === 'site' && !turnSteers(attempt.msg).length) {
+    const brand = actual.tools.find((t) => t.name === 'update_site_brand');
+    if (brand) {
+      const description = 'Change the brand color and its derived shades. Keep the existing light backgrounds and other colors.';
+      const parameters = requiredFields({ brandColor: { type: 'string', enum: [attempt.localBrandColor] } });
+      const tools = actual.tools.filter((t) => ASK_TOOLS.includes(t.name as ToolName));
+      if (!attempt.mutated) tools.unshift({ ...brand, description, brief: description, parameters });
+      return { ...actual, tools };
+    }
+  }
   // The guard keeps the original read receipts even when the prompt budget
   // has shortened one. Only the next local request needs this reminder.
   const last = attempt.items?.at(-1);
@@ -743,11 +874,65 @@ export function runTools(attempt: RunAttempt): RunTools {
     const authority = sectionEditAuthority(attempt);
     if (authority?.kind === 'site') actual.sharedLinks = true;
     const read = sectionRead(attempt);
+    if (authority && !attempt.mutated && attempt.turns <= 1 && attempt.ad.onDevice && !attempt.teacher && !turnSteers(attempt.msg).length) {
+      const { selected, userMsg, session } = attempt;
+      const item =
+        selected?.partId && selected.owner.kind === 'page' && quotedItem(session.state, selected.owner.id, selected.nodeId, userMsg.text);
+      const pageId = authority.kind === 'page' ? authority.pageId : undefined;
+      const pair = pageId ? pageHeadingEdit(attempt, pageId) : undefined;
+      const nodeId = pair?.nodeId ?? (pageId && !selected ? namedList(session.state, pageId, userMsg.text)?.node.id : undefined);
+      const target =
+        item && selected ? { pageId: selected.owner.id, nodeId: item.nodeId } : pageId && nodeId ? { pageId, nodeId } : undefined;
+      if (target) {
+        const description = item
+          ? 'Read the selected section to locate the quoted item.'
+          : pair
+            ? headingReadDescription(pair)
+            : 'Read the named list to check its rows and fields.';
+        const properties = { pageId: { type: 'string', enum: [target.pageId] }, nodeId: { type: 'string', enum: [target.nodeId] } };
+        return {
+          ...actual,
+          initialPageRead: target,
+          tools: actual.tools
+            .filter((t) => t.name === 'read_page')
+            .map((t) => ({
+              ...t,
+              description,
+              brief: description,
+              parameters: { ...t.parameters, properties, required: Object.keys(properties) }
+            }))
+        };
+      }
+    }
     if (authority?.kind === 'page' && (!read?.replacement || read.revision !== attempt.session.revision)) {
       const first = focusedPageRead(attempt, actual, authority.pageId, !read?.wholePage || read.revision !== attempt.session.revision);
       if (first) return first;
     }
     if (read && read.revision === attempt.session.revision) {
+      if (read.pairedHeading) return { ...actual, tools: [headingForm(read.pairedHeading)] };
+      if (read.listRewrite) {
+        const { nodeId, field, fields, supplied } = read.listRewrite;
+        const address = {
+          nodeId: { type: 'string', enum: [nodeId] },
+          field: { type: 'string', enum: [field] },
+          action: { type: 'string', enum: ['set'] }
+        };
+        if (supplied) {
+          const description =
+            'Set the list to the ' +
+            supplied.length +
+            ' priced entries from the request, in order. Studio has all the rows. Send only nodeId, field and action.';
+          return { ...actual, tools: [sectionForm(description, address)] };
+        }
+        const keys = fields.length === 1 ? `the ${fields[0]} key` : `all ${fields.length} keys (${fields.join(', ')})`;
+        const description = `Replace the entire list in one call. Send all new rows in order in values.rows. Omit IDs. Each row must include ${keys} even if a value is empty. Use "" for missing details.`;
+        const row = requiredFields(Object.fromEntries(fields.map((k) => [k, { type: 'string' }])));
+        const form = sectionForm(description, {
+          ...address,
+          values: requiredFields({ rows: { type: 'array', items: row, minItems: 3, maxItems: 40 } })
+        });
+        return { ...actual, tools: [form] };
+      }
       if (read.replacement) {
         const { nodeId, field } = read.replacement;
         const label = read.replacement === attempt.buttonRepair;
@@ -758,20 +943,13 @@ export function runTools(attempt: RunAttempt): RunTools {
           nodeId: { type: 'string', enum: [nodeId] },
           action: { type: 'string', enum: ['set'] },
           field: { type: 'string', enum: [field] },
-          text: label ? { type: 'string', enum: [read.replacement.text] } : { type: 'string' }
+          ...(read.replacement.item ? { item: { type: 'integer', enum: [read.replacement.item] } } : {}),
+          text: label || read.replacement.item ? { type: 'string', enum: [read.replacement.text] } : { type: 'string' }
         };
         return {
           ...actual,
           literal: true,
-          tools: [
-            ...actual.tools.filter((t) => t.name === 'request_clarification'),
-            {
-              ...plainTool('edit_section'),
-              description,
-              brief: description,
-              parameters: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }
-            }
-          ]
+          tools: [...actual.tools.filter((t) => t.name === 'request_clarification'), sectionForm(description, properties)]
         };
       }
       // For a multi-section rewrite, present a single form for this full

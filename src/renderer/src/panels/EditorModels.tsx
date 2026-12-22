@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, CircleHelp, Download, Pause, Play, RotateCw, Trash2 } from 'lucide-react';
 import {
+  EDITOR_CONTEXTS,
   EDITOR_MEMORY_TARGETS,
+  editorCacheBytes,
+  type EditorContext,
+  type EditorWindow,
   type EditorMemoryTarget,
   type EditorModelAction,
   type EditorModelInfo,
@@ -150,11 +154,16 @@ export function EditorModels({
   const isActive = (info: EditorModelInfo) => status.active === info.target && status.activePrecision === info.precision;
   const roomFor = (info: EditorModelInfo) => hasRoom(status, info);
   const recommendedTarget = recommendedSize(status);
+  const contextModel = status.active ?? ai.editorModel ?? recommendedTarget ?? 'local-4b';
+  const backend = status.models.find(isActive)?.backend;
+  const cacheSize = (window: EditorWindow) => memoryGB(editorCacheBytes(contextModel, window, status.platform ?? undefined, backend));
   const isRecommended = (info: EditorModelInfo) => info.target === recommendedTarget && info.precision === status.recommendedPrecision;
   const isSelected = (info: EditorModelInfo) => info.target === ai.editorModel && info.precision === selectedPrecision;
 
   const memoryTarget = ai.editorMemoryTarget ?? status.memoryTarget;
-  const changeMemory = async (preference: { editorPerformance: EditorPerformance } | { editorMemoryTarget: EditorMemoryTarget }) => {
+  const changeMemory = async (
+    preference: { editorPerformance: EditorPerformance } | { editorMemoryTarget: EditorMemoryTarget } | { editorContext: EditorContext }
+  ) => {
     if (busy || locked || inChat) return;
     // Changing buffers can briefly reload the active model. Keep its Cancel button available during the save.
     setPending(status.models.find(isActive) ?? null);
@@ -508,6 +517,38 @@ export function EditorModels({
                         </div>
                       ))}
                     </div>
+                  </div>
+                )}
+                {status.contextWindow && (
+                  <div className="settings-row">
+                    <div className="editor-model-line">
+                      <label className="settings-row-label" htmlFor="editor-context">
+                        Context window
+                      </label>
+                      <select
+                        id="editor-context"
+                        className="select settings-inline-control"
+                        aria-describedby="editor-context-note"
+                        disabled={busy || locked || inChat}
+                        value={ai.editorContext ?? 0}
+                        onChange={(e) => void changeMemory({ editorContext: Number(e.currentTarget.value) as EditorContext })}
+                      >
+                        {EDITOR_CONTEXTS.map((value) => (
+                          <option key={value} value={value}>
+                            {value
+                              ? value / 1024 + 'K tokens (' + cacheSize(value) + ')'
+                              : ai.editorContext
+                                ? 'Automatic'
+                                : 'Automatic (' + status.contextWindow! / 1024 + 'K)'}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <p id="editor-context-note">
+                      The limit includes the request and reply. Allow about {cacheSize(status.contextWindow)} of cache with{' '}
+                      {localStudentName(contextModel)}. Short edits use less. For long documents, the first read can take minutes. Keep
+                      Thinking off to reuse the cache on follow-ups. Changing the limit clears the cache and keeps your chat.
+                    </p>
                   </div>
                 )}
                 <div className="settings-row">

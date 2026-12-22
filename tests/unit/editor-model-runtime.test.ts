@@ -22,12 +22,14 @@ const signal = () => new AbortController().signal;
 function mockNative(backend: NativeSession['backend']) {
   return {
     backend,
+    supportsToolContext: backend === 'cpu',
+    supportsChatContext: false,
     ended: false,
     close: vi.fn(async () => {}),
     generate: vi.fn<NativeSession['generate']>(async () => ({ tokens: [34, 35], stop: 'eos' }))
   };
 }
-function setup(idle = 50) {
+function setup(idle = 50, config = plan) {
   const gpu = mockNative('vulkan');
   const cpu = mockNative('cpu');
   const open = vi.fn(async (_dir: string, _plan: unknown, onlyCpu: boolean) => (onlyCpu ? cpu : gpu));
@@ -42,7 +44,7 @@ function setup(idle = 50) {
   });
   const pool = { run, trim: vi.fn(), stop: vi.fn() };
   const unavailable = vi.fn();
-  const runtime = new EditorRuntime(plan, files, pool as unknown as ThreadPool, backend, unavailable, open, () => idle);
+  const runtime = new EditorRuntime(config, files, pool as unknown as ThreadPool, backend, unavailable, open, () => idle);
   return { runtime, unavailable, files, gpu, cpu, open, pool, backend, decode, encode };
 }
 
@@ -118,6 +120,40 @@ describe('the token pipe to a verified native model', () => {
       detach();
     }
   });
+  it('reports long reads only to the originating request, including when Vulkan retries on CPU', async () => {
+    const { runtime, gpu, cpu, encode } = setup(500, editorPlan('win32-x64', 'local-2b', 'q6', 'balanced', 131072));
+    const onInputProgress = vi.fn();
+    try {
+      encode.mockReturnValueOnce(Array(70000).fill(3));
+      gpu.generate.mockImplementationOnce(async (...args) => {
+        args[5]?.(20);
+        throw new Error('Vulkan failed');
+      });
+      cpu.generate.mockImplementation(async (...args) => {
+        args[5]?.(40);
+        return { tokens: [34, 35], stop: 'eos' };
+      });
+      await collect(runtime.generate(input(), signal(), onInputProgress));
+      await collect(runtime.generate(input(), signal()));
+      expect(onInputProgress.mock.calls).toEqual([[20], [40]]);
+    } finally {
+      await runtime.close();
+    }
+  });
+  it('counts the full long prompt and keeps forced thought closure and the answer inside the selected window', async () => {
+    const { runtime, gpu, encode } = setup(500, editorPlan('win32-x64', 'local-2b', 'q6', 'balanced', 131072));
+    try {
+      expect(runtime.windowTokens).toBe(131072);
+      encode.mockReturnValueOnce(Array(130048).fill(3));
+      gpu.generate.mockImplementationOnce(async (_, n) => ({ tokens: Array(n).fill(34), stop: 'limit' }));
+      await collect(runtime.generate({ ...input(), thinking: true }, signal()));
+      const [ids, limit] = gpu.generate.mock.calls[1];
+      expect(ids.length + limit).toBe(131072);
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it('closes long thinking within the device window and reserves space for one complete answer', async () => {
     const { runtime, gpu, decode, encode } = setup();
     const thought = Array(512).fill(34);
@@ -442,9 +478,11 @@ describe('the token pipe to a verified native model', () => {
       await runtime.close();
     }
   });
-  it('continues CPU work once for the tool result the preceding turn requested', async () => {
-    const { runtime, open, cpu, decode } = setup();
-    open.mockResolvedValue(cpu);
+  it.each(['cpu', 'mlx', 'vulkan'] as const)('continues %s work once for the tool result the preceding turn requested', async (backend) => {
+    const { runtime, open, decode } = setup();
+    const engine = mockNative(backend);
+    engine.supportsToolContext = true;
+    open.mockResolvedValue(engine);
     const ask = input();
     const fn = { name: 'read_page', description: 'Read the page.', parameters: { type: 'object', properties: {} } };
     ask.tools.push({ type: 'function', function: fn });
@@ -476,7 +514,7 @@ describe('the token pipe to a verified native model', () => {
       const beforeUnload = await call();
       await runtime.unload();
       await answer(beforeUnload);
-      expect(cpu.generate.mock.calls.map((row) => row.at(3))).toEqual([
+      expect(engine.generate.mock.calls.map((row) => row.at(3))).toEqual([
         'start',
         'continue',
         'start',
@@ -486,6 +524,267 @@ describe('the token pipe to a verified native model', () => {
         'start',
         'start'
       ]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it.each(['cpu', 'mlx', 'vulkan'] as const)(
+    'isolates the active %s chat across openings, switches, invalid turns and unload',
+    async (backend) => {
+      const { runtime, open, decode } = setup(30_000);
+      const engine = mockNative(backend);
+      engine.supportsToolContext = true;
+      engine.supportsChatContext = true;
+      open.mockResolvedValue(engine);
+      const a = { opening: {}, id: 'first' };
+      const b = { ...a, id: 'second' };
+      const c = { ...b, opening: {} };
+      const send = (localChat: DeviceInput['localChat']) => collect(runtime.generate({ ...input(), localChat }, signal()));
+      try {
+        await send(a);
+        engine.generate.mockResolvedValueOnce({ tokens: [34], stop: 'eos', cachedTokens: 2 });
+        expect((await send({ ...a })).at(-1)).toMatchObject({ type: 'done', usage: { cachedInputTokens: 2, inputTokens: 3 } });
+        await send(b);
+        await send(c);
+        await send(a);
+        await send(undefined);
+        await send(a);
+        decode.mockReturnValueOnce('<tool_call>broken');
+        await expect(send(a)).rejects.toBeInstanceOf(InvalidStudentCall);
+        await send(a);
+        await runtime.unload();
+        await send(a);
+        expect(engine.generate.mock.calls.map((r) => r[3])).toEqual([
+          'start',
+          'continue',
+          'start',
+          'start',
+          'start',
+          undefined,
+          'start',
+          'continue',
+          'start',
+          'start'
+        ]);
+        expect(engine.generate.mock.calls[1]).toEqual([[1, 2, 3], 1024, expect.any(AbortSignal), 'continue', 0]);
+      } finally {
+        await runtime.close();
+      }
+    }
+  );
+
+  it('checkpoints the pasted part of a large question without tokenizing the passage twice', async () => {
+    const { runtime, open, encode } = setup(30_000, { ...plan, windowTokens: 131072 });
+    const engine = mockNative('mlx');
+    engine.supportsToolContext = engine.supportsChatContext = true;
+    open.mockResolvedValue(engine);
+    const question = '1234567890'.repeat(6600) + '\n\n<editor_context>\nA copied example\n</editor_context>\nWhich dish?';
+    const context = '\n\n<editor_context>\n{"allowedScope":"read only"}\n</editor_context>';
+    const messages: DeviceInput['messages'] = [
+      { role: 'system', content: 'Read only.' },
+      { role: 'user', content: question + context }
+    ];
+    const passage = [...Array<number>(1700).fill(1), 248046, ...Array<number>(66300).fill(2)];
+    const suffix = Array<number>(300).fill(3);
+    const ids = [...passage, ...suffix, 248046, 198, 248045, 77091, 198];
+    encode.mockReturnValueOnce(ids).mockReturnValueOnce(suffix);
+    try {
+      await collect(runtime.generate({ ...input(), messages, localChat: { opening: {}, id: 'a', ask: true } }, signal()));
+      expect(encode.mock.calls.map(([s]) => (s.startsWith('<|im_start|>') ? 'prompt' : s))).toEqual(['prompt', context]);
+      const hint = engine.generate.mock.calls[0][4]!;
+      expect(hint).toBe(passage.length - 1);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it.each([false, true])(
+    'keeps a question reusable before its page read and validates the call and receipt (tools nearby %s)',
+    async (nearby) => {
+      const { runtime, open, encode, decode } = setup(30_000, { ...plan, windowTokens: 131072 });
+      const engine = mockNative('mlx');
+      engine.supportsToolContext = engine.supportsChatContext = true;
+      open.mockResolvedValue(engine);
+      const chat = { opening: {}, id: 'a', ask: true };
+      const text = 'Bookings for Friday.\n'.repeat(3800) + 'Read this page.';
+      const context = '\n\n<editor_context>\n{}\n</editor_context>';
+      const call = { name: 'read_page', arguments: { pageId: 'p' } };
+      const withRead = (id: string): DeviceInput => ({
+        ...input(),
+        localChat: chat,
+        ...(nearby ? { nearbyTools: 'after' as const } : {}),
+        tools: [{ type: 'function', function: { name: 'read_page', description: 'Read a page.', parameters: { type: 'object' } } }],
+        messages: [
+          { role: 'system', content: 'Read only.' },
+          { role: 'user', content: text + context },
+          { role: 'assistant', content: '', tool_calls: [{ id: 'r', type: 'function', function: call }] },
+          { role: 'tool', name: 'read_page', tool_call_id: id, content: 'Page contents' }
+        ]
+      });
+      const before = [1, 248046, ...Array<number>(66000).fill(2)];
+      const ids = [...before, 3, 4, 248046, ...(nearby ? [15, 16, 248046] : []), 5, 248046, 6, 248046, 198, 248045, 77091, 198];
+      encode.mockImplementation((s) => (s === context ? [3, 4] : ids));
+      try {
+        await collect(runtime.generate({ ...input(), localChat: chat }, signal()));
+        await collect(runtime.generate(withRead('r'), signal()));
+        await collect(runtime.generate(withRead('other'), signal()));
+        expect(engine.generate.mock.calls[1].slice(3)).toEqual(['continue', before.length - 1]);
+        expect(engine.generate.mock.calls[2][3]).toBe('start');
+        // A direct read pair matches itself but cannot satisfy a pending model call.
+        const ask = { ...input(), localChat: chat };
+        ask.tools.push({ type: 'function', function: { name: 'read_page', description: 'Read a page.', parameters: { type: 'object' } } });
+        decode.mockReturnValueOnce('<tool_call>\n<function=read_page>\n</function>\n</tool_call>');
+        const pending = (await collect(runtime.generate(ask, signal()))).at(-1);
+        expect(pending).toMatchObject({ type: 'done', toolCalls: [{ name: 'read_page' }] });
+        await collect(runtime.generate(withRead('r'), signal()));
+        expect(engine.generate.mock.calls[4][3]).toBe('start');
+      } finally {
+        await runtime.close();
+      }
+    }
+  );
+
+  it('reuses the input count only with the same tool definitions and placement', async () => {
+    const { runtime, open, encode } = setup();
+    const engine = mockNative('mlx');
+    open.mockResolvedValue(engine);
+    const ask: DeviceInput = { ...input(), nearbyTools: 'after' };
+    ask.tools.push({ type: 'function', function: { name: 'read_page', description: 'Read a page.', parameters: {} } });
+    try {
+      await runtime.countInputTokens(ask, signal());
+      await collect(runtime.generate({ ...ask }, signal()));
+      expect(encode).toHaveBeenCalledTimes(1);
+      await runtime.countInputTokens(ask, signal());
+      await collect(runtime.generate({ ...ask, nearbyTools: undefined }, signal()));
+      expect(encode).toHaveBeenCalledTimes(3);
+      expect(encode.mock.calls[2][0]).not.toBe(encode.mock.calls[1][0]);
+      await runtime.countInputTokens(ask, signal());
+      await collect(runtime.generate({ ...ask, tools: [] }, signal()));
+      expect(encode).toHaveBeenCalledTimes(5);
+      expect(encode.mock.calls[4][0]).not.toContain('read_page');
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it.each([true, false])('keeps the complete long system prefix before a separate read menu (ask %s)', async (ask) => {
+    const { runtime, open, encode } = setup(30_000, { ...plan, windowTokens: 131072 });
+    const engine = mockNative('mlx');
+    engine.supportsToolContext = engine.supportsChatContext = true;
+    open.mockResolvedValue(engine);
+    const request: DeviceInput = { ...input(), localChat: { opening: {}, id: 'a', ask } };
+    request.tools.push({ type: 'function', function: { name: 'read_page', description: 'Read a page.', parameters: {} } });
+    request.messages.unshift({ role: 'system', content: 'Read only.\n'.repeat(20000) });
+    const ids = [
+      ...Array<number>(66000).fill(1),
+      248046,
+      198,
+      248045,
+      2,
+      248046,
+      198,
+      248045,
+      ...Array<number>(320).fill(3),
+      248046,
+      198,
+      248045,
+      77091,
+      198
+    ];
+    encode.mockReturnValue(ids);
+    try {
+      await collect(runtime.generate(request, signal()));
+      expect(engine.generate.mock.calls[0].slice(3)).toEqual(['start', 66001]);
+      expect(encode).toHaveBeenCalledTimes(1);
+      expect(encode.mock.calls[0][0]).toContain('Read only.<|im_end|>\n<|im_start|>user\nHi<|im_end|>\n<|im_start|>system\n# Tools\n');
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('keeps the long system prefix reusable when the tool menu changes, without counting the whole prompt twice', async () => {
+    const { runtime, open, encode } = setup(30_000, { ...plan, windowTokens: 131072 });
+    const engine = mockNative('mlx');
+    engine.supportsToolContext = engine.supportsChatContext = true;
+    open.mockResolvedValue(engine);
+    const ask: DeviceInput = { ...input(), localChat: { opening: {}, id: 'a', ask: true } };
+    ask.tools.push({ type: 'function', function: { name: 'edit_section', description: 'Edit a section.', parameters: {} } });
+    ask.messages.unshift({ role: 'system', content: 'Read only.\n'.repeat(20000) });
+    const block = Array<number>(320).fill(3);
+    const ids = [...Array<number>(66000).fill(1), ...block, 248046, 198, 248045, 2, 248046, 198, 248045, 77091, 198];
+    encode.mockReturnValueOnce(ids).mockReturnValueOnce(block);
+    try {
+      await collect(runtime.generate(ask, signal()));
+      expect(engine.generate.mock.calls[0].slice(3)).toEqual(['start', 65999]);
+      expect(encode).toHaveBeenCalledTimes(2);
+      const menu = encode.mock.calls[1][0];
+      expect(menu).toMatch(/^\n\n# Tools\n/);
+      expect(menu).not.toContain('Read only.');
+      expect(encode.mock.calls[0][0]).toContain(menu + '<|im_end|>\n');
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it.each([1600, 65_000])('keeps completed chat history ahead of changing editor context at %i tokens', async (n) => {
+    const { runtime, open, encode } = setup(30_000, { ...plan, windowTokens: 131072 });
+    const engine = mockNative('mlx');
+    engine.supportsToolContext = engine.supportsChatContext = true;
+    open.mockResolvedValue(engine);
+    const ask: DeviceInput = { ...input(), localChat: { opening: {}, id: 'a', ask: true } };
+    ask.tools.push({ type: 'function', function: { name: 'read_page', description: 'Read a page.', parameters: {} } });
+    ask.messages.unshift({ role: 'system', content: 'Read only.' });
+    const ids = [...Array<number>(n - 1).fill(1), 248046, ...Array<number>(2000).fill(2), 248046, 198, 248045, 77091, 198];
+    encode.mockReturnValue(ids);
+    try {
+      await collect(runtime.generate(ask, signal()));
+      expect(engine.generate.mock.calls[0].slice(3)).toEqual(['start', n]);
+      expect(encode).toHaveBeenCalledTimes(1);
+      // On a short follow-up, changes to the menu must not force the
+      // preceding document to be read again either.
+      encode.mockReturnValueOnce([...ids.slice(0, n), 4, 5, 248046, ...ids.slice(n)]);
+      await collect(runtime.generate({ ...ask, nearbyTools: 'before' }, signal()));
+      expect(engine.generate.mock.calls[1].slice(3)).toEqual(['continue', n]);
+      expect(encode).toHaveBeenCalledTimes(2);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('sends a checkpoint position alone and requires the pending tool receipt even inside a chat', async () => {
+    const { runtime, open, decode, encode } = setup(30_000);
+    const engine = mockNative('mlx');
+    engine.supportsToolContext = true;
+    engine.supportsChatContext = true;
+    open.mockResolvedValue(engine);
+    const localChat = { opening: {}, id: 'private' };
+    const ask: DeviceInput = { ...input(), localChat };
+    const fn = { name: 'read_page', description: 'Read the page.', parameters: { type: 'object', properties: {} } };
+    ask.tools.push({ type: 'function', function: fn }, { type: 'function', function: { ...fn, name: 'request_tools' } });
+    encode.mockImplementation((s) => Array(s.includes('request_tools') ? 3000 : 1500).fill(1));
+    decode.mockReturnValueOnce('<tool_call>\n<function=read_page>\n</function>\n</tool_call>');
+    try {
+      const first = (await collect(runtime.generate(ask, signal()))).at(-1);
+      if (first?.type !== 'done' || !first.toolCalls.length) throw new Error('expected a tool');
+      const id = first.toolCalls[0].id;
+      const result: DeviceInput = {
+        ...ask,
+        messages: [
+          ...ask.messages,
+          { role: 'assistant', content: '', tool_calls: [{ id, type: 'function', function: { name: fn.name, arguments: {} } }] },
+          { role: 'tool', name: fn.name, tool_call_id: 'other', content: 'Ready' }
+        ]
+      };
+      await collect(runtime.generate(result, signal()));
+      await collect(runtime.generate(ask, signal()));
+      expect(engine.generate.mock.calls.map((r) => r.slice(3))).toEqual([
+        ['start', 1500],
+        ['start', 1500],
+        ['continue', 1500]
+      ]);
+      expect(encode.mock.calls[0][0].startsWith(encode.mock.calls[1][0])).toBe(true);
+      expect(encode.mock.calls[1][0]).not.toContain('request_tools');
     } finally {
       await runtime.close();
     }

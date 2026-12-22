@@ -19,6 +19,7 @@ import {
   diagnostics,
   examplesNow,
   historyItems,
+  localPaste,
   requestMessage,
   selectionNow,
   seoPosts,
@@ -467,23 +468,19 @@ export function narrowTools(attempt: RunAttempt) {
  * to give up.
  */
 function foldHistory(attempt: RunAttempt): boolean {
-  const { earlier, items, requestItem } = attempt;
+  const { earlier, replayFrom, summary } = attempt;
 
-  const carried = carriedOut(attempt);
-  if (attempt.replayFrom < earlier.length) {
+  if (replayFrom < earlier.length) {
     // A request goes with its reply, so a question is never replayed without its answer.
-    const pair = earlier[attempt.replayFrom]?.role === 'user' && earlier[attempt.replayFrom + 1]?.role === 'assistant';
-    attempt.replayFrom = Math.min(earlier.length, attempt.replayFrom + (pair ? 2 : 1));
-    attempt.summary = summarizeEarlier(earlier, attempt.replayFrom, attempt.summary);
-  } else if (attempt.summary?.turns.length) {
-    attempt.summary =
-      attempt.summary.turns.length > 1
-        ? { ...attempt.summary, turns: attempt.summary.turns.slice(1), omitted: attempt.summary.omitted + 1 }
-        : null;
+    const pair = earlier[replayFrom]?.role === 'user' && earlier[replayFrom + 1]?.role === 'assistant';
+    const next = Math.min(earlier.length, replayFrom + (pair ? 2 : 1));
+    restoreHistory(attempt, { replayFrom: next, summary: summarizeEarlier(earlier, next, summary) });
+  } else if (summary?.turns.length) {
+    restoreHistory(attempt, {
+      replayFrom,
+      summary: summary.turns.length > 1 ? { ...summary, turns: summary.turns.slice(1), omitted: summary.omitted + 1 } : null
+    });
   } else return false;
-  items.splice(0, items.indexOf(requestItem), ...historyItems(attempt));
-  // The request a "continue" carries on, folded into the summary just now, is repeated in its context.
-  if (carriedOut(attempt) !== carried) requestItem.text = requestMessage(attempt);
   return true;
 }
 
@@ -512,15 +509,17 @@ function compactFirst(attempt: RunAttempt, threshold: number, windowTokens: numb
   deps.emit({ runId, conversationId: run.conversationId, kind: 'compacted', compactions: structuredClone(conv.compactions) });
 }
 
-/** Put the earlier conversation back as it was before `foldHistory` summarised more of it. */
+/** Update the replay and the parts of the current request derived from it
+ * together, both when folding exchanges and when restoring them. */
 export function restoreHistory(attempt: RunAttempt, to: { replayFrom: number; summary: EarlierSummary | null }) {
   const { items, requestItem } = attempt;
 
   const carried = carriedOut(attempt);
+  const paste = localPaste(attempt);
   attempt.replayFrom = to.replayFrom;
   attempt.summary = to.summary;
   items.splice(0, items.indexOf(requestItem), ...historyItems(attempt));
-  if (carriedOut(attempt) !== carried) requestItem.text = requestMessage(attempt);
+  if (carriedOut(attempt) !== carried || localPaste(attempt) !== paste) requestItem.text = requestMessage(attempt);
 }
 
 /**

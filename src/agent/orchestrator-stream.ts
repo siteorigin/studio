@@ -1,6 +1,7 @@
 /** One step's request to the model, its reply as it streams, and what follows a refusal or a failure. */
 import type { EscalationReason } from '@shared/ai-routing';
 import { isLocalStudent } from '@shared/ai-students';
+import { newId } from '@shared/ids';
 import { turnModelText } from '@shared/turn-model';
 import { attachedFileChars } from './attached-files';
 import { draftingView } from './section-edit';
@@ -11,7 +12,7 @@ import { offeredGroups } from './tool-groups';
 import { roomToFix } from './orchestrator-checks';
 import type { AdapterNote, CanonicalModelRequest, ModelEvent } from './types';
 import type { RunAttempt } from './orchestrator-attempt';
-import { diagnostics, heardSteers, requestMessage } from './orchestrator-context';
+import { diagnostics, heardSteers, localPaste, requestMessage } from './orchestrator-context';
 import { type Leave, type Round, failForContext, revertAndFinish, stopAsAsked, stopAtLimit } from './orchestrator-ending';
 import { dropRouted, runTools } from './orchestrator-groups';
 import { addActivity, changedHere, readRevision, readState } from './orchestrator-project';
@@ -93,6 +94,17 @@ export async function streamStep(
   }, remaining());
   // A provider retry still waiting to hear whether asking again worked (#6941): the model's first answer says it did.
   let retrying: { step: ChatActivity; code: ProviderRetryCode; message: string } | null = null;
+  // Show one transient step for a slow local read. A model can report
+  // hundreds of batches. Only a new percentage warrants a display update.
+  // Never store this step as evidence that a tool ran or a change landed.
+  let reading: ChatActivity | undefined;
+  const onInputProgress = (percent: number) => {
+    if (turn.signal.aborted || attempt.keepAsked) return;
+    const label = percent === 100 ? 'Preparing a response' : percent ? `Reading your request (${percent}%)` : 'Reading your request';
+    if (reading?.label === label) return;
+    reading = { id: reading?.id ?? newId('act'), tool: 'prefill', status: 'running', label };
+    owner.emitMessage(run, { ...msg, activities: [...attempt.activities, reading] });
+  };
   try {
     for (let tries = 0; ; tries++) {
       let turnText = '';
@@ -132,13 +144,24 @@ export async function streamStep(
       // A teacher's request its target could not take is refused as the target's adapter refuses it.
       const refused = teacher ? teacherRefusal(teacher, request) : null;
       if (!refused) attempt.sentOrder = tools.map((t) => t.name);
+      // Keep local cache ownership and editing mode off recorded requests.
+      const outgoing: CanonicalModelRequest = {
+        ...request,
+        ...(attempt.constrainedJson && !attempt.ask ? { edits: true } : {})
+      };
+      if (ad.onDevice && !teacher) {
+        const paste = localPaste(attempt);
+        outgoing.localChat = { opening: run.transcript.opening, id: run.conversationId, ask: attempt.ask };
+        if (paste) outgoing.localChat.paste = paste === attempt.userMsg ? 'current' : 'earlier';
+      }
       const send = (note?: (n: AdapterNote) => void): AsyncIterable<ModelEvent> =>
         refused
           ? (async function* () {
               yield refused;
             })()
-          : // An edit's request says so to the adapter alone (#5810): the recorded request stays as it was.
-            ad.adapter.streamTurn(attempt.constrainedJson && !attempt.ask ? { ...request, edits: true } : request, turn.signal, note);
+          : ad.onDevice && !teacher
+            ? ad.adapter.streamTurn(outgoing, turn.signal, note, onInputProgress)
+            : ad.adapter.streamTurn(outgoing, turn.signal, note);
       for await (const ev of run.learn ? recordedStream(run.learn, learnCall, request, send, taught?.note) : send()) {
         // Anything but an error is the model answering, so it has this turn's request.
         if (ev.type !== 'error') {
@@ -207,6 +230,7 @@ export async function streamStep(
   } finally {
     clearTimeout(deadline);
     work.removeEventListener('abort', forwardStop);
+    if (reading) owner.emitMessage(run, msg);
     // A retry the provider never answered did not work, whatever the run keeps or however it ends: its step says what
     // went wrong, no longer that it is retrying.
     if (retrying) {

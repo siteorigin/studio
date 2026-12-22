@@ -92,6 +92,14 @@ function hasValue(value: unknown): boolean {
   return !!value;
 }
 
+// A form's has(label) and its aria-labelledby={label ? id : undefined} disagree about spaces.
+// Preserve both decisions when the selection may change the words but not the surrounding markup.
+function presenceChange(before: unknown, after: unknown) {
+  if (hasValue(before) !== hasValue(after)) return hasValue(after) ? 'fill' : 'empty';
+  if (!!before !== !!after) return after ? 'fill' : 'empty';
+  return null;
+}
+
 /**
  * - site: anything the request needs.
  * - page: one page's sections (adding, changing, reordering and removing them) and its own settings, never another
@@ -475,8 +483,9 @@ function outsidePart(
         const props = (sel.inst.props ?? {}) as Record<string, unknown>;
         const schema = Object.hasOwn(def.properties, op.prop) ? def.properties[op.prop] : undefined;
         const was = Object.hasOwn(props, op.prop) ? props[op.prop] : schema?.default;
-        if (hasValue(was) !== hasValue(schema?.default))
-          return `${op.type} would ${hasValue(was) ? 'empty' : 'fill'} "${op.prop}", whose text also decides what else ${label} shows: more than the selected part. Change its words instead, or ask the user first.`;
+        const change = presenceChange(was, schema?.default);
+        if (change)
+          return `${op.type} would ${change} "${op.prop}", whose text also decides what else ${label} shows: more than the selected part. Change its words instead, or ask the user first.`;
       }
       return null;
     }
@@ -500,8 +509,9 @@ function outsidePart(
           } catch {
             return null;
           }
-          if (hasValue(was) !== hasValue(next))
-            return `${op.type} would ${hasValue(was) ? 'empty' : 'fill'} "${op.prop}", whose text also decides what else ${label} shows: more than the selected part. Change its words instead, or ask the user first.`;
+          const change = presenceChange(was, next);
+          if (change)
+            return `${op.type} would ${change} "${op.prop}", whose text also decides what else ${label} shows: more than the selected part. Change its words instead, or ask the user first.`;
         }
         return null;
       }

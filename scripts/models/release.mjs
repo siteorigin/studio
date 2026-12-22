@@ -86,8 +86,17 @@ for (const id of ['local-0.8b', 'local-2b', 'local-4b']) {
     variants
   };
 }
+const { longContext } = input;
+if (
+  longContext !== undefined &&
+  (!Array.isArray(longContext) ||
+    new Set(longContext).size !== longContext.length ||
+    !longContext.every((p) => ['darwin-arm64', 'win32-x64', 'linux-x64'].includes(p)))
+)
+  throw new Error('Invalid long context platforms.');
 const manifest = {
   release: input.release,
+  ...(longContext?.length ? { longContext } : {}),
   block,
   shared: await files('shared', ['tokenizer.json', 'NOTICES.txt']),
   engines: {

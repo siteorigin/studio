@@ -3,7 +3,7 @@
 import type { EditOperation } from '@shared/ops';
 import { isUntouchedStarterPart } from '@shared/starter-parts';
 import type { InstanceNode, ProjectState } from '@shared/types';
-import { quotedLabels, quotes } from './quoted-text';
+import { fieldQuotes, quotedLabels, quotes } from './quoted-text';
 import { copyOnly, requestedCopy, starterRewrite } from './paragraph';
 import { libraryImage } from './asset-tools';
 
@@ -191,17 +191,48 @@ function picturedSection(state: ProjectState, nodes: InstanceNode[], request: st
   return matches.length === 1 ? matches[0].id : undefined;
 }
 
+// The first quote identifies a section. A request to replace its heading
+// must leave the small label above that heading alone. Match only explicit
+// instructions so a direct request to rename the label can still go through.
+const sectionHeading = [
+  /(?:^| )(?:change|set|replace|update|rename) (?:only )?(?:the )?(?:main )?(?:heading|headline|title) (?:of|in|for) (?:the )?(?:section|block)$/u,
+  /(?:^| )(?:cambia|sustituye|reemplaza|actualiza) (?:(?:solo|sólo|únicamente) )?el (?:título|encabezado) (?:de la sección|del bloque)$/u,
+  /(?:^| )(?:change|remplace|modifie) (?:uniquement )?le titre (?:de la section|du bloc)$/u,
+  /(?:^| )(?:mude|altere|substitua|troque) (?:apenas )?o título (?:da sec?ção|do bloco)$/u
+];
+
+function replacesSectionLabel(node: InstanceNode, text: string, proposed: unknown) {
+  const { eyebrow, heading } = node.props;
+  if (typeof eyebrow !== 'string' || typeof heading !== 'string' || !heading.trim() || normalize(heading) === normalize(eyebrow))
+    return false;
+  const pair = fieldQuotes(text);
+  if (pair.length !== 2) return false;
+  const [label, replacement] = pair;
+  if (!label.value || label.value !== eyebrow.trim() || replacement.value !== proposed || !replacement.value) return false;
+  if (!/^(?:to|with|por|a|par|para)$/u.test(normalize(text.slice(label.end, replacement.start)))) return false;
+  const prefix = normalize(text.slice(0, label.start));
+  return sectionHeading.some((pattern) => pattern.test(prefix));
+}
+
 /** A direct heading replacement can name a section by its short label
  * or the description of its photo. A unique conflict calls for another
  * read, never silently redirect the model's edit or quote site text. */
 export function misplacedHeading(state: ProjectState, text: string, operations: EditOperation[]) {
   if (operations.length !== 1 || text.length > 400) return;
   const [op] = operations;
-  if (op.type !== 'instance.setProp' || op.owner.kind !== 'page' || op.prop !== 'heading' || op.itemId || op.field) return;
-  const pair = quotes(text);
-  if (pair.length !== 1 || !pair[0].value || op.value !== pair[0].value) return;
+  if (op.type !== 'instance.setProp' || op.owner.kind !== 'page' || op.itemId || op.field) return;
+  if (op.prop !== 'heading' && op.prop !== 'eyebrow') return;
   const page = state.pages[op.owner.id];
   if (!page?.rootIds.includes(op.nodeId)) return;
+  if (op.prop === 'eyebrow') {
+    const section = page.nodes[op.nodeId];
+    if (section?.kind !== 'instance' || !replacesSectionLabel(section, text, op.value)) return;
+    const schema = state.components[section.definitionId]?.properties.heading;
+    if (schema?.type !== 'string' || schema.format) return;
+    return 'Nothing changed. The quoted section name is the small label above its heading. Keep the label and retry edit_section on this section with field "heading" and the requested text.';
+  }
+  const pair = quotes(text);
+  if (pair.length !== 1 || !pair[0].value || op.value !== pair[0].value) return;
   const request = normalize(text.slice(0, pair[0].start));
   if (!/\b(?:change|set|rename|replace|update)\b/u.test(request) || /\b(?:not|except|keep|leave|ignore|skip|instead)\b/u.test(request))
     return;
@@ -342,22 +373,66 @@ export function misplacedDestination(state: ProjectState, text: string, operatio
   }
 }
 
-/** Handle only a direct quoted replacement. Leave other instructions and
- * ambiguous labels to the ordinary read and edit checks. Never retarget a write. */
-export function misplacedButton(state: ProjectState, text: string, operations: EditOperation[]) {
-  const pair = quotes(text);
+function buttonRename(text: string) {
+  const pair = fieldQuotes(text);
   if (pair.length !== 2) return;
   const [old, next] = pair;
   if (!old.value || !next.value || old.value === next.value) return;
   const between = text.slice(old.end, next.start).trim();
   if (!/^(?:(?:link |button )?(?:label|text) )?(?:to|with|→|->|por|par|durch|zu|na|改为|改成)$/iu.test(between)) return;
+  const command = /^(?:(?:in|on) (?:the )?([\p{L}\p{N} '-]{1,80}), )?(?:please )?(?:change|replace|update|rename|set)(?: the)?$/iu.exec(
+    text.slice(0, old.start).trim()
+  );
+  const keep =
+    !!command &&
+    /^[.,!]?\s*(?:and )?(?:keep|leave) (?:its|the) (?:current |existing )?(?:destination|link|url)(?: unchanged| as it is| alone)?[.!]?$/iu.test(
+      text.slice(next.end).trim()
+    );
+  return { old: old.value, text: next.value, keep, location: command?.[1] };
+}
+
+/** A label-only edit must not activate a dormant button. Identify a
+ * unique existing label, then require a current read before offering it. */
+export function preservedButton(state: ProjectState, pageId: string, text: string) {
+  const rename = buttonRename(text);
+  if (!rename?.keep) return;
+  if (rename.location) {
+    const title = state.pages[pageId]?.title;
+    if (!title) return;
+    const location = normalize(rename.location);
+    if (![title, title + ' page', title + ' banner', title + ' hero'].some((name) => normalize(name) === location)) return;
+  }
+  const matches = buttons(state, pageId).filter((b) => b.label === rename.old);
+  if (matches.length !== 1) return;
+  const [button] = matches;
+  if (state.pages[pageId].nodes[button.nodeId].locked) return;
+  return { ...button, text: rename.text };
+}
+
+/** Handle only a direct quoted replacement. Leave other instructions and
+ * ambiguous labels to the ordinary read and edit checks. Never retarget a write. */
+export function misplacedButton(state: ProjectState, text: string, operations: EditOperation[], revised = false) {
+  const rename = buttonRename(text);
+  if (!rename) return;
   for (const op of operations) {
-    if (op.type !== 'instance.setProp' || op.owner.kind !== 'page' || op.itemId || op.field || op.value !== next.value) continue;
+    if (op.type !== 'instance.setProp' || op.owner.kind !== 'page' || op.itemId || op.field) continue;
+    if (rename.keep && !revised) {
+      const node = state.pages[op.owner.id]?.nodes[op.nodeId];
+      if (node?.kind === 'instance' && state.components[node.definitionId]?.properties[op.prop]?.type === 'link') {
+        const button = preservedButton(state, op.owner.id, text);
+        return button ? buttonReadHint(button) : 'Keep the existing destination. Nothing was applied. Change only the requested label.';
+      }
+    }
+    if (op.value !== rename.text) continue;
     const page = buttons(state, op.owner.id);
     const current = page.find((b) => b.nodeId === op.nodeId && b.field === op.prop);
-    if (!current || current.label === old.value) continue;
-    const source = page.filter((b) => b.label === old.value);
+    if (!current || current.label === rename.old) continue;
+    const source = page.filter((b) => b.label === rename.old);
     if (source.length === 1)
       return `That would rename a different button. Nothing was applied. Read nodeId ${source[0].nodeId} with read_page and check its ${source[0].field} against the requested wording.`;
   }
+}
+
+export function buttonReadHint(button: { nodeId: string; field: string }) {
+  return `Keep the destination unchanged. Nothing was applied. Use read_page with nodeId ${button.nodeId} and check its ${button.field} before changing the label.`;
 }

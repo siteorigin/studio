@@ -158,7 +158,10 @@ if (!live && !source) {
     const thinking = win.getByRole('switch', { name: 'Thinking', exact: true });
     await thinking.waitFor();
     if (target === sizes[0] && !restarted && !label) {
-      assert.equal(await thinking.getAttribute('aria-checked'), 'true');
+      assert.equal(await thinking.getAttribute('aria-checked'), 'false');
+      assert.equal(await win.evaluate(async () => (await window.builder.app.getSettings()).ai.editorThinking), false);
+      await thinking.click();
+      await eventually(async () => assert.equal(await thinking.getAttribute('aria-checked'), 'true'));
       assert.equal(await win.evaluate(async () => (await window.builder.app.getSettings()).ai.editorThinking), true);
       await thinking.click();
     }
@@ -188,6 +191,10 @@ if (!live && !source) {
       const before = (await messages()).length;
       await win.fill('.composer textarea', 'Make this heading red.');
       await win.locator('.composer textarea').press('Enter');
+      if (target === largest) {
+        await win.locator('.run-strip .run-phase').filter({ hasText: 'Working on your edit' }).waitFor({ timeout: 15000 });
+        await screenshot('local-edit-running');
+      }
       await win.locator('button.run-stop').click({ timeout: 15000 });
       await eventually(async () => {
         const list = await messages();
@@ -302,6 +309,104 @@ if (!live && !source) {
     }
   };
 
+  // Opt in separately. Reading this passage cold can take many minutes.
+  // Exercise real replay through the composer, including the page context
+  // that is supplied on the first question and omitted from its history.
+  const checkLongContext = async (nearLimit) => {
+    step(nearLimit ? 'read a table near 256K and reuse it on a follow-up' : 'read a pasted table beyond 64K and reuse it on a follow-up');
+    const { win } = session;
+    const { initial, heading, snapshot, send, messages } = await headingChat(win, join(WORK, 'large-question'));
+    const edit = win.getByRole('button', { name: /^What your next message does: Edit/ });
+    const ask = win.getByRole('button', { name: /^What your next message does: Ask/ });
+    await edit.or(ask).waitFor();
+    if (await edit.count()) {
+      await edit.click();
+      await win.getByRole('menuitemradio', { name: /^Ask/ }).click();
+    }
+    await ask.waitFor();
+    // Playwright inserts each line separately. Pack the larger fixture
+    // into columns so typing it does not dominate the prefill test.
+    const rows = Array.from({ length: nearLimit ? 9600 : 2500 }, (_, i) =>
+      [i + 1, 2331107036 + 13 * i, (i % 5) + 2, (30 + 2 * (i % 5)).toFixed(2)].join(', ')
+    );
+    const lines = [];
+    const columns = nearLimit ? 20 : 1;
+    for (let i = 0; i < rows.length; i += columns) lines.push(rows.slice(i, i + columns).join('\t'));
+    const text = [
+      'I’m reviewing a draft autumn events calendar. I only need the name of the featured dish.',
+      'Featured dish: Silver Bream',
+      'Event, booking reference, seats, deposit received',
+      ...lines,
+      '',
+      'What is the featured dish above the booking list? Give only its name. Do not change the site.'
+    ].join('\n');
+    const progress = win.locator('.run-strip .run-phase').filter({ hasText: /Reading your request \(\d+%\)/u });
+    const verify = async (result) => {
+      assert.equal(result.status, 'no-changes', result.summary);
+      assert.ok(result.usage?.inputTokens > (nearLimit ? 255000 : 65536));
+      const { turns, inputTokens, cachedInputTokens } = result.usage;
+      assert.ok(turns[0].inputTokens > (nearLimit ? 255000 : 65536));
+      assert.equal(
+        inputTokens,
+        turns.reduce((sum, t) => sum + t.inputTokens, 0)
+      );
+      assert.equal(
+        cachedInputTokens ?? 0,
+        turns.reduce((sum, t) => sum + (t.cachedInputTokens ?? 0), 0)
+      );
+      assert.ok(turns.every((t) => (t.cachedInputTokens ?? 0) >= 0 && (t.cachedInputTokens ?? 0) <= t.inputTokens));
+      const turn = (await messages()).at(-1);
+      assert.equal(turn.model.onDevice, largest);
+      assert.match(turn.text, /Silver Bream/iu);
+      assert.ok(!turn.activities?.some((a) => a.tool === 'prefill'));
+      assert.deepEqual(await snapshot(), initial);
+      assert.equal(server.requests.length, 0);
+    };
+    const [first] = await Promise.all([
+      send(text, 31 * 60_000),
+      progress.waitFor({ timeout: 180000 }).then(() => screenshot('reading-long'))
+    ]);
+    await verify(first);
+    // A model can read the page before answering. That second call can
+    // already reuse the pasted table, even on the first request in a chat.
+    assert.equal(first.usage.turns[0].cachedInputTokens ?? 0, 0);
+    const follow = await send('Repeat only the name of that dish. Do not change the site.', 31 * 60_000);
+    await verify(follow);
+    const { cachedInputTokens, inputTokens } = follow.usage;
+    console.log('Reused', cachedInputTokens, 'of', inputTokens, 'tokens on the follow-up');
+    const fraction = nearLimit ? 0.97 : 0.95;
+    assert.ok(cachedInputTokens > fraction * inputTokens);
+    const resumed = follow.usage.turns[0];
+    assert.ok(resumed.cachedInputTokens > fraction * resumed.inputTokens);
+    // The near-limit case leaves no room for the whole rendered page.
+    // Otherwise remove the selected heading, then require fresh evidence
+    // from the site without reading the pasted table all over again.
+    if (!nearLimit) {
+      step('read the current page in the same chat after clearing the selection');
+      const selection = win.locator('.ov-chip .label');
+      for (let i = 0; i < 4 && (await selection.count()); i++) {
+        await win.evaluate(() => document.activeElement?.blur());
+        await win.keyboard.press('Escape');
+        await win.waitForTimeout(300);
+      }
+      assert.equal(await selection.count(), 0);
+      const title = await heading.innerText();
+      assert.ok(title.trim());
+      const page = await send('Read this page and give me the exact first heading. Reply with the heading alone.', 31 * 60_000);
+      assert.equal(page.status, 'no-changes', page.summary);
+      const turn = (await messages()).at(-1);
+      assert.equal(turn.model.onDevice, largest);
+      assert.ok(turn.activities?.some((a) => a.tool === 'read_page' && a.status !== 'error'));
+      assert.ok(turn.text.includes(title), turn.text);
+      console.log('Reused', page.usage.cachedInputTokens, 'tokens before the new page evidence');
+      assert.ok(page.usage.cachedInputTokens > 0.95 * inputTokens, JSON.stringify(page.usage));
+      assert.deepEqual(await snapshot(), initial);
+      assert.equal(server.requests.length, 0);
+    }
+    await win.evaluate(() => window.builder.projects.close());
+    await win.waitForSelector('.welcome');
+  };
+
   const checkPrecisions = async () => {
     // Selecting a download preview must never change what runs in Chat.
     step('choose memory preferences without changing models');
@@ -398,6 +503,7 @@ if (!live && !source) {
     await screenshot('welcome');
     await settings();
     await screenshot('settings');
+    const adjustable = (await status()).contextWindow !== undefined;
     for (const target of sizes) {
       const phase = find(await status(), target).phase;
       if (live && phase !== 'installed') {
@@ -414,6 +520,39 @@ if (!live && !source) {
       await action(target, 'Use');
       await ready(target, 'ready');
       await screenshot('ready-' + target);
+      if (target === largest) {
+        await advanced();
+        const window = session.win.getByLabel('Context window', { exact: true });
+        assert.equal(await window.count(), Number(adjustable));
+        if (adjustable) {
+          step('choose a larger context without changing the download');
+          assert.equal(await window.inputValue(), '0');
+          const options = await window.locator('option').allTextContents();
+          assert.match(options[0], /^Automatic \((24|64|128)K\)$/u);
+          assert.equal(options.length, 5);
+          const cpuBudget = (s) => s.platform === 'win32-x64' && find(s, target).backend !== 'vulkan';
+          if (cpuBudget(await status())) assert.match(options[4], /^256K tokens \(3[.,]2 GB\)$/u);
+          else assert.match(options[4], /^256K tokens \(2[.,]3 GB\)$/u);
+          const before = pin(target);
+          await window.selectOption('262144');
+          await eventually(async () => {
+            const state = await status();
+            assert.equal(state.active, target);
+            assert.equal(state.contextWindow, 262144);
+            assert.ok(await window.isEnabled());
+            assert.equal(await window.inputValue(), '262144');
+            const note = await session.win.locator('#editor-context-note').innerText();
+            if (cpuBudget(state)) assert.match(note, /3[.,]2 GB of cache with Studio One Large/u);
+            else assert.match(note, /2[.,]3 GB of cache with Studio One Large/u);
+            assert.match(note, /first read can take minutes/u);
+            assert.match(note, /Thinking off/u);
+          }, 120000);
+          assert.equal(pin(target), before);
+          await window.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+          await screenshot('context-window');
+        }
+        await session.win.locator('.editor-model-options summary').click();
+      }
       step('free memory without changing the selected size ' + target);
       await action(target, 'Free memory');
       await eventually(async () => {
@@ -431,7 +570,13 @@ if (!live && !source) {
       await open(false);
       await ready(target, 'ready');
       assert.ok(!find(await status(), target).inMemory);
+      if (target === largest && adjustable) assert.equal((await status()).contextWindow, 262144);
       await edit(target, true);
+      const longContext = process.env.SITEORIGIN_TEST_LONG_CONTEXT;
+      if (target === largest && (longContext === '1' || longContext === '256')) {
+        assert.ok(adjustable, 'Supply an installation with a verified long-context helper.');
+        await checkLongContext(longContext === '256');
+      }
       if (process.env.SITEORIGIN_TEST_MODEL_TASKS === '1') await checkOfflineTools(target);
       if (target !== sizes.at(-1)) {
         if (live) {

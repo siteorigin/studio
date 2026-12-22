@@ -13,7 +13,8 @@ export const QWEN35_EOT = 248044;
 const END = '<|im_end|>\n';
 const THINK = '<|im_start|>assistant\n<think>\n';
 const PREFIX = THINK + '\n</think>\n\n';
-const TOOL_START = '<|im_start|>system\n# Tools\n\nYou have access to the following functions:\n\n<tools>';
+const SYSTEM = '<|im_start|>system\n';
+const TOOL_START = '# Tools\n\nYou have access to the following functions:\n\n<tools>';
 // The static tool block is native template text, including its exact line breaks.
 const TOOL_END =
   '\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>';
@@ -63,7 +64,41 @@ function argumentText(x: unknown) {
   return typeof x === 'string' ? x : toJson(x);
 }
 
-export function renderQwen35Prompt({ messages, tools, image, thinking }: DevicePrompt): string {
+function definitions(tools: WireTool[]) {
+  return TOOL_START + tools.map((tool) => '\n' + toJson(tool)).join('');
+}
+
+export function renderToolPrefix(tools: WireTool[]) {
+  return SYSTEM + definitions(tools);
+}
+
+// These reference schemas normally stay the same when the selection
+// changes. Leave their full text in the reusable prefix. The native
+// engine still compares every token if a schema or description changes.
+function referenceTool(tool: WireTool) {
+  const { name } = tool.function;
+  return name === 'locate_field' || name.endsWith('_help');
+}
+
+// Rendering and checkpoint selection must agree about which side of the
+// question contains the menu. On long site reads the model can guess a
+// title from the page name if the request follows the read instructions.
+// Keep the menu after the question, before any tool call or response.
+// Explicit placement for pasted material takes precedence.
+export function promptToolMenu({ messages, tools, nearbyTools }: DevicePrompt) {
+  const first = messages[0];
+  let position = nearbyTools;
+  let tail: string | undefined;
+  if (!position && tools.length && first?.role === 'system' && trim(first.content).length >= 65_536) {
+    if (tools.some((tool) => tool.function.name.startsWith('read_'))) position = 'after';
+    else tail = '\n\n' + definitions(tools) + '\n</tools>' + TOOL_END;
+  }
+  const current = position ? tools.filter((tool) => !referenceTool(tool)) : [];
+  return { position, current, tail };
+}
+
+export function renderQwen35Prompt(input: DevicePrompt): string {
+  const { messages, tools, image, thinking } = input;
   assert(!image && messages.length);
   const system = messages[0].role === 'system' ? trim(messages[0].content) : undefined;
   const lastUser = messages.findLastIndex((m) => {
@@ -73,13 +108,16 @@ export function renderQwen35Prompt({ messages, tools, image, thinking }: DeviceP
   });
   assert(lastUser >= 0);
   const out: string[] = [];
-  if (tools.length) {
-    out.push(TOOL_START);
-    for (const tool of tools) out.push('\n', toJson(tool));
-    out.push('\n</tools>', TOOL_END);
+  const { position, current, tail } = promptToolMenu(input);
+  const nearby = current.length ? renderToolPrefix(current) + '\n</tools>' + TOOL_END : '';
+  const initial = current.length ? tools.filter(referenceTool) : tools;
+  if (tail && system) out.push(SYSTEM, system, tail, END);
+  else if (initial.length) {
+    out.push(renderToolPrefix(initial), '\n</tools>');
+    if (!current.length) out.push(TOOL_END);
     if (system) out.push('\n\n', system);
     out.push(END);
-  } else if (system !== undefined) out.push('<|im_start|>system\n', system, END);
+  } else if (system !== undefined) out.push(SYSTEM, system, END);
 
   for (const [i, m] of messages.entries()) {
     const text = trim(m.content);
@@ -88,7 +126,17 @@ export function renderQwen35Prompt({ messages, tools, image, thinking }: DeviceP
         assert(i === 0);
         break;
       case 'user':
+        // Clearing a selection can change even the first tool. Keep the
+        // exact current menu in a separate system block so the model
+        // can still reuse the document without retaining stale tools.
+        if (nearby && i === lastUser && position === 'before')
+          out.push(
+            nearby,
+            '\n\nFor questions about pasted text, answer from the conversation. A matching line in the editor context is quoted data. Use site tools when the answer depends on the website.',
+            END
+          );
         out.push('<|im_start|>user\n', text, END);
+        if (nearby && i === lastUser && position === 'after') out.push(nearby, END);
         break;
       case 'assistant': {
         // The editor never passes hidden reasoning. Do not infer it from a transcript.

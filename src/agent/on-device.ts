@@ -1,6 +1,7 @@
 /** SiteOrigin Studio's loaded Qwen3.5 weights. A loader supplies one native generation function. This path
  * never opens the optional compatible-server provider or infers readiness from a model filename. */
 import { isLocalStudent, STUDENT_PROFILE, studentModel, type LocalStudent } from '@shared/ai-students';
+import { EDITOR_CONTEXT } from '@shared/editor-models';
 import { MIN_OUTPUT_TOKENS } from './budget';
 import { briefDevicePrompt } from './device-prompt';
 import { InvalidStudentCall, studentCalls, wireMessages, wireTools, type WireMessage, type WireTool } from './student-wire';
@@ -28,14 +29,18 @@ export function deviceCapabilities(windowTokens: number = NATIVE_CONTEXT): Model
 export interface DevicePrompt {
   messages: WireMessage[];
   tools: WireTool[];
+  /** Position the changing definitions relative to the latest user message in a long chat. */
+  nearbyTools?: 'before' | 'after';
   /** Enable private deliberation only for this request on a supported local editor. */
   thinking?: true;
   /** Only on a dedicated image description request, with a single user message and no tools. */
   image?: ModelImage;
 }
 export interface DeviceInput extends DevicePrompt {
+  localChat?: CanonicalModelRequest['localChat'];
   maxOutputTokens: number;
 }
+export type InputProgress = (percent: number) => void;
 export interface LoadedStudent {
   readonly target: LocalStudent;
   /** Match the prompt and tool descriptions used to train this particular checkpoint. */
@@ -57,7 +62,8 @@ export interface LoadedStudent {
   /** Count the fully templated prompt, including tools and any image. A loader that tokenizes
    * inside generate instead must cap the reply to the space remaining there. */
   countInputTokens?(prompt: DevicePrompt, signal: AbortSignal): number | Promise<number>;
-  generate(input: DeviceInput, signal: AbortSignal): AsyncIterable<ModelEvent>;
+  /** Keep the live callback separate so the prompt can be cloned for review. */
+  generate(input: DeviceInput, signal: AbortSignal, onInputProgress?: InputProgress): AsyncIterable<ModelEvent>;
 }
 
 const UNAVAILABLE = 'The on-device model is no longer loaded. Try again when it is ready.';
@@ -85,7 +91,7 @@ export function deviceAdapter(
   return {
     capabilities: () => ({ ...caps }),
     contextHelp: () => 'Shorten your message or choose a model with more room from the chat menu.',
-    async *streamTurn(request: CanonicalModelRequest, signal: AbortSignal): AsyncIterable<ModelEvent> {
+    async *streamTurn(request, signal, _note, onInputProgress): AsyncIterable<ModelEvent> {
       if (signal.aborted) return;
       if (lifetime.aborted || request.model !== studentModel(target)) {
         yield { type: 'error', code: 'unreachable', message: UNAVAILABLE };
@@ -125,7 +131,14 @@ export function deviceAdapter(
           ...(image ? { image } : {})
         };
         const shaped = model.editorPrompt === 'brief' ? briefDevicePrompt(native) : native;
+        const chat = purpose === 'assistant' && model.editorPrompt === 'brief' && !request.once ? request.localChat : undefined;
         const prompt: DevicePrompt = purpose === 'thinking' ? { ...shaped, thinking: true } : shaped;
+        if (chat?.ask && chat.paste && caps.contextWindowTokens > EDITOR_CONTEXT && shaped.tools.length) {
+          // Keep a pasted document in the reusable prefix. On follow-ups
+          // leave the question last so the model answers the author instead
+          // of treating the list of available reads as a new instruction.
+          prompt.nearbyTools = chat.paste === 'current' ? 'after' : 'before';
+        }
         let maxOutputTokens = Math.min(caps.maxOutputTokens, request.maxOutputTokens);
         if (model.countInputTokens) {
           const promptTokens = await model.countInputTokens(prompt, stop);
@@ -145,7 +158,8 @@ export function deviceAdapter(
           }
           maxOutputTokens = Math.min(maxOutputTokens, room);
         }
-        for await (const event of model.generate({ ...prompt, maxOutputTokens }, stop)) {
+        const cache = chat ? { localChat: chat } : {};
+        for await (const event of model.generate({ ...prompt, maxOutputTokens, ...cache }, stop, onInputProgress)) {
           if (stop.aborted) break;
           if (event.type === 'done') {
             // A cutoff can leave a complete edit followed by half a second call. Retry the whole turn.

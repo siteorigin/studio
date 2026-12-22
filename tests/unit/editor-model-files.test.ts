@@ -6,7 +6,7 @@ import { localStudentName, STUDIO_ONE, studentModel } from '@shared/ai-students'
 import { SITEORIGIN_AI_MODEL } from '@shared/siteorigin-ai';
 import release from '../../src/main/editor-models/release.json';
 import { checkIpcArgs, IpcPayloadError } from '@shared/ipc-contract';
-import { editorPlan, editorPlatform, editorPrecisions, type EditorPlan } from '../../src/main/editor-models/catalogue';
+import { editorLongContext, editorPlan, editorPlatform, editorPrecisions, type EditorPlan } from '../../src/main/editor-models/catalogue';
 import { EditorFiles, fileFailure, type PartReader } from '../../src/main/editor-models/files';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -31,6 +31,14 @@ function part(hash: string, offset: number) {
 }
 const ignore = () => {};
 describe('the offline editor catalogue', () => {
+  it.each([
+    ['darwin-arm64', true],
+    ['win32-x64', true],
+    ['linux-x64', false]
+  ] as const)('matches the verified context support of the %s download', (platform, extended) => {
+    expect(editorLongContext(platform)).toBe(extended);
+  });
+
   it('names the generation separately from size and keeps model and provider identifiers stable', () => {
     expect(STUDIO_ONE).toBe('Studio One');
     expect(localStudentName('local-0.8b')).toBe('Studio One Small');
@@ -72,7 +80,7 @@ describe('the offline editor catalogue', () => {
     }
     expect(pins.size).toBe(9);
   });
-  it('offers verified weights per platform, independent of the runtime buffer size', () => {
+  it('offers verified weights per platform, independent of the runtime buffer size and context window', () => {
     for (const platform of ['win32-x64', 'linux-x64', 'darwin-arm64'] as const) {
       const apple = platform === 'darwin-arm64';
       for (const target of ['local-0.8b', 'local-2b', 'local-4b'] as const) {
@@ -88,6 +96,9 @@ describe('the offline editor catalogue', () => {
         for (const p of plans) {
           expect(editorPlan(platform, target, p.precision, 'compact')).toEqual({ ...p, buffers: 'compact' });
           expect(editorPlan(platform, target, p.precision, 'fast')).toEqual({ ...p, buffers: 'fast' });
+          if (editorLongContext(platform)) {
+            expect(editorPlan(platform, target, p.precision, 'balanced', 262144)).toEqual({ ...p, windowTokens: 262144 });
+          }
           expect(p.files.reduce((n, f) => n + f.bytes, 0)).toEqual(p.bytes);
         }
       }
@@ -119,9 +130,15 @@ describe('the offline editor catalogue', () => {
         const args = [size, 'pause', precision];
         expect(checkIpcArgs('app:changeEditorModel', args)).toEqual(args);
       }
-    const patch = { ai: { editorModel: 'local-2b', editorPerformance: 'compact', editorPrecision: 'q5', editorMemoryTarget: 3 } };
+    const patch = {
+      ai: { editorModel: 'local-2b', editorPerformance: 'compact', editorPrecision: 'q5', editorMemoryTarget: 3, editorContext: 131072 }
+    };
     expect(checkIpcArgs('app:setSettings', [patch])).toEqual([patch]);
     for (const ai of [
+      { editorContext: '65536' },
+      { editorContext: -1 },
+      { editorContext: 32000 },
+      { editorContext: 262145 },
       { editorMemoryTarget: '2' },
       { editorMemoryTarget: -1 },
       { editorMemoryTarget: 10 },

@@ -19,7 +19,7 @@ import type { DarkColorValue } from './types';
 import { parseHelpRef } from './help-docs/ref';
 import { HELP_QUERY_MAX, HELP_SEARCH_LIMIT } from './help-docs/types';
 import { localContextWindow } from './local';
-import { EDITOR_MEMORY_TARGETS, EDITOR_PERFORMANCE, EDITOR_PRECISIONS } from './editor-models';
+import { EDITOR_CONTEXTS, EDITOR_MEMORY_TARGETS, EDITOR_PERFORMANCE, EDITOR_PRECISIONS } from './editor-models';
 import { EDITOR_LANGUAGES, EDITOR_LOCALES, type EditorLocale } from './i18n/locales';
 import { STOCK_ORIENTATIONS } from './stock-photos';
 import { VIEW_AS_ROLES } from './view-as';
@@ -522,6 +522,7 @@ const settingsPatch = shape({
       editorPrecision: opt(editorPrecision),
       editorPerformance: opt(oneOf(...EDITOR_PERFORMANCE)),
       editorMemoryTarget: opt(oneOf(...EDITOR_MEMORY_TARGETS)),
+      editorContext: opt(oneOf(...EDITOR_CONTEXTS)),
       editorThinking: opt(bool),
       frontier: opt(nullable(oneOf('openai', 'anthropic'))),
       sendOnEnter: opt(bool),

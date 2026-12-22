@@ -1,5 +1,13 @@
 import { totalmem } from 'node:os';
-import type { EditorMemory, EditorModelPlatform, EditorBuffers, EditorPerformance, EditorMemoryTarget } from '@shared/editor-models';
+import { EDITOR_CONTEXT, editorCacheBytes, type EditorContext, type EditorWindow } from '@shared/editor-models';
+import type {
+  EditorBackend,
+  EditorMemory,
+  EditorModelPlatform,
+  EditorBuffers,
+  EditorPerformance,
+  EditorMemoryTarget
+} from '@shared/editor-models';
 import type { LocalStudent } from '@shared/ai-students';
 
 const GiB = 1024 ** 3;
@@ -34,6 +42,16 @@ export function editorBuffers(
   return memory.available < 4 * GiB || memory.total < 11 * GiB || (target > 0 && balancedBytes > target * GiB) ? 'compact' : 'balanced';
 }
 
+/** Resolve once per load. 256K is a deliberate choice even on large
+ * machines. The ceiling never reserves an empty cache. */
+export function editorWindow(choice: EditorContext, memory: EditorMemory, target: EditorMemoryTarget): EditorWindow {
+  if (choice) return choice;
+  const available = Math.min(memory.available, target ? target * GiB : Infinity);
+  if (memory.total >= 24 * GiB && available >= 8 * GiB) return 131_072;
+  if (memory.total >= 11 * GiB && available >= 4 * GiB) return 65_536;
+  return EDITOR_CONTEXT;
+}
+
 const headroom = {
   'local-0.8b': { mlx: [1.25, 1.5, 2.75], gguf: [1, 1.25, 1.75] },
   'local-2b': { mlx: [1.5, 1.75, 3], gguf: [1.25, 1.5, 2] },
@@ -42,10 +60,19 @@ const headroom = {
 
 /** A planning estimate for weights plus the cache and prompt buffers. Round up
  * to a quarter GiB. GPU allocations can be on a separate device. */
-export function editorWorkingMemory(platform: EditorModelPlatform, target: LocalStudent, bytes: number, buffers: EditorBuffers) {
+export function editorWorkingMemory(
+  platform: EditorModelPlatform,
+  target: LocalStudent,
+  bytes: number,
+  buffers: EditorBuffers,
+  window: EditorWindow = EDITOR_CONTEXT,
+  backend?: EditorBackend
+) {
   const costs = headroom[target][platform === 'darwin-arm64' ? 'mlx' : 'gguf'];
   const extra = costs[buffers === 'compact' ? 0 : buffers === 'balanced' ? 1 : 2];
-  return (Math.ceil((bytes / GiB + extra) * 4) * GiB) / 4;
+  // The ordinary estimate already includes 24K at 16 bits.
+  const extended = editorCacheBytes(target, window, platform, backend) - editorCacheBytes(target, EDITOR_CONTEXT);
+  return (Math.ceil(((bytes + extended) / GiB + extra) * 4) * GiB) / 4;
 }
 
 export function editorIdleDelay(memory: EditorMemory, buffers: EditorBuffers = 'balanced') {

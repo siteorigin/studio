@@ -24,6 +24,7 @@ import {
   CONTENT_MODE_DETAILS,
   MUTATING_TOOLS,
   REVISION_BOUND_TOOLS,
+  brandOutside,
   contentModeToolRefusal,
   decodedArguments,
   executeTool,
@@ -110,7 +111,7 @@ const STALE_OPENING: Partial<Record<EditorOpening['kind'], string>> = {
 
 /** One response's calls, as they are worked through. */
 interface CallBatch {
-  done: ModelReply;
+  done: Pick<ModelReply, 'toolCalls'>;
   /** The tools the step offered, in the order they were sent. */
   tools: ToolDefinition[];
   mutationTried: boolean;
@@ -392,6 +393,7 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
 function refusedByOffer(attempt: RunAttempt, batch: CallBatch, asked: AskedCall, offered: boolean): string | null {
   const { tools } = batch;
   const { call, args } = asked;
+  if (offered && call.name === 'update_site_brand') return brandOutside(tools, args);
   // A component the update tool does not offer this run is refused, even from a model that ignored its choices.
   const outside =
     offered && call.name === 'upsert_page_with_sections'
@@ -668,7 +670,7 @@ function recordOutcome(attempt: RunAttempt, batch: CallBatch, ran: RanCall): Pro
 export async function runCalls(
   attempt: RunAttempt,
   step: FittedStep,
-  done: ModelReply,
+  done: CallBatch['done'],
   conclude: (text: string) => Promise<Round>
 ): Promise<Round> {
   const { tools } = step;

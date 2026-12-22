@@ -32,7 +32,7 @@ const PROVIDERS: readonly ProviderId[] = ['siteorigin', 'openai', 'anthropic', '
 const pickKey = (conversationId: string) => `chat-model:${conversationId}`;
 
 /** A shared preference for both installed sizes. Only offer it when this chat can use the downloaded editor. */
-export function deviceThinkingFor(model: ChatModel | null, active: LocalStudent | null, enabled = true): boolean | null {
+export function deviceThinkingFor(model: ChatModel | null, active: LocalStudent | null, enabled = false): boolean | null {
   if (!active || !model) return null;
   return model.routed || (model.provider === 'local' && model.onDevice === active) ? enabled : null;
 }

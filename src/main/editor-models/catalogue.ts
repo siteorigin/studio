@@ -1,8 +1,22 @@
 import { createHash } from 'node:crypto';
 import type { LocalStudent } from '@shared/ai-students';
-import { EDITOR_PRECISIONS, type EditorModelPlatform, type EditorPrecision, type EditorBuffers } from '@shared/editor-models';
+import {
+  EDITOR_CONTEXT,
+  type EditorWindow,
+  EDITOR_PRECISIONS,
+  type EditorModelPlatform,
+  type EditorPrecision,
+  type EditorBuffers
+} from '@shared/editor-models';
 import { QWEN35_TOKENIZER_SHA256 } from './qwen35-tokenizer';
 import release from './release.json';
+
+/** A release can update the native helpers independently. Only advertise
+ * the extended protocol on platforms whose reviewed manifest pins it. */
+export function editorLongContext(platform: EditorModelPlatform): boolean {
+  const manifest: { release: string; longContext?: string[] } = release;
+  return manifest.longContext?.includes(platform) === true;
+}
 
 /** The public R2 bucket the releases are served from. Every file is checked against `release.json`, so the host is not trusted. */
 export const MODEL_ORIGIN = 'https://models.siteorigin.com';
@@ -18,6 +32,7 @@ export interface EditorPlan {
   target: LocalStudent;
   precision: EditorPrecision;
   buffers: EditorBuffers;
+  windowTokens: EditorWindow;
   version: string;
   pin: string;
   platform: EditorModelPlatform;
@@ -53,7 +68,8 @@ export function editorPlan(
   platform: EditorModelPlatform,
   target: LocalStudent,
   precision: EditorPrecision = 'q6',
-  buffers: EditorBuffers = 'balanced'
+  buffers: EditorBuffers = 'balanced',
+  windowTokens: EditorWindow = EDITOR_CONTEXT
 ): EditorPlan {
   const model = release.targets[target];
   const apple = platform === 'darwin-arm64';
@@ -93,6 +109,7 @@ export function editorPlan(
     target,
     precision,
     buffers,
+    windowTokens,
     version,
     pin,
     platform,

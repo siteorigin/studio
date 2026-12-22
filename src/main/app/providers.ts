@@ -161,7 +161,7 @@ export const orchestratorDeps = {
     // The conversation's own model (#3393), or the default model for a request that names none.
     // In particular, a code repair with the offline default must never fall through to a saved provider.
     if (!want && !pinned && s.routing === 'fixed' && s.editorModel)
-      return editorDevice.forChat(s.editorModel, studentModel(s.editorModel), s.editorThinking !== false);
+      return editorDevice.forChat(s.editorModel, studentModel(s.editorModel), s.editorThinking === true);
     const provider = want?.provider ?? s.provider;
     if (!provider) return { error: 'Choose an AI provider in Settings to use the assistant.', repair: 'settings' };
     // The free tier needs no key: its session is asked for by the first request, not here.
@@ -239,7 +239,7 @@ export async function routeOptions(editor = true): Promise<RouteOptions> {
     on: true,
     offline: !net.isOnline(),
     local: editor ? chatDevice().target : onDeviceModels.target,
-    editorThinking: editor && !!editorDevice.target && s.editorThinking !== false,
+    editorThinking: editor && !!editorDevice.target && s.editorThinking === true,
     frontier: { provider: s.frontier, model: s.frontier ? s.models[s.frontier] : null, key: !!key }
   });
 }
@@ -256,7 +256,7 @@ export async function defaultRecipient(editor = true): Promise<Recipient | null>
       provider: 'local',
       model: studentModel(s.editorModel),
       onDevice: s.editorModel,
-      ...(s.editorThinking === false ? {} : { deviceThinking: true as const })
+      ...(s.editorThinking === true ? { deviceThinking: true as const } : {})
     };
   // The model Settings name for it now, so a change in Settings meanwhile never redirects a request still waiting.
   if (s.provider !== 'local') return { provider: s.provider, model: s.models[s.provider] || null };

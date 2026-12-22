@@ -9,6 +9,7 @@ import { maskCode, maskMentions, messageMentions, withoutCode } from '@shared/ch
 import { POSTS_COLLECTION_ID, entryNoun, entryNounLower, postEntryNoun } from '@shared/collections';
 import { runsOnNode } from '@shared/deploy-target';
 import { summaryText } from '@shared/earlier-summary';
+import { EDITOR_CONTEXT } from '@shared/editor-models';
 import { withoutTurnedOff } from '@shared/health-rules';
 import { withoutNoteFeedback } from '@shared/live/notes';
 import { STARTUP_BRIEF_NOTE } from '@shared/startup-brief';
@@ -30,7 +31,7 @@ import {
 } from './context';
 import { conversationDigests, conversationMentions } from './conversation-digest';
 import { attachedComponentNow } from './copied-component';
-import { editorRequest } from './editor-message';
+import { editorRequest, LONG_QUESTION_CHARS, matchingRow } from './editor-message';
 import { blueprintSection, exampleSection, retrieveBlueprints, retrieveExamples } from './examples';
 import { withSectionCues } from './local-buttons';
 import { CONVERSATION_MENTION_NOTE, mentionedNow } from './mentions';
@@ -123,6 +124,16 @@ export function carriedOut(attempt: RunAttempt) {
   const { earlier, request, requestGate, continuing } = attempt;
 
   return continuing && !!requestGate && !earlier.slice(attempt.replayFrom).some((m) => m.role === 'user' && m.text === request);
+}
+
+/** Keep the question, tool placement and optional nearby line tied to
+ * the same pasted text. Attachments and editor details are separate. */
+export function localPaste(attempt: RunAttempt) {
+  if (!attempt.ask || !attempt.ad?.onDevice || attempt.teacher || attempt.toolCaps.contextWindowTokens <= EDITOR_CONTEXT) return;
+  if (attempt.userMsg.text.length >= LONG_QUESTION_CHARS) return attempt.userMsg;
+  return attempt.earlier
+    .slice(attempt.replayFrom)
+    .findLast((m) => m?.role === 'user' && typeof m.text === 'string' && m.text.length >= LONG_QUESTION_CHARS);
 }
 
 /** The earlier conversation as the model hears it: the summary, labelled, then the recent messages as they were said. */
@@ -405,6 +416,8 @@ export function requestMessage(attempt: RunAttempt) {
     indent
   } = attempt;
 
+  const paste = localPaste(attempt);
+  const row = paste && paste !== userMsg ? matchingRow(paste.text, userMsg.text) : undefined;
   const context = JSON.stringify(
     {
       // A request handed on from a smaller model (#3866): what stopped it, so this attempt does not repeat it. The
@@ -564,6 +577,7 @@ export function requestMessage(attempt: RunAttempt) {
         ? { paletteLookup: paletteLookup(readState(attempt), withoutQuotedText(maskCode(userMsg.text))) }
         : {}),
       ...(ask && attempt.ad?.onDevice && !attempt.teacher ? answerGuidance(userMsg.text) : {}),
+      ...(row ? { matchingLineFromEarlierMessage: row } : {}),
       ...(ask && attempt.selection?.appearance && attempt.ad?.onDevice && !attempt.teacher
         ? {
             appearanceGuidance:
@@ -577,7 +591,11 @@ export function requestMessage(attempt: RunAttempt) {
     attempt.slotDetails ? undefined : withoutSlotInfo,
     indent
   );
-  return editorRequest(userMsg.text, context, direct(attempt) || attempt.toolCaps.toolSelection === 'compact');
+  // History replays the author's text alone. Put a large pasted question
+  // first so a follow-up can reuse it without carrying stale page details.
+  // Keep the last-word cue for edits and short questions.
+  const longQuestion = paste === userMsg;
+  return editorRequest(userMsg.text, context, !longQuestion && (direct(attempt) || attempt.toolCaps.toolSelection === 'compact'));
 }
 
 /** A message the author sent into the run (#4540), as the model hears it, with the items it names as they are now. */

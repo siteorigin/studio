@@ -102,6 +102,8 @@ export type ToolMode = 'selection' | 'page' | 'site' | 'definition' | 'source' |
 
 export interface RunTools {
   tools: ToolDefinition[];
+  /** One local first read with no arguments left to choose. */
+  initialPageRead?: { pageId: string; nodeId?: string };
   /** One complete, narrowly requested change to the selection. */
   selectionFocus?: SelectionFocus;
   /** A first draft solely from the author’s facts about this page. */

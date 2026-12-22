@@ -2,6 +2,7 @@ import { addTeamStory } from './helpers/team-story';
 import { describe, expect, it, vi } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
 import {
+  headingEdit,
   quotedField,
   draftingView,
   focusPageCopy,
@@ -17,7 +18,7 @@ import {
 } from '@agent/section-edit';
 import { starterPartMarks } from '@shared/starter-parts';
 import { fieldQuotes, quotedReplacement } from '@agent/quoted-text';
-import { itemPositionHint } from '@agent/local-items';
+import { itemPositionHint, quotedItem, listRewrite, namedList, pricedRows } from '@agent/local-items';
 import { newMacroMemory } from '@agent/macros';
 import { executeTool, type ToolHost } from '@agent/tools';
 import type { CanonicalItem } from '@agent/types';
@@ -59,6 +60,117 @@ async function example(whole = false, prepare?: (state: ProjectState) => void) {
 }
 
 describe('independent text fields from one page read', () => {
+  it('does not turn existing or excluded hero colors into style instructions for a heading change', () => {
+    const state = createStarterState('business', 'Test', false);
+    const home = state.site.homePageId;
+    const heading = 'Change the hero heading to “First light”. ';
+    const colors = 'the background to #044444 and text to #ffffff.';
+    expect(headingEdit(state, home, heading + 'Set ' + colors)).toMatchObject({ background: '#044444', color: '#ffffff' });
+    expect(headingEdit(state, home, heading + 'Keep the current background #044444 and text #ffffff.')).toBeUndefined();
+    expect(headingEdit(state, home, heading + 'The background is #044444 and text is #ffffff.')).toBeUndefined();
+    expect(headingEdit(state, home, heading + 'Avoid setting ' + colors)).toBeUndefined();
+  });
+
+  it('pairs a literal first heading with the label above it only on the named page and a complete hero read', () => {
+    const state = createStarterState('business', 'Test', false);
+    const page = state.pages[state.site.homePageId];
+    const nodeId = page.rootIds[0];
+    const node = page.nodes[nodeId] as InstanceNode;
+    const copy = 'Change the hero heading to “Try the wheel” and its eyebrow to “Pottery classes”.';
+    const request = 'On ' + page.title + ', ' + copy;
+    const read = { pageId: page.id, revision: 1, wholePage: false, props: new Map([[nodeId, node.props]]) };
+    const change = { nodeId, text: 'Try the wheel', eyebrow: 'Pottery classes' };
+    expect(headingEdit(state, page.id, request, read)).toEqual(change);
+    expect(headingEdit(state, page.id, request, { ...read, pageId: 'elsewhere' })).toBeUndefined();
+    expect(headingEdit(state, page.id, 'On Another page, ' + copy)).toBeUndefined();
+    expect(headingEdit(state, page.id, 'Do not ' + copy)).toBeUndefined();
+    expect(headingEdit(state, page.id, copy + ' Also edit the button.')).toBeUndefined();
+    expect(headingEdit(state, page.id, copy.replace('eyebrow', 'subheading'))).toBeUndefined();
+    expect(headingEdit(state, page.id, copy.replace('hero', 'second'))).toBeUndefined();
+    expect(headingEdit(state, page.id, copy, { ...read, props: new Map([[nodeId, { heading: node.props.heading }]]) })).toBeUndefined();
+    expect(headingEdit(state, page.id, copy, { ...read, props: new Map([[nodeId, { ...node.props, eyebrow: 'Stale' }]]) })).toBeUndefined();
+    node.locked = true;
+    expect(headingEdit(state, page.id, copy)).toBeUndefined();
+    delete node.locked;
+    page.rootIds.unshift(page.rootIds.pop()!);
+    expect(headingEdit(state, page.id, copy)).toBeUndefined();
+  });
+
+  it('pairs an opening introduction only with the named component, page and both current fields', () => {
+    const state = createStarterState('business', 'Test', false);
+    const page = state.pages[state.site.homePageId];
+    const nodeId = page.rootIds[0];
+    const node = page.nodes[nodeId] as InstanceNode;
+    const def = state.components[node.definitionId];
+    def.name = 'Photo grid';
+    def.category = 'media';
+    const copy = 'Set the first photo grid title to “Our studio” and its introduction to “We’re open on Sunday.”';
+    const request = 'On ' + page.title + ', ' + copy;
+    const read = { pageId: page.id, revision: 1, wholePage: false, props: new Map([[nodeId, node.props]]) };
+    expect(headingEdit(state, page.id, request, read)).toEqual({ nodeId, text: 'Our studio', lead: 'We’re open on Sunday.' });
+    for (const other of [
+      'On News, ' + copy,
+      'Do not ' + copy,
+      copy.replace('first', 'second'),
+      copy.replace('photo grid', 'hero'),
+      copy.replace('introduction', 'caption'),
+      copy + ' Keep the introduction unchanged.',
+      copy + ' Also change the form.'
+    ])
+      expect(headingEdit(state, page.id, other, read)).toBeUndefined();
+    for (const props of [{ heading: node.props.heading }, { ...node.props, lead: 'Old' }, { ...node.props, heading: 'Old' }])
+      expect(headingEdit(state, page.id, request, { ...read, props: new Map([[nodeId, props]]) })).toBeUndefined();
+    expect(headingEdit(state, page.id, request, { ...read, parallelDefinition: 'different' })).toBeUndefined();
+    node.locked = true;
+    expect(headingEdit(state, page.id, request)).toBeUndefined();
+  });
+
+  it('matches complete paragraphs only on one unlocked section with a current plain text read', () => {
+    const state = createStarterState('business', 'Test', false);
+    const page = state.pages[state.site.homePageId];
+    const nodeId = page.rootIds[1];
+    const node = page.nodes[nodeId] as InstanceNode;
+    const def = state.components[node.definitionId];
+    const parts = ['One', 'Two', 'Three'];
+    const body = parts.map((text) => ({ type: 'p' as const, spans: [{ text }] }));
+    def.properties.body = { type: 'richtext', label: 'Story', default: [] };
+    Object.assign(node.props, { heading: 'Our story', body });
+    const props = { heading: 'Our story', body: parts.join('\n\n') };
+    const read = { pageId: page.id, revision: 1, wholePage: false, props: new Map([[nodeId, props]]) };
+    const copy = 'Change the title "Our story" to "How it began" and set the three paragraphs to "First", "Next", and "Last".';
+    const ask = 'On the ' + page.title + ' page, ' + copy;
+    const expected = { nodeId, text: 'How it began', paragraphs: ['First', 'Next', 'Last'] };
+    expect(headingEdit(state, page.id, ask)).toEqual(expected);
+    expect(headingEdit(state, page.id, ask, read)).toEqual(expected);
+    for (const other of [
+      'On News, ' + copy,
+      'Do not ' + copy,
+      copy.replace('three', 'two'),
+      copy.replace('Next', ''),
+      copy.replace('and set', 'but do not set'),
+      copy + ' Keep the paragraphs unchanged.',
+      copy + ' Also change the footer.',
+      copy.replace('Our story', 'Our history')
+    ])
+      expect(headingEdit(state, page.id, other, read)).toBeUndefined();
+    for (const seen of [
+      { ...props, heading: 'Out of date' },
+      { ...props, body: 'Three' }
+    ])
+      expect(headingEdit(state, page.id, ask, { ...read, props: new Map([[nodeId, seen]]) })).toBeUndefined();
+    expect(headingEdit(state, page.id, ask, { ...read, parallelDefinition: 'other' })).toBeUndefined();
+    node.locked = true;
+    expect(headingEdit(state, page.id, ask)).toBeUndefined();
+    delete node.locked;
+    node.props.body = body.slice(0, 2);
+    expect(headingEdit(state, page.id, ask)).toBeUndefined();
+    node.props.body = [...body.slice(0, 2), { type: 'p', spans: [{ text: 'Three', strong: true }] }];
+    expect(headingEdit(state, page.id, ask)).toBeUndefined();
+    node.props.body = body;
+    (page.nodes[page.rootIds[0]] as InstanceNode).props.heading = props.heading;
+    expect(headingEdit(state, page.id, ask, read)).toBeUndefined();
+  });
+
   it('recognizes literal replacements with contractions and keeps the exact typography of quoted copy', () => {
     const command = "Could you replace the heading 'Can we help?' on this page with 'Let's get started'?";
     expect(quotedReplacement(command, 'Home')).toEqual({ original: 'Can we help?', text: "Let's get started" });
@@ -108,6 +220,46 @@ describe('independent text fields from one page read', () => {
   function set(id: string, nodeId: string, text: string, field = 'heading') {
     return { name: 'edit_section', id, arguments: JSON.stringify({ action: 'set', nodeId, field, text }) };
   }
+
+  it('accepts a second body call only when every paragraph exactly matches the same section', async () => {
+    const { host, node, history, apply, after } = await example(true, (state) => {
+      const def = state.components['foundation.content.media'];
+      def.properties.body = { type: 'richtext', label: 'Details', default: [] };
+      for (const n of Object.values(state.pages[state.site.homePageId].nodes))
+        if (n.kind === 'instance' && n.definitionId === 'foundation.content.media')
+          n.props.body = ['Before', 'After'].map((text) => ({ type: 'p', spans: [{ text }] }));
+    });
+    const read = latestSectionRead(history)!;
+    const pair = { nodeId: node.id, text: 'A new heading', paragraphs: ['First paragraph.', '**Second** paragraph.'] };
+    host.sectionRead = () => ({ ...read, pairedHeading: pair });
+    const first = set('title', node.id, pair.text);
+    const copy = pair.paragraphs.join('\n\n');
+    const second = set('body', node.id, copy, 'body');
+    const other = host.state().pages[read.pageId].rootIds[0];
+    for (const calls of [
+      [first, set('partial', node.id, pair.paragraphs[1], 'body')],
+      [first, set('rewritten', node.id, copy + ' Extra.', 'body')],
+      [first, set('wrong', other, copy)],
+      [first, second, set('extra', other, 'New title')],
+      [second, set('title', node.id, 'Different heading')]
+    ]) {
+      const rejected = await editPageCopy(calls, host);
+      expect(rejected?.map((r) => r.ok)).toEqual(calls.map(() => false));
+    }
+    expect(apply).not.toHaveBeenCalled();
+    expect(await editPageCopy([first, second], host)).toMatchObject([
+      { ok: true, mutated: true, content: { field: 'heading', revision: 3, appliedTogether: 2 } },
+      { ok: true, content: { field: 'body', revision: 3, appliedTogether: 2 } }
+    ]);
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply.mock.calls[0][0]).toHaveLength(2);
+    expect(after().props).toEqual({
+      ...node.props,
+      heading: pair.text,
+      body: pair.paragraphs.map((text) => ({ type: 'p', spans: [{ text }] }))
+    });
+    expect(await editPageCopy([first, second], host)).toBeUndefined();
+  });
 
   async function siblings() {
     const editor = await example();
@@ -1476,5 +1628,203 @@ describe('a single section from a page the local model has read', () => {
       content: { error: { code: 'STALE_REVISION' } }
     });
     expect(apply).not.toHaveBeenCalled();
+  });
+});
+
+describe('local edits to component copy', () => {
+  it('refreshes the section after a heading change and saves both plain paragraphs at the new revision', async () => {
+    const { send, history, after, node, stale } = await example(false, (state) => {
+      const media = Object.values(state.pages[state.site.homePageId].nodes).find(
+        (n): n is InstanceNode => n.kind === 'instance' && n.definitionId === 'foundation.content.media'
+      )!;
+      media.props.body = [{ type: 'p', spans: [{ text: 'Old story.' }] }];
+    });
+    const edit = await send({ action: 'set', field: 'heading', text: 'The harbour sets the pace' });
+    expect(edit.ok).toBe(true);
+    history.push({ kind: 'tool_result', name: 'edit_section', callId: 'heading', content: JSON.stringify({ ...edit.content, ok: true }) });
+    expect(latestSectionRead(history)?.revision).toBe(3);
+    const body = { action: 'set', field: 'body', text: 'We roll pasta by hand.\n\nCome for lunch.' };
+    expect(await send(body)).toMatchObject({ ok: true });
+    expect(after().props).toEqual({
+      ...node.props,
+      heading: 'The harbour sets the pace',
+      body: [
+        { type: 'p', spans: [{ text: 'We roll pasta by hand.' }] },
+        { type: 'p', spans: [{ text: 'Come for lunch.' }] }
+      ]
+    });
+    stale();
+    expect(await send(body)).toMatchObject({ ok: false });
+  });
+
+  it('refuses to flatten marked paragraphs', async () => {
+    const { send, apply } = await example(false, (state) => {
+      const media = Object.values(state.pages[state.site.homePageId].nodes).find(
+        (n): n is InstanceNode => n.kind === 'instance' && n.definitionId === 'foundation.content.media'
+      )!;
+      media.props.body = [{ type: 'p', spans: [{ text: 'Keep this.', bold: true }] }];
+    });
+    expect(await send({ action: 'set', field: 'body', text: 'Other' })).toMatchObject({ ok: false });
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('pins a quoted item to its verified row and refuses a different item or an incomplete read', async () => {
+    const { host, node, history, list, send, after } = await example();
+    const read = latestSectionRead(history)!;
+    const request =
+      'In Dinner, change only the item text “' + list[0].text + '” to “Charred sourdough”. Leave all other names and fields unchanged.';
+    read.replacement = quotedItem(host.state(), read.pageId, node.id, request, read);
+    expect(read.replacement).toEqual({ nodeId: node.id, field: 'points.text', item: 1, text: 'Charred sourdough' });
+    host.sectionRead = () => read;
+    const change = { action: 'set', field: 'points.text', text: 'Charred sourdough' };
+    expect(await send({ ...change, item: 2 })).toMatchObject({ ok: false });
+    const partial = structuredClone(read);
+    partial.props.get(node.id)!.points = list.slice(1);
+    expect(quotedItem(host.state(), read.pageId, node.id, request, partial)).toBeUndefined();
+    expect(await send({ ...change, item: 1 })).toMatchObject({ ok: true });
+    expect(after().props.points).toEqual([{ ...list[0], text: change.text }, ...list.slice(1)]);
+  });
+
+  it('never treats a matching price or description as a quoted item name', async () => {
+    const { host, node, history, list } = await example();
+    const read = latestSectionRead(history)!;
+    const state = host.state();
+    const points = state.components[node.definitionId].properties.points;
+    if (points.type !== 'list') throw new Error('Expected a list');
+    points.titleField = 'text';
+    points.fields.price = { type: 'string', label: 'Price', default: '' };
+    node.props.points = list.map((row, i) => ({ ...row, price: '$' + (i + 1) }));
+    const rename = (old: string) => quotedItem(state, read.pageId, node.id, 'Change the item name “' + old + '” to “Pasta”.');
+    expect(rename(String(list[0].text))).toMatchObject({ field: 'points.text', item: 1 });
+    expect(rename('$1')).toBeUndefined();
+  });
+
+  it('only routes a list read for an unambiguous editable section and requires the complete result for a write', async () => {
+    const { host, node, history, list } = await example();
+    const read = latestSectionRead(history)!;
+    const request = 'Replace only the ' + node.props.heading + ' points with: Pasta; Cake; Coffee.';
+    const state = host.state();
+    const target = () => namedList(state, read.pageId, request);
+    expect(target()?.node.id).toBe(node.id);
+    expect(namedList(state, read.pageId, 'Do not ' + request)).toBeUndefined();
+    expect(namedList(state, read.pageId, request.replace('; Coffee', ''))).toBeUndefined();
+    const props = read.props.get(node.id)!;
+    for (const points of [list.slice(1), list.toReversed(), [{ ...list[0], text: 'Changed' }, ...list.slice(1)]]) {
+      const partial = { ...read, props: new Map([[node.id, { ...props, points }]]) };
+      expect(listRewrite(state, partial, request)).toBeUndefined();
+    }
+    node.locked = true;
+    expect(target()).toBeUndefined();
+    delete node.locked;
+    expect(target()?.node.id).toBe(node.id);
+    const other = Object.values(state.pages[read.pageId].nodes).find((n): n is InstanceNode => n.kind === 'instance' && n.id !== node.id)!;
+    other.props.heading = String(node.props.heading).toUpperCase() + '!';
+    expect(target()).toBeUndefined();
+    expect(listRewrite(state, read, request)).toBeUndefined();
+  });
+
+  it('requires a named complete replacement and validates every row before writing once', async () => {
+    const { host, node, history, send, apply, after, list } = await example();
+    const read = latestSectionRead(history)!;
+    const request = 'Replace only the ' + node.props.heading + ' points with: Fresh pasta; ' + list[2].text + '; Olive oil cake.';
+    const state = host.state();
+    expect(listRewrite(state, read, request.replace('Replace', 'Keep'))).toBeUndefined();
+    expect(listRewrite(state, read, 'Do not ' + request)).toBeUndefined();
+    read.listRewrite = listRewrite(state, read, request);
+    expect(read.listRewrite).toMatchObject({ field: 'points', fields: ['text'] });
+    host.sectionRead = () => read;
+    const rows = ['Fresh pasta', list[2].text, 'Olive oil cake'].map((text) => ({ text }));
+    const edit = { action: 'set', field: 'points' };
+    expect(await send({ ...edit, values: { rows: [...rows, { bad: 'extra' }] } })).toMatchObject({ ok: false });
+    expect(apply).not.toHaveBeenCalled();
+    expect(await send({ ...edit, values: { rows } })).toMatchObject({ ok: true });
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(after().props.points).toMatchObject(rows);
+    expect((after().props.points as ListItem[]).map((row) => row.id)).toEqual([list[0].id, list[2].id, list[1].id]);
+  });
+
+  it('keeps grouped prices and descriptions verbatim, only when every entry can be read', () => {
+    const fields = ['category', 'name', 'price', 'description', 'tags'];
+    const source =
+      'Classes — Life drawing £8.50, evening class; Pottery £20, clay, glaze and firing. Materials — Paint, market price, ask at the desk.';
+    const expected = [
+      { category: 'Classes', name: 'Life drawing', price: '£8.50', description: 'evening class', tags: '' },
+      { category: 'Classes', name: 'Pottery', price: '£20', description: 'clay, glaze and firing', tags: '' },
+      { category: 'Materials', name: 'Paint', price: 'market price', description: 'ask at the desk', tags: '' }
+    ];
+    const old = expected.map((row, i) => ({ ...row, id: 'i_' + i }));
+    expect(pricedRows(source, fields, old)).toEqual(expected);
+    expect(pricedRows(source, fields.slice(0, 4), old)).toEqual(expected.map(({ tags: _tags, ...row }) => row));
+    expect(pricedRows(source, [...fields, 'link'], old)).toBeUndefined();
+    for (const invalid of [
+      source.replace('£20', 'later'),
+      source.replace('Materials', 'Other'),
+      source.replace('Paint', 'Pottery'),
+      source.replace('£8.50', '£8.50 or £9'),
+      source.replace('ask at the desk', ''),
+      source + ' Add an extra item.',
+      source + ' Keep the old prices unchanged.',
+      source + ' Remove old tags except limited.',
+      source + ' Check the entry for Paper, market price, inquire at the desk.',
+      source + ' Keep the prices. More — Item £7, text.',
+      source + ' Put a star on Paint.',
+      source.replace('Pottery', 'Pottery; Review'),
+      source.replace('£20', '£20–£25'),
+      source.replace('evening class', 'two for £12')
+    ])
+      expect(pricedRows(invalid, fields, old), invalid).toBeUndefined();
+    old[0].tags = 'Limited';
+    expect(pricedRows(source, fields, old)).toBeUndefined();
+  });
+
+  it('applies an exact price list from the request without letting the model substitute rows', async () => {
+    const { host, node, history, send, apply, after } = await example(false, (state) => {
+      const page = state.pages[state.site.homePageId];
+      const section = Object.values(page.nodes).find(
+        (n): n is InstanceNode => n.kind === 'instance' && n.definitionId === 'foundation.content.media'
+      )!;
+      const points = state.components[section.definitionId].properties.points;
+      if (points.type !== 'list') throw new Error('Missing list');
+      points.titleField = 'name';
+      points.fields = Object.fromEntries(
+        ['category', 'name', 'price', 'description', 'tags'].map((label) => [label, { type: 'string' as const, label, default: '' }])
+      );
+      section.props.points = ['Mint', 'Coffee', 'Cake', 'Pie'].map((name, i) => ({
+        id: 'i_menu' + i,
+        category: i < 2 ? 'Drinks' : 'Desserts',
+        name,
+        price: '$4',
+        description: 'Seasonal',
+        tags: ''
+      }));
+    });
+    const read = latestSectionRead(history)!;
+    const source = 'Drinks — Coffee $3, espresso; Tea $2, freshly brewed. Desserts — Cake $6, lemon and poppy seed.';
+    const request =
+      'Replace only the ' +
+      node.props.heading +
+      ' points with: ' +
+      source +
+      ' Remove stale tags. Keep the heading unchanged. Check desktop and phone.';
+    read.listRewrite = listRewrite(host.state(), read, request);
+    expect(read.listRewrite?.supplied).toHaveLength(3);
+    const intro = 'On ' + host.state().pages[read.pageId].title + ', create a price list. ';
+    expect(listRewrite(host.state(), read, intro + request)?.supplied).toEqual(read.listRewrite?.supplied);
+    for (const before of ['Here is an example. ', 'On News, create a price list. ', 'Create a list if the shop is open. ', 'Do not edit. '])
+      expect(listRewrite(host.state(), read, before + request)?.supplied).toBeUndefined();
+    const stale = { ...read, props: new Map([[node.id, { ...node.props, points: [] }]]) };
+    expect(listRewrite(host.state(), stale, request)).toBeUndefined();
+    expect(listRewrite(host.state(), read, request + '\nBut keep the old prices.')?.supplied).toBeUndefined();
+    host.sectionRead = () => read;
+    const edit = { action: 'set', field: 'points' };
+    expect(await send({ ...edit, values: { rows: node.props.points } })).toMatchObject({ ok: false });
+    expect(apply).not.toHaveBeenCalled();
+    expect(await send(edit)).toMatchObject({ ok: true });
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(after().props.points).toEqual([
+      { id: 'i_menu1', category: 'Drinks', name: 'Coffee', price: '$3', description: 'espresso', tags: '' },
+      { id: 'i_menu0', category: 'Drinks', name: 'Tea', price: '$2', description: 'freshly brewed', tags: '' },
+      { id: 'i_menu2', category: 'Desserts', name: 'Cake', price: '$6', description: 'lemon and poppy seed', tags: '' }
+    ]);
   });
 });

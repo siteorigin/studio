@@ -154,7 +154,7 @@ export {
   contentModeRun
 } from './content-mode-tools';
 export { findPageToOpen } from './editor-tools';
-export { pageOutside, operationsOutside } from './offered-checks';
+export { brandOutside, pageOutside, operationsOutside } from './offered-checks';
 export { searchProjectComponents, searchSavedComponents, themeReferenceRead, findsOtherThemes } from './component-reads';
 export { libraryAttachment, libraryImage, assetSummary, imageRef, imageAnswer, ownImageAnswer, imageLabel } from './asset-tools';
 export type { ToolHost, RemoteImageRequest, ImportedImage } from './tool-host';

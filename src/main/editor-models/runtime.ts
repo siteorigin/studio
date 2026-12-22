@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import type { DeviceInput, DevicePrompt, LoadedStudent } from '@agent/on-device';
+import { trailingEditorContext } from '@agent/editor-message';
+import type { DeviceInput, DevicePrompt, InputProgress, LoadedStudent } from '@agent/on-device';
 import type { ModelEvent } from '@agent/types';
 import { InvalidStudentCall } from '@agent/student-wire';
 import type { EditorBackend } from '@shared/editor-models';
@@ -11,7 +12,7 @@ import type { EditorFiles } from './files';
 import { EDITOR_CONTEXT, EDITOR_OUTPUT } from '@shared/editor-models';
 import { editorIdleDelay, editorMemory } from './memory';
 import { openNative, type NativeReply, type NativeSession, type ToolContext } from './native';
-import { QWEN35_EOS, parseQwen35Reply, Qwen35WireError, renderQwen35Prompt } from './qwen35-wire';
+import { QWEN35_EOS, parseQwen35Reply, promptToolMenu, Qwen35WireError, renderQwen35Prompt, renderToolPrefix } from './qwen35-wire';
 
 type Tokens = typeof import('../thread-tasks/editor-tokens').default;
 export interface LoadedEditor extends LoadedStudent {
@@ -32,11 +33,11 @@ type Generate = (ids: number[], limit: number) => Promise<NativeReply>;
 /** Bound the private prefix without changing the native helper's per-call ceiling.
  * Continue a split answer from its exact tokens. At most one continuation, with no
  * new instructions, and never act on a prefix, even one containing a whole call. */
-async function think(prompt: number[], limit: number, generate: Generate, retry?: () => Promise<number[]>) {
+async function think(prompt: number[], limit: number, windowTokens: number, generate: Generate, retry?: () => Promise<number[]>) {
   // The caller may have capped output before the compact prompt was tokenized.
   // Reserve completion space against both ceilings. A thinking frame needs at
   // least one token, and a forced closing marker only takes up context.
-  const available = Math.min(limit, EDITOR_CONTEXT - prompt.length - END_THOUGHT.length);
+  const available = Math.min(limit, windowTokens - prompt.length - END_THOUGHT.length);
   const first = await generate(prompt, Math.min(THOUGHT_LIMIT, limit, Math.max(1, available - EDITOR_OUTPUT)));
   const ids = first.tokens;
   const close = ids.indexOf(CLOSE_THOUGHT);
@@ -47,7 +48,7 @@ async function think(prompt: number[], limit: number, generate: Generate, retry?
     if (!retry) throw new Qwen35WireError();
     const direct = await retry();
     const spent = ids.length + 1;
-    const room = Math.min(limit - spent, EDITOR_OUTPUT, EDITOR_CONTEXT - direct.length);
+    const room = Math.min(limit - spent, EDITOR_OUTPUT, windowTokens - direct.length);
     if (room <= 0) throw new Qwen35WireError();
     const answer = await generate(direct, room);
     if (answer.tokens.includes(OPEN_THOUGHT) || answer.tokens.includes(CLOSE_THOUGHT)) throw new Qwen35WireError();
@@ -60,7 +61,7 @@ async function think(prompt: number[], limit: number, generate: Generate, retry?
   // When the model spends the entire prefix thinking, end the thought at the
   // native closing marker. Reserve space for that marker.
   const next = close < 0 ? [...prompt, ...ids, ...END_THOUGHT] : [...prompt, ...ids];
-  const room = Math.min(limit - ids.length, EDITOR_OUTPUT - visible.length, EDITOR_CONTEXT - next.length);
+  const room = Math.min(limit - ids.length, EDITOR_OUTPUT - visible.length, windowTokens - next.length);
   if (room <= 0) return part;
   const tail = await generate(next, room);
   if (tail.tokens.includes(OPEN_THOUGHT) || tail.tokens.includes(CLOSE_THOUGHT)) throw new Qwen35WireError();
@@ -72,24 +73,46 @@ async function think(prompt: number[], limit: number, generate: Generate, retry?
   };
 }
 
+// A direct page read may already have its result when the first inference
+// for a question starts. Only recognize a matching pair after the question.
+// When the model itself has a pending call, that call's ID still has to match.
+function questionBeforeRead({ localChat, messages }: DeviceInput) {
+  if (!localChat?.ask) return;
+  const result = messages.at(-1);
+  if (result?.role !== 'tool' || result.name !== 'read_page') return;
+  const call = messages.at(-2);
+  const question = messages.at(-3);
+  if (
+    question?.role === 'user' &&
+    call?.role === 'assistant' &&
+    call.tool_calls?.length === 1 &&
+    call.tool_calls[0].function.name === result.name &&
+    call.tool_calls[0].id === result.tool_call_id
+  )
+    return question;
+}
+
 /** A single helper per active model. Serialize requests and release
  * the weights after a few idle minutes or a shorter tool timeout. */
 export class EditorRuntime implements LoadedEditor {
   readonly editorPrompt = 'brief';
   readonly outputTokens = EDITOR_OUTPUT;
   readonly thinkingTokens = THOUGHT_LIMIT;
-  readonly windowTokens = EDITOR_CONTEXT;
+  readonly windowTokens;
   readonly target;
   readonly sectionEdits;
   readonly sectionInserts;
   readonly pageEvidence;
   private readonly lifetime = new AbortController();
-  private readonly encoded = new WeakMap<DevicePrompt['messages'], { thinking?: true; ids: number[] }>();
+  private readonly encoded = new WeakMap<
+    DevicePrompt['messages'],
+    Pick<DevicePrompt, 'tools' | 'thinking' | 'nearbyTools'> & { ids: number[] }
+  >();
   private session?: NativeSession;
   private cpu = false;
-  // Only the immediately following receipt of this locally issued call may
-  // reuse CPU state. The helper also compares the entire token prefix.
-  private pendingTool?: string;
+  // One owner for the one native sequence. The opening is a fresh opaque
+  // object each time a project opens, even if the chat ID stays the same.
+  private pending?: { chat?: DeviceInput['localChat']; tool?: string };
   private timer?: ReturnType<typeof setTimeout>;
   private queue = Promise.resolve();
   constructor(
@@ -102,6 +125,7 @@ export class EditorRuntime implements LoadedEditor {
     private readonly idleMs: () => number = () => editorIdleDelay(editorMemory(), plan.buffers)
   ) {
     this.target = plan.target;
+    this.windowTokens = plan.windowTokens;
     this.sectionEdits = plan.sectionEdits;
     this.sectionInserts = plan.sectionInserts;
     this.pageEvidence = plan.pageEvidence;
@@ -125,7 +149,7 @@ export class EditorRuntime implements LoadedEditor {
         if (this.session?.ended) await this.release();
         if (this.session && !this.lifetime.signal.aborted) {
           const idle = this.idleMs();
-          this.timer = setTimeout(() => void this.unload(), this.pendingTool ? Math.min(idle, 15_000) : idle);
+          this.timer = setTimeout(() => void this.unload(), this.pending?.tool ? Math.min(idle, 15_000) : idle);
           this.timer.unref?.();
         }
       }
@@ -141,7 +165,7 @@ export class EditorRuntime implements LoadedEditor {
     });
   }
   private async release() {
-    this.pendingTool = undefined;
+    this.pending = undefined;
     const current = this.session;
     this.session = undefined;
     if (current) {
@@ -208,14 +232,72 @@ export class EditorRuntime implements LoadedEditor {
   }
   async countInputTokens(prompt: DevicePrompt, signal: AbortSignal) {
     const ids = await this.encode(prompt, signal);
-    this.encoded.set(prompt.messages, { thinking: prompt.thinking, ids });
+    const { tools, thinking, nearbyTools } = prompt;
+    this.encoded.set(prompt.messages, { tools, thinking, nearbyTools, ids });
     return ids.length;
   }
-  private async infer(prompt: number[], limit: number, signal: AbortSignal, context?: ToolContext) {
+  private async checkpoint(input: DeviceInput, prompt: number[], context: ToolContext, signal: AbortSignal) {
+    // Prefer the completed conversation before the current question and
+    // changing editor context. Native still checks every token it skips.
+    const read = questionBeforeRead(input);
+    const question = read ?? input.messages.at(-1);
+    const history =
+      question?.role === 'user' && (input.localChat?.ask || context === 'continue' || input.messages.length > 2 || !input.tools.length);
+    let end = history ? prompt.lastIndexOf(QWEN35_EOS) : -1;
+    // Skip the page result and its call to reach the user's end marker.
+    if (read) {
+      for (let i = 0; i < 2 && end > 0; i++) end = prompt.lastIndexOf(QWEN35_EOS, end - 1);
+    }
+    // With a nearby menu the checkpoint precedes both blocks. For a
+    // pasted question the first block is the text plus editor details.
+    const { current, position, tail } = promptToolMenu(input);
+    if (end > 0 && current.length) end = prompt.lastIndexOf(QWEN35_EOS, end - 1);
+    let checkpoint = end > 0 ? prompt.lastIndexOf(QWEN35_EOS, end - 1) + 1 : 0;
+    // A first edit has no completed chat history. Its long system block
+    // still survives a change of tools when the menu has its own message.
+    if (!checkpoint && current.length && input.messages[0]?.role === 'system') checkpoint = prompt.indexOf(QWEN35_EOS) + 1;
+    // A long pasted question is already in replay order. Count only
+    // its volatile suffix. A token at the join can merge, so stop just
+    // short and let the helper check the actual prefix on the next call.
+    const suffix = input.localChat?.ask && question?.role === 'user' ? trailingEditorContext(question.content) : undefined;
+    if (suffix && end > 0) {
+      const ids = await this.tokens(signal, { encode: suffix });
+      if (Array.isArray(ids)) checkpoint = Math.max(checkpoint, end - ids.length - 1);
+    }
+    if (tail) {
+      const systemEnd = prompt.indexOf(QWEN35_EOS);
+      if (systemEnd > 0 && checkpoint <= systemEnd + 1) {
+        const ids = await this.tokens(signal, { encode: tail });
+        if (Array.isArray(ids) && ids.length + 1 < systemEnd) checkpoint = systemEnd - ids.length - 1;
+      }
+    } else if (!position && checkpoint < 1024 && prompt.length >= 1024 && prompt.length <= EDITOR_CONTEXT && input.tools.length) {
+      // For short edits, wireOrder keeps existing tools ahead of newly
+      // opened ones, with the shrinking request_tools menu at the end.
+      const menu = input.tools.at(-1)?.function.name === 'request_tools' ? input.tools.slice(0, -1) : input.tools;
+      const ids = await this.tokens(signal, { encode: renderToolPrefix(menu) });
+      if (Array.isArray(ids) && ids.length < prompt.length) checkpoint = ids.length;
+    }
+    return checkpoint;
+  }
+  private async infer(
+    prompt: number[],
+    limit: number,
+    signal: AbortSignal,
+    input: DeviceInput,
+    context?: ToolContext,
+    report?: InputProgress
+  ) {
     signal.throwIfAborted();
     const engine = await this.restart(signal);
-    const generate = (session: NativeSession) =>
-      session.backend === 'cpu' && context ? session.generate(prompt, limit, signal, context) : session.generate(prompt, limit, signal);
+    const generate = async (session: NativeSession) => {
+      const send = (...options: [ToolContext?, number?]) =>
+        report
+          ? session.generate(prompt, limit, signal, options[0], options[1], report)
+          : session.generate(prompt, limit, signal, ...options);
+      if (!session.supportsToolContext || !context) return send();
+      if (session.supportsChatContext && input.localChat) return send(context, await this.checkpoint(input, prompt, context, signal));
+      return input.tools.length ? send(context) : send();
+    };
     let frame;
     try {
       frame = await generate(engine);
@@ -230,33 +312,51 @@ export class EditorRuntime implements LoadedEditor {
     signal.throwIfAborted();
     return frame;
   }
-  private async request(input: DeviceInput, signal: AbortSignal) {
+  private async request(input: DeviceInput, signal: AbortSignal, report?: InputProgress) {
+    const pending = this.pending;
+    this.pending = undefined;
     const cached = this.encoded.get(input.messages);
     this.encoded.delete(input.messages);
-    const prompt = cached && cached.thinking === input.thinking ? cached.ids : await this.encode(input, signal);
-    const limit = Math.min(input.maxOutputTokens, EDITOR_CONTEXT - prompt.length);
+    const prompt =
+      cached && cached.thinking === input.thinking && cached.nearbyTools === input.nearbyTools && cached.tools === input.tools
+        ? cached.ids
+        : await this.encode(input, signal);
+    const limit = Math.min(input.maxOutputTokens, this.windowTokens - prompt.length);
     const last = input.messages.at(-1);
-    const follow = this.pendingTool !== undefined && last?.role === 'tool' && last.tool_call_id === this.pendingTool;
-    this.pendingTool = undefined;
-    const context = !input.thinking && !input.image && input.tools.length ? (follow ? 'continue' : 'start') : undefined;
-    const generate: Generate = (ids, count) => this.infer(ids, count, signal, context);
+    const chat = input.localChat;
+    const sameChat = pending?.chat?.opening === chat?.opening && pending?.chat?.id === chat?.id;
+    const follow =
+      pending &&
+      sameChat &&
+      (pending.tool
+        ? last?.role === 'tool' && last.tool_call_id === pending.tool
+        : chat && (last?.role === 'user' || questionBeforeRead(input)));
+    const context = !input.thinking && !input.image && (input.tools.length || chat) ? (follow ? 'continue' : 'start') : undefined;
+    const generate: Generate = (ids, count) => this.infer(ids, count, signal, input, context, report);
     const retry = last?.role === 'tool' ? () => this.encode({ ...input, thinking: undefined }, signal) : undefined;
-    const thought = input.thinking ? await think(prompt, limit, generate, retry) : undefined;
-    const frame = thought ?? (await generate(prompt, Math.min(limit, EDITOR_OUTPUT)));
+    const thought = input.thinking ? await think(prompt, limit, this.windowTokens, generate, retry) : undefined;
+    const frame: NativeReply = thought ?? (await generate(prompt, Math.min(limit, EDITOR_OUTPUT)));
     const raw = frame.stop === 'eos' ? await this.tokens(signal, { decode: frame.tokens }) : '';
     if (typeof raw !== 'string') throw new InvalidStudentCall('');
     const reply = parseQwen35Reply(input.thinking ? raw.replace(/^\n+/u, '') : raw, input.tools, frame.stop === 'eos');
     const toolCalls = reply.calls.map((c) => ({ id: randomUUID(), name: c.name, arguments: JSON.stringify(c.arguments) }));
-    if (context && this.session?.backend === 'cpu') this.pendingTool = toolCalls.at(-1)?.id;
+    if (context && frame.stop === 'eos' && this.session?.supportsToolContext) {
+      const tool = toolCalls.at(-1)?.id;
+      if (tool || (chat && this.session.supportsChatContext && reply.text)) this.pending = { chat, tool };
+    }
     const usage = thought
       ? { inputTokens: prompt.length, outputTokens: thought.outputTokens, reasoningTokens: thought.reasoningTokens }
-      : { inputTokens: prompt.length, outputTokens: frame.tokens.length + (frame.stop === 'eos' ? 1 : 0) };
+      : {
+          inputTokens: prompt.length,
+          outputTokens: frame.tokens.length + (frame.stop === 'eos' ? 1 : 0),
+          ...(frame.cachedTokens ? { cachedInputTokens: frame.cachedTokens } : {})
+        };
     return { type: 'done' as const, stopReason: reply.stopReason, text: reply.text, toolCalls, usage };
   }
-  async *generate(input: DeviceInput, signal: AbortSignal): AsyncIterable<ModelEvent> {
+  async *generate(input: DeviceInput, signal: AbortSignal, report?: InputProgress): AsyncIterable<ModelEvent> {
     let done;
     try {
-      done = await this.run(signal, (stop) => this.request(input, stop));
+      done = await this.run(signal, (stop) => this.request(input, stop, report));
     } catch (e) {
       if (e instanceof Qwen35WireError) throw new InvalidStudentCall('');
       throw e;

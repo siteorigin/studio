@@ -39,6 +39,9 @@ export function runStripParts(chat: {
   // says its current step, or "Reading the site" as the dock tab and the canvas say it; that it changes nothing is said
   // under it, with what it is about.
   const askRun = runMode === 'ask';
+  // Thinking is an optional setting for the on-device editor. Waiting
+  // for an edit alone doesn't mean it is running a reasoning pass.
+  const editPhase = runStatus === 'running' && inFlight?.onDevice ? 'Working on your edit' : (PHASE[runStatus ?? ''] ?? 'Thinking');
   const phase =
     runStatus === 'queued'
       ? queuedLabel(queuedAt)
@@ -54,7 +57,7 @@ export function runStripParts(chat: {
             ? PHASE['awaiting-input']
             : askRun
               ? (stepNow ?? 'Reading the site')
-              : (stepNow ?? PHASE[runStatus ?? ''] ?? 'Thinking');
+              : (stepNow ?? editPhase);
   // What the run may change, as it stands: once the author allows a wider change, that is the whole site.
   const widened = !!working && turnQuestions(working).some((q) => grantsWider(q, q?.answered));
   // The run's scope is named as it stood when it was sent, so a rename or a removal meanwhile cannot rewrite it.

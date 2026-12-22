@@ -4581,6 +4581,23 @@ describe('context budget', () => {
     return `[Superseded ${body.superseded}]`;
   };
 
+  it('uses extra device context for distinct material while retiring superseded reads at the ordinary threshold', () => {
+    const items: CanonicalItem[] = [
+      { kind: 'user', text: 'Compare these pages. ' + 'menu '.repeat(14500) },
+      ...read('a', { pageId: 'pg_a' }, big(1)),
+      ...read('b', { pageId: 'pg_b' }, big(1, 'pg_b')),
+      ...read('c', { pageId: 'pg_a' }, big(2)),
+      ...read('d', { pageId: 'pg_c' }, big(1, 'pg_c'))
+    ];
+    const untouched = structuredClone(items);
+    expect(applyContextBudget(untouched, opts(131072)).tombstoned).toBe(0);
+    const budget = applyContextBudget(items, { ...opts(131072), device: true });
+    expect(budget).toMatchObject({ tombstoned: 1, available: 130572, maxOutputTokens: 500, overflow: false });
+    expect(shown(results(items)[0].content)).toContain('Superseded');
+    expect(results(items).slice(1)).toEqual(results(untouched).slice(1));
+    expect(items[0]).toEqual(untouched[0]);
+  });
+
   it('collapses a superseded read to one line, keeping IDs and valid provider replay', () => {
     const items: CanonicalItem[] = [
       { kind: 'user', text: 'go' },

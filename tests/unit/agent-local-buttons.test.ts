@@ -6,6 +6,7 @@ import {
   misplacedDestination,
   misplacedHeading,
   misplacedButton,
+  preservedButton,
   misplacedListEntry,
   withSectionCues
 } from '@agent/local-buttons';
@@ -54,6 +55,35 @@ describe('quoted button names in local editing', () => {
     expect(misplacedDestination(state, request, [set('Visit /contact/ today')])).toBeUndefined();
     expect(misplacedDestination(state, request, [set({ type: 'page', target: target.id }, 'primaryLink', first)])).toBeUndefined();
     expect(misplacedDestination(state, request, [set('/unknown/')])).toBeUndefined();
+  });
+
+  it('distinguishes a quoted section label from the heading the author asked to edit', () => {
+    const { state, first, page, rename } = fixture();
+    const section = page.nodes[first] as InstanceNode;
+    section.props.eyebrow = 'Open studios';
+    const label = rename(first, 'eyebrow');
+    const heading = rename(first, 'heading');
+    for (const request of [
+      'Change the heading of the section “Open studios” to “Our work”.',
+      'Cambia el título de la sección «Open studios» por «Our work».',
+      'Remplace le titre de la section «Open studios» par «Our work».',
+      "Mude o título da seção 'Open studios' para 'Our work'."
+    ]) {
+      expect(misplacedHeading(state, request, [label])).toContain('heading');
+      expect(misplacedHeading(state, request, [heading])).toBeUndefined();
+    }
+    for (const request of [
+      'Change “Open studios” to “Our work”.',
+      'Change the small label above the heading of the section “Open studios” to “Our work”.',
+      'Change the heading of the section “Meet the artists” to “Our work”.',
+      'Keep the heading of the section “Open studios” and change the small label to “Our work”.',
+      'Cambia el texto pequeño de la sección «Open studios» por «Our work».'
+    ])
+      expect(misplacedHeading(state, request, [label])).toBeUndefined();
+    const named = 'Change the heading of the section “Open studios” to “Our work”.';
+    expect(misplacedHeading(state, named, [label, heading])).toBeUndefined();
+    section.props.heading = section.props.eyebrow;
+    expect(misplacedHeading(state, named, [label])).toBeUndefined();
   });
 
   it('asks for a comparison only on an unambiguous one-word revision to a different heading', () => {
@@ -312,6 +342,45 @@ describe('quoted button names in local editing', () => {
       expect(withSectionCues(state, glance, request, 1024)).toBe(glance);
     }
     expect(shown.sections).toEqual([{ id: first }, { id: second.id }]);
+  });
+
+  it('blocks link writes during a quoted rename when the user explicitly preserves the destination', () => {
+    const { state, first, last, rename, page } = fixture();
+    const change = 'Change the “About the studio” button label to “Our work”.';
+    const keep = change + ' Keep its link.';
+    const link: EditOperation = {
+      type: 'instance.setProp',
+      owner: { kind: 'page', id: page.id },
+      nodeId: last,
+      prop: 'secondaryLink',
+      value: { type: 'page', target: page.id }
+    };
+    const label = rename(first, 'secondaryLabel');
+    expect(misplacedButton(state, keep, [link])).toContain(first);
+    expect(misplacedButton(state, keep, [label, link])).toContain(first);
+    expect(misplacedButton(state, keep, [label])).toBeUndefined();
+    expect(misplacedButton(state, keep, [link], true)).toBeUndefined();
+    expect(misplacedButton(state, change + ' Point it to Home.', [link])).toBeUndefined();
+    expect(misplacedButton(state, change + ' Keep its link. Also point the last button to Home.', [link])).toBeUndefined();
+  });
+
+  it('offers only a unique unlocked button on the named page for a label-only change', () => {
+    const { state, first, last, page } = fixture();
+    const request = "Change the 'About the studio' button label to 'Our work' and leave its URL unchanged.";
+    expect(preservedButton(state, page.id, 'On the ' + page.title + ' page, ' + request)).toEqual({
+      nodeId: first,
+      field: 'secondaryLabel',
+      label: 'About the studio',
+      text: 'Our work'
+    });
+    expect(preservedButton(state, page.id, 'On the Another page, ' + request)).toBeUndefined();
+    expect(preservedButton(state, page.id, request + ' Update the footer too.')).toBeUndefined();
+    expect(preservedButton(state, page.id, 'Do not ' + request)).toBeUndefined();
+    page.nodes[first].locked = true;
+    expect(preservedButton(state, page.id, request)).toBeUndefined();
+    delete page.nodes[first].locked;
+    (page.nodes[last] as InstanceNode).props.primaryLabel = 'About the studio';
+    expect(preservedButton(state, page.id, request)).toBeUndefined();
   });
 
   it('leaves room for other instructions, repeated names and unrelated properties', () => {

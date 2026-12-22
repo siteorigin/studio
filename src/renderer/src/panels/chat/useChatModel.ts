@@ -49,10 +49,10 @@ export function useChatModel(chat: { state: ChatState }) {
             state: 'ready' as const,
             target: editorModels.active,
             model: localStudentName(editorModels.active),
-            windowTokens: EDITOR_CONTEXT
+            windowTokens: editorModels.contextWindow ?? EDITOR_CONTEXT
           }
         : bundled,
-    [editorModels?.active, bundled]
+    [editorModels?.active, editorModels?.contextWindow, bundled]
   );
   const offlineAvailable = !!editorModels?.platform && (editorModels.downloads || editorModels.models.some((m) => m.phase !== 'available'));
   const device = ownEditor && loaded.state === 'ready' ? loaded.target : undefined;
