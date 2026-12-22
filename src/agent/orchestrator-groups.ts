@@ -213,6 +213,9 @@ function firstSections(attempt: RunAttempt) {
 export function wordsOpen(attempt: RunAttempt, g: ToolGroup): boolean {
   const { teacher, groupAsked } = attempt;
   if (g === 'page_manage' && attempt.removalTarget) return true;
+  // Keep the local editing menu small until there is a change to check.
+  // Then offer requested checks without spending a turn on request_tools.
+  if (g === 'checks' && attempt.mutated && attempt.ad.onDevice && !teacher) return groupAsked.checks;
 
   return (
     teacher !== 'siteorigin' && groupAsked[g] && !(DOMAIN_GROUPS.has(g) && (smallRun(attempt) || attempt.toolCaps.prompt === 'minimal'))

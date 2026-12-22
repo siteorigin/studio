@@ -1332,6 +1332,21 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(session.state).toEqual(before);
   });
 
+  it.each([
+    ['Check desktop and phone.', true],
+    ['Verify on large screens.', true],
+    ['Check the phone number.', false],
+    ['', false]
+  ])('offers layout checks immediately after a local edit only when requested (%s)', async (followUp, check) => {
+    const { id, send, media } = await localListEntry();
+    const text = 'Lunch under the trees';
+    const { bodies } = await send(('Set the image section heading to “' + text + '”. ' + followUp).trim(), { scope: 'page' }, [
+      { id: 'read', name: 'read_page', args: { pageId: id, nodeId: media.id } },
+      { id: 'edit', name: 'edit_section', args: { nodeId: media.id, field: 'heading', action: 'set', text } }
+    ]);
+    expect(bodies.map((body) => body.tools.some((t) => t.function.name === 'validate_project'))).toEqual([false, false, check]);
+  });
+
   it('recovers when a local model tries to insert a quoted point twice into the wrong list', async () => {
     const { session, id, send, before, text, media, stats, insert } = await localListEntry();
     const { bodies, undo } = await send('Onder “' + media.props.heading + '”, voeg hierdie punt by. “' + text + '”', { scope: 'site' }, [

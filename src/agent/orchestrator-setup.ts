@@ -35,7 +35,7 @@ import {
   asksForInstructions
 } from './editor-nav';
 import { notesAsked } from './note-tools';
-import { PreviewCheck } from './preview-check';
+import { PreviewCheck, requestedWidths } from './preview-check';
 import { layoutLabel } from './scope';
 import { messagePins, messageScreenshots, screenshotImages } from './screenshots';
 import { selectionTarget } from './selection';
@@ -213,7 +213,12 @@ function readRequest(attempt: RunAttempt) {
       ),
     site_settings: /\b(?:site settings|custom css|head code|change the theme)\b/i.test(attempt.gateText),
     assets: /\b(?:assets?|images?|photos?|pictures?|alt text|logo)\b/i.test(attempt.gateText),
-    checks: /\b(?:validate|validation|check (?:the )?layout|overflow|clipping|broken links?)\b/i.test(attempt.gateText),
+    checks:
+      /\b(?:validate|validation|check (?:the )?layout|overflow|clipping|broken links?)\b/i.test(attempt.gateText) ||
+      (!!attempt.ad.onDevice &&
+        !attempt.teacher &&
+        /\b(?:check|inspect|verify)\b/i.test(attempt.gateText) &&
+        requestedWidths(attempt.gateText).size > 0),
     advanced_styles: /\b(?:style presets?|design tokens?|scroll motion|clip path|backdrop blur|blend modes?)\b/i.test(attempt.gateText)
   };
   attempt.notesWanted = !run.delegation && runHost.notes ? notesAsked(maskMentions(userMsg.text)) : null;
