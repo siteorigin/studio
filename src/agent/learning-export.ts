@@ -1284,7 +1284,7 @@ function exportRun(file: string, lines: Line[], ambiguous: boolean, schemas: Sch
       !trainingTaskFor(out.trajectory.meta.toolMode, out.trajectory.meta.trainingTask) ||
       codedChecks(out.trajectory).some((finding) => finding.severity === 'veto'))
   ) {
-    runFinding('invalid_handoff', asked?.no ?? lines[0].no, 'A labelled Help run must hand off once without generating an answer.');
+    runFinding('invalid_handoff', asked?.no ?? lines[0].no, 'A labeled Help run must hand off once without generating an answer.');
     out.runRejected = true;
     out.rejected.push(...out.examples.map((): RejectReason[] => ['invalid_handoff']));
     out.examples = [];

@@ -6,6 +6,12 @@ import { HELP_QUERY_MAX } from '@shared/help-docs/types';
 import type { EditorLocale } from '@shared/i18n/locales';
 import type { HelpService } from './service';
 
+/** The desktop needs no developer configuration. Tests must opt in to a local fixture. */
+export function helpServiceUrl(automated: boolean, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (automated) return env.SITEORIGIN_TEST_HELP_URL;
+  return env.SITEORIGIN_HELP_URL ?? 'https://mcp.siteorigin.com/v1/help';
+}
+
 interface HelpOptions {
   url?: string;
   automated?: boolean;

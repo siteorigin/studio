@@ -651,6 +651,8 @@ await helpServer.stop();
 
 step('Help > Studio Help is the same reader over an open project with AI off, which stays as it was');
 await setAi(false);
+// Turning AI off returns the open chat panel to Inspect after the settings dialog closes.
+await win.locator('.rail-right [data-rail="inspect"][aria-pressed="true"]').waitFor();
 await readHelp('a project', win.locator('.rail:not(.rail-right) [data-rail][aria-pressed="true"]'));
 
 step('Studio Help › Open WordPress import opens Import at WordPress in a project, focused, and chooses no file');

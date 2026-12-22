@@ -1,16 +1,16 @@
 import { dialog, net } from 'electron';
-import { createSiteOriginHelp } from '../help/online';
+import { createSiteOriginHelp, helpServiceUrl } from '../help/online';
 import { nativeText as t } from '../i18n';
 import { automated } from './launch';
 import { editorLocale } from './language';
 import { help } from './services';
 import { win } from './state';
 
-/** Only the separate development server has the provider key. An unset service leaves the reader available. */
+/** Only the separate development server has the provider key. */
 export const siteOriginHelp = createSiteOriginHelp({
   // The headless desktop answers consent only for an explicit loopback fixture.
   automated,
-  url: automated ? process.env.SITEORIGIN_TEST_HELP_URL : process.env.SITEORIGIN_HELP_URL,
+  url: helpServiceUrl(automated),
   manual: help,
   locale: () => editorLocale(),
   offline: () => !net.isOnline(),

@@ -4,7 +4,9 @@ Studio uses one unauthenticated HTTP request per question. The production servic
 
 ## Minimal integration
 
-Serve `POST /v1/help` over HTTPS. Set `SITEORIGIN_HELP_URL` in the Studio main process to the full endpoint URL once it is available. The client accepts a SiteOrigin domain over standard HTTPS or the development simulator on IPv4 loopback. An unconfigured build keeps Help local. No production hostname has been selected.
+Studio uses `POST https://mcp.siteorigin.com/v1/help`. Send one JSON object over HTTPS. Clients do not need an MCP session or a tool discovery step.
+
+The desktop uses that URL by default and asks the author before sending a question. The installed reader works while the service is unavailable. To override the endpoint, set `SITEORIGIN_HELP_URL` in the main process to a full SiteOrigin HTTPS URL or the development simulator on IPv4 loopback. Set it to an empty string to keep Help local. Automated runs ignore the public endpoint and accept only an explicit loopback fixture via `SITEORIGIN_TEST_HELP_URL`.
 
 The request is UTF-8 JSON. There is no API key, session, bearer token or cookie.
 

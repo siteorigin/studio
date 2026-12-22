@@ -4,7 +4,7 @@ import { readHelpSection } from '@shared/help-docs/reader';
 import { searchHelp } from '@shared/help-docs/search';
 import { HELP_UNAVAILABLE } from '@agent/help-tools';
 import { helpQuestion, helpReply } from '@shared/help-docs/online';
-import { createSiteOriginHelp } from '../../src/main/help/online';
+import { createSiteOriginHelp, helpServiceUrl } from '../../src/main/help/online';
 import { createResponder, fireworks, type Completion } from '../../scripts/online-help/answer';
 import { serveHelp } from '../../scripts/online-help/bridge';
 import { HELP } from './helpers/english-help';
@@ -53,8 +53,15 @@ function make(overrides: Partial<Parameters<typeof createSiteOriginHelp>[0]> = {
 }
 
 describe('Studio Help network boundary', () => {
+  it('keeps an explicit local override and isolates automated runs from the desktop endpoint', () => {
+    expect(helpServiceUrl(false, { SITEORIGIN_HELP_URL: '' })).toBe('');
+    expect(helpServiceUrl(false, { SITEORIGIN_HELP_URL: url })).toBe(url);
+    expect(helpServiceUrl(true, {})).toBeUndefined();
+    expect(helpServiceUrl(true, { SITEORIGIN_HELP_URL: url })).toBeUndefined();
+    expect(helpServiceUrl(true, { SITEORIGIN_TEST_HELP_URL: url })).toBe(url);
+  });
   it('allows automated approvals only for a loopback service', async () => {
-    const remote = make({ url: 'https://help.siteorigin.com/v1/help', automated: true });
+    const remote = make({ url: helpServiceUrl(false, {}), automated: true });
     expect((await remote.ask()).answer).toContain('Online Help is unavailable');
     expect(remote.confirm).not.toHaveBeenCalled();
     expect(remote.send).not.toHaveBeenCalled();
@@ -133,10 +140,12 @@ describe('Studio Help network boundary', () => {
     expect(confirm).not.toHaveBeenCalled();
   });
   it('only sends the approved message to the configured service and uses no default credentials', async () => {
-    const { ask, send, confirm } = make({ url: 'https://help.siteorigin.com/v1/help' });
+    const url = new URL('/v1/help', contract.servers[0].url);
+    expect(url.href).toBe('https://mcp.siteorigin.com/v1/help');
+    const { ask, send, confirm } = make({ url: helpServiceUrl(false, {}) });
     await ask();
     expect(confirm).toHaveBeenCalledWith(input, false, signal);
-    expect(send).toHaveBeenCalledWith(expect.any(URL), expect.objectContaining({ headers: { 'content-type': 'application/json' } }));
+    expect(send).toHaveBeenCalledWith(url, expect.objectContaining({ headers: { 'content-type': 'application/json' } }));
   });
   it('uses offline links on decline and makes no network request after going offline or stopping', async () => {
     const local = make({ confirm: async () => false });
