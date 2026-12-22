@@ -13,7 +13,7 @@ You can add a shop later and keep the pages you already have. Choose a starter f
 Sample products let you try a layout. For live checkout, open **Site settings** and choose **Shopify store**
 to connect your own store. For a single offer you can put a payment link from your provider on a button.
 
-## Connect a Shopify store {#connect}
+## Add a shop later by connecting a Shopify store {#connect}
 
 You can add a Shopify shop to an existing project even if you started without a shop design.
 On the computer hosting the project, open it for editing and leave Content mode.

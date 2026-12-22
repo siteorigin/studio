@@ -3,6 +3,10 @@
 This folder holds the articles Studio Help is built from. Each locale has a folder (`en/` first: every article is
 written in English, and other locales translate it). Engineering notes live in `docs/` and are not part of Help.
 
+The installed reader and the [documentation question service](../docs/documentation-question-api.md)
+share these articles. Edit the source here. The service can pull a revision and index the articles
+by ID, title and summary. Keep section IDs stable so citations can open the installed manual.
+
 The format is checked by `src/shared/help-docs/` (`readHelpCorpus`), and anything it reports is named with its file,
 line and column. Every build of the app compiles this folder into `out/main/help/` (`scripts/help-build.ts`) and fails
 on any problem; `npm run help:check` runs the same check on its own ([AUTHORING.md](AUTHORING.md) has the steps).

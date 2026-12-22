@@ -10,6 +10,8 @@ const { WORK, SHOTS, cleanup } = scratch('ai-on-device');
 const server = await new MockOpenAIServer().start();
 const { app, win, errors } = await launchDevice(WORK, {
   SITEORIGIN_TEST_DEVICE: '1',
+  // A developer's normal Help endpoint must be ignored during automated runs.
+  SITEORIGIN_HELP_URL: server.baseURL + '/help',
   SITEORIGIN_HOSTED_AI_URL: new URL(server.baseURL).origin
 }).catch(async (error) => {
   await server.stop();
@@ -43,7 +45,7 @@ try {
             else
               yield {
                 type: 'done',
-                text: tool === 'read_builder_help' ? 'Open Site styles to change the shared colors.' : 'I updated the heading.',
+                text: 'I updated the heading.',
                 stopReason: 'end',
                 toolCalls: []
               };
@@ -113,8 +115,8 @@ try {
   await win.screenshot({ path: join(SHOTS, 'on-device.png') });
   await win.locator('.msg-ai').last().getByRole('button', { name: 'Undo all', exact: true }).click();
   await eventually(async () => assert.deepEqual(await snapshot(), renamed));
-  step('a question about shared colors reads only the relevant SiteOrigin Studio guidance on the device');
-  await install('local-2b', 'read_builder_help', { topic: 'themes_and_styles' });
+  step('without a test endpoint, a Help handoff ends in one generation with local manual access');
+  await install('local-2b', 'ask_siteorigin_help', {});
   await win.getByRole('button', { name: /^What your next message does: Edit/ }).click();
   await win.getByRole('menuitemradio', { name: /^Ask/ }).click();
   const help = await send('Where do I change the shared colors in this theme?');
@@ -131,15 +133,16 @@ try {
     )
     .waitFor();
   const [question, followup] = await app.evaluate(() => globalThis.studentRequests);
-  assert.ok(question.tools.some((t) => t.function.name === 'read_builder_help'));
+  assert.ok(question.tools.some((t) => t.function.name === 'ask_siteorigin_help'));
   assert.ok(!question.tools.some((t) => /^(update_|set_|apply_|style_|upsert_)/.test(t.function.name)));
   assert.doesNotMatch(question.messages[0].content, /Create a redesigned copy/);
-  const answer = followup.messages.at(-1);
-  assert.equal(answer.name, 'read_builder_help');
-  assert.match(answer.content, /Site styles/);
-  assert.match(answer.content, /Foundation/);
+  assert.equal(followup, undefined, 'Help needs no second generation');
+  assert.match(help.summary, /Online Help is unavailable/);
+  assert.match(help.summary, /Studio Help from the Help menu/);
+  assert.equal((await messages()).at(-1).activities.filter((a) => a.tool === 'ask_siteorigin_help' && a.status === 'done').length, 1);
   assert.equal(server.requests.length, 0);
   assert.deepEqual(await snapshot(), renamed);
+  await win.locator('.msg-ai').last().getByText('SiteOrigin Help, site unchanged', { exact: true }).waitFor();
   // The menu can close with the pointer on Start fresh. Its tip must leave the composer usable.
   const askMode = win.getByRole('button', { name: /^What your next message does: Ask/ });
   await win.getByRole('button', { name: 'Start fresh', exact: true }).hover();
@@ -149,6 +152,9 @@ try {
   const modeBounds = await askMode.boundingBox();
   assert.ok(tipBounds && modeBounds && tipBounds.y + tipBounds.height <= modeBounds.y, 'Start fresh tip covers Ask');
   await win.screenshot({ path: join(SHOTS, 'on-device-ask.png') });
+  await win.keyboard.press('Escape');
+  await freshTip.waitFor({ state: 'hidden' });
+  await win.screenshot({ path: join(SHOTS, 'on-device-help.png'), animations: 'disabled' });
   await askMode.click();
   await win.getByRole('menuitemradio', { name: /^Edit/ }).click();
   step('pin this chat to the loaded weights, then change the load without sending the draft elsewhere');

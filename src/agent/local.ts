@@ -651,8 +651,7 @@ export class LocalAdapter implements AgentModelAdapter {
     return steps.join(' ');
   }
 
-  /** `edits`: the request may change the site, so a Help read in it may leave a change to make (#5810, finishHint). */
-  private messages(items: CanonicalItem[], constrained: boolean, tools: ToolDefinition[], edits = false): ChatMessage[] {
+  private messages(items: CanonicalItem[], constrained: boolean, edits = false): ChatMessage[] {
     const out: ChatMessage[] = [];
     // Pictures the native tool results just read carry, sent once the whole batch of results is in: a tool message
     // takes text alone, and nothing may come between a call's results.
@@ -717,7 +716,7 @@ export class LocalAdapter implements AgentModelAdapter {
         // A picture goes only to a model that takes them, whoever put it in the request (#3864).
         const picture = it.image && this.vision ? imagePart(it.image) : null;
         if (constrained) {
-          const text = `${it.isError ? 'Error from' : 'Result of'} ${it.name}:\n${it.content}${it === items.at(-1) ? finishHint(it, tools, edits) : ''}`;
+          const text = `${it.isError ? 'Error from' : 'Result of'} ${it.name}:\n${it.content}${it === items.at(-1) ? finishHint(it, edits) : ''}`;
           out.push({ role: 'user', content: picture ? [{ type: 'text', text }, picture] : text });
         } else {
           out.push({ role: 'tool', tool_call_id: it.callId, name: it.name, content: it.content });
@@ -748,7 +747,7 @@ export class LocalAdapter implements AgentModelAdapter {
       model: req.model,
       messages: alternate([
         ...(system ? [{ role: 'system' as const, content: system }] : []),
-        ...this.messages(req.items, constrained, req.tools, !!req.edits),
+        ...this.messages(req.items, constrained, req.edits),
         ...corrections
       ]),
       max_tokens: Math.min(req.maxOutputTokens, this.profile.maxOutput, replyCap),

@@ -3,7 +3,8 @@ import { teacherCapabilities } from '@agent/teacher';
 import { openStartupTeacher, welcomeTeacher, type StartupTeaching } from './startup-teacher';
 import type { DesignInventory, RecommendedDesign } from '@catalogue/design-inventory';
 import { dropPicture, dropPictures, estimateRequestTokens, MIN_OUTPUT_TOKENS } from '@agent/budget';
-import { citeHelp, READ_HELP, SEARCH_HELP } from '@agent/help-tools';
+import { ASK_HELP, type HelpAnswer, type SiteOriginHelp } from '@agent/help-tools';
+import { startupHelpTool } from './startup-help-tools';
 import { serializeResult, toolError, type ToolOutcome, type UnrevisedResult } from '@agent/result';
 import {
   runStartupDesignTool,
@@ -29,7 +30,6 @@ import {
   type StartupChatToolStep,
   type StartupChatUserMessage
 } from '@shared/startup-chat';
-import type { HelpSource } from '@shared/help-docs/ref';
 import type { StartupBrief } from '@shared/startup-brief';
 import { MAX_REPLAYED_ANSWER, remoteServerHost } from '@shared/turn-model';
 import { withoutDescriptions } from '@agent/wire-schema';
@@ -40,7 +40,7 @@ import { FIND_PROJECTS, startupProjectTool } from './startup-project-tool';
  * The startup chat (#5337): a conversation on the Welcome screen, with no project open, that helps an author choose a
  * design to start from (#5334). It is not the editor's chat: no Orchestrator, no project, nothing on disk. One run at a
  * time streams a model's answer, runs the startup design tools (#5335) and any tools registered for it, and ends with
- * the answer, the designs it recommends, the Studio Help sections it read (#5814) and the recent projects it found
+ * the answer, the designs it recommends, the Studio Help sections returned with a reply (#5814) and the recent projects it found
  * (#6720), with the one the author asked to open, as `StartupChatEvent`s. The
  * answered exchanges stay in memory while the app runs, and each run sends the latest of them again.
  *
@@ -74,6 +74,7 @@ export interface StartupChatDeps extends StartupModelDeps {
   emit(event: StartupChatEvent): void;
   /** Tools to offer beside the startup design tools. */
   tools?: readonly StartupChatTool[];
+  help?: SiteOriginHelp;
   newId?(): string;
 }
 
@@ -137,6 +138,8 @@ export type StartupChat = ReturnType<typeof createStartupChat>;
 export function createStartupChat(deps: StartupChatDeps) {
   const extra = new Map<string, StartupChatTool>();
   let messages: StartupChatMessage[] = [];
+  // Service replies are for the reader. Only replay what the assistant itself said.
+  const beforeHelp = new WeakMap<StartupChatAssistantMessage, string>();
   /**
    * When the conversation began: the time its searches work out the Hot order at (#5675), so a search read on across
    * answers never repeats or skips a design because a theme's lift faded in between. Taken again by a run with nothing
@@ -162,7 +165,7 @@ export function createStartupChat(deps: StartupChatDeps) {
 
   function register(tool: StartupChatTool): () => void {
     const name = tool.definition.name;
-    if ((STARTUP_DESIGN_TOOLS as string[]).includes(name) || extra.has(name))
+    if (name === ASK_HELP || (STARTUP_DESIGN_TOOLS as string[]).includes(name) || extra.has(name))
       throw new Error(`A startup chat tool is already called ${name}.`);
     // A registration of its own, so its way out never takes away a later one, of the same tool too.
     const entry: StartupChatTool = { ...tool };
@@ -302,6 +305,9 @@ export function createStartupChat(deps: StartupChatDeps) {
     if (teaching) offered.set(FIND_PROJECTS, startupProjectTool({ projects: teaching.projects ?? (async () => []) }));
     else
       for (const [name, tool] of extra) if ((!finder || name === FIND_PROJECTS) && (!tool.vision || model.vision)) offered.set(name, tool);
+    // A teacher records the handoff only. No question leaves its isolated fixture.
+    const help = teaching ? async () => ({ answer: 'Referred to SiteOrigin Help.', sources: [] }) : deps.help;
+    if (help) offered.set(ASK_HELP, startupHelpTool(help, run.user.text, signal));
     const defined = [...startupDesignToolDefinitions(), ...[...offered.values()].flatMap((t) => (t ? [t.definition] : []))];
     // A model on the minimal prompt profile is sent its tools' parameters without their descriptions (#5499), as the
     // editor's chat sends them; each tool keeps its own description here, which the welcome chat's prompt leans on.
@@ -335,9 +341,7 @@ export function createStartupChat(deps: StartupChatDeps) {
     let recommendations: RecommendedDesign[] = [];
     // The brief given with them: a later recommendation replaces both, so a card never carries another answer's brief.
     let brief: StartupBrief | undefined;
-    /** The Studio Help sections read in this run, and those read before the last words it said, which its answer cites. */
-    let helpSources: HelpSource[] = [];
-    let cited: HelpSource[] = [];
+    let helpAnswer: HelpAnswer | undefined;
     /** The projects the last lookup by name found (#6720), and the one the author asked to open, if any. */
     let projects: { found: StartupChatProject[]; open?: StartupChatProject } | undefined;
     let calls = 0;
@@ -349,13 +353,14 @@ export function createStartupChat(deps: StartupChatDeps) {
       const message: StartupChatAssistantMessage = {
         role: 'assistant',
         runId: run.id,
-        text: said.join('\n\n'),
+        text: [...said, helpAnswer?.answer].filter(Boolean).join('\n\n'),
         model,
         recommendations: structuredClone(recommendations),
         ...(recommendations.length && brief ? { brief: { ...brief } } : {}),
-        ...(cited.length ? { helpSources: structuredClone(cited) } : {}),
+        ...(helpAnswer?.sources.length ? { helpSources: structuredClone(helpAnswer.sources) } : {}),
         ...(projects ? { projects: structuredClone(projects.found) } : {})
       };
+      if (helpAnswer) beforeHelp.set(message, said.join('\n\n') || 'Studio handled the Help request separately.');
       run.incomplete = !finished;
       messages = [...messages, run.user, message];
       // Only an answer the model finished opens what it was asked to: one cut short may not have settled on it yet.
@@ -402,9 +407,7 @@ export function createStartupChat(deps: StartupChatDeps) {
     const reserveCard = () =>
       hasMatches &&
       !recommendations.length &&
-      run.tools.every(
-        (t) => offered.get(t.name) === null || t.name === 'view_design_cover' || t.name === SEARCH_HELP || t.name === READ_HELP
-      );
+      run.tools.every((t) => offered.get(t.name) === null || t.name === 'view_design_cover' || t.name === ASK_HELP);
     let lastStep = MAX_MODEL_STEPS;
     for (let step = 1; step <= lastStep; step++) {
       const comparing = !recommendations.length && run.tools.some((t) => t.name === 'search_designs');
@@ -414,7 +417,7 @@ export function createStartupChat(deps: StartupChatDeps) {
       const remaining = MAX_TOOL_CALLS - calls;
       const inspected = run.tools.some((t) => t.name === 'read_design' && t.status === 'done');
       // Leave room for an outstanding Help lookup until the last slot.
-      const withHelp = run.tools.some((t) => t.name === SEARCH_HELP || t.name === READ_HELP);
+      const withHelp = run.tools.some((t) => t.name === ASK_HELP);
       // Many small searches can exhaust the available turns before the call budget.
       // The next reply after the last comparison turn has no tools at all.
       const lastComparison = lastStep > MAX_MODEL_STEPS && step === lastStep - 1;
@@ -502,7 +505,6 @@ export function createStartupChat(deps: StartupChatDeps) {
       // A constrained model's text beside a call is the call's status, never part of the answer.
       if (done.text.trim() && !(constrained && done.toolCalls.length)) {
         said.push(done.text.trim());
-        cited = helpSources;
       }
       if (!done.toolCalls.length) return answer(true);
       // A reply that names one call ID twice can't be answered (each result answers its call by ID), nor kept.
@@ -536,7 +538,7 @@ export function createStartupChat(deps: StartupChatDeps) {
           recommendations = outcome.recommendations;
           brief = outcome.startupBrief;
         }
-        helpSources = citeHelp(helpSources, outcome);
+        if (outcome.ok && outcome.helpAnswer) helpAnswer = outcome.helpAnswer;
         if (outcome.ok && outcome.foundProjects) projects = outcome.foundProjects;
         // Any later look through the projects, a list or one that failed, leaves nothing to open from an earlier one: the
         // model may have gone on to doubt it.
@@ -560,6 +562,12 @@ export function createStartupChat(deps: StartupChatDeps) {
         });
         entry.status = outcome.ok ? 'done' : 'failed';
         emit(run, { type: 'tool', step: { ...entry } });
+      }
+      // A model can repeat the same handoff in parallel. There is one service response,
+      // and no reason to ask it to invent a second answer. Mixed tasks still finish normally.
+      if (helpAnswer && !hasMatches && !recommendations.length && !projects && done.toolCalls.every((call) => call.name === ASK_HELP)) {
+        said.length = 0;
+        return answer(true);
       }
     }
     // Out of steps: the designs already recommended are still the author's, with whatever the model said.
@@ -603,7 +611,7 @@ export function createStartupChat(deps: StartupChatDeps) {
       if (user.role !== 'user' || answer.role !== 'assistant') continue;
       pairs.push([
         { kind: 'user', text: user.text },
-        { kind: 'assistant', text: replayedAnswer(answer), toolCalls: [] }
+        { kind: 'assistant', text: replayedAnswer(answer, beforeHelp.get(answer)), toolCalls: [] }
       ]);
     }
     let from = Math.max(0, pairs.length - REPLAYED_EXCHANGES);
@@ -660,7 +668,6 @@ export function createStartupChat(deps: StartupChatDeps) {
   };
 }
 
-/** An outcome as a result with no project behind it: the same fields, with no revision. */
 /** Two names for one model: the same provider and model, on the same server. */
 function sameModel(a: StartupChatModel, b: StartupChatModel): boolean {
   return modelKey(a) === modelKey(b);
@@ -677,8 +684,8 @@ function unrevised(outcome: ToolOutcome): UnrevisedResult {
 }
 
 /** Preserve card order for follow-ups like “the second one”. Never send project paths. */
-function replayedAnswer(m: StartupChatAssistantMessage): string {
-  let text = m.text.length > MAX_REPLAYED_ANSWER ? `${m.text.slice(0, MAX_REPLAYED_ANSWER)}…` : m.text;
+function replayedAnswer(m: StartupChatAssistantMessage, content = m.text): string {
+  let text = content.length > MAX_REPLAYED_ANSWER ? `${content.slice(0, MAX_REPLAYED_ANSWER)}…` : content;
   if (m.projects?.length) {
     const names = m.projects
       .slice(0, 12)

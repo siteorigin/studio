@@ -159,9 +159,7 @@ export function refuseStartupMessage(view: StartupChatView, text: string, error:
 export const clearStartupEnded = (view: StartupChatView): StartupChatView => (view.ended ? { ...view, ended: null } : view);
 
 /** The editor's words for what the assistant does in Studio Help and among the recent projects: `t` of useI18n('welcome'). */
-type WelcomeText = (
-  key: `finder.help.${'searching' | 'searched' | 'reading' | 'read'}` | `finder.projects.${'searching' | 'searched'}`
-) => string;
+type WelcomeText = (key: `finder.help.${'asking' | 'asked'}` | `finder.projects.${'searching' | 'searched'}`) => string;
 
 /** What each startup tool does, as a step of the run says it: while it runs, and once it is done. */
 const TOOL_LABELS: Record<string, { running: string; done: string }> = {
@@ -173,8 +171,7 @@ const TOOL_LABELS: Record<string, { running: string; done: string }> = {
 function stepLabel(step: StartupChatToolStep, t: WelcomeText): string {
   const running = step.status === 'running';
   // The Studio Help tools (#5814, src/agent/help-tools.ts).
-  if (step.name === 'search_builder_help') return t(running ? 'finder.help.searching' : 'finder.help.searched');
-  if (step.name === 'read_builder_help') return t(running ? 'finder.help.reading' : 'finder.help.read');
+  if (step.name === 'ask_siteorigin_help') return t(running ? 'finder.help.asking' : 'finder.help.asked');
   // Welcome's recent projects (#6720, main/startup-project-tool.ts).
   if (step.name === 'find_projects') return t(running ? 'finder.projects.searching' : 'finder.projects.searched');
   const named = TOOL_LABELS[step.name] ?? { running: 'Using a tool', done: 'Used a tool' };

@@ -151,6 +151,7 @@ interface HarnessOptions {
   projectOpen?: () => boolean;
   teaching?: () => StartupTeaching | string | null;
   tools?: StartupChatTool[];
+  help?: import('@agent/help-tools').SiteOriginHelp;
   open?: StartupModelDeps['open'];
   localServer?: StartupModelDeps['localServer'];
   /** The designs on offer; Foundation alone, installed, when left out. */
@@ -191,6 +192,7 @@ function harness(o: HarnessOptions = {}) {
     inventory: async () => o.inventory ?? INVENTORY,
     emit: (e) => events.push(e),
     tools: o.tools,
+    help: o.help,
     newId: () => `run-${++ids}`
   });
   const ofRun = (runId: string) =>
@@ -848,18 +850,15 @@ describe('a startup chat run', () => {
     expect(last).toMatchObject({ type: 'answer', message: { recommendations: [{ kitId: 'business' }] } });
   });
   it('still reserves a card call for a design search mixed with Studio Help', async () => {
-    const help: StartupChatTool[] = ['search_builder_help', 'read_builder_help'].map((name) => ({
-      definition: { name, description: 'Studio Help.', parameters: { type: 'object' } },
-      run: () => ({ ok: true, content: { sections: [] } })
-    }));
+    const help = vi.fn(async () => ({ answer: 'Open Import.', sources: [] }));
     const read: [string, unknown] = ['read_design', { themeId: BUSINESS.themeId, kitId: BUSINESS.kitId }];
     const adapter = new FakeAdapter([
-      calls('', ['search_builder_help', {}], ['search_designs', {}]),
-      calls('', ['read_builder_help', {}], ...Array.from({ length: MAX_TOOL_CALLS - 3 }, () => read)),
+      calls('', ['ask_siteorigin_help', {}], ['search_designs', {}]),
+      calls('', ['ask_siteorigin_help', {}], ...Array.from({ length: MAX_TOOL_CALLS - 3 }, () => read)),
       calls('', ['recommend_designs', { designs: [BUSINESS], fewer: FEWER }]),
       said('Here.')
     ]);
-    const h = harness({ configured: adapter, tools: help });
+    const h = harness({ configured: adapter, help });
     const answer = await h.ended(await started(h.chat, 'Which site should I start with and how do I import posts?'));
     expect(adapter.requests[2].tools.map((t) => t.name)).toEqual(['recommend_designs']);
     expect(adapter.requests[3].tools).toEqual([]);
@@ -883,21 +882,19 @@ describe('a startup chat run', () => {
   });
 
   it('leaves the last call available for Help without a design match', async () => {
-    const help: StartupChatTool = {
-      definition: { name: 'read_builder_help', description: 'Studio Help.', parameters: { type: 'object' } },
-      run: () => ({ ok: true, content: { sections: [] } })
-    };
-    const read: [string, unknown] = ['read_builder_help', {}];
+    const help = vi.fn(async () => ({ answer: 'Open Import.', sources: [] }));
+    const read: [string, unknown] = ['ask_siteorigin_help', {}];
     const adapter = new FakeAdapter([
       calls('', ['search_designs', { query: 'qzxqzxqqzx' }], ...Array.from({ length: MAX_TOOL_CALLS - 2 }, () => read)),
-      calls('', read),
-      said('Here.')
+      calls('', read)
     ]);
-    const h = harness({ configured: adapter, tools: [help] });
-    await h.ended(await started(h.chat, 'Find a qzxqzxqqzx design and tell me how to import posts.'));
-    expect(adapter.requests[1].tools.map((t) => t.name)).toContain('read_builder_help');
-    expect(adapter.requests[2].items.at(-1)).toMatchObject({ kind: 'tool_result', name: 'read_builder_help' });
-    expect(adapter.requests[2].items.at(-1)).not.toHaveProperty('isError');
+    const h = harness({ configured: adapter, help });
+    const answer = await h.ended(await started(h.chat, 'Find a qzxqzxqqzx design and tell me how to import posts.'));
+    expect(adapter.requests[1].tools.map((t) => t.name)).toContain('ask_siteorigin_help');
+    expect(adapter.requests[1].items.at(-1)).toMatchObject({ kind: 'tool_result', name: 'ask_siteorigin_help' });
+    expect(adapter.requests[1].items.at(-1)).not.toHaveProperty('isError');
+    expect(answer).toMatchObject({ type: 'answer', message: { text: 'Open Import.' } });
+    expect(help).toHaveBeenCalledTimes(1);
   });
 
   it('stops browsing when comparison evidence is in and the last few calls are needed for cards', async () => {
@@ -1165,7 +1162,8 @@ describe('the model a startup chat run goes to', () => {
       expect(request.system.startsWith(THEME_FINDER_PROMPT)).toBe(true);
       expect(request.themeFinder).toBe(true);
       expect(request.system).toContain('find_projects');
-      expect(request.system).not.toMatch(/search_builder_help|other_tool/);
+      expect(request.system).toContain('ask_siteorigin_help');
+      expect(request.system).not.toContain('other_tool');
       expect(request.stableSystem).toBe(THEME_FINDER_PROMPT.length);
     }
   });
@@ -1561,7 +1559,7 @@ describe('a startup chat request', () => {
         warn: () => {}
       });
       expect(recorder.teachesWelcome).toBe(true);
-      const h = recording([said('Test response')], recorder);
+      const h = recording([calls('', ['ask_siteorigin_help', {}])], recorder);
       expect((await h.ended(await started(h.chat, 'Test fixture'))).type).toBe('answer');
       await recorder.flush();
       const file = readdirSync(dir).find((name) => name.endsWith('.jsonl'))!;
@@ -1596,6 +1594,12 @@ describe('a startup chat request', () => {
     ]) {
       const jsonl = records.map((v) => JSON.stringify(v === user ? { ...v, trainingTask: label } : v));
       const data = exportTeacher([{ file: 'welcome.jsonl', jsonl }]);
+      if (label === 'welcome-help') {
+        expect(data.examples).toHaveLength(0);
+        expect(data.trajectories).toHaveLength(0);
+        expect(data.report.rejectedBy.invalid_handoff).toBe(1);
+        continue;
+      }
       expect(data.routerExamples).toHaveLength(0);
       expect(data.examples).toHaveLength(1);
       expect(data.trajectories).toHaveLength(1);
@@ -1698,7 +1702,7 @@ describe('a startup chat request', () => {
       expect(request.system).toContain('hasShop indicates sample storefront data');
       expect(request.system.startsWith(THEME_FINDER_PROMPT)).toBe(true);
       expect(request.stableSystem).toBe(THEME_FINDER_PROMPT.length);
-      expect(request.tools.map((tool) => tool.name)).toEqual([...STARTUP_DESIGN_TOOLS, 'find_projects']);
+      expect(request.tools.map((tool) => tool.name)).toEqual([...STARTUP_DESIGN_TOOLS, 'find_projects', 'ask_siteorigin_help']);
       expect(JSON.stringify(request.items)).not.toContain('<teacher_runbook>');
     }
     expect(adapter.requests[1].items).toContainEqual(
@@ -1717,7 +1721,9 @@ describe('a startup chat request', () => {
     expect(JSON.stringify(exported)).not.toContain('Private retry note');
     expect(JSON.stringify(exported)).not.toMatch(/<teacher_runbook>|hasShop indicates sample storefront data/);
     expect(exported.trajectories[0].messages[0].content).toBe(THEME_FINDER_PROMPT);
-    expect(exported.trajectories[0].tools.map((t) => t.function.name).sort()).toEqual([...STARTUP_DESIGN_TOOLS, 'find_projects'].sort());
+    expect(exported.trajectories[0].tools.map((t) => t.function.name).sort()).toEqual(
+      [...STARTUP_DESIGN_TOOLS, 'find_projects', 'ask_siteorigin_help'].sort()
+    );
     const detail = adapter.requests[2].items.find((item) => item.kind === 'tool_result' && item.name === 'read_design');
     if (detail?.kind !== 'tool_result') throw new Error('Missing design read');
     const { kit, theme } = JSON.parse(detail.content).design;

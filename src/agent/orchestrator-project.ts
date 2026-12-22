@@ -18,10 +18,7 @@ import type { CanonicalItem, ToolCall } from './types';
 import { untilStopped } from './validation';
 import type { RunAttempt } from './orchestrator-attempt';
 import { OFF_SITE_WRITES, mutatingCall, snapshotReadKey } from './orchestrator-prompts';
-import { READ_HELP, SEARCH_HELP } from './help-tools';
-
-/** Studio Help's two tools (#5810), which the run's own lookup answers. */
-export const HELP_TOOLS = new Set<string>([SEARCH_HELP, READ_HELP]);
+import { ASK_HELP } from './help-tools';
 
 /** How a History step a request took is named: its entry’s label, or how many it took. */
 export const steppedName = (s: { steps: number; label?: string }) => (s.label ? `"${s.label}"` : `${s.steps} changes`);
@@ -275,11 +272,9 @@ export function learnResult(attempt: RunAttempt, call: ToolCall, outcome: Result
 export function readKey(attempt: RunAttempt, call: ToolCall): string | null {
   const { session, ask, startRevision } = attempt;
 
-  // An edit that asks how to do something (#5810) repeats its Help no more than a question does; its project topics
-  // read the site as it is now, so are known by the revision they read.
   return ask
     ? snapshotReadKey(call.name, decodedArguments(call), startRevision, session.revision)
-    : attempt.helpAsked && HELP_TOOLS.has(call.name)
+    : attempt.helpAsked && call.name === ASK_HELP
       ? snapshotReadKey(call.name, decodedArguments(call), session.revision, session.revision)
       : null;
 }

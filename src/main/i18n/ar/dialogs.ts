@@ -3,6 +3,15 @@ import type { Translation } from '@shared/i18n/types';
 
 /** The main process's own native dialogs, in Arabic. */
 export default {
+  'help.send': 'إرسال السؤال',
+  'help.local': 'هل تريد إرسال هذا السؤال إلى مساعدة SiteOrigin عبر Fireworks؟',
+  'help.online': 'هل تريد إرسال هذا السؤال إلى مساعدة SiteOrigin عبر الإنترنت؟',
+  'help.detail': 'سيُرسل السؤال أعلاه فقط. تأكد من خلوّه من المعلومات الخاصة قبل إرساله.',
+  'help.keep': 'إبقاء السؤال على الجهاز',
+  'help.unavailable': 'المساعدة عبر الإنترنت غير متاحة. افتح مساعدة Studio من قائمة المساعدة للبحث في الدليل على هذا الجهاز.',
+  'help.limit': 'بلغت مساعدة SiteOrigin الحد الأقصى للطلبات. حاول لاحقًا أو ابحث في مساعدة Studio على هذا الجهاز.',
+  'help.shorten': 'جرّب سؤالًا أقصر أو افتح مساعدة Studio من قائمة المساعدة. لم يُرسل شيء إلى المساعدة عبر الإنترنت.',
+  'help.declined': 'لم يُرسل شيء إلى المساعدة عبر الإنترنت. افتح مساعدة Studio من قائمة المساعدة للبحث في الدليل على هذا الجهاز.',
   ok: 'حسنًا',
   'notResponding.message': 'SiteOrigin Studio لا يستجيب',
   'notResponding.detail': 'ربما لم يُحفظ بعدُ تغيير كنت تكتبه. انتظره، أو غادر من دونه.',

@@ -56,17 +56,10 @@ export function finishNavigation(
   let opened: string | undefined;
   let placementOnly = !!appearance;
   let locatedStyle = false;
-  let sawControls = readHelp;
   let rounds = 0;
   for (const reads of recentReads(items)) {
     rounds++;
     for (const { name, args, result, receipt } of reads) {
-      if (name === 'read_builder_help' && placementOnly) {
-        if (result.isError || receipt.topic !== 'themes_and_styles' || args.topic !== receipt.topic) return false;
-        sawControls = true;
-        repeatedView = false;
-        continue;
-      }
       if (name !== 'open_in_editor' && name !== 'locate_field' && name !== 'inspect_element') return false;
       if (appearance && placementOnly) {
         const target = args.target;
@@ -89,25 +82,9 @@ export function finishNavigation(
         opened = key;
       }
     }
-    if (placementOnly && locatedStyle && (sawControls || rounds === 2)) return true;
+    if (placementOnly && locatedStyle && (readHelp || rounds === 2)) return true;
     if (rounds === 3 && (repeatedView || placementOnly)) return true;
     if (rounds === (readHelp ? 5 : 8)) return true;
-  }
-  return false;
-}
-
-/** Topic answers are complete. Visiting the built-in topics one by one is
- * different from paging through one Help article or searching for another. */
-export function browsingTopics(items: readonly CanonicalItem[]): boolean {
-  let rounds = 0;
-  for (const reads of recentReads(items)) {
-    if (
-      !reads.every(
-        ({ name, args, receipt }) => name === 'read_builder_help' && receipt.ok && !!receipt.topic && args.topic === receipt.topic
-      )
-    )
-      return false;
-    if (++rounds === 4) return true;
   }
   return false;
 }

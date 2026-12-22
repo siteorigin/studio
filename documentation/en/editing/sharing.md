@@ -43,8 +43,16 @@ A **Viewer** can leave pinned notes when you allow them. The **Copy editor** rol
 
 Editing guests can create and edit local collection drafts. Only the host can change published entries or publish the site. The session ends when you end it, close the project or reach the time limit. Ending it leaves the edits in place.
 
+Copy editors can also edit the search title and description of pages and drafts. On a page, they can change a link’s wording and must keep its destination. Inside a local draft entry they can change the body, including its pictures and links.
+
+Collaborators can change sections, the shared header and footer and site styles. They can resolve or delete pinned notes. AI access starts off. If you enable it for a Collaborator, their questions and edits run on your computer with your AI provider. You can limit the number of requests. Viewers and Copy editors have no AI access during the session.
+
+The host controls membership, roles and AI access. Only the host can export, publish, manage versions and history, edit code, change the brief or site settings, add fonts and capture client review editions.
+
 ## Send a client review sheet {#sheet}
 
 Open **Share**, choose **Client review**, then **Choose review pages…**. Capture the pages and widths you need. On the captured edition choose **Save as one file**. Send the HTML file to your reviewer. They can open it offline in a browser.
 
-The sheet shows still pictures. Links and forms in the pictures are inactive. Ask the reviewer to send comments separately with the edition ID so you know which version they saw.
+Capturing an edition keeps it in the project. Saving the file is a separate step. If the assistant captured the edition, you can choose **Save HTML review sheet…** on its chat card.
+
+The sheet shows still pictures, page titles and addresses, and text where captured. Links, menus and forms in the pictures are inactive. The sheet stays as captured and has no commenting or markup controls. Ask the reviewer to send comments separately with the edition ID so you know which version they saw. Studio cannot import those comments or sync them back.

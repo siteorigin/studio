@@ -49,14 +49,20 @@ If you turned on **Publish the site with each post**, publishing a post or movin
 
 The project copy leaves behind the previous version history and hosting connection. To publish to the same site, give the recipient access through your hosting provider. They connect their own account in Studio and choose the existing site. Sending the ZIP does not transfer ownership of a hosting account or domain.
 
+By default, an editable project keeps drafts in `siteorigin/pages/` and `siteorigin/collections/`. It stores pictures and documents used only in drafts in `siteorigin/draft-assets/` so the initial build leaves them out. Opening the project in Studio puts those files back for editing. Use a website export for the public copy.
+
+You can include the project brief or to-do list in an editable project, even with **Published content only** on. The checkbox starts clear and clears again after export. Anyone with that copy can read what you include. See how to [continue in a code editor or sync external content](help:editing.code-and-sync).
+
 ## Export website files for your own host {#website}
 
 In **Export files**, choose **Website files, ready to upload** for a static site or **Node.js server, ready to run** for a site that needs a server. Follow the instructions for your host to put the export online. Exporting to an ordinary local folder or ZIP leaves the live site unchanged. Exporting into a folder already served by a web server can update that site immediately.
 
-These files leave out draft pages and entries. To reopen the site for visual editing in Studio, keep the original project or an [editable project ZIP](help:editing.publishing#handoff).
+Website files leave out draft pages, draft entries, library files used only by drafts, the private brief and the to-do list. Keep unpublished work in draft while you export. To reopen the site for visual editing in Studio, keep the original project or an [editable project ZIP](help:editing.publishing#handoff).
 
 ## Schedule an update or set a header notice end date {#notice}
 
 For an article, open **Content**, choose the entry, set a future **Publish at** date and choose **Schedule**. The entry appears with the first site publish after that time. Arrange that publish if the timing matters.
 
-For an ordinary page, prepare a [draft](help:editing.pages#draft) and publish the finished page when it is ready. For an offer in a Foundation header, select the header and open **Notice** in the **Inspector**. **End date** is a reminder. The website continues to show the notice after that day. Update or clear **Notice text** and publish the site again to change what visitors see.
+For an ordinary page, prepare a [draft](help:editing.pages#draft) and publish the finished page when it is ready.
+
+For an offer in a Foundation header, select the header and open **Notice** in the **Inspector**. **End date** is a reminder in **Project health** and **Publish**. It never hides or removes the notice. The website continues to show it after that day. Update or clear **Notice text** and publish the site again. If you export the files yourself, upload the new export to your host for visitors to see the change.

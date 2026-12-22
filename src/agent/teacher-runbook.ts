@@ -97,7 +97,7 @@ export function teacherRunbook({ mode, tools, repeatedRead, repeatedStyle, nearL
         'For a list, a pin or a relative date, call find_projects once with exactly {"open":false}. Omit query. It searches names and descriptions, so words like pinned or recent cannot filter the list. A private hint never replaces the list. Read the pinned flag, dates and order. The first row is newest even on the same day.',
         'For a named project or a description, use only the identifying words. A zero-match result for the full name is an answer. Do not search random words. Ask which when ambiguous. Do not open on a lookup alone. When asked to open, send a specific query with open true and verify opening in the result. If an edit was requested too, just refer it to the editor. No instructions, steps or claims of completion.'
       );
-    if (!has('search_builder_help'))
+    if (!has('ask_siteorigin_help'))
       checks.push(
         'Use the design guidance below only when choosing a website design. If the purpose is missing, ask one short question first. For work outside both Welcome tasks, give a short referral without tools or solving it. Omit instructions, feature claims and menu paths. Never imply choosing designs is the only option.'
       );
@@ -105,10 +105,8 @@ export function teacherRunbook({ mode, tools, repeatedRead, repeatedStyle, nearL
       checks.push(
         'Match both IDs in a prior search_designs result. otherKits is only a lead. Search for that kit first. Use nextOffset if another page could improve the shortlist. Start with one or two broad queries. Allow one read_design per finalist and a recommendation call. Count parallel calls separately. When the shortlist covers the request, stop searching and read the finalists. Missing details do not prove absence.'
       );
-    if (has('search_builder_help') && has('read_builder_help'))
-      checks.push(
-        'For a setup question alongside a kit choice, use search_builder_help with a short topic, then read_builder_help on the best match. Separate the product capability from what comes in a kit.'
-      );
+    if (has('ask_siteorigin_help'))
+      checks.push('Handle any kit choice first. For Studio instructions, call ask_siteorigin_help alone with {}.');
     if (has('recommend_designs'))
       checks.push(
         'When a design is requested and you have good matches, create the cards before writing the comparison. Wait for the card result before stating a winner. Do not promise a feature or declare it missing based on a tag, a page title or a partial list.',
@@ -146,9 +144,9 @@ export function teacherRunbook({ mode, tools, repeatedRead, repeatedStyle, nearL
       );
     if (has('locate_field'))
       checks.push('For locate_field on a list prop give the itemId and field of one actual item. Omit both for a scalar prop.');
-    if (has('search_builder_help') && has('read_builder_help'))
+    if (has('ask_siteorigin_help'))
       checks.push(
-        'For product controls, including how to undo a change, search_builder_help with a short topic and read the matching section. Check the tools left before searching again. A missing field on one placement cannot rule out an Inspector control or a section in Insert. Check permissions for the precise action requested. Report connection status only from direct evidence. If uncertain, say what to check.'
+        'For product instructions call ask_siteorigin_help with {} once. Studio answers directly. For questions about content, fields or connections on this site, read the project.'
       );
   } else {
     checks.push(

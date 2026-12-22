@@ -3,7 +3,7 @@
  */
 import { UPSERT_BLOCKS_BRIEF, UPSERT_BLOCKS_DESCRIPTION, UPSERT_BRIEF, UPSERT_DESCRIPTION } from './macros';
 import { BRAND_BRIEF, BRAND_DESCRIPTION } from './brand';
-import { helpToolDefinitions } from './help-tools';
+import { HELP_DESCRIPTION } from './help-tools';
 import {
   DELETE_PAGE_BRIEF,
   DELETE_PAGE_DESCRIPTION,
@@ -119,10 +119,7 @@ const CONTRACT_READ =
   'Project designs use definitionId (proj.*), themes use componentId. For section, offset or placement set structure: true. Read one component at a time with structure. For local styles use placement (node ID) without section or offset.';
 
 export const DESCRIPTIONS: Record<ToolName, string> = {
-  read_builder_help:
-    'Look up how SiteOrigin Studio works. Read one topic before giving product instructions. Sharing includes live sessions and client reviews. Exports includes drafts and private notes.',
-  // The run's own definitions are helpToolDefinitions' (helpTools): this is the same words, for the record of every tool.
-  search_builder_help: helpToolDefinitions()[0].description,
+  ask_siteorigin_help: HELP_DESCRIPTION,
   read_project:
     'Revision, sample page IDs and routes, shared header and footer, project components and Shopify configuration when available. Add tokens or installed components. Read one section alone for ["catalogue"] (theme index), pageIndex (all pages or filter by pageQuery), tasks, redirects, icons, siteCode (before replacing head code or CSS) or visitorText by language. Read pageLayouts, patterns or styleVariations alone for theme IDs. For those IDs, tokens, pageIndex, redirects and tasks, read one section with offset from nextOffset.',
   read_page:
@@ -255,7 +252,6 @@ export const DESCRIPTIONS: Record<ToolName, string> = {
  * the name and signature say it all. A tool missing here keeps its description.
  */
 export const BRIEFS: Partial<Record<ToolName, string>> = {
-  read_builder_help: 'How SiteOrigin Studio works. Use sharing for live sessions and reviews, exports for drafts and privacy.',
   read_project:
     'Revision, page IDs, shell, components. Read ["catalogue"] alone. pageQuery filters pageIndex. Use offset=nextOffset for lists, tokens, pageIndex, redirects and tasks.',
   read_page: 'Its sections with props (and list item IDs), variants, styles and nested content.',

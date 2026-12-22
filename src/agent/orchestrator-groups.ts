@@ -435,7 +435,7 @@ function buildTools(attempt: RunAttempt, open: (g: ToolGroup) => boolean): RunTo
             attachedFiles: attachedFiles.size > 0,
             ...(webPages?.named() ? { webPages: true } : {}),
             // Studio Help (#5810) for every question, and beside an edit's tools for one that asks how to do something.
-            ...(deps.help && (ask || attempt.helpAsked) ? { help: true } : {}),
+            ...(deps.help && !attempt.delegation && (ask || attempt.helpAsked) ? { help: true } : {}),
             ask,
             focused: attempt.onlyFocused,
             page:

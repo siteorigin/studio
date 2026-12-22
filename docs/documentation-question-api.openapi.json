@@ -1,0 +1,90 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "SiteOrigin Studio documentation questions", "version": "1.0.0" },
+  "servers": [{ "url": "https://mcp.siteorigin.com", "description": "SiteOrigin Help service" }],
+  "security": [],
+  "paths": {
+    "/v1/help": {
+      "post": {
+        "operationId": "askSiteOriginHelp",
+        "summary": "Answer one question from the Studio manual",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/Question" },
+              "example": { "question": "How do I import WordPress posts?" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Plain text answer with optional manual references",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Answer" },
+                "example": { "response": "Open the Posts panel and choose Import…." }
+              }
+            }
+          },
+          "400": { "description": "Invalid request" },
+          "413": { "description": "Body exceeds 16 KiB" },
+          "415": { "description": "Expected application/json" },
+          "429": {
+            "description": "Rate limited",
+            "headers": {
+              "Retry-After": {
+                "description": "Delay in seconds or an HTTP date",
+                "schema": { "type": "string" },
+                "example": "60"
+              }
+            }
+          },
+          "5XX": { "description": "Service unavailable" }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Question": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["question"],
+        "properties": {
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048,
+            "pattern": "\\S",
+            "description": "Trimmed text, at most 2,048 UTF-16 code units."
+          }
+        }
+      },
+      "Answer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["response"],
+        "properties": {
+          "response": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "pattern": "\\S",
+            "description": "Plain text without URLs or markup. At most 4,000 UTF-16 code units."
+          },
+          "sources": {
+            "type": "array",
+            "maxItems": 3,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*(?:\\.[a-z0-9]+(?:-[a-z0-9]+)*)*(?:#[a-z0-9]+(?:-[a-z0-9]+)*)?$"
+            }
+          }
+        }
+      }
+    }
+  }
+}

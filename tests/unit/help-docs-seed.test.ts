@@ -500,7 +500,62 @@ describe('the WordPress article', () => {
   });
 });
 
+describe('product instructions in the installed manual and the question service corpus', () => {
+  it('distinguishes offline review, live editing rights and host controls', () => {
+    const sheet = section('editing.sharing#sheet').text;
+    expect(sheet).toMatch(/Save as one file.*offline in a browser/s);
+    expect(sheet).toMatch(/keeps it in the project.*separate step.*Save HTML review sheet/s);
+    expect(sheet).toMatch(/inactive.*no commenting.*separately with the edition ID.*cannot import/s);
+    const live = section('editing.sharing#live').text;
+    expect(live).toMatch(/ends when you end it, close the project or reach the time limit/);
+    expect(live).toMatch(/AI access starts off.*your computer with your AI provider.*limit the number of requests/s);
+    expect(live).toContain('Viewers and Copy editors have no AI access');
+    expect(live).toContain(
+      'Only the host can export, publish, manage versions and history, edit code, change the brief or site settings, add fonts and capture'
+    );
+  });
+
+  it('keeps author code, generated files, private notes and publishing distinct', () => {
+    expect(section('editing.code-and-sync').text).toContain('keeps working if you stop using Studio');
+    const files = section('editing.code-and-sync#files').text;
+    for (const path of ['src/routes/', 'src/lib/siteorigin/', 'src/lib/siteorigin/custom/']) expect(files).toContain(path);
+    expect(files).toMatch(/asks before regenerating.*Developer mode.*Edit code.*Custom code/s);
+    const server = section('editing.code-and-sync#server').text;
+    expect(server).toMatch(/src\/routes\/api\/.*Node.js server.*sequence\(siteoriginHandle, yourHandle\)/s);
+    const copy = section('editing.publishing#handoff').text;
+    expect(copy).toMatch(
+      /Published content only.*disconnects synced collections.*draft-assets.*brief or to-do list.*checkbox starts clear/s
+    );
+    expect(section('editing.publishing#website').text).toMatch(
+      /draft pages, draft entries, library files used only by drafts, the private brief and the to-do list/
+    );
+  });
+
+  it('explains how both sync paths rebuild pages and protect existing content', () => {
+    const sync = section('editing.code-and-sync#sync').text;
+    expect(sync).toMatch(/Sync now.*updates the pages.*publish the site again/s);
+    expect(sync).toMatch(/Published content only off.*CONTENTFUL_TOKEN.*npm run sync && npm run build/s);
+    expect(sync).toMatch(/pages, collection indexes and archives.*sitemap, RSS feed/s);
+    expect(section('editing.code-and-sync#retry').text).toMatch(
+      /one sync at a time.*stops before writing.*no records.*--allow-empty=posts/s
+    );
+  });
+});
+
 describe('the history article', () => {
+  it('explains how to compare a separate design and return without restoring anything', () => {
+    const chat = section('history.versions#new-chat').text;
+    expect(chat).toMatch(/\/new.*same design.*makes no copy/);
+    const branch = section('history.versions#branch').text;
+    expect(branch).toMatch(/separate copy.*latest reply.*recent manual edits.*From/s);
+    for (const term of ['/branch', '/chats', 'Draft', 'Hand off', 'Open original chat']) expect(branch).toContain(term);
+    const compare = section('history.versions#variations').text;
+    for (const term of ['Try variations', '/compare', 'Compare designs', 'Choose changes', 'Promote', 'Escape'])
+      expect(compare).toContain(term);
+    expect(compare).toMatch(
+      /specific changes into the design on the canvas.*whole design to the original.*return without applying changes/s
+    );
+  });
   it('can look up the controls for stopping or undoing a request separately from a saved version', () => {
     const help = compileHelp(corpus);
     for (const text of ['undo changes earlier version history', 'stop and undo', 'stop and keep', 'undo AI edit']) {

@@ -179,10 +179,14 @@ export function parseBatchTasks(json: unknown): BatchTask[] | { error: string } 
       };
     if (isBaseReply(t.situation) && (target !== 'siteorigin' || t.frontier || !!t.ask !== (t.situation === 'base-off-topic-ask')))
       return { error: `${named}: use the matching hosted editor mode without frontier access for a base model refusal.` };
+    if (t.situation === 'studio-help' || t.situation === 'feature-limits')
+      return { error: `${named}: this retired manual search task must be excluded. Generate a new help-handoff task.` };
+    if (t.situation === 'help-handoff' && (!t.ask || t.frontier))
+      return { error: `${named}: a Help handoff uses Ask with no frontier access.` };
     const answers = t.answers ?? [];
     if (
       !Array.isArray(answers) ||
-      ((isWelcomeFixture(fixture) || isBaseReply(t.situation)) && answers.length > 0) ||
+      ((isWelcomeFixture(fixture) || isBaseReply(t.situation) || t.situation === 'help-handoff') && answers.length > 0) ||
       answers.length > ANSWERS_MAX ||
       answers.some((a) => typeof a !== 'string' || !a.trim() || a.length > TEXT_MAX)
     )
@@ -425,7 +429,12 @@ export function pendingTasks<T extends BatchTask>(
       throw new Error(`Goal ${t.id} has a different fixture, Ask mode or answers in this collection.`);
     if (
       k &&
-      (k.pageFolder || isWelcomeFixture(k.fixture) || isBaseReply(k.situation) || isBaseReply(t.situation)) &&
+      (k.pageFolder ||
+        isWelcomeFixture(k.fixture) ||
+        isBaseReply(k.situation) ||
+        isBaseReply(t.situation) ||
+        k.situation === 'help-handoff' ||
+        t.situation === 'help-handoff') &&
       k.situation !== t.situation
     )
       throw new Error(`Goal ${t.id} has a different training situation in this collection.`);

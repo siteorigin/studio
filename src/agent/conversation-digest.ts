@@ -92,7 +92,7 @@ function recentTurns(c: Conversation, n: number, max: number): Array<Record<stri
     const request = words(m.text, max);
     if (!request) continue;
     const reply = messages[i + 1]?.role === 'assistant' ? messages[i + 1] : undefined;
-    const outcome = reply ? words(reply.result?.summary || reply.text, max) : '';
+    const outcome = reply ? words(reply.result?.beforeHelp ?? (reply.result?.summary || reply.text), max) : '';
     turns.push({ request, ...(outcome ? { outcome } : {}), ...(reply?.result?.status ? { status: reply.result.status } : {}) });
   }
   return turns.slice(-n);

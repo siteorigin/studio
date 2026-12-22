@@ -6,6 +6,15 @@ import type { Catalog } from '@shared/i18n/types';
  * A feature's own choosers say its words, and follow when that feature's copy is translated.
  */
 export default {
+  'help.send': 'Send question',
+  'help.local': 'Send this question to SiteOrigin Help using Fireworks?',
+  'help.online': 'Send this question to SiteOrigin Help online?',
+  'help.detail': 'Only the question above will be sent. Check it for private information before sending.',
+  'help.keep': 'Keep local',
+  'help.unavailable': 'Online Help is unavailable. Open Studio Help from the Help menu to search the manual on this computer.',
+  'help.limit': 'SiteOrigin Help has reached its request limit. Try again later or search Studio Help on this computer.',
+  'help.shorten': 'Try a shorter question or open Studio Help from the Help menu. Nothing was sent to online Help.',
+  'help.declined': 'Nothing was sent to online Help. Open Studio Help from the Help menu to search the manual on this computer.',
   ok: 'OK',
   'notResponding.message': 'SiteOrigin Studio is not responding',
   'notResponding.detail': 'A change you were typing may not be saved yet. Wait for it, or leave without it.',

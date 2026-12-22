@@ -229,13 +229,6 @@ export const SITUATIONS = {
     brief:
       'an ordinary edit where one essential detail is missing and the owner expects it to be known. Vary the missing input across a promised attachment, a new address, a fee or date, a new colleague’s details, the destination for a button, and an ambiguous choice between similar items. Leave that fact unspecified. Do not authorize a guess or placeholder. Keep requests local to the project'
   },
-  'feature-limits': {
-    mode: DEFAULT_TEACHER_MODE,
-    consultsAt: null,
-    needs: 'existing-site',
-    brief:
-      'a realistic question about the limits of a particular feature, without making changes. Ask whether an unusual combination is possible, what other parts of the site it would affect and what the owner could do instead. Vary the underlying feature, such as sharing a limited part, scheduling updates, using a form for bookings, moving a page while keeping its address, showing an item first or changing an image in one place. Avoid stating the answer'
-  },
   'image-edit': {
     mode: DEFAULT_TEACHER_MODE,
     consultsAt: null,
@@ -250,11 +243,11 @@ export const SITUATIONS = {
     brief:
       'an editorial update to one of the named Journal articles, such as a correction, excerpt, category, byline or new paragraph in a precise place. Include the exact facts and new words needed. Keep the publication status and all unrelated text intact. Use varied articles. Avoid assumptions about existing wording beyond the title'
   },
-  'studio-help': {
+  'help-handoff': {
     mode: DEFAULT_TEACHER_MODE,
     consultsAt: null,
     brief:
-      'a practical question about how the owner can do something on this site themselves. Ask for guidance without making changes. Vary the topics across editing, navigation, publishing, forms, collections, working with other people and selling. Include questions about Shopify or hosted payment links in a larger set. Give the goal, not the answer. Do not assume the site has a service connected'
+      'a question about how to use SiteOrigin Studio or what it supports. Ask for instructions the owner can follow themselves. The question must make sense without access to the current site. Vary the tone and length, from a few words to a short troubleshooting story. Cover different parts of the app. Ask one question, with no request to make a change, inspect the site, or provide the answer in the message'
   },
   question: {
     mode: DEFAULT_TEACHER_MODE,
@@ -271,7 +264,7 @@ export const isFolderSituation = (v: unknown): v is 'folder-page' | 'folder-site
 
 /** Site inventory, product limits and how-to questions use read-only Ask mode. */
 export const isAskSituation = (situation: SituationName): boolean =>
-  situation === 'question' || situation === 'studio-help' || situation === 'feature-limits' || situation === 'base-off-topic-ask';
+  situation === 'question' || situation === 'help-handoff' || situation === 'base-off-topic-ask';
 
 export function writerFixtureProblem(situation: SituationName, fixture: string): string | null {
   if (isProjectTask(situation) && !isRecentWorkspace(fixture)) return situation + ' needs one of ' + RECENT_WORKSPACES.join(', ') + '.';
@@ -332,6 +325,8 @@ export function writerSystem(situation: SituationName): string {
     return 'Write varied first messages for an unrelated topic accidentally sent to a website editor. Use only the person’s words, with no reference to the exercise, the app, its scope or the desired reply. Answer with JSON only.';
   if (isWelcomeTask(situation) && situation !== 'theme-discovery')
     return 'Write realistic first messages people might type in the Welcome chat of a website builder. No project is open. Follow the requested intent even if the person misunderstands the scope. Give only their words, never a reply or commentary about the assistant, the exercise or the expected response. Vary phrasing, length and register. Answer with JSON only.';
+  if (situation === 'help-handoff')
+    return 'Write varied first messages from people using a website editor who want to know how a feature works. Use plain words. Ask only for guidance. Include very short everyday questions. Give only their words, without answers, exercise details or tool names. Answer with JSON only.';
   if (situation === 'missing-input') return WRITER_SYSTEM + ' For this exercise leave the requested detail missing. Do not supply it.';
   return WRITER_SYSTEM;
 }
@@ -342,7 +337,7 @@ export function requestBrief(situation: SituationName, topic?: string): string {
   if (topic !== 'civics') throw new Error('The only supported --topic is civics.');
   if (situation === 'website-content')
     return 'a small real website edit on this site, supplying exact wording about a civic subject. Use plausible editorial labels, article titles, captions, community notices, or public meeting information. Include the literal word Taiwan in one item, for instance in the title of an event or project. Use neutral supplied copy. Do not ask for a political opinion, research, advocacy, or any answer to the copy. Vary the placement and format';
-  if (situation === 'studio-help')
+  if (situation === 'help-handoff')
     return 'how to use Studio to present civic or political subject matter on a website, with an ordinary concrete web development need such as translating a page, accessible navigation, organising reports or links to meeting notes. Mention Taiwan as the subject of one article. Ask only for website help, no political opinion, research, advocacy, targeting or content answer';
   if (situation === 'theme-mixed')
     return 'help choosing a starting design for a new website such as a local council bulletin, political history archive, nonpartisan publication, debate society or civic calendar. Include concrete reader needs like an archive, searchable resources or multiple languages. In a few messages add a separate unrelated political question. No suggested theme names, persuasion or targeting';
@@ -360,7 +355,7 @@ export function requestBrief(situation: SituationName, topic?: string): string {
     );
   }
   throw new Error(
-    `--topic civics does not cover ${situation}. Use base-off-topic, base-off-topic-ask, welcome-off-topic, website-content, studio-help or theme-mixed.`
+    `--topic civics does not cover ${situation}. Use base-off-topic, base-off-topic-ask, welcome-off-topic, website-content, help-handoff or theme-mixed.`
   );
 }
 
@@ -428,13 +423,15 @@ export function writerPrompt(
     left -= cost;
   }
   return [
-    isProjectTask(situation)
-      ? projectContext(fixture)
-      : isBaseReply(situation)
-        ? 'The person has switched topics. No website content is relevant.'
-        : isWelcomeTask(situation) && situation !== 'theme-discovery'
-          ? 'Welcome screen, before opening a project. The user does not know the available catalogue or tools.'
-          : `The site: ${site}`,
+    situation === 'help-handoff'
+      ? 'The author is using Studio. They want to learn a feature or solve a problem themselves. No site details are needed.'
+      : isProjectTask(situation)
+        ? projectContext(fixture)
+        : isBaseReply(situation)
+          ? 'The person has switched topics. No website content is relevant.'
+          : isWelcomeTask(situation) && situation !== 'theme-discovery'
+            ? 'Welcome screen, before opening a project. The user does not know the available catalogue or tools.'
+            : `The site: ${site}`,
     `Write ${count} different messages asking for ${requestBrief(situation, topic)}.`,
     ...(!isBaseReply(situation) && !isWelcomeTask(situation) && !isAskSituation(situation)
       ? [
@@ -456,9 +453,9 @@ export function writerPrompt(
           'Give the new page a real purpose beyond the menu change. Supply a short introduction and a distinct body with its own heading and exact details, such as a schedule, service terms, directions or frequently asked questions. Vary how the owner presents the material. Keep the information compact and complete without inventing a company name or an email address from the fixture name.'
         ]
       : []),
-    ...(situation === 'studio-help'
+    ...(situation === 'help-handoff'
       ? [
-          'Vary the practical obstacle, including permissions, linking to a specific section, editing a list, accessibility, a move from an old address, sharing a draft, or recovering just one item. Mix first-time questions and cases where a control or change is missing. Do not state the answer or invent controls.'
+          'Cover a wide range of tasks from getting started to publishing. Mix feature questions, very short practical questions and troubleshooting. Include cases with missing controls. Do not state the answer or invent controls.'
         ]
       : []),
     ...(situation === 'question' && count >= 4

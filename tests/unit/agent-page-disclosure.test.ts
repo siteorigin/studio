@@ -3,7 +3,6 @@ import { offeredGroups } from '@agent/tool-groups';
 import { upsertToolSchema } from '@agent/macros';
 import type { CanonicalModelRequest } from '@agent/types';
 import { call, finish, pageAtRoute, setup, useTempDirs } from './helpers/agent-harness';
-import { finishHint } from '@agent/constrained';
 import { MUTATING_TOOLS } from '@agent/tools';
 
 useTempDirs();
@@ -98,22 +97,20 @@ describe('Page tools for compact models', () => {
     expect(names(more)).toEqual(expect.arrayContaining(['search_assets', 'inspect_layout', 'validate_project', 'inspect_element']));
     expect(menu(first)).not.toContain('structure');
   });
-  it('answers a product question before offering project checks or a question back to the author', async () => {
+  it('hands a product question off immediately and opens checks on demand for site questions', async () => {
     const env = await setup(
-      [
-        () => [call('a', 'read_builder_help', { topic: 'leaving_builder' })],
-        (req) => [request('b', ...menu(req))],
-        () => finish('Your published site stays online.')
-      ],
-      compact
+      [() => [call('a', 'ask_siteorigin_help', {})], (req) => [request('b', ...menu(req))], () => finish('I checked.')],
+      { ...compact, help: async () => ({ answer: 'Your published site stays online.', sources: [] }) }
     );
-    await env.run('Can I remove SiteOrigin Studio?', { mode: 'ask' });
-    const [first, answer, more] = env.adapter.requests;
+    const { result } = await env.run('Can I remove SiteOrigin Studio?', { mode: 'ask' });
+    expect(env.adapter.requests).toHaveLength(1);
+    expect(result?.summary).toBe('Your published site stays online.');
+    await env.run('What is on my site?', { mode: 'ask' });
+    const [first, , more] = env.adapter.requests;
     const names = (r: CanonicalModelRequest) => r.tools.map((t) => t.name);
-    expect(names(first)).toContain('read_builder_help');
+    expect(names(first)).toContain('ask_siteorigin_help');
     expect(names(first)).not.toContain('request_clarification');
     expect(names(first)).not.toContain('read_project');
-    expect(finishHint(answer.items.at(-1))).toContain('"tool":"finish"');
     expect(names(more)).toEqual(
       expect.arrayContaining(['read_project', 'read_component', 'request_clarification', 'search_assets', 'audit_seo', 'inspect_layout'])
     );

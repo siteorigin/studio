@@ -139,7 +139,7 @@ try {
   assert.equal(await modelSelect.inputValue(), modelValue('second-model'), 'new chats default to the tested model');
 
   step('a cloud key pasted into the Local key field is refused, and never sent');
-  await dialog.locator('.settings-advanced summary').click();
+  await dialog.locator('.settings-advanced summary', { hasText: 'Advanced server options' }).click();
   const keyField = dialog.locator('#settings-api-key');
   const cloudKey = `sk-ant-api03-${'NotARealKey_0123456789-'.repeat(4)}`;
   const beforeKey = server.requests.length;
@@ -573,6 +573,23 @@ try {
   assert.ok(sentContext(pageRun).currentPage.sections.length > 0);
   assert.doesNotMatch(JSON.stringify(pageRun.response_format), /update_site_brand/, 'the site-wide brand tool is not offered');
   assert.match(await win.locator('.msg-user').last().innerText(), /This page: Home/);
+
+  step('a local server can hand a Studio question to Help in one call without reading the manual');
+  const beforeHelp = second.requests.filter((r) => r.method === 'POST').length;
+  const beforeName = await siteName();
+  second.script(envelopeReply('ask_siteorigin_help', {}));
+  await win.getByRole('button', { name: /^What your next message does: Edit/ }).click();
+  await win.getByRole('menuitemradio', { name: /^Ask/ }).click();
+  await message.fill('How do I import WordPress posts into this project in Studio?');
+  await message.press('Enter');
+  const help = win.locator('.msg-ai').last();
+  await help.getByText('SiteOrigin Help, site unchanged', { exact: true }).waitFor({ timeout: 60000 });
+  await help.getByText(/Online Help is unavailable/).waitFor();
+  const handoff = second.requests.filter((r) => r.method === 'POST').slice(beforeHelp);
+  assert.equal(handoff.length, 1, 'Studio displays its fallback directly');
+  assert.match(JSON.stringify(handoff[0].body.response_format), /ask_siteorigin_help/);
+  assert.doesNotMatch(JSON.stringify(handoff[0].body), /search_builder_help|read_builder_help/);
+  assert.equal(await siteName(), beforeName);
   assert.deepEqual(errors, []);
   passed = true;
   console.log('\nlocal: all checks passed');

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  browsingTopics,
   finishNavigation,
   projectReadWindow,
   rejectedLookups,
@@ -37,27 +36,6 @@ describe('Project read guard', () => {
     expect(repeatedChecks([...twice, ...pages(3, 1, 0, 'tablet')])).toBe(false);
     expect(repeatedChecks([...twice, { kind: 'user', text: 'Check again.' }, ...pages(3)])).toBe(false);
     expect(repeatedChecks([...twice, ...pages(3).slice(0, -1)])).toBe(false);
-  });
-
-  it('stops cycling through unrelated feature descriptions, while allowing genuine article reads and follow-ups', () => {
-    const name = 'read_builder_help';
-    const topic = (id: string, revision = 1): CanonicalItem[] => [
-      { kind: 'assistant', text: '', toolCalls: [{ name, id, arguments: JSON.stringify({ topic: id }) }] },
-      { kind: 'tool_result', name, callId: id, content: JSON.stringify({ ok: true, topic: id, revision, answer: 'A guide.' }) }
-    ];
-    const earlier = [...topic('themes_and_styles'), ...topic('sharing'), ...topic('responsive_preview')];
-    const next = topic('ai_models');
-    expect(browsingTopics(earlier)).toBe(false);
-    expect(browsingTopics([...earlier, ...next])).toBe(true);
-    expect(browsingTopics([...earlier, ...topic('ai_models', 2)])).toBe(false);
-    expect(browsingTopics([...earlier, { kind: 'user', text: 'What about my other model?' }, ...next])).toBe(false);
-    expect(
-      browsingTopics([
-        ...earlier,
-        { kind: 'assistant', text: '', toolCalls: [{ name, id: 'read', arguments: '{"section":"id","part":2}' }] },
-        { kind: 'tool_result', name, callId: 'read', content: '{"ok":true,"revision":1,"nextPart":3}' }
-      ])
-    ).toBe(false);
   });
 
   it('ends a streak of bad field guesses but preserves fresh information, retries and instructions', () => {
@@ -209,21 +187,8 @@ describe('Project read guard', () => {
     ];
     expect(finishNavigation(style, true, place)).toBe(true);
     expect(finishNavigation(style, false, place)).toBe(false);
-    const topic: CanonicalItem[] = [
-      {
-        kind: 'assistant',
-        text: '',
-        toolCalls: [{ id: 'h', name: 'read_builder_help', arguments: JSON.stringify({ topic: 'themes_and_styles' }) }]
-      },
-      {
-        kind: 'tool_result',
-        name: 'read_builder_help',
-        callId: 'h',
-        content: JSON.stringify({ ok: true, revision: 4, topic: 'themes_and_styles' })
-      }
-    ];
-    expect(finishNavigation([...topic, ...style], false, place)).toBe(true);
-    expect(finishNavigation([...topic, ...style], false)).toBe(false);
+    // A completed handoff is signalled by the orchestrator. No product facts enter the transcript.
+    expect(finishNavigation(style, true, place)).toBe(true);
     expect(finishNavigation([...style, ...inspect('background')], false, place)).toBe(true);
     expect(finishNavigation(style, true, { ...place, nodeId: 'other' })).toBe(false);
     expect(finishNavigation(style, true)).toBe(false);

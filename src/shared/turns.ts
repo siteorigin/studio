@@ -75,8 +75,8 @@ const KEPT_CLAIMS = [
  * A turn's summary as it still holds: an unfinished turn that changed the site and cannot be carried on from loses
  * the app's own sentences saying its changes are kept and it can be continued. The assistant's words stay.
  */
-export function summaryNow(turn: TurnState): string {
-  const said = turn.result.summary;
+export function summaryNow(turn: TurnState, forModel = false): string {
+  const said = forModel ? (turn.result.beforeHelp ?? turn.result.summary) : turn.result.summary;
   // A transcript is read back from disk: a summary that is not text is none.
   if (typeof said !== 'string') return '';
   if (!turn.result.incomplete || !turn.result.canUndo || canCarryOn(turn)) return said;

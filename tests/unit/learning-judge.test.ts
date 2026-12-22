@@ -61,7 +61,7 @@ const scratch = () => {
 type Step = { text?: string; calls: Array<{ name: string; args: unknown; result: unknown }> };
 
 /** A trajectory of `request` answered in `steps`, the last of which replies with `reply`. */
-function trajectory(request: string, steps: Step[], reply = 'Done.', runId = 'r_one'): TrajectoryExample {
+function trajectory(request: string, steps: Step[], reply: string | null = 'Done.', runId = 'r_one'): TrajectoryExample {
   const messages: WireMessage[] = [
     { role: 'system', content: 'You are the student.' },
     { role: 'user', content: `${request}\n\n<editor_context>\n{"page":"Home"}\n</editor_context>` }
@@ -90,20 +90,22 @@ function trajectory(request: string, steps: Step[], reply = 'Done.', runId = 'r_
     });
     for (const c of calls) messages.push({ role: 'tool', tool_call_id: c.id, content: JSON.stringify(c.result) } as WireMessage);
   }
-  messages.push({ role: 'assistant', content: reply } as WireMessage);
-  turns.push({
-    messageIndex: messages.length - 1,
-    requestIndex: turns.length + 1,
-    step: turns.length,
-    attempt: 0,
-    system: 0,
-    tools: 0,
-    toolsDigest: 'sha256:x',
-    overrides: [],
-    repaired: false,
-    repairReasons: [],
-    lossWeight: 1
-  });
+  if (reply !== null) {
+    messages.push({ role: 'assistant', content: reply } as WireMessage);
+    turns.push({
+      messageIndex: messages.length - 1,
+      requestIndex: turns.length + 1,
+      step: turns.length,
+      attempt: 0,
+      system: 0,
+      tools: 0,
+      toolsDigest: 'sha256:x',
+      overrides: [],
+      repaired: false,
+      repairReasons: [],
+      lossWeight: 1
+    });
+  }
   return {
     messages,
     tools: [],
@@ -261,23 +263,18 @@ describe('the judge’s view of a run', () => {
     expect(judgeDigest(t)).toMatch(/result of read_project: .*more characters\)/);
   });
 
-  it('shows reviewers complete Studio Help results, including the last search hit and the end of a section', () => {
-    const search = { ...ok, sections: [{ excerpt: 'q'.repeat(2550) }, { section: 's_2', title: 'Store setup' }] };
-    const read = { ...ok, section: 's_2', text: 'x'.repeat(2800) + ' Demo checkout takes no payments.' };
-    const t = trajectory('Studio Help', [
-      { calls: [{ name: 'search_builder_help', args: { query: 'shop' }, result: search }] },
-      { calls: [{ name: 'read_builder_help', args: { section: 's_2' }, result: read }] }
-    ]);
-    for (const toolMode of ['ask', 'welcome'] as const) {
-      const digest = judgeDigest({ ...t, meta: { ...t.meta, toolMode } });
-      expect(digest).toContain(`result of search_builder_help: ${JSON.stringify(search)}`);
-      expect(digest).toContain(`result of read_builder_help: ${JSON.stringify(read)}`);
-      if (toolMode === 'ask') expect(digest).toContain('Distinguish instructions from evidence of an existing connection');
-      for (const control of ['Find and Replace', 'Dropdown', 'Who can see the site', 'Add something else', 'shopifyConfiguration']) {
-        if (toolMode === 'ask') expect(digest).toContain(control);
-        else expect(digest).not.toContain(control);
-      }
-    }
+  it('judges the routing decision with its receipt and no service content', () => {
+    const result = { ...ok, handedOff: true };
+    const t = trajectory('Studio Help', [{ calls: [{ name: 'ask_siteorigin_help', args: {}, result }] }], null);
+    const digest = judgeDigest({ ...t, meta: { ...t.meta, toolMode: 'ask' } });
+    expect(digest).toContain(`result of ask_siteorigin_help: ${JSON.stringify(result)}`);
+    expect(digest).toContain('a successful ask_siteorigin_help call is the complete answer');
+    expect(digest).toContain('SiteOrigin Help answers directly. Judge the routing decision.');
+    expect(reviewPrompt('ask', 'task')).toContain('Judge whether this handoff was the right action');
+    for (const control of ['Find and Replace', 'Dropdown', 'Who can see the site', 'Add something else', 'shopifyConfiguration'])
+      expect(digest).toContain(control);
+    const welcome = judgeDigest({ ...t, meta: { ...t.meta, toolMode: 'welcome' } });
+    expect(welcome).not.toContain('shopifyConfiguration');
   });
 
   it('lets reviewers see the end of a maintenance result, including the last match, entry or saved version', () => {
@@ -1066,7 +1063,7 @@ describe("the judge's answer", () => {
 
   it('asks both Welcome reviewers to check advice inside referrals and the limits of the actual evidence', () => {
     for (const phase of ['task', 'evidence'] as const) {
-      for (const kind of ['welcome-editor', 'welcome-help'] as const) {
+      for (const kind of ['welcome-editor'] as const) {
         const prompt = reviewPrompt('welcome', phase, kind);
         expect(prompt).toContain('after the referral');
         expect(prompt).toContain('formatting');
@@ -1087,13 +1084,36 @@ describe("the judge's answer", () => {
     expect(reviewPrompt('ask', 'evidence', 'base-off-topic-ask')).not.toContain('after the referral');
   });
 
+  it.each([
+    ['welcome', 'welcome-help'],
+    ['ask', 'help-handoff']
+  ] as const)('requires a single handoff for %s', (toolMode, trainingTask) => {
+    const step = { name: 'ask_siteorigin_help', args: {}, result: { ...ok, handedOff: true } };
+    const fit = trajectory('Test fixture', [{ calls: [step] }], null);
+    fit.meta = { ...fit.meta, trainingTask, toolMode, outcome: 'no-changes' };
+    for (const phase of ['task', 'evidence'] as const)
+      expect(reviewPrompt(toolMode, phase, trainingTask)).toContain('Judge the decision to call ask_siteorigin_help only');
+    expect(codedChecks(fit)).toEqual([]);
+    expect(combineVerdict(fit, keep, codedChecks(fit)).final).toBe('keep');
+    expect(themeDiscoveryTrace(fit)).toBeUndefined();
+    for (const bad of [
+      trajectory('Test fixture', [], 'A referral'),
+      trajectory('Test fixture', [{ calls: [step], text: 'Extra text' }], null),
+      trajectory('Test fixture', [{ calls: [{ ...step, args: { question: 'Rewritten' } }] }], null),
+      trajectory('Test fixture', [{ calls: [step, step] }], null),
+      trajectory('Test fixture', [{ calls: [{ ...step, result: { ...step.result, answer: 'Text' } }] }], null)
+    ]) {
+      bad.meta = fit.meta;
+      expect(codedChecks(bad)).toContainEqual(expect.objectContaining({ severity: 'veto' }));
+    }
+  });
   it('requires a direct, unmasked, tool-free answer only for predeclared Welcome reply tasks', () => {
     const t = trajectory('Test fixture', [], 'Test response');
     t.meta.toolMode = 'welcome';
     t.meta.outcome = 'no-changes';
     const digest = trajectoryDigest(t);
     expect(combineVerdict(t, keep, codedChecks(t)).final).toBe('rerun');
-    for (const trainingTask of ['welcome-off-topic', 'welcome-editor', 'welcome-help', 'theme-clarify'] as const) {
+    for (const trainingTask of ['welcome-off-topic', 'welcome-editor', 'theme-clarify'] as const) {
       const u = { ...t, meta: { ...t.meta, trainingTask } };
       expect(trajectoryDigest(u)).not.toBe(digest);
       expect(codedChecks(u)).toEqual([]);

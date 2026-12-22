@@ -3,7 +3,9 @@
  * and a paged read, a write that keeps what it was not sent, a post scope that keeps a request to the post it was sent
  * from, the project's grant that lets only that tool's batch reach a collection, and the context budget for long reads.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ASK_HELP, type SiteOriginHelp } from '@agent/help-tools';
+import { manualSection } from './helpers/english-help';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1758,7 +1760,8 @@ describe('posts in an AI turn', () => {
     turns: Array<(req: CanonicalModelRequest) => ModelEvent[]>,
     caps: Partial<ReturnType<AgentModelAdapter['capabilities']>> = {},
     start = blog(),
-    codeEnabled?: boolean
+    codeEnabled?: boolean,
+    help?: SiteOriginHelp
   ) {
     const dir = mkdtempSync(join(tmpdir(), 'so-posts-turn-'));
     dirs.push(dir);
@@ -1769,6 +1772,7 @@ describe('posts in an AI turn', () => {
     let busy = false;
     const orch = new Orchestrator({
       session: () => session,
+      help,
       adapter: async () => ({ adapter, model: 'fake', provider: 'openai' }),
       emit: (e) => events.push(e),
       compileAll: async () => [],
@@ -1928,36 +1932,46 @@ describe('posts in an AI turn', () => {
   const MODELS = [{}, { toolCalling: 'constrained-json' as const, contextWindowTokens: 16000, maxOutputTokens: 2000 }];
 
   it('tells a question that a filtered, oldest-first list of posts is built in, with no code or Developer mode (#2816)', async () => {
+    const ref = 'editing.collections#list';
+    const answer = manualSection(ref);
+    expect(answer).toMatch(/keep a list up to date from posts or another collection with Developer mode off and without code/);
+    expect(answer).toMatch(/Inspector under Content.*choose A collection.*match each item field to an entry field/);
+    expect(answer).toMatch(
+      /Insert.*named after the collection, such as Posts list.*selected.*Entries in the Inspector.*Layers.*Repeated items unless you renamed it/
+    );
+    expect(answer).toMatch(/Add a filter.*issue tag.*Sort entries by to Publication date.*Earliest first.*Latest first/);
+    expect(answer).toMatch(
+      /Drafts are always left out.*follows its filters, order and limit as entries are published.*next time you publish/
+    );
+    expect(answer).toMatch(
+      /Ready-made post lists and grids offer a collection, optional category and tag, and a count, in the collection’s order or newest first/
+    );
+    const question =
+      'How can I make an issue page that automatically lists published posts tagged issue-12, oldest first? Explain supported options without editing.';
     for (const caps of MODELS) {
-      const env = await setup([() => finish('Answered.')], caps, blog(), false);
-      await env.send(
-        'How can I make an issue page that automatically lists published posts tagged issue-12, oldest first? Explain supported options without editing.',
-        { mode: 'ask', post: { collectionId: 'posts', entryId: 'en_spring', title: 'Spring open studio' } }
-      );
-      const system = env.adapter.requests[0].system;
+      const help = vi.fn<SiteOriginHelp>(async () => ({ answer, sources: [{ ref }] }));
+      const env = await setup([() => [call('h', ASK_HELP, {})]], caps, blog(), false, help);
+      const before = env.session.revision;
+      await env.send(question, { mode: 'ask', post: { collectionId: 'posts', entryId: 'en_spring', title: 'Spring open studio' } });
       const label = caps.toolCalling ?? 'native';
-      expect(system, label).toMatch(/read-only/);
-      expect(system, label).toMatch(
-        /keeps itself up to date from posts or another collection is built in and works with Developer mode off, without code/
-      );
-      expect(system, label).toMatch(
-        /choose A collection where the Inspector asks what it shows its items from, then pick which entry field fills each item field/
-      );
-      expect(system, label).toMatch(
-        /add the collection's list element from Insert \(named after the collection, such as Posts list\)[\s\S]*under Entries in the Inspector while it is selected \(later, select it in Layers, where it is called Repeated items unless renamed\)/
-      );
-      expect(system, label).toMatch(/\(Add a filter\), sets Sort entries by \(Publication date, say\) with Earliest first or Latest first/);
-      expect(system, label).toMatch(/Drafts are always left out/);
-      expect(system, label).toMatch(
-        /the list follows its filters, order and limit as entries are published \(on the published website, the next time it is published\)/
-      );
-      expect(system, label).toMatch(
-        /ready-made post list and grid sections choose only a collection, an optional category and tag, and how many \(in the collection's order, or newest first\)/
-      );
+      expect(env.adapter.requests, label).toHaveLength(1);
+      const req = env.adapter.requests[0];
+      expect(req.system, label).toMatch(/read-only/);
+      expect(req.system, label).not.toContain('Drafts are always left out');
       expect(
-        env.adapter.requests[0].tools.map((t) => t.name),
+        req.tools.map((t) => t.name),
+        label
+      ).toContain(ASK_HELP);
+      expect(
+        req.tools.map((t) => t.name),
         label
       ).not.toContain('connect_collection_list');
+      expect(help, label).toHaveBeenCalledExactlyOnceWith(question, 'editor', expect.any(AbortSignal));
+      expect(env.orch.conversation!.messages.at(-1), label).toMatchObject({
+        text: answer,
+        result: { status: 'no-changes', helpSources: [{ ref }] }
+      });
+      expect(env.session.revision, label).toBe(before);
       await env.session.close();
     }
   });
@@ -1965,56 +1979,48 @@ describe('posts in an AI turn', () => {
   it('tells a question that collection index visitor search, combinable filters and sorting are built in, without custom code or Developer mode (#2846)', async () => {
     const grounded =
       'A Studies collection can use built-in Visitor browsing on its index at /studies/ with Developer mode off: in Pages under Collections, open Index settings to turn on Search and pick Year (Number or Choice) and Medium (Choice or grouping) under Filters, or switch to Edit. Neither custom code nor Developer mode is required.';
+    const ref = 'editing.collections#browsing';
+    const browse = manualSection(ref);
+    expect(browse).toMatch(/Visitor browsing is built in.*Developer mode off and without custom code/);
+    expect(browse).toMatch(
+      /Once the collection has an index.*Pages under Collections.*Index settings.*Visitor browsing.*turn on Search and choose Filters and Sorting.*Edit/
+    );
+    expect(browse).toMatch(
+      /Search checks this collection’s published entries across all index pages.*Hide from site search.*Text search skips them/
+    );
+    expect(browse).toMatch(
+      /titles, excerpts, category names, fact values on ready-made record cards only.*labels of enabled Choice filters.*skips entry body text/
+    );
+    expect(browse).toMatch(
+      /Whole-site search indexes visible body text.*Combining full-body search with collection filters requires custom code/
+    );
+    expect(browse).toMatch(
+      /combine filters on groupings such as categories and tags, Choice, Entries of a collection references, Yes or no and Number ranges.*Text and Date fields cannot be visitor filters/
+    );
+    expect(browse).not.toMatch(/Rich text/);
+    expect(browse).toContain('sort by Title, Publication date, Text, Number or Date');
+    expect(browse).toContain(`up to ${MAX_BROWSE_KEYS} filter fields and ${MAX_BROWSE_KEYS} sort fields`);
+    expect(browse).toMatch(
+      /list of the page’s entries.*Connected lists and collection loops.*entries they select.*Let visitors browse this list.*Inspector.*What visitors can use/
+    );
+    expect(browse).not.toMatch(/→|->/);
+    const question =
+      'Plan a Studies collection for a 40-row table with detail pages under /studies/, a searchable index at /studies/, and year and medium filters. Do not create anything yet; identify field types and any size limits you know from this build.';
     for (const caps of MODELS) {
       const start = structuredClone(createStarterState('business', 'Riverside Studio', false));
-      const env = await setup([() => finish(grounded)], caps, start, false);
+      const help = vi.fn<SiteOriginHelp>(async () => ({ answer: grounded, sources: [{ ref }] }));
+      const env = await setup([() => [call('h', ASK_HELP, {})]], caps, start, false, help);
       const beforeRevision = env.session.revision;
       const beforeCollections = structuredClone(env.session.state.collections);
-      await env.send(
-        'Plan a Studies collection for a 40-row table with detail pages under /studies/, a searchable index at /studies/, and year and medium filters. Do not create anything yet; identify field types and any size limits you know from this build.',
-        { mode: 'ask' }
-      );
+      await env.send(question, { mode: 'ask' });
       const label = caps.toolCalling ?? 'native';
       expect(env.adapter.requests, label).toHaveLength(1);
       const req = env.adapter.requests[0];
       expect(req.system, label).toMatch(/read-only/);
-      const browseLine = req.system.split('\n').find((line) => line.startsWith('- Collection indexes have built-in visitor browsing'));
-      expect(browseLine, label).toBeDefined();
-      const browse = browseLine!;
-      expect(browse, label).toMatch(/Collection indexes have built-in visitor browsing[^.]*Developer mode off, without custom code/);
-      expect(browse, label).toMatch(
-        /once (?:a collection|it) has an index[^.]*(?:Pages[^.]*Collections[^.]*Index settings|Index settings[^.]*Pages[^.]*Collections)[^.]*Visitor browsing/i
-      );
-      expect(browse, label).toContain('Edit');
-      expect(browse, label).toMatch(
-        /Search[^.]*published entries[^.]*Hide from site search[^.]*titles, excerpts, category names[^.]*ready-made record card[^.]*only[^.]*enabled choice-filter[^.]*not (?:entry )?body text/
-      );
-      expect(browse, label).toMatch(
-        /Visitors can combine (?:filters on groupings \(such as categories and tags\), Choice fields, Entries of a collection reference fields, Yes or no fields, and Number fields \(min\/max range\); Text and Date fields are not visitor filters|grouping, Choice, reference \(Entries of a collection\), Yes or no and Number range filters \(not Text or Date\))/
-      );
-      expect(browse, label).not.toMatch(/Rich text/);
-      expect(browse, label).toMatch(/(?:Sorting can offer|sort by) Title, Publication date, (?:and )?Text, Number or Date/);
-      expect(browse, label).toMatch(new RegExp(`up to ${MAX_BROWSE_KEYS} filter(?: fields|s) and ${MAX_BROWSE_KEYS} sort(?: fields|s)`));
-      expect(browse, label).toMatch(/list of the page's entries/);
-      expect(browse, label).toMatch(
-        /(?:connected list or collection query loop|Connected lists and collection loops)[^.]*(?:selected entries|entries its query selects)[^.]*Let visitors browse this list[^.]*What visitors can use/
-      );
-      expect(browse, label).toContain('Inspector');
-      expect(browse, label).toMatch(/without arrows/);
-      expect(browse, label).not.toMatch(/→|->/);
-      if (caps.toolCalling === 'constrained-json') {
-        expect(browse, label).not.toContain('Never say built-in collection-scoped');
-      } else {
-        expect(browse, label).toContain('turn on Search and choose Filters and Sorting');
-        expect(browse, label).toContain('not whole-site search');
-        expect(browse, label).toContain(
-          'whole-site search indexes visible entry body text, while combining full-body search with collection visitor filters needs custom code'
-        );
-        expect(browse, label).toContain(
-          'Never say built-in collection-scoped visitor search, combinable visitor filters or visitor sorting need custom code or Developer mode.'
-        );
-      }
+      expect(req.system, label).not.toMatch(/Collection indexes have built-in visitor browsing|Never say built-in collection-scoped/);
+      expect(help, label).toHaveBeenCalledExactlyOnceWith(question, 'editor', expect.any(AbortSignal));
       const toolNames = req.tools.map((t) => t.name);
+      expect(toolNames, label).toContain(ASK_HELP);
       expect(toolNames, label).not.toContain('define_collection');
       expect(toolNames, label).not.toContain('connect_collection_list');
       const finalMsg = [...env.events].reverse().find((e) => e.message?.result)?.message;

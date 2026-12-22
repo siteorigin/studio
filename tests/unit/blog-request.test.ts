@@ -3,7 +3,9 @@
  * entries, never a /blog/ page with a page for each post under it. A small model asks for the tool that makes it, a
  * run limited to one page asks to widen first, and a question says where the author writes a post.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ASK_HELP, type SiteOriginHelp } from '@agent/help-tools';
+import { manualSection } from './helpers/english-help';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -58,9 +60,6 @@ const synced = (s: ProjectState) => {
   out.collections.posts.settings.sourceId = 'src_wp';
   return out;
 };
-/** The one instruction line about where a blog post is written, from a question's instructions. */
-const blogLine = (system: string) => system.split('\n').find((l) => /\bblog\b/i.test(l) && /Content|external source/.test(l)) ?? '';
-
 const dirs: string[] = [];
 const sessions: ProjectSession[] = [];
 afterEach(async () => {
@@ -73,7 +72,7 @@ async function run(
   start: ProjectState,
   text: string,
   ctx: Partial<ChatContext>,
-  opts: { turns?: Array<(req: CanonicalModelRequest) => ModelEvent[]>; toolCalling?: 'constrained-json' } = {}
+  opts: { turns?: Array<(req: CanonicalModelRequest) => ModelEvent[]>; toolCalling?: 'constrained-json'; help?: SiteOriginHelp } = {}
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'so-blog-'));
   dirs.push(dir);
@@ -83,6 +82,7 @@ async function run(
   let busy = false;
   const orch = new Orchestrator({
     session: () => session,
+    help: opts.help,
     adapter: async () => ({ adapter, model: 'fake', provider: 'openai' }),
     emit: () => {},
     compileAll: async () => [],
@@ -99,7 +99,7 @@ async function run(
   });
   expect(r.ok).toBe(true);
   while (orch.busy || busy) await new Promise((res) => setTimeout(res, 10));
-  return { adapter, session };
+  return { adapter, session, orch };
 }
 
 /**
@@ -243,36 +243,37 @@ describe('a request for a blog (#1423)', () => {
     ['a grammar-constrained model', 'constrained-json' as const]
   ])('has %s answer a question with where the author writes a blog post', async (_, toolCalling) => {
     const question = 'Where do I go to write a new blog post myself?';
-    // Answered in words, the steps are the answer: an arrowed path with no located field is sent back as made-up labels.
-    const answer = 'Open Content in the left rail, choose Posts, then New post.';
-    const asked = async (start: ProjectState) =>
-      (
-        await run(
-          start,
-          question,
-          { mode: 'ask' },
-          { toolCalling, turns: [() => [{ type: 'done', stopReason: 'end', text: answer, toolCalls: [] }]] }
-        )
-      ).adapter.requests;
-    const none = await asked(blank());
-    expect(blogLine(none[0].system)).toMatch(/no blog yet[^\n]*Content[^\n]*Blog posts/);
+    const ref = 'editing.collections#blog';
+    const answer = manualSection(ref);
+    expect(answer).toMatch(/Blog posts, news items and announcements are entries in a collection.*Content.*Keep Pages for pages/);
+    expect(answer).toMatch(/no blog yet.*Content.*Add collection.*Blog posts/);
+    expect(answer).toMatch(/existing blog.*Posts.*New post.*Journal.*New entry/);
+    const syncedAdvice = answer.slice(answer.indexOf('If the blog is synced'));
+    expect(syncedAdvice).toMatch(/synced from an external source.*write the post at the source.*next sync/);
+    expect(syncedAdvice).not.toMatch(/New post/);
+    expect(answer).not.toMatch(/→|->/);
     const named = withPosts(blank());
-    named.collections.posts.settings.name = 'Journal';
+    named.collections.posts.settings.name = 'Private field notes';
     named.collections.posts.settings.singularName = 'Entry';
-    const some = await asked(named);
-    expect(blogLine(some[0].system)).toMatch(/blog post[^\n]*Content[^\n]*"Journal"[^\n]*New entry/);
-    expect(some[0].system).not.toMatch(/no blog yet/);
-    for (const reqs of [none, some]) {
-      expect(blogLine(reqs[0].system)).toMatch(/never as pages/);
-      // News and announcements are written there too (#2318).
-      expect(blogLine(reqs[0].system)).toMatch(/news[^\n]*announcement|announcement[^\n]*news/i);
-      expect(blogLine(reqs[0].system)).not.toMatch(/→|->/);
-      expect(reqs, 'answered without being sent back').toHaveLength(1);
+    for (const start of [blank(), named, synced(blank())]) {
+      const help = vi.fn<SiteOriginHelp>(async () => ({ answer, sources: [{ ref }] }));
+      const { adapter, orch, session } = await run(
+        start,
+        question,
+        { mode: 'ask' },
+        {
+          toolCalling,
+          help,
+          turns: [() => [call('h', ASK_HELP, {})]]
+        }
+      );
+      expect(adapter.requests).toHaveLength(1);
+      expect(adapter.requests[0].tools.map((t) => t.name)).toContain(ASK_HELP);
+      expect(adapter.requests[0].system).not.toMatch(/no blog yet|choose Posts, then New post/i);
+      expect(help).toHaveBeenCalledExactlyOnceWith(question, 'editor', expect.any(AbortSignal));
+      expect(orch.conversation!.messages.at(-1)).toMatchObject({ text: answer, result: { status: 'no-changes', helpSources: [{ ref }] } });
+      expect(session.state.collections).toEqual(start.collections);
     }
-    // A synced blog is written at its source: no New post button points the author there.
-    const away = blogLine((await asked(synced(blank())))[0].system);
-    expect(away).toMatch(/synced from an external source/);
-    expect(away).not.toMatch(/New post/);
   });
 
   it.each([

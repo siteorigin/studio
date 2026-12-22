@@ -41,6 +41,7 @@ import {
   stoppedEarly,
   unfinishedPages
 } from './orchestrator-checks';
+import { hearSteers, readSteerBranches } from './orchestrator-context';
 import { privateFolder } from './orchestrator-conversations';
 import { adCaps, addActivity, changedHere, projectDiagnostics, sortErrors, stepChanges, steppedText } from './orchestrator-project';
 import { UNCHANGED } from './orchestrator-prompts';
@@ -199,13 +200,9 @@ export async function finish(
     summary = msg.text = attempt.unlinked;
     extra = {
       usage: extra.usage,
-      ...(locations.size ? { locations: [...locations.values()] } : {}),
-      helpSources: attempt.unlinkedSources
+      ...(locations.size ? { locations: [...locations.values()] } : {})
     };
   }
-  // The Help sections the reply was given from (#5810), as the path that ends with the model's answer passes them:
-  // never a stopped or failed request's.
-  const cited = (status === 'completed' || status === 'partial' || status === 'no-changes') && extra.helpSources ? extra.helpSources : [];
   endRun({ status });
   if (!drafts.reverted && drafts.applied.length) {
     // The run's changes are kept: the project holds what those copies hold. A copy that cannot be removed is
@@ -254,6 +251,14 @@ export async function finish(
   if (!run.reached && msg.model) msg.model.unanswered = true;
   // Copying or replaying a partial reply must not revive a claim the saved project disproved.
   if (!ask && extra.incomplete && msg.text) msg.text = summary;
+  const showHelp = (status === 'completed' || status === 'partial' || status === 'no-changes') && attempt.helpAnswer;
+  const beforeHelp = showHelp && msg.text !== showHelp.answer && summary ? summary : 'Studio handled the Help request separately.';
+  if (showHelp && msg.text !== showHelp.answer) {
+    // The model only saw the receipt. Append Help after all project and claim checks.
+    msg.text = [msg.text, showHelp.answer].filter(Boolean).join('\n\n');
+    summary = [summary, showHelp.answer].filter(Boolean).join('\n\n');
+  }
+  const cited = showHelp ? showHelp.sources : [];
   msg.result = {
     status,
     summary,
@@ -270,6 +275,7 @@ export async function finish(
     ...(extra.pendingLinks?.length ? { pendingLinks: extra.pendingLinks.map((l) => ({ ...l })) } : {}),
     ...(ask ? { ask: true } : {}),
     ...(extra.locations?.length ? { locations: extra.locations } : {}),
+    ...(showHelp ? { beforeHelp } : {}),
     ...(cited.length ? { helpSources: structuredClone(cited) } : {}),
     // Cards on a reply that ended with an answer; a failed or stopped one offers nothing to branch.
     ...(attempt.directions?.length && (status === 'completed' || status === 'partial' || status === 'no-changes')
@@ -699,6 +705,19 @@ export async function revertAndFinish(
 export type Leave = 'again' | Promise<void>;
 /** Where a step leaves the attempt: in its next step, already entered, or ended with the turn's result given. */
 export type Round = 'again' | 'ended';
+
+/** A final reply, a verified single edit and a Help handoff must all hear pending instructions before ending. */
+export async function concludeAfterSteers(attempt: RunAttempt, text: string, complete: () => Round | Promise<Round>): Promise<Round> {
+  const { run, signal } = attempt;
+  // What the author sent while this reply was written is heard before the run may end (#4540); with nothing
+  // sent, the run takes no more from this tick on, so nothing is taken that no step would hear.
+  await readSteerBranches(attempt);
+  if (signal.aborted) throw new Error('Canceled');
+  if (hearSteers(attempt)) return nextStep(attempt);
+  run.steerable = false;
+  attempt.finalText = text.trim();
+  return complete();
+}
 
 /** The attempt's end, waited for. */
 export async function ended(end: Promise<void>): Promise<Round> {

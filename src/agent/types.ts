@@ -108,11 +108,7 @@ export interface CanonicalModelRequest {
    * provider's cache keeps only the instructions, not the rest at a price no request reads back.
    */
   once?: boolean;
-  /**
-   * The request is an edit's, which may change the site, not a question's (#5810): a grammar-held local model that has
-   * just read Studio Help is told to answer only if that covers everything asked (constrained.ts finishHint). Set by
-   * the orchestrator only on the request it sends, never the one learning mode records. Unset: a question's.
-   */
+  /** Only for the adapter. A constrained edit may still owe a site change after a Help handoff. */
   edits?: boolean;
 }
 

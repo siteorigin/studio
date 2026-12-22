@@ -11,7 +11,7 @@ import { replacementDraft, retryEdit } from './device-recovery';
 import { appearanceAdvice } from './device-answer';
 import { narrowedInspection } from './layout-targets';
 import { slots } from './preview-check';
-import { citeHelp } from './help-tools';
+import { ASK_HELP } from './help-tools';
 import { type ResultOutcome, serializeResult, stamp, toolError } from './result';
 import { savedButton, savedSelection } from './selection-focus';
 import { ticksOff } from './task-tools';
@@ -35,7 +35,7 @@ import {
 import type { ToolCall, ToolDefinition } from './types';
 import type { RunAttempt } from './orchestrator-attempt';
 import { owe } from './orchestrator-checks';
-import { type Round, nextStep, revertAndFinish, stopAsAsked, stopAtLimit } from './orchestrator-ending';
+import { type Round, concludeAfterSteers, finish, leave, nextStep, revertAndFinish, stopAsAsked, stopAtLimit } from './orchestrator-ending';
 import {
   addActivity,
   alreadyRead,
@@ -47,7 +47,6 @@ import {
   readState,
   restoredNothingMore,
   resultItem,
-  HELP_TOOLS,
   steppedName
 } from './orchestrator-project';
 import {
@@ -81,7 +80,6 @@ import {
 } from './orchestrator-shared';
 import { isLocalStudent } from '@shared/ai-students';
 import {
-  browsingTopics,
   finishNavigation,
   projectReadWindow,
   rejectedLookups,
@@ -527,8 +525,9 @@ function recordOutcome(attempt: RunAttempt, batch: CallBatch, ran: RanCall): Pro
   }
   if (call.name === 'locate_field') attempt.lookedUp = true;
   if (outcome.ok && outcome.directions?.length) attempt.directions = outcome.directions;
-  // A Help section read is one the answer may cite (#5810): the latest few, each once.
-  attempt.helpSources = citeHelp(attempt.helpSources, outcome);
+  if (outcome.ok && outcome.helpAnswer) {
+    attempt.helpAnswer = outcome.helpAnswer;
+  }
   if (outcome.ok && outcome.location) {
     const l = outcome.location;
     // One place once, however often it was located: the destination's IDs, never the labels found on the way.
@@ -659,7 +658,7 @@ function recordOutcome(attempt: RunAttempt, batch: CallBatch, ran: RanCall): Pro
   const item = resultItem(attempt, call, outcome);
   items.push(item);
   // A Help call that failed (busy, or not yet answered) may be sent again as it was (#5810): it is no read to repeat.
-  if (snapshot && !repeat && item.kind === 'tool_result' && (outcome.ok || !deps.help || !HELP_TOOLS.has(call.name)))
+  if (snapshot && !repeat && item.kind === 'tool_result' && (outcome.ok || !deps.help || call.name !== ASK_HELP))
     readsDone.set(snapshot, { item, content: item.content, turn: attempt.turns });
   if (mutatingCall(call)) msg.text = '';
 
@@ -700,6 +699,7 @@ export async function runCalls(
     planned: readState(attempt),
     repeatedNow: 0
   };
+  let handoff: string | undefined;
   for (const [index, call] of done.toolCalls.entries()) {
     if (signal.aborted) throw new Error('Canceled');
     if (attempt.keepAsked) {
@@ -848,6 +848,7 @@ export async function runCalls(
       await ended;
       return 'ended';
     }
+    if (call.name === ASK_HELP && outcome.ok && outcome.helpAnswer) handoff = outcome.helpAnswer.answer;
     // The entire request is one checked action. A second generation just to
     // restate a saved value can fail and roll the edit back. Finish through
     // the same steering, validation, preview and undo path as a final reply.
@@ -912,6 +913,16 @@ export async function runCalls(
     }
   }
   endTurn();
+  // Some models send a read alongside Help in Ask. Record the receipts and show
+  // the service response directly. A further generation could invent instructions
+  // after an offline or declined request. An edit still goes through its usual checks.
+  if (handoff !== undefined && (ask || done.toolCalls.every((call) => call.name === ASK_HELP)) && !attempt.mutated && !attempt.delegation) {
+    const answer = handoff;
+    return concludeAfterSteers(attempt, answer, () => {
+      attempt.msg.text = answer;
+      return leave(attempt, finish(attempt, 'no-changes', answer, { usage: attempt.usage }));
+    });
+  }
   // Compare the actual arguments and receipt, including revision. A new section, offset,
   // user turn or successful change breaks the streak.
   const guardReads =
@@ -957,10 +968,9 @@ export async function runCalls(
     reads &&
     (checkedAgain ||
       rejectedLookups(reads) ||
-      browsingTopics(reads) ||
       repeatedProjectReads(reads) >= 3 ||
       repeatsProjectReadCycle(reads) ||
-      finishNavigation(items, attempt.helpSources.length > 0, placement) ||
+      finishNavigation(items, !!attempt.helpAnswer, placement) ||
       repeatsValidationTail(items))
   ) {
     const controls = placement && appearanceAdvice(attempt.selection?.appearance);

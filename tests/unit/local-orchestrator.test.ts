@@ -25,10 +25,6 @@ import type { CanonicalItem, ToolDefinition } from '@agent/types';
 import type { ChatRecord, ChatRecorder } from '@agent/learning';
 import { withoutDescriptions } from '@agent/wire-schema';
 import { ProjectSession } from '../../src/main/project/session';
-import { READ_HELP, SEARCH_HELP, type HelpLibrary } from '@agent/help-tools';
-import { readHelpSection } from '@shared/help-docs/reader';
-import { searchHelp } from '@shared/help-docs/search';
-import { HELP_BUNDLE } from './helpers/help-bundle';
 import { registerSecondTheme } from './second-theme';
 import { withManaged } from './fixtures/component-contract-designs';
 import { addEntryList } from './fixtures/entry-list-design';
@@ -1413,7 +1409,10 @@ describe('what a constrained local run sends first (#364)', () => {
   };
   const sendFirst = async (label: string, code: boolean, groups?: string[]) => {
     const sentBefore = server.requests.length;
-    const { session, run } = await setup({ toolMode: 'constrained-json' }, {}, code);
+    const { session, run } = await setup({ toolMode: 'constrained-json' }, {}, code, 'local', 'business', false, [], async () => ({
+      answer: 'Help.',
+      sources: []
+    }));
     const home = session.state.pages[session.state.site.homePageId];
     const section = home.nodes[home.rootIds[0]] as { id: string; definitionId: string };
     const def = session.state.components[section.definitionId];
@@ -1524,7 +1523,7 @@ describe('what a constrained local run sends first (#364)', () => {
     if (ask) {
       for (const name of ['audit_seo', 'inspect_layout', 'validate_project'])
         expect(JSON.stringify(first.response_format)).not.toContain('"' + name + '"');
-      expect(JSON.stringify(first.response_format)).toContain('"read_builder_help"');
+      expect(JSON.stringify(first.response_format)).toContain('"ask_siteorigin_help"');
     }
     const body = site
       ? (await firstRequest(label, code, ['brand', 'seo'])).body
@@ -2292,20 +2291,8 @@ describe('a model fine-tuned for SiteOrigin Studio (#3862)', () => {
 
 describe('Studio Help on a local model held to a grammar (#5810)', () => {
   const EXISTING = 'importing.wordpress#existing-project';
-  const library: HelpLibrary = {
-    // The section for an open project offered last, so the model picks it from further down than first.
-    search: async (query) => {
-      const hits = searchHelp(HELP_BUNDLE, query);
-      return [...hits.filter((h) => h.ref !== EXISTING), ...hits.filter((h) => h.ref === EXISTING)];
-    },
-    read: async (ref, locale) => readHelpSection(HELP_BUNDLE.content, ref, locale)
-  };
+  const help = async () => ({ answer: 'Choose Import.', sources: [{ ref: EXISTING }] });
   const posts = () => server.requests.filter((r) => r.method === 'POST' && r.url.endsWith('/chat/completions'));
-  /** The result the model was last sent, as the grammar's adapter writes it: "Result of <tool>:", its JSON, then any hint. */
-  const lastResult = (req: { body: Record<string, any> }) => {
-    const said = String((req.body.messages as Array<{ content: string }>).at(-1)!.content);
-    return { said, result: JSON.parse(said.split('\n')[1]) as Record<string, any> };
-  };
   /** A reply the grammar the request sent allows, as a server held to it could give. */
   const allowed = (req: { body: Record<string, any> }, tool: string, args: unknown, status: string) => {
     const envelope = { brief_status: status, action: { tool, args } };
@@ -2315,89 +2302,55 @@ describe('Studio Help on a local model held to a grammar (#5810)', () => {
     return envelopeReply(tool, args, status);
   };
 
-  it('searches, reads a row past the first and answers in an 8K window, citing the section it read', async () => {
-    const window = 8192;
-    const { run, session } = await setup({ contextWindow: window }, {}, true, 'local', 'business', false, [], {
-      library,
-      locale: () => 'en'
-    });
+  it('finishes a mixed edit from the handoff receipt, without sending the Help response back to the model', async () => {
+    const { run, header, session } = await setup({}, {}, true, 'local', 'business', false, [], help);
+    const before = headerName(session, header);
     server.script(
-      (req) => allowed(req, SEARCH_HELP, { query: 'import wordpress' }, 'Searching'),
-      (req) => {
-        const { said, result } = lastResult(req);
-        // The grammar's way on is to read one of the rows.
-        expect(said).toContain(`"tool":"${READ_HELP}"`);
-        const rows = result.sections as Array<{ section: string; heading?: string }>;
-        const at = rows.findIndex((r) => r.heading === 'Import into this project');
-        expect(at).toBeGreaterThan(0);
-        return allowed(req, READ_HELP, { section: rows[at].section }, 'Reading');
-      },
-      (req) => {
-        const { said, result } = lastResult(req);
-        // A question's request changes nothing, so it is told to answer now.
-        expect(said).toContain('Answer from these facts now');
-        expect(said).toContain('"tool":"finish"');
-        return allowed(req, 'finish', { message: String(result.text).slice(0, 200) }, 'Answering');
-      }
+      brandGroup(),
+      envelopeReply('update_site_brand', rename('Harbor Coffee'), 'Renaming the site'),
+      (req) => allowed(req, 'ask_siteorigin_help', {}, 'Asking Help'),
+      (req) => allowed(req, 'finish', { message: 'Renamed the site to Harbor Coffee.' }, 'Done')
     );
-    const revision = session.revision;
-    const { result } = await run('Hey, how do I import my old site from WordPress?', null, null, 'ask');
-    expect(result?.status, result?.summary).toBe('no-changes');
-    expect(result?.helpSources).toEqual([{ ref: EXISTING }]);
-    expect(session.revision).toBe(revision);
-    for (const post of posts()) {
-      const grammar = JSON.stringify(post.body.response_format);
-      for (const name of [SEARCH_HELP, READ_HELP]) expect(grammar).toContain(`"${name}"`);
-      expect(findForbiddenShapes(post.body.response_format.json_schema.schema)).toEqual([]);
-      // Room for the reply at every step, beside everything the model reads.
-      const read = (post.body.messages as Array<{ content: string }>).map((m) => m.content).join('\n');
-      expect(post.body.max_tokens).toBeGreaterThanOrEqual(1024);
-      expect(estimateTokens(read) + post.body.max_tokens).toBeLessThanOrEqual(window);
-    }
-    expect(posts()).toHaveLength(3);
+    const { runId, result } = await run('Rename the site to Harbor Coffee. Also, how do I import posts?');
+    expect(result).toMatchObject({
+      status: 'completed',
+      summary: 'Renamed the site to Harbor Coffee.\n\nChoose Import.',
+      helpSources: [{ ref: EXISTING }],
+      canUndo: true
+    });
+    const sent = JSON.stringify(posts().at(-1)!.body.messages);
+    expect(sent).toContain('handedOff');
+    expect(sent).toContain('Studio shows the Help response separately');
+    expect(sent).not.toContain('Choose Import.');
+    expect(sent).not.toContain(EXISTING);
+    expect(headerName(session, header)).toBe('Harbor Coffee');
+    expect((await session.undoGroup(runId)).ok).toBe(true);
+    expect(headerName(session, header)).toBe(before);
   });
 
-  it('tells an edit that asks how, once it has read Help, to answer only if nothing else was asked, and records its request as sent', async () => {
+  it.each(['ask', 'edit'] as const)('uses one grammar-constrained turn with no manual in an 8K window (%s)', async (mode) => {
     const records: ChatRecord[] = [];
     const learning: ChatRecorder = { record: (_id, record) => void records.push(record) };
-    const { run, session } = await setup(
-      { contextWindow: 32768 },
-      {},
-      true,
-      'local',
-      'business',
-      false,
-      [],
-      { library, locale: () => 'en' },
-      learning
-    );
-    server.script(
-      (req) => allowed(req, SEARCH_HELP, { query: 'import wordpress' }, 'Searching'),
-      (req) => {
-        const rows = lastResult(req).result.sections as Array<{ section: string; heading?: string }>;
-        const row = rows.find((r) => r.heading === 'Import into this project');
-        expect(row).toBeDefined();
-        return allowed(req, READ_HELP, { section: row!.section }, 'Reading');
-      },
-      (req) => {
-        const { said, result } = lastResult(req);
-        // An edit's request may ask for a change too: it answers now only if the read covers everything asked.
-        expect(said).toContain('If that answers everything asked');
-        expect(said).toContain('Otherwise do only what is left.');
-        expect(said).not.toContain('Answer from these facts now');
-        return allowed(req, 'finish', { message: String(result.text).slice(0, 200) }, 'Answering');
-      }
-    );
+    const window = 8192;
+    const { run, session } = await setup({ contextWindow: window }, {}, true, 'local', 'business', false, [], help, learning);
+    server.script((req) => allowed(req, 'ask_siteorigin_help', {}, 'Asking Help'));
     const revision = session.revision;
-    // Typed in Edit: Help is offered beside the edit's own tools.
-    const { result } = await run('How do I import my old site from WordPress?');
+    const { result } = await run('How do I import my old site from WordPress?', null, null, mode);
     expect(result?.status, result?.summary).toBe('no-changes');
     expect(result?.helpSources).toEqual([{ ref: EXISTING }]);
     expect(session.revision).toBe(revision);
-    expect(posts()).toHaveLength(3);
-    // Only the adapter is told the request is an edit's: learning mode keeps the request the run made.
+    expect(posts()).toHaveLength(1);
+    const [post] = posts();
+    const grammar = JSON.stringify(post.body.response_format);
+    expect(grammar).toContain('"ask_siteorigin_help"');
+    expect(grammar).not.toMatch(/search_builder_help|read_builder_help/);
+    expect(findForbiddenShapes(post.body.response_format.json_schema.schema)).toEqual([]);
+    const read = (post.body.messages as Array<{ content: string }>).map((m) => m.content).join('\n');
+    expect(post.body.max_tokens).toBeGreaterThanOrEqual(1024);
+    expect(estimateTokens(read) + post.body.max_tokens).toBeLessThanOrEqual(window);
     const requests = records.filter((r) => r.type === 'request');
-    expect(requests).toHaveLength(3);
-    for (const r of requests) expect(r.request).not.toHaveProperty('edits');
+    expect(requests).toHaveLength(1);
+    expect(requests[0].request).not.toHaveProperty('edits');
+    expect(JSON.stringify(requests)).not.toContain(EXISTING);
   });
 });

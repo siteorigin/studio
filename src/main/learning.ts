@@ -416,7 +416,8 @@ export class LearningRecorder implements ChatRecorder {
         this.teacher === 'siteorigin' &&
         !this.frontierLevel &&
         isBaseReply(task);
-      const entry = record.type === 'user' && (this.teachesWelcome || base) ? { ...record, trainingTask: task } : record;
+      const help = this.opts.automated && this.teacher && task === 'help-handoff' && this.opts.labels.fixture !== 'welcome';
+      const entry = record.type === 'user' && (this.teachesWelcome || base || help) ? { ...record, trainingTask: task } : record;
       const line = this.line(conversationId, entry, time);
       this.enqueue(() => this.write(conversationId, line, time));
     } catch (e) {

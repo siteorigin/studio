@@ -197,20 +197,20 @@ describe('startup chat view (#5339)', () => {
   it('says what it does in Studio Help, in the editor’s language (#5814)', async () => {
     const steps = (status: 'running' | 'done' | 'failed') =>
       startupSteps(
-        ['search_builder_help', 'read_builder_help'].map((name, i) => ({ callId: `c${i}`, name, status })),
+        ['ask_siteorigin_help'].map((name, i) => ({ callId: `c${i}`, name, status })),
         t
       );
-    expect(steps('running').map((s) => s.label)).toEqual(['Searching Help', 'Reading Help']);
-    expect(steps('done').map((s) => s.label)).toEqual(['Searched Help', 'Read Help']);
-    expect(steps('failed').map((s) => s.status)).toEqual(['error', 'error']);
+    expect(steps('running').map((s) => s.label)).toEqual(['Asking SiteOrigin Help']);
+    expect(steps('done').map((s) => s.label)).toEqual(['Asked SiteOrigin Help']);
+    expect(steps('failed').map((s) => s.status)).toEqual(['error']);
     const release = words.retain('welcome');
     try {
       for (const locale of ['ar', 'zh-CN', 'zh-TW'] as const) {
         await words.setLocale(locale);
         const said = await loadEditorCatalog(locale, 'welcome');
-        expect(steps('running').map((s) => s.label)).toEqual([said['finder.help.searching'], said['finder.help.reading']]);
-        expect(steps('done').map((s) => s.label)).toEqual([said['finder.help.searched'], said['finder.help.read']]);
-        expect(steps('running')[0].label).not.toBe('Searching Help');
+        expect(steps('running').map((s) => s.label)).toEqual([said['finder.help.asking']]);
+        expect(steps('done').map((s) => s.label)).toEqual([said['finder.help.asked']]);
+        expect(steps('running')[0].label).not.toBe('Asking SiteOrigin Help');
       }
     } finally {
       await words.setLocale('en');

@@ -10,7 +10,7 @@
 // (#5812): Welcome's import guide at WordPress, or in the project Import at WordPress and History's Saved versions, each
 // focused, with nothing chosen, imported or restored, and a project open read-only saying why it can't. Welcome's assistant answers from it too (#5814): a local
 // OpenAI-compatible server in this process is the model, scripted reply by reply, and asked how to bring in a
-// WordPress site it reads the manual's section and changes nothing. Each answer, there and in a project's chat, cites
+// WordPress site it hands the question to a loopback Help service and changes nothing. Each answer, there and in a project's chat, cites
 // that section (#5815): it opens Help at its heading, and the place the section is about, and the project's citation is
 // kept with its conversation.
 // The launch leaves out the committed releases (SITEORIGIN_SKIP_BUNDLED_PACKS); theme-packs.mjs is the control.
@@ -33,7 +33,7 @@ import {
   step,
   studioThemeFile
 } from './harness.mjs';
-import { MockOpenAIServer, textReply, toolCallReply } from '../unit/mock-openai-server.ts';
+import { MockOpenAIServer, toolCallReply } from '../unit/mock-openai-server.ts';
 
 const { WORK, SHOTS, cleanup } = scratch('no-themes');
 
@@ -41,7 +41,11 @@ step('a theme file that brings data only, to install');
 const sopack = studioThemeFile(WORK);
 
 step('the app starts as a fresh install does: no theme, and nothing reported as damage');
-const { app, win, errors } = await launch(WORK, { SITEORIGIN_SKIP_BUNDLED_PACKS: '1' });
+const helpServer = await new MockOpenAIServer().start();
+const { app, win, errors } = await launch(WORK, {
+  SITEORIGIN_SKIP_BUNDLED_PACKS: '1',
+  SITEORIGIN_TEST_HELP_URL: helpServer.baseURL + '/help'
+});
 const installed = () => win.evaluate(async () => (await window.builder.app.catalogue()).packs.map((p) => p.id));
 assert.deepEqual(await installed(), [], 'no theme is loaded');
 assert.deepEqual(await win.evaluate(async () => (await window.builder.app.catalogue()).refused), [], 'no theme is reported missing');
@@ -354,12 +358,10 @@ await win.evaluate(
 );
 await win.reload();
 await win.waitForSelector('.welcome');
-/** Reads the section headed `heading` among those the search before it offered. */
-const readHeaded = (heading) => (req) => {
-  const { sections } = JSON.parse(req.body.messages.at(-1).content);
-  const found = sections.find((s) => s.heading === heading);
-  assert.ok(found, `Help offers "${heading}": ${JSON.stringify(sections)}`);
-  return toolCallReply('read_builder_help', { section: found.section });
+const sendToHelp = async (mock, ref, response) => {
+  await answerChoosers(app, [{ dialog: 'message', button: 'Send question' }]);
+  mock.script(toolCallReply('ask_siteorigin_help', {}));
+  helpServer.script({ body: JSON.stringify({ response, sources: [ref] }) });
 };
 const finder = win.locator('.welcome-finder');
 const before = await desktopCursor(app);
@@ -377,7 +379,7 @@ for (const [question, heading, ref, reply] of [
     'Open the project, then choose Import… from the command menu.'
   ]
 ]) {
-  server.script(toolCallReply('search_builder_help', { query: 'import wordpress' }), readHeaded(heading), textReply(reply));
+  await sendToHelp(server, ref, reply);
   const box = finder.getByRole('textbox', { name: 'Message the AI' });
   await box.waitFor();
   await box.fill(question);
@@ -390,15 +392,35 @@ for (const [question, heading, ref, reply] of [
     return state;
   });
   await finder.getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'detached' });
-  assert.deepEqual(messages.at(-1).helpSources, [{ ref }], 'it cites the section it read');
+  assert.deepEqual(helpServer.requests.at(-1).body, { question });
+  assert.deepEqual(messages.at(-1).helpSources, [{ ref }], 'it cites ' + heading);
   assert.deepEqual(messages.at(-1).recommendations, [], 'and recommends no design');
 }
-await finder.getByRole('button', { name: 'Show 2 steps', exact: true }).last().click();
-assert.match(await finder.locator('.activity-list').innerText(), /Searched Help[\s\S]*Read Help/, 'its steps say it looked in Help');
+await finder.getByRole('button', { name: 'Show 1 step', exact: true }).last().click();
+assert.match(await finder.locator('.activity-list').innerText(), /Asked SiteOrigin Help/, 'one Help handoff');
 assert.equal(await finder.getByRole('region', { name: 'Recommended designs' }).count(), 0, 'no design is shown');
 assert.equal(await win.getByRole('dialog').count(), 0, 'no dialog opened');
 assert.equal(await win.evaluate(() => window.builder.project.snapshot()), null, 'no project was made');
-assert.deepEqual((await desktopEvents(app, before)).entries, [], 'no file chooser, link or folder was opened');
+const desktop = (await desktopEvents(app, before)).entries;
+assert.deepEqual(
+  desktop.map((e) => e.type),
+  ['answers', 'chooser', 'answers', 'chooser']
+);
+const confirmations = desktop.filter((e) => e.type === 'chooser');
+assert.deepEqual(
+  confirmations.map((e) => [e.type, e.dialog, e.result?.label]),
+  [
+    ['chooser', 'message', 'Send question'],
+    ['chooser', 'message', 'Send question']
+  ],
+  'only the two Help confirmations appeared'
+);
+assert.equal(helpServer.requests.length, 2);
+for (const [i, request] of helpServer.requests.entries()) {
+  assert.equal(request.url, '/v1/help');
+  assert.equal(request.headers.authorization, undefined);
+  assert.ok(confirmations[i].detail.includes(request.body.question));
+}
 await win.screenshot({ path: join(SHOTS, 'no-themes-welcome-help.png') });
 
 step('each Welcome answer cites the section it was given from: it opens Help there, and Welcome’s guide at WordPress');
@@ -567,11 +589,7 @@ await win.getByRole('button', { name: /^What your next message does: Edit/ }).cl
 await win.getByRole('menuitemradio', { name: /^Ask/ }).click();
 const revisionBefore = (await win.evaluate(() => window.builder.project.snapshot())).state.revision;
 const projectReply = 'Choose Import from the command menu, then WordPress site, and pick the export file.';
-projectServer.script(
-  toolCallReply('search_builder_help', { query: 'import wordpress' }),
-  readHeaded('Import into this project'),
-  textReply(projectReply)
-);
+await sendToHelp(projectServer, 'importing.wordpress#existing-project', projectReply);
 await composer.fill('Hey, how do I import my old site from WordPress?');
 await composer.press('Enter');
 await chatLog.getByText(projectReply).waitFor({ timeout: 60000 });
@@ -626,10 +644,15 @@ await win.evaluate(
   (ai) => window.builder.app.setSettings({ ai: { provider: ai.provider, models: ai.models, local: ai.local } }),
   projectAi
 );
+assert.equal(helpServer.requests.length, 3);
+assert.deepEqual(helpServer.requests.at(-1).body, { question: 'Hey, how do I import my old site from WordPress?' });
 await projectServer.stop();
+await helpServer.stop();
 
 step('Help > Studio Help is the same reader over an open project with AI off, which stays as it was');
 await setAi(false);
+// Turning AI off returns the open chat panel to Inspect after the settings dialog closes.
+await win.locator('.rail-right [data-rail="inspect"][aria-pressed="true"]').waitFor();
 await readHelp('a project', win.locator('.rail:not(.rail-right) [data-rail][aria-pressed="true"]'));
 
 step('Studio Help › Open WordPress import opens Import at WordPress in a project, focused, and chooses no file');

@@ -11,31 +11,10 @@ export { signature } from './signature';
 
 /** The action that ends the run's turn loop. It is not a tool: the adapter turns it into a final answer. */
 export const FINISH_ACTION = 'finish';
-/**
- * The grammar makes every reply look like another tool call. Show the way out right after a successful
- * selection edit or product answer, or the read a Help search leads to, when a small model otherwise copies the
- * previous call. Never append it to a failure, nor send it to a tool the request (`tools`) does not offer.
- */
-export function finishHint(
-  item: CanonicalItem | undefined,
-  tools: readonly Pick<ToolDefinition, 'name'>[] = [],
-  /** The request may change the site (an edit's, not a question's): a Help read there may leave a change to make (#5810). */
-  edits = false
-): string {
-  if (item?.kind === 'tool_result' && !item.isError && item.name === 'read_builder_help')
-    // An edit that asks how to do something (#5810) may ask for a change too: only a question ends here at once.
-    return edits
-      ? `\nIf that answers everything asked, answer from it now: {"brief_status":"Answering","action":{"tool":"${FINISH_ACTION}","args":{"message":"<answer>"}}}. Otherwise do only what is left.`
-      : `\nAnswer from these facts now: {"brief_status":"Answering","action":{"tool":"${FINISH_ACTION}","args":{"message":"<answer>"}}}. Only read more if needed.`;
-  // A Help search (#5806, help-tools.ts) only offers sections: what one says has to be read before it can be answered from.
-  if (
-    item?.kind === 'tool_result' &&
-    !item.isError &&
-    item.name === 'search_builder_help' &&
-    offersSections(item.content) &&
-    tools.some((t) => t.name === 'read_builder_help')
-  )
-    return `\nRead the section that fits now, by its ID in any row: {"brief_status":"Reading","action":{"tool":"read_builder_help","args":{"section":"<section>"}}}.`;
+/** Show a grammar-constrained model how to finish after a selection edit or the Help part of a mixed request. */
+export function finishHint(item: CanonicalItem | undefined, edits = false): string {
+  if (edits && item?.kind === 'tool_result' && !item.isError && item.name === 'ask_siteorigin_help')
+    return `\nStudio shows the Help response separately. If the edits are done, reply with {"brief_status":"Done","action":{"tool":"${FINISH_ACTION}","args":{"message":"<edit summary>"}}}. Otherwise do only the remaining edits.`;
   return item?.kind === 'tool_result' &&
     !item.isError &&
     [
@@ -53,16 +32,6 @@ export function finishHint(
     : '';
 }
 const STATUS_LIMIT = 160;
-
-/** Whether a Help search's result has a section to read. */
-function offersSections(content: string): boolean {
-  try {
-    const { sections } = JSON.parse(content) as { sections?: unknown };
-    return Array.isArray(sections) && sections.length > 0;
-  } catch {
-    return false;
-  }
-}
 
 function actionBranch(tool: string, args: JsonSchema): JsonSchema {
   return {

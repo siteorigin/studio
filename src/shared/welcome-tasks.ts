@@ -29,21 +29,22 @@ export function isWelcomeTask(value: unknown): value is WelcomeTask {
   return WELCOME_TASKS.some((task) => task === value);
 }
 
-export function isWelcomeReply(
-  value: unknown
-): value is Extract<WelcomeTask, 'theme-clarify' | 'welcome-editor' | 'welcome-off-topic' | 'welcome-help'> {
-  return value === 'theme-clarify' || value === 'welcome-editor' || value === 'welcome-off-topic' || value === 'welcome-help';
+export function isWelcomeReply(value: unknown): value is Extract<WelcomeTask, 'theme-clarify' | 'welcome-editor' | 'welcome-off-topic'> {
+  return value === 'theme-clarify' || value === 'welcome-editor' || value === 'welcome-off-topic';
 }
 
 export type BaseReply = 'base-off-topic' | 'base-off-topic-ask';
 export function isBaseReply(value: unknown): value is BaseReply {
   return value === 'base-off-topic' || value === 'base-off-topic-ask';
 }
-export type TrainingTask = WelcomeTask | BaseReply;
+export type TrainingTask = WelcomeTask | BaseReply | 'help-handoff';
+export function isHelpTask(task: unknown): task is 'help-handoff' | 'welcome-help' {
+  return task === 'help-handoff' || task === 'welcome-help';
+}
 /** A label on a different surface must never change that surface's review rules. */
 export function trainingTaskFor(mode: unknown, label: unknown): TrainingTask | undefined {
   if (mode === 'welcome' && isWelcomeTask(label)) return label;
-  if (mode === 'ask' && label === 'base-off-topic-ask') return label;
+  if (mode === 'ask' && (label === 'base-off-topic-ask' || label === 'help-handoff')) return label;
   if ((mode === 'site' || mode === 'page') && label === 'base-off-topic') return label;
   return undefined;
 }

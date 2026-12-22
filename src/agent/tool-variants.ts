@@ -5,8 +5,7 @@ import { z } from 'zod';
 import type { OwnerRef, ProjectState } from '@shared/types';
 import { LINK_HELP_MARK, VIDEO_HELP_MARK } from './propschema';
 import type { ToolDefinition } from './types';
-import { builderHelpTopics } from './builder-help';
-import { helpToolDefinitions } from './help-tools';
+import { helpDefinition } from './help-tools';
 import { connectListSchema } from './collection-lists';
 import { hasSources } from './source-tools';
 import { collectionCompanionSchemas, collectionToolSchemas, OPEN_COLLECTION_ID, defineCollectionSchema } from './collection-tools';
@@ -78,15 +77,9 @@ export function askTools(
   layout?: { owner: LayoutOwner } | null,
   sources = true,
   focused = false,
-  lookup = false,
   help = false
 ): ToolDefinition[] {
-  const names: ToolName[] = [
-    ...ASK_TOOLS,
-    ...(codeEnabled ? (['read_source'] as const) : []),
-    // With Help, the topics are read_builder_help's beside its sections (helpTools).
-    ...(lookup && !help ? (['read_builder_help'] as const) : [])
-  ];
+  const names: ToolName[] = [...ASK_TOOLS, ...(codeEnabled ? (['read_source'] as const) : [])];
   const tools = names.map((name): ToolDefinition => {
     // A question can never widen what may change: nothing may. A small model's question measures whole pages: the
     // elements a check narrows to are what an edit fixes.
@@ -132,18 +125,8 @@ export function askTools(
     ...authorTools(state, true),
     ...(layout ? [pinnedReadLayout()] : []),
     ...(sources && hasSources(state) ? [plainTool('inspect_source_sample')] : []),
-    ...(help ? helpTools(state) : [])
+    ...(help ? [helpDefinition()] : [])
   ];
-}
-
-/**
- * Studio Help's two tools (#5810), as help-tools.ts defines them for every assistant, with the open project's topics:
- * search_builder_help finds sections of the installed manual, and read_builder_help reads one of them or one topic about
- * how this project is set up (builder-help.ts). They read and change nothing, and are answered by the run's lookup
- * (ToolHost.help).
- */
-export function helpTools(state: ProjectState): ToolDefinition[] {
-  return helpToolDefinitions(builderHelpTopics(() => state));
 }
 
 /**

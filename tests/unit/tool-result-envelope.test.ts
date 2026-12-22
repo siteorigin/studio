@@ -52,11 +52,7 @@ import type { EndpointFile } from '@shared/endpoints';
 import { sourceConversionKey, sourceFingerprint } from '@shared/sources';
 import type { WebsitePageResult } from '@shared/website-design';
 import { SITEORIGIN_AI_MODEL } from '@shared/siteorigin-ai';
-import { createHelpLookup, type HelpLibrary } from '@agent/help-tools';
-import { builderHelpTopics } from '@agent/builder-help';
-import { readHelpSection } from '@shared/help-docs/reader';
-import { searchHelp } from '@shared/help-docs/search';
-import { HELP_BUNDLE } from './helpers/help-bundle';
+import { createHelpLookup } from '@agent/help-tools';
 
 /**
  * Tools a test adds to those a run is offered, so a guard behind them (a write in a question) can be reached, and every
@@ -425,8 +421,16 @@ const DIRECTION = (title: string) => ({
 });
 
 const CASES = {
-  read_builder_help: { where: 'ask', ok: () => ({ topic: 'blog' }), fail: () => ({ topic: 'invalid' }), code: 'INVALID_ARGUMENT' },
-  search_builder_help: { where: 'ask', ok: () => ({ query: 'import wordpress' }), fail: () => ({ query: ' ' }), code: 'INVALID_ARGUMENT' },
+  // Ask ends immediately on a handoff. Exercise the receipts in a mixed Edit turn
+  // where the model still has work to do and will receive both results.
+  ask_siteorigin_help: {
+    where: 'site',
+    request: 'Change the heading and tell me how to import posts in Studio.',
+    ok: () => ({}),
+    fail: () => ({ query: 'private' }),
+    code: 'INVALID_ARGUMENT',
+    sameStep: {}
+  },
   read_project: { where: 'site', ok: () => ({}), fail: () => ({ sections: ['nope'] }), code: 'INVALID_ARGUMENT' },
   read_page: {
     where: 'site',
@@ -1635,24 +1639,15 @@ const imagesOf = (session: ProjectSession): AgentImages => ({
 });
 
 /** A host like the orchestrator's for a direct call: the session applies, with the call's grant. */
-/** Studio Help as the main process binds it (#5810), over the test articles. */
-const HELP: HelpLibrary = {
-  search: async (query) => searchHelp(HELP_BUNDLE, query),
-  read: async (ref, locale) => readHelpSection(HELP_BUNDLE.content, ref, locale)
-};
+const HELP = async () => ({ answer: 'Choose Import.', sources: [{ ref: 'importing.wordpress' }] });
 
 function hostFor(session: ProjectSession, where: Where, design: string): ToolHost {
   const sel = selectionAt(session.state, where);
-  const help = createHelpLookup({
-    help: HELP,
-    locale: 'en',
-    signal: new AbortController().signal,
-    topics: builderHelpTopics(() => session.state)
-  });
+  const help = createHelpLookup(HELP, 'How can I import posts?', 'editor', new AbortController().signal);
   return {
     state: () => session.state,
     revision: () => session.revision,
-    help: (name, rawArgs) => help.run(name, rawArgs),
+    help,
     attachedFile: (id) => (id === NOTES_FILE.id ? NOTES_FILE : null),
     attachedComponent: () => ATTACHED,
     webPages: { read: webPageOf, room: () => 8000, took: () => undefined },
@@ -1777,7 +1772,7 @@ function hostFor(session: ProjectSession, where: Where, design: string): ToolHos
 const RUN_CASES: ToolName[] = [
   'update_site_brand',
   // Answered by the run's own Help lookup (#5810), not the shared tool host.
-  'search_builder_help',
+  'ask_siteorigin_help',
   'read_page',
   'pin_note',
   'create_endpoint',
@@ -1883,9 +1878,11 @@ describe('one result envelope for every tool (#744)', () => {
       (req) => {
         offered.push(req.tools.map((t) => t.name));
         const good: [string, string, unknown] = ['call_ok', name, c.ok(session.state, session.revision, ids)];
-        return [
-          c.sameStep ? calls(good, ['call_bad', name, (c.sameStep.fail ?? c.fail)(session.state, session.revision, ids)]) : call(...good)
-        ];
+        if (!c.sameStep) return [call(...good)];
+        const bad: [string, string, unknown] = ['call_bad', name, (c.sameStep.fail ?? c.fail)(session.state, session.revision, ids)];
+        // A batch containing only Help calls is terminal. Keep the real site read in this mixed Edit request.
+        if (name === 'ask_siteorigin_help') return [calls(['project', 'read_project', {}], good, bad)];
+        return [calls(good, bad)];
       },
       (req) => {
         seen(req);
@@ -1906,8 +1903,7 @@ describe('one result envelope for every tool (#744)', () => {
             'set_selected_colors',
             'set_selected_button',
             'stack_selected_grid',
-            'read_builder_help',
-            'search_builder_help'
+            'ask_siteorigin_help'
           ].includes(name)
         ? { toolSelection: 'compact' }
         : c.where === 'design' || c.small
@@ -1945,6 +1941,10 @@ describe('one result envelope for every tool (#744)', () => {
     expect(bad, 'the second result reached the model').toBeDefined();
     const okBody = JSON.parse(ok.content);
     expectEnvelope(okBody, true, `${name} ok`);
+    if (name === 'ask_siteorigin_help') {
+      expect(JSON.parse(results.get('project')!.content)).toMatchObject({ ok: true });
+      expect(okBody).toEqual({ ok: true, revision: session.revision, handedOff: true });
+    }
     if (name === 'delete_page') expect((await session.versionsInfo()).list).toHaveLength(1);
     // A change's receipt may be its revision alone; a read, check or question says what it found.
     if (!MUTATING_TOOLS.has(name as never) || STAGED_WRITES.has(name))
@@ -2066,7 +2066,7 @@ function runner(
     endpoints: () => endpointsOf(),
     shopify: () => shopifyOf(),
     webPages: webPagesOf,
-    help: { library: HELP, locale: () => 'en' },
+    help: HELP,
     controlPreview: previewAnswer,
     reviewEditions: async () => [],
     captureReviewEdition: async () => ({ ok: false, message: 'Review pages cannot be captured here.' }),

@@ -17,7 +17,7 @@ import { libraryFamiliesToAdd } from './brand';
 import { type ChatImageRef, type ChatTextFile, type ProviderId } from '@shared/api';
 import { CODE_PROPERTIES_HELP, CODE_TEXT_NOTE, TABLE_CODE_CONTRACT, type EditOperation } from '@shared/ops';
 import { codeWriterSystem } from './code-writer';
-import { blogOf, headerDefinition, inlineBuilderHelp, COLLECTION_LIST_FIELDS_SHORT, COLLECTION_BROWSE_SHORT } from './builder-help';
+import { blogOf, headerDefinition, COLLECTION_LIST_FIELDS_SHORT, COLLECTION_BROWSE_SHORT } from './project-prompt-facts';
 import type { ProjectState } from '@shared/types';
 import { normalizeRoute } from '@shared/routes';
 import { isSyncedCollection } from '@shared/collections';
@@ -270,8 +270,7 @@ const SNAPSHOT_READS = new Set([
   'read_attached_file',
   'audit_seo',
   'locate_field',
-  'read_builder_help',
-  'search_builder_help',
+  'ask_siteorigin_help',
   'validate_project'
 ]);
 /**
@@ -506,16 +505,14 @@ export function assignmentKeyFor(name: string, args: string, revision: number): 
 /** What a question is told when it asks again for a read it already has (#2858). */
 export const REPEATED_READ =
   'Not run again: you already made this exact call, and what it reads has not changed since, so its result is the one above and would be the same. Do not call it again. Answer the author now from what you have read; where something could not be checked, say so in the answer.';
-/** The same for an edit that reads Help it already has (#5810), which may have a change still to make. */
 export const REPEATED_HELP_READ =
-  'Not run again: you already made this exact call, and what it reads has not changed since, so its result is the one above and would be the same. Do not call it again. Go on from what you have read with whatever is left of the request.';
+  'SiteOrigin Help already has the question. Studio will display its reply separately. Finish the remaining work on the project.';
 /** Sent once a question has asked for reads it already has more than once (#2858). */
 export const ASK_REPEAT_NUDGE =
   'You keep asking for reads you already have, and what they read has not changed. Stop reading: answer the author now, in plain words, from the results above. Where something could not be checked, say so. Calling the same tool again ends the request without an answer.';
 
-/** The same for an edit that keeps reading Help it already has (#5810), which may have a change still to make. */
 export const HELP_REPEAT_NUDGE =
-  'You keep reading Help you already have, and it has not changed. Stop reading it: go on from the results above with whatever is left of the request, then finish. Reading it again ends the request.';
+  'The question has already gone to SiteOrigin Help. Finish the remaining work on the project now. Calling Help again ends this request.';
 
 export const ASK_LOCATE_NUDGE =
   'Your answer points through the editor without having located the places it names, so its labels may not match what the author sees. Where you can, find each place with locate_field and answer again with the paths it returns: the author then gets a button that opens it. Keep the guidance you gave; where a place cannot be found that way, give the same directions in plain words. Answer the author directly, and never mention tools, lookups or what you could not check.';
@@ -790,8 +787,8 @@ function aiDataGuidance(destination: string, describer?: string): string {
  */
 function askPrompt(state: ProjectState, constrained: boolean, destination: string, run: RunTools): string {
   const describer = describerOf(run);
-  // With Studio Help (#5810), how SiteOrigin Studio works is looked up there, with the project's topics beside it.
-  const help = run.tools.some((t) => t.name === 'search_builder_help') ? HELP_DOCS : inlineBuilderHelp(state, constrained);
+  // With Studio Help (#5810), Studio answers how-to questions separately from the project.
+  const help = helpLine(run) || 'For instructions on using Studio, refer the author to Studio Help in the Help menu.';
   if (constrained)
     return `You answer an author's questions about their website in SiteOrigin Studio, a website editor. This question is read-only: nothing you do changes the site. The page they are viewing, anything they selected and a project summary are in <editor_context>.
 - For a question about the site's content, read the actual content before you answer, and quote site text exactly as the tools return it.
@@ -1402,7 +1399,7 @@ function minimalSplit(
               ]
             : [])
         ]
-      : [advice, ...(offered('search_builder_help') ? [HELP_EDIT] : [])]),
+      : [advice, ...(offered('ask_siteorigin_help') ? [HELP_EDIT] : [])]),
     ...(!ask && offered('rewrite_page_copy')
       ? [
           'Use rewrite_page_copy once. Preserve any exact words the author supplies. When drafting, write for the visitor using just the facts the author gave. The old text identifies fields to replace.'
@@ -1534,7 +1531,7 @@ function instructions(state: ProjectState, run: RunTools, constrained: boolean, 
     (offered('open_in_editor') ? openEditorGuidance(opensSourceViews(run)) : '') +
     (offered('connect_external_source') ? CONNECT_SOURCE_GUIDANCE : '') +
     (run.importAsked ? IMPORT_AGAIN_GUIDANCE : '') +
-    (run.mode !== 'ask' && offered('search_builder_help') ? `\n\n${HELP_EDIT}` : '') +
+    (run.mode !== 'ask' && offered('ask_siteorigin_help') ? `\n\n${HELP_EDIT}` : '') +
     (offered('save_version') ? SAVE_VERSION_GUIDANCE : '') +
     (offered('list_versions') ? VERSION_READ_GUIDANCE : '') +
     (offered('restore_version') ? RESTORE_VERSION_GUIDANCE : '') +
@@ -1658,18 +1655,11 @@ const describeShort = (describer: string): string =>
 const OPEN_PAGE_GUIDANCE =
   '\n\nWhen the author asks to go to, open, show or switch to a page, call open_page with its ID, route or title, and confirm in one short sentence that it is open. That is not a change to the site. If no page matches, say so; if more than one could, ask which one. Never call open_page for a request that only asks to change a page: an edit leaves the editor where it is. Never say a page was opened unless open_page succeeded.';
 
-const HELP_LOOKUP =
-  'Use read_builder_help before giving SiteOrigin Studio instructions. Choose leaving_builder for removing the app or keeping a site online. Never invent features.';
-
 export { HELP_DOCS };
 /** The same in a request that may change the site, when it asks how to do something (asksForInstructions). */
 const HELP_EDIT = `The author asks how to do something. ${HELP_DOCS} Asking how is not asking you to do it: change the site only where they also ask for a change.`;
 
-/** The line a question's instructions give about how SiteOrigin Studio works: Help where the run has it, its topics otherwise. */
-const helpLine = (run: RunTools): string | false =>
-  run.tools.some((t) => t.name === 'search_builder_help')
-    ? HELP_DOCS
-    : run.tools.some((t) => t.name === 'read_builder_help') && HELP_LOOKUP;
+const helpLine = (run: RunTools) => run.tools.some((t) => t.name === 'ask_siteorigin_help') && HELP_DOCS;
 
 const AUTHOR_REPLY =
   'Answer briefly in the author’s language. Name pages and fields. Omit internal IDs, token keys and tool names unless asked.';
