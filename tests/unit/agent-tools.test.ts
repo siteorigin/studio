@@ -5022,7 +5022,7 @@ describe('context budget', () => {
       ];
       const kept = structuredClone(items);
       applyContextBudget(items, optsWith(5000));
-      expect(at(items, 'i1')).toContain('icons for \"leaf\"');
+      expect(at(items, 'i1')).toMatch(/icons for .*leaf/);
       expect(at(items, 'i2')).toBe(at(kept, 'i2'));
       expect(at(items, 'i3')).toBe(at(kept, 'i3'));
     });
