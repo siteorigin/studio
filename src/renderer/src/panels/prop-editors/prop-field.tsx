@@ -40,6 +40,8 @@ function PropFieldBody({
   openItem,
   label,
   hint,
+  help,
+  placeholder,
   fieldHint,
   annotate,
   hiddenFields,
@@ -91,6 +93,10 @@ function PropFieldBody({
   label?: string;
   /** For a scalar: what to say under it in place of the schema's description. */
   hint?: ReactNode;
+  /** For a text property: setup steps in a closed fold under it, in place of the schema's description too. */
+  help?: ReactNode;
+  /** For a text property: what its input shows while empty. */
+  placeholder?: string;
   /** What is said quietly under one field of an object property. */
   fieldHint?: (field: string) => ReactNode;
   /** For a list: what to say about each item, such as the key a form field is sent under. */
@@ -231,6 +237,8 @@ function PropFieldBody({
       state={state}
       label={label}
       hint={hint}
+      help={help}
+      placeholder={placeholder}
       error={refused?.({}) ?? error}
       warning={warning}
       action={action}

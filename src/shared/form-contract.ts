@@ -246,17 +246,18 @@ export interface FormServiceLink {
 }
 
 /**
- * The one setting each form service needs, how to get it in plain words, the services those words name with a link
- * to each, and what the editor says until it is filled in. `invalid` is for text that is there but cannot work (an
+ * The one setting each form service needs, how to get it in plain words (`setup`, folded under `setupSummary` in the
+ * Inspector), the services those words name with a link to each, and what the editor says until it is filled in. `invalid` is for text that is there but cannot work (an
  * endpoint that is not a full HTTPS address). Getform is not suggested (#4052): its forms made since it became Forminit
  * keep only answers sent under its own `fi-` names, and drop the name, email and message this form sends.
  */
 export const FORM_SERVICES: Record<
   string,
-  { prop: string; setup: string; links?: readonly FormServiceLink[]; missing: string; invalid?: string }
+  { prop: string; setupSummary: string; setup: string; links?: readonly FormServiceLink[]; missing: string; invalid?: string }
 > = {
   endpoint: {
     prop: 'endpoint',
+    setupSummary: 'How to get an endpoint',
     setup:
       'A website can’t send email by itself, so a form service receives each message for you, keeps it and can email it to you. Make a free form at Formspree or Basin, then paste the address the service gives that form (its HTTPS endpoint), such as https://formspree.io/f/your-form-id.',
     links: [
@@ -268,6 +269,7 @@ export const FORM_SERVICES: Record<
   },
   web3forms: {
     prop: 'accessKey',
+    setupSummary: 'How to get an access key',
     setup:
       'Enter the email address messages should go to at Web3Forms, and it emails you an access key to paste here. Each message is then emailed to that address. The key is public by design: it can only send messages there.',
     links: [{ name: 'Web3Forms', url: 'https://web3forms.com' }],
@@ -275,12 +277,14 @@ export const FORM_SERVICES: Record<
   },
   netlify: {
     prop: 'formName',
+    setupSummary: 'How to set up Netlify Forms',
     setup:
       'Works when the site is hosted on Netlify with form detection on: publishing to Netlify from SiteOrigin Studio turns it on, and for a site deployed another way, turn on form detection under Forms in the site’s Netlify settings, then deploy. Messages are listed there under this name, so give each form on the site its own.',
     missing: 'Add a form name for Netlify Forms.'
   },
   builtin: {
     prop: 'formName',
+    setupSummary: 'How to set up built-in delivery',
     setup:
       'Messages go to the site’s own server, or a static website’s worker on Cloudflare Pages, which emails each one to you or passes it on to a webhook, with no form service account. On the host where the site runs (for Cloudflare Pages, under Variables and Secrets in the Pages project’s settings), set SITEORIGIN_FORM_EMAIL_TO, SITEORIGIN_FORM_EMAIL_FROM and SITEORIGIN_FORM_RESEND_API_KEY to email them through Resend, or SITEORIGIN_FORM_WEBHOOK_URL to send them to a webhook. The form’s name below heads each message.',
     links: [{ name: 'Resend', url: 'https://resend.com' }],
@@ -560,6 +564,7 @@ export const BUILTIN_FORM_WORDS = {
  * set to Full site, which runs them (#1879).
  */
 export const PROJECT_ENDPOINT_WORDS = {
+  setupSummary: 'How to get an endpoint',
   setup:
     'Paste the HTTPS endpoint a form service such as Formspree or Basin gives you, or enter one of the site’s own API endpoints, such as /api/contact. Its POST handler reads the answers with request.formData().',
   missing: 'Add the HTTPS endpoint your form service gives you, or one of the site’s own API endpoints, such as /api/contact.',
@@ -1110,6 +1115,8 @@ export interface FormServiceSetup {
   prop: string;
   /** The other services' settings. Hidden, not cleared: switching back shows what was entered. */
   hidden: string[];
+  /** What the closed fold over `setup` is called. */
+  setupSummary: string;
   /** How to get the setting from the service. */
   setup: string;
   /** The services `setup` names, each a link to its own site. */
@@ -1121,7 +1128,7 @@ export interface FormServiceSetup {
   /** Whether the service's plan must take file uploads: the form asks for a file and sends it to a third-party service. */
   files?: string;
   /** Cloudflare Turnstile's site key, for a service that can verify its token: where its secret goes, and what is wrong with it. */
-  turnstile?: { setup: string; problem?: string };
+  turnstile?: { setupSummary: string; setup: string; problem?: string };
   /** Why a visitor without JavaScript stays on the service's own page instead of going to the page after sending. */
   redirect?: string;
   /**
@@ -1270,6 +1277,7 @@ export function formServiceSetup(
         ...(asksTurnstile(def) ? [TURNSTILE_PROP] : []),
         ...unused.filter((p) => Object.hasOwn(def.properties, p))
       ],
+      setupSummary: `How to connect ${newsletter.label}`,
       setup: newsletter.setup,
       links: newsletter.links,
       problem: problem?.message,
@@ -1298,13 +1306,20 @@ export function formServiceSetup(
       ...newsletterProps,
       ...(asksTurnstile(def) && !turnstile ? [TURNSTILE_PROP] : [])
     ],
+    setupSummary: service.setupSummary,
     setup: service.setup,
     links: service.links ?? [],
     problem: formConnectionProblem(def, props, site, registry),
     ...(projectEndpoints ? { projectEndpoints } : {}),
     ...(files ? { files } : {}),
     ...(turnstile
-      ? { turnstile: { setup: turnstileSetup(provider, exported(def, props, 'endpoint')), problem: turnstileProblem(def, props) } }
+      ? {
+          turnstile: {
+            setupSummary: 'How to set up Turnstile',
+            setup: turnstileSetup(provider, exported(def, props, 'endpoint')),
+            problem: turnstileProblem(def, props)
+          }
+        }
       : {}),
     ...(redirect ? { redirect } : {})
   };

@@ -455,6 +455,7 @@ describe('a Signup form posting to its newsletter provider', () => {
       // The provider's own page answers the visitor: the form's own words after sending, its page after sending and its
       // name in the site's analytics do nothing either.
       hidden: ['endpoint', 'accessKey', 'kioskPage', 'turnstileSiteKey', 'formName', 'successMessage', 'errorMessage', 'redirect'],
+      setupSummary: 'How to connect Postal',
       setup: POSTAL.setup,
       links: POSTAL.links,
       problem: 'Add your Postal username.',

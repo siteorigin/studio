@@ -11,7 +11,7 @@ import { ScalarEditor } from './scalar-editor';
 
 /**
  * One scalar field with its visible label wired to its control. Booleans sit on one line; images are their own
- * titled card. `hint` replaces the schema's description and `error` replaces both, for text and link fields; a
+ * titled card. `hint` or `help` replaces the schema's description and `error` replaces both, for text and link fields; a
  * link can also offer an `action` that fixes its problem, and an image one that goes to where its picture is framed. `everywhere` is for a value in a component's design,
  * which shows on every page that places it (see LinkEditor).
  */
@@ -23,6 +23,7 @@ export function ScalarField({
   state,
   label,
   hint,
+  help,
   error,
   warning,
   action,
@@ -47,6 +48,8 @@ export function ScalarField({
   state: ProjectState;
   label?: string;
   hint?: ReactNode;
+  /** For a text field: setup steps in a closed fold under it (see Field's `help`). */
+  help?: ReactNode;
   error?: string;
   /** For a link: what its button has yet to do (LinkEditor's `warning`). An error of the field's own comes first. */
   warning?: string;
@@ -73,7 +76,7 @@ export function ScalarField({
   // A hint the caller gives is what the field is doing now, under it; the schema's description says what the field is
   // for, behind the info button beside its label. A given hint replaces the description, as it always has.
   const note = hint;
-  const info = hint === undefined ? schema.description : undefined;
+  const info = hint === undefined && help === undefined ? schema.description : undefined;
   // A value the component requires says so in its name, and while it is empty, that it needs one.
   const mark = schema.required ? <RequiredMark /> : null;
   const named = (
@@ -177,7 +180,7 @@ export function ScalarField({
       </div>
     );
   return (
-    <Field label={named} infoLabel={shown} hint={note} info={info} error={error} controlId={id}>
+    <Field label={named} infoLabel={shown} hint={note} info={info} error={error} help={help} controlId={id}>
       <ScalarEditor
         schema={schema}
         value={value}
