@@ -1616,6 +1616,26 @@ export interface TextShownWhen {
   parts?: string[][];
 }
 
+/**
+ * One set of conditions a code section shows a row of one of its lists under (ComponentDefinition.shownRows), all of
+ * which must hold. Paths are read as TextShownWhen's are, a field of the list's items (`list.field`) on the row.
+ */
+export interface RowShownWhen extends Omit<TextShownWhen, 'parts'> {
+  /** By path of a choice (an `enum`), the options it shows on. */
+  options?: Record<string, string[]>;
+  /**
+   * By path of a link, or of rich text with links in it, the path of what it must lead to: another link, whose address
+   * is the same, or text, the last part of the address (an entry's slug).
+   */
+  links?: Record<string, string>;
+}
+
+/**
+ * One step in choosing the rows of a list a code section shows, each reading the rows the step before left: `filter`
+ * keeps those one of its sets of conditions holds for; `prefer` does too, but keeps them all when it holds for none.
+ */
+export type RowStep = { filter: RowShownWhen | RowShownWhen[] } | { prefer: RowShownWhen | RowShownWhen[] };
+
 export interface ComponentDefinition {
   schemaVersion: number;
   /** Unique installed definition identity. */
@@ -1664,6 +1684,13 @@ export interface ComponentDefinition {
    * (generator/checks.ts FOUNDATION_GATES).
    */
   shownWhen?: Record<string, TextShownWhen | TextShownWhen[]>;
+  /**
+   * Which rows of its lists a bundled theme's code section shows, when its code leaves some out (docs/themes.md): by
+   * list property, the steps that choose them, in order. The site's search, Find and Replace and Project health read
+   * every row of a list not named here. Read, as `shownWhen` is, only from a definition that renders exactly as a
+   * bundled theme ships it.
+   */
+  shownRows?: Record<string, RowStep[]>;
   /**
    * How a theme's code section paints its own text, for the element contrast check (docs/themes.md,
    * shared/section-paint.ts): the elements from its root to each text and slot, with their classes, part hooks and

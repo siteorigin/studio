@@ -1233,6 +1233,11 @@ describe('loading a theme pack release', () => {
       /only a code component declares shownWhen/
     ],
     [
+      'the rows a list shows declared by a managed design, whose own conditions say them (#7051)',
+      (d) => edit(d, (m) => (m.components.find((c) => c.componentId === 'hero.centered')!.shownRows = { items: [] })),
+      /only a code component declares shownRows/
+    ],
+    [
       'paint declared by a managed design, which is read from its own tree (#3809)',
       (d) => edit(d, (m) => (m.components.find((c) => c.componentId === 'hero.centered')!.paint = { tag: 'section', classes: ['hero'] })),
       /only a code component declares paint/

@@ -232,7 +232,7 @@ links, with the conditions that decide whether they show.
 Find and Replace, the site's search and Project health (its sample copy and buttons without a destination) read a
 bundled section's words from the text its markup marks for typing over on the canvas (`data-so-text`): a property, an
 object's field (`featured.title`) or a list item's field (`items.title`). A marked path is read as shown whenever it
-has words, with two exceptions:
+has words, with three exceptions:
 
 - A marked label beside a link of its own (`primaryLabel` beside `primaryLink`, `linkLabel` beside `link`) is a
   button's words: they are not on the page while the link goes nowhere, and Project health reports the button. Such a
@@ -255,6 +255,30 @@ has words, with two exceptions:
   them at every size. A list of sets is alternatives. A list item's field is named in the marked text's own list and
   read on the same item. The loader (`shownWhenProblems` in `src/shared/shown-when.ts`) refuses a path the markup can't
   mark, or a variant, option, part or value the section doesn't have.
+
+- `shownRows` declares which rows of a list the section's code shows, when it leaves some out. A list connected to a
+  collection is given every entry its query finds, and a section that then shows only some of them (the services, the
+  options linked to the entry the page is of) declares how it chooses, by list property:
+
+  ```json
+  "shownRows": {
+    "items": [
+      { "filter": [{ "lacks": ["relatedSlug"] }, { "links": { "items.service": "relatedSlug" } }] },
+      { "prefer": { "options": { "routeView": ["starts"] }, "has": ["items.kicker"] } }
+    ]
+  }
+  ```
+
+  The steps run in order, each on the rows the one before left. `filter` keeps the rows one of its sets of conditions
+  holds for. `prefer` does too, but keeps them all when none qualifies. A set may use `variant`, `has` and `lacks` as
+  `shownWhen` does (a yes/no property is on under `has`), `options` for the options of a choice, and `links` for a
+  link, or rich text with links in it, that leads where another link does or to an address whose last part is a text
+  property (an entry's slug). Addresses are compared as the section's code is given them. A field of the list is read
+  on the row, anything else on the placement. A value that isn't known where the words are read (an entry's field, in a
+  collection's layout read without an entry) never leaves a row out. The loader (`shownRowsProblems` in
+  `src/shared/shown-when.ts`) refuses a list, property or option the section doesn't have. Nothing can hold the steps to
+  the section's script, so a theme that declares them tests them against the rows it renders. Without a declaration every
+  row is read as shown.
 
 `tests/unit/bundled-theme-content.test.ts` holds every bundled release but Foundation's to this
 (`tests/unit/fixtures/svelte-marked-text.ts`). Each place the markup shows a marked path is one set of conditions: the

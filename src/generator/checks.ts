@@ -25,6 +25,7 @@ import type {
   ProjectState,
   PropSchema,
   ResponsiveStyles,
+  RowShownWhen,
   TextShownWhen
 } from '@shared/types';
 import { propBindingSchema, propBindingValue } from '@shared/bindings';
@@ -1679,8 +1680,9 @@ function bundledButtons(
     const link = linkFor(schema.fields, field);
     if (!link) continue;
     const whole = inDef ? placementField(n.props[head], scope) : { prop: head };
-    for (const item of Array.isArray(props[head]) ? (props[head] as Array<Record<string, unknown>>) : []) {
-      if (!item || typeof item !== 'object') continue;
+    const rowShown = marked.rowShown(head, { state, props, variant, handed });
+    for (const [index, item] of (Array.isArray(props[head]) ? (props[head] as Array<Record<string, unknown>>) : []).entries()) {
+      if (!item || typeof item !== 'object' || !rowShown(index)) continue;
       const itemId = typeof item.id === 'string' && item.id ? item.id : undefined;
       check(
         path,
@@ -2775,7 +2777,13 @@ function markerPaths(shipped: ComponentDefinition): string[] {
  * theme's only while the section renders exactly as the app ships it (bundledRendering, as its copy is, #3805), and
  * with the gates its release declares (`shownWhen`, docs/themes.md).
  */
-type MarkedText = { paths: Set<string>; gate: (path: string, c: GateContext) => boolean; shipped: ComponentDefinition };
+type MarkedText = {
+  paths: Set<string>;
+  gate: (path: string, c: GateContext) => boolean;
+  /** The rows of a list it shows, by their place in it: all of them, unless its release declares otherwise (`shownRows`). */
+  rowShown: (list: string, c: RowContext) => (index: number) => boolean;
+  shipped: ComponentDefinition;
+};
 
 function markedText(def: ComponentDefinition): MarkedText | undefined {
   if (def.owner !== 'theme' || def.kind !== 'code') return undefined;
@@ -2805,6 +2813,7 @@ function markedText(def: ComponentDefinition): MarkedText | undefined {
       })
     ),
     gate: (path, c) => !Object.hasOwn(gates, path) || gates[path](c),
+    rowShown: (list, c) => shownRowsOf(bundledRendering(def), list, c),
     shipped
   };
 }
@@ -2839,6 +2848,9 @@ type GateContext = {
   /** Whether a design hands the code this property whole, as it holds it: then the code is given no defaults for its fields. */
   handed?: (prop: string) => boolean;
 };
+
+/** What decides which rows of a list a section shows: the same of its placement, whichever row. */
+type RowContext = Pick<GateContext, 'state' | 'props' | 'variant' | 'handed'>;
 
 /** Whether the comparison shows one of its plans: the first two always, the third and fourth only while named. */
 const comparePlanShown = (plan: (typeof COMPARE_PLANS)[number], { state, props }: GateContext) =>
@@ -2904,6 +2916,88 @@ const FOUNDATION_GATES: Record<string, Record<string, (c: GateContext) => boolea
   'block.testimonial': { initials: ({ state, props }) => !shown(props.portrait, state) }
 };
 
+/** The value a declaration's path names, as the code is given it: an item's or an object's field it has no value for is its schema's default. */
+function declaredValue(
+  shipped: ComponentDefinition,
+  list: string | undefined,
+  path: string,
+  c: RowContext & Pick<GateContext, 'item'>
+): unknown {
+  const [head, field] = path.split('.');
+  if (field === undefined) return c.props[head];
+  const schema = shipped.properties[head];
+  const fields = schema?.type === 'list' || schema?.type === 'object' ? schema.fields : {};
+  const values = head === list ? c.item : c.props[head];
+  const own =
+    values && typeof values === 'object' && !Array.isArray(values) && Object.hasOwn(values, field)
+      ? (values as Record<string, unknown>)[field]
+      : undefined;
+  return own !== undefined || c.handed?.(head) ? own : (fields[field] as { default?: unknown } | undefined)?.default;
+}
+
+/** The addresses a link leads to, or the links in rich text do, as the section's code is given them. */
+function linkedAddresses(state: ProjectState, value: unknown): string[] {
+  const links = isLinkValue(value) ? [value] : richLinks(value).flatMap((span) => span.link ?? []);
+  return links.flatMap((l) => resolveLink(l, { state })?.href || []);
+}
+
+/**
+ * The rows of a list a bundled theme's section shows, by their place in it, as its release declares them (`shownRows`,
+ * docs/themes.md). A condition on a value not known here (an entry's field, where a collection's layout is read without
+ * an entry; an option bound to UI state) may hold, so it never leaves a row out.
+ */
+function shownRowsOf(shipped: ComponentDefinition | undefined, list: string, c: RowContext): (index: number) => boolean {
+  const steps = shipped?.shownRows && Object.hasOwn(shipped.shownRows, list) ? shipped.shownRows[list] : undefined;
+  const items = c.props[list];
+  if (!shipped || !steps || !Array.isArray(items)) return () => true;
+  // Whether a set of conditions holds for a row: undefined when it may.
+  const holds = (w: RowShownWhen, item: Record<string, unknown>): boolean | undefined => {
+    // Read by `is`, unless it is not known: a binding, or a property of the placement read from an entry there is none of.
+    const test = (path: string, is: (v: unknown) => boolean | undefined) => {
+      const v = declaredValue(shipped, list, path, { ...c, item });
+      return isBinding(v) || (v === undefined && path.split('.')[0] !== list) ? undefined : is(v);
+    };
+    const all = [
+      ...Object.entries(w.variant ?? {}).map(([axis, options]) => {
+        const v = c.variant(axis);
+        return v === undefined ? undefined : options.includes(v);
+      }),
+      ...(w.has ?? []).map((p) => test(p, (v) => shown(v, c.state))),
+      ...(w.lacks ?? []).map((p) => test(p, (v) => !shown(v, c.state))),
+      ...Object.entries(w.options ?? {}).map(([p, options]) => test(p, (v) => options.includes(v as string))),
+      ...Object.entries(w.links ?? {}).map(([from, to]) => test(to, (target) => test(from, (v) => leadsTo(c.state, v, target))))
+    ];
+    return all.includes(false) ? false : all.includes(undefined) ? undefined : true;
+  };
+  // Each row still in the list, and whether it certainly is.
+  let rows = items.flatMap((item, index) =>
+    item && typeof item === 'object' ? [{ index, item: item as Record<string, unknown>, certain: true }] : []
+  );
+  for (const step of steps) {
+    const declared = 'filter' in step ? step.filter : step.prefer;
+    const alternatives = Array.isArray(declared) ? declared : [declared];
+    const met = rows.map((r) => {
+      const each = alternatives.map((w) => holds(w, r.item));
+      return each.includes(true) ? true : each.includes(undefined) ? undefined : false;
+    });
+    // A preferred row that may not be there, or may not qualify, leaves the others in.
+    const chooses = 'filter' in step || rows.some((r, i) => r.certain && met[i]);
+    const settled = met.every((m) => m === false);
+    rows = rows.flatMap((r, i) => (chooses && met[i] === false ? [] : [{ ...r, certain: r.certain && (settled || met[i] === true) }]));
+  }
+  const kept = new Set(rows.map((r) => r.index));
+  return (index) => kept.has(index);
+}
+
+/** Whether a link, or one in rich text, leads to `target`: the same address as another link, or one whose last part is the text given (an entry's slug). */
+function leadsTo(state: ProjectState, value: unknown, target: unknown): boolean {
+  const addresses = linkedAddresses(state, value);
+  if (typeof target !== 'string') return linkedAddresses(state, target).some((to) => addresses.includes(to));
+  const slug = target.trim();
+  const path = (address: string) => address.split(/[?#]/, 1)[0].replace(/\/$/, '');
+  return !!slug && addresses.some((a) => path(a).endsWith('/' + slug));
+}
+
 const declaredGateCache = new WeakMap<ComponentDefinition, Record<string, (c: GateContext) => boolean>>();
 
 /**
@@ -2918,20 +3012,7 @@ function declaredGates(shipped: ComponentDefinition): Record<string, (c: GateCon
   for (const [marked, declared] of Object.entries(shipped.shownWhen ?? {})) {
     const list = marked.includes('.') && shipped.properties[marked.split('.')[0]]?.type === 'list' ? marked.split('.')[0] : undefined;
     const alternatives = Array.isArray(declared) ? declared : [declared];
-    // As the code is given it: an item's or an object's field it has no value for is its schema's default.
-    const value = (path: string, c: GateContext): unknown => {
-      const { props, item } = c;
-      const [head, field] = path.split('.');
-      if (field === undefined) return props[head];
-      const schema = shipped.properties[head];
-      const fields = schema?.type === 'list' || schema?.type === 'object' ? schema.fields : {};
-      const values = head === list ? item : props[head];
-      const own =
-        values && typeof values === 'object' && !Array.isArray(values) && Object.hasOwn(values, field)
-          ? (values as Record<string, unknown>)[field]
-          : undefined;
-      return own !== undefined || c.handed?.(head) ? own : (fields[field] as { default?: unknown } | undefined)?.default;
-    };
+    const value = (path: string, c: GateContext) => declaredValue(shipped, list, path, c);
     const holds = (w: TextShownWhen, c: GateContext) =>
       Object.entries(w.variant ?? {}).every(([axis, options]) => {
         const v = c.variant(axis);
@@ -3569,8 +3650,11 @@ export function renderedContentKnown(
         // A row's destination shows where its markup links the row's shown words to it (`<SoLink link={item.link}>`
         // around `item.value`): a form's rows of its own (formOwnText), whose links no label names.
         const pairs = shows && marked ? itemLinkPairs(marked.shipped, key) : [];
-        for (const item of Array.isArray(props[key]) ? (props[key] as Array<Record<string, unknown>>) : []) {
+        const rowShown = marked?.rowShown(key, { state, props, variant, handed });
+        for (const [index, item] of (Array.isArray(props[key]) ? (props[key] as Array<Record<string, unknown>>) : []).entries()) {
           if (!item || typeof item !== 'object') continue;
+          // A row the section's code leaves out shows nothing, though a setting it reads is still one.
+          const left = rowShown?.(index) === false;
           // A computed list's rows are pages, not items of the placement: their words are not its fields.
           const itemId = typeof item.id === 'string' && item.id && !schema.feed ? item.id : undefined;
           // A form field's setting its type never shows (a checkbox's placeholder) is not on the page, and nor is anything
@@ -3584,8 +3668,8 @@ export function renderedContentKnown(
             const markup =
               known(schema.fields, item, f, key) ??
               (pairs.some((p) => p.link === f && known(schema.fields, item, p.text, key) === 'shown') ? 'shown' : undefined);
-            if ((shows && !shows.has(`${key}.${f}`) && markup !== 'shown') || unused.includes(f)) guard(source);
-            else if (markup !== 'hidden')
+            if ((shows && !shows.has(`${key}.${f}`) && markup !== 'shown') || unused.includes(f) || (left && !markup)) guard(source);
+            else if (markup !== 'hidden' && !left)
               take(
                 schema.fields,
                 item,
