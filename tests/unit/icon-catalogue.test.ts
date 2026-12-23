@@ -283,6 +283,7 @@ describe('unknown icon refusal', () => {
     expect(searchIcons('lucide arrow')).toEqual(searchIcons('arrow', 'lucide'));
     expect(searchIcons('lucide')).toEqual(searchIcons('', 'lucide'));
     expect(searchIcons('phosphor phone', 'lucide')).toEqual([]);
+    expect(searchIcons('phosphor logo')[0]).toBe('ph:phosphor-logo');
     // Two letters start a name; they are not the family.
     expect(searchIcons('ph').slice(0, 5)).toContain('phone');
   });

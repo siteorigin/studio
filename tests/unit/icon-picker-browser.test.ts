@@ -177,9 +177,11 @@ describe.skipIf(!existsSync(chromium.executablePath()))('icon picker, in a brows
     await weight().selectOption('duotone');
     const tooth = page.locator('[data-icon="ph:tooth"]');
     expect(await tooth.count()).toBe(1);
-    expect(await page.evaluate(`[...document.querySelectorAll('[data-icon="ph:tooth"] path')].map((p) => p.getAttribute('d'))`)).toEqual(
-      iconDrawing('ph:tooth-duotone')!.map(([, a]) => a.d)
-    );
+    expect(
+      await page.evaluate(
+        `[...document.querySelectorAll('[data-icon="ph:tooth"] path')].map((p) => [p.getAttribute('d'), p.getAttribute('opacity')])`
+      )
+    ).toEqual(iconDrawing('ph:tooth-duotone')!.map(([, a]) => [a.d, a.opacity ? String(a.opacity) : null]));
     await tooth.click();
     await expect.poll(value).toBe('ph:tooth-duotone');
     expect(await page.locator('.insp-icon-btn').innerText()).toContain('Tooth, Phosphor duotone');
@@ -200,14 +202,17 @@ describe.skipIf(!existsSync(chromium.executablePath()))('icon picker, in a brows
   it('keeps focus on its icon, and lines to the width, as the window is resized', async () => {
     await open('ph:scissors');
     await search().press('ArrowDown');
-    expect(await focused()).toBe('ph:scissors');
+    // Moved off the current icon, which is not where focus goes back to.
+    await page.keyboard.press('ArrowRight');
+    const on = (await focused())!;
+    expect(on).toBe(ICON_ORDER[ICON_ORDER.indexOf('ph:scissors') + 1]);
     const columns = () =>
       page.evaluate<number>(`getComputedStyle(document.querySelector('.insp-icon-row')).gridTemplateColumns.split(' ').length`);
     const wide = await columns();
     await page.setViewportSize({ width: 220, height: 800 });
     await expect.poll(columns).toBeLessThan(wide);
-    await expect.poll(focused).toBe('ph:scissors');
-    expect((await view()).seen).toContain('ph:scissors');
+    await expect.poll(focused).toBe(on);
+    expect((await view()).seen).toContain(on);
     // Resized while nothing is found, the list comes back at its new width.
     await search().fill('zzzz');
     await page.setViewportSize({ width: 700, height: 800 });
@@ -221,6 +226,8 @@ describe.skipIf(!existsSync(chromium.executablePath()))('icon picker, in a brows
     await weight().selectOption('bold');
     await search().fill('ph:tooth');
     expect(await page.locator('.insp-icon-foot').innerText()).toMatch(/Tooth, Phosphor bold\s+Enter to choose/);
+    await search().press('Enter');
+    await expect.poll(value).toBe('ph:tooth-bold');
   });
 
   it('keeps every control in the Tab order, and goes on to the next field after the icons', async () => {

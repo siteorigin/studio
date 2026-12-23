@@ -897,7 +897,10 @@ export function searchIcons(query: string, family?: IconFamily): string[] {
     // A stored value names its icon, whatever its weight.
     const value = phosphorIcon(typed.toLowerCase());
     if (value) return [PHOSPHOR_PREFIX + value.name].filter(within);
-    return said.length > 1 || (family && family !== said[0]) ? [] : searchIcons(rest, said[0]);
+    // But for an icon named with it: Phosphor's own logo.
+    const own = searched().filter((e) => within(e.icon) && e.names.includes(typedWords.join(' ')));
+    const found = said.length > 1 || (family && family !== said[0]) ? [] : searchIcons(rest, said[0]);
+    return [...new Set([...own.map((e) => e.icon), ...found])];
   }
   const words = typedWords;
   // A symbol on its own finds the icons that draw it, and nothing else.

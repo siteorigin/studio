@@ -880,17 +880,17 @@ export function usedIcons(state: ProjectState): string[] {
     for (const n of names) found.add(n);
   };
   // Each document's names on their own: one frozen through is looked through once, for as long as it is that object.
-  const names = (v: unknown) => (v && typeof v === 'object' ? ofFrozen(iconsIn, v, documentIcons) : documentIcons(v));
+  const names = (v: unknown, read = documentIcons) => (v && typeof v === 'object' ? ofFrozen(iconsIn, v, read) : read(v));
   for (const page of Object.values(state.pages)) add(names(page));
   add(names(state.site.shell));
   // Each collection's layout shows on every entry's page.
   for (const c of Object.values(state.collections ?? {})) add(names(c?.settings?.template));
   for (const c of Object.values(state.collections ?? {})) add(names(c?.settings?.archiveTemplate));
   // An icon a layout reads from an entry (a choice's value, a list field's cell, its title or slug): its fields' choices,
-  // and each entry.
+  // and each entry, whose fields are the author's to name: no tree is looked for in it.
   for (const c of Object.values(state.collections ?? {})) {
     add(names(c?.settings?.fields));
-    for (const e of Object.values(c?.entries ?? {})) add(names(e));
+    for (const e of Object.values(c?.entries ?? {})) add(names(e, (x) => iconNames(x)));
   }
   for (const def of Object.values(state.components)) add(ofFrozen(iconsOfDefinition, def, definitionIconNames));
   return [...found].sort();

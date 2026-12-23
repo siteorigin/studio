@@ -4,6 +4,7 @@
  * environment. Every file lands or none does, a sync cut short is finished by the next, an unchanged source writes
  * nothing, and the exported project's generated pages and build settings are left as they were.
  */
+import { brotliDecompressSync } from 'node:zlib';
 import { iconDrawing } from '@shared/icons';
 import { createServer, type Server } from 'node:http';
 import { EventEmitter } from 'node:events';
@@ -1213,7 +1214,12 @@ describe('an exported project with sources', () => {
     // The script is the size of its code (about 4 MB, the visitor text of every language included) and of every icon's drawing,
     // packed (1.2 MB, #7053), with no theme's text in it, which would put it over 7 MB.
     expect(cli.length).toBeLessThan(5_900_000);
-    expect(cli).not.toContain(iconDrawing('ph:tooth-bold')![0][1].d);
+    const bold = String(iconDrawing('ph:tooth-bold')![0][1].d);
+    expect(cli).not.toContain(bold);
+    const packed = [...cli.matchAll(/["'`]([A-Za-z0-9+/=]{50000,})["'`]/g)].map((m) =>
+      brotliDecompressSync(Buffer.from(m[1], 'base64')).toString()
+    );
+    expect(packed.some((text) => text.includes(bold))).toBe(true);
     const dest = temp('so-sync-shipped-');
     copyFileSync(join(process.cwd(), 'templates/sveltekit-brochure/files/package.json'), join(dest, 'package.json'));
     await writeSyncScript(dest, { sources: { crew: {} }, site: { themeId: 'foundation' } } as unknown as ProjectState, cli);

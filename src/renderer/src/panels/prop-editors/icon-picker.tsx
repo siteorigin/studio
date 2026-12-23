@@ -482,7 +482,7 @@ function IconPopover({
             }
           }}
         />
-        <Tooltip label={weighted ? 'The weight Phosphor icons are drawn in' : 'Only Phosphor icons have weights'}>
+        <Tooltip state={weighted ? 'The weight Phosphor icons are drawn in' : 'Only Phosphor icons have weights'}>
           <select
             className="select sm insp-icon-weight"
             aria-label="Phosphor weight"

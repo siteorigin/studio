@@ -1443,7 +1443,10 @@ describe('icons', () => {
     };
     s.components[def.id] = def;
     s.collections = {
-      posts: { settings: { fields: {} }, entries: { e: { id: 'e', title: 'ph:acorn-thin', slug: 'panda', values: { a: 'ph:fish' } } } }
+      posts: {
+        settings: { fields: {} },
+        entries: { e: { id: 'e', title: 'ph:acorn-thin', slug: 'panda', values: { rootIds: [], nodes: 'ph:fish' } } }
+      }
     } as never;
     expect(usedIcons(s)).toEqual(
       expect.arrayContaining(['ph:tooth-bold', 'ph:cat', 'ph:dog', 'rabbit', 'turtle', 'ph:acorn-thin', 'panda', 'ph:fish'])
