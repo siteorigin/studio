@@ -394,6 +394,15 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
       return g.said;
     });
 
+  /** Content ends at Appearance and runs straight into When clicked: a button is deleted from its menus alone (#7050). */
+  const endsAtAppearance = async () => {
+    expect(await page.getByRole('button', { name: 'Remove button' }).count()).toBe(0);
+    const appearance = page.locator('[data-section="prim-content"] .field', { hasText: 'Appearance' }).last();
+    expect(await appearance.evaluate((el) => (el as unknown as { nextElementSibling: unknown }).nextElementSibling === null)).toBe(true);
+    const order = await sections();
+    expect(order[order.indexOf('prim-content') + 1]).toBe('prim-click');
+  };
+
   it('warns a new button in amber under its Link, with no box, until a link is chosen (#7032)', async () => {
     await show(button, withButton({ type: 'none', target: '' }), 'prim-content');
     const select = linkField('prim-content').locator('select').first();
@@ -401,6 +410,7 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     expect(await description(select)).toBe(NO_LINK);
     expect(await select.getAttribute('aria-invalid')).toBeNull();
     expect(await linkField('prim-content').locator('.field-warning svg').getAttribute('aria-hidden')).toBe('true');
+    await endsAtAppearance();
     // A kind chosen with no address yet links nowhere still.
     await select.selectOption('url');
     expect(await select.inputValue()).toBe('url');
@@ -416,6 +426,14 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     // A plain link shows its words with no destination, so it is asked for none.
     await show(button, withButton({ type: 'none', target: '' }, { appearance: 'link' }), 'prim-content');
     expect(await page.getByText(NO_LINK).count()).toBe(0);
+  });
+
+  it('deletes a button with no link from the header’s menu, in one change to undo (#7050)', async () => {
+    await show(button, withButton({ type: 'none', target: '' }), 'prim-content');
+    await clear();
+    await page.locator('.insp-head').getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitem', { name: /^Delete/ }).click();
+    expect(await sent()).toEqual([{ type: 'node.remove', owner, nodeId: 'n_button' }]);
   });
 
   it('says No link on a closed Content, and announces the warning once for each selection (#7032)', async () => {
@@ -492,6 +510,7 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
       await show(button, withButton(link), 'prim-content');
       expect(await problems()).toEqual([expect.stringContaining('This button’s link doesn’t work.')]);
       expect(await page.getByText(NO_LINK).count()).toBe(0);
+      await endsAtAppearance();
       await page.getByRole('button', { name: 'Choose another link' }).click();
       await page.waitForFunction(
         () =>

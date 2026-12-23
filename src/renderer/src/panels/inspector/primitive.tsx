@@ -30,8 +30,7 @@ import {
   asPlanned,
   duplicateLayers,
   heldByLock,
-  deleteLayers,
-  deleteSelection
+  deleteLayers
 } from '../../lib/actions';
 import { NO_LINK_NOTE, noLinkSaid, noLinkScope, unlinkedAt } from '../../lib/unlinked';
 import { EntryFieldsSection, EntryBoundNote, EntryShow, EntrySource, entryPlaced } from '../EntryFields';
@@ -126,14 +125,12 @@ export function PrimitiveInspector({
       node.appear !== undefined ||
       node.appearDelay !== undefined);
   // A button that goes nowhere is left out of the site: say so under its link, or above the sections when the link chosen
-  // doesn't work, and offer to remove it.
+  // doesn't work.
   // One whose link shows a field of each entry goes where the entry says.
   const found = node.kind === 'link' && !isBinding(node.link) ? unlinkedAt(state, owner, node.id).filter((b) => !b.defNodeId) : [];
   const unlinked = found.length > 0;
   const broken = found.some((b) => b.broken);
   const linkWarning = unlinked && !broken ? NO_LINK_NOTE : undefined;
-  // A button with an anchor may be where another link goes: removing it would take that target away.
-  const removable = !!t && owner.kind !== 'shell' && !node.anchor;
   // With other layers selected with it, Copy style stays this one's, and Paste style goes onto all of them (#2306).
   const styleItems = useStyleCopyItems(selection, !!plan?.several);
   const visibility = useVisibilityMenu(state, selection, !!plan?.several);
@@ -408,15 +405,6 @@ export function PrimitiveInspector({
                 <option value="link">Underlined link</option>
               </select>
             </Field>
-            {/* What is wrong is said at the link, or above the sections; the other way out removes the whole button, so it
-                sits after all of the button's fields, set apart, rather than inside its link. */}
-            {unlinked && removable && !isBinding(node.link) && (
-              <div className="insp-remove-element">
-                <button className="btn btn-sm insp-inline-btn" onClick={() => void deleteSelection()}>
-                  <Trash2 /> Remove button
-                </button>
-              </div>
-            )}
           </>
         )}
         {node.kind === 'icon' && (
