@@ -1081,7 +1081,6 @@ const noteOf = (control) =>
       .map((id) => document.getElementById(id))
       .find((item) => item?.checkVisibility() && field?.contains(item));
     return {
-      text: note?.textContent ?? '',
       visible: !!note,
       warnings: [...(note?.querySelectorAll('.field-warning') ?? [])].map((w) => w.textContent)
     };
@@ -1101,10 +1100,23 @@ const formState = () =>
       .join(' ');
     return { provider, endpoint, accessKey, formName, warning };
   });
-// Exactly one service setting is in the inspector. Its own visible note gives the setup steps. While the form cannot
+// The setup steps folded under a control: the fold's name, whether it is open, and what of the steps can be seen.
+const foldOf = (control) =>
+  control.evaluate((el) => {
+    const folds = [...(el.closest('.field')?.querySelectorAll('details') ?? [])];
+    const steps = folds[0]?.querySelector('.field-hint');
+    return {
+      count: folds.length,
+      open: !!folds[0]?.open,
+      summary: folds[0]?.querySelector('summary')?.textContent ?? '',
+      steps: steps?.textContent ?? '',
+      seen: !!steps?.checkVisibility({ contentVisibilityAuto: true })
+    };
+  });
+// Exactly one service setting is in the inspector, with its setup steps in a closed fold under it. While the form cannot
 // send, the problems above the Inspector's sections say so with exactly one warning, which the project check repeats;
 // once a value has been entered, the note beside it gives that warning too.
-const showsOnly = (label, setup, warning) =>
+const showsOnly = (label, [summary, ...setup], warning) =>
   eventually(async () => {
     for (const other of SETTINGS)
       assert.equal(
@@ -1113,8 +1125,13 @@ const showsOnly = (label, setup, warning) =>
         `${other} is ${other === label || other === ALWAYS ? 'shown' : 'hidden'} for this service`
       );
     const note = await noteOf(setting(label));
-    assert.ok(note.visible, `the note under ${label} is visible in its field`);
-    for (const text of setup) assert.ok(note.text.includes(text), `the note under ${label} says “${text}”: ${note.text}`);
+    const fold = await foldOf(setting(label));
+    assert.deepEqual(
+      { count: fold.count, summary: fold.summary, open: fold.open, seen: fold.seen },
+      { count: 1, summary, open: false, seen: false },
+      `the setup steps under ${label} are in one closed fold`
+    );
+    for (const text of setup) assert.ok(fold.steps.includes(text), `the fold under ${label} says “${text}”: ${fold.steps}`);
     const entered = (await setting(label).inputValue()).trim() !== '';
     assert.deepEqual(
       note.warnings,
@@ -1133,11 +1150,14 @@ const showsOnly = (label, setup, warning) =>
     else assert.equal(check, '', 'the project check has nothing to say about the form');
   });
 const service = setting('Form service');
-const ENDPOINT_SETUP = ['paste the address the service gives that form', 'https://formspree.io/f/your-form-id'];
-const WEB3_SETUP = ['at Web3Forms', 'emails you an access key'];
-const NETLIFY_SETUP = ['hosted on Netlify', 'form detection', 'then deploy'];
+const ENDPOINT_SETUP = ['How to get an endpoint', 'paste the address the service gives that form', 'https://formspree.io/f/your-form-id'];
+const WEB3_SETUP = ['How to get an access key', 'at Web3Forms', 'emails you an access key'];
+const NETLIFY_SETUP = ['How to set up Netlify Forms', 'hosted on Netlify', 'form detection', 'then deploy'];
 await showsOnly('Form endpoint URL', ENDPOINT_SETUP, 'Add the address your form service gives this form (its HTTPS endpoint).');
 assert.equal((await noteOf(service)).visible, false, 'the service list carries none of the setting’s note');
+await inspector.locator('summary', { hasText: 'How to get an endpoint' }).click();
+await eventually(async () => assert.equal((await foldOf(setting('Form endpoint URL'))).seen, true, 'opening the fold shows the steps'));
+assert.equal(await setting('Cloudflare Turnstile site key').getAttribute('placeholder'), 'Optional', 'the Turnstile key is optional');
 await service.selectOption('web3forms');
 await showsOnly('Web3Forms access key', WEB3_SETUP, 'Add your Web3Forms access key.');
 await setting('Web3Forms access key').fill('e2e-test-key');

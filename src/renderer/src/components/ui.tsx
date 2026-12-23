@@ -1519,6 +1519,7 @@ export function Field({
   infoLabel,
   error,
   footnote,
+  help,
   extra,
   action,
   controlId: explicitId
@@ -1530,6 +1531,7 @@ export function Field({
   /** The info button's name, when the label is not plain text. */ infoLabel?: string;
   error?: ReactNode;
   /** What stays true under the control whatever it holds: shown after the hint, and beside an error too. */ footnote?: ReactNode;
+  /** Longer help folded under the notes. It never describes the control, so a closed fold isn't read with it. */ help?: ReactNode;
   extra?: ReactNode;
   /** A control at the end of the label's row, beside the label and never inside it (a field's own AI action). */ action?: ReactNode;
   controlId?: string;
@@ -1617,6 +1619,7 @@ export function Field({
           {footnote}
         </div>
       )}
+      {help}
       {info && <InfoText id={infoId}>{info}</InfoText>}
     </div>
   );

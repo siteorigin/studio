@@ -169,6 +169,8 @@ describe.skipIf(!browserInstalled)('picking one of the site’s endpoints for a 
     );
     await page.getByText('Form service', { exact: true }).first().waitFor();
   };
+  /** The endpoint's setup words, in the closed fold under it (#7052). */
+  const setupWords = (words: RegExp) => page.locator('details:not([open])', { hasText: 'How to get an endpoint' }).getByText(words);
   const picks = () => page.locator('.form-endpoint-picks button');
 
   const listed = () => page.evaluate(() => (globalThis as unknown as { listed: string[] }).listed);
@@ -179,7 +181,7 @@ describe.skipIf(!browserInstalled)('picking one of the site’s endpoints for a 
     await show(s, node.id);
     // Nothing is asked of the project until the author opens the list.
     await choose().waitFor();
-    // The picks sit in their own block under the setup sentence, never run on from it (#3061).
+    // The picks sit in a block of their own in the field's note (#3061), outside the closed setup fold (#7052).
     expect(await page.locator('.field-hint > .form-endpoint-picks.field-hint-note').count()).toBe(1);
     expect(await listed()).toEqual([]);
     await choose().click();
@@ -313,14 +315,14 @@ describe.skipIf(!browserInstalled)('picking one of the site’s endpoints for a 
   it('offers none on a static website, with Developer mode off, or when the project cannot be changed', async () => {
     const node = project('static');
     await show(node.s, node.node.id);
-    await page.getByText(/a form service receives each message for you/).waitFor();
+    await setupWords(/a form service receives each message for you/).waitFor({ state: 'attached' });
     expect(await picks().count()).toBe(0);
     const n = project();
     await show(n.s, n.node.id, false);
-    await page.getByText(/Its POST handler reads the answers/).waitFor();
+    await setupWords(/Its POST handler reads the answers/).waitFor({ state: 'attached' });
     expect(await picks().count()).toBe(0);
     await show(n.s, n.node.id, true, true);
-    await page.getByText(/Its POST handler reads the answers/).waitFor();
+    await setupWords(/Its POST handler reads the answers/).waitFor({ state: 'attached' });
     expect(await picks().count()).toBe(0);
     // A guest in another computer's live session is never offered that project's files.
     await show(n.s, n.node.id);
@@ -367,7 +369,7 @@ describe.skipIf(!browserInstalled)('picking one of the site’s endpoints for a 
     const other = project('static');
     await show(other.s, other.node.id, false);
     await bind('vercel');
-    await page.getByText(/a form service receives each message for you/).waitFor();
+    await setupWords(/a form service receives each message for you/).waitFor({ state: 'attached' });
     expect(await warning().count()).toBe(0);
   });
 });

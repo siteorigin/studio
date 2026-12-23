@@ -80,6 +80,7 @@ import { themeOriginLabel } from '../../lib/theme-source';
 import { refTo, fieldLabel, styleLabel, subjectWords, forLabel, editLabel } from '../../lib/edit-label';
 import { getState, commitOps, toast, undoAction, useStore, setState, type PendingEdit, applyWith, applyOps } from '../../store';
 import { Tooltip } from '../../components/Tooltip';
+import { Disclosure } from '../../components/Disclosure';
 import { FormServiceText } from '../../components/LinkedText';
 import { detailNote, rowDetailPlace } from './detail-note';
 import { openSection, FieldHome, Field, InfoTip, DraftInput } from '../../components/ui';
@@ -228,47 +229,53 @@ function formKeyNotes(def: ComponentDefinition, value: unknown): ((item: ListIte
 }
 
 /**
- * Under a contact form's service setting: how to get it from the service. A value entered that the service won't
- * take is flagged here, beside it; a setting still empty is said in the problems above the sections. An endpoint that
- * can be one of the site's own lists those it has, to pick (#1879), unless the form can't be changed here.
+ * Under a contact form's service setting. A value entered that the service won't take is flagged here, beside it; a
+ * setting still empty is said in the problems above the sections. An endpoint that can be one of the site's own lists
+ * those it has, to pick (#1879), unless the form can't be changed here. How to get the setting is folded (serviceHelp).
  */
 function formServiceHint(service: FormServiceSetup, value: unknown, pick?: (route: string) => void): ReactNode {
+  const problem = String(value ?? '').trim() ? service.problem : undefined;
+  const picks = !!service.projectEndpoints && !!pick && !isBinding(value);
+  if (!problem && !service.files && !picks) return undefined;
   return (
     <>
-      {!!String(value ?? '').trim() && service.problem && <span className="field-warning">{service.problem}</span>}
-      <FormServiceText text={service.setup} links={service.links} />
-      {service.files && <span className="field-hint-note">{service.files}</span>}
-      {service.projectEndpoints && pick && !isBinding(value) && <FormEndpointPicks value={value} onPick={pick} />}
+      {problem && <span className="field-warning">{problem}</span>}
+      {service.files && <span className={problem ? 'field-hint-note' : undefined}>{service.files}</span>}
+      {picks && <FormEndpointPicks value={value} onPick={pick} />}
     </>
   );
 }
 
 /**
  * Under a Signup form's newsletter provider settings (#5775): what is wrong with each one's text, beside it, and at the
- * first the provider's setup words, with their links, and how its form sends. Undefined for a setting with nothing to
- * say, which keeps its own description.
+ * first how the provider's form sends. Undefined for a setting with nothing to say.
  */
 function newsletterHint(service: FormServiceSetup, key: string): ReactNode {
   const newsletter = service.newsletter;
   if (!newsletter?.props.includes(key)) return undefined;
   const error = newsletter.errors[key];
-  const first = key === newsletter.props[0];
-  if (!error && !first) return undefined;
+  const note = key === newsletter.props[0] ? newsletter.note : undefined;
+  if (!error && !note) return undefined;
   return (
     <>
       {error && <span className="field-warning">{error}</span>}
-      {first && <FormServiceText text={service.setup} links={service.links} />}
-      {first && newsletter.note && <span className="field-hint-note">{newsletter.note}</span>}
+      {note && <span className={error ? 'field-hint-note' : undefined}>{note}</span>}
     </>
   );
 }
 
-function turnstileHint({ setup, problem }: NonNullable<FormServiceSetup['turnstile']>): ReactNode {
+/**
+ * How to set up a form's service, newsletter provider (at its first setting) or Turnstile key, in a closed fold under
+ * the setting (#7052). Undefined for every other property. Each service's fold is its own, so another one starts closed.
+ */
+function serviceHelp(service: FormServiceSetup, provider: unknown, key: string): ReactNode {
+  const turnstile = key === TURNSTILE_PROP ? service.turnstile : undefined;
+  if (!turnstile && key !== (service.newsletter ? service.newsletter.props[0] : service.prop)) return undefined;
+  const { setupSummary, setup } = turnstile ?? service;
   return (
-    <>
-      {problem && <span className="field-warning">{problem}</span>}
-      {setup}
-    </>
+    <Disclosure key={String(provider)} summary={setupSummary}>
+      <div className="field-hint">{turnstile ? setup : <FormServiceText text={setup} links={service.links} />}</div>
+    </Disclosure>
   );
 }
 
@@ -1244,6 +1251,8 @@ export function InstanceInspector({
                       isHeadingLevel(schema) ? { ...ruled.schema(key, schema), description: HEADING_LEVEL_HINT } : ruled.schema(key, schema)
                     )}
                     label={label}
+                    help={service && serviceHelp(service, node.props.provider, key)}
+                    placeholder={service?.turnstile && key === TURNSTILE_PROP ? 'Optional' : undefined}
                     tooLong={key === TURNSTILE_PROP ? (text) => siteKeyTooLong(def, key, text) : undefined}
                     fieldHint={(field) => unlabelledNote(unlabelled, key, undefined, field)}
                     hint={
@@ -1269,7 +1278,7 @@ export function InstanceInspector({
                           readOnly ? undefined : (route) => void claim(key, {}, () => set(key, route))
                         )
                       ) : service?.turnstile && key === TURNSTILE_PROP ? (
-                        turnstileHint(service.turnstile)
+                        service.turnstile.problem && <span className="field-warning">{service.turnstile.problem}</span>
                       ) : service?.redirect && key === 'redirect' ? (
                         redirectHint(schema.description, service.redirect)
                       ) : booking && key === 'url' ? (

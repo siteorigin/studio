@@ -35,7 +35,7 @@ const contactForm = getTheme('foundation').components.find((c) => c.componentId 
 /** The same form reading its endpoint as a full HTTPS address only, as a customised copy may be written. */
 const httpsOnly: ComponentDefinition = { ...contactForm, source: contactForm.source!.replace(PROJECT_SERVICE_SOURCE, SERVICE_SOURCE) };
 /** The Turnstile site key's own words, tested below: shown for a service that can verify its token. */
-const TURNSTILE = { setup: expect.any(String) as string, problem: undefined };
+const TURNSTILE = { setupSummary: 'How to set up Turnstile', setup: expect.any(String) as string, problem: undefined };
 const STATIC: FormSite = {};
 const NODE: FormSite = { deployTarget: 'node' };
 /** The settings as the inspector sorts them on a static website, unless another site is named. */
@@ -63,9 +63,9 @@ const unconnected = (s: ProjectState) =>
 describe('contact form service settings', () => {
   it('has setup text for every service the form offers', () => {
     expect(Object.keys(FORM_SERVICES).sort()).toEqual(FORM_PROVIDERS.map(([v]) => v).sort());
-    for (const { prop, setup, missing } of Object.values(FORM_SERVICES)) {
+    for (const { prop, setupSummary, setup, missing } of Object.values(FORM_SERVICES)) {
       expect(contactForm.properties[prop]?.type).toBe('string');
-      expect([setup.trim(), missing.trim()]).not.toContain('');
+      expect([setupSummary.trim(), setup.trim(), missing.trim()]).not.toContain('');
     }
     // Each note says where the setting comes from, not just what it is, and how the messages reach the author.
     expect(FORM_SERVICES.endpoint.setup).toMatch(/form service receives each message for you, keeps it and can email it to you/);
@@ -118,6 +118,7 @@ describe('contact form service settings', () => {
     expect(formServiceSetup(contactForm, {})).toEqual({
       prop: 'endpoint',
       hidden: ['accessKey'],
+      setupSummary: 'How to get an endpoint',
       setup: FORM_SERVICES.endpoint.setup,
       links: FORM_SERVICES.endpoint.links,
       problem: FORM_SERVICES.endpoint.missing,
@@ -300,6 +301,7 @@ describe('contact form service settings', () => {
     expect(formServiceSetup(copy, { provider: 'web3forms' })).toEqual({
       prop: 'accessKey',
       hidden: ['endpoint'],
+      setupSummary: 'How to get an access key',
       setup: FORM_SERVICES.web3forms.setup,
       links: FORM_SERVICES.web3forms.links,
       problem: FORM_SERVICES.web3forms.missing,
@@ -421,6 +423,7 @@ describe('contact form service settings', () => {
       expect(formServiceSetup(contactForm, { endpoint }, NODE)).toEqual({
         prop: 'endpoint',
         hidden: ['accessKey', 'turnstileSiteKey'],
+        setupSummary: 'How to get an endpoint',
         setup: PROJECT_ENDPOINT_WORDS.setup,
         links: FORM_SERVICES.endpoint.links,
         problem: undefined,
@@ -433,6 +436,7 @@ describe('contact form service settings', () => {
       expect(formServiceSetup(contactForm, {}, STATIC)).toEqual({
         prop: 'endpoint',
         hidden: ['accessKey'],
+        setupSummary: 'How to get an endpoint',
         setup: FORM_SERVICES.endpoint.setup,
         links: FORM_SERVICES.endpoint.links,
         problem: FORM_SERVICES.endpoint.missing,
@@ -451,6 +455,7 @@ describe('contact form service settings', () => {
         FORM_SERVICES.endpoint.invalid
       );
       expect(formServiceSetup(httpsOnly, {}, NODE)).toMatchObject({
+        setupSummary: 'How to get an endpoint',
         setup: FORM_SERVICES.endpoint.setup,
         problem: FORM_SERVICES.endpoint.missing
       });
