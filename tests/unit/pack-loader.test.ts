@@ -1916,6 +1916,22 @@ describe('loading every installed pack', () => {
     }
   });
 
+  it('loads a section with the rows it declares it shows, and refuses rows it cannot choose (#7051)', async () => {
+    const shownRows: ComponentDefinition['shownRows'] = {
+      items: [{ filter: [{ has: ['items.title'] }, { links: { 'items.link': 'heading' } }] }, { prefer: { has: ['items.description'] } }]
+    };
+    const load = async (rows: ComponentDefinition['shownRows']) => {
+      const root = tmp();
+      const dir = await release(
+        root,
+        studio('acme', true, (c) => (c.componentId === 'features.grid' ? { ...c, shownRows: rows } : c))
+      );
+      return (await loadPackDir(dir, { dir: root, source: 'bundled' })).pack.components.find((c) => c.componentId === 'features.grid')!;
+    };
+    expect((await load(shownRows)).shownRows).toEqual(shownRows);
+    await expect(load({ items: [{ filter: { has: ['items.nothing'] } }] })).rejects.toThrow(/items have no “nothing” field/);
+  });
+
   it('loads a bundled theme of its own with the copy its sections declare, and a copy editor gets exactly that (#3805)', async () => {
     const root = tmp();
     const declare = (c: ComponentDefinition): ComponentDefinition => {

@@ -8,6 +8,7 @@
  */
 import type { ComponentDefinition, PropSchema } from './types';
 import { codeTextField, parseCodeTextPath } from './code-text';
+import { codeTakesBlocks } from './component-props';
 
 const own = <T>(map: Record<string, T> | undefined, key: string): T | undefined => (map && Object.hasOwn(map, key) ? map[key] : undefined);
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -149,7 +150,7 @@ export function shownRowsProblems(
               const schema = problem ? undefined : valueSchema(def.properties, path);
               if (problem) out.push(`${where} options: ${problem}`);
               else if (schema?.type !== 'enum') out.push(`${where} options: “${path}” is not a choice.`);
-              else if (!strings(options) || options.some((o) => !schema.options.some((x) => x.value === o)))
+              else if (!strings(options) || options.some((o) => !schema.options.some((x) => x?.value === o)))
                 out.push(`${where} names options “${path}” does not have.`);
             }
         }
@@ -161,8 +162,8 @@ export function shownRowsProblems(
                 valueProblem(def.properties, row, from) ??
                 (typeof to === 'string' ? valueProblem(def.properties, row, to) : `“${from}” must name a property path.`);
               if (problem) out.push(`${where} links: ${problem}`);
-              else if (!['link', 'richtext'].includes(valueSchema(def.properties, from).type))
-                out.push(`${where} links: “${from}” is not a link or rich text.`);
+              else if (valueSchema(def.properties, from).type !== 'link' && !codeTakesBlocks(valueSchema(def.properties, from)))
+                out.push(`${where} links: “${from}” is not a link, or rich text the code is given as blocks.`);
               else if (!['link', 'string'].includes(valueSchema(def.properties, to as string).type))
                 out.push(`${where} links: “${to as string}” is not a link or text.`);
             }

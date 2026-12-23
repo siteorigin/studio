@@ -11,7 +11,7 @@ import { buildSearchIndex, generateSearchIndex } from '@generator/search';
 import { P } from '@catalogue/dsl';
 import { shownRowsProblems } from '@shared/shown-when';
 import type { EditOperation } from '@shared/ops';
-import type { ComponentDefinition, InstanceNode, LinkValue, ProjectState, RowStep } from '@shared/types';
+import type { ComponentDefinition, InstanceNode, LinkValue, ProjectState, PropSchema, RowStep } from '@shared/types';
 import { placedOn, secondTheme, withSecondTheme } from './fixtures/second-bundled-theme';
 
 const NONE: LinkValue = { type: 'none', target: '' };
@@ -40,8 +40,9 @@ const ROWS: Record<string, RowStep[]> = {
 const SOURCE = `<script>
 	import { has } from '../runtime/util.js';
 	let { items = [], view = 'all', relatedSlug = '', services = [], selectedOnly = false, servicePage = null, secondPage = null, so_text, so_id = undefined, class: className = '' } = $props();
-	const to = (link) => !!link?.href?.replace(/\\/$/, '').endsWith('/' + relatedSlug);
-	const related = $derived(items.filter((item) => !has(relatedSlug) || to(item.service) || to(item.secondService) || item.related?.some((b) => b.spans?.some((s) => to(s.link)))));
+	const slug = $derived(relatedSlug?.trim());
+	const to = (link) => !!link?.href?.split(/[?#]/, 1)[0].replace(/\\/$/, '').endsWith('/' + slug);
+	const related = $derived(items.filter((item) => !slug || to(item.service) || to(item.secondService) || item.related?.some((b) => b.spans?.some((s) => to(s.link)))));
 	const starts = $derived(related.filter((item) => view === 'starts' && has(item.kicker)));
 	const choices = $derived(starts.length ? starts : related);
 	const offers = $derived(services.filter((s) => has(s.title) && (!selectedOnly || (s.page?.href && [servicePage?.href, secondPage?.href].includes(s.page.href)))));
@@ -65,7 +66,7 @@ const PROPERTIES = {
       description: P.str('Description', ''),
       service: link('Service'),
       secondService: link('Second service'),
-      related: P.rich('Related', [])
+      related: { ...P.rich('Related', []), codeForm: 'blocks' }
     }
   },
   view: {
@@ -181,6 +182,8 @@ function firm(pack: ThemePack): { state: ProjectState; home: string } {
   return { state: s, home: home.id };
 }
 
+const TITLES = ['Interpreting', 'Translation', 'English and French', 'English and Spanish', 'Italian to English'];
+
 const matching = (s: ProjectState, word: string) =>
   buildSearchIndex(s)
     .filter((e) => `${e.title}\n${e.text}`.includes(word))
@@ -221,7 +224,11 @@ describe('the rows a section shows (#7051)', () => {
     delete pack.components.find((c) => c.componentId === 'content.steps')!.shownRows;
     await withSecondTheme(pack, () => {
       const { state } = firm(pack);
-      expect(matching(state, 'Spanish')).toContain('Home');
+      expect(
+        textOf(state, 'Home')
+          .split('\n')
+          .filter((line) => TITLES.includes(line))
+      ).toEqual(TITLES);
       expect(matching(state, '$85')).toContain('Italian to English');
     });
   });
@@ -245,9 +252,11 @@ describe('the rows a section shows (#7051)', () => {
       expect(matching(state, 'Spanish')).toEqual(['English and Spanish', 'Interpreting', 'Translation']);
       expect(index(state)).toBe(generateSearchIndex(state));
       expect(index(state)).not.toBe(before);
+      expect(matching(state, '$0.18')).toEqual(['English and French', 'English and Spanish', 'Italian to English']);
       update({ service: NONE });
       expect(matching(state, 'Spanish')).toEqual(['English and Spanish', 'Translation']);
       expect(matching(state, '$85')).toEqual(['English and French']);
+      expect(matching(state, '$0.18')).toEqual(['English and French', 'English and Spanish', 'Italian to English']);
       expect(index(state)).toBe(generateSearchIndex(state));
     });
   });
@@ -315,22 +324,131 @@ describe('the rows a section shows (#7051)', () => {
     });
   });
 
-  it('reports no button in a row the section leaves out', async () => {
-    const pack = secondTheme(['features.grid']);
-    const grid = pack.components[0];
-    const cards = [
-      { id: 'a', title: 'Shown', linkLabel: 'Read more', link: NONE },
-      { id: 'b', title: '', linkLabel: 'Never shown', link: NONE }
+  /** The words read of `rows` typed into the section's `list`, with these steps and properties. */
+  const typed = (list: 'items' | 'services', rows: unknown[], props: Record<string, unknown>, shownRows = ROWS) => {
+    const pack = guideTheme(shownRows);
+    return withSecondTheme(pack, () => {
+      const next = structuredClone(firm(pack).state);
+      const page = next.pages[next.site.homePageId];
+      const node = Object.values(page.nodes).find((n) => n.kind === 'instance' && n.listSources) as InstanceNode;
+      delete node.listSources;
+      node.props = { ...props, [list]: rows } as never;
+      return renderedContent(next, page).flatMap((c) => (c.nodeId === node.id && !c.custom && c.value ? [c.value] : []));
+    });
+  };
+
+  it('compares addresses as the section does', async () => {
+    const page = (extra: object = {}) => ({ ...entry('en_translation'), ...extra });
+    const offers = [
+      { id: 'a', title: 'Plain', page: page() },
+      { id: 'b', title: 'Part', page: page({ anchor: 'rates' }) },
+      { id: 'c', title: 'Nowhere', page: NONE },
+      { id: 'd', title: '', rate: 'Never shown', page: page() }
     ];
-    const buttons = (def: ComponentDefinition) => {
-      const p = { ...pack, components: [def] };
-      return withSecondTheme(p, () => {
-        const { state } = placedOn(p, { 'features.grid': { items: cards } });
-        return unlinkedButtons(state, state.pages[state.site.homePageId]).map((b) => b.label);
+    // The same address in full, and never one link that goes nowhere for another.
+    expect(await typed('services', offers, { selectedOnly: true, servicePage: page() })).toEqual(['Plain']);
+    expect(await typed('services', offers, { selectedOnly: true, secondPage: page({ anchor: 'rates' }) })).toEqual(['Part']);
+    expect(await typed('services', offers, { selectedOnly: true })).toEqual([]);
+    expect(await typed('services', offers, { selectedOnly: false })).toEqual(['Plain', 'Part', 'Nowhere']);
+    // The last part of an address, whatever follows it.
+    const choices = [
+      { id: 'a', title: 'Query', service: page({ query: '?from=home', anchor: 'rates' }) },
+      { id: 'b', title: 'Other', service: entry('en_interpreting') }
+    ];
+    expect(await typed('items', choices, { relatedSlug: 'translation' })).toEqual(['Query']);
+    // A list with no steps of its own beside one that has some.
+    expect(await typed('services', offers, { selectedOnly: true }, { items: ROWS.items })).toEqual([
+      'Plain',
+      'Part',
+      'Nowhere',
+      'Never shown'
+    ]);
+  });
+
+  it('settles what it can when a value is not known', async () => {
+    const rows = [
+      { id: 'a', title: 'A', kicker: 'K' },
+      { id: 'b', title: 'B', description: 'D' },
+      { id: 'c', title: 'C' }
+    ];
+    const titles = async (steps: RowStep[]) =>
+      (await typed('items', rows, { relatedSlug: { $entry: 'slug' } }, { items: steps })).filter((v) =>
+        ['A', 'B', 'C'].includes(v as string)
+      );
+    const unknown = 'relatedSlug';
+    expect(await titles([{ filter: { has: [unknown] } }])).toEqual(['A', 'B', 'C']);
+    // A condition that fails leaves a row out, and one that holds keeps it for certain, whatever else is not known.
+    expect(await titles([{ filter: { has: [unknown, 'items.kicker'] } }])).toEqual(['A']);
+    expect(await titles([{ filter: [{ has: [unknown] }, { has: ['items.kicker'] }] }, { prefer: { has: ['items.kicker'] } }])).toEqual([
+      'A'
+    ]);
+    // Nothing preferred leaves every row as certain as it was.
+    expect(await titles([{ prefer: { has: ['items.service'] } }, { prefer: { has: ['items.kicker'] } }])).toEqual(['A']);
+    // B may not be there, so preferring it leaves the others in.
+    expect(
+      await titles([{ filter: [{ lacks: ['items.description'] }, { has: [unknown] }] }, { prefer: { has: ['items.description'] } }])
+    ).toEqual(['A', 'B', 'C']);
+  });
+
+  /** Foundation's grid as Acme has it, leaving out cards without a title. */
+  const gridTheme = (shownRows?: ComponentDefinition['shownRows']): ThemePack => {
+    const pack = secondTheme(['features.grid']);
+    const [grid] = pack.components;
+    const source = grid.source!.replace(/\{#each items as/, '{#each items.filter((item) => item.title) as');
+    expect(source).not.toBe(grid.source);
+    return { ...pack, components: [{ ...grid, source, ...(shownRows ? { shownRows } : {}) }] };
+  };
+  const TITLED: ComponentDefinition['shownRows'] = { items: [{ filter: { has: ['items.title'] } }] };
+
+  it('reports no button in a row the section leaves out, nor finds its picture’s words', async () => {
+    const image = (alt: string) => ({ assetId: 'photo', alt });
+    const cards = [
+      { id: 'a', title: '', linkLabel: 'Never shown', link: NONE, image: image('A hidden desk') },
+      { id: 'b', title: 'Shown', linkLabel: 'Read more', link: NONE, image: image('A shown desk') }
+    ];
+    const read = (pack: ThemePack) =>
+      withSecondTheme(pack, () => {
+        const { state } = placedOn(pack, { 'features.grid': { items: cards.map(({ image: _i, ...card }) => card) } });
+        const page = state.pages[state.site.homePageId];
+        const node = Object.values(page.nodes).find((n) => n.kind === 'instance') as InstanceNode;
+        node.props = { ...node.props, items: cards } as never;
+        state.assets.assets.photo = {
+          id: 'photo',
+          name: 'photo',
+          file: 'photo.png',
+          mime: 'image/png',
+          bytes: 1,
+          hash: 'photo',
+          kind: 'image',
+          createdAt: '2026-01-01T00:00:00.000Z'
+        };
+        const alts = (which: true | 'all') => renderedContent(state, page, { alts: which }).flatMap((c) => (c.alt ? [c.alt.alt] : []));
+        return { buttons: unlinkedButtons(state, page).map((b) => b.label), found: alts(true), all: alts('all') };
       });
-    };
-    expect(await buttons(grid)).toEqual(['Read more', 'Never shown']);
-    expect(await buttons({ ...grid, shownRows: { items: [{ filter: { has: ['items.title'] } }] } })).toEqual(['Read more']);
+    const every = ['A hidden desk', 'A shown desk'];
+    expect(await read(gridTheme())).toEqual({ buttons: ['Never shown', 'Read more'], found: every, all: every });
+    // The list of every picture still has it, for the words of one that shows once the card has a title.
+    expect(await read(gridTheme(TITLED))).toEqual({ buttons: ['Read more'], found: ['A shown desk'], all: every });
+  });
+
+  it('chooses rows by the look the placement has', async () => {
+    const axisOf = (pack: ThemePack) => Object.entries(pack.components[0].variantAxes!).find(([, a]) => Object.keys(a.options).length > 1)!;
+    const [axis, { options }] = axisOf(gridTheme());
+    const [chosen, other] = Object.keys(options);
+    const pack = gridTheme({ items: [{ filter: [{ variant: { [axis]: [chosen] } }, { has: ['items.description'] }] }] });
+    const titles = (variant: unknown) =>
+      withSecondTheme(pack, () => {
+        const { state } = placedOn(pack);
+        const page = state.pages[state.site.homePageId];
+        const node = Object.values(page.nodes).find((n) => n.kind === 'instance') as InstanceNode;
+        node.props = { ...node.props, items: [{ id: 'a', title: 'Bare', description: '' }] } as never;
+        node.variants = { [axis]: variant } as never;
+        return renderedContent(state, page).flatMap((c) => (c.value === 'Bare' ? [c.value] : []));
+      });
+    expect(await titles(chosen)).toEqual(['Bare']);
+    expect(await titles(other)).toEqual([]);
+    // A look an entry decides, in a layout read without one, may be any.
+    expect(await titles({ $entry: 'field.look' })).toEqual(['Bare']);
   });
 
   it('refuses a declaration that names what the section does not have', () => {
@@ -351,8 +469,22 @@ describe('the rows a section shows (#7051)', () => {
     expect(one({ variant: { tone: ['dark'] } })).toEqual([expect.stringMatching(/the variant “tone”/)]);
     expect(one({ options: { relatedSlug: ['x'] } })).toEqual([expect.stringMatching(/“relatedSlug” is not a choice/)]);
     expect(one({ options: { view: ['none'] } })).toEqual([expect.stringMatching(/options “view” does not have/)]);
-    expect(one({ links: { 'items.title': 'relatedSlug' } })).toEqual([expect.stringMatching(/“items.title” is not a link or rich text/)]);
+    expect(one({ links: { 'items.title': 'relatedSlug' } })).toEqual([expect.stringMatching(/“items.title” is not a link, or rich text/)]);
     expect(one({ links: { 'items.service': 'selectedOnly' } })).toEqual([expect.stringMatching(/“selectedOnly” is not a link or text/)]);
+    expect(one({ links: { 'items.nothing': 'relatedSlug' } })).toEqual([expect.stringMatching(/no “nothing” field/)]);
+    expect(one({ links: { 'items.service': 'nothing' } })).toEqual([expect.stringMatching(/“nothing” is not one of/)]);
+    expect(one({ options: { nothing: ['x'] } })).toEqual([expect.stringMatching(/“nothing” is not one of/)]);
+    expect(one({ has: 'items.title' })).toEqual([expect.stringMatching(/has must be a list of property paths/)]);
+    expect(one(Array.from({ length: 11 }, () => ({ has: ['view'] })))).toEqual([expect.stringMatching(/more than 10 sets/)]);
+    expect(problems({ items: Array.from({ length: 11 }, () => ({ filter: { has: ['view'] } })) })).toEqual([
+      expect.stringMatching(/1 to 10 steps/)
+    ]);
+    // Rich text the code is given as plain words has no links to follow.
+    const items = def.properties.items as Extract<PropSchema, { type: 'list' }>;
+    const wordsOnly = { ...def.properties, items: { ...items, fields: { ...items.fields, related: P.rich('Related', []) } } };
+    expect(shownRowsProblems({ ...def, properties: wordsOnly, shownRows: ROWS })).toEqual([
+      expect.stringMatching(/“items.related” is not a link, or rich text the code is given as blocks/)
+    ]);
     expect(one({ links: { 'items.service': 1 } })).toEqual([expect.stringMatching(/must name a property path/)]);
     expect(shownRowsProblems({ ...def, kind: 'managed', shownRows: ROWS })).toEqual([expect.stringMatching(/only a code component/)]);
   });

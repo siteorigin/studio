@@ -262,8 +262,8 @@ function startingState(def: ComponentDefinition, name: string, props: Record<str
 export function shown(v: unknown, state: ProjectState): boolean {
   if (typeof v === 'string') return v.trim().length > 0;
   if (Array.isArray(v)) return v.length > 0;
-  // A video reaches the code as the address its player reads (see resolveVideo).
-  if (isVideoValue(v)) return !!resolveVideo(v, { state });
+  // A video reaches the code as the address its player reads (see resolveVideo), and a recording, stored alike, as its own.
+  if (isVideoValue(v)) return !!resolveVideo(v, { state }) || !!resolveAudio(v, { state });
   if (v && typeof v === 'object') {
     const o = v as Record<string, unknown>;
     if ('type' in o && 'target' in o) return !!resolveLink(o as unknown as LinkValue, { state });
@@ -1581,8 +1581,8 @@ const hidesWhileEmpty = (n: GraphNode & { kind: 'image' }) =>
 /**
  * The option a code placement shows on a variant axis: chosen, or bound to a field the placement has (its default
  * unless that names an option, as the generator writes it). Undefined when it may be any: bound to UI state, which
- * changes while the page is open, or to a field the item lacks, which the generated site reads as nothing, not as a
- * default.
+ * changes while the page is open, to a field the item lacks, which the generated site reads as nothing, not as a
+ * default, or to an entry's field where a layout is read without an entry.
  */
 function codeVariant(def: ComponentDefinition, n: InstanceNode, scope: Scope): (axis: string) => string | undefined {
   return (axis) => {
@@ -1590,6 +1590,7 @@ function codeVariant(def: ComponentDefinition, n: InstanceNode, scope: Scope): (
     if (typeof v === 'string') return v;
     if (isStateRef(v) || ('$item' in v && !Object.hasOwn(scope.item ?? {}, v.$item))) return undefined;
     const chosen = evaluate(v, scope);
+    if (chosen === undefined) return undefined;
     const a = def.variantAxes?.[axis];
     return typeof chosen === 'string' && a && Object.hasOwn(a.options, chosen) ? chosen : a?.default;
   };
@@ -3684,8 +3685,10 @@ export function renderedContentKnown(
           if (!shows || keyless(key)) guard(field);
         }
       }
-      if (alts)
-        codeAlts(def, props, fieldOf, fromRows, imageOf, (alt, path, source, at) => {
+      if (alts) {
+        // Nor does a row the section leaves out show its picture, though the list of every picture has it.
+        const rowShown = (key: string) => (alts === 'all' ? undefined : marked?.rowShown(key, { state, props, variant, handed }));
+        codeAlts(def, props, fieldOf, fromRows, rowShown, imageOf, (alt, path, source, at) => {
           // What its markup hands to a picture shows its words; anything else a theme's code does with an image (a
           // video's poster) shows none, and custom code may do anything with it.
           const tags = soImageReads(def).get(path);
@@ -3714,6 +3717,7 @@ export function renderedContentKnown(
             ...(inDef ? { direct: false } : {})
           });
         });
+      }
     }
   });
   // A field any custom code or setting reads stays out of reach, however else it is shown: a table's cells and column
@@ -3739,6 +3743,7 @@ function codeAlts(
   props: Record<string, unknown>,
   fieldOf: (key: string) => PlacementField | undefined,
   fromRows: (key: string) => boolean,
+  rowShown: (key: string) => ((index: number) => boolean) | undefined,
   imageOf: (v: unknown) => ImageValue | null,
   found: (alt: ImageValue, path: string, source: PlacementField | undefined, at: string) => void
 ): void {
@@ -3760,8 +3765,9 @@ function codeAlts(
     } else if (schema.type === 'list' && !schema.feed) {
       const images = Object.entries(schema.fields).filter(([, fs]) => fs?.type === 'image');
       if (!images.length) continue;
-      for (const item of Array.isArray(props[key]) ? props[key] : []) {
-        if (!record(item)) continue;
+      const shows = rowShown(key);
+      for (const [index, item] of (Array.isArray(props[key]) ? (props[key] as unknown[]) : []).entries()) {
+        if (!record(item) || shows?.(index) === false) continue;
         const itemId = typeof item.id === 'string' && item.id ? item.id : undefined;
         for (const [f, fs] of images) {
           const alt = imageOf(Object.hasOwn(item, f) ? item[f] : (fs as { default?: unknown }).default);

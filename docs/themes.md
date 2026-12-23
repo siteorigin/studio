@@ -139,7 +139,7 @@ steps, the same for every first-party theme (a release committed here, or one in
    refuses a release whose declaration names what the section doesn't have; each declaration's check is listed in
    `SECTION_DECLARATIONS` in `src/main/packs/loader.ts`.
 2. **Checked against the shipped source.** A unit test reads every bundled release's Svelte and fails on a declaration
-   the markup doesn't bear out, and on one it leaves out. A use the check refuses that someone has read and accepted
+   the markup doesn't bear out, and on one it leaves out (`shownRows` aside, which the theme's own tests hold). A use the check refuses that someone has read and accepted
    is listed in the test, for that release only.
 3. **Consumed only from an exact match.** The declaration counts only on a definition that is exactly one a
    first-party release ships (`bundledCopyFields` and `bundledClippedPictures` in `src/engine/shipped-copy.ts`), or for
@@ -224,7 +224,7 @@ links, with the conditions that decide whether they show.
   no outline needs a reason listed there too.
 - The Markdown copies and the page's heading outline (its review in Project health included) read every first-party
   theme's outlines (`bundledOutline` in `src/generator/shipped-outlines.ts`). Find and Replace, the site's search and
-  Project health's other checks read the marked text itself instead, with `shownWhen` (below), and read outlines only
+  Project health's other checks read the marked text itself instead, with `shownWhen` and `shownRows` (below), and read outlines only
   for Foundation's sections.
 
 ### Words Find and Replace and Project health read
@@ -269,16 +269,24 @@ has words, with three exceptions:
   }
   ```
 
-  The steps run in order, each on the rows the one before left. `filter` keeps the rows one of its sets of conditions
-  holds for. `prefer` does too, but keeps them all when none qualifies. A set may use `variant`, `has` and `lacks` as
-  `shownWhen` does (a yes/no property is on under `has`), `options` for the options of a choice, and `links` for a
-  link, or rich text with links in it, that leads where another link does or to an address whose last part is a text
-  property (an entry's slug). Addresses are compared as the section's code is given them. A field of the list is read
-  on the row, anything else on the placement. A value that isn't known where the words are read (an entry's field, in a
-  collection's layout read without an entry) never leaves a row out. The loader (`shownRowsProblems` in
-  `src/shared/shown-when.ts`) refuses a list, property or option the section doesn't have. Nothing can hold the steps to
-  the section's script, so a theme that declares them tests them against the rows it renders. Without a declaration every
-  row is read as shown.
+  Each list takes one to ten steps, run in order, each on the rows the one before left. `filter` keeps the rows one of
+  its sets of conditions (up to ten) holds for. `prefer` does too, but keeps them all when none qualifies. A set may
+  use `variant`, `has` and `lacks` as `shownWhen` does (a yes/no property is on under `has`), `options` for the options
+  of a choice, and `links` for where a link leads. A field of the list is read on the row, anything else on the
+  placement, and no other list's fields.
+
+  `links` pairs a link, or rich text the code is given as blocks (`"codeForm": "blocks"`), with what it must lead to.
+  Beside another link, the two addresses must be the same, as the section's code is given them. Beside a text property
+  (an entry's slug), the last part of the address must be that text, trimmed, whatever query, `#` part or closing slash
+  the address has. Rich text qualifies by any link in it, in a list or a table too, so the section reads them all.
+
+  A value that isn't known where the words are read (an entry's field, in a collection's layout read without an entry)
+  never leaves a row out by itself. A set with a condition that certainly fails still does, and a `prefer` leaves the
+  others out only for a row that is certainly there and certainly qualifies.
+
+  The loader (`shownRowsProblems` in `src/shared/shown-when.ts`) refuses a list, property or option the section doesn't
+  have. Nothing here can hold the steps to the section's script, so a theme that declares them tests them against the
+  rows it renders. Every row of a list with no steps is read as shown.
 
 `tests/unit/bundled-theme-content.test.ts` holds every bundled release but Foundation's to this
 (`tests/unit/fixtures/svelte-marked-text.ts`). Each place the markup shows a marked path is one set of conditions: the
