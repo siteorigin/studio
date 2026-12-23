@@ -193,6 +193,31 @@ describe('an Undo of a delete', () => {
     expect(getState().layerSet).toBeNull();
   });
 
+  it('brings back a new button with no link, deleted from inside a row, in one step (#7050)', async () => {
+    const owner = ref('').owner;
+    await session.apply(
+      {
+        operations: [
+          { type: 'node.insert', owner, parentId: null, primitive: 'row', newNodeId: 'n_row1' },
+          { type: 'node.insert', owner, parentId: 'n_row1', primitive: 'button', newNodeId: 'n_button1' }
+        ]
+      },
+      { label: 'Insert', source: 'user' }
+    );
+    refresh();
+    const before = structuredClone(home().nodes);
+    expect(before.n_button1).toMatchObject({ kind: 'link', link: { type: 'none' } });
+    // As Delete in the Inspector header's menu does.
+    setState({ selection: ref('n_button1'), layerSet: null });
+    await deleteLayers();
+    await settle();
+    expect(home().nodes.n_button1).toBeUndefined();
+    expect(home().nodes.n_row1).toMatchObject({ children: [] });
+    await undo();
+    expect(home().nodes).toEqual(before);
+    expect(getState().selection).toEqual(ref('n_button1'));
+  });
+
   it('selects it when Undo is pressed as soon as the delete shows, before its reply, and keeps it once that comes', async () => {
     const id = home().rootIds[1];
     setState({ selection: ref(id), layerSet: null });

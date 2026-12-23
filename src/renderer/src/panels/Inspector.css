@@ -1526,12 +1526,6 @@
     flex-wrap: wrap;
     gap: 6px;
   }
-  /* Removing the whole element, after every field of it and set apart by a rule, so it isn't read as one field's action. */
-  .insp-remove-element {
-    display: flex;
-    padding-top: 12px;
-    border-top: 1px solid var(--border);
-  }
   /* A project component's property (#2831): the field, then whether it follows the component's default or is set here. */
   .insp-prop-default {
     display: flex;
