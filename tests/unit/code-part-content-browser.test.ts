@@ -399,8 +399,8 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     expect(await page.getByRole('button', { name: 'Remove button' }).count()).toBe(0);
     const appearance = page.locator('[data-section="prim-content"] .field', { hasText: 'Appearance' }).last();
     expect(await appearance.evaluate((el) => (el as unknown as { nextElementSibling: unknown }).nextElementSibling === null)).toBe(true);
-    const order = await sections();
-    expect(order[order.indexOf('prim-content') + 1]).toBe('prim-click');
+    // The very next element, so nothing of any kind sits between the two sections.
+    expect(await page.locator('[data-section="prim-content"] + [data-section="prim-click"]').count()).toBe(1);
   };
 
   it('warns a new button in amber under its Link, with no box, until a link is chosen (#7032)', async () => {
@@ -429,11 +429,19 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
   });
 
   it('deletes a button with no link from the header’s menu, in one change to undo (#7050)', async () => {
-    await show(button, withButton({ type: 'none', target: '' }), 'prim-content');
-    await clear();
-    await page.locator('.insp-head').getByRole('button', { name: 'More actions' }).click();
-    await page.getByRole('menuitem', { name: /^Delete/ }).click();
-    expect(await sent()).toEqual([{ type: 'node.remove', owner, nodeId: 'n_button' }]);
+    const onPage = withButton({ type: 'none', target: '' });
+    // The same button inside a row, as well as at the top of the page.
+    const inRow = structuredClone(onPage);
+    const home = inRow.pages[owner.id];
+    home.nodes.n_row = { id: 'n_row', kind: 'element', tag: 'div', children: ['n_button'] } as never;
+    home.rootIds[0] = 'n_row';
+    for (const st of [onPage, inRow]) {
+      await show(button, st, 'prim-content');
+      await clear();
+      await page.locator('.insp-head').getByRole('button', { name: 'More actions' }).click();
+      await page.getByRole('menuitem', { name: /^Delete/ }).click();
+      expect(await sent()).toEqual([{ type: 'node.remove', owner, nodeId: 'n_button' }]);
+    }
   });
 
   it('says No link on a closed Content, and announces the warning once for each selection (#7032)', async () => {
