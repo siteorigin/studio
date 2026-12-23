@@ -319,6 +319,9 @@ describe.skipIf(!browserInstalled)('picking one of the site’s endpoints for a 
     expect(await picks().count()).toBe(0);
     const n = project();
     await show(n.s, n.node.id, false);
+    // Nothing is left of their note, nor in the input's description but its count of characters (#7052).
+    const endpointField = page.locator('.field', { has: page.getByLabel('Form endpoint URL', { exact: true }) });
+    expect(await endpointField.locator('.field-hint:not(details *)').count()).toBe(0);
     await setupWords(/Its POST handler reads the answers/).waitFor({ state: 'attached' });
     expect(await picks().count()).toBe(0);
     await show(n.s, n.node.id, true, true);

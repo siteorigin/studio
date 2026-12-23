@@ -12,10 +12,13 @@ import { formEndpointRoutes } from '@shared/form-contract';
 import { api, useStore } from '../store';
 import { Tooltip } from '../components/Tooltip';
 
+/** Whether the author is offered the site's own endpoints: without them, a field has no note to hold them either. */
+export const useEndpointPicksShown = () =>
+  useStore((s) => !!s.snapshot?.workspaceKey && !!s.settings?.developerMode && s.remote.phase !== 'admitted');
+
 export function FormEndpointPicks({ value, onPick }: { value: unknown; onPick: (route: string) => void }) {
   const opening = useStore((s) => s.snapshot?.workspaceKey ?? '');
-  const shown = useStore((s) => !!s.settings?.developerMode && s.remote.phase !== 'admitted');
-  if (!shown || !opening) return null;
+  if (!useEndpointPicksShown()) return null;
   // A fresh list for each project opened: nothing asked for one is shown for another.
   return <Picks key={opening} opening={opening} value={value} onPick={onPick} />;
 }

@@ -167,7 +167,7 @@ import { HeaderMenuOrderSelect } from '../../components/HeaderMenuOrder';
 import { appliesLanded } from '../../lib/pending';
 import { PlacedSlotsSection } from '../PlacedSlotsSection';
 import { EntryFieldsSection, EntryBoundNote } from '../EntryFields';
-import { FormEndpointPicks } from '../FormEndpointPicks';
+import { FormEndpointPicks, useEndpointPicksShown } from '../FormEndpointPicks';
 import { ListSourceSwitch } from '../CollectionListControls';
 import { loopMembers } from '@engine/collection-sources';
 import { formServiceHostWarning } from '@pipeline/website-forms';
@@ -231,7 +231,7 @@ function formKeyNotes(def: ComponentDefinition, value: unknown): ((item: ListIte
 /**
  * Under a contact form's service setting. A value entered that the service won't take is flagged here, beside it; a
  * setting still empty is said in the problems above the sections. An endpoint that can be one of the site's own lists
- * those it has, to pick (#1879), unless the form can't be changed here. How to get the setting is folded (serviceHelp).
+ * those it has, to pick (#1879), where `pick` is given. How to get the setting is folded (serviceHelp).
  */
 function formServiceHint(service: FormServiceSetup, value: unknown, pick?: (route: string) => void): ReactNode {
   const problem = String(value ?? '').trim() ? service.problem : undefined;
@@ -455,6 +455,7 @@ export function InstanceInspector({
   const guest = useStore((s) => isRemoteShell(s));
   // Make it my own (#3478): a design of the author's own, rebuilt from a theme's code section by the AI.
   const rebuildSays = useStore((s) => rebuildSaid(s, def));
+  const picksShown = useEndpointPicksShown();
   if (!def) return null;
   const title = node.name ?? def.name;
   const shell = owner.kind === 'shell';
@@ -1251,7 +1252,7 @@ export function InstanceInspector({
                       isHeadingLevel(schema) ? { ...ruled.schema(key, schema), description: HEADING_LEVEL_HINT } : ruled.schema(key, schema)
                     )}
                     label={label}
-                    help={service && serviceHelp(service, node.props.provider, key)}
+                    help={service && serviceHelp(service, node.props.provider ?? ruled.fallback('provider'), key)}
                     placeholder={service?.turnstile && key === TURNSTILE_PROP ? 'Optional' : undefined}
                     tooLong={key === TURNSTILE_PROP ? (text) => siteKeyTooLong(def, key, text) : undefined}
                     fieldHint={(field) => unlabelledNote(unlabelled, key, undefined, field)}
@@ -1275,7 +1276,7 @@ export function InstanceInspector({
                         formServiceHint(
                           service,
                           node.props[key] ?? schema.default,
-                          readOnly ? undefined : (route) => void claim(key, {}, () => set(key, route))
+                          readOnly || !picksShown ? undefined : (route) => void claim(key, {}, () => set(key, route))
                         )
                       ) : service?.turnstile && key === TURNSTILE_PROP ? (
                         service.turnstile.problem && <span className="field-warning">{service.turnstile.problem}</span>

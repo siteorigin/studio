@@ -505,6 +505,24 @@ describe.skipIf(!browserInstalled)('Inspector notes that link where they send th
     expect(await words('How to set up built-in delivery').textContent()).toBe(FORM_SERVICES.builtin.setup);
   });
 
+  it('closes the Turnstile fold with the service, one left to the form’s default too, but not as its endpoint changes (#7052)', async () => {
+    const shown = contactForm('endpoint');
+    const node = shown.s.pages[shown.pageId].nodes[shown.nodeId] as InstanceNode;
+    delete (node.props as Record<string, unknown>).provider;
+    await show(shown);
+    const turnstile = 'How to set up Turnstile';
+    await fold(turnstile).locator('summary').click();
+    node.props.endpoint = 'https://usebasin.com/f/abc';
+    await show(shown);
+    await expect.poll(() => words(turnstile).textContent()).toContain('At Basin');
+    expect(await isOpen(turnstile)).toBe(true);
+    // The same form, now web3forms because its design says so.
+    (shown.def.properties.provider as EnumProp).default = 'web3forms';
+    await show(shown);
+    await fold('How to get an access key').waitFor();
+    expect(await isOpen(turnstile)).toBe(false);
+  });
+
   it('gives each newsletter provider its fold, with its note outside it (#7052)', async () => {
     for (const provider of NEWSLETTER_PROVIDERS.providers) {
       const summary = `How to connect ${provider.label}`;
