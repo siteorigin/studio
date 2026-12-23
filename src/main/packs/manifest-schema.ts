@@ -133,6 +133,7 @@ const component = z
     copyFields: z.array(z.string().max(130)).max(200).optional(),
     outline: z.unknown().optional(),
     shownWhen: z.record(z.string().max(130), z.unknown()).optional(),
+    shownRows: z.record(z.string().max(130), z.unknown()).optional(),
     paint: z.record(z.string(), z.unknown()).optional(),
     clippedPictures: z.array(z.string().max(60)).max(20).optional(),
     // Its shape is the loader's to check (engine/rebuild-review.ts rebuildReviewProblems), with what a person can act on.

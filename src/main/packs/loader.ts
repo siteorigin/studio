@@ -30,7 +30,7 @@ import { propBindingSchema } from '@shared/bindings';
 import { sampleDefaultProblem } from '@shared/sample-defaults';
 import { copyFieldsProblems } from '@shared/copy-fields';
 import { outlineProblems } from '@shared/section-outline';
-import { shownWhenProblems } from '@shared/shown-when';
+import { shownRowsProblems, shownWhenProblems } from '@shared/shown-when';
 import { propRuleProblems } from '@shared/prop-rules';
 import { paintProblems } from '@shared/section-paint';
 import { clippedPicturesProblems } from '@shared/hover-presets';
@@ -195,14 +195,15 @@ const SAFE_ID = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/;
  * What a code section declares about its own markup, each refused when it names what the section can't show
  * (docs/themes.md, "What a section declares about its code"): the copy a live session's Copy Editor may change
  * (`copyFields`), what the Markdown copies read (`outline`), when its marked text shows for Find and Replace and
- * Project health (`shownWhen`), and how it paints its text and which of its pictures sit in a clipping frame for the
- * element contrast check and Zoom image (`paint`, `clippedPictures`), and whether Make it my own can rebuild it
- * (`rebuildReview`). A new declaration adds its check here.
+ * Project health (`shownWhen`) and which rows of its lists do (`shownRows`), and how it paints its text and which of
+ * its pictures sit in a clipping frame for the element contrast check and Zoom image (`paint`, `clippedPictures`), and
+ * whether Make it my own can rebuild it (`rebuildReview`). A new declaration adds its check here.
  */
 const SECTION_DECLARATIONS: ReadonlyArray<(def: ComponentDefinition) => string[]> = [
   copyFieldsProblems,
   outlineProblems,
   shownWhenProblems,
+  shownRowsProblems,
   paintProblems,
   clippedPicturesProblems,
   rebuildReviewProblems

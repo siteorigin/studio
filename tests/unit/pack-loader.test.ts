@@ -1233,6 +1233,11 @@ describe('loading a theme pack release', () => {
       /only a code component declares shownWhen/
     ],
     [
+      'the rows a list shows declared by a managed design, whose own conditions say them (#7051)',
+      (d) => edit(d, (m) => (m.components.find((c) => c.componentId === 'hero.centered')!.shownRows = { items: [] })),
+      /only a code component declares shownRows/
+    ],
+    [
       'paint declared by a managed design, which is read from its own tree (#3809)',
       (d) => edit(d, (m) => (m.components.find((c) => c.componentId === 'hero.centered')!.paint = { tag: 'section', classes: ['hero'] })),
       /only a code component declares paint/
@@ -1909,6 +1914,22 @@ describe('loading every installed pack', () => {
       });
       await expect(loadPackDir(copy.dir, { dir: copy.root, source: 'bundled' }), what).rejects.toThrow(reason);
     }
+  });
+
+  it('loads a section with the rows it declares it shows, and refuses rows it cannot choose (#7051)', async () => {
+    const shownRows: ComponentDefinition['shownRows'] = {
+      items: [{ filter: [{ has: ['items.title'] }, { links: { 'items.link': 'heading' } }] }, { prefer: { has: ['items.description'] } }]
+    };
+    const load = async (rows: ComponentDefinition['shownRows']) => {
+      const root = tmp();
+      const dir = await release(
+        root,
+        studio('acme', true, (c) => (c.componentId === 'features.grid' ? { ...c, shownRows: rows } : c))
+      );
+      return (await loadPackDir(dir, { dir: root, source: 'bundled' })).pack.components.find((c) => c.componentId === 'features.grid')!;
+    };
+    expect((await load(shownRows)).shownRows).toEqual(shownRows);
+    await expect(load({ items: [{ filter: { has: ['items.nothing'] } }] })).rejects.toThrow(/items have no “nothing” field/);
   });
 
   it('loads a bundled theme of its own with the copy its sections declare, and a copy editor gets exactly that (#3805)', async () => {
