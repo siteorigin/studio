@@ -390,11 +390,11 @@ describe('the rows a section shows (#7051)', () => {
     ).toEqual(['A', 'B', 'C']);
   });
 
-  /** Foundation's grid as Acme has it, leaving out cards without a title. */
-  const gridTheme = (shownRows?: ComponentDefinition['shownRows']): ThemePack => {
+  /** Foundation's grid as Acme has it, leaving out the cards its code does not show: those without a title, unless told. */
+  const gridTheme = (shownRows?: ComponentDefinition['shownRows'], shows = 'has(item.title)'): ThemePack => {
     const pack = secondTheme(['features.grid']);
     const [grid] = pack.components;
-    const source = grid.source!.replace(/\{#each items as/, '{#each items.filter((item) => item.title) as');
+    const source = grid.source!.replace(/\{#each items as/, `{#each items.filter((item) => ${shows}) as`);
     expect(source).not.toBe(grid.source);
     return { ...pack, components: [{ ...grid, source, ...(shownRows ? { shownRows } : {}) }] };
   };
@@ -434,8 +434,13 @@ describe('the rows a section shows (#7051)', () => {
   it('chooses rows by the look the placement has', async () => {
     const axisOf = (pack: ThemePack) => Object.entries(pack.components[0].variantAxes!).find(([, a]) => Object.keys(a.options).length > 1)!;
     const [axis, { options }] = axisOf(gridTheme());
-    const [chosen, other] = Object.keys(options);
-    const pack = gridTheme({ items: [{ filter: [{ variant: { [axis]: [chosen] } }, { has: ['items.description'] }] }] });
+    // One that is not the default, which a look not known must not be read as.
+    const usual = gridTheme().components[0].variantAxes![axis].default;
+    const chosen = Object.keys(options).find((o) => o !== usual)!;
+    const pack = gridTheme(
+      { items: [{ filter: [{ variant: { [axis]: [chosen] } }, { has: ['items.description'] }] }] },
+      `variant_${axis} === '${chosen}' || has(item.description)`
+    );
     const titles = (variant: unknown) =>
       withSecondTheme(pack, () => {
         const { state } = placedOn(pack);
@@ -446,7 +451,7 @@ describe('the rows a section shows (#7051)', () => {
         return renderedContent(state, page).flatMap((c) => (c.value === 'Bare' ? [c.value] : []));
       });
     expect(await titles(chosen)).toEqual(['Bare']);
-    expect(await titles(other)).toEqual([]);
+    expect(await titles(usual)).toEqual([]);
     // A look an entry decides, in a layout read without one, may be any.
     expect(await titles({ $entry: 'field.look' })).toEqual(['Bare']);
   });
