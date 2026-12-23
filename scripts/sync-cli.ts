@@ -7,7 +7,8 @@
 import { build, type Plugin } from 'esbuild';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { brotliCompressSync } from 'node:zlib';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -94,6 +95,28 @@ const bundledSvelteCompiler: Plugin = {
     }))
 };
 
+/**
+ * The icons' drawings, packed: any value a sync brings may name an icon, so a script carries them all, and as text they
+ * would double the size of every exported project's copy.
+ */
+const packedDrawings: Plugin = {
+  name: 'packed-drawings',
+  setup: (b) =>
+    void b.onLoad({ filter: /[\\/]icon-data[\\/](?:lucide|phosphor-[a-z]+)\.generated\.ts$/ }, async ({ path }) => {
+      const drawings = (await import(pathToFileURL(path).href)) as Record<string, string>;
+      return {
+        contents: [
+          "import { brotliDecompressSync } from 'node:zlib';",
+          ...Object.entries(drawings).map(
+            ([name, text]) =>
+              `export const ${name} = brotliDecompressSync(Buffer.from('${brotliCompressSync(text).toString('base64')}', 'base64')).toString();`
+          )
+        ].join('\n'),
+        loader: 'js'
+      };
+    })
+};
+
 /** `entry` and everything it imports in one ES module for Node, with each bundled package's licence at its end. */
 async function bundleNodeScript(
   what: string,
@@ -125,6 +148,7 @@ async function bundleNodeScript(
             resolveDir: root
           }))
       },
+      packedDrawings,
       ...plugins
     ],
     banner: { js: banner },

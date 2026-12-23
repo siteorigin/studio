@@ -4,6 +4,7 @@
  * environment. Every file lands or none does, a sync cut short is finished by the next, an unchanged source writes
  * nothing, and the exported project's generated pages and build settings are left as they were.
  */
+import { iconDrawing } from '@shared/icons';
 import { createServer, type Server } from 'node:http';
 import { EventEmitter } from 'node:events';
 import { execFile } from 'node:child_process';
@@ -1209,9 +1210,10 @@ describe('an exported project with sources', () => {
     // (The generator's record of the committed releases' digests is in it, as in the app, but no release's text is.)
     expect(cli).not.toContain(shipped.description!);
     expect(cli).not.toContain(shipped.components.find((c) => c.componentId === 'shell.header')!.description!);
-    // The script is the size of its code (about 4 MB, the visitor text of every language included), with no theme's text
-    // in it, which would put it near 6 MB.
-    expect(cli.length).toBeLessThan(4_500_000);
+    // The script is the size of its code (about 4 MB, the visitor text of every language included) and of every icon's drawing,
+    // packed (1.2 MB, #7053), with no theme's text in it, which would put it over 7 MB.
+    expect(cli.length).toBeLessThan(5_900_000);
+    expect(cli).not.toContain(iconDrawing('ph:tooth-bold')![0][1].d);
     const dest = temp('so-sync-shipped-');
     copyFileSync(join(process.cwd(), 'templates/sveltekit-brochure/files/package.json'), join(dest, 'package.json'));
     await writeSyncScript(dest, { sources: { crew: {} }, site: { themeId: 'foundation' } } as unknown as ProjectState, cli);

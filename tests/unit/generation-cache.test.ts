@@ -380,6 +380,7 @@ describe('incremental generation (#183)', () => {
       for (const c of Object.values(s.collections ?? {})) tree(c?.settings?.template as NodeTree | undefined);
       for (const c of Object.values(s.collections ?? {})) tree(c?.settings?.archiveTemplate as NodeTree | undefined);
       for (const def of Object.values(s.components)) {
+        if (def.kind === 'code') visit(Object.values(def.variantAxes ?? {}).map((axis) => Object.keys(axis.options)));
         if (def.kind === 'code')
           for (const m of (def.source ?? '').matchAll(/['"`]((?:ph:)?[a-z0-9-]+)['"`]/g)) if (isIconName(m[1])) found.add(m[1]);
         Object.values(def.properties).forEach(values);

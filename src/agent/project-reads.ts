@@ -178,7 +178,7 @@ const GROUP_SAMPLE = 6;
 
 /** What read_project's icons say beside the names: Phosphor's weights, and the project's own SVGs, icons too (#2112). */
 const ICONS_NOTE =
-  'A ph: name is a Phosphor icon in its regular weight; add -thin, -light, -bold, -fill or -duotone for another ("ph:house-bold"). Other names are Lucide outlines or brand marks. Use one family and weight for icons shown together. An icon can also also be an SVG from Assets: search_assets lists each one that can be an icon with its iconValue ("asset:<assetId>"), to set exactly as given.';
+  'A ph: name is a Phosphor icon in its regular weight; add -thin, -light, -bold, -fill or -duotone for another ("ph:house-bold"). Other names are Lucide outlines or brand marks. Use one family and weight for icons shown together. An icon can also be an SVG from Assets: search_assets lists each one that can be an icon with its iconValue ("asset:<assetId>"), to set exactly as given.';
 
 /** The icons a search finds, the closest first, or a few of each kind without one: there are too many to list. */
 function iconsRead(query: string | undefined) {

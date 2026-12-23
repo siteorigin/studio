@@ -20,6 +20,7 @@ import { useStore } from '../../store';
 import { isImeComposing } from '../../lib/ime';
 import { openMenus, Segmented } from '../../components/ui';
 import { WindowedRows, type WindowedRowsApi } from '../../components/WindowedRows';
+import { Tooltip } from '../../components/Tooltip';
 import { AssetImage } from '../../components/AssetImage';
 
 /**
@@ -294,7 +295,8 @@ function IconPopover({
     if (!l || !width) return;
     const { paddingLeft, paddingRight } = getComputedStyle(l);
     setInner(l.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight));
-  }, [width]);
+    // Measured again when a search that found nothing gives way to the list.
+  }, [width, !total]);
   // Opens with the current icon's row in the middle of the list.
   const opened = useRef(false);
   useLayoutEffect(() => {
@@ -332,6 +334,17 @@ function IconPopover({
     tile.focus();
     tile.scrollIntoView({ block: 'nearest' });
   };
+  // Lines laid out again (the window resized, the project's SVGs changed) draw the focused icon anew: focus stays on it.
+  const wasFocused = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const lost = document.activeElement === document.body ? wasFocused.current : null;
+    if (!lost) return;
+    if (isShown(lost)) go(lost);
+    else search.current?.focus();
+  }, [grid]);
+  useLayoutEffect(() => {
+    wasFocused.current = focused;
+  }, [focused]);
   const pick = (k: string) => {
     if (iconFamily(k) === 'phosphor') rememberIconWeight(weight);
     onPick(valueOf(k));
@@ -407,6 +420,7 @@ function IconPopover({
       })),
     [grid]
   );
+  const weighted = family === 'all' || family === 'phosphor';
   const count = total === 1 ? '1 icon' : `${total} icons`;
 
   return createPortal(
@@ -468,24 +482,25 @@ function IconPopover({
             }
           }}
         />
-        <select
-          className="select sm insp-icon-weight"
-          aria-label="Phosphor weight"
-          title={family === 'lucide' || family === 'brands' ? 'Only Phosphor icons have weights' : 'The weight Phosphor icons are drawn in'}
-          disabled={family === 'lucide' || family === 'brands'}
-          value={weight}
-          onChange={(e) => {
-            const to = PHOSPHOR_WEIGHTS.find((w) => w === e.target.value) ?? 'regular';
-            setWeight(to);
-            rememberIconWeight(to);
-          }}
-        >
-          {PHOSPHOR_WEIGHTS.map((w) => (
-            <option key={w} value={w}>
-              {sentence(w)}
-            </option>
-          ))}
-        </select>
+        <Tooltip label={weighted ? 'The weight Phosphor icons are drawn in' : 'Only Phosphor icons have weights'}>
+          <select
+            className="select sm insp-icon-weight"
+            aria-label="Phosphor weight"
+            disabled={!weighted}
+            value={weight}
+            onChange={(e) => {
+              const to = PHOSPHOR_WEIGHTS.find((w) => w === e.target.value) ?? 'regular';
+              setWeight(to);
+              rememberIconWeight(to);
+            }}
+          >
+            {PHOSPHOR_WEIGHTS.map((w) => (
+              <option key={w} value={w}>
+                {sentence(w)}
+              </option>
+            ))}
+          </select>
+        </Tooltip>
         <Segmented
           full
           label="Icon family"
@@ -545,7 +560,7 @@ function IconPopover({
           <span className="insp-icon-note">Enter picks {nameOf(target)}</span>
         ) : named === value ? (
           <span className="insp-icon-note">Current</span>
-        ) : next && named === next ? (
+        ) : next && named === valueOf(next) ? (
           <span className="insp-icon-note">Enter to choose</span>
         ) : null}
       </div>

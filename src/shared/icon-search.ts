@@ -873,7 +873,7 @@ function searched(): Entry[] {
         named: [...new Set([...own.split('-'), ...label])],
         // An icon both families have by one name means the same in each.
         meant: split(Object.hasOwn(ICON_WORDS, own) && iconFamily(own) !== 'brands' ? ICON_WORDS[own] : (ICON_WORDS[icon] ?? '')),
-        tagged: [...(tags.get(icon) ?? []), ...(family === 'phosphor' ? ['ph', 'phosphor'] : family === 'lucide' ? ['lucide'] : [])]
+        tagged: [...(tags.get(icon) ?? []), ...(family === 'phosphor' ? ['phosphor'] : family === 'lucide' ? ['lucide'] : [])]
       };
     })
   );
@@ -889,12 +889,19 @@ export function searchIcons(query: string, family?: IconFamily): string[] {
   // Emoji and text presentation selectors are dropped, so a pasted ❤️ is the ❤ it shows.
   const typed = query.replace(/[\uFE0E\uFE0F]/g, '').trim();
   if (!typed) return ICON_ORDER.filter(within);
-  const words = split(typed.toLowerCase());
+  // A family's name says where to look ("phosphor phone"), and the rest what for.
+  const typedWords = split(typed.toLowerCase().replace(/^ph:/, 'phosphor '));
+  const said = (['phosphor', 'lucide'] as const).filter((f) => typedWords.includes(f));
+  if (said.length) {
+    const rest = typedWords.filter((w) => w !== 'phosphor' && w !== 'lucide').join(' ');
+    // A stored value names its icon, whatever its weight.
+    const value = phosphorIcon(typed.toLowerCase());
+    if (value) return [PHOSPHOR_PREFIX + value.name].filter(within);
+    return said.length > 1 || (family && family !== said[0]) ? [] : searchIcons(rest, said[0]);
+  }
+  const words = typedWords;
   // A symbol on its own finds the icons that draw it, and nothing else.
   if (!words.length) return (Object.hasOwn(ICON_SYMBOLS, typed) ? ICON_SYMBOLS[typed] : []).filter(within);
-  // A stored value names its icon, whatever its weight.
-  const value = phosphorIcon(typed.toLowerCase());
-  if (value) return [PHOSPHOR_PREFIX + value.name].filter(within);
   const whole = words.join(' ');
   // A word is also its singular ("arrows", "boxes"), so a plural finds what the word does.
   const forms = words.map((w) => [

@@ -24,7 +24,7 @@ import { catalogueEntries, getTheme } from '@catalogue/index';
 import { externalLink } from '@shared/links';
 import { GenerationCache } from '@generator/cache';
 import { iconDrawing } from '@shared/icons';
-import { DRAFT_NOTE_CSS, DRAFTS_JS, SEARCH_HISTORY_JS, usedIcons } from '@generator/runtime-files';
+import { DRAFT_NOTE_CSS, DRAFTS_JS, iconSvelte, SEARCH_HISTORY_JS, usedIcons } from '@generator/runtime-files';
 import { checkSvelteSource } from '../../src/main/codecheck';
 import { pageIds, pageSections, placeholderImageCount, planSectionPick, sharedPageIds } from '@generator/checks';
 import { withPublished } from '@shared/published';
@@ -1428,6 +1428,30 @@ describe('icons', () => {
     } as never;
     s.components = { [def.id]: def };
     expect(usedIcons(s)).toEqual(['ph:acorn', 'ph:cat-fill', 'rabbit', 'sparkles', 'turtle']);
+  });
+
+  it('takes the icon of a placement’s value whatever its field is called, a code component’s axis and an entry’s title (#7053)', () => {
+    const s = fresh();
+    const placed = instanceOf(s, 'features.grid');
+    placed.props = { ...placed.props, config: { rootIds: [], nodes: 'ph:tooth-bold', kind: 'ph:cat', name: 'ph:dog' } } as never;
+    const def: ComponentDefinition = {
+      ...defOf(s, 'shell.header'),
+      id: 'code.x',
+      kind: 'code',
+      source: '<SoIcon name={mark} />',
+      variantAxes: { mark: { label: 'Mark', prop: 'mark', default: 'rabbit', options: { rabbit: {}, turtle: {} } } } as never
+    };
+    s.components[def.id] = def;
+    s.collections = {
+      posts: { settings: { fields: {} }, entries: { e: { id: 'e', title: 'ph:acorn-thin', slug: 'panda', values: { a: 'ph:fish' } } } }
+    } as never;
+    expect(usedIcons(s)).toEqual(
+      expect.arrayContaining(['ph:tooth-bold', 'ph:cat', 'ph:dog', 'rabbit', 'turtle', 'ph:acorn-thin', 'panda', 'ph:fish'])
+    );
+  });
+
+  it('draws the default icon for a name every object has', () => {
+    expect(iconSvelte()).toContain("Object.hasOwn(ICONS, name) ? ICONS[name] : ICONS['sparkles']");
   });
 });
 

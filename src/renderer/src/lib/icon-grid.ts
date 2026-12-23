@@ -1,5 +1,4 @@
 /** The icon picker's grid, worked out from its icons rather than the page: only the rows near the view are drawn. */
-import type { RowShape } from '../components/WindowedRows';
 
 /** The narrowest an icon's tile gets, and the space between tiles. */
 const TILE = 36;
@@ -8,7 +7,10 @@ const NAMED_ROW = 36;
 export const HEAD_ROW = 32;
 
 /** A group's name, or a line of its icons: `icons`, the first of them the group's `start`th of `of`. */
-export interface IconRow extends RowShape {
+export interface IconRow {
+  key: string;
+  /** Which rows are one height, for the list that draws them. */
+  size?: string;
   kind: 'head' | 'icons';
   name: string;
   icons: readonly string[];

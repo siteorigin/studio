@@ -4,6 +4,7 @@ import { FALLBACK_ICON, iconDrawing } from '@shared/icons';
 import { isIconName, phosphorIcon } from '@shared/icon-names';
 import { assetIconPath, parseAssetIcon, resolveAssetIcon } from '@shared/asset-icons';
 import { PAGE_CHANGE_EVENT } from '@shared/integrations';
+import { axesOf } from '@shared/variants';
 import { derived } from './cache';
 
 /**
@@ -738,7 +739,7 @@ export function iconSvelte(): string {
 	 */
 	let { name = '', class: className = '', label = '', ...rest } = $props();
 	const mask = $derived(typeof name === 'string' && Object.hasOwn(ASSET_ICONS, name) ? ASSET_ICONS[name] : '');
-	const nodes = $derived(ICONS[name] ?? ICONS['sparkles'] ?? []);
+	const nodes = $derived((Object.hasOwn(ICONS, name) ? ICONS[name] : ICONS['sparkles']) ?? []);
 </script>
 
 {#if mask}
@@ -879,16 +880,17 @@ export function usedIcons(state: ProjectState): string[] {
     for (const n of names) found.add(n);
   };
   // Each document's names on their own: one frozen through is looked through once, for as long as it is that object.
-  const names = (v: unknown) => (v && typeof v === 'object' ? ofFrozen(iconsIn, v, iconNames) : iconNames(v));
+  const names = (v: unknown) => (v && typeof v === 'object' ? ofFrozen(iconsIn, v, documentIcons) : documentIcons(v));
   for (const page of Object.values(state.pages)) add(names(page));
   add(names(state.site.shell));
   // Each collection's layout shows on every entry's page.
   for (const c of Object.values(state.collections ?? {})) add(names(c?.settings?.template));
   for (const c of Object.values(state.collections ?? {})) add(names(c?.settings?.archiveTemplate));
-  // An icon a layout reads from an entry (a choice's value, a list field's cell): its fields' choices, and each entry's values.
+  // An icon a layout reads from an entry (a choice's value, a list field's cell, its title or slug): its fields' choices,
+  // and each entry.
   for (const c of Object.values(state.collections ?? {})) {
     add(names(c?.settings?.fields));
-    for (const e of Object.values(c?.entries ?? {})) add(names(e?.values));
+    for (const e of Object.values(c?.entries ?? {})) add(names(e));
   }
   for (const def of Object.values(state.components)) add(ofFrozen(iconsOfDefinition, def, definitionIconNames));
   return [...found].sort();
@@ -914,28 +916,33 @@ const NOT_ICONS = new Set([
   'children'
 ]);
 
-/** The bundled icons any string in `v` names, at any depth, but for the fields of a tree's nodes that cannot hold one. */
-function iconNames(v: unknown): string[] {
+/** The icons a document names: as iconNames, but for the fields of its trees' nodes that cannot hold one. */
+const documentIcons = (v: unknown): string[] => iconNames(v, true);
+
+/** The bundled icons any string in `v` names, at any depth. */
+function iconNames(v: unknown, document = false): string[] {
   const found = new Set<string>();
-  const visit = (v: unknown) => {
+  const visit = (v: unknown, trees: boolean) => {
     if (typeof v === 'string') {
       if (isIconName(v)) found.add(v);
-    } else if (Array.isArray(v)) v.forEach(visit);
+    } else if (Array.isArray(v)) v.forEach((x) => visit(x, trees));
     else if (v && typeof v === 'object') {
       const { nodes, ...rest } = v as Partial<NodeTree>;
-      if (!nodes || !Array.isArray(rest.rootIds)) return Object.values(v).forEach(visit);
-      Object.values(rest).forEach(visit);
-      for (const node of Object.values(nodes)) for (const [field, x] of Object.entries(node ?? {})) if (!NOT_ICONS.has(field)) visit(x);
+      if (!trees || !nodes || !Array.isArray(rest.rootIds)) return Object.values(v).forEach((x) => visit(x, trees));
+      Object.values(rest).forEach((x) => visit(x, trees));
+      // What a node holds is its author's, whatever its fields are called: no tree is looked for in it.
+      for (const node of Object.values(nodes))
+        for (const [field, x] of Object.entries(node ?? {})) if (!NOT_ICONS.has(field)) visit(x, false);
     }
   };
-  visit(v);
+  visit(v, document);
   return [...found];
 }
 
 /** The values a property's schema gives it: its default and its choices', and those of its fields. */
 const schemaValues = (schema: PropSchema): unknown[] => [
   schema.default,
-  schema.type === 'enum' ? schema.options?.map((o) => o.value) : null,
+  schema.type === 'enum' ? schema.options?.map((o) => o?.value) : null,
   schema.type === 'list' || schema.type === 'object' ? Object.values(schema.fields ?? {}).map(schemaValues) : null
 ];
 
@@ -943,10 +950,12 @@ const schemaValues = (schema: PropSchema): unknown[] => [
 function definitionIconNames(def: ComponentDefinition): string[] {
   const found = new Set<string>();
   if (def.kind === 'code') {
+    // What a placement chooses on an axis arrives in the code as a property.
+    for (const [, axis] of axesOf(def)) for (const id of Object.keys(axis.options)) if (isIconName(id)) found.add(id);
     for (const m of (def.source ?? '').matchAll(/['"`]((?:ph:)?[a-z0-9-]+)['"`]/g)) if (isIconName(m[1])) found.add(m[1]);
   }
   for (const n of iconNames(Object.values(def.properties).map(schemaValues))) found.add(n);
-  for (const n of iconNames(def.tree)) found.add(n);
+  for (const n of documentIcons(def.tree)) found.add(n);
   return [...found];
 }
 

@@ -275,4 +275,22 @@ describe('unknown icon refusal', () => {
     expect(unknownIconMessage(3)).toMatch(/^expected an icon name, such as sparkles.*sections \["icons"\]/);
     expect(unknownIconMessage('flux-capacitor').length).toBeLessThan(300);
   });
+
+  it('reads a family’s name as where to look, and ranks by the rest', () => {
+    expect(searchIcons('phosphor phone')[0]).toBe('ph:phone');
+    expect(searchIcons('arrow right phosphor')[0]).toBe('ph:arrow-right');
+    expect(searchIcons('ph:phone c')).toEqual(searchIcons('phone c', 'phosphor'));
+    expect(searchIcons('lucide arrow')).toEqual(searchIcons('arrow', 'lucide'));
+    expect(searchIcons('lucide')).toEqual(searchIcons('', 'lucide'));
+    expect(searchIcons('phosphor phone', 'lucide')).toEqual([]);
+    // Two letters start a name; they are not the family.
+    expect(searchIcons('ph').slice(0, 5)).toContain('phone');
+  });
+
+  it('keeps each weight’s own drawings: a bold line is wider than a thin one', () => {
+    // The minus sign is one bar, whose height is its line's width.
+    const bar = (w: string) =>
+      Math.max(...(iconDrawing(`ph:minus${w}`)![0][1].d as string).match(/a(\d+)/gi)!.map((n) => Number(n.slice(1))));
+    expect(['-thin', '-light', '', '-bold'].map(bar)).toEqual([4, 6, 8, 12]);
+  });
 });

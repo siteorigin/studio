@@ -19,12 +19,13 @@ const ENTRY = `
 import { createElement as h, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IconPicker } from ${JSON.stringify(resolve('src/renderer/src/panels/prop-editors/icon-picker'))};
+import { TooltipProvider } from ${JSON.stringify(resolve('src/renderer/src/components/Tooltip'))};
 const Host = () => {
   const [value, setValue] = useState(new URLSearchParams(location.search).get('icon') ?? 'compass');
   window.__value = value;
   return h('div', { style: { width: 280, margin: 20 } }, h(IconPicker, { value, onChange: setValue }), h('input', { id: 'after' }));
 };
-createRoot(document.getElementById('root')).render(h(Host));
+createRoot(document.getElementById('root')).render(h(TooltipProvider, null, h(Host)));
 `;
 
 const BUILDER = `
@@ -142,6 +143,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('icon picker, in a brows
     expect(await focused()).toBe(ICON_ORDER[0]);
     for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowDown');
     const on = await focused();
+    expect(ICON_ORDER.indexOf(on!)).toBeGreaterThan(40);
     expect((await view()).seen).toContain(on);
     await page.keyboard.press('Enter');
     await expect.poll(value).toBe(on);
@@ -152,11 +154,12 @@ describe.skipIf(!existsSync(chromium.executablePath()))('icon picker, in a brows
   it('finds icons in both families at once, and in the one chosen', async () => {
     await open();
     await search().fill('scissors');
-    const icons = () => tiles().evaluateAll((all) => all.map((t) => (t as HTMLElement).dataset.icon!));
+    const icons = () => page.evaluate<string[]>(`[...document.querySelectorAll('.insp-icon-tile')].map((t) => t.dataset.icon)`);
     expect(await icons()).toEqual(expect.arrayContaining(['scissors', 'ph:scissors']));
     await filter('Phosphor');
     expect(await icons()).toEqual(['ph:scissors']);
     await filter('Lucide');
+    expect(await icons()).toContain('scissors');
     expect((await icons()).some((k) => k.startsWith('ph:'))).toBe(false);
     // Weights are Phosphor's alone.
     expect(await weight().isDisabled()).toBe(true);
@@ -174,7 +177,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('icon picker, in a brows
     await weight().selectOption('duotone');
     const tooth = page.locator('[data-icon="ph:tooth"]');
     expect(await tooth.count()).toBe(1);
-    expect(await tooth.locator('path').evaluateAll((all) => all.map((p) => p.getAttribute('d')))).toEqual(
+    expect(await page.evaluate(`[...document.querySelectorAll('[data-icon="ph:tooth"] path')].map((p) => p.getAttribute('d'))`)).toEqual(
       iconDrawing('ph:tooth-duotone')!.map(([, a]) => a.d)
     );
     await tooth.click();
@@ -192,6 +195,32 @@ describe.skipIf(!existsSync(chromium.executablePath()))('icon picker, in a brows
     await search().press('ArrowDown');
     expect(await focused()).toBe('ph:house');
     expect(errors).toEqual([]);
+  });
+
+  it('keeps focus on its icon, and lines to the width, as the window is resized', async () => {
+    await open('ph:scissors');
+    await search().press('ArrowDown');
+    expect(await focused()).toBe('ph:scissors');
+    const columns = () =>
+      page.evaluate<number>(`getComputedStyle(document.querySelector('.insp-icon-row')).gridTemplateColumns.split(' ').length`);
+    const wide = await columns();
+    await page.setViewportSize({ width: 220, height: 800 });
+    await expect.poll(columns).toBeLessThan(wide);
+    await expect.poll(focused).toBe('ph:scissors');
+    expect((await view()).seen).toContain('ph:scissors');
+    // Resized while nothing is found, the list comes back at its new width.
+    await search().fill('zzzz');
+    await page.setViewportSize({ width: 700, height: 800 });
+    await search().fill('');
+    await expect.poll(columns).toBe(wide);
+    expect(errors).toEqual([]);
+  });
+
+  it('says Enter chooses the first result, in any weight', async () => {
+    await open();
+    await weight().selectOption('bold');
+    await search().fill('ph:tooth');
+    expect(await page.locator('.insp-icon-foot').innerText()).toMatch(/Tooth, Phosphor bold\s+Enter to choose/);
   });
 
   it('keeps every control in the Tab order, and goes on to the next field after the icons', async () => {
