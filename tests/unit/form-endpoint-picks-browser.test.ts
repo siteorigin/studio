@@ -181,6 +181,10 @@ describe.skipIf(!browserInstalled)('picking one of the site’s endpoints for a 
     await show(s, node.id);
     // Nothing is asked of the project until the author opens the list.
     await choose().waitFor();
+    // The input is described by the note they are in.
+    const noted = page.locator('.field-hint', { has: page.locator('.form-endpoint-picks') });
+    const described = await page.getByLabel('Form endpoint URL', { exact: true }).getAttribute('aria-describedby');
+    expect(described?.split(' ')).toContain(await noted.getAttribute('id'));
     // The picks sit in a block of their own in the field's note (#3061), outside the closed setup fold (#7052).
     expect(await page.locator('.field-hint > .form-endpoint-picks.field-hint-note').count()).toBe(1);
     expect(await listed()).toEqual([]);
@@ -313,25 +317,31 @@ describe.skipIf(!browserInstalled)('picking one of the site’s endpoints for a 
   });
 
   it('offers none on a static website, with Developer mode off, or when the project cannot be changed', async () => {
+    // Without them nothing is left of their note, nor is the input described by one (#7052).
+    const unnoted = async () => {
+      const input = page.getByLabel('Form endpoint URL', { exact: true });
+      expect(await input.count()).toBe(1);
+      expect(await page.locator('.field', { has: input }).locator('.field-hint:not(details *)').count()).toBe(0);
+      expect((await input.getAttribute('aria-describedby')) ?? '').not.toMatch(/-note\b/);
+      expect(await picks().count()).toBe(0);
+    };
     const node = project('static');
     await show(node.s, node.node.id);
     await setupWords(/a form service receives each message for you/).waitFor({ state: 'attached' });
-    expect(await picks().count()).toBe(0);
+    await unnoted();
     const n = project();
     await show(n.s, n.node.id, false);
-    // Nothing is left of their note, nor in the input's description but its count of characters (#7052).
-    const endpointField = page.locator('.field', { has: page.getByLabel('Form endpoint URL', { exact: true }) });
-    expect(await endpointField.locator('.field-hint:not(details *)').count()).toBe(0);
     await setupWords(/Its POST handler reads the answers/).waitFor({ state: 'attached' });
-    expect(await picks().count()).toBe(0);
+    await unnoted();
     await show(n.s, n.node.id, true, true);
     await setupWords(/Its POST handler reads the answers/).waitFor({ state: 'attached' });
-    expect(await picks().count()).toBe(0);
+    await unnoted();
     // A guest in another computer's live session is never offered that project's files.
     await show(n.s, n.node.id);
     await choose().waitFor();
     await page.evaluate(() => (globalThis as unknown as { setRemote: (phase: string) => void }).setRemote('admitted'));
     await expect.poll(() => picks().count()).toBe(0);
+    await unnoted();
     expect(await listed()).toEqual([]);
   });
 

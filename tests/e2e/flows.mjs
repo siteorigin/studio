@@ -1110,6 +1110,13 @@ const foldOf = (control) =>
       open: !!folds[0]?.open,
       summary: folds[0]?.querySelector('summary')?.textContent ?? '',
       steps: steps?.textContent ?? '',
+      // The words said outside the fold: in the field's notes, and in the input's description.
+      outside: [
+        ...[...(el.closest('.field')?.querySelectorAll('.field-hint') ?? [])].filter((hint) => !hint.closest('details')),
+        ...(el.getAttribute('aria-describedby') ?? '').split(/\s+/).map((id) => document.getElementById(id))
+      ]
+        .map((hint) => hint?.textContent ?? '')
+        .join(' '),
       seen: !!steps?.checkVisibility({ contentVisibilityAuto: true })
     };
   });
@@ -1131,7 +1138,10 @@ const showsOnly = (label, [summary, ...setup], warning) =>
       { count: 1, summary, open: false, seen: false },
       `the setup steps under ${label} are in one closed fold`
     );
-    for (const text of setup) assert.ok(fold.steps.includes(text), `the fold under ${label} says “${text}”: ${fold.steps}`);
+    for (const text of setup) {
+      assert.ok(fold.steps.includes(text), `the fold under ${label} says “${text}”: ${fold.steps}`);
+      assert.ok(!fold.outside.includes(text), `only the fold under ${label} says “${text}”: ${fold.outside}`);
+    }
     const entered = (await setting(label).inputValue()).trim() !== '';
     assert.deepEqual(
       note.warnings,

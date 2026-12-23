@@ -477,6 +477,10 @@
     display: block;
     margin-top: 4px;
   }
+  /* The endpoint picks with no warning or note before them start the field's note, as any other words in it do. */
+  .field-hint > .form-endpoint-picks:first-child {
+    margin-top: 0;
+  }
   /* A link's own words and address can be one long word. */
   .field-hint .own-links {
     overflow-wrap: anywhere;

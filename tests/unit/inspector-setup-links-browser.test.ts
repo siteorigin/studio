@@ -10,13 +10,23 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { build, type Rolldown } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { EnumProp, InstanceNode, ListItem, ProjectState } from '@shared/types';
-import { FORM_SERVICES, formServiceSetup, NEWSLETTER_FORM_IMPORT, NEWSLETTER_IMPORT, NEWSLETTER_PROVIDERS } from '@shared/form-contract';
+import {
+  FORM_FILE_PLANS,
+  FORM_SERVICES,
+  formServiceSetup,
+  NEWSLETTER_FORM_IMPORT,
+  NEWSLETTER_IMPORT,
+  NEWSLETTER_NOTES,
+  NEWSLETTER_PROVIDERS,
+  type NewsletterProvider
+} from '@shared/form-contract';
 import { listThemes, registerPacks } from '@catalogue/index';
 import { createStarterState } from '@catalogue/starters';
 import { installComponent, makeInstance } from '@engine/install';
 import { detailPlaces } from '@engine/business-details';
 import { TAGLINE_PROP, taglinePlacements } from '@shared/site-name';
 import { SAMPLE_CONTACT } from '@shared/sample-contact';
+import { withBuiltin } from './helpers/builtin-form';
 // The Inspector reaches the page through the bundle alone: imported here too, so a change to one runs this file.
 import '../../src/renderer/src/components/LinkedText.tsx?raw';
 import '../../src/renderer/src/lib/site-settings.ts?raw';
@@ -419,17 +429,21 @@ describe.skipIf(!browserInstalled)('Inspector notes that link where they send th
   /** A setup fold under a form's setting, by the name of its summary, and the words it holds. */
   const fold = (summary: string) => page.locator('details', { has: page.locator('summary', { hasText: summary }) });
   const words = (summary: string) => fold(summary).locator('.field-hint');
-  const isOpen = (summary: string) => fold(summary).evaluate((el) => (el as HTMLDetailsElement).open);
-  /** What a setting's input is described by, as a screen reader hears it, but for its count of characters. */
-  const described = (label: string) =>
-    page.getByLabel(label, { exact: true }).evaluate((el) =>
-      (el.getAttribute('aria-describedby') ?? '')
-        .split(/\s+/)
-        .map((id) => document.getElementById(id))
-        .filter((note) => note && !note.classList.contains('field-count'))
-        .map((note) => note!.textContent)
-        .join(' ')
-    );
+  const isOpen = async (summary: string) => (await fold(summary).getAttribute('open')) !== null;
+  /** A setting's own field, which must hold its fold. */
+  const fieldOf = (label: string) => page.locator('.field', { has: page.getByLabel(label, { exact: true }) });
+  /** What a setting's input is described by that can be seen, as a screen reader hears it, but for its count of characters. */
+  const described = async (label: string) => {
+    const ids = ((await page.getByLabel(label, { exact: true }).getAttribute('aria-describedby')) ?? '').split(/\s+/).filter(Boolean);
+    const said: string[] = [];
+    for (const id of ids) {
+      const target = page.locator(`[id="${id}"]:not(.field-count)`);
+      if (!(await target.count())) continue;
+      expect(await target.isVisible()).toBe(true);
+      said.push((await target.textContent()) ?? '');
+    }
+    return said.join(' ');
+  };
 
   it('folds the endpoint’s setup, whose services open in the browser from the keyboard too (#7052)', async () => {
     await show(contactForm('endpoint'));
@@ -467,33 +481,38 @@ describe.skipIf(!browserInstalled)('Inspector notes that link where they send th
       ['Form endpoint URL', 'How to get an endpoint'],
       ['Cloudflare Turnstile site key', 'How to set up Turnstile']
     ]) {
-      const field = page.locator('.field', { has: page.getByLabel(label, { exact: true }) });
+      const field = fieldOf(label);
       await field.waitFor();
       const says = (await field.innerText()).split('\n').filter((line) => line && !/^\d+ \/ /.test(line));
       expect(says).toEqual([label, summary]);
       expect(await isOpen(summary)).toBe(false);
       // Neither the fold nor the description it replaces is read with the field.
-      expect((await described(label)).trim()).toBe('');
+      expect(await described(label)).toBe('');
       expect(await field.locator('.info-tip').count()).toBe(0);
     }
-    expect(await page.getByLabel('Cloudflare Turnstile site key', { exact: true }).getAttribute('placeholder')).toBe('Optional');
+    const key = page.getByLabel('Cloudflare Turnstile site key', { exact: true });
+    expect([await key.inputValue(), await key.getAttribute('placeholder')]).toEqual(['', 'Optional']);
+    expect(await page.getByLabel('Form endpoint URL', { exact: true }).getAttribute('placeholder')).not.toBe('Optional');
     await fold('How to set up Turnstile').locator('summary').click();
     expect(await words('How to set up Turnstile').innerText()).toMatch(/^Optional: visitors pass Cloudflare Turnstile’s check/);
   });
 
   it('keeps a setting’s warning in its description while the fold is closed (#7052)', async () => {
-    await show(contactForm('endpoint', { endpoint: 'http://insecure.example/f', turnstileSiteKey: `0x4AAAAAAA${'Bq7_k-'.repeat(8)}xy` }));
+    const secret = `0x4AAAAAAA${'Bq7_k-'.repeat(8)}xy`;
+    await show(contactForm('endpoint', { endpoint: 'http://insecure.example/f', turnstileSiteKey: secret }));
     await fold('How to get an endpoint').waitFor();
     expect(await described('Form endpoint URL')).toBe(FORM_SERVICES.endpoint.invalid);
-    const warnings = page.locator('.field-hint > .field-warning');
-    expect(await warnings.count()).toBe(2);
-    for (const warning of await warnings.all()) expect(await warning.isVisible()).toBe(true);
-    expect(await described('Cloudflare Turnstile site key')).toBe(await warnings.nth(1).textContent());
+    expect(await described('Cloudflare Turnstile site key')).toMatch(
+      /^This is too long for a site key\. If it is the secret key, take it out/
+    );
+    expect(await page.locator('.field-hint > .field-warning').count()).toBe(2);
     expect(await page.locator('details[open] .field-hint').count()).toBe(0);
   });
 
   it('gives each form service a fold of its own, closed again when another is chosen (#7052)', async () => {
     const shown = contactForm('netlify');
+    // The committed theme's form offers no built-in delivery yet: this one does.
+    Object.assign(shown.def, withBuiltin(shown.def));
     await show(shown);
     await fold('How to set up Netlify Forms').locator('summary').click();
     expect(await isOpen('How to set up Netlify Forms')).toBe(true);
@@ -523,21 +542,48 @@ describe.skipIf(!browserInstalled)('Inspector notes that link where they send th
     expect(await isOpen(turnstile)).toBe(false);
   });
 
+  /** A Signup form sending through `provider`. The committed theme's offers no newsletter provider yet: this one does. */
+  const signupForm = (provider: NewsletterProvider, props: Record<string, unknown> = {}) => {
+    const shown = contactForm(provider.id, props, 'block.signup');
+    const menu = shown.def.properties.provider as EnumProp;
+    shown.def.source = `${NEWSLETTER_IMPORT}\n${NEWSLETTER_FORM_IMPORT}\n${shown.def.source ?? ''}`;
+    shown.def.properties.provider = { ...menu, options: [...menu.options, { value: provider.id, label: provider.label }] };
+    for (const { prop, label } of provider.settings) shown.def.properties[prop] = { type: 'string', label, default: '' };
+    return shown;
+  };
+
   it('gives each newsletter provider its fold, with its note outside it (#7052)', async () => {
     for (const provider of NEWSLETTER_PROVIDERS.providers) {
       const summary = `How to connect ${provider.label}`;
-      const shown = contactForm(provider.id, {}, 'block.signup');
-      // The committed theme's Signup form offers no provider yet: this one does.
-      const menu = shown.def.properties.provider as EnumProp;
-      shown.def.source = `${NEWSLETTER_IMPORT}\n${NEWSLETTER_FORM_IMPORT}\n${shown.def.source ?? ''}`;
-      shown.def.properties.provider = { ...menu, options: [...menu.options, { value: provider.id, label: provider.label }] };
-      for (const { prop, label } of provider.settings) shown.def.properties[prop] = { type: 'string', label, default: '' };
+      const [{ label }] = provider.settings;
+      const shown = signupForm(provider);
       await show(shown);
-      await fold(summary).waitFor();
+      await fieldOf(label).locator('summary', { hasText: summary }).waitFor();
       expect(await isOpen(summary)).toBe(false);
       expect(await words(summary).textContent()).toBe(provider.setup);
       const note = formServiceSetup(shown.def, { provider: provider.id }, shown.s.site)?.newsletter?.note ?? '';
-      expect((await described(provider.settings[0].label)).trim()).toBe(note);
+      expect(await described(label)).toBe(note);
+      await fold(summary).locator('summary').click();
+      expect(await words(summary).isVisible()).toBe(true);
+      expect(await described(label)).toBe(note);
     }
+  });
+
+  it('keeps a newsletter setting’s warning and note in view while its fold is closed (#7052)', async () => {
+    const provider = NEWSLETTER_PROVIDERS.providers.find((p) => p.id === 'buttondown')!;
+    const [{ prop, label, invalid }] = provider.settings;
+    const shown = signupForm(provider, { [prop]: 'not a username!' });
+    await show(shown);
+    await fieldOf(label).locator('summary').waitFor();
+    expect(await isOpen('How to connect Buttondown')).toBe(false);
+    expect(await described(label)).toBe(`${invalid}${NEWSLETTER_NOTES['native-post']('Buttondown')}`);
+  });
+
+  it('keeps the file upload note in view while the fold is closed (#7052)', async () => {
+    const fields = [{ id: 'cv', label: 'CV', type: 'file' }];
+    await show(contactForm('web3forms', { fields }));
+    await fold('How to get an access key').waitFor();
+    expect(await isOpen('How to get an access key')).toBe(false);
+    expect(await described('Web3Forms access key')).toBe(FORM_FILE_PLANS.web3forms);
   });
 });
