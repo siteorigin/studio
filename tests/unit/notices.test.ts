@@ -532,6 +532,17 @@ describe('the notices file', () => {
       expect(readFileSync(script, 'utf8'), script).toMatch(/help: \[(notices\.)?helpSearchNotice\(root\)\]/);
   });
 
+  it('credits Phosphor, whose icons are data in the app’s own source, in both files the notices come from (#7053)', () => {
+    const { text, missing } = notices.buildNotices({ parts: { icons: [notices.phosphorNotice(process.cwd())] } });
+    expect(missing).toEqual([]);
+    const entry = text.split(`${'='.repeat(78)}\n`).find((e) => e.startsWith('@phosphor-icons/core '))!;
+    expect(entry).toMatch(
+      /^@phosphor-icons\/core \d+\.\d+\.\d+\nLicence: MIT\n[\s\S]*Copyright \(c\) 2023 Phosphor Icons[\s\S]*Permission is hereby granted, free of charge[\s\S]*THE SOFTWARE IS PROVIDED "AS IS"/
+    );
+    for (const script of ['build/notices.cjs', 'build/after-pack.cjs'])
+      expect(readFileSync(script, 'utf8'), script).toMatch(/icons: \[(notices\.)?phosphorNotice\(root\)\]/);
+  });
+
   it('refuses a model notice for another revision than the pinned one', () => {
     files({
       'resources/help-search/shimmer/source.json': {

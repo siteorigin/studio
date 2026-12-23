@@ -1914,7 +1914,7 @@ describe('source export helpers', () => {
     const none = await readmeWith([]);
     expect(none).not.toContain('NOTICE.txt');
     expect(none).not.toContain('font-licenses.txt');
-    expect(none).toMatch(/Icons come from Lucide \(ISC license\)\.\n/);
+    expect(none).toMatch(/Icons come from Lucide \(ISC license\) and Phosphor \(MIT license\)\.\n/);
     expect(none).not.toContain(SAMPLE_PICTURES_NOTICE_FILE);
     // Library fonts only: the website's licence file, and no theme font folder.
     const library = await readmeWith(['static/font-licenses.txt']);

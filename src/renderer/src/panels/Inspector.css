@@ -3100,20 +3100,36 @@
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-md);
     color: var(--text);
-    animation: pop-in 120ms ease-out;
+    animation: insp-icon-in 120ms ease-out;
     outline: none;
   }
   /* In light, the menus' firmer edge (primitives.css .menu): a white popover often opens over white. */
   :where(:root:not([data-appearance='dark'])) .insp-icon-pop {
     border-color: color-mix(in srgb, var(--border-strong) 80%, var(--border-control));
   }
+  /* Not pop-in: that scales, and the rows drawn are measured as it opens. */
+  @keyframes insp-icon-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
   /* Every line of content starts on one edge, 17px in: search text, group names, glyphs and the footer's name. */
   .insp-icon-head {
     flex: none;
     position: relative;
     z-index: 1;
-    padding: 8px 8px 4px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+    padding: 8px 8px 6px;
     transition: box-shadow 120ms;
+  }
+  .insp-icon-head > .segmented {
+    grid-column: 1 / -1;
+  }
+  .insp-icon-head > .segmented button {
+    padding-inline: 4px;
   }
   /* More icons past an edge: the fixed part beside it takes a hairline and a soft lift (as in the Share popover), so the
      list reads as one that scrolls without dimming any icon in it. */
@@ -3136,25 +3152,32 @@
     scrollbar-width: thin;
     scrollbar-color: var(--border-strong) transparent;
   }
-  .insp-icon-list > .insp-icon-grid {
+  /* Only the rows near the view are drawn (WindowedRows), each as tall as lib/icon-grid.ts says. */
+  .insp-icon-group {
+    display: flex;
+    flex-direction: column;
+  }
+  .insp-icon-group.found {
     padding-top: 6px;
   }
   .insp-icon-group-name {
+    flex: none;
     padding: 10px 9px 4px;
+    line-height: 18px;
     font-size: 12px;
     font-weight: 600;
     color: var(--text-2);
   }
-  .insp-icon-grid {
+  .insp-icon-row {
+    flex: none;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
-    gap: 2px;
+    column-gap: 2px;
+    padding-bottom: 2px;
   }
   .insp-icon-tile {
     position: relative;
     display: grid;
     place-items: center;
-    aspect-ratio: 1;
     min-width: 0;
     padding: 0;
     border: 0;
@@ -3178,15 +3201,10 @@
     background: var(--hover);
   }
   /* A search down to a few icons lists each with its name. */
-  .insp-icon-grid.few {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .insp-icon-grid.few .insp-icon-tile {
+  .insp-icon-row.few .insp-icon-tile {
     display: flex;
     justify-content: flex-start;
     gap: 10px;
-    aspect-ratio: auto;
-    height: 36px;
     padding: 0 9px;
     font-size: 13px;
     text-align: start;

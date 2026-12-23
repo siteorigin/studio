@@ -127,7 +127,8 @@ function writeNotices(root, resources, starterPackages) {
       shipped,
       npm: [npm, ...notices.packagesUnder(join(npm, 'node_modules'))],
       starter: starterPackages,
-      help: [notices.helpSearchNotice(root)]
+      help: [notices.helpSearchNotice(root)],
+      icons: [notices.phosphorNotice(root)]
     },
     libraryDir: join(resources, 'resources', 'font-library')
   });

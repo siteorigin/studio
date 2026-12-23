@@ -23,6 +23,7 @@ import { GEN_ROOT, defFile, defKey } from '@shared/component-paths';
 import { catalogueEntries, getTheme } from '@catalogue/index';
 import { externalLink } from '@shared/links';
 import { GenerationCache } from '@generator/cache';
+import { iconDrawing } from '@shared/icons';
 import { DRAFT_NOTE_CSS, DRAFTS_JS, SEARCH_HISTORY_JS, usedIcons } from '@generator/runtime-files';
 import { checkSvelteSource } from '../../src/main/codecheck';
 import { pageIds, pageSections, placeholderImageCount, planSectionPick, sharedPageIds } from '@generator/checks';
@@ -1386,6 +1387,47 @@ describe('icons', () => {
     const def: ComponentDefinition = { ...defOf(s, 'shell.header'), id: 'code.x', source: '<SoIcon name="instagram" />' };
     s.components[def.id] = def;
     expect(usedIcons(s)).toContain('instagram');
+  });
+
+  it('ships a Phosphor icon in the weight chosen, with its licence, and no other (#7053)', async () => {
+    const s = fresh();
+    const path = `${RUNTIME_DIR}/icons.js`;
+    expect(generateProject(s).get(path)).not.toContain('Phosphor');
+    const grid = instanceOf(s, 'features.grid');
+    (grid.props.items as Array<{ icon: string }>)[0].icon = 'ph:tooth-duotone';
+    const def: ComponentDefinition = { ...defOf(s, 'shell.header'), id: 'code.x', kind: 'code', source: '<SoIcon name="ph:leaf-bold" />' };
+    s.components[def.id] = def;
+    const icons = generateProject(s).get(path)!;
+    expect(usedIcons(s).filter((n) => n.startsWith('ph:'))).toEqual(['ph:leaf-bold', 'ph:tooth-duotone']);
+    expect(icons).toContain(`"ph:tooth-duotone":${JSON.stringify(iconDrawing('ph:tooth-duotone'))}`);
+    expect(icons).toMatch(/Phosphor Icons \(https:\/\/phosphoricons\.com\)\. MIT License\. Copyright \(c\) 2023 Phosphor Icons/);
+  });
+
+  it('takes no icon from a node’s kind, tag or styles, or a property’s type or label (#7053)', () => {
+    const s = fresh();
+    for (const page of Object.values(s.pages)) page.nodes = {};
+    for (const tree of [s.site.shell.header, s.site.shell.footer]) tree.nodes = {};
+    s.collections = {};
+    const def = { ...structuredClone(defOf(s, 'shell.header')), kind: 'managed' as const, source: undefined };
+    def.properties = {
+      mark: { type: 'enum', label: 'panda', default: 'rabbit', options: [{ value: 'turtle', label: 'snail' }] },
+      cards: {
+        type: 'list',
+        label: 'squirrel',
+        itemLabel: 'bird',
+        default: [],
+        fields: { pic: { type: 'icon', label: 'cat', default: 'ph:cat-fill' } }
+      }
+    } as never;
+    def.tree = {
+      rootIds: ['a'],
+      nodes: {
+        a: { id: 'a', kind: 'element', tag: 'table', name: 'file', styles: { base: { display: 'grid' } }, children: ['b'] },
+        b: { id: 'b', kind: 'icon', icon: 'ph:acorn' }
+      }
+    } as never;
+    s.components = { [def.id]: def };
+    expect(usedIcons(s)).toEqual(['ph:acorn', 'ph:cat-fill', 'rabbit', 'sparkles', 'turtle']);
   });
 });
 

@@ -1,11 +1,10 @@
 /**
- * What the icon picker knows about the catalogue beyond its drawings: readable names, the words people search with,
- * the browsing groups, and the search itself.
+ * What there is to know of the bundled icons beyond their drawings: readable names, the words people search with, the
+ * browsing groups, and the search itself, for the icon picker and the assistant. A Phosphor icon is one icon here
+ * whatever its weights, by its regular value ("ph:house").
  */
-import { ICONS } from '@shared/icons';
-import { assetIconValue, isSvgIconAsset } from '@shared/asset-icons';
-import type { AssetRecord } from '@shared/types';
-import { originalUnusable, type MissingAssetFiles } from '@shared/api';
+import { LUCIDE_WORDS, PHOSPHOR_WORDS } from './icon-data/words.generated';
+import { iconFamily, LUCIDE_NAMES, PHOSPHOR_NAMES, PHOSPHOR_PREFIX, phosphorIcon, type IconFamily } from './icon-names';
 
 const sentence = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
@@ -66,6 +65,10 @@ const ICON_LABELS: Record<string, string> = {
   utensils: 'Knife and fork',
   zap: 'Lightning',
   x: 'Cross',
+  cross: 'Medical cross',
+  notebook: 'Plain notebook',
+  pen: 'Fountain pen',
+  share: 'Share upward',
   linkedin: 'LinkedIn',
   youtube: 'YouTube',
   github: 'GitHub',
@@ -76,7 +79,17 @@ const ICON_LABELS: Record<string, string> = {
   'apple-podcasts': 'Apple Podcasts',
   rss: 'RSS feed'
 };
-export const iconName = (k: string) => ICON_LABELS[k] ?? sentence(k.replace(/-/g, ' '));
+/** An icon's name in words. A Phosphor icon's says nothing of its family or weight (iconTitle does). */
+export const iconName = (k: string) => {
+  const name = phosphorIcon(k)?.name;
+  return name ? sentence(name.replace(/-/g, ' ')) : (ICON_LABELS[k] ?? sentence(k.replace(/-/g, ' ')));
+};
+
+/** An icon's name where it stands among both families: a Phosphor icon's with its family, and its weight if not regular. */
+export const iconTitle = (k: string) => {
+  const icon = phosphorIcon(k);
+  return icon ? `${iconName(k)}, Phosphor${icon.weight === 'regular' ? '' : ` ${icon.weight}`}` : iconName(k);
+};
 
 /** Words people search with for what an icon means, beside its name. */
 const ICON_WORDS: Record<string, string> = {
@@ -406,41 +419,47 @@ const ICON_WORDS: Record<string, string> = {
   rss: 'social feed blog news subscribe podcast'
 };
 
-/** Symbols typed into the search that name an icon. */
+/** Symbols typed into the search that name an icon, in each family. */
 const ICON_SYMBOLS: Record<string, string[]> = {
-  '+': ['plus'],
-  '-': ['minus'],
-  '−': ['minus'],
-  '×': ['x'],
-  '→': ['arrow-right'],
-  '->': ['arrow-right'],
-  '←': ['arrow-left'],
-  '<-': ['arrow-left'],
-  '↑': ['arrow-up'],
-  '↓': ['arrow-down'],
-  $: ['dollar-sign'],
-  '€': ['euro'],
-  '£': ['pound-sterling'],
-  '%': ['percent', 'badge-percent'],
-  '?': ['circle-question-mark'],
-  '!': ['circle-exclamation-point', 'triangle-exclamation-point'],
-  '↗': ['arrow-up-right'],
-  '✓': ['check', 'circle-check'],
-  '✔': ['check', 'circle-check'],
-  '*': ['star'],
-  '★': ['star'],
-  '♥': ['heart'],
-  '❤': ['heart'],
-  '@': ['at-sign', 'mail'],
-  '"': ['quote'],
-  '“': ['quote'],
-  '<>': ['code'],
-  '</>': ['code']
+  '+': ['plus', 'ph:plus'],
+  '-': ['minus', 'ph:minus'],
+  '−': ['minus', 'ph:minus'],
+  '×': ['x', 'ph:x'],
+  '→': ['arrow-right', 'ph:arrow-right'],
+  '->': ['arrow-right', 'ph:arrow-right'],
+  '←': ['arrow-left', 'ph:arrow-left'],
+  '<-': ['arrow-left', 'ph:arrow-left'],
+  '↑': ['arrow-up', 'ph:arrow-up'],
+  '↓': ['arrow-down', 'ph:arrow-down'],
+  $: ['dollar-sign', 'ph:currency-dollar'],
+  '€': ['euro', 'ph:currency-eur'],
+  '£': ['pound-sterling', 'ph:currency-gbp'],
+  '%': ['percent', 'badge-percent', 'ph:percent'],
+  '?': ['circle-question-mark', 'ph:question'],
+  '!': ['circle-exclamation-point', 'triangle-exclamation-point', 'ph:warning'],
+  '↗': ['arrow-up-right', 'ph:arrow-up-right'],
+  '✓': ['check', 'circle-check', 'ph:check'],
+  '✔': ['check', 'circle-check', 'ph:check'],
+  '*': ['star', 'ph:star'],
+  '★': ['star', 'ph:star'],
+  '♥': ['heart', 'ph:heart'],
+  '❤': ['heart', 'ph:heart'],
+  '@': ['at-sign', 'mail', 'ph:at'],
+  '"': ['quote', 'ph:quotes'],
+  '“': ['quote', 'ph:quotes'],
+  '<>': ['code', 'ph:code'],
+  '</>': ['code', 'ph:code']
 };
 
-/** The icons in browsing order, grouped by what they are for; any icon not named here is listed last. */
-export const ICON_GROUPS: { name: string; icons: string[] }[] = (() => {
-  const groups = [
+export interface IconGroup {
+  name: string;
+  family: IconFamily;
+  icons: string[];
+}
+
+/** The icons in browsing order: the common ones grouped by what they are for, then the rest of each family by name. */
+export const ICON_GROUPS: readonly IconGroup[] = (() => {
+  const common = [
     {
       name: 'Business',
       icons: [
@@ -808,27 +827,74 @@ export const ICON_GROUPS: { name: string; icons: string[] }[] = (() => {
         'tripadvisor'
       ]
     }
-  ].map((g) => ({ ...g, icons: g.icons.filter((k) => Object.hasOwn(ICONS, k)) }));
-  const grouped = new Set(groups.flatMap((g) => g.icons));
-  const rest = Object.keys(ICONS).filter((k) => !grouped.has(k));
-  return rest.length ? [...groups, { name: 'More', icons: rest }] : groups;
+  ];
+  const grouped = new Set(common.flatMap((g) => g.icons));
+  const groups = common.flatMap(({ name, icons }): IconGroup[] => {
+    const brands = icons.filter((k) => iconFamily(k) === 'brands');
+    const lucide = icons.filter((k) => iconFamily(k) === 'lucide');
+    return [
+      ...(lucide.length ? [{ name, family: 'lucide' as const, icons: lucide }] : []),
+      ...(brands.length ? [{ name, family: 'brands' as const, icons: brands }] : [])
+    ];
+  });
+  return [
+    ...groups,
+    { name: 'More from Lucide', family: 'lucide', icons: LUCIDE_NAMES.filter((k) => !grouped.has(k)).sort() },
+    { name: 'Phosphor', family: 'phosphor', icons: PHOSPHOR_NAMES.map((n) => PHOSPHOR_PREFIX + n) }
+  ];
 })();
-export const ICON_ORDER = ICON_GROUPS.flatMap((g) => g.icons);
+export const ICON_ORDER: readonly string[] = ICON_GROUPS.flatMap((g) => g.icons);
+
+/** What a search reads of an icon: the words of its name, of what it means here, and of what its makers tag it with. */
+interface Entry {
+  icon: string;
+  family: IconFamily;
+  names: string[];
+  named: string[];
+  meant: string[];
+  tagged: string[];
+}
+const split = (s: string) => s.split(/[^a-z0-9]+/).filter(Boolean);
+let entries: Entry[] | undefined;
+/** Every icon in browsing order, read once, when something is first searched for. */
+function searched(): Entry[] {
+  if (entries) return entries;
+  const tags = new Map<string, string[]>();
+  LUCIDE_WORDS.split('\n').forEach((w, i) => tags.set(LUCIDE_NAMES[i], split(w)));
+  PHOSPHOR_WORDS.split('\n').forEach((w, i) => tags.set(PHOSPHOR_PREFIX + PHOSPHOR_NAMES[i], split(w)));
+  entries = ICON_GROUPS.flatMap(({ family, icons }) =>
+    icons.map((icon) => {
+      const own = phosphorIcon(icon)?.name ?? icon;
+      const label = split(iconName(icon).toLowerCase());
+      return {
+        icon,
+        family,
+        names: [label.join(' '), own.replace(/-/g, ' ')],
+        named: [...new Set([...own.split('-'), ...label])],
+        // An icon both families have by one name means the same in each.
+        meant: split(Object.hasOwn(ICON_WORDS, own) && iconFamily(own) !== 'brands' ? ICON_WORDS[own] : (ICON_WORDS[icon] ?? '')),
+        tagged: [...(tags.get(icon) ?? []), ...(family === 'phosphor' ? ['ph', 'phosphor'] : family === 'lucide' ? ['lucide'] : [])]
+      };
+    })
+  );
+  return entries;
+}
 
 /**
- * Icons for a search: every word must start a word of the icon's name or of what it means. The icon the query names
- * exactly comes first (Enter takes it), then other name matches, then matches by meaning.
+ * Icons for a search, in one family or all: every word must start a word of the icon's name or of what it means. The
+ * icons the query names exactly come first (Enter takes the first), then other name matches, then matches by meaning.
  */
-export function searchIcons(query: string): string[] {
+export function searchIcons(query: string, family?: IconFamily): string[] {
+  const within = (k: string) => !family || iconFamily(k) === family;
   // Emoji and text presentation selectors are dropped, so a pasted ❤️ is the ❤ it shows.
   const typed = query.replace(/[\uFE0E\uFE0F]/g, '').trim();
-  const words = typed
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
-  if (!typed) return ICON_ORDER;
-  // A symbol on its own finds the icon that draws it, and nothing else.
-  if (!words.length) return (ICON_SYMBOLS[typed] ?? []).filter((k) => Object.hasOwn(ICONS, k));
+  if (!typed) return ICON_ORDER.filter(within);
+  const words = split(typed.toLowerCase());
+  // A symbol on its own finds the icons that draw it, and nothing else.
+  if (!words.length) return (Object.hasOwn(ICON_SYMBOLS, typed) ? ICON_SYMBOLS[typed] : []).filter(within);
+  // A stored value names its icon, whatever its weight.
+  const value = phosphorIcon(typed.toLowerCase());
+  if (value) return [PHOSPHOR_PREFIX + value.name].filter(within);
   const whole = words.join(' ');
   // A word is also its singular ("arrows", "boxes"), so a plural finds what the word does.
   const forms = words.map((w) => [
@@ -837,63 +903,25 @@ export function searchIcons(query: string): string[] {
     ...(w.length > 4 && w.endsWith('es') ? [w.slice(0, -2)] : [])
   ]);
   const ranked: [string, number][] = [];
-  for (const k of ICON_ORDER) {
-    const label = iconName(k)
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter(Boolean);
-    const named = [...k.split('-'), ...label];
-    const meant = (ICON_WORDS[k] ?? '').split(' ');
-    // Each word is ranked by its best match: a whole word of the name, then a whole word of the meaning, then the
-    // start of a word in either; the icon ranks by its weakest word. "care" finds care before career.
-    const rank = (f: string[]) =>
-      named.some((p) => f.includes(p))
-        ? 1
-        : meant.some((p) => f.includes(p))
-          ? 2
-          : named.some((p) => p.startsWith(f[0]))
-            ? 3
-            : meant.some((p) => p.startsWith(f[0]))
-              ? 4
-              : 0;
-    const ranks = forms.map(rank);
-    if (label.join(' ') === whole || k.replace(/-/g, ' ') === whole) ranked.push([k, 0]);
-    else if (ranks.every(Boolean)) ranked.push([k, Math.max(...ranks)]);
+  for (const e of searched()) {
+    if (family && e.family !== family) continue;
+    if (e.names.includes(whole)) {
+      ranked.push([e.icon, 0]);
+      continue;
+    }
+    // Each word is ranked by its best match: a whole word of the name, then of the meaning, then of the makers' tags,
+    // then the start of a word in each; the icon ranks by its weakest word. "care" finds care before career.
+    const lists = [e.named, e.meant, e.tagged];
+    let worst = 0;
+    for (const f of forms) {
+      let rank = lists.findIndex((l) => l.some((p) => f.includes(p))) + 1;
+      if (!rank) {
+        const at = lists.findIndex((l) => l.some((p) => p.startsWith(f[0])));
+        rank = at < 0 ? Infinity : at + 4;
+      }
+      worst = Math.max(worst, rank);
+    }
+    if (worst < Infinity) ranked.push([e.icon, worst]);
   }
   return ranked.sort((a, b) => a[1] - b[1]).map(([k]) => k);
-}
-
-/** One of the project's own SVGs the picker offers as an icon (#2112): the value an icon field stores, and its name. */
-export interface SvgIconOption {
-  value: string;
-  name: string;
-}
-
-/**
- * The project's SVGs that can be icons, by name (two of one name told apart by their files'), leaving out any whose
- * file is gone, damaged or not the picture it was added as: it would draw nothing, or another picture.
- */
-export function svgIconOptions(
-  assets: Readonly<Record<string, AssetRecord>>,
-  missing: ReadonlyArray<Pick<MissingAssetFiles, 'assetId' | 'original' | 'damaged' | 'originalProblem'>> = []
-): SvgIconOption[] {
-  const broken = new Set(missing.filter((m) => originalUnusable(m) || m.damaged.length).map((m) => m.assetId));
-  const svgs = Object.values(assets).filter((a) => isSvgIconAsset(a) && !broken.has(a.id));
-  const counts = new Map<string, number>();
-  for (const a of svgs) counts.set(a.name.trim().toLowerCase(), (counts.get(a.name.trim().toLowerCase()) ?? 0) + 1);
-  return svgs
-    .map((a) => {
-      const name = a.name.trim() || a.file.split('/').pop()!;
-      return {
-        value: assetIconValue(a.id),
-        name: (counts.get(a.name.trim().toLowerCase()) ?? 0) > 1 ? `${name} (${a.file.split('/').pop()})` : name
-      };
-    })
-    .sort((a, b) => a.name.localeCompare(b.name) || a.value.localeCompare(b.value));
-}
-
-/** The SVGs whose name holds every word of `query`, in their own order; all of them for no query. */
-export function searchSvgIcons(options: readonly SvgIconOption[], query: string): SvgIconOption[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return words.length ? options.filter((o) => words.every((w) => o.name.toLowerCase().includes(w))) : [...options];
 }

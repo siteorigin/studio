@@ -1,12 +1,25 @@
 import { createElement, useMemo, useState, useId, useRef, useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
-import { ICONS } from '@shared/icons';
-import { type SvgIconOption, svgIconOptions, iconName, searchSvgIcons, searchIcons, ICON_GROUPS, ICON_ORDER } from '../../lib/icon-search';
+import {
+  iconFamily,
+  isIconName,
+  PHOSPHOR_PREFIX,
+  PHOSPHOR_WEIGHTS,
+  phosphorIcon,
+  phosphorValue,
+  type IconFamily
+} from '@shared/icon-names';
+import { ICON_GROUPS, iconTitle, searchIcons } from '@shared/icon-search';
+import { shownDrawing } from '@shared/icons';
+import { iconColumns, iconGrid, iconRowKey, iconStep, type IconRow } from '../../lib/icon-grid';
+import { rememberedIconWeight, rememberIconWeight } from '../../lib/icon-weight';
+import { searchSvgIcons, svgIconOptions, type SvgIconOption } from '../../lib/svg-icons';
 import { resolveAssetIcon } from '@shared/asset-icons';
 import { useStore } from '../../store';
 import { isImeComposing } from '../../lib/ime';
-import { openMenus } from '../../components/ui';
+import { openMenus, Segmented } from '../../components/ui';
+import { WindowedRows, type WindowedRowsApi } from '../../components/WindowedRows';
 import { AssetImage } from '../../components/AssetImage';
 
 /**
@@ -32,7 +45,7 @@ export function IconGlyph({ name, size = 18 }: { name: string; size?: number }) 
     ) : (
       <span aria-hidden="true" style={{ display: 'inline-block', width: size, height: size }} />
     );
-  const nodes = Object.hasOwn(ICONS, name) ? ICONS[name] : ICONS.sparkles;
+  const nodes = shownDrawing(name);
   return (
     <svg
       viewBox="0 0 24 24"
@@ -50,28 +63,14 @@ export function IconGlyph({ name, size = 18 }: { name: string; size?: number }) 
   );
 }
 
-/** The option a 2D arrow key moves to: the next or previous tile in reading order, or the nearest one in the row above or below. */
-function iconStep(tiles: HTMLElement[], from: HTMLElement, key: string): HTMLElement | null {
-  const i = tiles.indexOf(from);
-  if (key === 'ArrowRight') return tiles[i + 1] ?? null;
-  if (key === 'ArrowLeft') return tiles[i - 1] ?? null;
-  if (key === 'Home') return tiles[0] ?? null;
-  if (key === 'End') return tiles[tiles.length - 1] ?? null;
-  const down = key === 'ArrowDown';
-  const at = from.getBoundingClientRect();
-  const boxes = tiles.map((t) => [t, t.getBoundingClientRect()] as const);
-  const rows = boxes.map(([, r]) => r.top).filter((top) => (down ? top > at.top + 2 : top < at.top - 2));
-  if (!rows.length) return null;
-  const row = down ? Math.min(...rows) : Math.max(...rows);
-  const middle = at.left + at.width / 2;
-  let best: HTMLElement | null = null;
-  let gap = Infinity;
-  for (const [t, r] of boxes) {
-    const d = Math.abs(r.left + r.width / 2 - middle);
-    if (Math.abs(r.top - row) < 2 && d < gap) ((best = t), (gap = d));
-  }
-  return best;
-}
+type FamilyFilter = 'all' | IconFamily;
+const FILTERS: Array<{ value: FamilyFilter; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'lucide', label: 'Lucide' },
+  { value: 'phosphor', label: 'Phosphor' },
+  { value: 'brands', label: 'Brands' }
+];
+const sentence = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 /** The project's SVGs the icon picker offers (#2112), by name. */
 function useSvgIcons(): SvgIconOption[] {
@@ -83,7 +82,8 @@ function useSvgIcons(): SvgIconOption[] {
 /**
  * The icon control: a field showing the current icon, which opens a popover over the Inspector (so the fields under it
  * stay where they are) with a search box and every icon drawn as it will look, grouped by what it is for. Search
- * matches names and what icons mean ("email" finds Mail). The icons are one tab stop: arrow keys move, Enter or a
+ * matches names and what icons mean ("email" finds Mail), over every family or the one chosen. A Phosphor icon is listed
+ * once, drawn and chosen in the weight set beside the search. The icons are one tab stop: arrow keys move, Enter or a
  * click chooses, Escape closes; a press or focus anywhere else puts it away.
  */
 export function IconPicker({
@@ -116,7 +116,7 @@ export function IconPicker({
         className="input insp-icon-btn"
         id={id}
         aria-describedby={[describedBy, id ? `${popId}-cur` : undefined].filter(Boolean).join(' ') || undefined}
-        aria-label={id ? undefined : `${label}: ${svgName ?? iconName(value)}`}
+        aria-label={id ? undefined : `${label}: ${svgName ?? iconTitle(value)}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? popId : undefined}
@@ -126,7 +126,7 @@ export function IconPicker({
           <IconGlyph name={value} size={16} />
         </span>
         <span className="grow ellipsis" id={`${popId}-cur`}>
-          {svgName ?? (Object.hasOwn(ICONS, value) ? iconName(value) : 'Choose an icon')}
+          {svgName ?? (isIconName(value) ? iconTitle(value) : 'Choose an icon')}
         </span>
         <ChevronDown aria-hidden="true" className="faint" />
       </button>
@@ -147,6 +147,10 @@ export function IconPicker({
     </div>
   );
 }
+
+/** The most results a search names each beside its glyph. */
+const FEW = 6;
+const rowHeight = (r: IconRow) => r.height;
 
 function IconPopover({
   id,
@@ -169,6 +173,13 @@ function IconPopover({
   const list = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const [q, setQ] = useState('');
+  const [family, setFamily] = useState<FamilyFilter>('all');
+  // Phosphor's icons are shown in the current icon's weight, or the one last used.
+  const [weight, setWeight] = useState(() => phosphorIcon(value)?.weight ?? rememberedIconWeight());
+  const rowsApi = useRef<WindowedRowsApi>(null);
+  // The room a line of icons has, once the popover is laid out at its width.
+  const [inner, setInner] = useState(0);
+  // Every icon below is by its place in the list, where a Phosphor icon is itself in any weight ("ph:house").
   // The icons' one tab stop: the tile last moved to while it is still shown.
   const [rover, setRover] = useState<string | null>(null);
   // Pointed at and focused are kept apart, so the footer never names one while Enter would take the other.
@@ -185,17 +196,40 @@ function IconPopover({
   const natural = useRef(0);
   const pointer = useRef('');
   const query = q.trim();
+  const searching = !!query;
   // The project's own SVGs (#2112) come first, found by their names; then the bundled icons.
-  const ownShown = useMemo(() => searchSvgIcons(svgs, query).map((o) => o.value), [svgs, query]);
-  const shown = useMemo(() => [...ownShown, ...searchIcons(query)], [ownShown, query]);
+  const groups = useMemo(() => {
+    const own = family === 'all' ? searchSvgIcons(svgs, query).map((o) => o.value) : [];
+    if (query) return [{ name: '', icons: [...own, ...searchIcons(query, family === 'all' ? undefined : family)] }];
+    return [
+      ...(own.length ? [{ name: 'Your SVGs', icons: own }] : []),
+      ...ICON_GROUPS.filter((g) => family === 'all' || g.family === family)
+    ];
+  }, [svgs, query, family]);
+  const total = groups.reduce((n, g) => n + g.icons.length, 0);
+  const first = groups[0]?.icons[0];
+  // A search down to a few icons names each one beside its glyph, so none has to be pointed at to be told apart.
+  const few = searching && total <= FEW;
+  const grid = useMemo(() => (inner ? iconGrid(groups, iconColumns(inner, few)) : []), [groups, inner, few]);
   const svgNames = useMemo(() => new Map(svgs.map((o) => [o.value, o.name])), [svgs]);
-  const nameOf = (k: string) => svgNames.get(k) ?? iconName(k);
-  const tabStop = rover && shown.includes(rover) ? rover : query || !shown.includes(value) ? shown[0] : value;
+  /** The value choosing a listed icon stores: a Phosphor icon's in the weight shown. */
+  const valueOf = (k: string) => {
+    const icon = phosphorIcon(k);
+    return icon ? phosphorValue(icon.name, weight) : k;
+  };
+  const nameOf = (k: string) => svgNames.get(k) ?? iconTitle(k);
+  // The current icon's place, whatever weight it is in.
+  const currentIcon = phosphorIcon(value);
+  const current = currentIcon ? PHOSPHOR_PREFIX + currentIcon.name : value;
+  const isShown = (k: string) => groups.some((g) => g.icons.includes(k));
+  const tabStop = rover && isShown(rover) ? rover : query || !isShown(current) ? first : current;
   // While searching, the first result is what Enter in the search box takes, and it is marked as such.
-  const next = query && inSearch ? shown[0] : undefined;
-  const named = hovered ?? focused ?? next ?? value;
+  const next = query && inSearch ? first : undefined;
+  const pointed = hovered ?? focused ?? next;
+  const named = pointed ? valueOf(pointed) : value;
   // What Enter takes right now: the focused icon, or the first result from the search field.
-  const target = focused ?? next;
+  const aimed = focused ?? next;
+  const target = aimed && valueOf(aimed);
 
   // The editor's own shortcuts stay out of the way while it is open, as for a menu.
   useEffect(() => {
@@ -224,7 +258,7 @@ function IconPopover({
       const el = box.current;
       const a = trigger.current?.getBoundingClientRect();
       if (!el || !a) return;
-      const width = Math.round(Math.min(Math.max(a.width, 236), 440, window.innerWidth - 16));
+      const width = Math.round(Math.min(Math.max(a.width, 272), 440, window.innerWidth - 16));
       if (!el.style.maxHeight) natural.current = el.offsetHeight;
       const h = natural.current;
       const below = window.innerHeight - a.bottom - 14;
@@ -254,33 +288,53 @@ function IconPopover({
       document.removeEventListener('scroll', scrolled, true);
     };
   });
-  // Opens with the current icon's row in the middle of the list.
+  const width = pos?.width;
   useLayoutEffect(() => {
     const l = list.current;
-    const tile = l?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (l && tile) l.scrollTop = tile.offsetTop - (l.clientHeight - tile.offsetHeight) / 2;
-  }, []);
+    if (!l || !width) return;
+    const { paddingLeft, paddingRight } = getComputedStyle(l);
+    setInner(l.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight));
+  }, [width]);
+  // Opens with the current icon's row in the middle of the list.
+  const opened = useRef(false);
+  useLayoutEffect(() => {
+    const l = list.current;
+    if (!l || !inner || opened.current) return;
+    opened.current = true;
+    const tile = tileOf(current);
+    if (tile) l.scrollTop = tile.offsetTop - (l.clientHeight - tile.offsetHeight) / 2;
+  });
   const measure = () => {
     const l = list.current;
     const above = !!l && l.scrollTop > 1;
     const below = !!l && l.scrollTop + l.clientHeight < l.scrollHeight - 2;
     setEdges((e) => (e.above === above && e.below === below ? e : { above, below }));
   };
-  // A changed search starts at the top, where its first result (what Enter takes) is.
-  const lastQuery = useRef(query);
+  // A changed search or family starts at the top, where its first result (what Enter takes) is.
+  const lastList = useRef(groups);
   useLayoutEffect(() => {
-    if (lastQuery.current !== query && list.current) list.current.scrollTop = 0;
-    lastQuery.current = query;
+    if (lastList.current !== groups && list.current) list.current.scrollTop = 0;
+    lastList.current = groups;
     measure();
-  }, [query]);
+  }, [groups, inner]);
 
-  const go = (tile: HTMLElement | null | undefined) => {
+  const tileOf = (k: string) => list.current?.querySelector<HTMLElement>(`[data-icon="${CSS.escape(k)}"]`);
+  const go = (k: string | undefined) => {
+    const row = iconRowKey(grid, k);
+    if (!k || !row) return;
+    // Its line may be out of view, so not in the page yet.
+    rowsApi.current?.reveal(row);
+    const tile = tileOf(k);
     if (!tile) return;
     // A key press is the latest thing the user did: a pointer parked over another tile no longer names it.
     setHovered(null);
-    setRover(tile.dataset.icon ?? null);
+    setRover(k);
     tile.focus();
     tile.scrollIntoView({ block: 'nearest' });
+  };
+  const pick = (k: string) => {
+    if (iconFamily(k) === 'phosphor') rememberIconWeight(weight);
+    onPick(valueOf(k));
   };
   const keys = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const from = e.target as HTMLElement;
@@ -296,20 +350,22 @@ function IconPopover({
     }
     if (!['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
     e.preventDefault();
-    const to = iconStep([...e.currentTarget.querySelectorAll<HTMLElement>('[role="option"]')], from, e.key);
+    const to = iconStep(grid, from.dataset.icon ?? '', e.key);
     if (to) go(to);
     else if (e.key === 'ArrowUp') search.current?.focus();
   };
-  const tile = (k: string) => (
+  const tile = (k: string, place: number, of: number) => (
     <button
       key={k}
       type="button"
       role="option"
       data-icon={k}
-      aria-selected={k === value}
-      aria-label={nameOf(k)}
+      aria-selected={valueOf(k) === value}
+      aria-label={nameOf(valueOf(k))}
+      aria-posinset={place}
+      aria-setsize={of}
       tabIndex={k === tabStop ? 0 : -1}
-      className={`insp-icon-tile${k === value ? ' current' : ''}${k === (hovered ?? next) ? ' pointed' : ''}`}
+      className={`insp-icon-tile${valueOf(k) === value ? ' current' : ''}${k === (hovered ?? next) ? ' pointed' : ''}`}
       onFocus={() => (setFocused(k), setHovered(null))}
       onMouseMove={(e) => {
         // Only a pointer that moved points: the move Chromium sends when a key scrolls tiles under a still pointer is not.
@@ -319,15 +375,39 @@ function IconPopover({
         if (hovered !== k) setHovered(k);
       }}
       onMouseLeave={() => setHovered(null)}
-      onClick={() => onPick(k)}
+      onClick={() => pick(k)}
     >
-      <IconGlyph name={k} size={20} />
-      {few && <span className="ellipsis">{nameOf(k)}</span>}
+      <IconGlyph name={valueOf(k)} size={20} />
+      {few && <span className="ellipsis">{nameOf(valueOf(k))}</span>}
     </button>
   );
-  const count = shown.length === 1 ? '1 icon' : `${shown.length} icons`;
-  // A search down to a few icons names each one beside its glyph, so none has to be pointed at to be told apart.
-  const few = !!query && shown.length <= 3;
+  const row = (r: IconRow) =>
+    r.kind === 'head' ? (
+      // The group carries the name for assistive tech, since this line may be out of view.
+      <div key={r.key} data-row={r.key} className="insp-icon-group-name" style={{ height: r.height }} aria-hidden="true">
+        {r.name}
+      </div>
+    ) : (
+      <div
+        key={r.key}
+        data-row={r.key}
+        role="presentation"
+        className={`insp-icon-row${few ? ' few' : ''}`}
+        style={{ height: r.height, gridTemplateColumns: `repeat(${iconColumns(inner, few).columns}, minmax(0, 1fr))` }}
+      >
+        {r.icons.map((k, i) => tile(k, r.start + i + 1, r.of))}
+      </div>
+    );
+  const blocks = useMemo(
+    () =>
+      grid.map((g) => ({
+        key: g.name || 'found',
+        rows: g.rows,
+        props: g.name ? { className: 'insp-icon-group', role: 'group', 'aria-label': g.name } : { className: 'insp-icon-group found' }
+      })),
+    [grid]
+  );
+  const count = total === 1 ? '1 icon' : `${total} icons`;
 
   return createPortal(
     <div
@@ -347,7 +427,11 @@ function IconPopover({
         // Tab past either end goes on from the trigger, so focus continues through the form rather than from the end
         // of the document, where the popover is drawn: forward to the next field, backward onto the trigger itself.
         if (e.key === 'Tab') {
-          const stops = [...e.currentTarget.querySelectorAll<HTMLElement>('input, [role="option"][tabindex="0"], .insp-icon-empty button')];
+          const stops = [
+            ...e.currentTarget.querySelectorAll<HTMLElement>(
+              'input, select:not(:disabled), [role="radio"][tabindex="0"], [role="option"][tabindex="0"], .insp-icon-empty button'
+            )
+          ];
           const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
           if (document.activeElement !== edge && document.activeElement !== e.currentTarget) return;
           if (e.shiftKey) e.preventDefault();
@@ -377,15 +461,40 @@ function IconPopover({
             if (isImeComposing(e)) return;
             if (e.key === 'ArrowDown') {
               e.preventDefault();
-              go(list.current?.querySelector<HTMLElement>('[role="option"][tabindex="0"]'));
+              go(tabStop);
             } else if (e.key === 'Enter' && next) {
               e.preventDefault();
-              onPick(next);
+              pick(next);
             }
           }}
         />
+        <select
+          className="select sm insp-icon-weight"
+          aria-label="Phosphor weight"
+          title={family === 'lucide' || family === 'brands' ? 'Only Phosphor icons have weights' : 'The weight Phosphor icons are drawn in'}
+          disabled={family === 'lucide' || family === 'brands'}
+          value={weight}
+          onChange={(e) => {
+            const to = PHOSPHOR_WEIGHTS.find((w) => w === e.target.value) ?? 'regular';
+            setWeight(to);
+            rememberIconWeight(to);
+          }}
+        >
+          {PHOSPHOR_WEIGHTS.map((w) => (
+            <option key={w} value={w}>
+              {sentence(w)}
+            </option>
+          ))}
+        </select>
+        <Segmented
+          full
+          label="Icon family"
+          value={family}
+          options={FILTERS}
+          onChange={(v) => (setFamily(v), setRover(null), setHovered(null), setSearched(true))}
+        />
       </div>
-      {shown.length ? (
+      {total ? (
         <div
           ref={list}
           className="insp-icon-list"
@@ -397,23 +506,23 @@ function IconPopover({
           onWheel={() => (pointer.current = '')}
           onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setFocused(null)}
         >
-          {query ? (
-            <div className={`insp-icon-grid${few ? ' few' : ''}`}>{shown.map(tile)}</div>
-          ) : (
-            [...(svgs.length ? [{ name: 'Your SVGs', icons: svgs.map((o) => o.value) }] : []), ...ICON_GROUPS].map((g, i) => (
-              <div key={g.name} className="insp-icon-group" role="group" aria-labelledby={`${id}-g${i}`}>
-                <div className="insp-icon-group-name" id={`${id}-g${i}`}>
-                  {g.name}
-                </div>
-                <div className="insp-icon-grid">{g.icons.map(tile)}</div>
-              </div>
-            ))
-          )}
+          <WindowedRows
+            api={rowsApi}
+            blocks={blocks}
+            row={row}
+            height={rowHeight}
+            firstRows={0}
+            keep={[iconRowKey(grid, focused), iconRowKey(grid, tabStop)]}
+          />
         </div>
       ) : (
         <div className="insp-icon-empty">
           <p className="insp-icon-echo">No icons match “{query}”.</p>
-          <p className="faint">Try a word for what it shows, like phone, team or delivery.</p>
+          <p className="faint">
+            {family === 'all'
+              ? 'Try a word for what it shows, like phone, team or delivery.'
+              : `This looked in ${FILTERS.find((f) => f.value === family)!.label} only. Choose All to look in every family.`}
+          </p>
           <button
             type="button"
             className="btn btn-sm"
@@ -428,7 +537,7 @@ function IconPopover({
         </div>
       )}
       {/* Names the icon pointed at, moved to, or that Enter would take; each tile already names itself to assistive tech. */}
-      <div className={`insp-icon-foot${edges.below && shown.length ? ' lifted' : ''}`} aria-hidden="true">
+      <div className={`insp-icon-foot${edges.below && total ? ' lifted' : ''}`} aria-hidden="true">
         <IconGlyph name={named} size={16} />
         <span className="grow ellipsis">{nameOf(named)}</span>
         {target && named !== target ? (
@@ -443,11 +552,11 @@ function IconPopover({
       {/* Mounted with the popover, so each search's result, and what Enter would choose, is announced. */}
       <span className="sr-only" role="status">
         {query
-          ? shown.length
-            ? `${count}. Enter chooses ${nameOf(shown[0])}.`
+          ? first
+            ? `${count}. Enter chooses ${nameOf(valueOf(first))}.`
             : `No icons match “${query}”.`
           : searched
-            ? `All ${ICON_ORDER.length + svgs.length} icons.`
+            ? `${family === 'all' ? 'All ' : ''}${count}.`
             : ''}
       </span>
     </div>,

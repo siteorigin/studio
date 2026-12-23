@@ -195,7 +195,7 @@ function scalarType(s: ScalarPropSchema): JsonSchema {
       return {
         type: 'string',
         maxLength: 80,
-        description: `${description}. An icon name such as sparkles, compass, leaf, phone or mail, or an SVG's iconValue from search_assets ("asset:<assetId>").`
+        description: `${description}. An icon name such as sparkles, compass, leaf, phone or ph:tooth-bold (read_project sections ["icons"] with iconQuery finds one), or an SVG's iconValue from search_assets ("asset:<assetId>").`
       };
     case 'choices':
       return choicesSchema(

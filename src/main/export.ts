@@ -3451,7 +3451,7 @@ const NOTICE_FILE_VARIANTS: NoticeFiles[] = [false, true].flatMap((theme) =>
  */
 export function themeNotice(theme: { name: string; license: string }, files: NoticeFiles, componentThemes = ''): string {
   const notice = [
-    `The ${theme.name} theme is licensed under ${theme.license}. Icons come from Lucide (ISC license).`,
+    `The ${theme.name} theme is licensed under ${theme.license}. Icons come from Lucide (ISC license) and Phosphor (MIT license).`,
     files.theme && 'The fonts that come with the theme are in `src/lib/siteorigin/fonts/`, whose NOTICE.txt gives their licenses.',
     files.served &&
       '`static/font-licenses.txt` gives the license of every font the website serves, and the build publishes it with the site.',

@@ -165,6 +165,13 @@ export const TOOL_ARGS = {
       .max(512)
       .optional()
       .describe('pageIndex alone: match a title or route. Omit to list all pages in order.'),
+    iconQuery: z
+      .string()
+      .trim()
+      .min(1)
+      .max(160)
+      .optional()
+      .describe('icons alone: find icons by what they show or mean ("tooth", "delivery").'),
     language: z.string().max(100).optional().describe('visitorText: one language ("fr", "pt-BR").'),
     // The pieces' names are checked, not listed: every tool signature a model reads carries this argument.
     keys: z

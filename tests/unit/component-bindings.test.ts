@@ -695,6 +695,14 @@ describe('icons on buttons and links (#90)', () => {
     expect(cleared.components[def.id].tree!.nodes.lead).not.toHaveProperty('icon');
   });
 
+  it('unbinding an icon keeps the one its property showed, a Phosphor icon’s weight included (#7053)', () => {
+    const s = fresh();
+    const def = ctaDef(s);
+    def.properties.icon = P.str('Icon', 'ph:house-duotone');
+    const r = applyOperations(s, [{ type: 'node.setBinding', owner: owner(def), nodeId: 'trail', field: 'icon', binding: null }]).state;
+    expect(r.components[def.id].tree!.nodes.trail).toHaveProperty('icon', 'ph:house-duotone');
+  });
+
   it('unbinding an icon its property left empty keeps the button without one', () => {
     const s = fresh();
     const def = ctaDef(s);

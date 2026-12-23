@@ -61,7 +61,7 @@ import { INTERACTION_GROUP_CLASS, isInteractionGroup } from '@shared/interaction
 import { hasConditionalDefaults, propRuleState, UNKNOWN, type PropRuleState } from '@shared/prop-rules';
 import { gridTemplateShares, wideOnlyStyle, withColumnSizes, stylePropVar, STYLE_BINDING_KINDS, INSET_SIDES } from '@shared/styles';
 import { SCREEN_SIZES, responsiveScopesAt, screenBucketAppliesAt, type ScreenSize } from '@shared/responsive-scopes';
-import { ICONS } from '@shared/icons';
+import { isIconName } from '@shared/icon-names';
 import { resolveAssetIcon } from '@shared/asset-icons';
 import { pickImagesField } from '@shared/image-lists';
 import { richTextToPlain, toRichText } from '@shared/richtext';
@@ -2521,7 +2521,7 @@ function emitNodeInner(ctx: EmitCtx, node: GraphNode): string {
       if (shape === 'icon') {
         useImport(ctx, 'SoIcon', `${RUNTIME_DIR}/Icon.svelte`);
         const icon =
-          typeof node.icon === 'string' && (Object.hasOwn(ICONS, node.icon) || resolveAssetIcon(ctx.state.assets.assets, node.icon))
+          typeof node.icon === 'string' && (isIconName(node.icon) || resolveAssetIcon(ctx.state.assets.assets, node.icon))
             ? node.icon
             : DIVIDER_ICON;
         return `${p}<div class=${classExpr(ctx, node, [js('so-band-icon')])} aria-hidden="true"${anchorAttr(ctx, node)}${ids}><span class="so-band-icon__rule"></span><SoIcon name={${js(icon)}} /><span class="so-band-icon__rule"></span></div>`;

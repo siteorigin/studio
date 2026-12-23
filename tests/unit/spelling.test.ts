@@ -86,7 +86,12 @@ const EXEMPT: { file: string; text: RegExp; why: string }[] = [
     why: 'words matched in a style’s name, so either spelling says the style is a color'
   },
   {
-    file: 'src/renderer/src/lib/icon-search.ts',
+    file: 'src/shared/icon-data/words.generated.ts',
+    text: /^[a-z0-9 \n]+$/,
+    why: 'the icon families’ own search words, so either spelling finds the icon'
+  },
+  {
+    file: 'src/shared/icon-search.ts',
     text: /\b(?:defense defence|license licence|center centre)\b/,
     why: 'search words, so either spelling finds the icon'
   },

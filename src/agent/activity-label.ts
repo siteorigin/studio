@@ -178,7 +178,11 @@ function sectionName({ state, shownPageId, onlyShownPage = false }: LabelContext
 const LABELS: { [K in ToolName]: (args: Args, ctx: LabelContext) => string } = {
   ask_siteorigin_help: () => 'Asking SiteOrigin Help',
   read_project: (a) =>
-    Array.isArray(a.sections) && a.sections.includes('tasks') ? 'Reading the project to-do list' : 'Reading the project',
+    Array.isArray(a.sections) && a.sections.includes('tasks')
+      ? 'Reading the project to-do list'
+      : Array.isArray(a.sections) && a.sections.includes('icons')
+        ? `Looking for ${text(a.iconQuery) || 'icons'}${text(a.iconQuery) ? ' icons' : ''}`
+        : 'Reading the project',
   read_page: (a, { state }) => `Reading ${pageTitle(state, a.pageId) ?? 'the page'}`,
   inspect_element: () => 'Inspecting the selected element',
   search_components: (a) => `Looking for ${text(a.query) || 'components'} components`,

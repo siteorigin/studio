@@ -5,6 +5,7 @@
 import { handlesProblems, partVariables, partVariablesProblems } from '@shared/part-variables';
 import { controlLoss } from './layout-controls';
 import { parseAssetIcon } from '@shared/asset-icons';
+import { isIconName } from '@shared/icon-names';
 import type {
   Collection,
   ComponentDefinition,
@@ -1195,7 +1196,7 @@ function literalFor(field: BindField, node: GraphNode, schema: PropSchema | unde
       // A button showed no icon while its property was empty, and keeps showing none.
       if (node.kind === 'link' && !(typeof d === 'string' && d.trim())) return undefined;
       // A library SVG (#2112) stays the one the property showed.
-      return typeof d === 'string' && (/^[a-z0-9-]{1,40}$/.test(d) || parseAssetIcon(d) !== undefined) ? d : 'sparkles';
+      return typeof d === 'string' && (isIconName(d) || parseAssetIcon(d) !== undefined) ? d : 'sparkles';
     case 'image':
       return schema?.type === 'image' ? clone(d) : { assetId: null, alt: '' };
     case 'link':

@@ -11,7 +11,7 @@ import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
 import { descOf, treeFor } from '@shared/model';
 import { ELEMENT_STUBS } from '@shared/element-stubs';
-import { ICONS } from '@shared/icons';
+import { shownDrawing } from '@shared/icons';
 import { insertOps, insertSelection } from '@shared/insert-at';
 import { duplicateOps } from '../../src/renderer/src/lib/layer-set';
 import {
@@ -114,7 +114,13 @@ describe('what the canvas shows of an element inserted', () => {
     });
     // Drawn as the page draws it, at its own size and color (its styles).
     const icon = one({ primitive: 'icon' }, 'n_ico1');
-    expect(icon.el).toEqual({ tag: 'svg', desc: at('n_ico1'), cls: ['so-icon', 'so-n-n_ico1'], glyph: 'icon', icon: ICONS.sparkles });
+    expect(icon.el).toEqual({
+      tag: 'svg',
+      desc: at('n_ico1'),
+      cls: ['so-icon', 'so-n-n_ico1'],
+      glyph: 'icon',
+      icon: shownDrawing('sparkles')
+    });
     expect(icon.css).toContain('.so-n-n_ico1');
     expect(one({ primitive: 'stack' }, 'n_stk1').el).toEqual({
       tag: 'div',

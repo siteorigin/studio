@@ -131,6 +131,7 @@ import { checkVideoValue, isVideoContract, isVideoValue, videoFieldNotes } from 
 import { checkMap, isMapContract, mapFieldNotes, readMap } from '@shared/map';
 import { embedFieldNotes, isEmbedContract, parseEmbedUrl } from '@shared/embed';
 import { isAudioContract } from '@shared/audio';
+import { phosphorIcon } from '@shared/icon-names';
 import { derived } from './cache';
 import { entryConditions, type EntryCondition, type EntryFieldType } from '@shared/entry-conditions';
 import { entryNeighbours, materializeTemplate, showsBody } from './entry-template';
@@ -911,6 +912,17 @@ const linkWords = (text: unknown, v: unknown) =>
 
 /** Icons a contact method shows beside an address. */
 const ADDRESS_ICONS = new Set(['map-pin', 'map-pinned', 'map', 'building', 'building-2', 'house', 'store', 'navigation']);
+const PHOSPHOR_ADDRESS_ICONS = new Set([
+  'map-pin',
+  'map-trifold',
+  'buildings',
+  'building',
+  'building-office',
+  'house',
+  'storefront',
+  'navigation-arrow'
+]);
+const isAddressIcon = (icon: string) => ADDRESS_ICONS.has(icon) || PHOSPHOR_ADDRESS_ICONS.has(phosphorIcon(icon)?.name ?? '');
 
 /** Whether a definition is a catalogue component, or a project copy made from one. */
 const isComponent = (def: ComponentDefinition | undefined, componentId: string) =>
@@ -1171,7 +1183,7 @@ function structuredIn(state: ProjectState, trees: NodeTree[]): StructuredContent
     // The number as shown, unless the label is words: then the number it dials.
     else if (link?.type === 'tel') add(facts.telephone, phoneLike(label) ? label : target);
     // An address shown beside an address icon, not words such as "Get directions".
-    else if (ADDRESS_ICONS.has(String(scope.item?.icon ?? '')) && /\d|,/.test(label)) add(facts.address, label);
+    else if (isAddressIcon(String(scope.item?.icon ?? '')) && /\d|,/.test(label)) add(facts.address, label);
   };
   for (const tree of trees) {
     // The sizes each node on the way down hides what is inside it at, from the outermost one in: page nodes, and the

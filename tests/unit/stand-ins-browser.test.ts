@@ -590,6 +590,8 @@ describe.skipIf(!browserInstalled)('the page’s side of an element inserted or 
             glyph: 'icon',
             icon: [
               ['path', { d: 'M5 12h14', onload: 'x()' }],
+              ['path', { d: 'M0 0h256', fill: 'currentColor', stroke: 'none', transform: 'scale(0.09375)', opacity: 0.2 }],
+              ['path', { d: 'M0 0h9', fill: 'url(#x)', stroke: 'red', transform: 'rotate(5)', opacity: 'x' }],
               ['script', {}]
             ]
           }
@@ -606,7 +608,7 @@ describe.skipIf(!browserInstalled)('the page’s side of an element inserted or 
           sheets: doc.querySelectorAll('style[data-so-stand-in-css]').length
         };
       `);
-    expect(await look()).toEqual({ color: 'rgb(1, 2, 3)', drawn: ['path:d'], sheets: 1 });
+    expect(await look()).toEqual({ color: 'rgb(1, 2, 3)', drawn: ['path:d', 'path:d,fill,stroke,transform,opacity', 'path:d'], sheets: 1 });
     const first = n;
     await send('standIn', {
       id: `s${++n}`,

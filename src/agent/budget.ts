@@ -235,8 +235,9 @@ function describeRead(item: Extract<CanonicalItem, { kind: 'tool_result' }>, ind
         extras: [],
         deviceLookup: only === 'tokens'
       };
-    // The icon names are read alone as well: they stand in only for another read of them.
-    if (Array.isArray(args.sections) && args.sections.includes('icons')) return { ...base, target: 'project:icons', extras: [] };
+    // Icons are read alone as well: a search stands in only for the same search.
+    if (Array.isArray(args.sections) && args.sections.includes('icons'))
+      return { ...base, target: `project:icons:${iconSearch(args)}`, extras: [] };
     // The site's visitor wording is read alone too, by language: a read of one language never stands in for another's.
     if (Array.isArray(args.sections) && args.sections.includes('visitorText'))
       return {
@@ -425,6 +426,9 @@ function componentSample(body: ParsedJson | null, args: ParsedJson): string {
   return p?.owner ? `${p.owner.kind}:${p.owner.id}:${p.nodeId}` : 'defaults';
 }
 
+/** The words a read of the icons searched for, as the search reads them; '' for none. */
+const iconSearch = (args: ParsedJson): string => (typeof args.iconQuery === 'string' ? args.iconQuery.trim().toLowerCase() : '');
+
 /** Whether a later read shows everything an earlier one did, at least as recently. */
 function replaces(newer: ReadInfo, older: ReadInfo): boolean {
   if (newer.index <= older.index || newer.target !== older.target || (newer.partial && !older.partial)) return false;
@@ -575,6 +579,8 @@ export function tombstoneFor(read: Pick<ReadInfo, 'name'>, content: string, args
     const shown = Array.isArray(t.items) ? t.items.length : 0;
     return `read_project (tasks)${rev}: tasks ${shown ? `${at + 1}–${at + shown}` : 'none'} of ${Number(t.total ?? 0)}, ${Number(t.open ?? 0)} open.${t.nextOffset !== undefined ? ` The next read starts at offset ${Number(t.nextOffset)}.` : ''} Read it again (offset ${at}) for their details.`;
   }
+  if (read.name === 'read_project' && args.sections?.includes('icons') && iconSearch(args))
+    return `read_project (icons for ${JSON.stringify(iconSearch(args))})${rev}. Search again if you need the names.`;
   const pages = Array.isArray(body?.pages) ? body!.pages : [];
   const list = pages
     .slice(0, 12)

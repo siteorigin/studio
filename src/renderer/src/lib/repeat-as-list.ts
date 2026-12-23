@@ -8,7 +8,7 @@ import type { ComponentDefinition, ElementRef, GraphNode, ListItem, NodeTree, Pr
 import { isBinding, isStateRef } from '@shared/types';
 import type { EditOperation } from '@shared/ops';
 import { newId } from '@shared/ids';
-import { ICONS } from '@shared/icons';
+import { isIconName } from '@shared/icon-names';
 import { resolveAssetIcon } from '@shared/asset-icons';
 import { childLists, findParent, instancesOf, settledRoot } from '@engine/tree';
 import { slotDecl } from '@engine/slots';
@@ -263,8 +263,7 @@ function itemFields(state: ProjectState, def: ComponentDefinition, nodeId: strin
       // on a button; a library SVG, #2112, is an icon like any other), rich text in a linking card, and a container's link that goes nowhere (bound, it would make the
       // container a card, and what is inside it would be a link in a link).
       const fixed =
-        (c.field === 'icon' &&
-          !(typeof c.value === 'string' && (Object.hasOwn(ICONS, c.value) || resolveAssetIcon(state.assets.assets, c.value)))) ||
+        (c.field === 'icon' && !(typeof c.value === 'string' && (isIconName(c.value) || resolveAssetIcon(state.assets.assets, c.value)))) ||
         (c.field === 'text' && node.kind === 'text' && !!node.rich && (linked || inCard())) ||
         (c.field === 'link' && node.kind === 'element' && !isCardLink(node));
       if (fixed) {

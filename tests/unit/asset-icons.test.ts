@@ -17,7 +17,7 @@ import { publishedState } from '@engine/published-state';
 import { iconSvelte, iconsJs, usedAssetIcons } from '@generator/runtime-files';
 import { assetIconProblem, isSvgIconAsset, parseAssetIcon, resolveAssetIcon } from '@shared/asset-icons';
 import { imageUseRows } from '../../src/renderer/src/lib/asset-uses';
-import { searchSvgIcons, svgIconOptions } from '../../src/renderer/src/lib/icon-search';
+import { searchSvgIcons, svgIconOptions } from '../../src/renderer/src/lib/svg-icons';
 import { assetSummary } from '@agent/tools';
 import { libraryAsShipped } from '../../src/main/publication';
 import { mkdtempSync, rmSync } from 'node:fs';
