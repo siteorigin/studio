@@ -17,7 +17,7 @@ import { pagesShowing, partsShown } from '@shared/page-shell';
 import type { EditOperation } from '@shared/ops';
 import { withoutStartStyles } from '@shared/start-styles';
 import { BLUR_LIMITS, OUTLINE_LIMITS, MAX_GRID_TRACKS, STYLE_PROPS, TRANSLATE_LIMITS, type StylePropDef } from '@shared/styles';
-import { ICONS } from '@shared/icons';
+import { ICON_GROUPS, searchIcons } from '@shared/icon-search';
 import { colorSchemeMode } from '@shared/color-scheme';
 import { sitePresets } from '@shared/element-presets';
 import { isLanguageCode } from '@shared/languages';
@@ -172,9 +172,30 @@ function valueHint(p: StylePropDef): string {
   return '';
 }
 
-/** What read_project's icons say beside the names: the project's own SVGs are icons too (#2112). */
+/** The most icons one search answers with, and how many of each group a read without one shows. */
+const MAX_ICONS = 40;
+const GROUP_SAMPLE = 6;
+
+/** What read_project's icons say beside the names: Phosphor's weights, and the project's own SVGs, icons too (#2112). */
 const ICONS_NOTE =
-  'An icon can also be an SVG from Assets: search_assets lists each one that can be an icon with its iconValue ("asset:<assetId>"), to set exactly as given.';
+  'A ph: name is a Phosphor icon in its regular weight; add -thin, -light, -bold, -fill or -duotone for another ("ph:house-bold"). Other names are Lucide outlines or brand marks. Use one family and weight for icons shown together. An icon can also be an SVG from Assets: search_assets lists each one that can be an icon with its iconValue ("asset:<assetId>"), to set exactly as given.';
+
+/** The icons a search finds, the closest first, or a few of each kind without one: there are too many to list. */
+function iconsRead(query: string | undefined) {
+  if (query === undefined)
+    return {
+      icons: ICON_GROUPS.flatMap((g) => g.icons.slice(0, GROUP_SAMPLE)),
+      total: ICON_GROUPS.reduce((n, g) => n + g.icons.length, 0),
+      note: `Only a few of each kind. Send iconQuery with a word for what the icon shows or means ("tooth", "delivery") to find others. ${ICONS_NOTE}`
+    };
+  const found = searchIcons(query);
+  return {
+    iconQuery: query,
+    icons: found.slice(0, MAX_ICONS),
+    total: found.length,
+    note: found.length ? ICONS_NOTE : `No icon matches. Try one plain word for what it shows or means. ${ICONS_NOTE}`
+  };
+}
 
 // A theme can fill the whole result before the page summary and style reference even start.
 // Keep complete entries in order. A partial JSON string would hide all components near the end.
@@ -270,6 +291,8 @@ export function readProject(
   parsed: unknown
 ): ToolOutcome | ResultOutcome {
   // Each argument goes with the section it reads, never silently ignored.
+  if (a.iconQuery !== undefined && !a.sections?.includes('icons'))
+    return toolError('INVALID_ARGUMENT', 'To find icons send iconQuery with sections ["icons"].');
   if (a.sections?.includes('pageIndex')) {
     if (a.sections.length !== 1 || a.language !== undefined || a.keys !== undefined)
       return toolError('INVALID_ARGUMENT', 'Read pageIndex on its own with just pageQuery or offset.');
@@ -306,7 +329,7 @@ export function readProject(
   if (a.sections?.includes('icons')) {
     if (a.sections.length > 1)
       return toolError('INVALID_ARGUMENT', 'Read icons on its own: sections ["icons"]. Read the other sections in another call.');
-    return { ok: true, content: { revision: host.revision(), icons: Object.keys(ICONS), note: ICONS_NOTE } };
+    return { ok: true, content: { revision: host.revision(), ...iconsRead(a.iconQuery) } };
   }
   // The site's own code is read alone, so no summary beside it can push it past what one result holds.
   if (a.sections?.includes('siteCode')) {

@@ -17,7 +17,7 @@ import { catalogueIndex } from '@agent/context';
 import { applyOperations, assetUsages } from '@pipeline/apply';
 import { tableOccurrences } from '@generator/table-content';
 import { styleToCss, validateStyleValue } from '@shared/styles';
-import { ICONS } from '@shared/icons';
+import { isIconName } from '@shared/icon-names';
 import { validateState } from '@pipeline/validate';
 import { managedStarter } from './fixtures/agent-designs';
 import { GRID_REBUILD, HERO_REBUILD, SPLIT_REBUILD } from './fixtures/rebuild-designs';
@@ -1896,7 +1896,7 @@ describe('values the assistant commonly gets wrong', () => {
       value: icon
     });
     expect(() => applyOperations(state, [op('flux-capacitor')])).toThrow(
-      /not an available icon.*Icons include .*sparkles.*read_project with sections \["icons"\] lists all \d+\.$/
+      /not an available icon.*Icons include .*sparkles.*read_project with sections \["icons"\] and iconQuery finds others\.$/
     );
     expect(() => applyOperations(state, [op('leaf')])).not.toThrow();
   });
@@ -1947,7 +1947,7 @@ describe('values the assistant commonly gets wrong', () => {
           for (const [k, v] of Object.entries(n.props))
             if (state.components[n.definitionId]?.properties[k]) walk(v, state.components[n.definitionId].properties[k]);
     expect(used.length).toBeGreaterThan(0);
-    expect(used.filter((i) => !(i in ICONS))).toEqual([]);
+    expect(used.filter((i) => !isIconName(i))).toEqual([]);
   });
 
   it('reads a bare text token ID as a token and refuses other text style strings', () => {

@@ -13,7 +13,7 @@ import { elementKind, findParent, isEmptyLayout } from '@engine/tree';
 import { hearingSave, type Pending } from './early-selection';
 import { pageNodesCss } from '@generator/style-rules';
 import { pageNodeClass } from '@shared/component-names';
-import { ICONS, type IconElement } from '@shared/icons';
+import { shownDrawing, type IconElement } from '@shared/icons';
 import { descOf, treeFor, type BridgeDesc } from '@shared/model';
 import type { ApplyResult, EditOperation } from '@shared/ops';
 import { richTextToPlain } from '@shared/richtext';
@@ -122,8 +122,7 @@ function built(st: ProjectState, owner: OwnerRef, tree: NodeTree, id: string, id
     case 'icon': {
       // A picture from the site's own files is drawn as a mask the page sets up: only the icon set's are built.
       if (typeof n.icon !== 'string' || n.icon.startsWith('asset:')) return null;
-      const icon = Object.hasOwn(ICONS, n.icon) ? ICONS[n.icon] : ICONS.sparkles;
-      return { tag: 'svg', desc, cls: ['so-icon', own], glyph: 'icon', icon };
+      return { tag: 'svg', desc, cls: ['so-icon', own], glyph: 'icon', icon: shownDrawing(n.icon) };
     }
     case 'divider':
       // A plain rule: one of a shape is drawn by the page.

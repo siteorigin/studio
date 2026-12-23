@@ -66,6 +66,7 @@ describe('what the editor’s page evaluates to show Welcome', () => {
 
   it('checks icon names without loading the drawings for the editor', () => {
     expect(files).not.toContain('src/shared/icons.ts');
+    expect(files.filter((f) => f.startsWith('src/shared/icon-data/'))).toEqual(['src/shared/icon-data/names.generated.ts']);
   });
 
   it('loads the settings panels together when the dialog is opened', () => {

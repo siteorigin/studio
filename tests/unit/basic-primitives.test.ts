@@ -553,7 +553,7 @@ describe('the exported site', () => {
       /^<div[^>]*>\s*<span class="so-band-icon__rule"><\/span>\s*<svg\b[^>]*class="[^"]*so-icon[\s\S]*?<\/svg>\s*<span class="so-band-icon__rule"><\/span>\s*<\/div>$/
     );
     // The leaf it names, not the stand-in icon.
-    expect(ornament).toContain('d="M11 20a10 10 0 0010-10');
+    expect(ornament).toContain('d="M11 20a10 10 0 0 0 10-10');
     // Nothing loads or runs: no file, link, script or handler of their own.
     for (const markup of [...bands, ornament]) expect(markup).not.toMatch(/<script|<use\b|href=|url\(|\son[a-z]+=/i);
     expect(html).not.toContain('data-so-');

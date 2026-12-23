@@ -61,6 +61,10 @@ type Props<T extends RowShape> = Omit<HTMLAttributes<HTMLDivElement>, 'children'
   scroller?: RefObject<HTMLElement | null>;
   /** The list is a table: its groups are `tbody`s and its rows `tr`s. */
   table?: boolean;
+  /** A row's height where the caller lays it out to one, so the list is its true height before any row is measured. */
+  height?: (row: T) => number;
+  /** How many rows of each group are drawn before the list is laid out (default FIRST_ROWS): few, for costly rows. */
+  firstRows?: number;
 };
 
 /** Rows drawn per group before the list has been laid out once, so its first frame is never empty. */
@@ -94,7 +98,17 @@ function withKept(ranges: ReadonlyArray<[number, number]>, kept: readonly number
   return merged;
 }
 
-export function WindowedRows<T extends RowShape>({ blocks, row, keep = [], api, scroller, table = false, ...rest }: Props<T>) {
+export function WindowedRows<T extends RowShape>({
+  blocks,
+  row,
+  keep = [],
+  api,
+  scroller,
+  table = false,
+  height,
+  firstRows = FIRST_ROWS,
+  ...rest
+}: Props<T>) {
   const own = useRef<HTMLDivElement>(null);
   /** The scroller, laid out or not. */
   const boxOf = () => (scroller ? scroller.current : own.current?.parentElement) ?? null;
@@ -137,7 +151,7 @@ export function WindowedRows<T extends RowShape>({ blocks, row, keep = [], api, 
   const sizeOf = (r: T) => r.size ?? r.kind;
   const heightOf = (r: T) => {
     const m = heights.current.get(r.key);
-    return m && m.size === sizeOf(r) ? m.h : (guesses.current.get(sizeOf(r)) ?? ROW_GUESS);
+    return m && m.size === sizeOf(r) ? m.h : (guesses.current.get(sizeOf(r)) ?? height?.(r) ?? ROW_GUESS);
   };
   // Looking up the visible range and drawing its spacers both need the whole group's offsets.
   // Keep them for scrolls over the same rows while the gap and measured sizes hold.
@@ -226,7 +240,7 @@ export function WindowedRows<T extends RowShape>({ blocks, row, keep = [], api, 
         if (!guesses.current.has(size)) {
           guesses.current.set(size, h);
           // Every row of its size not yet drawn moves with it, however slightly.
-          if (h !== ROW_GUESS) resized = changed = true;
+          if (h !== used) resized = changed = true;
         }
         if (Math.abs(used - h) >= 0.5) changed = true;
       }
@@ -406,7 +420,7 @@ export function WindowedRows<T extends RowShape>({ blocks, row, keep = [], api, 
     const n = b.rows.length;
     const gap = gaps.current.get(b.key) ?? 0;
     const base = withKept(
-      win.ranges ? (win.ranges.get(b.key) ?? []) : n ? [[0, Math.min(n, FIRST_ROWS)]] : [],
+      win.ranges ? (win.ranges.get(b.key) ?? []) : n ? [[0, Math.min(n, firstRows)]] : [],
       keptIn(b.key, keep, at)
     ).filter((r) => r[0] < n);
     // Each run's first row brings the rows it sits inside (every other row of the run sits inside those or the run's).

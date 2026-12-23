@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ASK_HELP, type SiteOriginHelp } from '@agent/help-tools';
 import { manualSection } from './helpers/english-help';
-import { ICONS } from '@shared/icons';
+import { isIconName } from '@shared/icon-names';
 import { mkdtempSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -1690,12 +1690,16 @@ describe('update_site_brand', () => {
     expect(session.state.tokens.overrides['font.body']).toBe("'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace");
   });
 
-  it('lists every icon name in an icons section of its own, whole when read alone, and points the system prompt at it (#1915)', async () => {
-    const { adapter, run } = await setup([() => [call('p1', 'read_project', { sections: ['icons'] })], () => finish()], {}, 'business');
+  it('finds icons by a search in the icons section, and points the system prompt at it (#1915, #7053)', async () => {
+    const { adapter, run } = await setup(
+      [() => [call('p1', 'read_project', { sections: ['icons'], iconQuery: 'tooth' })], () => finish()],
+      {},
+      'business'
+    );
     await run('Which icons can the feature cards use?');
     const result = lastResult(adapter.requests[1]);
-    expect(result.icons).toEqual(Object.keys(ICONS));
-    expect(result.icons).toEqual(expect.arrayContaining(['tiktok', 'bluesky', 'whatsapp', 'rss']));
+    expect(result.icons).toEqual(expect.arrayContaining(['ph:tooth', 'toothbrush']));
+    expect(result.total).toBe(result.icons.length);
     expect(adapter.requests[0].system).toContain('read_project with sections ["icons"]');
   });
 
@@ -1815,12 +1819,34 @@ describe('update_site_brand', () => {
     const state = createStarterState('business', 'Test', false);
     const host = { state: () => state, revision: () => 7 } as unknown as ToolHost;
     const alone = await executeTool('read_project', JSON.stringify({ sections: ['icons'] }), host, 'i1');
-    expect(alone.content).toEqual({
+    const sample = alone.content as unknown as { icons: string[]; total: number; note: string };
+    expect(sample).toMatchObject({
       ok: true,
       revision: 7,
-      icons: Object.keys(ICONS),
-      note: expect.stringContaining('search_assets lists each one that can be an icon with its iconValue')
+      note: expect.stringMatching(/Send iconQuery.*search_assets lists each one that can be an icon with its iconValue/)
     });
+    // There are thousands: a read without a search shows a few of each kind, never the list.
+    expect(sample.total).toBeGreaterThan(3500);
+    expect(sample.icons.length).toBeLessThan(100);
+    expect(sample.icons.every(isIconName)).toBe(true);
+    const search = async (args: object) =>
+      (await executeTool('read_project', JSON.stringify(args), host, 'iq')).content as unknown as {
+        icons: string[];
+        total: number;
+        note: string;
+        error?: { code: string; message: string };
+      };
+    const arrows = await search({ sections: ['icons'], iconQuery: 'arrow' });
+    expect(arrows.icons).toHaveLength(40);
+    expect(arrows.total).toBeGreaterThan(100);
+    expect(arrows.note).toContain('ph:house-bold');
+    expect(await search({ sections: ['icons'], iconQuery: 'zzzz' })).toMatchObject({
+      icons: [],
+      total: 0,
+      note: expect.stringMatching(/^No icon matches/)
+    });
+    for (const args of [{ iconQuery: 'leaf' }, { sections: ['tokens'], iconQuery: 'leaf' }, { sections: ['pageIndex'], iconQuery: 'leaf' }])
+      expect((await search(args)).error, JSON.stringify(args)).toMatchObject({ code: 'INVALID_ARGUMENT' });
     const mixed = (await executeTool('read_project', JSON.stringify({ sections: ['catalogue', 'icons'] }), host, 'i2')).content as {
       error?: { code: string; message: string };
     };
@@ -4982,6 +5008,23 @@ describe('context budget', () => {
       expect(at(items, 'v2')).toBe(at(kept, 'v2'));
       expect(at(items, 'v3')).toBe(at(kept, 'v3'));
       expect(at(items, 'v1')).toContain('[Superseded read_project');
+    });
+
+    it('keeps each search of the icons apart, replaced only by the same search (#7053)', () => {
+      const found = JSON.stringify({ revision: 3, iconQuery: 'leaf', icons: [pad], total: 1 });
+      const icons = (id: string, iconQuery: string) => read(id, { sections: ['icons'], iconQuery }, found, 'read_project');
+      const items: CanonicalItem[] = [
+        ...icons('i1', 'leaf'),
+        ...icons('i2', 'tooth'),
+        ...icons('i3', ' Leaf'),
+        ...filler('f1'),
+        ...filler('f2')
+      ];
+      const kept = structuredClone(items);
+      applyContextBudget(items, optsWith(5000));
+      expect(at(items, 'i1')).toMatch(/icons for .*leaf/);
+      expect(at(items, 'i2')).toBe(at(kept, 'i2'));
+      expect(at(items, 'i3')).toBe(at(kept, 'i3'));
     });
 
     it('never lets a visitor-wording read that names what it left out replace one that has everything, nor one of other pieces', () => {

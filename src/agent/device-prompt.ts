@@ -68,7 +68,7 @@ const descriptions = new Map<string, string>([
   ['request_wider_scope', 'Ask permission to edit outside the selection.'],
   ['request_tools', 'Get groups only for the author’s request.'],
   ['open_page', 'Navigate only when asked. No edits.'],
-  ['read_project', 'List pages and project settings.'],
+  ['read_project', 'List pages and settings. Find icons (iconQuery).'],
   ['read_page', 'Read a page or section with IDs and props.'],
   ['locate_field', 'Find a control and link it. Use kind colors for shared colors, style for a selected part.'],
   ['search_components', 'Find available components.'],

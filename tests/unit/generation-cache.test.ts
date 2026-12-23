@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { InstanceNode, ListItem, ListProp, ProjectState } from '@shared/types';
+import type { InstanceNode, ListItem, ListProp, NodeTree, ProjectState, PropSchema } from '@shared/types';
 import type { EditOperation } from '@shared/ops';
 import { createStarterState } from '@catalogue/starters';
 import { getTheme, listThemes, registerPacks } from '@catalogue/index';
-import { ICONS } from '@shared/icons';
+import { isIconName, LUCIDE_NAMES } from '@shared/icon-names';
 import { applyOperations } from '@pipeline/apply';
 import { RUNTIME_DIR, STYLES_DIR, generateProject, packFileCopies, pageFile } from '@generator/index';
 import { effectiveTokens } from '@engine/effective-tokens';
@@ -127,7 +127,7 @@ describe('incremental generation (#183)', () => {
     });
 
     // An icon used for the first time, and given up again: the icon map follows.
-    const unused = Object.keys(ICONS).find((n) => !usedIcons(s).includes(n))!;
+    const unused = LUCIDE_NAMES.find((n) => !usedIcons(s).includes(n))!;
     s = apply(s, { type: 'instance.setProp', owner: page(about), nodeId: inst.id, prop: propOf(s, inst), value: unused });
     let made = check(s, cache);
     expect(made.clean).toContain('icons.js');
@@ -361,26 +361,37 @@ describe('incremental generation (#183)', () => {
       const found = new Set<string>(['sparkles']);
       const visit = (v: unknown): void => {
         if (typeof v === 'string') {
-          if (Object.hasOwn(ICONS, v)) found.add(v);
+          if (isIconName(v)) found.add(v);
         } else if (Array.isArray(v)) v.forEach(visit);
         else if (v && typeof v === 'object') Object.values(v).forEach(visit);
       };
-      visit(s.pages);
-      visit(s.site.shell);
-      for (const c of Object.values(s.collections ?? {})) visit(c?.settings?.template);
-      for (const c of Object.values(s.collections ?? {})) visit(c?.settings?.archiveTemplate);
+      // Of a tree, what its nodes hold as an icon or give a component; of a property, its values.
+      const tree = (t: NodeTree | null | undefined) => {
+        for (const n of Object.values(t?.nodes ?? {})) visit([(n as { icon?: unknown }).icon, (n as { props?: unknown }).props]);
+      };
+      const values = (p: PropSchema) => {
+        visit(p.default);
+        if (p.type === 'enum') visit(p.options?.map((o) => o.value));
+        if (p.type === 'list' || p.type === 'object') Object.values(p.fields).forEach(values);
+      };
+      for (const p of Object.values(s.pages)) tree(p);
+      tree(s.site.shell.header);
+      tree(s.site.shell.footer);
+      for (const c of Object.values(s.collections ?? {})) tree(c?.settings?.template as NodeTree | undefined);
+      for (const c of Object.values(s.collections ?? {})) tree(c?.settings?.archiveTemplate as NodeTree | undefined);
       for (const def of Object.values(s.components)) {
+        if (def.kind === 'code') visit(Object.values(def.variantAxes ?? {}).map((axis) => Object.keys(axis.options)));
         if (def.kind === 'code')
-          for (const m of (def.source ?? '').matchAll(/['"`]([a-z0-9-]+)['"`]/g)) if (Object.hasOwn(ICONS, m[1])) found.add(m[1]);
-        visit(def.properties);
-        visit(def.tree);
+          for (const m of (def.source ?? '').matchAll(/['"`]((?:ph:)?[a-z0-9-]+)['"`]/g)) if (isIconName(m[1])) found.add(m[1]);
+        Object.values(def.properties).forEach(values);
+        tree(def.tree);
       }
-      return Object.keys(ICONS).filter((k) => found.has(k));
+      return [...found].sort();
     };
     const n = firstInstance(site, about);
     const prop = propOf(site, n);
     const lora = getTheme(site.site.themeId).fonts.find((f) => f.name === 'Lora')!;
-    const icon = Object.keys(ICONS).find((k) => !wholeIcons(site).includes(k))!;
+    const icon = LUCIDE_NAMES.find((k) => !wholeIcons(site).includes(k))!;
     const setText = (s: ProjectState, value: string) =>
       apply(s, { type: 'instance.setProp', owner: page(about), nodeId: n.id, prop, value });
     let s = frozen(structuredClone(site));

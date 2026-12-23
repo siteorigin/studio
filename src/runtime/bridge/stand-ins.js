@@ -50,6 +50,15 @@ const XHTML = 'http://www.w3.org/1999/xhtml';
 /** What an icon's drawing is made of (shared/icons.ts), as Icon.svelte draws it. */
 const ICON_TAGS = new Set(['path', 'circle', 'rect', 'line', 'polyline', 'polygon', 'ellipse']);
 const ICON_ATTRS = new Set(['d', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'width', 'height', 'points']);
+/** How a filled shape is painted and placed (a brand's mark, a Phosphor icon), each with the values it may have. */
+const ICON_PAINT = {
+  fill: /^(?:currentColor|none)$/,
+  stroke: /^(?:currentColor|none)$/,
+  opacity: /^(?:0?\.\d{1,3}|[01])$/,
+  transform: /^(?:translate\([\d. ]{1,20}\) )?scale\([\d.]{1,12}\)$/
+};
+/** Longer than any icon's path: a longer one is left out, since part of a path draws another shape. */
+const MAX_ICON_ATTR = 8000;
 /** Through the prototype: a form's control named "closest" or "matches" would hide the form's own. */
 const CLOSEST = Element.prototype.closest;
 const MATCHES = Element.prototype.matches;
@@ -174,7 +183,12 @@ function glyph(name, drawing) {
     if (!Array.isArray(part) || !ICON_TAGS.has(part[0]) || !part[1] || typeof part[1] !== 'object') continue;
     const n = document.createElementNS(SVG, part[0]);
     for (const [k, v] of Object.entries(part[1]))
-      if (ICON_ATTRS.has(k) && (typeof v === 'string' || typeof v === 'number')) n.setAttribute(k, String(v).slice(0, 4000));
+      if (
+        (typeof v === 'string' || typeof v === 'number') &&
+        String(v).length <= MAX_ICON_ATTR &&
+        (ICON_ATTRS.has(k) || (Object.hasOwn(ICON_PAINT, k) && ICON_PAINT[k].test(v)))
+      )
+        n.setAttribute(k, String(v));
     svg.append(n);
   }
   return svg;

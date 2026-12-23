@@ -266,4 +266,4 @@ node tests/e2e/smoke.mjs          # or whichever end-to-end script covers your c
 
 ## Licence
 
-SiteOrigin Studio is released under the [Apache License 2.0](LICENSE). The Foundation theme is MIT-0, so the code it generates in your site is yours to do whatever you like with. Icons are from Lucide (ISC), and bundled fonts are under the SIL Open Font License 1.1. The sample pictures in SiteOrigin's themes are original, fictional, AI-generated images in the public domain (CC0-1.0); a project export that includes any carries a `SAMPLE-PICTURES-NOTICE.md` that says so.
+SiteOrigin Studio is released under the [Apache License 2.0](LICENSE). The Foundation theme is MIT-0, so the code it generates in your site is yours to do whatever you like with. Icons are from Lucide (ISC) and Phosphor (MIT), and bundled fonts are under the SIL Open Font License 1.1. The sample pictures in SiteOrigin's themes are original, fictional, AI-generated images in the public domain (CC0-1.0); a project export that includes any carries a `SAMPLE-PICTURES-NOTICE.md` that says so.

@@ -1,8 +1,10 @@
-import { IMAGE_APPEAR_PRESETS, type ComponentDefinition, type ProjectState } from '@shared/types';
+import { IMAGE_APPEAR_PRESETS, type ComponentDefinition, type NodeTree, type ProjectState, type PropSchema } from '@shared/types';
 import { ofFrozen } from '@shared/frozen';
-import { ICONS } from '@shared/icons';
+import { FALLBACK_ICON, iconDrawing } from '@shared/icons';
+import { isIconName, phosphorIcon } from '@shared/icon-names';
 import { assetIconPath, parseAssetIcon, resolveAssetIcon } from '@shared/asset-icons';
 import { PAGE_CHANGE_EVENT } from '@shared/integrations';
+import { axesOf } from '@shared/variants';
 import { derived } from './cache';
 
 /**
@@ -737,7 +739,7 @@ export function iconSvelte(): string {
 	 */
 	let { name = '', class: className = '', label = '', ...rest } = $props();
 	const mask = $derived(typeof name === 'string' && Object.hasOwn(ASSET_ICONS, name) ? ASSET_ICONS[name] : '');
-	const nodes = $derived(ICONS[name] ?? ICONS['sparkles'] ?? []);
+	const nodes = $derived((Object.hasOwn(ICONS, name) ? ICONS[name] : ICONS['sparkles']) ?? []);
 </script>
 
 {#if mask}
@@ -819,6 +821,21 @@ export const ICON_NOTICE = `/*
  * Brand marks from Simple Icons (https://simpleicons.org), CC0 1.0; the names and logos are their owners' trademarks.
  */`;
 
+/** Phosphor's, carried beside it by a project that shows a Phosphor icon. */
+export const PHOSPHOR_NOTICE = `/*
+ * Icon data from Phosphor Icons (https://phosphoricons.com). MIT License. Copyright (c) 2023 Phosphor Icons.
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+ * documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+ * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+ * permit persons to whom the Software is furnished to do so, subject to the following conditions:
+ * The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+ * Software.
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+ * WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */`;
+
 /**
  * The library SVGs (#2112) a project shows as icons, by their `asset:<id>` value: any such string in its pages, shell,
  * collection layouts, collection entries and component definitions, and quoted in code components' source. A draft
@@ -851,12 +868,11 @@ export function usedAssetIcons(state: ProjectState): string[] {
   return [...found].sort();
 }
 
-/** The icon used when a name is unknown; always included. */
-export const FALLBACK_ICON = 'sparkles';
-
 /**
- * Icon names a project can show: any string in its pages, shell, collection layouts and component definitions that
- * names a bundled icon, plus quoted names in code component source. Over-inclusion is harmless; omission is not.
+ * Icon names a project can show, by name: any string in its pages, shell, collection layouts and component definitions
+ * that names a bundled icon, plus quoted names in code component source. Many ordinary words name one ("table",
+ * "section"), so what can never reach an icon (NOT_ICONS, a property's type or label) is left out; beyond that,
+ * over-inclusion is harmless and omission is not. The default icon is always included.
  */
 export function usedIcons(state: ProjectState): string[] {
   const found = new Set<string>([FALLBACK_ICON]);
@@ -864,42 +880,82 @@ export function usedIcons(state: ProjectState): string[] {
     for (const n of names) found.add(n);
   };
   // Each document's names on their own: one frozen through is looked through once, for as long as it is that object.
-  const names = (v: unknown) => (v && typeof v === 'object' ? ofFrozen(iconsIn, v, iconNames) : iconNames(v));
+  const names = (v: unknown, read = documentIcons) => (v && typeof v === 'object' ? ofFrozen(iconsIn, v, read) : read(v));
   for (const page of Object.values(state.pages)) add(names(page));
   add(names(state.site.shell));
   // Each collection's layout shows on every entry's page.
   for (const c of Object.values(state.collections ?? {})) add(names(c?.settings?.template));
   for (const c of Object.values(state.collections ?? {})) add(names(c?.settings?.archiveTemplate));
-  // An icon a layout reads from an entry (a choice's value, a list field's cell): its fields' choices, and each entry's values.
+  // An icon a layout reads from an entry (a choice's value, a list field's cell, its title or slug): its fields' choices,
+  // and each entry, whose fields are the author's to name: no tree is looked for in it.
   for (const c of Object.values(state.collections ?? {})) {
     add(names(c?.settings?.fields));
-    for (const e of Object.values(c?.entries ?? {})) add(names(e?.values));
+    for (const e of Object.values(c?.entries ?? {})) add(names(e, (x) => iconNames(x)));
   }
   for (const def of Object.values(state.components)) add(ofFrozen(iconsOfDefinition, def, definitionIconNames));
-  return Object.keys(ICONS).filter((n) => found.has(n));
+  return [...found].sort();
 }
 
+/** A node's own fields that hold structure, styles or words, never an icon's name. */
+const NOT_ICONS = new Set([
+  'id',
+  'name',
+  'kind',
+  'tag',
+  'text',
+  'label',
+  'styles',
+  'startStyles',
+  'overrides',
+  'itemOverrides',
+  'variants',
+  'appearance',
+  'iconPosition',
+  'definitionId',
+  'detachedFrom',
+  'children'
+]);
+
+/** The icons a document names: as iconNames, but for the fields of its trees' nodes that cannot hold one. */
+const documentIcons = (v: unknown): string[] => iconNames(v, true);
+
 /** The bundled icons any string in `v` names, at any depth. */
-function iconNames(v: unknown): string[] {
+function iconNames(v: unknown, document = false): string[] {
   const found = new Set<string>();
-  const visit = (v: unknown) => {
+  const visit = (v: unknown, trees: boolean) => {
     if (typeof v === 'string') {
-      if (Object.hasOwn(ICONS, v)) found.add(v);
-    } else if (Array.isArray(v)) v.forEach(visit);
-    else if (v && typeof v === 'object') Object.values(v).forEach(visit);
+      if (isIconName(v)) found.add(v);
+    } else if (Array.isArray(v)) v.forEach((x) => visit(x, trees));
+    else if (v && typeof v === 'object') {
+      const { nodes, ...rest } = v as Partial<NodeTree>;
+      if (!trees || !nodes || !Array.isArray(rest.rootIds)) return Object.values(v).forEach((x) => visit(x, trees));
+      Object.values(rest).forEach((x) => visit(x, trees));
+      // What a node holds is its author's, whatever its fields are called: no tree is looked for in it.
+      for (const node of Object.values(nodes))
+        for (const [field, x] of Object.entries(node ?? {})) if (!NOT_ICONS.has(field)) visit(x, false);
+    }
   };
-  visit(v);
+  visit(v, document);
   return [...found];
 }
+
+/** The values a property's schema gives it: its default and its choices', and those of its fields. */
+const schemaValues = (schema: PropSchema): unknown[] => [
+  schema.default,
+  schema.type === 'enum' ? schema.options?.map((o) => o?.value) : null,
+  schema.type === 'list' || schema.type === 'object' ? Object.values(schema.fields ?? {}).map(schemaValues) : null
+];
 
 /** The icons a component definition names: in its properties and design, and quoted in a code component's source. */
 function definitionIconNames(def: ComponentDefinition): string[] {
   const found = new Set<string>();
   if (def.kind === 'code') {
-    for (const m of (def.source ?? '').matchAll(/['"`]([a-z0-9-]+)['"`]/g)) if (Object.hasOwn(ICONS, m[1])) found.add(m[1]);
+    // What a placement chooses on an axis arrives in the code as a property.
+    for (const [, axis] of axesOf(def)) for (const id of Object.keys(axis.options)) if (isIconName(id)) found.add(id);
+    for (const m of (def.source ?? '').matchAll(/['"`]((?:ph:)?[a-z0-9-]+)['"`]/g)) if (isIconName(m[1])) found.add(m[1]);
   }
-  for (const n of iconNames(def.properties)) found.add(n);
-  for (const n of iconNames(def.tree)) found.add(n);
+  for (const n of iconNames(Object.values(def.properties).map(schemaValues))) found.add(n);
+  for (const n of documentIcons(def.tree)) found.add(n);
   return [...found];
 }
 
@@ -915,17 +971,9 @@ export function iconsJs(state: ProjectState, alsoShown?: unknown): string {
   // Its reads are every document whole, so it is looked for every state (each frozen document once, usedIcons).
   let names = derived(state, 'icons', usedIcons, { opaque: true });
   if (alsoShown !== undefined) {
-    const more = new Set(names);
-    const visit = (v: unknown) => {
-      if (typeof v === 'string') {
-        if (Object.hasOwn(ICONS, v)) more.add(v);
-      } else if (Array.isArray(v)) v.forEach(visit);
-      else if (v && typeof v === 'object') Object.values(v).forEach(visit);
-    };
-    visit(alsoShown);
-    names = Object.keys(ICONS).filter((n) => more.has(n));
+    names = [...new Set([...names, ...iconNames(alsoShown)])].sort();
   }
-  const used = Object.fromEntries(names.map((n) => [n, ICONS[n]]));
+  const used = Object.fromEntries(names.map((n) => [n, iconDrawing(n)]));
   // Library SVGs: each one's address in the site, under its base path. Worked out as a page renders (asset() is relative
   // to the page on the server), never once when the module loads. Only an SVG still in the library and fit to be an
   // icon is listed; any other value shows the default icon.
@@ -946,7 +994,8 @@ export function iconsJs(state: ProjectState, alsoShown?: unknown): string {
     return a ? [`\tget ${JSON.stringify(t)}() {\n\t\treturn asset(${JSON.stringify(assetIconPath(a).slice(1))});\n\t}`] : [];
   });
   const assetIcons = files.length ? `{\n${files.join(',\n')}\n}` : '{}';
-  return `${ICON_NOTICE}\n${files.length ? "import { asset } from '$app/paths';\n" : ''}export const ICONS = ${JSON.stringify(used)};\nexport const ASSET_ICONS = ${assetIcons};\n`;
+  const notice = names.some((n) => phosphorIcon(n)) ? `${ICON_NOTICE}\n${PHOSPHOR_NOTICE}` : ICON_NOTICE;
+  return `${notice}\n${files.length ? "import { asset } from '$app/paths';\n" : ''}export const ICONS = ${JSON.stringify(used)};\nexport const ASSET_ICONS = ${assetIcons};\n`;
 }
 
 export const UTIL_JS = `/** Returns whether a resolved value should be shown. Text of only spaces counts as empty. */

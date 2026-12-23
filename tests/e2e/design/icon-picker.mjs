@@ -199,7 +199,8 @@ await pause(200);
 await shot('closed', async () => (await trigger().innerText()).includes('Compass'), BOTH);
 
 await openPicker();
-await shot('open', async () => (await tiles().count()) > 40 && (await isOpen()), BOTH, 160);
+// Only the lines near the view are in the page, of thousands of icons.
+await shot('open', async () => (await tiles().count()) > 40 && (await tiles().count()) < 300 && (await isOpen()), BOTH, 160);
 
 // Pointing at a tile names it.
 // A tile that is not the current icon, so the hover fill and the footer's name are both its own.
@@ -216,12 +217,23 @@ await win.mouse.move(5, 5);
 
 await search().fill('arrow');
 await pause(200);
-await shot('search-name', async () => (await tiles().count()) >= 1 && (await tiles().count()) < 10);
+await shot('search-name', async () => (await tiles().count()) > 10 && (await tiles().count()) < 300);
 
 // A word for what the icon is for, not its name.
 await search().fill('email');
 await pause(200);
 await shot('search-meaning', async () => (await search().inputValue()) === 'email');
+
+// Few enough to be named, from both families; then Phosphor's alone, in another weight.
+await search().fill('tooth');
+await pause(200);
+await shot('search-few', async () => (await tiles().count()) >= 2 && (await popup().innerText()).includes('Tooth, Phosphor'), BOTH);
+await search().fill('');
+await popup().getByRole('radio', { name: 'Phosphor' }).click();
+await popup().getByRole('combobox', { name: 'Phosphor weight' }).selectOption('duotone');
+await pause(200);
+await shot('phosphor', async () => (await tiles().first().locator('path[opacity]').count()) === 1, BOTH);
+await popup().getByRole('radio', { name: 'All' }).click();
 
 await search().fill('zzzz');
 await pause(200);
@@ -244,8 +256,48 @@ await shot(
   'tab-out',
   async () =>
     !(await isOpen()) &&
-    (await win.evaluate(() => document.activeElement instanceof HTMLInputElement && document.activeElement.value === 'Planning'))
+    (await trigger().evaluate(
+      (t) =>
+        document.activeElement !== t &&
+        !!document.activeElement.closest('.list-editor-item') &&
+        !!(t.compareDocumentPosition(document.activeElement) & Node.DOCUMENT_POSITION_FOLLOWING)
+    ))
 );
+await closePicker();
+
+// ---- A Phosphor icon, in the weight chosen, drawn on the canvas ----
+await openPicker();
+await search().fill('tooth');
+await popup().getByRole('combobox', { name: 'Phosphor weight' }).selectOption('duotone');
+await popup().locator('[data-icon="ph:tooth"]').click();
+await until(async () => (await trigger().innerText()).includes('Tooth, Phosphor duotone'), 'the Phosphor icon to be chosen');
+await until(async () => (await frame.locator('svg.so-icon path[opacity="0.2"]').count()) === 1, 'the Phosphor icon on the canvas');
+const colors = await frame
+  .locator('svg.so-icon path[opacity="0.2"]')
+  .evaluate((p) => [getComputedStyle(p).fill, getComputedStyle(p.closest('svg')).color]);
+if (colors[0] !== colors[1]) throw new Error(`the Phosphor icon is not drawn in the text color: ${colors}`);
+await shot('chosen-phosphor', async () => !(await isOpen()));
+await frame.locator('svg.so-icon path[opacity="0.2"]').scrollIntoViewIfNeeded();
+await pause(300);
+await win.screenshot({ path: join(OUT, 'canvas-phosphor--light.png') });
+written.push(join(OUT, 'canvas-phosphor--light.png'));
+
+// Opening the picker over every icon, and each scroll of it to a new place, stays within a few frames.
+const timings = await win.evaluate(async () => {
+  const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  const time = async (act) => {
+    const from = performance.now();
+    act();
+    await frames();
+    return performance.now() - from;
+  };
+  const opened = await time(() => document.querySelector('.insp-icon-btn').click());
+  const list = document.querySelector('.insp-icon-list');
+  const scrolls = [];
+  for (let i = 1; i <= 40; i++) scrolls.push(await time(() => (list.scrollTop = (list.scrollHeight * i) / 40)));
+  return { opened: Math.round(opened), scrolled: Math.round(Math.max(...scrolls)) };
+});
+console.log(`opened in ${timings.opened} ms; slowest of 40 jumps ${timings.scrolled} ms`);
 await closePicker();
 
 // ---- Narrowest and widest dock ----

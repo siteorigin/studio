@@ -30,8 +30,30 @@ const PARTS = {
   shipped: 'shipped with the app',
   npm: 'npm, which sets projects up',
   starter: "the website starter's tools, shipped with the app",
-  help: 'the data Help search uses, shipped with the app'
+  help: 'the data Help search uses, shipped with the app',
+  icons: 'the icons websites can show, compiled into the app'
 };
+
+/**
+ * The notice of Phosphor Icons, whose drawings scripts/extract-icons.mjs writes into src/shared/icon-data: data in the
+ * app's own source, so no installed package names it. Lucide's comes with lucide-react, which the editor bundles.
+ */
+function phosphorNotice(root) {
+  const script = readFileSync(join(root, 'scripts', 'extract-icons.mjs'), 'utf8');
+  const version = /^const PHOSPHOR_VERSION = '([^']+)';$/m.exec(script)?.[1];
+  if (!version) throw new Error('scripts/extract-icons.mjs names no PHOSPHOR_VERSION for the icons’ notice.');
+  const text = readFileSync(join(__dirname, 'licences', 'phosphor-icons.LICENSE'), 'utf8')
+    .replace(/\r\n?/g, '\n')
+    .trim();
+  return {
+    name: '@phosphor-icons/core',
+    version,
+    licence: 'MIT',
+    repository: 'https://github.com/phosphor-icons/core',
+    texts: [{ file: 'LICENSE', text }],
+    missing: false
+  };
+}
 
 /**
  * The notice of Shimmer, the model the data of Help's semantic search is compiled from (#5804, scripts/help-semantic.ts):
@@ -554,6 +576,7 @@ module.exports = {
   findInstalled,
   virtualProvider,
   helpSearchNotice,
+  phosphorNotice,
   PARTS,
   packageRootOf,
   declaredLicence,
@@ -580,7 +603,8 @@ if (require.main === module) {
       ...bundledPackages(manifestDir),
       shipped: productionPackages(root),
       npm: [join(root, 'node_modules', 'npm'), ...packagesUnder(join(root, 'node_modules', 'npm', 'node_modules'))],
-      help: [helpSearchNotice(root)]
+      help: [helpSearchNotice(root)],
+      icons: [phosphorNotice(root)]
     },
     packsDirs: [join(root, 'resources', 'packs'), join(root, 'resources', 'packs-dev')],
     libraryDir: join(root, 'resources', 'font-library')

@@ -43,6 +43,8 @@ export declare function virtualProvider(
 ): { dir: string; notice?: undefined } | { notice: PackageNotice; dir?: undefined } | null;
 /** The notice of the model Help search's data is compiled from (resources/help-search/shimmer). */
 export declare function helpSearchNotice(root: string): PackageNotice;
+/** The notice of the Phosphor icons in src/shared/icon-data. */
+export declare function phosphorNotice(root: string): PackageNotice;
 export declare const NOTICES_FILE: string;
 export declare const PARTS: Record<string, string>;
 export declare function packageRootOf(id: string): string | null;
