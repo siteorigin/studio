@@ -1,4 +1,5 @@
 /** One step's request to the model, its reply as it streams, and what follows a refusal or a failure. */
+import { manualRoute } from './device-recovery';
 import type { EscalationReason } from '@shared/ai-routing';
 import { isLocalStudent } from '@shared/ai-students';
 import { newId } from '@shared/ids';
@@ -425,7 +426,7 @@ export function judgeFailure(attempt: RunAttempt, step: SentStep, failed: ModelF
       : ad.onDevice && failed.malformed
         ? attempt.ask
           ? 'The assistant couldn’t finish looking that up. Select the item on the page and ask about one setting at a time.'
-          : 'The assistant sent an incomplete or invalid edit. Select one item and ask for just that change, or use Inspector to change it yourself.'
+          : `The assistant sent an incomplete or invalid edit. ${manualRoute(attempt.ctx) ?? 'Select one item and ask for just that change, or use Inspector to change it yourself.'}`
         : `The AI request failed: ${failed.message}`;
   // A lower tier that stopped answering, answered with nothing usable, could not fit the request, or whose service
   // could not take it, hands it on (#3866).

@@ -1,4 +1,5 @@
 /** The tool calls of one reply: which run, in what order, and what the run keeps of each result. */
+import { turnSteers } from '@shared/api';
 import { contentModeOn } from '@pipeline/content-mode';
 import type { ChatActivity, EditorOpening } from '@shared/api';
 import { openingInSite } from '@shared/editor-opening';
@@ -35,6 +36,7 @@ import {
 import type { ToolCall, ToolDefinition } from './types';
 import type { RunAttempt } from './orchestrator-attempt';
 import { owe } from './orchestrator-checks';
+import { hearSteers, readSteerBranches } from './orchestrator-context';
 import { type Round, concludeAfterSteers, finish, leave, nextStep, revertAndFinish, stopAsAsked, stopAtLimit } from './orchestrator-ending';
 import {
   addActivity,
@@ -87,7 +89,8 @@ import {
   repeatedProjectReads,
   repeatedRejections,
   repeatsProjectReadCycle,
-  repeatsValidationTail
+  repeatsValidationTail,
+  repeatedStyleWrites
 } from './read-guard';
 import type { ModelReply } from './orchestrator-stream';
 import type { FittedStep } from './orchestrator-window';
@@ -377,6 +380,11 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
     );
     learnResult(attempt, call, same);
     items.push(resultItem(attempt, call, same));
+    // What the author has just said is heard before the run is stopped, and starts the count again.
+    if (turnSteers(attempt.msg).some((s) => !s.heard && !attempt.staged.includes(s))) {
+      delete attempt.assignment.reminded;
+      return 'skip';
+    }
     if (attempt.assignment.reminded !== undefined && attempt.assignment.reminded < attempt.turns) {
       return stopAtLimit(attempt, 'the limit for repeated edits', 'repeated edit');
     }
@@ -679,6 +687,11 @@ export async function runCalls(
     return 'ended';
   }
   attempt.declinedWrite = false;
+  // What the last reply read, the model has now seen: its block numbers can be used.
+  if (attempt.macros.entryReadNew) {
+    attempt.macros.entryRead = attempt.macros.entryReadNew;
+    delete attempt.macros.entryReadNew;
+  }
   const endTurn = perf
     ? perf.span('ai.turnTools', {
         turn: attempt.turns,
@@ -857,7 +870,10 @@ export async function runCalls(
       const repair = attempt.buttonRepair;
       const receipt = literalEdit
         ? repair && repair.revision === attempt.callRevision
-          ? savedButton(repair.text, session.state.pages[repair.target]?.title)
+          ? savedButton(
+              repair.text,
+              repair.index ? session.state.collections[repair.target]?.settings.name : session.state.pages[repair.target]?.title
+            )
           : 'Replaced the quoted text on this page.'
         : focus && call.name === focus.name
           ? savedSelection(focus, outcome.content)
@@ -939,14 +955,12 @@ export async function runCalls(
   // Unusable questions never reach the author, so waiting for their reply
   // cannot break this loop. Preserve any checked work and the current scope.
   if (!ask && reads && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && repeatedRejections(reads, QUESTION_TOOLS)) {
-    await stopAtLimit(attempt, 'three failed attempts to ask for clarification', 'invalid clarification');
-    return 'ended';
+    return stopRepeating(attempt, 'three failed attempts to ask for clarification', 'invalid clarification');
   }
   const checkedAgain = reads && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && repeatedChecks(reads);
   if (!ask && checkedAgain) {
     if (!attempt.mutated) {
-      await stopAtLimit(attempt, 'repeating the same checks', 'repeated project read');
-      return 'ended';
+      return stopRepeating(attempt, 'repeating the same checks', 'repeated project read');
     }
     attempt.answerOnly = {
       kind: 'user',
@@ -955,13 +969,24 @@ export async function runCalls(
     items.push(attempt.answerOnly);
     return nextStep(attempt);
   }
+  // Restyling one thing over and over, each change landing: the tester's footer went twenty rounds (its menu had no
+  // tool for what was asked). What landed is reported, with what is left.
+  if (!ask && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && repeatedStyleWrites(items)) {
+    await readSteerBranches(attempt);
+    if (attempt.signal.aborted) throw new Error('Canceled');
+    if (hearSteers(attempt)) return nextStep(attempt);
+    attempt.answerOnly = {
+      kind: 'user',
+      text: 'You keep changing the same styles. Stop now. If they are not what the author asked for, say so plainly and name what is still to do. Do not call another tool.'
+    };
+    items.push(attempt.answerOnly);
+    return nextStep(attempt);
+  }
   if (!ask && reads && repeatedProjectReads(reads) >= 4) {
-    await stopAtLimit(attempt, 'four identical project reads', 'repeated project read');
-    return 'ended';
+    return stopRepeating(attempt, 'four identical project reads', 'repeated project read');
   }
   if (!ask && reads && repeatsProjectReadCycle(reads)) {
-    await stopAtLimit(attempt, 'repeating the same sequence of project checks', 'repeated project read');
-    return 'ended';
+    return stopRepeating(attempt, 'repeating the same sequence of project checks', 'repeated project read');
   }
   if (
     localQuestion &&
@@ -990,4 +1015,13 @@ export async function runCalls(
     items.push({ kind: 'user', text: attempt.ask ? ASK_REPEAT_NUDGE : HELP_REPEAT_NUDGE });
   }
   return nextStep(attempt);
+}
+
+/** Stop a run that only repeats itself, unless the author has just told it something: that breaks the loop. */
+async function stopRepeating(attempt: RunAttempt, what: string, error: string): Promise<Round> {
+  await readSteerBranches(attempt);
+  if (attempt.signal.aborted) throw new Error('Canceled');
+  if (hearSteers(attempt)) return nextStep(attempt);
+  await stopAtLimit(attempt, what, error);
+  return 'ended';
 }

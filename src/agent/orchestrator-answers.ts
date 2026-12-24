@@ -224,17 +224,18 @@ export async function judgeEdit(attempt: RunAttempt): Promise<Round> {
 
 /**
  * How the one text a run wrote falls short: of the length its request asked for, or of the length its reply gives. Read
- * from the project as saved. A length the author gave while it ran counts as well as the first.
+ * from the project as saved. Of several lengths, the one the author gave last counts.
  */
 function textProblem(attempt: RunAttempt): { nudge: string; unfinished?: string } | null {
-  const text = changedText(attempt.startState, attempt.session.state);
+  const text = changedText(attempt.session.runStartState?.() ?? attempt.startState, attempt.session.state);
   if (!text) return null;
   const request = withoutCode(attempt.userMsg.text);
   const title = cutAtWord(text.title, 60);
   const ranges = [request, ...turnSteers(attempt.msg).map((s) => withoutCode(s.text))].flatMap((t) => requestedWords(t) ?? []);
-  const missed = ranges.length ? ranges.map((r) => wordsShort(r, text.words)) : [];
-  if (missed.length && missed.every(Boolean)) {
-    const more = missed[0] === 'short';
+  const asked = ranges.at(-1);
+  const missed = asked ? wordsShort(asked, text.words) : null;
+  if (missed) {
+    const more = missed === 'short';
     return {
       nudge: `The saved text of “${title}” has ${text.words} words, ${more ? 'fewer' : 'more'} than the request asks for. ${more ? 'Add the missing paragraphs after what is there' : 'Shorten it'}, then reply with the saved word count from the result.`,
       unfinished: `The text of “${title}” has ${text.words} words, ${more ? 'fewer' : 'more'} than you asked for.`
@@ -352,7 +353,7 @@ async function checkChanges(attempt: RunAttempt): Promise<Round> {
         items.push({
           kind: 'user',
           text:
-            'The page link was saved, but the button label is empty. Keep the destination. Read the section with read_page ' +
+            'The link was saved, but the button label is empty. Keep the destination. Read the section with read_page ' +
             JSON.stringify({ pageId: limitedTo, nodeId: button.nodeId }) +
             ' to check the empty field ' +
             button.field +

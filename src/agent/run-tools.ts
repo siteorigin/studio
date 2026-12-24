@@ -851,7 +851,7 @@ function runTools(opts: {
     // Words in the selection are replaced with the rest of the site's matches left alone, which it may not change.
     return {
       tools: focused
-        ? [...micro, ...mine(true), ...reads, ...assets, ...content]
+        ? [...micro, ...mine(true), ...reads, ...assets, ...content, ...(opts.collectionSchemaRequest ? lists : [])]
         : [...micro, ...mine(false), ...general, ...content, ...lists],
       mode: 'selection',
       focused

@@ -8,7 +8,8 @@ import { textLength } from '@shared/entry-fields';
 import type { EditOperation } from '@shared/ops';
 import { isImageBlock, richTextToPlain } from '@shared/richtext';
 import type { EntryDoc, ProjectState, RichText } from '@shared/types';
-import { sortedJson } from './collection-tools';
+import { blockEditValue, bodyValue, pictureIn, sortedJson } from './collection-tools';
+import type { FieldIssue } from './macros';
 import { applyFailure, toolError, type ToolOutcome } from './result';
 import type { JsonSchema } from './strict-schema';
 import type { ToolHost } from './tool-host';
@@ -37,9 +38,9 @@ export const EDIT_ENTRY_TEXT_ARGS = z
 export type EditEntryTextArgs = z.infer<typeof EDIT_ENTRY_TEXT_ARGS>;
 
 export const EDIT_ENTRY_TEXT_DESCRIPTION =
-  'Change this entry’s article text. replace changes one block and keeps every other: block 0 is the opening paragraph. add puts new paragraphs after a block, or at the end. remove takes one block out. write sets the whole text, only when it is empty or the author asked to rewrite all of it. The result gives the saved word count.';
+  'Change this entry’s article text. replace changes one block and keeps every other: block 0 is the opening paragraph. add puts new paragraphs after a block, or at the end; a picture is a paragraph of its own, ![alt](asset:<assetId>) with an assetId from search_assets. remove takes one block out. write sets the whole text, only when it is empty or the author asked to rewrite all of it. The result gives the saved word count.';
 export const EDIT_ENTRY_TEXT_BRIEF =
-  'Article text. replace: one block (0 is the opening), all others kept. add: paragraphs after a block or at the end. remove: one block. write: the whole text, only when empty or all of it is to be rewritten. The result gives the saved word count.';
+  'Article text. replace: one block (0 is the opening), all others kept. add: paragraphs after a block or at the end, or a picture as ![alt](asset:<assetId>) from search_assets. remove: one block. write: the whole text, only when empty or all of it is to be rewritten. The result gives the saved word count.';
 export const FIELDS_ONLY_ENTRY_BRIEF =
   'Change this entry’s details: title, excerpt, search title and description, featured image, categories, custom field values. Only the fields given change. For the article text use edit_entry_text.';
 
@@ -95,22 +96,27 @@ export async function runEditEntryText(args: EditEntryTextArgs, host: ToolHost, 
     return refuse(`The text has ${body.length} block${body.length === 1 ? '' : 's'}, numbered 0 to ${body.length - 1}.`);
   // The number is one the model read. A block taken out or put in since moves those after it, so the block it saw under
   // that number has to be the one there now.
-  const seen = host.macros?.entryRead;
-  if (block !== undefined && action !== 'write' && host.macros && body.length) {
-    const read = seen?.collectionId === pin.collectionId && seen.entryId === pin.entryId ? seen.blocks[block] : undefined;
-    if (read !== sortedJson(body[block]))
-      return refuse(
-        'The block numbers are not the ones you last read. Read the entry again with read_collection_entry, then send this change.'
-      );
-  }
+  const read = host.macros?.entryRead;
+  const seen = read?.collectionId === pin.collectionId && read.entryId === pin.entryId && read.body === sortedJson(body) ? read : undefined;
+  if (block !== undefined && action !== 'write' && host.macros && body.length && seen?.blocks[block] === undefined)
+    return refuse(
+      seen?.partial?.block === block
+        ? `You have read only part of block ${block}. Read on with read_collection_entry and offset ${seen.partial.to}, then send this change.`
+        : 'The block numbers are not the ones you last read. Read the entry again with read_collection_entry, then send this change in your next reply.'
+    );
   if (action === 'replace' && isImageBlock(body[block!]))
     return refuse(`Block ${block} is a picture. Choose a block of text, or use pictureEdit in upsert_collection_entry.`);
   let made: RichText = [];
   if (action !== 'remove') {
     if (!args.text?.trim()) return refuse('Send text: the new words.');
-    if (/!\[[^\]]*\]\(\s*<?\s*asset:/.test(args.text)) return refuse('This changes words alone. Leave picture lines out of text.');
+    const picture = pictureIn(args.text) !== null;
+    if (picture && action !== 'add')
+      return refuse('This changes words alone. Leave picture lines out of text, or use action "add" for a new picture.');
     try {
-      made = normalizeRichText(args.text, state, 'the text', undefined, { article: true, held: body });
+      const issues: FieldIssue[] = [];
+      const sent = picture ? bodyValue(args.text.trim().split(/\n[ \t]*\n/), [], state, issues) : args.text;
+      if (issues.length) return refuse(`${issues[0].message.replace(/\.$/, '')}.`);
+      made = normalizeRichText(sent, state, 'the text', undefined, { article: true, held: body });
     } catch (e) {
       return refuse((e as Error).message);
     }
@@ -118,8 +124,15 @@ export async function runEditEntryText(args: EditEntryTextArgs, host: ToolHost, 
   }
   const at = action === 'add' ? (block === undefined ? body.length : Math.min(block + 1, body.length)) : (block ?? 0);
   const pictures = action === 'write' ? body.filter(isImageBlock).length : 0;
-  const next =
-    action === 'write' ? withPictures(made, body) : [...body.slice(0, at), ...made, ...body.slice(action === 'add' ? at : at + 1)];
+  let next = action === 'write' ? withPictures(made, body) : [...body.slice(0, at), ...made, ...body.slice(action === 'add' ? at : at + 1)];
+  // One block for another as blockEdit stores it: a list inside a list stays as deep, and nothing beside it is joined to it.
+  if (action === 'replace' && made.length === 1) {
+    const issues: FieldIssue[] = [];
+    const stored = blockEditValue({ block: block!, hash: '', revision, text: args.text! }, body, state, issues);
+    if (!stored)
+      return refuse('Stored there, this would join or change the block beside it. Send the same kind of block as the one it replaces.');
+    next = stored;
+  }
   const op = { type: 'entry.update', collectionId: pin.collectionId, entryId: pin.entryId, body: next } as EditOperation;
   const res = await host.apply([op], revision, `Edit the text of “${clip(entry.title, 60)}”`, callId, {
     collectionWrite: { kind: 'entry', collectionId: pin.collectionId, entryId: pin.entryId }
@@ -127,8 +140,18 @@ export async function runEditEntryText(args: EditEntryTextArgs, host: ToolHost, 
   if (!res.ok) return applyFailure(res, res.error?.code === 'STALE_REVISION' ? 'Read the entry again first.' : undefined);
   // Read back from the project, never from what was sent.
   const saved = bodyOf(entryAt(host.state(), pin.collectionId, pin.entryId));
-  // One block changed in place keeps every number, its own included.
-  if (action === 'replace' && saved.length === body.length && seen) seen.blocks[block!] = sortedJson(saved[block!]);
+  // The numbers the model holds are good up to the change, and past it only when one block took another's place.
+  if (host.macros) {
+    delete host.macros.entryReadNew;
+    if (!seen) delete host.macros.entryRead;
+    else {
+      const from = action === 'write' ? 0 : at;
+      const inPlace = action === 'replace' && saved.length === body.length;
+      const blocks = inPlace ? [...seen.blocks] : seen.blocks.slice(0, from);
+      if (inPlace) blocks[from] = sortedJson(saved[from]);
+      host.macros.entryRead = { collectionId: pin.collectionId, entryId: pin.entryId, body: sortedJson(saved), blocks };
+    }
+  }
   return {
     ok: true,
     mutated: true,
@@ -164,11 +187,13 @@ export interface TextLoss {
   replaced: boolean;
   wordsBefore: number;
   wordsAfter: number;
+  /** The text as it was, so a refusal is remembered for this text alone. */
+  was: string;
 }
 
 /**
  * The entries a batch leaves with fewer blocks of text or pictures than they had. A block changed in place is no loss,
- * nor is a rewrite with as many blocks as before: that is what was asked for when a text is rewritten.
+ * nor is a rewrite with as many blocks and at least half the words: that is what was asked for when a text is rewritten.
  */
 export function entryTextLosses(before: ProjectState, operations: readonly EditOperation[]): TextLoss[] {
   const losses: TextLoss[] = [];
@@ -200,22 +225,27 @@ export function entryTextLosses(before: ProjectState, operations: readonly EditO
       return !n;
     });
     const added = [...left.values()].reduce((n, x) => n + x, 0);
-    if (gone.length <= added && now.filter(isImageBlock).length >= had.filter(isImageBlock).length) continue;
+    const wordsBefore = lengthOf(was);
+    const wordsAfter = lengthOf(now);
+    // Several blocks swapped for as many short ones is the article gone all the same.
+    const fragment = gone.length > 1 && isLargeLoss({ wordsBefore, wordsAfter });
+    if (!fragment && gone.length <= added && now.filter(isImageBlock).length >= had.filter(isImageBlock).length) continue;
     losses.push({
       collectionId: op.collectionId,
       entryId: op.entryId,
       title: entry.title,
       removed: gone.map((b) => (isImageBlock(b) ? `Picture: ${b.alt || 'no alt text'}` : plain(b))).filter(Boolean),
       replaced: added > 0,
-      wordsBefore: lengthOf(was),
-      wordsAfter: lengthOf(now)
+      wordsBefore,
+      wordsAfter,
+      was: sortedJson(was)
     });
   }
   return losses;
 }
 
 /** Whether a loss is large enough to check with any model: more than half the words of a text worth calling one. */
-export const isLargeLoss = (l: TextLoss) => l.wordsBefore >= 40 && l.wordsAfter < l.wordsBefore / 2;
+export const isLargeLoss = (l: Pick<TextLoss, 'wordsBefore' | 'wordsAfter'>) => l.wordsBefore >= 40 && l.wordsAfter < l.wordsBefore / 2;
 
 /** What the author reads for it. */
 export const LOSS_AUTHOR = 'This would have removed other parts of the text, so nothing was changed.';
@@ -251,15 +281,26 @@ const WHOLE_TEXT =
 const ABOUT = String.raw`(?:(?:about|around|roughly|approximately|approx\.?|nearly|almost|some|exactly|another|a further|an extra|up to|at least|at most|between)\s+)*`;
 /** Words for how much changes, or how long it is now: never how long it is to end up. */
 const NOT_A_TARGET = new RegExp(
-  String.raw`\b(?:(?:add|adds|adding|cut|cutting|remove|trim|drop|lose|by|another|more|extra|first|last|is|are|was|has|have|only|currently|still|shows|counts?|says?)\s+${ABOUT}|(?:another|more|extra)\s+)$`,
+  String.raw`\b(?:(?:add|adds|adding|cut|cutting|remove|trim|drop|lose|by|from|another|more|extra|first|last|is|are|was|has|have|only|currently|still|shows|counts?|says?)\s+${ABOUT}|(?:another|more|extra)\s+)$`,
   'i'
 );
 /** What stands right before a length that is asked for: nothing, the verb, or a word that leads into it. */
 const LEADS_IN = new RegExp(
-  String.raw`(?:^|\b(?:to|in|of|at|a|an|the|under|over|below|within|than|maximum|minimum|be|it|use|is|write|draft|need|want|text|body|article|essay|post|length)|\()\s*${ABOUT}$`,
+  String.raw`(?:^|\b(?:to|into|in|of|at|a|an|the|under|over|below|within|than|maximum|minimum|be|it|use|is|write|draft|need|want|text|body|article|essay|post|length)|\()\s*${ABOUT}$`,
   'i'
 );
 const amount = (s: string) => Number(s.replace(/,/g, ''));
+const CEILING = /\b(?:at most|under|up to|below|fewer than|less than|maximum(?: of)?|no (?:more|longer) than|within)\s*$/i;
+const FLOOR = /\b(?:at least|over|more than|minimum(?: of)?|no (?:less|fewer) than)\s*$/i;
+/** "no more than" ends as "more than" does, and "no fewer than" as "fewer than". */
+const limitBefore = (before: string): 'most' | 'least' | null =>
+  CEILING.test(before) && !/\bno (?:fewer|less) than\s*$/i.test(before) ? 'most' : FLOOR.test(before) ? 'least' : null;
+const limitAfter = (after: string): 'most' | 'least' | null =>
+  /^\s*(?:or (?:less|fewer|under|below)|max(?:imum)?|at (?:the )?most|tops)\b/i.test(after)
+    ? 'most'
+    : /^\s*(?:or (?:more|over|above)|min(?:imum)?|at (?:the )?least)\b/i.test(after)
+      ? 'least'
+      : null;
 
 /**
  * The length a request asks its whole text to have ("a 220–300-word essay", "make it about 250 words", "under 400
@@ -277,28 +318,38 @@ export function requestedWords(request: string): WordRange | null {
         .at(-1) ?? '';
     const after = request.slice(m.index + m[0].length).split(/[.;:!?\n,]|\band\b/)[0] ?? '';
     if (OTHER_TEXT.test(before) || OTHER_TEXT.test(after.split(/\s+/).slice(0, 4).join(' '))) continue;
-    if (NOT_A_TARGET.test(before) || /^\s*(?:more|fewer|less|longer|shorter)\b/i.test(after)) continue;
+    // "from 500 to 100 words" names how long it is, then how long it is to be.
+    const fromTo = !!m[1] && /\bfrom\s*$/i.test(before);
+    if ((!fromTo && NOT_A_TARGET.test(before)) || /^\s*(?:more|fewer|less|longer|shorter)\b/i.test(after)) continue;
+    // "Shorten the opening paragraph, keep it under 40 words": the length is the part's named just before.
+    const said = request.slice(0, m.index);
+    const refersBack = /\b(?:it|that|this|them|these|those)\b/i.test(before);
+    const lead = refersBack
+      ? said
+          .split(/(?<=[.!?\n])\s*/)
+          .slice(-2)
+          .join(' ')
+      : (said.split(/[.!?\n]/).at(-1) ?? '');
+    if (OTHER_TEXT.test(lead) && !WHOLE_TEXT.test(after) && !/\b(?:essay|article|whole|entire|post|piece|story|guide)\b/i.test(before))
+      continue;
     // A few words that are only a length ("between 220 and 300 words please") are the author saying how long.
     // Said of the text to write ("a 300-word essay"), or as its length ("to 300 words"), by a request to write it.
     const asks =
       WRITES.test(before) || (/^\s*(?:\S+\s*)?$/.test(before) && (WRITES.test(request) || request.trim().split(/\s+/).length <= 8));
     const described = /-\s*words?$/i.test(m[0]) || /^\s+(?:essay|article|post|piece|story|guide)\b/i.test(after);
-    if (!asks || !(described ? WHOLE_TEXT.test(after) : LEADS_IN.test(before))) continue;
+    if (!asks || !(described ? WHOLE_TEXT.test(after) : fromTo || LEADS_IN.test(before))) continue;
+    // "Turn this 500-word post into ...": how long it is already.
+    if (described && /\b(?:this|that|the|my|our|your|existing|current|original)\s*$/i.test(before)) continue;
     const high = amount(m[2]);
     if (!high) continue;
-    if (m[1]) {
+    if (m[1] && !fromTo) {
       const low = amount(m[1]);
       if (low < high) found.push({ min: low * 0.9, max: high * 1.1 });
       continue;
     }
-    // The ceilings first: "no more than" ends as "more than" does.
-    if (
-      /\b(?:at most|under|up to|below|fewer than|less than|maximum(?: of)?|no (?:more|longer) than|within)\s*$/i.test(before) &&
-      !/\bno (?:fewer|less) than\s*$/i.test(before)
-    )
-      found.push({ min: 0, max: high });
-    else if (/\b(?:at least|over|more than|minimum(?: of)?|no (?:less|fewer) than)\s*$/i.test(before))
-      found.push({ min: high, max: Infinity });
+    const limit = limitBefore(before) ?? limitAfter(after);
+    if (limit === 'most') found.push({ min: 0, max: high });
+    else if (limit === 'least') found.push({ min: high, max: Infinity });
     else found.push({ min: high * 0.8, max: high * 1.2 });
   }
   return found.length === 1 ? found[0] : null;
@@ -326,6 +377,10 @@ export function changedText(
 const ALL_OF_IT =
   /^\s*(?:it(?:['’]s| is)\s+)?(?:now\s+)?(?:one|a single) paragraph\b|\b(?:body|article|essay|post|text|entry|piece|draft)\s+is\s+(?:now\s+)?(?:one|a single|an?)\s+paragraph\b/i;
 
+/** What leads into the length the text is said to have now: "The article now has", "its final length is". */
+const COUNT_NOW =
+  /\b(?:(?:now|currently)\s+(?:has|is|at|runs(?:\s+to)?|contains|comes\s+to|totals|stands\s+at)|(?:has|is)\s+now|(?:saved|final|new)\s+(?:word\s+)?(?:count|length|total|text|version)\s+(?:is|has))\s+(?:(?:about|around|roughly|approximately|nearly|almost|exactly|under|over|at least|at most|up to|less than|more than)\s+)*$/i;
+
 /**
  * A word count the reply gives that is none of the text's: its length now, before, or the difference. A figure the
  * request names is its target, which requestedWords holds the text to.
@@ -347,6 +402,12 @@ export function wrongWordCount(reply: string, request: string, text: { words: nu
       .join(' ');
     if (OTHER_TEXT.test(after) || (OTHER_TEXT.test(before) && !ALL_OF_IT.test(before))) continue;
     const near = (n: number) => Math.abs(said - n) <= Math.max(5, n * 0.1);
+    // "I rewrote the first 30 words" counts a stretch of it, and "under 100 words" is right when it is.
+    if (/\b(?:first|last|next|opening|final)\s*$/i.test(before)) continue;
+    const limit = limitBefore(before) ?? limitAfter(after);
+    if (limit && (limit === 'most' ? text.words <= said : text.words >= said)) continue;
+    // Said to be its length now, only its length now will do.
+    if (said >= 20 && COUNT_NOW.test(before) && !/^\s*(?:more|fewer|less|longer|shorter)\b/i.test(after) && !near(text.words)) return said;
     if (said >= 20 && !asked.has(said) && ![text.words, text.was, Math.abs(text.words - text.was)].some(near)) return said;
   }
   return null;

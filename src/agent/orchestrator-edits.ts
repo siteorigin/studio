@@ -308,11 +308,13 @@ export async function applyChange(
   // A write that leaves an article a fragment of itself is far more often a paragraph sent as the whole text than what
   // was asked for. It is refused once, with what would go; sent again, it stands.
   if (!attempt.ad.onDevice && !isLocalStudent(attempt.teacher)) {
-    const loss = entryTextLosses(session.state, operations).find(
-      (l) => isLargeLoss(l) && !attempt.textLossTold.has(`${l.collectionId}/${l.entryId}`)
-    );
+    const loss = entryTextLosses(session.state, operations).find((l) => {
+      const told = attempt.textLossTold.get(`${l.collectionId}/${l.entryId}`);
+      // The same cut sent again stands; a deeper one, or one of a text changed since, is another.
+      return isLargeLoss(l) && !(told?.was === l.was && l.wordsAfter >= told.words * 0.9);
+    });
     if (loss) {
-      attempt.textLossTold.add(`${loss.collectionId}/${loss.entryId}`);
+      attempt.textLossTold.set(`${loss.collectionId}/${loss.entryId}`, { was: loss.was, words: loss.wordsAfter });
       return refused(attempt, 'INVALID_ARGUMENT', lossRefusal(loss, { textTool: offersTextTool(attempt), asks: false }), true, LOSS_AUTHOR);
     }
   }

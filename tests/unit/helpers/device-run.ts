@@ -35,6 +35,8 @@ export async function deviceRun(
   const inputs: DeviceInput[] = [];
   const events: AiEvent[] = [];
   const questions: Array<{ text: string; detail?: string }> = [];
+  // By its ID: the same words asked twice are two questions, each with its answer.
+  const asked = new Set<string>();
   let runId = '';
   device.attach({
     target: 'local-4b',
@@ -69,7 +71,8 @@ export async function deviceRun(
     emit: (event) => {
       events.push(event);
       const q = event.kind === 'message' ? event.message?.questions?.at(-1) : undefined;
-      if (q?.id && q.answered === undefined && !questions.some((x) => x.text === q.text && x.detail === q.detail)) {
+      if (q?.id && q.answered === undefined && !asked.has(q.id)) {
+        asked.add(q.id);
         questions.push({ text: q.text, ...(q.detail ? { detail: q.detail } : {}) });
         const answer = opts.answer?.(q.choices ?? [], q.detail);
         if (answer !== undefined) queueMicrotask(() => orch.answer(event.runId, q.id!, answer));

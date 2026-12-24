@@ -90,7 +90,7 @@ import { textLength } from '@shared/entry-fields';
 import { libraryAlt } from '@shared/asset-alt';
 import { MAX_CAPTION, MAX_ENTRY_BLOCKS, MAX_ENTRY_CHARS, normalizeLink, normalizeRichText } from '@engine/values';
 import { MAX_AUDIO_URL } from '@shared/audio';
-import { fieldError, type FieldIssue } from './macros';
+import { fieldError, type EntryTextRead, type FieldIssue, type MacroMemory } from './macros';
 import type { JsonSchema } from './propschema';
 import type { ToolHost, ToolOutcome } from './tools';
 import { applyFailure, toolError } from './result';
@@ -784,6 +784,29 @@ function entrySeo(entry: EntryDoc): Record<string, unknown> {
   });
 }
 
+/** What has been read of an entry's text with this part of it. Only a block read to its end can be changed by number. */
+function textRead(
+  macros: MacroMemory,
+  collectionId: string,
+  entryId: string,
+  body: RichText,
+  part: { start: number; end: number; blocks: BlockRow[] }
+): EntryTextRead {
+  const whole = sortedJson(body);
+  const before = [macros.entryReadNew, macros.entryRead].find(
+    (r) => r?.collectionId === collectionId && r.entryId === entryId && r.body === whole
+  );
+  const blocks = before ? [...before.blocks] : [];
+  let partial = before?.partial;
+  for (const { block, start, end } of part.blocks) {
+    const begun = part.start <= start || (partial?.block === block && partial.to >= part.start);
+    if (!begun) continue;
+    if (part.end >= end) blocks[block] = sortedJson(body[block]);
+    else partial = { block, to: part.end };
+  }
+  return { collectionId, entryId, body: whole, blocks, ...(partial ? { partial } : {}) };
+}
+
 export function runReadEntry(args: ReadEntryArgs, host: ToolHost): ToolOutcome {
   const outside = outsidePost(host, args.collectionId, args.entryId);
   if (outside) return fieldError([outside], 'Nothing was read.');
@@ -863,7 +886,7 @@ export function runReadEntry(args: ReadEntryArgs, host: ToolHost): ToolOutcome {
   }
   const body = Array.isArray(entry.body) ? entry.body : [];
   const part = bodyPart(body, state.pages, collection.settings.id, entry.id, args.offset ?? 0);
-  if (host.macros) host.macros.entryRead = { collectionId: collection.settings.id, entryId: entry.id, blocks: body.map(sortedJson) };
+  if (host.macros) host.macros.entryReadNew = textRead(host.macros, collection.settings.id, entry.id, body, part);
   return {
     ok: true,
     content: {
@@ -928,7 +951,7 @@ export function runReadEntry(args: ReadEntryArgs, host: ToolHost): ToolOutcome {
  * retyped with other quotes, text around it or a block marker is still caught. A read escapes the brackets of literal
  * text, so its own words never match.
  */
-function pictureIn(text: string): string | null {
+export function pictureIn(text: string): string | null {
   const open = text.indexOf('![');
   const m = open < 0 ? null : /\]\(\s*<?\s*asset:([^\s)"'>]*)/.exec(text.slice(open + 2));
   return m ? m[1] : null;
@@ -946,7 +969,7 @@ const NEW_PICTURE = /^!\[((?:\\.|[^\\[\]\r\n])*)\]\(asset:([^\s()"'<>]+)(?: "((?
  * place adds that image (#1960). Any other picture line is refused: one altered would otherwise lose its change (a
  * picture's words are the author's to change), or be written as text in the picture's place.
  */
-function bodyValue(lines: string[], current: RichText, state: ProjectState, issues: FieldIssue[]): Array<string | RichBlock> {
+export function bodyValue(lines: string[], current: RichText, state: ProjectState, issues: FieldIssue[]): Array<string | RichBlock> {
   const pictures = current.filter(isImageBlock);
   // Each picture as a read wrote it: the same image placed twice, with its own caption, is told apart by its line.
   const read = pictures.map(pictureLine);
@@ -1013,7 +1036,7 @@ function bodyValue(lines: string[], current: RichText, state: ProjectState, issu
  * store it. Null, with the problem said, when the Markdown is not one prose block, or when storing it would also change
  * a neighbour (a list sent between two lists joins them into one).
  */
-function blockEditValue(
+export function blockEditValue(
   edit: NonNullable<UpsertEntryArgs['blockEdit']>,
   body: RichText,
   state: ProjectState,

@@ -34,8 +34,9 @@ export type SeoHandoff =
   | { mode: 'edit'; scope: 'selection'; pageId: string; ref: ElementRef; text: string }
   /** An edit of one collection entry, which is open when the chat opens. */
   | { mode: 'edit'; scope: 'entry'; collectionId: string; entryId: string; text: string }
-  /** An edit that may change the whole site; the page on screen stays. `hostOnly`: of settings no guest may change. */
-  | { mode: 'edit'; scope: 'site'; text: string; hostOnly?: true }
+  /** An edit that may change the whole site; the page on screen stays. `hostOnly`: of settings no guest may change.
+   *  `archive`: the collection index or term archive it is about, shown in the SEO view so the request keeps it. */
+  | { mode: 'edit'; scope: 'site'; text: string; hostOnly?: true; archive?: { collectionId: string; term?: ArchiveTerm } }
   /** A question, which changes nothing. */
   | { mode: 'ask'; text: string };
 
@@ -432,11 +433,18 @@ export function archiveHandoff(
   const what = found ? `the ${quoted(found.label)} ${kind} of ${name}` : `the ${name} index`;
   // By its address too: two archives can have one name.
   const at = archiveRoute(seoText(collection.settings.route), term, 1);
+  const ofArchive = (text: string): SeoHandoff => ({
+    mode: 'edit',
+    scope: 'site',
+    text,
+    hostOnly: true,
+    archive: { collectionId, ...(term ? { term } : {}) }
+  });
   if (field === 'title')
-    return siteSettings(
+    return ofArchive(
       `Give the archive page of ${found ? what : name} at ${at} a search title of its own that no other page shares, keeping its name and address`
     );
-  return siteSettings(`Write a meta description of ${SEO_DESCRIPTION_RANGE.min} to ${SEO_DESCRIPTION_RANGE.max} characters for ${what}`);
+  return ofArchive(`Write a meta description of ${SEO_DESCRIPTION_RANGE.min} to ${SEO_DESCRIPTION_RANGE.max} characters for ${what}`);
 }
 
 /** How much of a post the question quotes, in characters: enough to write from, short enough to read before sending. */
