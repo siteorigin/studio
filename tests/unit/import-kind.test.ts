@@ -677,6 +677,9 @@ describe('identifyImport (#3695)', () => {
       looks: '“2019-05-01-open-day.md” looks like a single Markdown post.',
       instead: 'Markdown posts come in as a folder: choose the folder that holds it.'
     });
+    // Its name says so with no settings at its top, however it ends.
+    for (const name of ['plain.md', 'plain.markdown', 'plain.mdx'])
+      expect(await identifyImport(write(name, 'Just words.'))).toMatchObject({ looks: `“${name}” looks like a single Markdown post.` });
     expect(await identifyImport(write('post.txt', '---\ntitle: Hello\n---\nBody'))).toMatchObject({
       looks: '“post.txt” looks like a single Markdown post.'
     });

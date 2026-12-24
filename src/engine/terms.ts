@@ -646,6 +646,24 @@ export function taxonomyFeedUses(state: ProjectState, collectionId: string, taxo
   return [...out].map((where) => ({ where }));
 }
 
+/**
+ * Why a grouping can't be removed while sections choose entries by it, naming them, or null when none does: left as
+ * they are they would list nothing, or every entry. As deleting one of its terms is refused (termRemove).
+ */
+export function taxonomyRemovalProblem(state: ProjectState, collectionId: string, taxonomyId: string): string | null {
+  const c = own(state.collections, collectionId);
+  const label = c && own(c.settings.taxonomies ?? {}, taxonomyId)?.label;
+  if (!label) return null;
+  const uses = [
+    ...new Set([
+      ...taxonomyFeedUses(state, collectionId, taxonomyId).map((u) => u.where),
+      ...queryTermSlots(state, collectionId, taxonomyId).map((s) => s.where())
+    ])
+  ];
+  if (!uses.length) return null;
+  return `${places(uses)} ${uses.length === 1 ? 'chooses' : 'choose'} entries by ${label}. Choose something else there before removing the grouping.`;
+}
+
 /** A list of places as a sentence: “A”, “A and B”, “A, B and 3 more”. */
 function places(names: string[]): string {
   if (names.length <= 2) return names.join(' and ');

@@ -3,6 +3,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -27,17 +28,20 @@ import {
   PropSchemaEditor,
   hiddenEdits,
   propertiesFromRows,
+  readdedFromRows,
   renamesFromRows,
   rowsFromProperties,
   schemaProblems,
   type SchemaRow
 } from './PropSchemaEditor';
 import { propertiesHash } from '@shared/ops';
+import { readdingClears } from '@engine/definitions';
 import { CODE_STARTER, CODE_STARTER_PROPERTIES } from '@shared/code-starter';
 import { pageFile } from '@generator/index';
 import { EXTERNAL_SOURCE_REFUSED, type CodePropsTaken, type SourceManifest } from '@shared/api';
 import { CUSTOM_DIR } from '@shared/component-paths';
-import { sourceDefaults, starterUntouched, unsavedDefaults } from '../lib/prop-schema';
+import { rowsFromKept, rowsToKeep, sourceDefaults, starterUntouched, unsavedDefaults } from '../lib/prop-schema';
+import { NEW_COMPONENT_DRAFT, componentDraftKey, draftText, readDraft } from '../lib/component-draft';
 import { CodePropsReview } from './CodePropsReview';
 import { CodeWorkspace, type WorkspaceReveal } from './CodeWorkspace';
 import { AiFixButton, AiFixOffer, useAiCodeFix } from './AiCodeFix';
@@ -496,6 +500,13 @@ export function ComponentSourceEditor({
   const propsKey = JSON.stringify(def?.properties ?? {});
   // A rename is an edit even when the schemas read the same, and so are two rows with one name.
   const propsDirty = JSON.stringify(propertiesFromRows(rows)) !== savedProps || renamesFromRows(rows).length > 0 || hiddenEdits(rows);
+  // Saved properties removed and added again under the same name, whose new schema cannot hold what placements set.
+  const project = useStore((s) => s.snapshot?.state);
+  const cleared = useMemo(() => {
+    const again = project ? readdedFromRows(rows, JSON.parse(savedProps)) : [];
+    const properties = again.length ? propertiesFromRows(rows) : {};
+    return again.filter((name) => readdingClears(project!, definitionId, name, properties[name]));
+  }, [rows, savedProps, project, definitionId]);
   // The code is checked against the properties as edited, with the component's own axes.
   const manifest: SourceManifest = { definitionId, properties: propertiesFromRows(rows) };
   // Text still being typed in a field is an edit made from that baseline too.
@@ -582,20 +593,36 @@ export function ComponentSourceEditor({
   useEffect(() => {
     if (edit === null) setBaseHash(null);
   }, [edit]);
-  // Unsaved code kept for a crash (#3838), and taken back as this component's code is read again after one: made over the
-  // code as it is now, so it is no conflict.
+  // Unsaved code and properties kept for a crash (#3838), and taken back as this component's code is read again after one:
+  // made over the code and properties as they are now, so they are no conflict.
   const kept = useCodeCopy({
-    key: `code:component:${definitionId}`,
+    key: componentDraftKey(definitionId),
     label: `Edit the code of ${def?.name ?? 'a component'}`,
-    saved: src?.editable ? src.source : null,
-    edit,
+    saved: src?.editable ? `${src.hash} ${propertiesHash(JSON.parse(savedProps))}` : null,
+    edit: codeDirty || propsDirty ? draftText({ code: codeDirty ? edit : null, rows: propsDirty ? rowsToKeep(rows) : null }) : null,
+    isSaved: (t) => {
+      const d = readDraft(t);
+      if (!d || (d.code !== null && d.code !== src?.source)) return false;
+      if (d.rows === null) return true;
+      const back = rowsFromKept(d.rows, JSON.parse(savedProps));
+      return !hiddenEdits(back) && !renamesFromRows(back).length && JSON.stringify(propertiesFromRows(back)) === savedProps;
+    },
     restore: (t) => {
-      setEdit(t);
-      setBaseHash(src?.hash ?? null);
+      const d = readDraft(t);
+      if (!d) return;
+      setEdit(d.code);
+      setBaseHash(d.code === null ? null : (src?.hash ?? null));
+      if (d.rows) {
+        generation.current++;
+        setRows(rowsFromKept(d.rows, JSON.parse(savedProps)));
+      } else reloadProps();
       setCheckedOk(false);
       setSaved(false);
     },
-    revert: () => setEdit(null)
+    revert: () => {
+      setEdit(null);
+      reloadProps();
+    }
   });
   // Edits made from an older version of the code (an undo, the AI or an outside edit changed it since).
   const codeStale = codeDirty && !!baseHash && !!src && src.hash !== baseHash;
@@ -785,6 +812,8 @@ export function ComponentSourceEditor({
       const properties = propsDirty || synced !== rows ? propertiesFromRows(synced) : undefined;
       // A renamed property takes every placement's content with it.
       const renames = properties ? renamesFromRows(synced) : [];
+      // Only what the author was told would go is cleared: content that came meanwhile and does not fit refuses the save.
+      const again = properties ? cleared : [];
       // Edits to properties that changed since the rows were made would undo that change, whatever it was.
       const snap = useStore.getState().snapshot;
       const storedKey = JSON.stringify(snap?.state.components[definitionId]?.properties ?? {});
@@ -794,7 +823,12 @@ export function ComponentSourceEditor({
       setWriting(true);
       // The schema the rows were edited from: the engine refuses the save if the stored one changed meanwhile.
       const schema = properties
-        ? { properties, expectedPropertiesHash: propertiesHash(JSON.parse(savedProps)), ...(renames.length ? { renames } : {}) }
+        ? {
+            properties,
+            expectedPropertiesHash: propertiesHash(JSON.parse(savedProps)),
+            ...(renames.length ? { renames } : {}),
+            ...(again.length ? { readded: again } : {})
+          }
         : {};
       // Saved onto the version the edits were made from: the engine refuses it if the stored code moved meanwhile.
       if (
@@ -960,7 +994,11 @@ export function ComponentSourceEditor({
       <>
         <span className="code-foot-note grow">
           <span>
-            {src ? 'Generated from this component’s settings. To edit a copy of it, choose Convert to code in the Inspector.' : ''}
+            {!src
+              ? ''
+              : def.kind === 'code'
+                ? 'This code belongs to the theme. To edit a copy of it, choose Make an editable copy… in its menu under Components.'
+                : 'Generated from this component’s settings. To edit a copy of it, choose Convert to code in the Inspector.'}
           </span>
         </span>
         <button className="btn" onClick={close}>
@@ -1031,6 +1069,7 @@ export function ComponentSourceEditor({
                       onTyping={setTyping}
                       variantAxes={def.variantAxes}
                       marks={marks}
+                      readded={cleared}
                       reveal={fieldReveal}
                     />
                   </div>
@@ -1285,21 +1324,35 @@ export function NewCodeComponentModal() {
       : document.getElementById(`new-code-tab-${tabNow.current}`)?.focus()
   );
   const sourceChanged = source !== CODE_STARTER;
-  // The code being written kept for a crash (#3838), and taken back as this form opens again after one; never created.
-  const kept = useCodeCopy({
-    key: 'code:new-component',
-    label: 'New code component',
-    saved: CODE_STARTER,
-    edit: sourceChanged ? source : null,
-    restore: (t) => {
-      setSource(t);
-      setCheckedOk(false);
-    },
-    revert: () => setSource(CODE_STARTER)
-  });
   // Text still being typed in a property field is a change too, before the field commits.
   const [typing, setTyping] = useState(false);
-  const propsChanged = typing || hiddenEdits(rows) || JSON.stringify(propertiesFromRows(rows)) !== initialProps;
+  const rowsChanged = hiddenEdits(rows) || JSON.stringify(propertiesFromRows(rows)) !== initialProps;
+  const propsChanged = typing || rowsChanged;
+  const starterRows = () => rowsFromProperties(structuredClone(CODE_STARTER_PROPERTIES), false);
+  // The component being written kept for a crash (#3838): its name, code and properties, taken back as this form opens
+  // again after one; never created.
+  const kept = useCodeCopy({
+    key: NEW_COMPONENT_DRAFT,
+    label: 'New code component',
+    saved: 'new',
+    edit:
+      sourceChanged || rowsChanged || name.trim()
+        ? draftText({ name, code: sourceChanged ? source : null, rows: rowsChanged ? rowsToKeep(rows) : null })
+        : null,
+    restore: (t) => {
+      const d = readDraft(t);
+      if (!d) return;
+      setName(d.name ?? '');
+      setSource(d.code ?? CODE_STARTER);
+      setRows(d.rows ? rowsFromKept(d.rows, {}) : starterRows());
+      setCheckedOk(false);
+    },
+    revert: () => {
+      setName('');
+      setSource(CODE_STARTER);
+      setRows(starterRows());
+    }
+  });
   // The code is checked against the properties it will be created with.
   const unsaved = sourceChanged || !!name.trim() || propsChanged;
   // Leaving the project (closing the window, quitting) asks about it too.

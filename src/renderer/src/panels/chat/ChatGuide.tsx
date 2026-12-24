@@ -130,7 +130,7 @@ export function ChatGuideDialog({
             site. Shared headers and footers change across pages.
           </Tip>
           {contentOnly ? (
-            <Tip icon={<Globe />} title="Content mode protects this design">
+            <Tip icon={<Globe />} title="The design is locked">
               Update text, images, links, search details and entries. Unlock design editing to change the layout, styles or page structure.
             </Tip>
           ) : (
@@ -181,7 +181,7 @@ export function ChatGuideDialog({
           )}
           <Tip icon={<Columns3 />} title="Compare before choosing">
             {contentOnly ? 'Unlock design editing to switch designs.' : 'Switching branches also switches designs.'} Open{' '}
-            <strong>Compare designs</strong> to see them side by side.{' '}
+            <strong>Design Variations</strong> to see them side by side.{' '}
             {!contentOnly && (
               <>
                 <strong>Use</strong> applies all or part of a design to the canvas. In a branch’s <strong>More actions</strong> menu,{' '}

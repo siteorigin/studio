@@ -80,8 +80,8 @@ const REVIEW = {
       rows: [
         {
           label: 'Form service',
-          before: 'Form endpoint (Formspree, Basin, Getform…)',
-          after: 'Form endpoint (Formspree, Basin, Getform…)'
+          before: 'Form endpoint (Formspree, Basin…)',
+          after: 'Form endpoint (Formspree, Basin…)'
         },
         { label: 'Sends to', before: 'https://forms.example.com/sales (Form endpoint URL)', after: `${LONG} (Form endpoint URL)` }
       ]

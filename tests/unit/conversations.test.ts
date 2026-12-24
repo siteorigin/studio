@@ -2211,7 +2211,7 @@ describe('forking a conversation (#5166)', () => {
     it('puts each conversation’s design on the site as it opens, from its file or from memory, and says so once', async () => {
       const env = await diverged();
       const opened = await env.orch.openConversation(env.fork);
-      expect(opened.checkout).toEqual({ status: 'applied', revision: env.session.revision });
+      expect(opened.checkout).toEqual({ status: 'applied', revision: env.session.revision, opened: true });
       expect(env.session.state.site.name).toBe('Studio');
       // Said in the answer alone: never kept with the thread, in memory or in its file.
       expect(env.orch.conversation!.checkout).toBeUndefined();

@@ -23,6 +23,9 @@ export type ViewMenuAction =
   // Edit → Find and Replace… (#4141): the editor's too, so it takes the same road.
   | 'find-replace';
 
+/** Edit → Cut, Copy, Paste and Delete, which act on the selected sections and elements, or on text that has the focus. */
+export type EditMenuAction = 'cut' | 'copy' | 'paste' | 'delete';
+
 /** The View menu's canvas zoom (#4198) and preview size (#6985) actions. */
 export const CANVAS_VIEW_ACTIONS = [
   'zoom-in',

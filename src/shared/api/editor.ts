@@ -14,7 +14,7 @@ export type EditorDestination =
       kind: 'form';
       owner: OwnerRef;
       nodeId: string;
-      setting: 'connection' | 'service' | 'turnstile' | 'fieldKeys' | 'fieldChoices' | 'formName';
+      setting: 'connection' | 'service' | 'turnstile' | 'fieldKeys' | 'fieldChoices' | 'fieldLabel' | 'formName';
       itemId?: string;
     }
   // `notFound` is the Not-found page's settings. `from` goes with `redirects`: the old address that needs a redirect.

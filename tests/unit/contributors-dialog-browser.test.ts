@@ -212,6 +212,12 @@ describe.skipIf(!browserInstalled)('the Contributors dialog (#4344)', { timeout:
       'window.__store.getState().toasts.map((t) => ({ kind: t.kind, text: t.text, action: t.action?.label ?? null }))'
     );
 
+  it('opens the review inbox, also with nothing waiting in it', async () => {
+    const p = await open(bound([link({ state: 'claimed' })]));
+    await p.getByRole('button', { name: 'Review inbox' }).click();
+    expect(await p.evaluate('window.__store.getState().modal')).toEqual({ kind: 'review', opening: 'w1' });
+  });
+
   it('shows each link with where it stands, and only the controls it allows', async () => {
     const p = await open(
       bound([

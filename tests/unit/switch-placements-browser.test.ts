@@ -320,7 +320,7 @@ describe.skipIf(!browserInstalled)('Switch placements in the editor (#3479)', { 
     await load({ ...state, manifest: { ...state.manifest, editingMode: 'content' } } as ProjectState);
     await open({ owner: home, nodeId: homeNode });
     await dialog().waitFor();
-    expect(await dialog().locator('[data-switch-held]').textContent()).toContain('Content mode');
+    expect(await dialog().locator('[data-switch-held]').textContent()).toContain('The design is locked');
     expect(await confirm().isDisabled()).toBe(true);
   });
 

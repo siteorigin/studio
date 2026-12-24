@@ -80,6 +80,7 @@ export function nativeMenu(): Surface[] {
     command: () => undefined,
     openRecent: () => undefined,
     history: () => () => undefined,
+    edit: () => () => undefined,
     view: () => () => undefined,
     pastePlain: () => undefined,
     openLink: () => undefined,

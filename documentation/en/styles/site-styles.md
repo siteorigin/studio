@@ -55,7 +55,7 @@ A style you added that nothing uses says **Not used anywhere yet.** [Project hea
 
 ## Fix Site styles that is missing or cannot be changed {#unavailable}
 
-- **The site is in Content mode:** design is locked, so the panel stays closed. See [Content mode](help:together.content-mode).
+- **The design is locked:** the panel stays closed. See [Lock the design](help:together.content-mode).
 - **The project is open read-only:** you can look, but not change anything. **Saved styles…**, **Import tokens…** and **Review** are unavailable. **Change theme** stays, to make a [redesigned copy](help:styles.themes#redesign), unless the theme itself is the cause. The theme card in **Basics** then says what is wrong. See [a theme that is missing](help:styles.theme-updates#missing).
 - **You are a guest in a live session:** a Collaborator can change site styles, including the light and dark colors, and use the theme's style variations. Changing the theme, **Saved styles…**, **Import tokens…** and color schemes of your own stay with the host. So does adding fonts: a library font or a font file is refused, but fonts already in the project work. A Copy editor or Viewer has no **Site styles**.
 - **View as is set to Client or Copy editor:** the panel is hidden, as it is for them. Leave [View as](help:together.content-mode#view-as) to see it.

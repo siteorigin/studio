@@ -5,6 +5,7 @@
  */
 import type { TokenDef } from './types';
 import { followedText, textMetrics, tokenVar, TEXT_VAR_SUFFIXES } from './styles';
+import { FLUID_MAX_WIDTH, FLUID_MIN_WIDTH } from './type-scale';
 
 /** The largest the biggest size of a fluid size may be, as a multiple of its smallest. */
 export const FLUID_MAX_RATIO = 2.5;
@@ -13,7 +14,7 @@ export interface FluidZoomIssue {
   /** An error keeps text from being resizable to 200%; a warning leaves the size ignoring the reader's font size. */
   level: 'error' | 'warning';
   message: string;
-  /** A bound or preferred size that would pass, as CSS. */
+  /** What would pass: a largest size in pixels, as its field takes it, and in rem; or a size in between, as CSS. */
   suggestion: string;
 }
 
@@ -98,6 +99,28 @@ function terms(expr: string): { px: number; rem: number; vw: number; hasVw: bool
 }
 
 /**
+ * A size in between with a rem part, never larger than `mid` past the width where `mid` reaches `hi`, so a largest size
+ * of `hi` or more is reached on no narrower a screen. A fixed part above zero is that same part in rem. Without one, the
+ * size reaches `hi` where `mid` does, and leaves `lo` at the width a scale starts to grow, or at none at all where that
+ * would take the rem part away. Rounded down.
+ */
+function preferredWithRem(lo: number, hi: number, mid: { px: number; vw: number }): string {
+  const down = (n: number) => Math.floor(n * 100 + 1e-6) / 100;
+  const sum = (rem: number, vw: number) => (vw ? `${rem}rem ${vw < 0 ? '-' : '+'} ${Math.abs(vw)}vw` : `${rem}rem`);
+  const fixed = down(mid.px / 16);
+  if (fixed > 0) return sum(fixed, down(mid.vw));
+  const width = mid.vw > 0 ? ((hi - mid.px) / mid.vw) * 100 : FLUID_MAX_WIDTH;
+  for (const from of [FLUID_MIN_WIDTH, 0]) {
+    if (width <= from) continue;
+    const slope = (hi - lo) / (width - from);
+    const rem = down((lo - slope * from) / 16);
+    const vw = down(slope * 100);
+    if (rem > 0) return sum(rem, vw);
+  }
+  return `${down(lo / 16)}rem`;
+}
+
+/**
  * What stops a size from resizing with the reader. Empty for a size that is not a fluid clamp() of rem, em, px and vw
  * terms, and for one that passes. `lookup` gives the value of a CSS variable the size reads (see `tokenVarValue`).
  */
@@ -113,21 +136,23 @@ export function fluidZoomIssues(value: string, lookup: (name: string) => string 
   if (!lo || !mid || !hi || lo.hasVw || hi.hasVw) return [];
   const issues: FluidZoomIssue[] = [];
   if (lo.px > 0 && hi.px > lo.px * FLUID_MAX_RATIO + 1e-6) {
-    const safe = lo.px * FLUID_MAX_RATIO;
+    // A whole number of pixels, as the size fields show one.
+    const safe = Math.floor(lo.px * FLUID_MAX_RATIO + 1e-6);
     issues.push({
       level: 'error',
       message: `The largest size (${num(hi.px)}px) is more than ${FLUID_MAX_RATIO}× the smallest (${num(lo.px)}px), so text cannot reach 200% of its size when a reader zooms (WCAG 1.4.4).`,
-      suggestion: `${Math.floor((safe / 16) * 10000) / 10000}rem`
+      suggestion: `${safe}px (${safe / 16}rem)`
     });
   }
   if (mid.rem <= 0) {
     const base = lo.px > 0 ? lo.px : 16;
-    const slope = mid.vw > 0 ? mid.vw : 1;
+    // Growing to a largest size that passes, so it still fits once that is lowered.
+    const top = Math.max(base, lo.px > 0 ? Math.min(hi.px, base * FLUID_MAX_RATIO) : hi.px);
     issues.push({
       level: 'warning',
       message:
         'The size in between has no rem part, so it ignores the reader’s own font size setting and does not grow when they enlarge it (WCAG 1.4.4).',
-      suggestion: `${num(base / 16)}rem + ${num(slope)}vw`
+      suggestion: preferredWithRem(base, top, mid)
     });
   }
   return issues;

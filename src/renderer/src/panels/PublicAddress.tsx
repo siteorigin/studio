@@ -314,7 +314,7 @@ function AskPublicUrl({
     onPublish({ key: ask.key, without: saved, ...(ask.press ? { press: ask.press } : {}) });
   };
   const why = contentOn
-    ? 'Content mode is on, so the Public URL can’t be set here.'
+    ? 'The design is locked, so the Public URL can’t be set here.'
     : ask.url
       ? `${address.host} serves the website at ${ask.url}.`
       : ask.message
@@ -523,7 +523,7 @@ export function PublicUrlNotes({
                   ` ${host} serves it from ${folderOf(live) ? `the ${folderOf(live)} folder` : 'the root of that address'}${folder ? `, not the ${folder} folder it is built for` : ''}, so it can’t be published until it uses this address${folder ? ', or is exported to be served from its folder' : ''}.`}
                 {fixed &&
                   ' This web server folder is published only at the address it is reached at: use it, or change the folder’s address under Web server.'}
-                {contentOn && ' Content mode is on, so the address can’t be changed here.'}
+                {contentOn && ' The design is locked, so the address can’t be changed here.'}
               </span>
             </span>
             <span className="export-blocker-actions">

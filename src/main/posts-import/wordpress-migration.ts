@@ -240,12 +240,20 @@ export function migrationBatch(input: MigrationBatchInput): WordpressMigrationBa
     keys.add(i.key);
     return true;
   });
+  // The groupings whose archives' old addresses are guesses or unknown, while a post imported is filed under one's terms.
+  const unknownArchives = [
+    ...(['categories', 'tags'] as const)
+      .filter((tax) => plan.archiveSeen?.some((a) => a.unverified && a.taxonomy === tax))
+      .map((taxonomy) => ({ taxonomy, label: taxonomy === 'categories' ? 'Categories' : 'Tags' })),
+    ...(plan.archiveUnknown ?? []).filter((g) => plan.posts.some((p) => p.terms[g.taxonomy]?.length))
+  ].map(({ taxonomy, label }) => ({ collectionId, taxonomy, label: label.slice(0, 200) || taxonomy }));
   const batch: WordpressMigrationBatch = {
     id: input.id,
     importedAt: input.importedAt,
     ...(plan.source.siteKey ? { site: plan.source.siteKey } : {}),
     items: kept.slice(0, MAX_MIGRATION_ITEMS),
-    urls: urls.filter((u) => WORDPRESS_MIGRATION_URL.safeParse(u).success).slice(0, MAX_MIGRATION_URLS)
+    urls: urls.filter((u) => WORDPRESS_MIGRATION_URL.safeParse(u).success).slice(0, MAX_MIGRATION_URLS),
+    ...(unknownArchives.length ? { unknownArchives: unknownArchives.slice(0, 100) } : {})
   };
   if (!batch.items.length && !batch.urls.length) return null;
   if (!WORDPRESS_MIGRATION_BATCH.safeParse(batch).success) delete batch.site;

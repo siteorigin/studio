@@ -192,13 +192,19 @@ describe('choosing a color scheme', () => {
     expect(after.tokens.overrides['color.background']).toBe('#f4fbfc');
     // Night's text color is gone: the theme's own is the scheme's.
     expect(after.tokens.overrides['color.text']).toBeUndefined();
-    // Night's display font, as Night set it, goes back to the theme's with the look it came with.
-    expect(after.tokens.overrides['font.display']).toBeUndefined();
+    // A scheme sets colors alone: Night's fonts, spacing and the rest stay, recorded as what the site still starts from.
+    const others = (tokens: Record<string, unknown>) =>
+      Object.fromEntries(Object.entries(tokens).filter(([id]) => !id.startsWith('color.')));
+    expect(others(night.tokens.overrides)['font.display']).toBeDefined();
+    expect(others(after.tokens.overrides)).toEqual(others(night.tokens.overrides));
     expect(after.tokens.variation).toEqual({
       id: ID,
       name: 'Coast',
-      tokens: { 'color.brand': '#0a7a8f', 'color.background': '#f4fbfc' }
+      tokens: { ...others(night.tokens.variation!.tokens), 'color.brand': '#0a7a8f', 'color.background': '#f4fbfc' }
     });
+    // Another scheme keeps them too, and the theme's own look clears them.
+    expect(others(choose(after, { ...coast, 'color.brand': '#123456' }).tokens.overrides)).toEqual(others(night.tokens.overrides));
+    expect(others(run(after, [{ type: 'theme.applyVariation', variationId: null }]).tokens.overrides)).toEqual({});
     expect(colorSchemeMatches(after, coast)).toBe(true);
     expect(validateState(after).filter((d) => d.severity === 'error')).toEqual([]);
   });

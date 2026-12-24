@@ -117,6 +117,7 @@ Cmd+S (Ctrl+S on Windows and Linux) saves the field you are typing in at once. I
 - **Read-only**, if the project can’t be edited. In your own project, choose it to see why. In a live session, point to it instead. In a live session, **Copy editing** means you can change words and pictures but not the design. It changes to **Read-only** while the host pauses editing.
 - **Kept text**, with a number: text you typed in a live session that may not have reached the host. Choose it to read and copy that text.
 - **Branch** and its name: you are working on a separate AI design. Your edits, **Publish** and **Export** use that design until you switch back. See [branches](help:ai.branches-and-variations#current-branch).
+- **Design from** and a chat’s name: opening that chat put its design on the canvas in place of the one you were working on. Choose it to [switch back](help:ai.chat#chat-design).
 - The path to what you selected. Choose a parent in it to select that instead. A button with three dots holds the parents that don’t fit. If you selected several things, it also shows how many.
 - A style you copied, ready to apply to something else.
 - **Hide sidebar and fit page**, when the page is too small to read comfortably.

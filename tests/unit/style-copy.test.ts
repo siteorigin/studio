@@ -380,6 +380,26 @@ describe('paste style', () => {
       expect(after.itemOverrides?.card.items).toEqual({ [items[0].id]: { base: { background: '#FDE68A', radius: '28px' } } });
     });
 
+    it('takes Position, its offsets and Layer only where the part offers them', () => {
+      const s = blankWithSection();
+      const inst = placeOwn(s, pictureBand(s));
+      const from = [
+        ['position', 'absolute'],
+        ['top', '1rem'],
+        ['zIndex', 2]
+      ] as const;
+      const copy: StyleCopy = {
+        kind: 'single',
+        label: 'Badge',
+        sets: [{ part: null, label: 'Badge', styles: { base: Object.fromEntries(from) } }],
+        vars: []
+      };
+      const heading: ElementRef = { owner: owner(s), instancePath: [inst.id], nodeId: 'heading', partId: 'heading' };
+      const plan = planStylePaste(s, copy, heading, 'every');
+      expect(plan.rows.map((r) => [r.property, r.status])).toEqual(from.map(([p]) => [p, 'skip']));
+      expect(plan.operations).toEqual([]);
+    });
+
     it('leaves out the rows the caller names, keeping them listed', () => {
       const { s, card, copy } = setup();
       const full = planStylePaste(s, copy, card(0), 'every', () => 'item');
@@ -394,7 +414,19 @@ describe('paste style', () => {
       expect(left.rows.map((r) => r.property)).toEqual(full.rows.map((r) => r.property));
       expect(left.rows.find((r) => r.property === 'radius')).toMatchObject({ status: 'change', left: true });
       expect(left.operations).toEqual(full.operations.filter((o) => o.type === 'node.setStyle' && o.property !== 'radius'));
-      expect(PLACEMENT_PROPS).toEqual(['gridArea', 'columnStart', 'columnSpan', 'rowSpan', 'order']);
+      expect(PLACEMENT_PROPS).toEqual([
+        'position',
+        'top',
+        'right',
+        'bottom',
+        'left',
+        'zIndex',
+        'gridArea',
+        'columnStart',
+        'columnSpan',
+        'rowSpan',
+        'order'
+      ]);
     });
 
     it('writes the style every card shares when Apply to is All cards, and names the cards that keep their own', () => {

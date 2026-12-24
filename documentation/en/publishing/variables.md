@@ -72,7 +72,9 @@ Studio takes its value from `.env` on this computer when it builds the site. If 
 
 ## Keep API keys and secrets out of public code {#keep-secret}
 
-Don’t rely on Studio to catch a secret before it goes online. It stops a publish when it finds a key or password that it saved for you, such as a hosting token, but it doesn’t check for every secret. Visitors can read anything you put in a page or its code.
+Visitors can read anything you put in a page or its code. Before you publish or push to Git, Studio looks through the finished website for the private values in your `.env` files. If it finds one, it stops before anything is sent and names the variable and the file. Choose **Cancel**, take the value out of the page or code, then publish again. If you choose **Publish anyway** or **Push anyway**, Studio won’t ask again about that variable in that file. When you export the website, the result shows a warning instead.
+
+Don’t rely on this to catch every secret. Studio skips short and common values, and can’t know about a secret that isn’t in `.env`. It also stops a publish when it finds a key or password that it saved for you, such as a hosting token.
 
 To keep a secret private:
 

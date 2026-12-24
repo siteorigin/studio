@@ -401,7 +401,7 @@ export function ChatLog(chat: {
                     <GitBranch aria-hidden="true" /> This branch starts here
                     {branched && !comparing && (
                       <button className="link-btn" type="button" onClick={() => void openDesignVariations()}>
-                        Compare designs
+                        Design Variations
                       </button>
                     )}
                   </div>

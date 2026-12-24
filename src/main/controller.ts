@@ -2809,6 +2809,10 @@ export class Controller {
     return this.hosting.hostingRemoveEnv(request);
   }
 
+  allowPrivateValues(opening: unknown, ids: unknown): Promise<boolean> {
+    return this.exports.allowPrivateValues(opening, ids);
+  }
+
   hostingCancel(id: unknown): HostingCancelResult {
     return this.hosting.hostingCancel(id);
   }

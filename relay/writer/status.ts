@@ -45,17 +45,22 @@ export interface SubmissionStatus {
   detail: string;
   /** Feedback from whoever decided, in their own words. */
   feedback?: string;
-  /** Whether keeping the encrypted copy is urged now: the mailbox lets it go soon, or let it go uncollected. */
-  urgeDownload: boolean;
 }
 
-/** How long before the mailbox lets a submission go that the writer is urged to keep a copy. */
-export const DOWNLOAD_WARNING_MS = 7 * 24 * 60 * 60 * 1000;
+/** How long before the mailbox lets a submission go that the writer is told to let the owner know. */
+export const EXPIRY_WARNING_MS = 7 * 24 * 60 * 60 * 1000;
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 export const formatDate = (ms: number): string => dateFormat.format(ms);
 export const formatTime = (ms: number): string => timeFormat.format(ms);
+
+/** What is left to do with a draft its link can no longer send: the words are still in this browser to copy. */
+const ASK_FOR_LINK = 'for a new link and copy your draft into it.';
+
+/** Whether a submission stands as sent, so its version is not sent again: not one let go uncollected, nor one refused. */
+export const standsAsSent = (record: Pick<StatusInput, 'state' | 'decision' | 'refused'>): boolean =>
+  !!record.decision || (record.state !== 'gone' && !record.refused);
 
 /** `linkEndsAt`: when the writer's link ends, after which nothing more can be sent under it. */
 export function submissionStatus(record: StatusInput, now = Date.now(), linkEndsAt = Infinity): SubmissionStatus {
@@ -66,81 +71,63 @@ export function submissionStatus(record: StatusInput, now = Date.now(), linkEnds
       label: 'Changes requested',
       tone: 'warning',
       detail: `${by} asked for changes on ${formatDate(decision.decidedAt)}. Edit the draft and send it again.`,
-      feedback: decision.feedback || undefined,
-      urgeDownload: false
+      feedback: decision.feedback || undefined
     };
   if (decision?.decision === 'accept')
     return {
       label: 'Approved',
       tone: 'good',
       detail: `${by} approved it on ${formatDate(decision.decidedAt)}. It goes live when the site owner publishes the site.`,
-      feedback: decision.feedback || undefined,
-      urgeDownload: false
+      feedback: decision.feedback || undefined
     };
   if (decision?.decision === 'reject')
     return {
       label: 'Declined',
       tone: 'danger',
       detail: `${by} declined it on ${formatDate(decision.decidedAt)}.`,
-      feedback: decision.feedback || undefined,
-      urgeDownload: false
+      feedback: decision.feedback || undefined
     };
   const receipt = record.receipt;
   if (record.state === 'received')
     return {
       label: 'Received in Studio',
       tone: 'good',
-      detail: `The site’s mailbox reports that SiteOrigin Studio collected it for the site owner${record.receivedAt ? ` on ${formatDate(record.receivedAt)}` : ''}. Any decision on it shows here.`,
-      urgeDownload: false
+      detail: `The site’s mailbox reports that SiteOrigin Studio collected it for the site owner${record.receivedAt ? ` on ${formatDate(record.receivedAt)}` : ''}. Any decision on it shows here.`
     };
   if (record.state === 'gone')
     return {
       label: 'Expired uncollected',
       tone: 'danger',
-      detail: `The mailbox let it go${receipt ? ` on ${formatDate(receipt.expiresAt)}` : ''} before the site owner collected it. Download the encrypted copy and send it to them, or send the draft again.`,
-      urgeDownload: true
+      detail: `The mailbox let it go${receipt ? ` on ${formatDate(receipt.expiresAt)}` : ''} before the site owner collected it. ${linkEndsAt > now ? 'Tell them it is coming, then send the draft again.' : `Ask them ${ASK_FOR_LINK}`}`
     };
   if (receipt && receipt.expiresAt <= now)
     // The writer's link ends no later than this, so the mailbox can no longer say whether the owner collected it.
     return {
       label: 'Left the mailbox',
       tone: 'warning',
-      detail: `The mailbox kept it until ${formatDate(receipt.expiresAt)}. If the site owner had not collected it by then, download the encrypted copy and send it to them.`,
-      urgeDownload: true
+      detail: `The mailbox kept it until ${formatDate(receipt.expiresAt)}. Ask the site owner whether they have it. If they don’t, ask them ${ASK_FOR_LINK}`
     };
   if (receipt) {
-    const soon = receipt.expiresAt - now <= DOWNLOAD_WARNING_MS;
+    const soon = receipt.expiresAt - now <= EXPIRY_WARNING_MS;
     return {
       label: 'Queued for owner',
       tone: 'progress',
       detail: soon
-        ? `Waiting for the site owner, who has not collected it yet. The mailbox keeps it until ${formatDate(receipt.expiresAt)}: keep a copy in case they miss it.`
-        : `Waiting in the site’s mailbox for the site owner to collect it in SiteOrigin Studio. The mailbox keeps it until ${formatDate(receipt.expiresAt)}.`,
-      urgeDownload: soon
+        ? `Waiting for the site owner, who has not collected it yet. The mailbox keeps it until ${formatDate(receipt.expiresAt)}: ask them to open the project in SiteOrigin Studio before then.`
+        : `Waiting in the site’s mailbox for the site owner to collect it in SiteOrigin Studio. The mailbox keeps it until ${formatDate(receipt.expiresAt)}.`
     };
   }
-  if (record.refused) return { label: 'Not sent', tone: 'danger', detail: record.problem ?? 'The mailbox refused it.', urgeDownload: true };
+  if (record.refused) return { label: 'Not sent', tone: 'danger', detail: record.problem ?? 'The mailbox refused it.' };
   if (linkEndsAt <= now)
     // The mailbox may have taken it and its answer been lost: all this browser knows is that it was never confirmed.
     return {
       label: 'Not confirmed',
       tone: 'warning',
-      detail:
-        'The link ended before the mailbox confirmed it had this. Download the encrypted copy and send it to the site owner in case it did not arrive.',
-      urgeDownload: true
+      detail: `The link ended before the mailbox confirmed it had this. Ask the site owner whether it arrived. If it did not, ask them ${ASK_FOR_LINK}`
     };
   return {
     label: record.state === 'uploading' ? 'Sending' : 'Waiting to send',
     tone: 'neutral',
-    detail: record.problem ?? 'Sealed in this browser and on its way to the site’s mailbox.',
-    urgeDownload: false
+    detail: record.problem ?? 'Sealed in this browser and on its way to the site’s mailbox.'
   };
-}
-
-/**
- * A file name for a submission's encrypted copy: the day it was sealed and the start of its ID, never its title, so
- * the name says nothing of an unpublished entry to wherever the file is sent.
- */
-export function packageFileName(record: Pick<StatusInput, 'submissionId' | 'sealedAt'>): string {
-  return `siteorigin-submission-${new Date(record.sealedAt).toISOString().slice(0, 10)}-${record.submissionId.slice(0, 8)}.json`;
 }

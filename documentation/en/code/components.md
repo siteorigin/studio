@@ -151,7 +151,7 @@ Select a placement and choose **Edit code** in the **Inspector**. The component 
 
 **View source** opens a component you can’t edit. To write the code of a visual component yourself, [convert it](help:code.components#convert). For a theme’s code component, [make a copy](help:code.components#theme-copy).
 
-If Studio stops before you save, your changes to the Svelte source are offered again when you reopen the component. Unsaved changes under **Properties** are lost. For a component you haven’t created yet, its name is lost too.
+If Studio stops before you save, your changes to the Svelte source and under **Properties** come back when you reopen the component, still unsaved. For a component you haven’t created yet, its name comes back too when you open **New code component** again. If the project has changed since, Studio doesn’t put them back by itself: choose **Use my changes**, **Copy** or **Discard**. The default of a property whose name suggests a password or key isn’t kept, so enter it again.
 
 ## This code changed since you started editing it {#changed}
 
@@ -177,7 +177,7 @@ The copy is yours. A theme update changes the original and never your copy, so y
 
 ## Convert a visual component to code {#convert}
 
-Select a placement and choose **Convert to code**. Studio writes the design as a new Svelte component, named after the original with "(code)" at the end, and moves this placement to it. The placement keeps its content and the styles set on its parts. Choose **Open code** in the message that follows.
+Select a placement and choose **Convert to code**. Studio writes the design as a new Svelte component, named after the original with "(code)" at the end, and moves this placement to it. The placement keeps its content and the styles set on its parts. The message that follows names the copy. Choose **Open code** in it.
 
 The visual component and its other placements stay as they were, so you can go on editing them in **Component Studio**. To use the code version elsewhere, add it from **Insert**. No button turns the code back into a visual design, but Undo reverses the conversion.
 

@@ -135,7 +135,16 @@ describe('applyHealthRules', () => {
 
   it('names every check it lists, the source warnings among them', () => {
     expect(Object.keys(HEALTH_RULES).length).toBeGreaterThan(100);
-    for (const code of ['SOURCE_CONVERTER_MISSING', 'SOURCE_MAPPING', 'ALT_MISSING', 'SEO_BASE_URL_MISSING', 'PERF_HERO_NOT_PRELOADED'])
+    for (const code of [
+      'MENU_LINK_UNLINKED',
+      'SOCIAL_LINK_UNLINKED',
+      'PERF_OFFSCREEN_EAGER',
+      'SOURCE_CONVERTER_MISSING',
+      'SOURCE_MAPPING',
+      'ALT_MISSING',
+      'SEO_BASE_URL_MISSING',
+      'PERF_HERO_NOT_PRELOADED'
+    ])
       expect(isHealthRule(code), code).toBe(true);
     // A warning of a build that will fail, and a fact about a measurement, are never turned off.
     expect(isHealthRule('CODE_BROWSER_GLOBAL')).toBe(false);

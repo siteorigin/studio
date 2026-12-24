@@ -29,13 +29,13 @@ In the Foundation theme, open **Insert** and add **Downloads** inside a column o
 - **Description**: an optional line on what is inside.
 - **File**: the link to the document.
 
-Choose the document under **File** for every row, from your library so that it downloads under its own name. You type the format and size yourself, so update them when you change the file. A block holds up to 12 files. You can't add, remove or reorder rows in [Content mode](help:together.content-mode#blocked).
+Choose the document under **File** for every row, from your library so that it downloads under its own name. You type the format and size yourself, so update them when you change the file. A block holds up to 12 files. You can't add, remove or reorder rows while the [design is locked](help:together.content-mode#blocked).
 
 ## Update a PDF without changing its links {#update}
 
 Open **Assets**, then **Documents**, and expand the file. Choose **Replace file…** and pick the new version, up to 25 MB. Every link goes to the new file. Visitors then download it under the new file's name, so give the file a name that makes sense to them. The name you see in Assets changes too, unless you typed your own.
 
-To point the links at a different document that is already in Assets, choose **Move to another document…**. The old one stays in Assets. Neither works in [Content mode](help:together.content-mode#blocked).
+To point the links at a different document that is already in Assets, choose **Move to another document…**. The old one stays in Assets. Neither works while the [design is locked](help:together.content-mode#blocked).
 
 The live site keeps the old file until you publish again.
 

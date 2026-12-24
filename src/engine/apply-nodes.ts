@@ -110,7 +110,15 @@ import { canonicalEasing } from '@shared/easing';
 import { insertsInline, tagKindProblem } from './semantic-tags';
 import { loopNode, pruneChoiceSources, loopMembers, holdsRowLoop } from './collection-sources';
 import { takesChoiceSources } from '@shared/form-choice-sources';
-import { hoverPresetRules, HOVER_PRESET_LABELS, hoverPresetProblem, hoverPresetHeld } from '@shared/hover-presets';
+import {
+  hoverPresetRules,
+  HOVER_PRESET_LABELS,
+  hoverPresetProblem,
+  hoverPresetHeld,
+  transitionWithPreset,
+  transitionWithoutPreset
+} from '@shared/hover-presets';
+import { MAX_TRANSITION_LAYERS, isTransitionValue } from '@shared/transitions';
 import { framed, hoverPresetTarget, settleZoomFrame } from './hover-presets';
 import {
   fail,
@@ -1764,7 +1772,8 @@ export function nodeSetStyle(state: ProjectState, op: Op<'node.setStyle'>): OpRe
 
 /**
  * A hover preset (#3492) on or off: its recipe written as ordinary styles through node.setStyle, all or nothing in the
- * batch, or those of its rules that still hold its values cleared. Every other style stays as it was.
+ * batch, or those of its rules that still hold its values cleared. Every other style stays as it was, the element's own
+ * transitions included: the preset's joins their list, and leaves it when the preset goes.
  */
 export function nodeSetHoverPreset(state: ProjectState, op: Op<'node.setHoverPreset'>): OpResult {
   const scope = op.scope ?? 'base';
@@ -1780,21 +1789,42 @@ export function nodeSetHoverPreset(state: ProjectState, op: Op<'node.setHoverPre
     scope
   };
   const rules = hoverPresetRules(op.preset);
+  // The element's own styles, and for one item of a list those every item shares, which show where it has none.
+  const shared = op.itemId !== undefined ? presetStylesOf(state, { ...op, itemId: undefined }, node) : undefined;
+  const sources = [presetStylesOf(state, op, node), shared];
   if (op.on) {
     const target = hoverPresetTarget(state.components, tree, node, op.partId);
     if (!target) fail(`This placement has no part "${op.partId ?? 'root'}" to apply ${HOVER_PRESET_LABELS[op.preset]} to.`);
     const problem = hoverPresetProblem(op.preset, target!);
     if (problem) fail(problem);
+    const eases = transitionWithPreset(sources, op.preset, scope);
+    if (isTransitionValue(eases) && eases.transitions.length > MAX_TRANSITION_LAYERS)
+      fail(
+        `Animate changes already holds ${MAX_TRANSITION_LAYERS} transitions here, the most it can. Remove one, then apply ${HOVER_PRESET_LABELS[op.preset]}.`
+      );
     for (const r of rules)
-      nodeSetStyle(state, { type: 'node.setStyle', ...at, ...(r.state ? { state: r.state } : {}), property: r.property, value: r.value });
+      nodeSetStyle(state, {
+        type: 'node.setStyle',
+        ...at,
+        ...(r.state ? { state: r.state } : {}),
+        property: r.property,
+        value: r.property === 'transition' ? eases : r.value
+      });
     // A picture nothing around clips gets a clipping box of its own, at every size, so it zooms inside its edges (#4096).
     if (op.preset === 'zoom-image' && node.kind === 'image' && !framed(tree, node.id)) node.zoomFrame = true;
     return {};
   }
   // Only what still holds the preset's values: a rule changed since keeps its new value.
-  const held = hoverPresetHeld(presetStylesOf(state, op, node), op.preset, scope);
+  const held = hoverPresetHeld(sources[0], op.preset, scope);
+  const eases = transitionWithoutPreset(sources, op.preset, scope);
   for (const r of held)
-    nodeSetStyle(state, { type: 'node.setStyle', ...at, ...(r.state ? { state: r.state } : {}), property: r.property, value: null });
+    nodeSetStyle(state, {
+      type: 'node.setStyle',
+      ...at,
+      ...(r.state ? { state: r.state } : {}),
+      property: r.property,
+      value: r.property === 'transition' ? eases : null
+    });
   // Its box goes with the last of it: while some state still scales the picture (another size's zoom, or one the author
   // changed), the box stays, so nothing left zooming spills.
   settleZoomFrame(node);

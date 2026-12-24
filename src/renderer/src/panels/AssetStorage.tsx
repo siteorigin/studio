@@ -3,7 +3,7 @@ import { Ban, CircleMinus, HardDrive, Info, ShieldCheck, Trash2, TriangleAlert, 
 import type { ReclaimPlan, StorageInfo } from '@shared/api';
 import { api, getState, toast, useStore } from '../store';
 import { DisclosureMark, Facts, Modal, Spinner } from '../components/ui';
-import { describeTrim, formatBytes, freeingNote, plural, storageBreakdown, type TrimmedSide } from '../lib/storage';
+import { describeTrim, formatBytes, freeingNote, plural, repliesLost, storageBreakdown, type TrimmedSide } from '../lib/storage';
 import '../components/ConfirmDialog.css';
 
 /**
@@ -226,6 +226,7 @@ export function FreeSpaceDialog({ info, onClose, refresh }: { info: StorageInfo;
   useEffect(() => setChecking(false), [info]);
   const plan = shown.reclaim;
   const trim = plan ? describeTrim(plan) : null;
+  const lostReplies = plan ? repliesLost(plan.replies) : null;
   const total = plan ? plan.files.bytes + plan.historyBytes : 0;
   // Focus goes back to the button that opened this, unless it has gone (nothing left to free) or is about to (after
   // freeing): then to the footer's own toggle, beside where it was, rather than the top of the panel.
@@ -376,12 +377,16 @@ export function FreeSpaceDialog({ info, onClose, refresh }: { info: StorageInfo;
                 )}
                 {plan.historyBytes > 0 && (
                   <tr>
-                    <th scope="row">Undo history</th>
-                    <td>{partOf(steps, shown.history.steps, (n) => plural(n, 'step', 'steps'))}</td>
+                    <th scope="row">{steps || !plan.replies ? 'Undo history' : 'Designs kept for AI replies'}</th>
                     <td>
-                      {plan.historyBytes !== shown.history.bytes
+                      {steps || !plan.replies
+                        ? partOf(steps, shown.history.steps, (n) => plural(n, 'step', 'steps'))
+                        : plural(plan.replies, 'reply', 'replies')}
+                    </td>
+                    <td>
+                      {steps && plan.historyBytes < shown.history.bytes
                         ? `${formatBytes(plan.historyBytes)} of ${formatBytes(shown.history.bytes)}`
-                        : formatBytes(shown.history.bytes)}
+                        : formatBytes(plan.historyBytes)}
                     </td>
                   </tr>
                 )}
@@ -429,6 +434,12 @@ export function FreeSpaceDialog({ info, onClose, refresh }: { info: StorageInfo;
                   <div>
                     <Trimmed side={trim.redo} rest={plan.redo.slice(trim.redo.steps.length)} last={!plan.keptRedo} />
                   </div>
+                </li>
+              )}
+              {lostReplies && (
+                <li data-kind="lose">
+                  <CircleMinus aria-hidden="true" />
+                  <span>{lostReplies}</span>
                 </li>
               )}
               {/* Steps that can still be taken after: a line of their own (a loss with none left closes its loss line). */}

@@ -1499,7 +1499,7 @@ export const OPERATION_SCHEMAS = operationSchemas({
           .boolean()
           .optional()
           .describe(
-            "true: visitors must give the site's password to see this page (not Home), and it is left out of search engines, the sitemap, feeds and site search. Only a Node.js server export checks it. The author sets the password in Site visibility. false: public."
+            "true: visitors need the site's password to see this page (not Home), left out of search engines, the sitemap, feeds and site search. Only a Node.js server or Cloudflare Pages checks it. The author sets the password in Site visibility. false: public."
           ),
         preferStaticHtml: z
           .union([z.boolean(), z.literal('auto')])
@@ -3401,6 +3401,11 @@ export const OPERATION_SCHEMAS = operationSchemas({
         .describe(
           'With properties: stored properties that properties keeps under a new name (from the stored name, to its name in properties). Every placement keeps its value for them. All pairs apply at once, so two names can swap.'
         ),
+      readded: z
+        .array(z.string())
+        .max(60)
+        .optional()
+        .describe('With properties: names whose stored property starts over with the new schema; placements lose its value.'),
       expectedPropertiesHash: z
         .string()
         .optional()
@@ -3634,7 +3639,7 @@ export const OPERATION_SCHEMAS = operationSchemas({
         .boolean()
         .optional()
         .describe(
-          "true: visitors must give the site's password to see this collection's entries, index and archives, which are left out of search engines, the sitemap, feeds, site search and public pages' lists. Only a Node.js server export checks it. The author sets the password in Site visibility. false: public."
+          "true: visitors need the site's password to see this collection's entries, index and archives, left out of search engines, the sitemap, feeds, site search and public pages' lists. Only a Node.js server or Cloudflare Pages checks it. The author sets the password in Site visibility. false: public."
         ),
       indexLinks: z
         .object({

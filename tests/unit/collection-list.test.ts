@@ -122,9 +122,11 @@ describe('a list field', () => {
       guide: 'link',
       clip: 'audio'
     });
-    // A required picture starts empty, as each row must choose its own.
+    // A required picture starts empty, as each row must choose its own, and every row there has chosen one by then.
+    const pictured = rows(s).map((r) => ({ ...r, photo: { assetId: 'a_room', alt: 'The room' } }));
     const made = run(
       s,
+      { type: 'entry.update', collectionId: 'services', entryId: 'en_paint', values: { faqs: pictured } },
       setFields({ faqs: { ...FAQ, fields: { ...FAQ.fields, photo: { type: 'image', label: 'Photo', required: true } } } })
     );
     expect(made.collections.services.settings.fields.faqs).toMatchObject({

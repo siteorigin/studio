@@ -3,6 +3,7 @@ import { History } from 'lucide-react';
 import type { DraftCopy } from '@shared/draft-copies';
 import { useStore } from '../store';
 import { CopiedStatus, useCopyText } from './ui';
+import { copyWords } from '../lib/component-draft';
 import {
   dropDraftCopy,
   keepDraftCopy,
@@ -24,6 +25,8 @@ export interface CodeCopyOptions {
   saved: string | null;
   /** The editor's unsaved text, or null while it holds none. */
   edit: string | null;
+  /** Whether a copy's text is what is saved now, where the two are not written alike (default: they are the same text). */
+  isSaved?: (text: string) => boolean;
   /** Put `text` in the editor as its unsaved edit. */
   restore: (text: string) => void;
   /** Put the editor back to what is saved, nothing kept: its notice's Discard. */
@@ -46,7 +49,7 @@ const sameStart = (c: DraftCopy | undefined, saved: string): { base: string; rev
  * project revision; already saved, it is let go; otherwise it is offered (`offer`) for the author to use, copy or
  * discard, never put back on its own. Nothing is ever saved from here: the editor's own Save does that.
  */
-export function useCodeCopy({ key, label, saved, edit, restore, revert, keepOnClose, shown = true }: CodeCopyOptions): {
+export function useCodeCopy({ key, label, saved, edit, isSaved, restore, revert, keepOnClose, shown = true }: CodeCopyOptions): {
   offer: DraftCopy | null;
   use: () => void;
   discard: () => void;
@@ -56,8 +59,8 @@ export function useCodeCopy({ key, label, saved, edit, restore, revert, keepOnCl
   // What editing began from: the code as it was then, and the project's revision.
   const start = useRef<{ base: string; revision: number } | null>(null);
   const holds = useRef<string | null>(null);
-  const latest = useRef({ saved, edit, restore, revert, keepOnClose });
-  latest.current = { saved, edit, restore, revert, keepOnClose };
+  const latest = useRef({ saved, edit, isSaved, restore, revert, keepOnClose });
+  latest.current = { saved, edit, isSaved, restore, revert, keepOnClose };
   const dirty = key !== null && saved !== null && edit !== null && edit !== saved;
   if (!dirty) start.current = null;
   // Shown again on what it kept (a dialog reopened on its kept form): editing began where that copy began.
@@ -108,7 +111,8 @@ export function useCodeCopy({ key, label, saved, edit, restore, revert, keepOnCl
       const at = useStore.getState().snapshot;
       if (found?.state !== 'waiting' || now.saved === null || !at || (now.edit !== null && now.edit !== now.saved)) return;
       const c = found.copy;
-      if (c.text === now.saved) return settleDraftCopy(key);
+      // Edits made from what is saved now are not in it yet, whatever they read like.
+      if (c.base !== now.saved && (now.isSaved ? now.isSaved(c.text) : c.text === now.saved)) return settleDraftCopy(key);
       if (c.base !== now.saved || c.revision !== at.revision) return reviewDraftCopy(key);
       takeIn(key);
     };
@@ -157,7 +161,7 @@ export function RecoveredCodeOffer({
       <button className="btn btn-sm" disabled={busy} onClick={onUse}>
         Use my changes
       </button>
-      <button className="btn btn-sm" onClick={() => copy(offer.text)}>
+      <button className="btn btn-sm" onClick={() => copy(copyWords(offer.key, offer.text))}>
         {copied ? (copied === 'yes' ? 'Copied' : 'Could not copy') : 'Copy'}
       </button>
       <button className="btn btn-sm btn-ghost" onClick={onDiscard}>

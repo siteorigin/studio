@@ -2190,7 +2190,7 @@ describe('a model fine-tuned for SiteOrigin Studio (#3862)', () => {
     }
     expect(lean.system).toMatch(/^You are SiteOrigin Studio's assistant\./);
     expect(lean.system).toContain('allowedScope');
-    expect(lean.system).not.toMatch(/Content mode|locked: true|read-only/);
+    expect(lean.system).not.toMatch(/design is locked|locked: true|read-only/);
     expect(lean.system).toContain('When the user asks only for advice or ideas, give them in chat and change nothing.');
     // The same state, unindented.
     const context = /<editor_context>\n(.*)\n<\/editor_context>/s.exec(lean.user)![1];
@@ -2269,7 +2269,7 @@ describe('a model fine-tuned for SiteOrigin Studio (#3862)', () => {
         tasks: { schemaVersion: 1, items: [{ id: 'task_open001', title: 'TASK-TITLE', done: false }] }
       };
     });
-    expect(system).toContain('Content mode is on');
+    expect(system).toContain('The design is locked');
     expect(system).toContain('locked: true');
     expect(system).toContain('BRIEF-DESCRIPTION');
     expect(system).toContain('BRIEF-NOTES');

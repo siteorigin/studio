@@ -539,7 +539,7 @@ export function StyleRow({
         <button type="button" className="btn btn-sm" onClick={() => onEditText(t.id)}>
           Edit text style<span className="sr-only"> {t.label}</span>
         </button>
-        <span className="field-hint">Its size, weight and font are set in Text styles.</span>
+        <span className="field-hint">Its size, weight and font are set in the Text section.</span>
         <FluidZoomNotes issues={fluidZoomIssuesFor(tokens, v.size)} />
       </div>
     ) : (

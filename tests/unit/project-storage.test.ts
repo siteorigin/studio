@@ -25,7 +25,14 @@ import { createStarterState } from '@catalogue/starters';
 import type { StorageInfo } from '@shared/api';
 import type { AssetRecord } from '@shared/types';
 import { ProjectSession } from '../../src/main/project/session';
-import { describeTrim, formatBytes, freeingNote, storageBreakdown, unusedImagesNote } from '../../src/renderer/src/lib/storage';
+import {
+  describeTrim,
+  formatBytes,
+  freeingNote,
+  repliesLost,
+  storageBreakdown,
+  unusedImagesNote
+} from '../../src/renderer/src/lib/storage';
 
 const dirs: string[] = [];
 const open: ProjectSession[] = [];
@@ -646,7 +653,18 @@ describe('the Free up space dialog wording', () => {
     undo,
     redo,
     keptUndo,
-    keptRedo
+    keptRedo,
+    replies: 0
+  });
+
+  it('says the designs kept for recent AI replies go too, only when some do', () => {
+    expect(repliesLost(0)).toBeNull();
+    expect(repliesLost(1)).toBe('The design kept for 1 recent AI reply goes too, so you can no longer branch from that reply.');
+    expect(repliesLost(3)).toBe('The designs kept for 3 recent AI replies go too, so you can no longer branch from those replies.');
+    // No step goes with them: what is freed is theirs, not Undo history's.
+    expect(freeingNote({ ...plan([], [], 2, 0), files: { files: 1, bytes: 2048 }, historyBytes: 1024, replies: 1 })).toBe(
+      'Freeing 3 KB deletes 2 KB of files kept for Undo and 1 KB of designs kept for recent AI replies.'
+    );
   });
 
   it('names the newest lost undo steps first, counts the rest, and says what stays', () => {
@@ -793,11 +811,12 @@ describe('the Free up space dialog wording', () => {
   });
 
   it('names only the parts of Free there are (issue 4222)', () => {
-    expect(freeingNote({ files: { files: 11, bytes: 912_384 }, historyBytes: 54_272 })).toBe(
+    const lost = { undo: ['Remove image'], redo: [], replies: 0 };
+    expect(freeingNote({ files: { files: 11, bytes: 912_384 }, historyBytes: 54_272, ...lost })).toBe(
       'Freeing 944 KB deletes 891 KB of files kept for Undo and trims 53 KB of Undo history.'
     );
-    expect(freeingNote({ files: { files: 3, bytes: 6000 }, historyBytes: 0 })).toBe('Freeing 6 KB deletes files kept for Undo.');
-    expect(freeingNote({ files: { files: 1, bytes: 0 }, historyBytes: 2048 })).toBe('Freeing 2 KB trims Undo history.');
+    expect(freeingNote({ files: { files: 3, bytes: 6000 }, historyBytes: 0, ...lost })).toBe('Freeing 6 KB deletes files kept for Undo.');
+    expect(freeingNote({ files: { files: 1, bytes: 0 }, historyBytes: 2048, ...lost })).toBe('Freeing 2 KB trims Undo history.');
   });
 
   it('formats sizes the way the panel shows them', () => {

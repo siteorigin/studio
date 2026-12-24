@@ -2548,7 +2548,7 @@ describe('update_site_brand', () => {
           refusal: NOT_OFFERED
         }
       ],
-      ['Content mode', { prepare: (s: ProjectState) => void (s.manifest.editingMode = 'content'), refusal: /protected with Content mode/ }]
+      ['Content mode', { prepare: (s: ProjectState) => void (s.manifest.editingMode = 'content'), refusal: /site’s owner has locked/ }]
     ] as Array<
       [string, { context?: Partial<ChatContext>; delegation?: RunDelegation; prepare?: (s: ProjectState) => void; refusal: RegExp }]
     >)('adds nothing from Fontsource, and asks it nothing, for %s', async (_kind, how) => {

@@ -275,7 +275,9 @@ describe('.htaccess for Apache and LiteSpeed', () => {
     expect(root).toContain('ErrorDocument 404 /404.html');
     expect(root).toContain('usually public_html');
     expect(root).toContain('Show Hidden Files');
-    expect(root).toContain('Remove an old index.php there');
+    // An old site's index.php is no obstacle: the .htaccess exported opens index.html first.
+    expect(root).toContain('can stay: this .htaccess opens index.html ahead of it');
+    expect(generateHtaccess(site())).toContain('DirectoryIndex index.html index.php');
     expect(root).toContain('Keep the .well-known and cgi-bin folders');
     // An .htaccess cPanel already wrote there keeps its own lines (Directory Privacy, say).
     expect(root).toContain('keep the lines cPanel added to it (Directory Privacy, the PHP version)');

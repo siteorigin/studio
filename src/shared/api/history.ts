@@ -353,7 +353,8 @@ export interface RestoreReviewed {
 
 export interface RestoreVersionItemResult {
   ok: boolean;
-  /** Why it was refused; on success, anything the author should still know (a file the disk couldn't confirm stored). */
+  /** Why it was refused; on success, anything the author should still know (a file the disk couldn't confirm stored, an entry
+   * put back as a draft). */
   message?: string;
   revision?: number;
   /** The History step that put back a page or entry, for its Undo. */

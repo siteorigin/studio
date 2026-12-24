@@ -206,7 +206,7 @@ const SINGLE: Record<string, [kind: string, description: string]> = {
   'siteorigin/theme-lock.json': ['theme-lock', 'The theme release the project is pinned to.'],
   'siteorigin/brief.json': ['brief', "The site's brief."],
   'siteorigin/tasks.json': ['tasks', "The project's to-do list."],
-  'siteorigin/handover.json': ['handover', 'The handover notes for whoever takes the site on.'],
+  'siteorigin/handover.json': ['handover', 'The welcome note for whoever takes the site on.'],
   'siteorigin/published.json': ['published', 'The addresses the site was last exported with.'],
   'siteorigin/authors.json': ['authors', "The site's author profiles."]
 };

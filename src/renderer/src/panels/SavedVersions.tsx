@@ -411,7 +411,7 @@ export function SavedVersionsPanel({
       // The item changed since the review (a field still being typed in landed, say): show what restoring does now.
       if (r.stale) return void (await review(version, r.message ?? null));
       if (!r.ok) return setError(r.message ?? 'That could not be restored.');
-      if (r.unchanged) toast(`“${item.title}” already matches “${version.name}”.`, 'info');
+      if (r.unchanged) toast([`“${item.title}” already matches “${version.name}”.`, ...(r.message ? [r.message] : [])].join(' '), 'info');
       else if (item.kind === 'media')
         toast(
           [
@@ -423,8 +423,8 @@ export function SavedVersionsPanel({
         );
       else
         toast(
-          `Restored “${item.title}” from “${version.name}”.`,
-          'success',
+          [`Restored “${item.title}” from “${version.name}”.`, ...(r.message ? [r.message] : [])].join(' '),
+          r.message ? 'info' : 'success',
           r.entryId ? undoAction({ entryId: r.entryId, revision: r.revision ?? 0, workspaceKey: key }) : undefined
         );
       // The documents' new revision brings the review up to date by itself; a file put back changes none of them, so it

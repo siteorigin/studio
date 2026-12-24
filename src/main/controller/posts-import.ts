@@ -28,6 +28,7 @@ import type {
   PostReadProgressEvent
 } from '@shared/api';
 import type { AssetRecord, ProjectState } from '@shared/types';
+import { contentModeOn } from '@shared/content-mode';
 import type { EditOperation } from '@shared/ops';
 import { ProjectSession } from '../project/session';
 import {
@@ -1243,6 +1244,7 @@ export class PostsImport {
       if (!current()) return { ok: false };
       const {
         checkPlan,
+        IMPORT_LOCKED,
         knownPosts,
         newCollectionFor,
         planPostImport,
@@ -1448,7 +1450,8 @@ export class PostsImport {
         ...(customFields.length ? { customFields } : {}),
         ...(again?.convertFields && Object.keys(again.convertFields).length ? { convertFields: again.convertFields } : {}),
         ...(choices.linkFields?.length ? { linkFields: choices.linkFields } : {}),
-        ...(choices.settings ? { settings: choices.settings } : {}),
+        // The old site's settings are never offered as chosen while the design is locked, which refuses them.
+        ...(choices.settings ? { settings: choices.settings } : contentModeOn(s.state) ? { settings: [] } : {}),
         starting: this.peers.creation.starterSettings(file),
         ...(choices.content === false ? { content: false } : {}),
         ...(choices.translations === false ? { translations: false } : {}),
@@ -1499,6 +1502,8 @@ export class PostsImport {
       const old = oldAddressesOf(plan);
       const rules = { source: plan.source, mount: plan.mount, redirections: plan.redirections };
       const settle = (p: PostImportPlan, way: PostImportExisting) => {
+        // The locked design refuses both: neither is offered.
+        if (contentModeOn(s.state)) return undefined;
         const clean = cleans(p, way);
         return (after: ProjectState) => {
           clean?.(after);
@@ -1535,6 +1540,9 @@ export class PostsImport {
         if (skip.problems.length && (!update || update.problems.length)) {
           this.dropReview(stored);
           stored = null;
+          // Said in place of a review nothing chosen in it could make importable. One read again keeps its choices.
+          if (!again && skip.problems[0] === IMPORT_LOCKED && (!update || update.problems[0] === IMPORT_LOCKED))
+            return { ok: false, message: IMPORT_LOCKED };
         }
       }
       const problems = { skip: skip.problems[0] ?? null, update: (update ?? skip).problems[0] ?? null };

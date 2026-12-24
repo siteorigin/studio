@@ -22,7 +22,9 @@ Fields are the details every entry of a collection fills in, such as a price, a 
 4. Add a **Hint (optional)** to tell writers what to enter. It is shown under the field.
 5. Use **Move up** and **Move down** to set the order. Choose **Save**.
 
-Existing entries get the new field empty, or with its default. No field can be made required, so check older entries after adding one.
+Existing entries get the new field empty, or with its default, so check older entries after adding one.
+
+Tick **Required** when no published entry should go without the field. An entry can be saved half written, but it can’t leave drafts until the field is filled in, and it can’t be emptied after that. If entries that have left drafts lack it, Studio refuses to save the settings and names one, so fill them in first. **Required** is offered for text, rich text, images, links and audio, and for a choice with a blank option. It isn’t offered for a collection synced from an external source.
 
 Until you change them, the entry pages of a set of fields use a layout that Studio makes from the fields. If you have edited the entry layout, [add the new field to it](help:content.layouts#show-field) yourself.
 
@@ -96,6 +98,8 @@ A **List** field gives each entry rows of its own, such as steps, prices or ques
 - **One row is called**: the word on the button, such as "Add step".
 - **A row's title is**: the field that names a row while it is closed, or its position. It can be a text, a number or a choice.
 - **Add a field to each…**: adds a detail to every row. A row has at least one and at most 20.
+
+Tick **Required** on a detail that every row must fill in. Rows that lack it have to be filled in first.
 
 A row can hold text, a number, yes or no, a choice, an image, a link, rich text or audio. It cannot hold a date, a gallery, another list or a link to other entries. Type a date as text.
 

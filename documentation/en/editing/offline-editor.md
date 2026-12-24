@@ -102,7 +102,7 @@ Under your message, open **Model options** and leave **Design advice** set to **
 
 For a complex design, you can let the editor ask GPT-6.3 Astra for advice if you have a connection and a saved OpenAI key. **Low** allows one question for the edit. **High** allows up to three. The editor may need fewer or none.
 
-The choice is there for a new edit to a page, a component or the whole site. It isn't offered for a selected element, a post, a collection layout, the SEO view, a site in Content mode, or a request you try as variations. **Low** and **High** need an OpenAI key saved in Studio. It goes back to **Off** after you send, and when you change the target, the chat or the model, so check it before each edit.
+The choice is there for a new edit to a page, a component or the whole site. It isn't offered for a selected element, a post, a collection layout, the SEO view, a site whose design is locked, or a request you try as variations. **Low** and **High** need an OpenAI key saved in Studio. It goes back to **Off** after you send, and when you change the target, the chat or the model, so check it before each edit.
 
 Review each proposed question and any project files before approving it. The files can include their full contents. Choose **Send to OpenAI** to send it. Choose **Keep local** to keep it private: the editor then asks no more questions for that edit. OpenAI charges the account for your saved key. The local editor still makes the changes.
 

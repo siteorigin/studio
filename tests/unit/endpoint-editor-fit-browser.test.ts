@@ -272,20 +272,21 @@ describe.skipIf(!browserInstalled)('the API endpoint editor in the right dock (#
     await del.click();
     const ask = page.getByRole('dialog', { name: 'Delete src/routes/api/pricing-quote/+server.ts?' });
     expect(await ask.innerText()).toContain('Your unsaved changes to it go too.');
+    expect(await ask.innerText()).toContain('You can put the file back from the Trash, without your unsaved changes.');
     await ask.getByRole('button', { name: 'Keep it' }).click();
     expect(await page.evaluate('window.__deleted')).toEqual([]);
     expect(await page.locator('.ep-editor').count()).toBe(1);
     // Changed in another editor since it was opened: said, and the editor stays with its changes.
     await page.evaluate('window.__refuseDelete = true');
     await del.click();
-    await ask.getByRole('button', { name: 'Delete endpoint' }).click();
+    await ask.getByRole('button', { name: 'Move to Trash' }).click();
     await expect.poll(() => page.getByRole('alert').innerText()).toContain('changed outside SiteOrigin Studio');
     expect(await page.locator('.ep-editor .cm-content').innerText()).toContain('// edited');
     await del.click();
-    await ask.getByRole('button', { name: 'Delete endpoint' }).click();
+    await ask.getByRole('button', { name: 'Move to Trash' }).click();
     await expect.poll(() => page.evaluate('window.__deleted')).toEqual([['src/routes/api/pricing-quote/+server.ts', 'h1', 'w1']]);
     await expect.poll(() => page.locator('.ep-editor').count()).toBe(0);
-    expect(await page.getByRole('status').innerText()).toContain('Deleted src/routes/api/pricing-quote/+server.ts.');
+    expect(await page.getByRole('status').innerText()).toContain('Moved src/routes/api/pricing-quote/+server.ts to the Trash.');
     await expect.poll(() => page.locator('.ep-list').count()).toBe(0);
     expect(await page.evaluate('document.activeElement?.textContent')).toBe('Refresh list');
   });

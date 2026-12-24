@@ -7,7 +7,15 @@ import {
   menuHistoryOwner,
   type HistoryContext
 } from '../../src/renderer/src/lib/history';
-import { COMMAND_MENU_ECHO_MS, commandMenuKeyCopy, historyExpectation, isCommandMenuKey, menuKeyCopy } from '../../src/main/history-keys';
+import {
+  COMMAND_MENU_ECHO_MS,
+  commandMenuKeyCopy,
+  editKeyCopy,
+  historyExpectation,
+  isCommandMenuKey,
+  isEditMenuKey,
+  menuKeyCopy
+} from '../../src/main/history-keys';
 import { keyboardLeavesPage, pickReleases } from '../../src/renderer/src/lib/clip-keys';
 
 const ctx = (over: Partial<HistoryContext> = {}): HistoryContext => ({
@@ -268,6 +276,26 @@ describe('what History showed for a press that waited behind another (#4058), as
     expect(historyExpectation({ ...shown, count: 45 })).toEqual({ ...shown, count: 45 });
     for (const count of [0, -2, 2.5, '4', Number.MAX_SAFE_INTEGER + 1, Infinity, NaN, null])
       expect(historyExpectation({ ...shown, count })).toBeNull();
+  });
+});
+
+describe('Edit > Cut, Copy and Paste and their keys', () => {
+  it('knows the keys, without Shift or Alt', () => {
+    for (const key of ['x', 'c', 'v', 'C']) {
+      expect(isEditMenuKey({ key, meta: true, ctrl: false }, true), key).toBe(true);
+      expect(isEditMenuKey({ key, meta: false, ctrl: true }, false), key).toBe(true);
+    }
+    expect(isEditMenuKey({ key: 'v', meta: true, ctrl: false, shift: true }, true)).toBe(false);
+    expect(isEditMenuKey({ key: 'v', meta: true, ctrl: false, alt: true }, true)).toBe(false);
+    expect(isEditMenuKey({ key: 'v', meta: false, ctrl: true }, true)).toBe(false);
+    expect(isEditMenuKey({ key: 'z', meta: true, ctrl: false }, true)).toBe(false);
+  });
+
+  it('takes the key for the press the editor heard, never a second cut or paste, and a click for a choice', () => {
+    expect(editKeyCopy({ triggeredByAccelerator: true, metaKey: true }, true, Infinity)).toBe(true);
+    expect(editKeyCopy({ triggeredByAccelerator: true }, true, 0)).toBe(true);
+    expect(editKeyCopy({ triggeredByAccelerator: false }, true, 0)).toBe(false);
+    expect(editKeyCopy({ triggeredByAccelerator: false }, false, 0)).toBe(false);
   });
 });
 

@@ -813,6 +813,7 @@ export function EntryList({ collection, canAdd }: { collection: Collection; canA
   // Never a separator with nothing under it.
   const lastItem = optionsItems.at(-1);
   if (lastItem && 'separator' in lastItem) optionsItems.pop();
+  if (commands.remove.length) optionsItems.push({ separator: true }, ...commands.remove);
   const optionsLabel = `${collection.settings.name} options`;
   // A failure is old news while a sync is trying again.
   const shownFailure = syncingHere ? undefined : failure;

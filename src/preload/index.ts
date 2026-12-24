@@ -60,6 +60,7 @@ const ALLOWED_EVENTS = new Set([
   'menu:command',
   'menu:view-command',
   'menu:history',
+  'menu:edit',
   'menu:paste-plain',
   'menu:open',
   'deep-link:request',

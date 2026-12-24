@@ -124,16 +124,18 @@ To rename the open chat, choose **Rename conversation** beside its title. For a 
 
 A chat that has changed the site keeps its own copy of the design, even if you never made a branch. **Opening an earlier chat puts its design back on the canvas**, as it was when that chat was last the one being edited. Pages, text and styles changed since in another chat, by the assistant or by hand, leave the canvas. **Publish** and **Export** then use the older design.
 
-Studio doesn't ask first. A message says "The site now shows this conversation's design", and **History** gets a step named **Switch to** and the chat's title. The status bar names a branch you made, but not an ordinary chat.
+The list of conversations says so before you open one. When it happens, a message says that the canvas shows the design this chat left, and the status bar says **Design from** and the chat's title until you switch back or publish. **History** gets a step named **Switch to** and the chat's title.
+
+**Publish changes** doesn't send that design straight away. The **Publish** dialog opens first and says whose design it is. Once you've published it, Studio treats it as the design you're working on.
 
 To get back to the newer design:
 
 1. Choose **Undo** straight away. The chat you came from opens again too.
-2. If you've already made other changes, open the chat where you did the newer work.
+2. If you've already made other changes, choose **Design from** in the status bar, then **Switch to** and the name of the chat where you did the newer work.
 
-Check the canvas before you publish. If you've already published the older design, bring the newer one back and publish again.
+If you've already published the older design, bring the newer one back and publish again.
 
-The canvas doesn't change if the chat never changed the site, or its design is the same. It also stays as it is while the assistant is working, in a read-only project or in Content mode.
+The canvas doesn't change if the chat never changed the site, or its design is the same. It also stays as it is in a read-only project, and while the assistant is working or the design is locked.
 
 ## What is lost when I delete a chat or clear the history? {#delete}
 

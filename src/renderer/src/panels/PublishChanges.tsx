@@ -48,8 +48,8 @@ import '../components/PasswordHostGuides.css';
 
 import { formTestLine } from '../lib/form-tests';
 import { PublishedChangesList } from '../components/PublishedChangesList';
-import { branchName } from '../lib/canvas-branch';
-import { useCanvasBranch } from './CanvasBranchStatus';
+import { branchName, openedInstead, openedName } from '../lib/canvas-branch';
+import { useCanvasBranch, useCanvasOpened } from './CanvasBranchStatus';
 import { CopiedAddress, useCopyAddress } from './CopyAddress';
 
 /** The publish under way for the shown project, or the last one's outcome, whoever started it. */
@@ -150,7 +150,12 @@ export function PublishControls({
       : 'Publish your website';
   // A forked conversation's design on the canvas (#5406): Publish opens the dialog, which names it, first.
   const branch = useCanvasBranch();
-  const branchNote = branch ? `The canvas shows the design branch ${branchName(branch)}, so the Publish dialog opens first` : null;
+  const openedDesign = useCanvasOpened();
+  const branchNote = branch
+    ? `The canvas shows the design branch ${branchName(branch)}, so the Publish dialog opens first`
+    : openedDesign
+      ? `The canvas shows ${openedName(openedDesign)}, ${openedInstead(openedDesign)}, so the Publish dialog opens first`
+      : null;
   const shortcut = running ? undefined : changes ? 'publishChanges' : 'publish';
   /** Put away from its button: what a publish came to is seen, as when it is closed, so the next opening starts clean. */
   const putAway = () => {
@@ -390,7 +395,7 @@ function DestinationRows({ rows, readOnly }: { rows: readonly PublishDestination
                       type="button"
                       className="link-btn"
                       aria-disabled={busy || undefined}
-                      onClick={() => !busy && void publishToDestination(row.id, row.name)}
+                      onClick={() => !busy && void publishToDestination(row.id, row.name, row.provider)}
                       {...ignoreHeldKey}
                     >
                       Publish to {row.name}

@@ -137,8 +137,9 @@ import {
 } from './custom-fields';
 import type { SourceFieldValue } from './wordpress-fields';
 import { DATE_GROUPING_LABEL, DATE_TAXONOMY, dateArchiveAt, dateArchiveLabel, dateArchivesOf } from './wordpress-dates';
-import { fieldValue } from '@engine/collections';
+import { fieldValue, unfilledFields } from '@engine/collections';
 import { contentModeOn } from '@shared/content-mode';
+import { contentModeRefusal } from '@pipeline/content-mode';
 import { parentFirstOrder } from '@shared/page-tree';
 import { extname } from 'node:path';
 import { formatOfExtension, linkedFileFormat } from './file-formats';
@@ -2778,24 +2779,6 @@ export function planPostImport(
     if (opts.consume) (p as { body: RichText }).body = [];
     return planned;
   });
-  // A post already here is as the project has it, which it stays when it is skipped.
-  const arrivesDraft = new Map(
-    source.posts.map((p, i) => [p.key, already.has(p.key) ? !!already.get(p.key)!.draft : p.draft || texts[i].cut])
-  );
-  // What updating leaves each post already here: a WordPress post its status at the source, published there and
-  // published here (#2276); a Markdown file's, which says nothing of a draft made here, a draft that is one.
-  const updatedDraft = (p: SourcePost, i: number) => {
-    const was = already.get(p.key)!;
-    return p.unread ? !!was.draft : p.draft || texts[i].cut || (source.kind !== 'wordpress' && !!was.draft);
-  };
-  // A post already here, published, that updating makes a draft: the source has it as one, or its text was cut.
-  const updateDrafts = new Set(
-    source.posts.flatMap((p, i) => (already.has(p.key) && !already.get(p.key)!.draft && updatedDraft(p, i) ? [p.key] : []))
-  );
-  // And a draft already here that updating publishes.
-  const updatePublishes = new Set(
-    source.posts.flatMap((p, i) => (already.has(p.key) && already.get(p.key)!.draft && !updatedDraft(p, i) ? [p.key] : []))
-  );
   // Every post's categories and tags, those of the posts that are new first: room for a term goes to them before any
   // brought only by updating a post already here, which alone never stops importing the new ones.
   const order = source.posts
@@ -3010,6 +2993,103 @@ export function planPostImport(
   };
   /** What each post's notes say of its ticked fields' values (#6146), by the post's place and the field's key. */
   const fieldNotes = new Map<number, Record<string, string[]>>();
+  /**
+   * What each post's ticked fields bring, what its notes say of them, and the required fields of its collection it is
+   * left without: one that would be published arrives as a draft for the author to fill in, never stopping the rest.
+   */
+  const fieldsOf = source.posts.map((p, i) => {
+    const was = already.get(p.key);
+    const notes: string[] = [];
+    // Another language's collection here has fields of its own; one the import makes takes this one's, as they end up.
+    const place = placeOf.get(p.key);
+    const there = place && Object.hasOwn(state.collections, place.id) ? state.collections[place.id].settings.fields : undefined;
+    const fields = (
+      place && Object.hasOwn(state.collections, place.id)
+        ? (there ?? {})
+        : place && !fieldOffers.length
+          ? {}
+          : { ...ownFields, ...Object.fromEntries(changed) }
+    ) as Record<string, CollectionFieldSchema>;
+    const values: Record<string, unknown> = {};
+    for (const o of was && p.unread ? [] : chosenFields) {
+      const f = p.customFields && Object.hasOwn(p.customFields, o.key) ? p.customFields[o.key] : undefined;
+      if (!f) {
+        // A post already here that the export gives no value of a ticked field, every value taken away or left empty
+        // (#6307): updating takes the entry's away too, as the review shows before it does. A value the export holds
+        // that the field can't take, or one no field could be read from (heldFields), leaves the entry's as it is.
+        const here = was && Object.hasOwn(was.values ?? {}, o.name) ? was.values[o.name] : undefined;
+        if (was && o.existing && heldValue(here) && !p.heldFields?.includes(o.key)) {
+          // One an entry must have is never taken from it.
+          if (unfilledFields(fields, { values: { ...was.values, [o.name]: undefined } }).includes(o.name))
+            notes.push(`Its ${o.label} stays as it is here: the export has none, and the field is required.`);
+          else values[o.name] = null;
+        }
+        continue;
+      }
+      const schema = fieldSchemas.get(o.name)!;
+      // What it says of the field's values, which a sample of the fields shows beside them (#6146).
+      const at = notes.length;
+      const said = () => {
+        if (notes.length > at) fieldNotes.set(i, { ...fieldNotes.get(i), [o.key]: notes.slice(at) });
+      };
+      if (o.list && schema.type === 'list') {
+        // A list (#6204): each value a row, in the post's order, as many as the field holds.
+        const all = [f, ...(f.more ?? [])];
+        const most = Math.min(schema.max ?? MAX_LIST_FIELD_ROWS, MAX_LIST_FIELD_ROWS);
+        const fewest = schema.min ?? 0;
+        const cell = Object.values(schema.fields)[0] as CollectionFieldSchema;
+        const rows: ListItem[] = [];
+        for (const r of all.slice(0, most)) {
+          const kept = fieldOf(o, r, cell, notes);
+          if (kept !== undefined) rows.push({ id: `r${rows.length + 1}`, [LIST_CELL]: kept });
+        }
+        if (rows.length && rows.length < fewest)
+          notes.push(
+            `Its ${o.label} was left out: it has ${rows.length === 1 ? 'one value' : `${rows.length} values`}, and the ${name} collection’s ${o.label} field holds at least ${fewest}.`
+          );
+        else if (rows.length) {
+          values[o.name] = rows;
+          if (all.length > most)
+            notes.push(`Its ${o.label} has ${all.length} values: the first ${most} came in, as many as the field holds.`);
+        }
+        said();
+        continue;
+      }
+      // A field of one value takes the first of a key the post keeps more than once (#6204), as the review warned.
+      if (f.more?.length)
+        notes.push(
+          `Its ${o.label} has ${f.more.length + 1} values: only the first (“${clipAtWord(f.value, 60).text}”) came in, since the ${name} collection’s ${o.label} field holds one.`
+        );
+      const kept = fieldOf(o, f, schema, notes);
+      if (kept !== undefined) values[o.name] = kept;
+      said();
+    }
+    const lacks = unfilledFields(fields, { values: { ...was?.values, ...values } }).map((n) => fields[n].label);
+    return { values, notes, lacks };
+  });
+  // A post already here is as the project has it, which it stays when it is skipped.
+  const arrivesDraft = new Map(
+    source.posts.map((p, i) => [
+      p.key,
+      already.has(p.key) ? !!already.get(p.key)!.draft : p.draft || texts[i].cut || !!fieldsOf[i].lacks.length
+    ])
+  );
+  // What updating leaves each post already here: a WordPress post its status at the source, published there and
+  // published here (#2276); a Markdown file's, which says nothing of a draft made here, a draft that is one.
+  const updatedDraft = (p: SourcePost, i: number) => {
+    const was = already.get(p.key)!;
+    // A draft here still without a required field stays one.
+    const lacks = !!was.draft && !!fieldsOf[i].lacks.length;
+    return p.unread ? !!was.draft : p.draft || texts[i].cut || lacks || (source.kind !== 'wordpress' && !!was.draft);
+  };
+  // A post already here, published, that updating makes a draft: the source has it as one, or its text was cut.
+  const updateDrafts = new Set(
+    source.posts.flatMap((p, i) => (already.has(p.key) && !already.get(p.key)!.draft && updatedDraft(p, i) ? [p.key] : []))
+  );
+  // And a draft already here that updating publishes.
+  const updatePublishes = new Set(
+    source.posts.flatMap((p, i) => (already.has(p.key) && already.get(p.key)!.draft && !updatedDraft(p, i) ? [p.key] : []))
+  );
   const posts: PlannedPost[] = source.posts.map((p, i) => {
     const notes = [...p.notes];
     // A published post linking to one that arrives as a draft: the website can't be exported until one of them changes.
@@ -3083,8 +3163,17 @@ export function planPostImport(
     for (const b of body) if (isImageBlock(b)) used.add(b.assetId);
     for (const k of fileLinks(body)) fileUsed(p, k);
     // Text that had to be cut is never published unread: the author checks it first.
-    const draft = was ? updatedDraft(p, i) : p.draft || cut;
-    const draftReason = p.draftReason ?? (cut && !p.draft ? 'its text was longer than a post holds, so it was cut' : undefined);
+    const draft = was ? updatedDraft(p, i) : arrivesDraft.get(p.key)!;
+    const lacks = fieldsOf[i].lacks;
+    const draftReason =
+      p.draftReason ??
+      (cut && !p.draft
+        ? 'its text was longer than a post holds, so it was cut'
+        : draft && !p.draft && lacks.length && (!was || was.draft)
+          ? lacks.length > 1
+            ? `${lacks.slice(0, -1).join(', ')} and ${lacks.at(-1)} are required and have nothing in them`
+            : `${lacks[0]} is required and has nothing in it`
+          : undefined);
     if ([...p.categories, ...p.tags].some((t) => t.label.trim().length > 80))
       notes.push('A category or tag name was shortened to 80 characters.');
     if (Object.values(p.customTerms ?? {}).some((list) => list.some((t) => t.label.trim().length > 80)))
@@ -3114,55 +3203,8 @@ export function planPostImport(
     const { terms } = termsOf[i];
     notes.push(...termsOf[i].notes);
     if (was && p.unread) notes.push('Its text could not be read this time, so updating leaves the post already here as it is.');
-    const values: Record<string, unknown> = {};
-    for (const o of was && p.unread ? [] : chosenFields) {
-      const f = p.customFields && Object.hasOwn(p.customFields, o.key) ? p.customFields[o.key] : undefined;
-      if (!f) {
-        // A post already here that the export gives no value of a ticked field, every value taken away or left empty
-        // (#6307): updating takes the entry's away too, as the review shows before it does. A value the export holds
-        // that the field can't take, or one no field could be read from (heldFields), leaves the entry's as it is.
-        const here = was && Object.hasOwn(was.values ?? {}, o.name) ? was.values[o.name] : undefined;
-        if (was && o.existing && heldValue(here) && !p.heldFields?.includes(o.key)) values[o.name] = null;
-        continue;
-      }
-      const schema = fieldSchemas.get(o.name)!;
-      // What it says of the field's values, which a sample of the fields shows beside them (#6146).
-      const at = notes.length;
-      const said = () => {
-        if (notes.length > at) fieldNotes.set(i, { ...fieldNotes.get(i), [o.key]: notes.slice(at) });
-      };
-      if (o.list && schema.type === 'list') {
-        // A list (#6204): each value a row, in the post's order, as many as the field holds.
-        const all = [f, ...(f.more ?? [])];
-        const most = Math.min(schema.max ?? MAX_LIST_FIELD_ROWS, MAX_LIST_FIELD_ROWS);
-        const fewest = schema.min ?? 0;
-        const cell = Object.values(schema.fields)[0] as CollectionFieldSchema;
-        const rows: ListItem[] = [];
-        for (const r of all.slice(0, most)) {
-          const kept = fieldOf(o, r, cell, notes);
-          if (kept !== undefined) rows.push({ id: `r${rows.length + 1}`, [LIST_CELL]: kept });
-        }
-        if (rows.length && rows.length < fewest)
-          notes.push(
-            `Its ${o.label} was left out: it has ${rows.length === 1 ? 'one value' : `${rows.length} values`}, and the ${name} collection’s ${o.label} field holds at least ${fewest}.`
-          );
-        else if (rows.length) {
-          values[o.name] = rows;
-          if (all.length > most)
-            notes.push(`Its ${o.label} has ${all.length} values: the first ${most} came in, as many as the field holds.`);
-        }
-        said();
-        continue;
-      }
-      // A field of one value takes the first of a key the post keeps more than once (#6204), as the review warned.
-      if (f.more?.length)
-        notes.push(
-          `Its ${o.label} has ${f.more.length + 1} values: only the first (“${clipAtWord(f.value, 60).text}”) came in, since the ${name} collection’s ${o.label} field holds one.`
-        );
-      const kept = fieldOf(o, f, schema, notes);
-      if (kept !== undefined) values[o.name] = kept;
-      said();
-    }
+    const values = fieldsOf[i].values;
+    notes.push(...fieldsOf[i].notes);
     let redirectFrom: string | undefined;
     let lostAddress: string | undefined;
     let lostReason: string | undefined;
@@ -4148,7 +4190,12 @@ export function planPostImport(
       const holder = taken.get(k) ?? archiveRouteOwner(state, from, edition?.id ?? collectionId);
       if (!holder && reserved) return lose(`it is the address of the ${name} collection's archive pages`);
       if (holder) return lose(heldBy(holder));
-      if (full()) return lose(tooMany, false);
+      if (full()) {
+        lose(tooMany, false);
+        // Its later pages are past the budget too.
+        keepLaterPages();
+        return null;
+      }
       sent.set(asked, to);
       if (own) ownArchives.add(k);
       see('redirect');
@@ -4180,8 +4227,8 @@ export function planPostImport(
        * kept as the posts already here leave the archive's page count (archiveSeries, see selectPlan), and only with
        * its first page. None for a collection that lists its entries in another order or only some of them (its own
        * order, an archive sort or archive dates), whose pages list other posts; nor for an author's old archive going
-       * to the collection's index. One whose address anything else has, or that the import's budget can't take, is
-       * left out.
+       * to the collection's index. One whose address anything else has, is left out, and one
+       * the import's budget can't take is named as lost.
        */
       function keepLaterPages(first?: string): void {
         // Only an archive with later pages of the same posts here: a term's, an author's own, or the index.
@@ -4228,7 +4275,6 @@ export function planPostImport(
         for (let n = 2; n <= pagesThere; n++) {
           const at = oldSize === undefined ? n : Math.floor(((n - 1) * oldSize) / size) + 1;
           if (at > pagesHere) break;
-          if (redirects.size + aliases.size + archiveRedirects.length + parked >= MAX_IMPORT_REDIRECTS) break;
           const later = `${from}page/${n}/`;
           const key = lower(later);
           const laterTo = pageTo(at);
@@ -4248,6 +4294,14 @@ export function planPostImport(
             archiveRouteOwner(state, later, collectionId)
           )
             continue;
+          if (redirects.size + aliases.size + archiveRedirects.length + parked >= MAX_IMPORT_REDIRECTS) {
+            // Named as the old site spelled it, like any archive's address the import can't keep.
+            const lostAt = `${address}page/${n}/`;
+            archiveRedirectsLost.push({ from: lostAt, to: laterTo, reason: tooMany });
+            archiveLostSources[lostAt] = keys;
+            archiveSeen.push({ ...row, address: lostAt, route: later, status: 'unmapped', to: laterTo, reason: tooMany, keys });
+            continue;
+          }
           sent.set(key, laterTo);
           archiveRedirects.push({ from: later, to: laterTo, ...waiting(), ...(edition ? { archiveOf: edition.id } : {}) });
           archiveSources[key] = { ...sourceOf(keys), numbered: { series: seriesKey, page: at, ...(first ? { first } : {}) } };
@@ -5453,8 +5507,12 @@ function oldAuthorAddress(url: string, home: string, mount: string, folders: Wor
  */
 export const planCheckFailures = new WeakMap<PostImportPlan, unknown>();
 
+/** Why an import is refused while the design is locked: it adds pages or posts, or changes how the site is arranged. */
+export const IMPORT_LOCKED =
+  'The design is locked, and this import would change more than the content already here. Unlock design editing, then import again.';
+
 /**
- * What the engine would refuse of `plan`, made against `state`, found before anything changes and added to its
+ * What the engine, or the locked design, would refuse of `plan`, made against `state`, found before anything changes and added to its
  * problems: every picture stands in for a library image. A plan that already has a problem is not checked. With
  * `spend`, the plan is checked by handing its posts to the engine as they are, without a copy: nothing of it may be
  * read afterwards but its problems. Returns its menus (#3706) as the project the import leaves has them: which links
@@ -5494,6 +5552,10 @@ export function checkPlan(
     for (const op of ops) {
       const v = validateOperation(op);
       if (!v.ok) throw new Error(v.message);
+    }
+    if (contentModeRefusal(s, ops)) {
+      plan.problems.push(IMPORT_LOCKED);
+      return [];
     }
     const after = applyOperations(s, ops, { ownOperations: !!opts.spend }).state;
     // The project as the import leaves it, for what else the review works out from it (#6130).
@@ -7572,15 +7634,25 @@ export function planOperations(
       ...(addToNavigation ? { addToNavigation } : {})
     } as EditOperation);
   else if (plan.taxonomies || added.length || changes.length || noted.length) {
+    // A required field is let go of its values, and asked for again once each entry has its own back.
+    const required = changes.filter((ch) => Object.keys(ch.values).length && 'required' in ch.schema && ch.schema.required);
+    const eased = (of: Record<string, unknown>) => ({
+      fields: {
+        ...of,
+        ...Object.fromEntries(required.map((ch) => [ch.name, { ...(of[ch.name] as CollectionFieldSchema), required: undefined }]))
+      }
+    });
+    if (required.length) ops.push({ type: 'collection.update', collectionId: c.id, ...eased(existingFields) } as EditOperation);
     ops.push(...changedValues(() => null));
     ops.push({
       type: 'collection.update',
       collectionId: c.id,
       ...(plan.taxonomies ? { taxonomies: plan.taxonomies } : {}),
-      ...fields,
+      ...(required.length ? eased(after) : fields),
       ...kept
     } as EditOperation);
     ops.push(...changedValues((ch, entryId) => ch.values[entryId]));
+    if (required.length) ops.push({ type: 'collection.update', collectionId: c.id, ...fields } as EditOperation);
   }
   // Each language's collection the posts go to (#6313): one the import makes, linked to this one as its version in that
   // language, with this one's fields and its groupings holding the terms its posts are filed under; one already here
@@ -7618,7 +7690,15 @@ export function planOperations(
         type: 'collection.update',
         collectionId: e.id,
         ...(taxonomies ? { taxonomies } : {}),
-        ...(missing.length ? { fields: { ...own.fields, ...Object.fromEntries(missing.map((k) => [k, allFields[k]])) } } : {})
+        ...(missing.length
+          ? {
+              // Never required there, as the entries it has already lack them.
+              fields: {
+                ...own.fields,
+                ...Object.fromEntries(missing.map((k) => [k, { ...(allFields[k] as CollectionFieldSchema), required: undefined }]))
+              }
+            }
+          : {})
       } as EditOperation);
   }
   // The author profiles the import makes (#4339), before any post credited to one.
@@ -7744,6 +7824,12 @@ export function planOperations(
     const out = Object.fromEntries(Object.entries(p.values ?? {}).filter(([, v]) => linksEntry(v) === later));
     return Object.keys(out).length ? out : undefined;
   };
+  // A published post whose link to such an entry is one its collection requires leaves drafts once it has it.
+  const waits = (p: PlannedPost) => {
+    const own = plan.editions?.editions.find((e) => e.id === p.collectionId)?.own?.fields ?? {};
+    const required = { ...allFields, ...own } as Record<string, { required?: boolean }>;
+    return !p.draft && Object.keys(valuesOf(p, true) ?? {}).some((n) => required[n]?.required);
+  };
   for (const p of plan.posts) {
     if (p.existing) continue;
     const featured = p.featured ? assetIds.get(p.featured) : undefined;
@@ -7756,7 +7842,7 @@ export function planOperations(
       title: p.title,
       slug: p.slug,
       publishedAt: p.date,
-      draft: p.draft,
+      draft: p.draft || waits(p),
       // The source's byline (#4334); a post without one is credited to no one, never the collection's default.
       authors: p.credits ?? null,
       ...(p.updatedAt ? { updatedAt: p.updatedAt } : {}),
@@ -7809,7 +7895,8 @@ export function planOperations(
           collectionId: p.collectionId ?? c.id,
           entryId: p.entryId,
           ...(p.linksEntries ? { body: body(p) } : {}),
-          ...(values ? { values } : {})
+          ...(values ? { values } : {}),
+          ...(waits(p) ? { draft: false } : {})
         } as EditOperation);
     }
   }

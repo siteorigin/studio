@@ -64,6 +64,5 @@ These come from the last website export. [Performance](help:health.performance#w
 - **Main pictures not preloaded** and **Preloaded files the page doesn’t use**
 - **Pictures sized differently from their space**
 - **Pictures larger than shown** and **Pictures smaller than shown**
+- **Off-screen pictures that load early**
 - **Files the host doesn’t cache**, **Files the host caches briefly** and **Caching that couldn’t be checked**
-
-A warning about a picture below the first screen that loads eagerly has no **Check options** menu, so it can't be turned off.

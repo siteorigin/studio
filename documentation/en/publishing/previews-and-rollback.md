@@ -43,7 +43,7 @@ If no other site is listed, create an empty one at the host, then choose **Check
 
 For a site with a server, Studio sets [variables](help:publishing.variables) only on your main site. Set the test site’s own in the host’s dashboard. Studio doesn’t warn you if one is missing there.
 
-While the whole site is **Password protected**, Studio won’t publish to a destination. If only some pages or collections ask for a password, an alias at Cloudflare won’t publish either. Use another Cloudflare Pages site instead, where those pages ask for the password. At Netlify or Vercel, or for a site with a server, [they go online open to anyone](help:publishing.choose-a-host#features). Turn on the host’s own protection for the test site before you publish it.
+While the whole site is **Password protected**, Studio won’t publish to a destination. If only some pages or collections ask for a password, an alias at Cloudflare won’t publish either. Use another Cloudflare Pages site instead, where those pages ask for the password. At Netlify or Vercel, or for a site with a server, [they go online open to anyone](help:publishing.choose-a-host#features). Studio names those pages and asks before it publishes them. Turn on the host’s own protection for the test site before you publish it.
 
 ## Names, limits and removal of test sites {#test-site-limits}
 

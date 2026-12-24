@@ -6,6 +6,7 @@
  * RichDomNode), and this module turns it back into blocks. Marks are independent, so text can be bold and italic
  * at once, and an asterisk is just a character. Links are read back by destination, so a page link keeps its ID.
  */
+import { formServiceSchema } from '@shared/form-contract';
 import type { ComponentDefinition, LinkValue, ProjectState, PropSchema, RichSpan, RichText, ScalarPropSchema } from '@shared/types';
 import { isBinding } from '@shared/types';
 import { designCalled } from '@generator/primitives';
@@ -60,10 +61,11 @@ export type ParagraphsOnly = ScalarPropSchema & { paragraphsOnly?: true };
 
 /**
  * A property's schema (or with `field`, one field's) as its editor reads it, marked `paragraphsOnly` where code is
- * handed its rich text as paragraph strings, in a list's or object's fields too.
+ * handed its rich text as paragraph strings, in a list's or object's fields too. A form's service setting names its
+ * choices as Studio does (formServiceSchema).
  */
 export function asCodeTakes<T extends PropSchema>(state: Components, def: ComponentDefinition, prop: string, schema: T, field?: string): T {
-  const s: PropSchema = schema;
+  const s: PropSchema = field === undefined ? formServiceSchema(def, prop, schema) : schema;
   const mark = <S extends ScalarPropSchema>(x: S, key?: string): S =>
     x.type === 'richtext' && paragraphsOnly(state, def, prop, key) ? { ...x, paragraphsOnly: true } : x;
   if (s.type === 'list' || s.type === 'object')

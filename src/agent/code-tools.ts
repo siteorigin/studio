@@ -182,7 +182,13 @@ export async function applySourcePatch(
     }
   ];
   const res = await host.apply(ops, a.expectedRevision, `Edit ${def.name} source`, callId, undefined, a.scope);
-  if (!res.ok) return applyFailure(res);
+  if (!res.ok)
+    return applyFailure(
+      res,
+      a.properties && /remove the property and add it again/i.test(res.error?.message ?? '')
+        ? 'That takes two patches: one whose properties leave it out, then one whose properties add it. Every placement loses its value for it.'
+        : undefined
+    );
   const compile = (await host.compileAll()).filter((d) => d.severity === 'error');
   return {
     ok: true,

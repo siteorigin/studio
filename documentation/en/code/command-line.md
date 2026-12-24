@@ -47,7 +47,7 @@ The plan lists each project file that would be created, changed or removed. A ch
 
 The command line writes the project’s documents, not the website files made from them. Open the project in Studio afterward so that `src/` is brought up to date before you build or publish.
 
-`siteorigin undo` plans to take back the last change the command line made, and `siteorigin undo --apply` does it. Undoing a change that added a file, such as a new page, removes that file, so it needs `--yes` too. The last 20 changes are kept. Undo stops if something else has edited those files since, or if [Content mode](help:together.content-mode) was turned on after the change. These changes aren’t in Studio’s own Undo.
+`siteorigin undo` plans to take back the last change the command line made, and `siteorigin undo --apply` does it. Undoing a change that added a file, such as a new page, removes that file, so it needs `--yes` too. The last 20 changes are kept. Undo stops if something else has edited those files since, or if the [design was locked](help:together.content-mode) after the change. These changes aren’t in Studio’s own Undo.
 
 If a command is cut short, the next one says so, and Studio won’t open the project. Run `siteorigin undo --apply` to put the files back as they were.
 
@@ -114,7 +114,7 @@ Use `--file -` to read from standard input, or `--ops` to give the JSON on the c
 
 `siteorigin schema` lists the operations, and `siteorigin schema page.create` describes one as JSON Schema.
 
-Some edits need the app. The command line refuses to change Svelte code, layout controls or library files, to paste, to update a theme or to set up a content source. `siteorigin schema` lists most of these under `appOnly`. When [Content mode](help:together.content-mode) is on, its limits apply here too.
+Some edits need the app. The command line refuses to change Svelte code, layout controls or library files, to paste, to update a theme or to set up a content source. `siteorigin schema` lists most of these under `appOnly`. When the [design is locked](help:together.content-mode), the same limits apply here.
 
 ## Use the output in a script {#json}
 

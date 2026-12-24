@@ -165,7 +165,7 @@ export const IMPORT_PLATFORMS: readonly ImportPlatform[] = [
         keeps: 'copy',
         title: 'Each published page, by its address',
         how: [
-          'Each published page’s text, links and pictures come in as a new draft page, one address at a time. Its layout and interactions stay in Framer.'
+          'Each published page’s text and links come in as a new draft page, one address at a time. The review offers to download its pictures. Its layout and interactions stay in Framer.'
         ]
       }
     ]
@@ -231,7 +231,9 @@ export const IMPORT_PLATFORMS: readonly ImportPlatform[] = [
         way: 'page-address',
         keeps: 'copy',
         title: 'One published page, by its address',
-        how: ['For a site with no export of its own: its text, links and pictures come in as a new draft page.']
+        how: [
+          'For a site with no export of its own: its text and links come in as a new draft page, and the review offers to download its pictures.'
+        ]
       }
     ]
   },

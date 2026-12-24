@@ -21,6 +21,7 @@ import {
 
 export {
   checkPlan,
+  IMPORT_LOCKED,
   commentThreads,
   fileLinks,
   comparePageHere,

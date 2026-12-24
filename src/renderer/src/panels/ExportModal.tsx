@@ -24,6 +24,7 @@ import {
   Globe,
   HardDriveDownload,
   Info,
+  MessagesSquare,
   MapPin,
   MapPinOff,
   TriangleAlert,
@@ -179,8 +180,8 @@ import type { PublishPress } from './PublishPanel';
 import { publicUrlStanding, publicUrlUnset } from '@shared/public-url';
 import { connectedAccount, HOSTING_PROVIDER_LABELS, type HostingPublishMode } from '@shared/hosting';
 import { ExportNoteLine, beforeSharing } from './ExportNoteLine';
-import { useCanvasBranch } from './CanvasBranchStatus';
-import { branchName, canvasMayBeBranch, DESIGN_CHANGED } from '../lib/canvas-branch';
+import { useCanvasBranch, useCanvasOpened } from './CanvasBranchStatus';
+import { branchName, canvasMayBeBranch, DESIGN_CHANGED, openedInstead, openedName } from '../lib/canvas-branch';
 import { Tooltip } from '../components/Tooltip';
 import './ExportModal.css';
 import { PublishedChangesList } from '../components/PublishedChangesList';
@@ -2018,6 +2019,8 @@ export function ExportModal() {
   const branch = useCanvasBranch();
   // Main names a conversation whose lineage isn't known here yet: it may be a branch, and is said to be unknown.
   const maybeBranch = useStore(canvasMayBeBranch);
+  // Or one that opening another conversation put there, in place of the one the author was working on.
+  const openedDesign = useCanvasOpened();
   // The forms whose service can't work on the host this project publishes to (#2657), with those visitors can't send:
   // on Publish to web, which goes there. Files exported go wherever the author puts them.
   const boundHost = tab === 'publish' ? hosting.binding?.provider : undefined;
@@ -3450,10 +3453,14 @@ export function ExportModal() {
                   <TriangleAlert aria-hidden />
                   <strong>Later edits are missing.</strong> Changes saved while the website was being built aren’t in these files.{' '}
                   {/* Exported again from here, with the notices above it hidden: the branch it would export is said (#5406). */}
-                  {maybeBranch && (
+                  {(maybeBranch || openedDesign) && (
                     <span data-testid="export-later-branch">
                       {branch ? (
                         <>It exports the design branch {branchName(branch)} on the canvas, not the main design.</>
+                      ) : openedDesign ? (
+                        <>
+                          It exports {openedName(openedDesign)}, {openedInstead(openedDesign)}.
+                        </>
                       ) : (
                         'It exports the design on the canvas, which may be a design branch’s.'
                       )}{' '}
@@ -4072,6 +4079,20 @@ export function ExportModal() {
                   </span>
                 </span>
               </div>
+            ) : openedDesign ? (
+              <div className="scope-note site export-blocker" data-testid="export-design-branch">
+                <MessagesSquare aria-hidden />
+                <span className="export-note-body export-blocker-text" id="export-design-branch">
+                  <strong>
+                    {tab === 'publish' ? 'Publishing' : 'Exporting'} {openedName(openedDesign)}, {openedInstead(openedDesign)}.
+                  </strong>
+                  <span>
+                    Opening that chat put its design on the canvas.
+                    {openedDesign.back &&
+                      ` To ${tab === 'publish' ? 'publish' : 'export'} the other one, switch back to it from the status bar first.`}
+                  </span>
+                </span>
+              </div>
             ) : (
               maybeBranch && (
                 <div className="scope-note site export-blocker" data-testid="export-design-branch">
@@ -4371,7 +4392,8 @@ export function ExportModal() {
                       mode,
                       onChange: (m) => void changeMode(m),
                       disabled: modeOff,
-                      reason: contentOn && !readOnly ? 'Content mode is on, so how the website is published can’t be changed here.' : null,
+                      reason:
+                        contentOn && !readOnly ? 'The design is locked, so how the website is published can’t be changed here.' : null,
                       saving: modeSaving,
                       staticRoutes,
                       developer: choosesDeployTarget({ shopify }, developerMode),

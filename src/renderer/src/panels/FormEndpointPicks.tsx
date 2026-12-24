@@ -8,7 +8,7 @@
  * disk while the author only moves between forms.
  */
 import { useEffect, useRef, useState } from 'react';
-import { formEndpointRoutes } from '@shared/form-contract';
+import { formEndpointRoutes, noFormEndpoints } from '@shared/form-contract';
 import { api, useStore } from '../store';
 import { Tooltip } from '../components/Tooltip';
 
@@ -24,8 +24,8 @@ export function FormEndpointPicks({ value, onPick }: { value: unknown; onPick: (
 }
 
 function Picks({ opening, value, onPick }: { opening: string; value: unknown; onPick: (route: string) => void }) {
-  // Null while closed; the routes once listed, or an error.
-  const [list, setList] = useState<{ routes: string[] } | { error: string } | 'loading' | null>(null);
+  // Null while closed; the routes once listed, with what to say when there are none, or an error.
+  const [list, setList] = useState<{ routes: string[]; none: string } | { error: string } | 'loading' | null>(null);
   // Only the latest listing counts: one overtaken by another opening, or asked for before the picks closed, is dropped.
   const asked = useRef(0);
   // Where keyboard focus goes when the button the author used goes away: Close once opened, Choose once closed.
@@ -36,13 +36,13 @@ function Picks({ opening, value, onPick }: { opening: string; value: unknown; on
   const [refreshing, setRefreshing] = useState(false);
   const load = () => {
     const mine = ++asked.current;
-    const settle = (next: { routes: string[] } | { error: string }) => {
+    const settle = (next: { routes: string[]; none: string } | { error: string }) => {
       if (mine !== asked.current) return;
       setList(next);
       setRefreshing(false);
     };
     api.project.listEndpoints(opening).then(
-      (r) => settle(r.ok ? { routes: formEndpointRoutes(r.endpoints) } : { error: r.message }),
+      (r) => settle(r.ok ? { routes: formEndpointRoutes(r.endpoints), none: noFormEndpoints(r.endpoints) } : { error: r.message }),
       (e: unknown) => settle({ error: e instanceof Error ? e.message : String(e) })
     );
   };
@@ -94,7 +94,7 @@ function Picks({ opening, value, onPick }: { opening: string; value: unknown; on
       ) : 'error' in list ? (
         `Your site’s endpoints can’t be listed: ${list.error}`
       ) : !list.routes.length ? (
-        'None of your site’s endpoints answers a POST yet. Add one in Site settings, under API endpoints.'
+        list.none
       ) : (
         <>
           Your site’s endpoints:{' '}

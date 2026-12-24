@@ -50,7 +50,8 @@ On Windows and Linux, **Settings…** is in **File**, and the update and about i
 ## Edit menu {#edit}
 
 - **Undo** and **Redo**: step back and forward through your changes.
-- **Cut**, **Copy**, **Paste**, **Delete** and **Select All**: act on text. For a section or element you selected, use the [keyboard shortcuts](help:start.shortcuts#selection).
+- **Cut**, **Copy**, **Paste** and **Delete**: act on the text you are typing in, or on the section or element you selected on the page, as their [keyboard shortcuts](help:start.shortcuts#selection) do.
+- **Select All**: selects all the text in a field.
 - **Paste and Match Style**, Mac only: Option+Shift+Cmd+V. Pastes text without its formatting. On Windows and Linux, press Ctrl+Shift+V in a text field instead.
 - **Find and Replace…**: Shift+Cmd+F (Ctrl+Shift+F on Windows and Linux)
 - **Substitutions** and **Speech**, Mac only: smart quotes, smart dashes, text replacement, and reading text aloud.

@@ -59,7 +59,7 @@ describe('the empty composer describes what an edit can reach', () => {
     const template = { collectionId: 'essays', name: 'Essays' };
     expect(editPrompt('page', { ...page, template }, details)[1]).toContain('every entry');
     expect(editPrompt('page', { ...page, template: { ...template, archive: true } }, details)[1]).toContain('listing page');
-    expect(editPrompt('site', page, { ...details, contentOnly: true })[1]).toContain('Content mode protects the design');
+    expect(editPrompt('site', page, { ...details, contentOnly: true })[1]).toContain('The design is locked');
   });
 });
 

@@ -681,3 +681,48 @@ describe('preparing a publication', { timeout: 30_000 }, () => {
     });
   });
 });
+
+describe('a private .env value in what is pushed', () => {
+  it('stops the push before anything is committed, until the author lets that variable out in that file', async () => {
+    const value = 'crm-9f4c1d7a2b8e';
+    const other = 'mail-77aa88bb99cc';
+    const env = `CRM_KEY=${value}\nMAIL_KEY=${other}\n`;
+    const { c, repo } = await open(await project(undefined, (dir) => writeFileSync(join(dir, '.env'), env)));
+    const push = () =>
+      partOf<Pick<import('../../src/main/controller/export').ExportCoordinator, 'preparePublicationNow'>>(
+        c,
+        'exports'
+      ).preparePublicationNow(c.session, undefined, undefined, undefined, { held: [], warnings: [] });
+    const title = async (text: string) =>
+      expect((await c.apply({ operations: [{ type: 'page.update', pageId: c.snapshot()!.state.site.homePageId, title: text }] })).ok).toBe(
+        true
+      );
+    const first = await push();
+    if (!first.ok) throw new Error(first.message);
+
+    await title(`Shop ${value}`);
+    const stopped = await push();
+    if (stopped.ok) throw new Error('The push was not stopped.');
+    expect(stopped).toMatchObject({
+      code: 'private-values',
+      message: expect.stringMatching(/The value of CRM_KEY in \.env is written in \S+/)
+    });
+    expect(JSON.stringify(stopped)).not.toContain(value);
+    expect(await repo.resolveRef(PUBLISH_BRANCH)).toBe(first.commit);
+
+    const opening = c.snapshot()!.workspaceKey;
+    const { ids } = stopped.privateValues!;
+    // Only what the author was asked about, in the project they were asked in.
+    expect(await c.allowPrivateValues(opening, ['0'.repeat(64)])).toBe(false);
+    expect(await c.allowPrivateValues('another', ids)).toBe(false);
+    expect(await c.allowPrivateValues(opening, ids)).toBe(true);
+    expect(await push()).toMatchObject({ ok: true });
+    expect(existsSync(join(c.session!.dir, '.siteorigin/private-values.json'))).toBe(false);
+
+    // Another variable is asked about, though it is in the same file.
+    await title(`Shop ${value} ${other}`);
+    const again = await push();
+    expect(again).toMatchObject({ ok: false, code: 'private-values', message: expect.stringContaining('MAIL_KEY') });
+    expect(!again.ok && again.message).not.toContain('CRM_KEY');
+  });
+});

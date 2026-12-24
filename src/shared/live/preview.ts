@@ -78,6 +78,8 @@ export function isPreviewHeaderValue(value: string): boolean {
  */
 const HOST_ACTION_ROUTES = ['__open-in-editor', '__inspect'];
 const SVELTEKIT_FILES = new Set(['__data.json', '__route.js']);
+/** The folders of the project's `siteorigin` folder that hold documents, at any depth. */
+const DOCUMENT_FOLDERS = new Set(['pages', 'components', 'collections', 'sources']);
 function isDevServerRoute(segment: string, first: boolean): boolean {
   const lower = segment.toLowerCase();
   if (HOST_ACTION_ROUTES.some((route) => lower === route || lower.startsWith(`${route}.`))) return true;
@@ -87,7 +89,7 @@ function isDevServerRoute(segment: string, first: boolean): boolean {
 /**
  * Whether `target` is a path within the preview, with an optional query, as a request names it: one leading slash
  * and no authority, no fragment, no spaces or controls, no backslash, no segment that is or decodes to `.` or `..`
- * or holds an encoded slash, none of the development server's own routes, and not the library's document. Checked as written, so nothing a URL
+ * or holds an encoded slash, none of the development server's own routes, and none of the project's documents. Checked as written, so nothing a URL
  * parser or the preview server would normalize away is accepted for what it becomes. An empty segment inside the
  * path stays (Vite names some modules `/@fs//…`); only a leading `//`, which would name another host, is refused.
  */
@@ -96,6 +98,7 @@ export function isPreviewTarget(target: unknown): target is string {
   if (!target.startsWith('/') || target.startsWith('//') || /[\s\u0000-\u001f\u007f\\#]/.test(target)) return false;
   const segments = target.split('?', 1)[0].split('/').slice(1);
   let previous = '';
+  let inDocuments = false;
   for (const [i, segment] of segments.entries()) {
     let decoded: string;
     try {
@@ -105,11 +108,14 @@ export function isPreviewTarget(target: unknown): target is string {
     }
     if (decoded === '.' || decoded === '..' || /[/\\\u0000]/.test(decoded)) return false;
     if (isDevServerRoute(decoded, i === 0)) return false;
-    // Nor the library's own document, which names what a guest is never shown: files on the host's computer, and the
-    // originals cropped pictures were made from (#1932). In any case, as a disk may read it, and in any form Vite serves.
-    if (previous.toLowerCase() === 'siteorigin' && /^assets\.json/i.test(decoded)) return false;
+    // Nor the project's own documents, the JSON files of a `siteorigin` folder and of its folders of documents, and
+    // the copies an editor leaves beside them: no page loads one, and a guest who edits is sent them as snapshot.ts shares them. In any case,
+    // as a disk may read it, and in any form Vite serves. SvelteKit's page data at such an address is no document.
+    const document = /\.json/i.test(decoded) && !SVELTEKIT_FILES.has(decoded);
+    if (document && (inDocuments || previous === 'siteorigin')) return false;
+    if (previous === 'siteorigin' && DOCUMENT_FOLDERS.has(decoded.toLowerCase())) inDocuments = true;
     // The server reads an empty segment as none (`/siteorigin//assets.json`), so it never parts the two.
-    if (decoded) previous = decoded;
+    if (decoded) previous = decoded.toLowerCase();
   }
   return true;
 }

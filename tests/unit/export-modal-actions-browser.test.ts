@@ -3322,6 +3322,17 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     expect((await calls('publish')).at(-1)).toEqual(['publish', { bindingId: SHOWN, opening: 'w1', sharedBranchConfirmed: true }]);
     expect((await calls('check')).length, 'a remembered yes checks nothing').toBe(checked);
     expect(await sharedQuestion.count()).toBe(0);
+    // The kept yes is said by the branch, and taken back there: the next push asks again.
+    await expect.poll(() => push.getAttribute('aria-disabled')).toBeNull();
+    const unasked = section.getByTestId('git-publish-unasked');
+    expect(await unasked.innerText()).toContain('Pushes to main go without asking first.');
+    await unasked.getByRole('button', { name: 'Ask before each push' }).click();
+    await unasked.waitFor({ state: 'detached' });
+    expect(await page.evaluate(`Object.keys(localStorage).filter((k) => k.startsWith('git-shared-branch-ok:'))`)).toEqual([]);
+    await push.click();
+    await sharedQuestion.getByRole('checkbox', { name: 'Don’t ask again for “main” in this project' }).check();
+    await sharedQuestion.getByRole('button', { name: 'Push to “main”' }).click();
+    await expect.poll(async () => (await calls('publish')).length).toBe(4);
 
     // Publishing over the branch's own history is asked every time, about the commit it is at now.
     await expect.poll(() => push.getAttribute('aria-disabled')).toBeNull();
@@ -3344,7 +3355,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     await overQuestion.waitFor({ state: 'hidden' });
     await expect.poll(() => publishOver.getAttribute('aria-disabled')).toBeNull();
     expect(await section.getByTestId('git-publish-outcome').innerText()).toContain('holds history this project didn’t push');
-    expect((await calls('publish')).length, 'nothing sent on Cancel').toBe(4);
+    expect((await calls('publish')).length, 'nothing sent on Cancel').toBe(5);
     // Asked again, the branch moved on once more: asked about, and published over, the commit the question named.
     await page.evaluate(`window.__check = { ok: true, relation: 'diverged', tip: '${AGAIN}', local: null }`);
     await publishOver.click();
@@ -6038,7 +6049,7 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
     await publishWhenReady();
     const asked = page.getByTestId('publish-ask-url');
     await asked.waitFor();
-    expect(await asked.innerText()).toContain('Content mode is on');
+    expect(await asked.innerText()).toContain('The design is locked');
     expect(await asked.getByRole('textbox').count()).toBe(0);
     await asked.getByRole('button', { name: 'Publish without it' }).click();
     await expect.poll(publishes).toBe(1);

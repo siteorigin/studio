@@ -58,6 +58,43 @@ describe('migrationParity', () => {
     expect([migrationParity(again)!.unverified, migrationParity(again)!.rows.length]).toEqual([1, 1]);
   });
 
+  it('names the groupings whose old archives no import knew, until one names an address of theirs', () => {
+    const record = (s: ProjectState, urls: WordpressMigrationUrl[], unknown: string[], from?: string) =>
+      run(s, {
+        type: 'wordpressMigration.record',
+        batch: {
+          id: `wm_test${++batches + 1000}`,
+          importedAt: '2026-12-01T10:00:00.000Z',
+          items: [],
+          urls,
+          ...(from ? { site: from } : {}),
+          ...(unknown.length
+            ? {
+                unknownArchives: unknown.map((taxonomy) => ({
+                  collectionId: 'posts',
+                  taxonomy,
+                  label: taxonomy === 'tags' ? 'Tags' : 'Categories'
+                }))
+              }
+            : {})
+        }
+      } as EditOperation);
+    const first = record(site(), [post('/pricing/')], ['categories', 'tags']);
+    expect(migrationParity(first)!.unknownArchives).toEqual(['Categories', 'Tags']);
+    const known: WordpressMigrationUrl = {
+      kind: 'tag',
+      from: '/subject/tides/',
+      status: 'unmapped',
+      target: { kind: 'collection', collectionId: 'posts', taxonomy: 'tags', termId: 'tides' }
+    };
+    expect(migrationParity(record(first, [known], []))!.unknownArchives).toEqual(['Categories']);
+    expect(migrationParity(imported(site(), '/pricing/'))!.unknownArchives).toEqual([]);
+    // Another old site's addresses say nothing of the first's.
+    const one = record(site(), [post('/pricing/')], ['tags'], 'https://one.example');
+    expect(migrationParity(record(one, [known], [], 'https://two.example'))!.unknownArchives).toEqual(['Tags']);
+    expect(migrationParity(record(one, [known], [], 'https://one.example'))!.unknownArchives).toEqual([]);
+  });
+
   it('finds an address served as it was, sent on, or lost, and counts each', () => {
     const s = imported(
       run(

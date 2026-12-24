@@ -84,7 +84,7 @@ async function plan(links: string[], defined = true) {
     before: s
   });
   const archives = (batch?.urls ?? []).filter((u) => u.kind === 'category' || u.kind === 'tag').map((u) => [u.kind, u.from, u.status]);
-  return { plan: chosen, preview: postImportPreview('r', reviewed), archives };
+  return { plan: chosen, preview: postImportPreview('r', reviewed), archives, unknown: batch?.unknownArchives?.map((a) => a.label) };
 }
 
 /** The project once `file` is imported into `s`, skipping the posts already here, with its pages too. */
@@ -103,7 +103,8 @@ const linksOf = (p: Awaited<ReturnType<typeof plan>>['plan']) =>
 
 describe('a WordPress export’s category and tag archive folders (#6294)', () => {
   it('reads them from the old site’s links in the posts, keeps those addresses, and sends the links to the archives here', async () => {
-    const { plan: p, preview, archives } = await plan(['/desk/waterfront/ferry/', '/subject/weekend/']);
+    const { plan: p, preview, archives, unknown } = await plan(['/desk/waterfront/ferry/', '/subject/weekend/']);
+    expect(unknown).toBeUndefined();
     // Never WordPress's own folders: the site served neither from them.
     expect(froms(p)).toEqual([
       '/desk/ferry/',
@@ -129,7 +130,7 @@ describe('a WordPress export’s category and tag archive folders (#6294)', () =
   });
 
   it('counts the addresses in WordPress’s own folders as unverified when no link shows where the archives were', async () => {
-    const { plan: p, preview, archives } = await plan([]);
+    const { plan: p, preview, archives, unknown } = await plan([]);
     // Kept, as WordPress's own folders are where most sites have them, but none is known to be the old site's.
     expect(froms(p)).toEqual([
       '/category/ferry/',
@@ -155,10 +156,13 @@ describe('a WordPress export’s category and tag archive folders (#6294)', () =
     });
     // The migration record names only the old site's addresses: these may never have been.
     expect(archives).toEqual([]);
+    // It says which it left out, so Project health never counts every address as working.
+    expect(unknown).toEqual(['Categories', 'Tags']);
   });
 
   it('keeps the folder a link shows for one grouping, and counts the other’s guessed addresses apart', async () => {
-    const { plan: p, preview, archives } = await plan(['/desk/ferry/']);
+    const { plan: p, preview, archives, unknown } = await plan(['/desk/ferry/']);
+    expect(unknown).toEqual(['Tags']);
     expect(froms(p)).toEqual([
       '/desk/ferry/',
       '/desk/harbour/',

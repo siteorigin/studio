@@ -17,12 +17,12 @@ A Studio website sets no cookies and contacts no other company until you add som
 ## Add a cookie consent banner {#ask}
 
 1. Open **Site settings**, **Integrations and code**, **Integrations**.
-2. Turn on **Ask visitors for consent**. The line under it lists most of what now waits for an answer.
+2. Turn on **Ask visitors for consent**. The line under it lists what now waits for an answer.
 3. Publish the site.
 
 The banner shows **Accept** and **Reject**, which look the same. With **Reject**, nothing that waits is loaded. If you have an advertising service, the banner asks about **Analytics** and **Marketing** separately, with **Accept all**, **Reject all** and **Save choices**.
 
-That line leaves out a MailerLite or Beehiiv form shown on your page, which waits too. It also doesn't name what [loads without asking](help:site.privacy-and-consent#loads-anyway), such as a Shopify store.
+If the site has a Shopify store or uses Upstash search, the line also says that these don't wait. Other things can [load without asking](help:site.privacy-and-consent#loads-anyway) too, and it doesn't name those.
 
 If nothing on the site waits for consent, visitors aren't asked. The banner isn't shown in the editor's preview, so look at the published site.
 
@@ -45,7 +45,7 @@ Everything else loads without asking. See [what doesn't wait](help:site.privacy-
 
 ## What loads or sends data without asking {#loads-anyway}
 
-The consent switch doesn't hold these back, whatever the visitor answers. The line under it doesn't name them, so check which ones your site has.
+The consent switch doesn't hold these back, whatever the visitor answers. The line under it names only a Shopify store and Upstash search, so check which of the others your site has.
 
 As a page opens:
 

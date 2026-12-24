@@ -41,7 +41,7 @@ For a team, a menu or a list of services, you may want an order that no field ca
 1. In the options of an entry, choose **Move to first**. The list changes to **Collection order**.
 2. Use **Move up** and **Move down** on other entries. They are offered while the list is in **Collection order** with no filter or search.
 
-Lists and indexes that use **Collection order** follow it on the website after the next publish. The first move fixes the place of every entry. From then on, each new entry goes to the end, even on a blog, until you move it.
+Lists and indexes that use **Collection order** follow it on the website after the next publish. The first move fixes the place of every entry, and Studio says so. From then on, a new article joins the order by its date: on a blog, above the latest post that is not newer, so a post you moved to first stays first. In an order that runs oldest first, it goes after that post instead. A new entry made of fields goes last. Changing an entry's date later does not move it.
 
 To go back, open the collection's options and choose **Reset to date order**. A synced collection keeps the order of its source, so it has none of these. To put only one post first on a page, [pin it](help:editing.collections#feature).
 
@@ -156,15 +156,15 @@ The option is not offered for articles, or to guests in a live session. Copy tho
 
 ## Delete a whole collection {#delete-collection}
 
-There is no delete button for a collection. The assistant can do it for you, so you need [AI set up](help:ai.setup).
-
-1. Open the [chat](help:ai.chat) and switch it to **Edit**. In **Ask** it changes nothing.
-2. Name the collection and say that you want all of it gone, for example: "Delete the whole Testimonials collection, with every entry in it."
-3. Check **Content** when it has finished. The collection is no longer listed.
+1. In **Content**, open the collection's options and choose **Delete collection…**.
+2. Read what goes with it: its entries, the pages the website loses and any sections left with nothing to show.
+3. Confirm.
 
 Its entries, layouts and settings go in one step that you can undo. Pictures stay in **Assets**. To keep a copy of a collection of fields, [export it](help:content.manage-entries#export) first. Its pages leave the website the next time you publish, and their old addresses do not lead anywhere, so [add redirects](help:editing.links#redirects) if people have links to them.
 
-The assistant is refused, and tells you why, while something else needs the collection:
+You can also ask the assistant in **Edit**, for example: "Delete the whole Testimonials collection, with every entry in it."
+
+**Delete collection…** is not offered while the design is locked, in a project open read-only or to guests in a live session. Studio refuses to delete a collection, and tells you why, while something else needs it:
 
 - Links from other pages go to its index or entries. Change them first.
 - A field of another collection names its entries. Remove that field.

@@ -6,6 +6,7 @@ import {
   familyTypography,
   normalSettings,
   parseSettings,
+  readFamily,
   unsupportedTags
 } from '@shared/font-features';
 
@@ -135,6 +136,14 @@ describe('OpenType feature and variation settings (#4527)', () => {
     expect(familyTypography({ faces: [at('400 100', ['var']), at('150', ['static'])] }, 'normal', 300)?.features).toEqual(['var']);
     // A variable face draws every weight in its range.
     expect(familyTypography({ faces: [at('100 900', ['ss01']), at('400', ['zero'])] }, 'normal', 650)?.features).toEqual(['ss01']);
+  });
+
+  it('tells a family with no files from one whose files could not be read', () => {
+    const face = (typography: { features: string[]; axes: [] } | null) => ({ style: 'normal' as const, weight: '400', typography });
+    expect(readFamily(null)).toBe('no-files');
+    expect(readFamily({ faces: [] })).toBe('no-files');
+    expect(readFamily({ faces: [face(null)] })).toBe('unreadable');
+    expect(readFamily({ faces: [face(null), face({ features: ['tnum'], axes: [] })] })).toEqual({ features: ['tnum'], axes: [] });
   });
 
   it('groups every offered feature under one of the four groups, each tag once', () => {

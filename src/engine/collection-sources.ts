@@ -268,7 +268,8 @@ export function connectionProblem(state: ProjectState, owner: OwnerRef, node: In
         ? `“${target.label}” is required, but “${from.label}” is a ${from.type}, which can show as nothing`
         : requiredGap(from, target)
       : null;
-    if (gap) return `fills “${target.label}” of “${schema.label}”, but ${gap}: fill it from a field every entry has, such as the title.`;
+    if (gap)
+      return `fills “${target.label}” of “${schema.label}”, but ${gap}: fill it from a field every entry has, such as the title${source.startsWith('field.') && requiredKindFits(from.type, target.type) ? `, or tick Required for ${from.label} (Content, the collection’s options, Collection settings: only the person editing the site can)` : ''}.`;
   }
   return null;
 }

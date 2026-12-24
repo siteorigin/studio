@@ -37,7 +37,7 @@ export const GET: RequestHandler = ({ url }) => {
 
 The file is `src/routes/api/hello/+server.ts`. You can also create and edit it in the [code workspace](help:code.workspace). Export one function for each method you answer: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` or `HEAD`. A function named `fallback` answers the rest.
 
-**Delete** asks first, then deletes the file for good, along with any folders under `src/routes/api/` that it leaves empty. Undo and an ordinary saved version can’t bring it back. To move the file to the Trash (the Recycle Bin on Windows) instead, delete it in the [code workspace](help:code.workspace#manage). The endpoint stops answering in the preview, and leaves the live site the next time you publish.
+**Delete** asks first, then moves the file to the Trash (the Recycle Bin on Windows). Any folders under `src/routes/api/` that it leaves empty are deleted. Undo and an ordinary saved version can’t bring the endpoint back, but you can put the file back from the Trash. The endpoint stops answering in the preview, and leaves the live site the next time you publish.
 
 If Studio stops before you save an endpoint, your edits are offered again when you open it.
 

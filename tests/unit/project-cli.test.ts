@@ -804,7 +804,7 @@ describe('project CLI: review fixes', () => {
     writeFileSync(manifest, JSON.stringify({ ...JSON.parse(readFileSync(manifest, 'utf8')), editingMode: 'content' }, null, 2));
     const r = await cli(['undo', '--project', dir, '--apply', '--json']);
     expect(r.code).toBe(EXIT.REFUSED);
-    expect(r.env).toMatchObject({ error: { code: 'REFUSED', message: expect.stringContaining('Content mode') } });
+    expect(r.env).toMatchObject({ error: { code: 'REFUSED', message: expect.stringContaining('The design was locked') } });
     expect((await readHistory(dir)).entries).toHaveLength(1);
   });
 

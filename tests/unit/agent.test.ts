@@ -2872,7 +2872,7 @@ describe('Make it my own (#3478)', () => {
     });
     expect(
       (await locked.orch.send('Make it mine', { ...ctx, pageId: locked.session.state.site.homePageId, ...rebuildContext(hero) })).message
-    ).toContain('Content mode is on');
+    ).toContain('The design is locked');
     expect(locked.adapter.requests).toHaveLength(0);
   });
 

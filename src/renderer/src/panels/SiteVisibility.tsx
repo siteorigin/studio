@@ -5,6 +5,7 @@ import {
   HOLDING_DEFAULTS,
   HOLDING_MESSAGE_MAX,
   HOLDING_TITLE_MAX,
+  CLOUDFLARE_EARLIER_DEPLOYMENTS,
   hashSitePassword,
   maintenanceSignalNote,
   ownHoldingText,
@@ -163,6 +164,8 @@ type Props = {
   readOnly?: boolean;
   /** How many pages and collections ask for the password (#5515): while Public, the password is set here for them. */
   protectedCount?: number;
+  /** A password is set, whose record this editor isn't sent: a live session's guest's (ProjectSnapshot.sitePasswordSet). */
+  passwordSet?: boolean;
 };
 
 /**
@@ -171,7 +174,8 @@ type Props = {
  * site or an intranet (Public's), or the holding modes' own while held (visibilityNoindex). Hiding from search engines asks; it never restricts who can open the site, and the section says
  * so. While the site is held, the switch is the holding modes' own, on by default; Public's is kept for its return.
  */
-export function SiteVisibilityFields({ site, onChange, opening, readOnly, protectedCount = 0 }: Props) {
+export function SiteVisibilityFields({ site, onChange, opening, readOnly, protectedCount = 0, passwordSet = false }: Props) {
+  const isSet = passwordSet || sitePassword(site) !== null;
   const mode = siteVisibility(site);
   // The mode whose page the title and message write: the holding page, or the lock page while Password protected.
   const held = shownPageMode(site);
@@ -212,7 +216,7 @@ export function SiteVisibilityFields({ site, onChange, opening, readOnly, protec
             Password protected pages
           </div>
           <SitePasswordField
-            isSet={sitePassword(site) !== null}
+            isSet={isSet}
             node={site.deployTarget === 'node'}
             pages
             onChange={onChange}
@@ -222,8 +226,8 @@ export function SiteVisibilityFields({ site, onChange, opening, readOnly, protec
           <div className="field-hint" data-testid="site-page-password-note">
             {protectedCount === 1 ? 'One page or collection asks' : `${protectedCount} pages and collections ask`} for this password.{' '}
             {site.deployTarget === 'node'
-              ? 'Exported as a Node.js server, the website asks for it before it sends them; the rest of the site stays open.'
-              : 'Published to Cloudflare Pages, or exported for Cloudflare Pages and uploaded there, the website’s _worker.js asks for it at their addresses; the rest of the site stays open. Anywhere else a static website is plain files that can’t check a password, so they stay open to anyone with their address.'}
+              ? 'Exported as a Node.js server, the website asks for it before it sends them; the rest of the site stays open. Published from SiteOrigin Studio to any host, they stay open to anyone with their address.'
+              : `Published to Cloudflare Pages, or exported for Cloudflare Pages and uploaded there, the website’s _worker.js asks for it at their addresses; the rest of the site stays open. ${CLOUDFLARE_EARLIER_DEPLOYMENTS} Anywhere else a static website is plain files that can’t check a password, so they stay open to anyone with their address.`}
           </div>
         </div>
       )}
@@ -234,7 +238,7 @@ export function SiteVisibilityFields({ site, onChange, opening, readOnly, protec
           </div>
           {locked && (
             <SitePasswordField
-              isSet={sitePassword(site) !== null}
+              isSet={isSet}
               node={site.deployTarget === 'node'}
               onChange={onChange}
               opening={opening}

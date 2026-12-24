@@ -104,7 +104,7 @@ For a custom index design, include a list of the page’s entries to show the co
 
 You can keep a list up to date from posts or another collection with Developer mode off and without code. If the site has no collection, [create one](help:editing.collections#create) first.
 
-- To connect an existing list such as a team grid, open its list in the **Inspector** under **Content**. Under **Show** followed by the list name and **from**, choose **A collection**. Select the **Collection** and match each item field to an entry field. Match all required fields. A required text can only take the entry's title or slug, so for testimonials put the quote in the title or design a repeating entry instead. Choose **Its own items** to return to editing the list by hand.
+- To connect an existing list such as a team grid, open its list in the **Inspector** under **Content**. Under **Show** followed by the list name and **from**, choose **A collection**. Select the **Collection** and match each item field to an entry field. Match all required fields. A required text takes the entry's title or slug, or a field with [**Required**](help:content.fields#add-field) ticked. The **Quote** of a ready-made **Testimonials** collection is one. Choose **Its own items** to return to editing the list by hand.
 - To design a repeating entry, open **Insert** and choose the list named after the collection, such as **Posts list**. Design one entry. With the list selected, open **Entries** in the **Inspector**. To select it again later, look in **Layers** for **Repeated items** unless you renamed it.
 
 Choose **Add a filter** for a tag, category, date or other entry field. For an issue in reading order, filter on the issue tag, set **Sort entries by** to **Publication date** and choose **Earliest first** under **Sort direction**. Choose **Latest first** to reverse the order. **Show at most** limits the number of entries.
@@ -117,7 +117,7 @@ For a specific article on a page, use **Insert** to add Foundation’s **Feature
 
 In a Foundation **Posts** section, **Featured first** highlights whichever entry is first. It has no sticky post setting.
 
-To put an entry first on the collection index, open **Content**, choose the collection and use **Move to first** on that entry. In **Pages**, open the collection’s **Index settings**, then **Entries**. Choose **Collection order** under **Sort entries by**. This changes the order across the whole index. Other lists that use collection order will reflect the move too. It also stops new posts from appearing first: each one goes to the end of the order until you move it. To return to newest first, choose **Reset to date order** in the collection's options.
+To put an entry first on the collection index, open **Content**, choose the collection and use **Move to first** on that entry. In **Pages**, open the collection’s **Index settings**, then **Entries**. Choose **Collection order** under **Sort entries by**. This changes the order across the whole index. Other lists that use collection order will reflect the move too. A new post then joins the order by its date, so it goes second, below the entry you moved to first and above the rest. To return to newest first, choose **Reset to date order** in the collection's options.
 
 ## Change the featured image of a post {#picture}
 

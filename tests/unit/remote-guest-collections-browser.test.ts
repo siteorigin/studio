@@ -155,9 +155,9 @@ describe.skipIf(!browserInstalled)('the Pages sidebar’s collections for a live
   const templates = async () =>
     Promise.all((await page.locator('[data-testid^="edit-template-"]').all()).map((b) => b.getAttribute('aria-label')));
   const STOREFRONT_NOTE =
-    'The storefront’s templates are part of the site’s design. Content mode protects the site’s design: unlock design editing to change it.';
+    'The storefront’s templates are part of the site’s design. The design is locked: unlock design editing to change it.';
   const CONTENT_NOTE =
-    'Collection layouts and settings are part of the site’s design. Content mode protects the site’s design: unlock design editing to change it.';
+    'Collection layouts and settings are part of the site’s design. The design is locked: unlock design editing to change it.';
 
   it.each(['collaborator', 'viewer', 'copy-editor'] as const)('offers a %s no layout or settings, and says why', async (role) => {
     await load(role);
@@ -216,7 +216,7 @@ describe.skipIf(!browserInstalled)('the Pages sidebar’s collections for a live
     await page.evaluate("window.__openLayout('news')");
     expect(await page.evaluate('window.__templateMode()')).toBeNull();
     expect(await page.evaluate('window.__toasts()')).toEqual([
-      'A collection’s layout is part of the site’s design. Content mode protects the site’s design: unlock design editing to change it.'
+      'A collection’s layout is part of the site’s design. The design is locked: unlock design editing to change it.'
     ]);
     await page.evaluate("window.__setEditingMode('full')");
     await page.getByRole('button', { name: 'Entry layout for News' }).waitFor();

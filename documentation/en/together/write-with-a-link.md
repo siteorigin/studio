@@ -62,22 +62,22 @@ To remove a photo you have used, take it out of the article first, or choose **P
 
 ## What happened to the work you sent {#status}
 
-- **Queued for owner**: it is waiting for the owner to open their project. It is kept for 30 days.
+- **Queued for owner**: it is waiting for the owner to open their project. It is kept for 30 days. In the last 7, ask the owner to open the project before the day shown.
 - **Received in Studio**: the owner’s project has it. They still need to review it.
 - **Changes requested**: read the note, edit your draft and send it again.
 - **Approved**: it goes live when the owner next publishes the site.
 - **Declined**: it won’t be used. Any reason they gave is shown below it.
 - **Sending** or **Waiting to send**: it is on its way, and is tried again by itself. The line under it says why it is waiting: you may be offline, or the mailbox may be busy or full. Check your internet connection, or choose **Try again now**.
 - **Not sent**: the mailbox refused it, and the reason is shown. Fix what it says and send again.
-- **Not confirmed**: your link ended before the mailbox confirmed it had your work. Ask the owner whether it arrived.
-- **Left the mailbox**: the 30 days are over and this page can’t tell whether the owner collected it. Ask them.
-- **Expired uncollected**: the owner didn’t open the project in time. Tell them, then send it again. If the link has ended, ask them for a fresh one.
+- **Not confirmed**: your link ended before the mailbox confirmed it had your work. Ask the owner whether it arrived. If it didn’t, ask for a new link and copy your draft into it.
+- **Left the mailbox**: the 30 days are over and this page can’t tell whether the owner collected it. Ask them. If they don’t have it, ask for a new link and copy your draft into it.
+- **Expired uncollected**: the owner didn’t open the project in time. Tell them, then send the draft again. You don’t have to change it first. If the link has ended, ask for a new one and copy your draft into it.
 
-## Download encrypted copy: what the file is for {#encrypted-copy}
+## Keep a copy of what you wrote {#encrypted-copy}
 
-Each thing you sent has **Download encrypted copy** under it. The button stands out when the mailbox will delete your work within 7 days, or when the owner may not have received it.
+What you wrote stays on the page after you send it, and after the link ends. To keep a copy, select the text and copy it into another document.
 
-The file is locked so that only the owner’s project could unlock it. You can’t read it yourself. Studio has no command for opening one, so don’t rely on it as your only copy. Keep the text of long pieces in another document too, and send that to the owner if your work didn’t arrive.
+The page keeps your work only in the browser you wrote it in. Clearing that browser’s data removes it, so keep the text of long pieces in another document too, and send that to the owner if your work didn’t arrive.
 
 ## If you are the Editor {#editor}
 

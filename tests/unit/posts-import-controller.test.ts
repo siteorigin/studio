@@ -1421,6 +1421,36 @@ describe('importing a WordPress export again (#1519)', { timeout: 60_000 }, () =
     expect(c.snapshot()!.history.undoLabel).toBe('Import a post, and update 3 posts and a page');
   });
 
+  it('refuses an import the locked design can’t take in place of its review, and still updates what is here', async () => {
+    const c = await open();
+    const dir = await exportFolder();
+    const file = join(dir, 'export.xml');
+    const key = () => c.snapshot()!.workspaceKey;
+    const lock = async (mode: 'content' | 'full') => expect(await c.setEditingMode(key(), mode)).toMatchObject({ ok: true });
+
+    await lock('content');
+    const refused = await c.reviewPostImport('wordpress', key(), null, file);
+    expect(refused).toEqual({ ok: false, message: expect.stringContaining('The design is locked') });
+    // Nothing came of it: a project with no posts yet still has no collection for them.
+    expect(c.snapshot()!.state.collections.posts).toBeUndefined();
+
+    await lock('full');
+    const first = await review(c, file);
+    expect(await c.commitPostImport(first.id, key(), false)).toMatchObject({ ok: true, imported: 3 });
+    writeFileSync(
+      join(dir, 'later.xml'),
+      readFileSync(file, 'utf8').replace(
+        '<title><![CDATA[Winter workshop &amp; tasting]]></title>',
+        '<title><![CDATA[Winter workshop, revised]]></title>'
+      )
+    );
+    await lock('content');
+    const again = await review(c, join(dir, 'later.xml'));
+    expect(again).toMatchObject({ existing: 3, update: { posts: 3, problems: [] } });
+    expect(await c.commitPostImport(again.id, key(), false, 'update')).toMatchObject({ ok: true, updated: 3 });
+    expect(posts(c).map((e) => e.title)).toContain('Winter workshop, revised');
+  });
+
   it('imports with the posts already here skipped when only updating them is stopped', async () => {
     const c = await open();
     const dir = await exportFolder();

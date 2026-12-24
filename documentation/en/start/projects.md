@@ -93,7 +93,7 @@ This name shows in Studio only: in your recent projects, the toolbar and the win
 
 Open the project’s menu and choose **Duplicate project…**. Then choose what to make:
 
-- **An exact working copy**: everything as it is now, including the business details, settings, brief and tasks. Use it to try a big change. Undo steps, saved versions, notes, AI chats and the host you publish to stay with the original. The tasks are copied.
+- **An exact working copy**: everything as it is now, including the business details, settings, brief and tasks. Use it to try a big change. Undo steps, saved versions, notes, AI chats, private files such as `.env` and the host you publish to stay with the original. The tasks are copied.
 - **A new site from this one**: the same pages, designs and styles for another client. The site takes the copy’s name. Its public URL, business details, analytics, verification, redirects, form destinations, brief and tasks start empty.
 
 Give the copy a name, choose its folder, and choose **Duplicate**. Afterward choose **Open copy**, or **Keep editing here** to stay in the original.

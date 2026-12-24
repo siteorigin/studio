@@ -190,11 +190,11 @@ describe('a whole-site AI request in Content mode', () => {
     expect(names).toEqual(expect.arrayContaining(['apply_operations', 'update_page_seo', 'upsert_collection_entry', 'search_assets']));
     expect(offeredOperations(req.tools)).toEqual(CONTENT_OPERATIONS);
     // The rule outranks the request, its scope and the brief, and says how the owner turns it off.
-    expect(req.system).toMatch(/Content mode is on: the site’s owner has protected its design/);
+    expect(req.system).toMatch(/The design is locked: the site’s owner has turned on Lock design/);
     expect(req.system).toMatch(/whatever the request, its scope or the project brief says/);
     expect(req.system).toMatch(/offer a content-only alternative/);
     expect(req.system).toMatch(/unlock design editing in the editor/);
-    expect(req.system.indexOf('Content mode is on')).toBeLessThan(req.system.indexOf('Client: Ana'));
+    expect(req.system.indexOf('The design is locked')).toBeLessThan(req.system.indexOf('Client: Ana'));
   });
 
   it('keeps every tool and operation of a project in full editing', async () => {
@@ -210,7 +210,7 @@ describe('a whole-site AI request in Content mode', () => {
     const req = adapter.requests[0];
     expect(req.tools.map((t) => t.name)).toEqual(expect.arrayContaining(['update_site_brand', 'upsert_page_with_sections']));
     expect(offeredOperations(req.tools)).toEqual(expect.arrayContaining(['theme.apply', 'token.set', 'node.remove']));
-    expect(req.system).not.toMatch(/Content mode is on/);
+    expect(req.system).not.toMatch(/The design is locked/);
   });
 
   it('gives a small model the content operations its withheld page tool would otherwise have made', async () => {
@@ -241,7 +241,7 @@ describe('a whole-site AI request in Content mode', () => {
       ['c6', 'create_endpoint', () => ({ route: '/api/lead', language: 'ts' })]
     ];
     const turns: Turn[] = attempts.map(([id, name, args]) => () => [call(id, name, args())]);
-    const { session, adapter, run } = await setup([...turns, () => finish('The design is protected in Content mode.')]);
+    const { session, adapter, run } = await setup([...turns, () => finish('The design is locked.')]);
     cta = placed(session.state, 'foundation.cta.banner');
     const before = structuredClone(session.state);
     const revision = session.revision;
@@ -250,7 +250,7 @@ describe('a whole-site AI request in Content mode', () => {
       const r = resultOf(adapter.requests[i + 1], id);
       expect(r.isError, id).toBe(true);
       expect(r.text, id).toMatch(/SCOPE_MISMATCH/);
-      expect(r.text, id).toMatch(/Content mode/);
+      expect(r.text, id).toMatch(/has locked/);
     }
     // Nothing in any of them is content, so the model is told not to try again; a tool is named in its refusal.
     for (const [i, [id]] of attempts.entries()) expect(resultOf(adapter.requests[i + 1], id).text, id).toMatch(/"recoverable":false/);
@@ -308,7 +308,7 @@ describe('a whole-site AI request in Content mode', () => {
     cta = placed(session.state, 'foundation.cta.banner');
     await run('Change the heading, make the brand color darker and add a pricing page');
     expect(resultOf(adapter.requests[1], 'r1').isError).toBe(false);
-    for (const [i, id] of ['r2', 'r3'].entries()) expect(resultOf(adapter.requests[i + 2], id).text).toMatch(/Content mode/);
+    for (const [i, id] of ['r2', 'r3'].entries()) expect(resultOf(adapter.requests[i + 2], id).text).toMatch(/has locked/);
     // The second ask for the same refused change ends the run: its copy kept and checked, never rolled back as a
     // failing step, the refused page never owed, and the author told why.
     expect(adapter.requests).toHaveLength(4);
@@ -316,7 +316,7 @@ describe('a whole-site AI request in Content mode', () => {
     expect(Object.values(session.state.pages).some((p) => p.route === '/pricing/')).toBe(false);
     expect(session.historyInfo().undoLabel).toBeTruthy();
     const result = JSON.stringify([...events].reverse().find((e) => e.kind === 'message' && e.message?.result)?.message?.result);
-    expect(result).toMatch(/design is protected in Content mode/);
+    expect(result).toMatch(/design is locked/);
     expect(result).toMatch(/unlock design editing/);
     expect(result).not.toMatch(/Stopped because the same step failed/);
     expect(result).not.toMatch(/Pricing/);
@@ -335,7 +335,7 @@ describe('a whole-site AI request in Content mode', () => {
           ['p2', 'apply_operations', { expectedRevision: 0, operations: [{ type: 'page.create', title: 'Pricing', route: '/pricing/' }] }]
         )
       ],
-      () => finish('Changed the heading. A new page is a design change, which Content mode protects.')
+      () => finish('Changed the heading. A new page is a design change, which the lock keeps out.')
     ]);
     cta = placed(session.state, 'foundation.cta.banner');
     await run('Change the heading and add a pricing page');
@@ -374,7 +374,7 @@ describe('a whole-site AI request in Content mode', () => {
     expect(offeredOperations(adapter.requests[0].tools)).toEqual(CONTENT_OPERATIONS);
     const r = resultOf(adapter.requests[1], 's1');
     expect(r.isError).toBe(true);
-    expect(r.text).toMatch(/Content mode/);
+    expect(r.text).toMatch(/has locked/);
     expect(session.revision).toBe(revision);
   });
 
@@ -444,7 +444,7 @@ describe('an AI run’s endpoint files in Content mode', () => {
       { path: 'src/routes/api/lead/+server.ts', expected: null, next: 'export const POST = () => new Response("ok");' }
     ]);
     expect(r.ok).toBe(false);
-    expect(!r.ok && r.message).toMatch(/Content mode/);
+    expect(!r.ok && r.message).toMatch(/The design is locked/);
     expect(existsSync(join(dir, 'src/routes/api/lead/+server.ts'))).toBe(false);
   });
 

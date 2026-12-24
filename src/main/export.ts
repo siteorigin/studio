@@ -2089,16 +2089,17 @@ export function locationKeptNote(located: string[]): string | undefined {
  * folder only once `beforeCommit` allows. Anything someone else puts in `dest` is never removed. With `move`, `from`
  * is the caller's to give up (a staging folder): it is moved there when it is on the same disk, and copied otherwise.
  * Once `stopped` says so, a copy under way copies nothing more (#1891); `beforeMove` runs at the very last moment, just
- * before the move into `dest` (replaceEmptyFolder), and may still call it off.
+ * before the move into `dest` (replaceEmptyFolder), and may still call it off. `tmp` is the private folder's name, when
+ * the caller keeps a record of it (ExportLeftovers).
  */
 export async function publishFolder(
   from: string,
   dest: string,
   beforeCommit?: () => Promise<void>,
-  opts: { move?: boolean; stopped?: () => boolean; beforeMove?: () => void } = {}
+  opts: { move?: boolean; stopped?: () => boolean; beforeMove?: () => void; tmp?: string } = {}
 ) {
   await fs.mkdir(dest);
-  const tmp = `${dest}.${randomUUID()}.tmp`;
+  const tmp = opts.tmp ?? `${dest}.${randomUUID()}.tmp`;
   try {
     // Only a folder that holds nothing but folders and files no other name shares is moved: then the result is the copy's.
     const moved =
@@ -4795,8 +4796,8 @@ export function notFoundHostNote(base: string, sections: string[] = [], rootFile
 }
 
 /**
- * How a website goes onto cPanel hosting (#2643): its files into the document root (or the site's sub-folder there),
- * .htaccess with them, and nothing left that Apache serves ahead of its home page.
+ * How a website goes onto cPanel hosting (#2643): its files into the document root (or the site's sub-folder there) and
+ * .htaccess with them, which opens its home page ahead of an old index.php (generateHtaccess).
  */
 function cpanelNote(base: string): string {
   let folder = base;
@@ -4808,7 +4809,7 @@ function cpanelNote(base: string): string {
   const into = base
     ? `the ${folder.slice(1)} folder of the domain’s document root (public_html${folder}/ for the account’s main domain)`
     : 'the domain’s document root, usually public_html';
-  return `On cPanel hosting, upload the website’s files (what is inside the exported folder or ZIP file, not the folder itself) into ${into}. Its .htaccess is hidden: in cPanel’s File Manager, turn on Show Hidden Files (under Settings) so it goes too. If that folder already has an .htaccess, keep the lines cPanel added to it (Directory Privacy, the PHP version) and replace the rest, such as an old WordPress site’s rewrite rules, with this one’s. Remove an old index.php there (left by a WordPress site, say), since Apache serves it ahead of index.html. Keep the .well-known and cgi-bin folders, which the host uses.`;
+  return `On cPanel hosting, upload the website’s files (what is inside the exported folder or ZIP file, not the folder itself) into ${into}. Its .htaccess is hidden: in cPanel’s File Manager, turn on Show Hidden Files (under Settings) so it goes too. If that folder already has an .htaccess, keep the lines cPanel added to it (Directory Privacy, the PHP version) and replace the rest, such as an old WordPress site’s rewrite rules, with this one’s. An old index.php there (left by a WordPress site, say) can stay: this .htaccess opens index.html ahead of it. Keep the .well-known and cgi-bin folders, which the host uses.`;
 }
 
 /** The files at the top of a built website that are read only at the root of what the host publishes, or of the domain (#2291). */

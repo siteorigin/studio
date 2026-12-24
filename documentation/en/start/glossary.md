@@ -85,7 +85,7 @@ aliases:
 - **Relay**: the service that passes a live session between the people in it.
 - **Viewer**, **Copy editor** and **Collaborator**: what a guest in a live session may do. [Live roles](help:together.live-roles).
 - **Author** and **Client**: names in **View as**. Author is your own editor. Client is what someone sees when the design is locked.
-- **Content mode**: a project whose design is locked, so only its words, pictures, search details and entries can change.
+- **Locked design**: a project setting that lets only words, pictures, search details and entries change.
 - **Handover**: giving the editable project to its owner.
 
 ## Words you may meet in Developer mode {#code-words}

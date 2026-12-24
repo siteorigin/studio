@@ -17,6 +17,9 @@ import {
   formLimitNote,
   formRefusesUnchoosable,
   formUnchoosable,
+  formUnsendable,
+  UNCHOOSABLE_SOURCE,
+  UNSTATED_SOURCE,
   hintsEveryField,
   offersFormChoices
 } from '@shared/form-contract';
@@ -331,6 +334,40 @@ describe('editing a form’s questions', () => {
     expect(formRefusesUnchoosable(contactForm)).toBe(true);
   });
 
+  it('warns about a checkbox with no label where the form refuses to send for it', () => {
+    const refusing = {
+      ...contactForm,
+      source: contactForm.source!.replace(UNCHOOSABLE_SOURCE, `${UNCHOOSABLE_SOURCE}\n${UNSTATED_SOURCE}`)
+    } as ComponentDefinition;
+    const fields = [
+      { id: 'f1', label: 'Name', name: 'name', type: 'text' },
+      { id: 'f2', label: '  ', name: 'agree', type: 'checkbox' }
+    ];
+    const { s, nodeId, defId } = withForm(fields, refusing);
+    const found = (state: ProjectState) => validateState(state).filter((d) => d.code === 'FORM_CHECKBOX_LABEL');
+    expect(found(s)).toEqual([
+      expect.objectContaining({
+        severity: 'warning',
+        nodeId,
+        site: `${nodeId}|fields|f2`,
+        message: expect.stringContaining('a checkbox in the contact form has no label, so visitors cannot send the form.')
+      })
+    ]);
+    const props = (home(s).nodes[nodeId] as InstanceNode).props;
+    expect(formUnsendable(s.components[defId], props, s.site)).toBe('a checkbox has no label');
+    const stated = edit(s, nodeId, { type: 'instance.setProp', itemId: 'f2', field: 'label', value: 'I agree to be contacted' });
+    expect(found(stated)).toEqual([]);
+    // A copy made unique keeps the code, so it refuses and is warned about the same.
+    const copied = applyOperations(s, [
+      { type: 'component.makeUnique', owner: owner(s), nodeId, name: 'Enquiry form' } as EditOperation
+    ]).state;
+    const copy = copied.components[(home(copied).nodes[nodeId] as InstanceNode).definitionId];
+    expect(copy.componentId).not.toBe('contact.form');
+    expect(found(copied).map((d) => d.site)).toEqual([`${nodeId}|fields|f2`]);
+    // A form that sends all the same is not stopped by it.
+    expect(formUnsendable(contactForm, props, s.site)).toBeUndefined();
+  });
+
   it('leaves a placeholder its field’s type never shows out of the page’s words, so Find and Replace cannot reach it', () => {
     const { s, nodeId } = withForm([
       { id: 'f1', label: 'Copy', name: 'copy', type: 'text', required: false, placeholder: 'Zanzibar quill' }
@@ -561,6 +598,23 @@ describe('editing a form’s questions', () => {
       value: ['Kitchen']
     });
     expect(validateState(next).filter((d) => d.code === 'FORM_NO_CHOICES')).toEqual([]);
+  });
+
+  it('warns the same of a form made unique while its code refuses to send for a question with no choices', () => {
+    const fields = [{ id: 'f1', label: 'Suite', name: 'suite', type: 'select' }];
+    const found = (def?: ComponentDefinition) => {
+      const { s, nodeId } = withForm(fields, def);
+      const { state } = applyOperations(s, [
+        { type: 'component.makeUnique', owner: owner(s), nodeId, name: 'Enquiry form' } as EditOperation
+      ]);
+      expect(state.components[(home(state).nodes[nodeId] as InstanceNode).definitionId].componentId).not.toBe('contact.form');
+      return validateState(state)
+        .filter((d) => d.code === 'FORM_NO_CHOICES')
+        .map((d) => [d.site === `${nodeId}|fields|f1`, d.message]);
+    };
+    expect(found()).toEqual([[true, expect.stringContaining('so visitors cannot send the form. Add its choices, or change its type.')]]);
+    // Code that sends all the same is its author's to check.
+    expect(found({ ...contactForm, source: contactForm.source!.replace(UNCHOOSABLE_SOURCE, '') })).toEqual([]);
   });
 
   it('leaves a hidden field’s label and value out of the page’s words, and a dropdown’s placeholder in them (issue #1337)', () => {

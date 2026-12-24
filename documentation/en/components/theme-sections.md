@@ -45,7 +45,7 @@ Select the section and choose **Make it my own…** from its menu in the **Inspe
 
 The AI builds a design in **Your components**, once it shows at phone and desktop widths. Nothing on your pages changes yet. In the chat, **Compare with the original** shows the two together, and **Switch placements…** [puts yours in place](help:components.theme-sections#switch). One Undo takes the new design back.
 
-It is offered only while AI features are on, and only for whole theme sections written in code. It isn't available in Content mode, in a read-only project or to a guest in a live session. Some sections can't be rebuilt, and the item says why. These include the header and footer, store sections, forms, lists of posts or pages, and video and audio players. The same goes for sections that depend on their code, such as Foundation's FAQ, site search and logo strip, and for blocks that go inside a section. A section that hasn't been checked for this yet says so.
+It is offered only while AI features are on, and only for whole theme sections written in code. It isn't available while the design is locked, in a read-only project or to a guest in a live session. Some sections can't be rebuilt, and the item says why. These include the header and footer, store sections, forms, lists of posts or pages, and video and audio players. The same goes for sections that depend on their code, such as Foundation's FAQ, site search and logo strip, and for blocks that go inside a section. A section that hasn't been checked for this yet says so.
 
 ## Switch pages over to your version {#switch}
 
@@ -53,7 +53,7 @@ Once you have your own version of a theme component, select one of the original'
 
 Every placement is listed with what it keeps and what it would drop. Tick the ones to switch, or choose **Switch everywhere** to tick them all. If some can't switch, that button reads **Choose every one that can switch**. If you have several versions, pick one under **Your design**. Then confirm. If content would be lost, the button says how many fields.
 
-The section stays where it is, and one Undo switches them all back. Placements you don't tick keep the theme's design, and the original stays available. In Content mode this is unavailable, since it changes the site's design.
+The section stays where it is, and one Undo switches them all back. Placements you don't tick keep the theme's design, and the original stays available. While the design is locked this is unavailable, since it changes the site's design.
 
 ## Compare your version with the theme's original {#compare}
 

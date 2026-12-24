@@ -599,7 +599,7 @@ describe('converting in Assets', () => {
         expected: { file: hero.file, hash: hero.hash },
         opening: c.snapshot()!.workspaceKey
       })
-    ).toEqual({ ok: false, message: expect.stringMatching(/^Converting an image changes how it looks\. Content mode protects/) });
+    ).toEqual({ ok: false, message: expect.stringMatching(/^Converting an image changes how it looks\. The design is locked/) });
     expect((await c.setEditingMode(c.snapshot()!.workspaceKey, 'full')).ok).toBe(true);
     expect(s.state.assets.assets[HERO]).toEqual(hero);
   }, 60_000);

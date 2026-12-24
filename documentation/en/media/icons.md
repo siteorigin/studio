@@ -22,7 +22,7 @@ Select the icon or the item, open **Content** in the **Inspector** and choose th
 1. Type what the icon should show in **Search icons**, such as "phone", "team" or "delivery".
 2. Choose an icon. Enter picks the first result.
 
-The arrow keys move through the icons, and Esc closes the list without a change. Icons can't be changed in [Content mode](help:together.content-mode#blocked).
+The arrow keys move through the icons, and Esc closes the list without a change. Icons can't be changed while the [design is locked](help:together.content-mode#blocked).
 
 Icons take the color of the text around them. To change the size or color of an icon you added, use **Style**. See [the element reference](help:design.elements).
 

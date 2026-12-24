@@ -175,4 +175,13 @@ describe('the project’s blog for an import (#4200)', () => {
     expect(importBlogId(starter)).toBe('posts');
     expect(importDestination(starter, null)).toEqual({ collectionId: null, pages: true });
   });
+
+  it('says what the locked design leaves out of an export or folder before one is chosen, and nothing of a spreadsheet', () => {
+    const lock = (s: typeof starter) => ({ ...s, manifest: { ...s.manifest, editingMode: 'content' as const } });
+    expect(importOffer(starter, { collectionId: null, pages: true }).note).toBeNull();
+    const offer = importOffer(lock(starter), { collectionId: null, pages: true });
+    expect(offer).toMatchObject({ formats: ['wordpress', 'markdown', 'static-site'], refused: false });
+    expect(offer.note).toContain('The design is locked');
+    expect(importOffer(lock(starter), { collectionId: null }).note).toBe(offer.note);
+  });
 });

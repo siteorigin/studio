@@ -163,7 +163,7 @@ export function SiteSettingsPanel() {
         {locked && (
           <p className="ssg-note">
             <Lock aria-hidden="true" />
-            Content mode locks the website’s own settings.
+            The design is locked, and the website’s own settings with it.
           </p>
         )}
       </nav>

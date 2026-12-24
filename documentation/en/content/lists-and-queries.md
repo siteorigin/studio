@@ -18,7 +18,7 @@ A list of entries updates itself. You choose the collection and the rules, and t
 ## Which kind of list to use {#which-list}
 
 - **A ready-made posts section**: in Foundation, **Posts** shows several entries and **Featured post** shows one. They are the quickest choice for articles, with a collection, a category, a tag and a number to show.
-- **A section connected to a collection**: a team grid, a set of testimonials or another section with repeating items. It has filters, sorting and a match for each part of an item. A required text in an item, such as the words of a testimonial, can only take the entry's title or slug. If that does not suit your entries, design a list instead.
+- **A section connected to a collection**: a team grid, a set of testimonials or another section with repeating items. It has filters, sorting and a match for each part of an item. A required text in an item, such as the words of a testimonial, can take the entry's title or slug, or a field with [**Required**](help:content.fields#add-field) ticked in the collection's settings.
 - **A list you design**: from **Insert**, such as **Projects list**. You design one entry and it repeats. It has the same filters and sorting.
 - **The collection's index page**: Studio makes it for you. Change it in [Index settings](help:content.archives-and-feeds).
 
@@ -39,7 +39,7 @@ Use this to show your newest blog posts on the home page, or on any other page. 
 
 The words and pictures belong to the entries. Select a part of a card, and the **Inspector** lists the entries shown. Choose one to open and change it.
 
-The section follows the collection's order, which is newest first unless you [set your own](help:content.manage-entries#order). Once you do, new posts go to the end of it, so move each one up or choose **Reset to date order**.
+The section follows the collection's order, which is newest first unless you [set your own](help:content.manage-entries#order). Once you do, a new post joins it by date, below any older post you moved to first. **Reset to date order** puts the newest first again.
 
 ## Filter a list by field, category or date {#filters}
 
@@ -109,7 +109,7 @@ Select the list and read the line at the top of its settings. It gives the reaso
 - **Shows nothing: Show at most is 0**: raise the limit.
 - Its only match is the entry whose page it is on: untick **Leave out the entry whose page it is on**.
 - A field it filters or sorts by is gone: choose another field.
-- A required part of each item has no match: choose **Title** for a required text under the title that names the item, such as **Each person shows**. A text field you added is not offered there, because an entry can leave it empty.
+- A required part of each item has no match: choose **Title** for a required text under the title that names the item, such as **Each person shows**. A field you added is offered there once you tick [**Required**](help:content.fields#add-field) for it, because an entry can leave any other field empty.
 
 In a **Featured post** section, check **Pinned entry**. The section stays empty if the pinned entry is a draft, is scheduled, was deleted or belongs to another collection. It is also empty on the pinned entry's own page. Both posts sections also need **A page for each entry** in the collection's settings.
 

@@ -20,7 +20,7 @@ Read the note in the dialog, because it depends on what you selected:
 - **A group you built from elements**: each placement keeps its own text, images and buttons.
 - **A theme section that you filled in**, such as a call to action: its text, items, design and styles become part of the component and are the same in every placement. Change them with **Edit everywhere**, or use **Make unique…** on one placement.
 
-**Create component…** is missing for the shared header and footer, for a part inside a placed component, for a list, and for a placement with nothing in its slots. A theme section that has no slots, such as a call to action, is the exception. For a block, such as a card, group it into a container and use that. It is also missing in Content mode and while the project is read-only.
+**Create component…** is missing for the shared header and footer, for a part inside a placed component, for a list, and for a placement with nothing in its slots. A theme section that has no slots, such as a call to action, is the exception. For a block, such as a card, group it into a container and use that. It is also missing while the design is locked and while the project is read-only.
 
 ## Start a new component from a blank design {#blank}
 

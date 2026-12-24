@@ -29,6 +29,7 @@ const actions = (): AppMenuActions & {
     command: vi.fn(),
     openRecent: vi.fn(),
     history: () => () => undefined,
+    edit: () => () => undefined,
     view: (action: ViewMenuAction) => () => viewClick(action),
     viewClick,
     pastePlain: () => undefined,
@@ -425,6 +426,27 @@ describe('the application menu (#810)', () => {
       [{ packaged: false, automated: true, developerMode: true }, true]
     ] as const;
     for (const [launch, developer] of cases) expect(offersDeveloperItems(launch), JSON.stringify(launch)).toBe(developer);
+  });
+
+  it('runs Cut, Copy, Paste and Delete through the app, which knows what is selected, with their keys shown', () => {
+    for (const p of ['darwin', 'win32', 'linux'] as const) {
+      const ran: string[] = [];
+      const items = menu(p, 'Edit', false, { ...actions(), edit: (action) => () => void ran.push(action) })!;
+      const found = ['cut', 'copy', 'paste', 'delete'].map((a) => items.find((i) => i.id === `edit-${a}`));
+      expect(
+        found.map((i) => [i?.label, i?.accelerator, i?.role]),
+        p
+      ).toEqual([
+        ['Cut', 'CommandOrControl+X', undefined],
+        ['Copy', 'CommandOrControl+C', undefined],
+        ['Paste', 'CommandOrControl+V', undefined],
+        ['Delete', undefined, undefined]
+      ]);
+      // Off macOS the page hears the keys itself: registered too, a press would run twice.
+      if (p !== 'darwin') expect(found.slice(0, 3).map((i) => i?.registerAccelerator)).toEqual([false, false, false]);
+      found.forEach(click);
+      expect(ran, p).toEqual(['cut', 'copy', 'paste', 'delete']);
+    }
   });
 
   it('routes Paste and Match Style on macOS through the app, so the Posts writer keeps Markdown marks as written (#2220)', () => {

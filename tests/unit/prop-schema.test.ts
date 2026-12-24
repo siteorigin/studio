@@ -7,11 +7,14 @@ import {
   addItemField,
   hiddenEdits,
   propertiesFromRows,
+  readdedFromRows,
   removeItemField,
   renameNote,
   renamesFromRows,
   retype,
+  rowsFromKept,
   rowsFromProperties,
+  rowsToKeep,
   schemaProblems,
   setItemField,
   itemFieldNote,
@@ -85,6 +88,77 @@ describe('property schema rows', () => {
     expect(renameNote(edited[2])).toContain('update the source to read d');
     expect(renameNote(rows[0])).toBeNull();
     expect(renamesFromRows(rowsFromProperties({ a: stored.heading }, false).map((r) => rename(r, 'z')))).toEqual([]);
+  });
+
+  it('knows a saved property taken out and added again under its name, and no other new one', () => {
+    const rows = rowsFromProperties(stored);
+    const added = (name: string): SchemaRow => ({ key: `new-${name}`, name, schema: { type: 'number', label: 'New', default: 0 } });
+    expect(readdedFromRows(rows, stored)).toEqual([]);
+    expect(readdedFromRows([rows[1], added(' heading '), added('other')], stored)).toEqual(['heading']);
+    // The saved one is still there under another name: its content moves with it, and the new one starts empty.
+    expect(readdedFromRows([rename(rows[0], 'title'), rows[1], added('heading')], stored)).toEqual([]);
+  });
+
+  it('keeps edited rows for a crash and takes them back as they were, each its own row', () => {
+    const rows = rowsFromProperties(stored);
+    const refused = { ...rows[1], drafts: { max: { text: 'lots', message: 'Most items must be a whole number from 0 to 1000.' } } };
+    const edited = [rename(rows[0], 'title'), refused];
+    const back = rowsFromKept(JSON.parse(JSON.stringify(rowsToKeep(edited))) as SchemaRow[], stored);
+    expect(propertiesFromRows(back)).toEqual(propertiesFromRows(edited));
+    expect(renamesFromRows(back)).toEqual([{ from: 'heading', to: 'title' }]);
+    expect(back.map((r) => r.key)).not.toEqual(edited.map((r) => r.key));
+    // The saved property it was renamed from has gone since: it is a new one now.
+    expect(renamesFromRows(rowsFromKept(rowsToKeep(edited), { cards }))).toEqual([]);
+  });
+
+  it('never keeps the default of a property named for a secret, nor one with sign-in details in an address', () => {
+    const secrets = {
+      apiKey: { type: 'string', label: 'Key', default: 'saved-value' },
+      feed: { type: 'string', label: 'Feed', default: '' },
+      rows: {
+        type: 'list',
+        label: 'Rows',
+        itemLabel: 'Row',
+        fields: { token: { type: 'string', label: 'Token', default: 'field-value' } },
+        default: [{ id: 'i_1', token: 'item-value' }]
+      }
+    };
+    const rows = rowsFromProperties(secrets);
+    const typed = rows.map((r) => {
+      if (r.name === 'apiKey') return { ...r, schema: { ...r.schema, default: 'typed-value' } };
+      if (r.name === 'feed') return { ...r, schema: { ...r.schema, default: 'https://ann:pw@example.com/feed' } };
+      return r;
+    });
+    const kept = JSON.stringify(rowsToKeep(typed));
+    expect(kept).not.toMatch(/typed-value|saved-value|ann:pw|field-value|item-value/);
+    expect(propertiesFromRows(rowsFromKept(JSON.parse(kept) as SchemaRow[], secrets))).toEqual(secrets);
+  });
+
+  it('never keeps what a list field named for a secret held once the field is removed, renamed or its items stay', () => {
+    const rows = {
+      type: 'list',
+      label: 'Rows',
+      itemLabel: 'Row',
+      fields: {
+        title: { type: 'string', label: 'Title', default: '' },
+        apiKey: { type: 'string', label: 'Key', default: 'field-value' }
+      },
+      default: [{ id: 'i_1', title: 'One', apiKey: 'item-value' }]
+    };
+    const [row] = rowsFromProperties({ rows });
+    const removed = removeItemField(row, 1);
+    const renamed = setItemField(row, 1, rename(row.fields![1], 'label'));
+    for (const edited of [removed, renamed]) {
+      const kept = JSON.stringify(rowsToKeep([edited]));
+      expect(kept).not.toMatch(/field-value|item-value/);
+      const back = propertiesFromRows(rowsFromKept(JSON.parse(kept) as SchemaRow[], { rows }));
+      expect(back).toEqual(propertiesFromRows([edited]));
+    }
+  });
+
+  it('keeps no address with sign-in details from any setting', () => {
+    const [row] = rowsFromProperties({ a: { type: 'string', label: 'A', description: 'https://ann:pw@example.com/', default: '' } });
+    expect(JSON.stringify(rowsToKeep([row]))).not.toContain('ann:pw');
   });
 
   it('carries the content of placements through an edited schema with a rename', () => {

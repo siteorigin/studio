@@ -252,6 +252,7 @@ export class SnapshotFeed {
       // Whose design the site holds (#5406): the editor names a forked branch's, wherever it is published or exported.
       ...(s.designOwner ? { designOwner: s.designOwner } : {}),
       ...(s.designUnknown ? { designUnknown: true as const } : {}),
+      ...(s.openedDesign ? { openedDesign: s.openedDesign } : {}),
       designPuts: s.designPuts,
       // Last: it comes and goes a moment after an edit (#4216), and the editor's copy adds a field it gets later at its
       // end, so both hold the fields in one order.

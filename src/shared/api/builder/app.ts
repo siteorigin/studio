@@ -6,6 +6,7 @@ import type { DictationStart, DictationStartOptions, DictationStatus, DictationT
 import type { AppDownload, DownloadResult, SavedFont, SavedPreviews } from '../../downloads';
 import type { HelpListAnswer, HelpReadAnswer, HelpSearchAnswer, HelpSearchRequest } from '../../help-docs/types';
 import type { EditorLocale } from '../../i18n/locales';
+import type { EditMenuAction } from '../../view-menu';
 import type { PreviewFrameEnd } from '../editor';
 import type { FigmaFrameFetch, FigmaTokenStatus } from '../figma';
 import type {
@@ -204,6 +205,8 @@ export type BuilderDictationApi = {
 export type BuilderEditApi = {
   undo(): Promise<void>;
   redo(): Promise<void>;
+  /** Cut, copy, paste or delete in the focused text, as the browser does. */
+  native(action: EditMenuAction): Promise<void>;
   /** The clipboard's text alone, as Paste and Match Style puts it in. */
   plainText(): Promise<string>;
   /** The section copied in Webflow's Designer on the system clipboard, for ⌘V on the canvas (#5387). */

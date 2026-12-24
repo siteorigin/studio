@@ -126,7 +126,7 @@ export class ProjectLifecycle {
       return { ok: false, message: 'The project was closed, so nothing was changed.' };
     if (mode !== 'full' && mode !== 'content') return { ok: false, message: 'That editing mode is not one a project can have.' };
     const r = await s.setEditingMode(mode);
-    return r.ok ? { ok: true } : { ok: false, message: r.error?.message ?? 'Content mode could not be changed.' };
+    return r.ok ? { ok: true } : { ok: false, message: r.error?.message ?? 'The design lock could not be changed.' };
   }
 
   /** Turn on or off updating the live site when publishing posts (#3069) for the project `opening` names, never another opened since. */

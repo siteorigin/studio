@@ -203,6 +203,9 @@ export function registerPublishingRequests() {
   handle('project:hostingPublish', (request: unknown) =>
     unlessReadOnly({ ...READ_ONLY, warnings: [] }, () => controller.hostingPublish(request))
   );
+  handle('project:allowPrivateValues', (opening: unknown, ids: unknown) =>
+    readOnlyReason() ? false : controller.allowPrivateValues(opening, ids)
+  );
   handle('project:hostingCancel', (id: unknown) => controller.hostingCancel(id));
   handle('project:hostingDiscardPreview', (request: unknown) => unlessReadOnly(READ_ONLY, () => controller.hostingDiscardPreview(request)));
   // Named destinations (#4559): read as kept, and changed only in a project this app may write.

@@ -3,7 +3,7 @@ import { SCREEN_SIZES, type ScreenSize } from '@shared/responsive-scopes';
 import { sizesText } from '@shared/layers';
 import { clickActionConflict, clickActionProblem, workingClickAction } from '@shared/button-actions';
 import { runsOnNode } from '@shared/deploy-target';
-import { collectionProtected, pageProtected, protectedDocuments, routeProtectionApplies } from '@shared/route-protection';
+import { collectionProtected, pageProtected, protectedPublished, routeProtectionApplies } from '@shared/route-protection';
 import { DATA_ATTRIBUTE_KINDS, dataAttributesProblem } from '@shared/data-attributes';
 import { filterColors } from '@shared/filters';
 import { textShadowColors } from '@shared/text-shadows';
@@ -234,7 +234,10 @@ import {
   formKeyClashes,
   formRefusesClashes,
   formRefusesUnchoosable,
+  formRefusesUnstated,
   formUnchoosable,
+  formUnstated,
+  keepsFormFieldNames,
   namesFormFields,
   offersFormChoices,
   sendsFormMessages
@@ -1684,14 +1687,18 @@ function treeDiagnostics(state: ProjectState, { owner, tree, label }: CheckedTre
     if (unconnected) out.push(unconnected);
     const siteKey = turnstileKeyDiagnostic(state, owner, label, n);
     if (siteKey) out.push(siteKey);
+    // The theme's own form is checked in every version. A copy made unique is its author's code, so it is checked only
+    // for what that code still refuses to send for.
+    const own = namesFormFields(def);
+    const readsChoices = own ? offersFormChoices(def) : formRefusesUnchoosable(def);
     // A list bound from outside is only known where it is placed.
-    if (namesFormFields(def) && !isBinding(props.fields)) {
+    if (!isBinding(props.fields)) {
       // A question connected to a collection offers what its query finds now.
       const fields = formFieldsAsSent(def, withChoiceSources(state, def, n, FORM_FIELDS_PROP, props.fields));
       // Which field a finding is about, by its row (the one to change), so each finding leads to its own row.
       const row = (i: number | undefined) =>
         i !== undefined && typeof fields[i]?.id === 'string' ? { site: `${n.id}|fields|${fields[i].id}` } : {};
-      for (const clash of formKeyClashes(fields)) {
+      for (const clash of own || (keepsFormFieldNames(def) && formRefusesClashes(def)) ? formKeyClashes(fields) : []) {
         const what = formFieldTitles(
           fields,
           clash.indexes,
@@ -1710,7 +1717,16 @@ function treeDiagnostics(state: ProjectState, { owner, tree, label }: CheckedTre
           ...row(clash.indexes[1])
         });
       }
-      for (const i of offersFormChoices(def) ? formUnchoosable(fields) : []) {
+      for (const i of formRefusesUnstated(def) ? formUnstated(fields) : [])
+        out.push({
+          severity: 'warning',
+          code: 'FORM_CHECKBOX_LABEL',
+          message: `${label}: a checkbox in the ${formNoun(def)} has no label, so visitors cannot send the form. Write what ticking it means, or remove it.`,
+          owner,
+          nodeId: n.id,
+          ...row(i)
+        });
+      for (const i of readsChoices ? formUnchoosable(fields) : []) {
         const what = formFieldTitles(
           fields,
           [i],
@@ -1731,10 +1747,9 @@ function treeDiagnostics(state: ProjectState, { owner, tree, label }: CheckedTre
         });
       }
     }
-    // A form the checks above do not read choices of (a copy made unique, or one whose questions offer no single choice)
-    // is its author's code, checked for nothing else here; but a question it lets a collection fill can empty as
-    // entries change in Content, which is said as for the theme's own form.
-    if (n.choiceSources && takesChoiceSources(def) && !isBinding(props.fields) && !(namesFormFields(def) && offersFormChoices(def))) {
+    // A form the check above does not read choices of (a copy that sends all the same, or one whose questions offer no
+    // single choice) can still let a collection fill a question, which can empty as entries change in Content.
+    if (n.choiceSources && takesChoiceSources(def) && !isBinding(props.fields) && !readsChoices) {
       const fields = formFieldsAsSent(def, withChoiceSources(state, def, n, FORM_FIELDS_PROP, props.fields));
       for (const i of formUnchoosable(fields)) {
         const id = fields[i]?.id;
@@ -2210,7 +2225,7 @@ export function adviceValidation(state: ProjectState, cache?: ValidationCache): 
   append(rest, contactLinkDiagnostics(state, live));
   append(rest, paymentLinkDiagnostics(state));
   append(rest, apiActionDiagnostics(state));
-  append(rest, protectedPageDiagnostics(state));
+  append(rest, protectedPageDiagnostics(state, 'anywhere'));
   return [links, rest];
 }
 
@@ -2903,6 +2918,20 @@ function renderedTrees(live: ProjectState): Array<{ owner: OwnerRef; tree: NodeT
   return trees;
 }
 
+/**
+ * Whether the website, published to `host` (a file export when there is none), checks the password of its protected
+ * pages itself: a full site only as a Node.js server export, a static website only on Cloudflare Pages.
+ */
+const protectedPagesChecked = (state: ProjectState, host?: HostingProviderId | 'anywhere'): boolean =>
+  runsOnNode(state.site) ? !host : host === 'cloudflare';
+
+/** The protected pages and collections, by name, that anyone could open once the website is published to `host`. */
+export function openProtectedPages(state: ProjectState, host: HostingProviderId): string[] {
+  if (!routeProtectionApplies(state.site) || protectedPagesChecked(state, host)) return [];
+  const { pages, collections } = protectedPublished(publishedState(state));
+  return [...pages.map((p) => `“${p.title || p.route}”`), ...collections.map((c) => `the “${c.name || c.id}” collection`)];
+}
+
 /** A password protected page or collection the website goes out without a check for (#5515). */
 export const PAGE_PASSWORD_CODE = 'PAGE_PASSWORD_UNCHECKED';
 
@@ -2914,13 +2943,13 @@ export const PAGE_PASSWORD_CODE = 'PAGE_PASSWORD_UNCHECKED';
  * export does. Each goes out open to
  * anyone with its address, though still left out of search engines, the sitemap, the feeds and site search. A warning,
  * never a stop, as the author may protect it at the host. A Node.js server with no password set is warned of too, as
- * its export stops; and a protected page whose version in another language is public, which gives it away.
+ * its export stops; and a protected page whose version in another language is public, which gives it away. Project
+ * health doesn't know where the website goes ('anywhere'), so it says which hosts check the password and which don't.
  */
-export function protectedPageDiagnostics(state: ProjectState, host?: HostingProviderId): Diagnostic[] {
+export function protectedPageDiagnostics(state: ProjectState, host?: HostingProviderId | 'anywhere'): Diagnostic[] {
   if (!routeProtectionApplies(state.site)) return [];
   const live = publishedState(state);
-  const { pages, collections } = protectedDocuments(live);
-  const shown = collections.filter((c) => hasDetailPages(c) || hasArchivePages(c));
+  const { pages, collections: shown } = protectedPublished(live);
   if (!pages.length && !shown.length) return [];
   const out: Diagnostic[] = [];
   const named = [
@@ -2928,28 +2957,39 @@ export function protectedPageDiagnostics(state: ProjectState, host?: HostingProv
     ...shown.map((c) => ({ name: `The “${c.name || c.id}” collection`, owner: { kind: 'collection', id: c.id } }))
   ];
   const node = runsOnNode(state.site);
-  const checked = node ? !host : host === 'cloudflare';
-  if (!checked)
+  const checked = protectedPagesChecked(state, host);
+  const left = 'still left out of search engines, the sitemap, the feeds and site search';
+  if (host === 'anywhere')
+    for (const { name, owner } of named)
+      out.push({
+        severity: 'warning',
+        code: PAGE_PASSWORD_CODE,
+        message: node
+          ? `${name} asks for a password, but only a Node.js server export checks it. Published from SiteOrigin Studio to any host, anyone with its address can open it. It is ${left}.`
+          : `${name} asks for a password, but a static website checks it only on Cloudflare Pages: published there, or exported for Cloudflare Pages and uploaded. Anywhere else, anyone with its address can open it. It is ${left}.`,
+        owner
+      });
+  else if (!checked)
     for (const { name, owner } of named)
       out.push({
         severity: 'warning',
         code: PAGE_PASSWORD_CODE,
         message: `${name} asks for a password, but ${
           host && node
-            ? `SiteOrigin Studio can’t check one on ${HOSTING_PROVIDER_LABELS[host]} yet`
+            ? `SiteOrigin Studio can’t check one on ${host === 'web-server' ? 'your web server' : HOSTING_PROVIDER_LABELS[host]} yet`
             : 'a static website is plain files that can’t check one'
-        }, so anyone with its address can open it. It is still left out of search engines, the sitemap, the feeds and site search. To check the password, ${
+        }, so anyone with its address can open it. It is ${left}. To check the password, ${
           node
             ? 'export the site as a Node.js server.'
             : 'publish the site to Cloudflare Pages or export it for Cloudflare Pages, or choose Site with server in Site settings, under Deployment, and export the site as a Node.js server.'
         }`,
         owner
       });
-  else if (!sitePassword(state.site))
+  if ((checked || host === 'anywhere') && !sitePassword(state.site))
     out.push({
       severity: 'warning',
       code: PAGE_PASSWORD_CODE,
-      message: `${named.length === 1 ? `${named[0].name} asks` : 'Some pages ask'} for a password, but none is set, so the website can’t be published or exported. Set one in Site settings, under Site visibility.`,
+      message: `${named.length === 1 ? `${named[0].name} asks` : 'Some pages ask'} for a password, but none is set, so the website can’t be published or exported${host === 'anywhere' ? ' where it is checked' : ''}. Set one in Site settings, under Site visibility.`,
       site: 'visibility'
     });
   // A protected page or collection whose version in another language is public shows its words there: each such

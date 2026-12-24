@@ -688,7 +688,7 @@ describe('what the inspector says at a map’s and an embed’s fields', () => {
 
   it('says why a paste can’t be shown, where content loads from, and asks for a title', () => {
     expect(embedFieldNotes({ url: 'http://media.example/x' }).url?.error).toMatch(
-      /secure connection.*Visitors see nothing here until then/
+      /secure connection.*Until then visitors don’t see the embed/
     );
     expect(checkEmbedUrl('<iframe srcdoc="x"></iframe>')).toMatchObject({
       status: 'unsupported',
@@ -700,7 +700,7 @@ describe('what the inspector says at a map’s and an embed’s fields', () => {
     expect(embedFieldNotes({ url: BOOKING, title: 'Book', clickToLoad: false }).url?.hint).toMatch(/as the page opens/);
     // A Spotify page that has no embed says what to paste instead.
     expect(embedFieldNotes({ url: 'https://open.spotify.com/search/jazz' }).url?.error).toMatch(
-      /Spotify only shows its content in other sites through its embed code.*Share, then Embed.*Visitors see nothing here until then/
+      /Spotify only shows its content in other sites through its embed code.*Share, then Embed.*Until then visitors don’t see the embed/
     );
     expect(embedFieldNotes({ url: 'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC', title: 'Song' })).toEqual({
       url: { hint: expect.stringMatching(/^Content from open\.spotify\.com\./) }

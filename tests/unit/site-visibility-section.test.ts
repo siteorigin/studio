@@ -11,7 +11,12 @@ import type { ProjectState, SiteDoc } from '@shared/types';
 /** Renderer code, outside the Node type-check project: loaded by path at run time. */
 const PATH = '../../src/renderer/src/panels/SiteVisibility';
 const AGENTS_PATH = '../../src/renderer/src/panels/AgentDiscovery';
-type Props = { site: SiteDoc; onChange: (patch: Record<string, unknown>, label: string) => unknown };
+type Props = {
+  site: SiteDoc;
+  passwordSet?: boolean;
+  protectedCount?: number;
+  onChange: (patch: Record<string, unknown>, label: string) => unknown;
+};
 let siteVisibilityScope: (site: SiteDoc) => string | undefined;
 let SiteVisibilityFields: FunctionComponent<Props>;
 
@@ -32,6 +37,14 @@ describe('Site visibility', () => {
     expect(siteVisibilityScope(site({ noindex: true }))).toBe('Hidden from search engines');
     expect(siteVisibilityScope(site({ visibility: 'coming-soon' }))).toBe('Coming soon');
     expect(siteVisibilityScope(site({ visibility: 'maintenance', noindex: true }))).toBe('Maintenance');
+  });
+
+  it('says a password is set when only that is known, and what protected pages’ password doesn’t reach', () => {
+    const fields = (props: Partial<Props>) =>
+      renderToStaticMarkup(createElement(SiteVisibilityFields, { site: site({}), protectedCount: 1, onChange: () => {}, ...props }));
+    expect(fields({ passwordSet: true })).not.toBe(fields({}));
+    expect(fields({})).toContain('Earlier deployments keep their own addresses at Cloudflare, and may open without this password');
+    expect(fields({ site: site({ deployTarget: 'node' }) })).toContain('Published from SiteOrigin Studio to any host, they stay open');
   });
 
   it('offers who can see the site, with the holding page’s title and message only while it is held', () => {

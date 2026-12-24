@@ -358,7 +358,7 @@ function grantFrame(grant: GrantRecord): { footer: HTMLElement; banner: HTMLElem
         { class: 'banner warning', role: 'alert' },
         reviews(grant)
           ? 'This link has ended: nothing more can be sent with it. What you reviewed can still be read here.'
-          : 'This link has ended: nothing more can be sent with it. Copies of what was sent can still be downloaded.'
+          : 'This link has ended: nothing more can be sent with it. Your drafts can still be read and copied here.'
       )
     : null;
   return { footer, banner };

@@ -62,7 +62,7 @@ Categories and tags suit a blog. Other collections often need another word, such
 
 A collection can have up to 10 groupings with up to 200 terms each. Terms are a flat list, so a term cannot sit under another.
 
-Removing a grouping also removes its terms from every entry. Studio asks first, and you can undo it. If an entry layout you have changed shows the grouping, or a list with filters uses it, the removal is refused until you change that part. Studio does not stop you for a **Posts** or **Featured post** section that names one of its categories or tags. That section is left empty, so clear its **Category** or **Tag** first.
+Removing a grouping also removes its terms from every entry. Studio asks first, and you can undo it. If an entry layout you have changed shows the grouping, or a list with filters uses it, the removal is refused until you change that part. It is refused too while a section such as **Posts** or **Featured post** chooses entries by it. The message names the section: clear its **Category** or **Tag** first.
 
 In a collection synced from an external source, you can add terms before any entry uses them, with the names the source gives them. The next sync files entries under them.
 

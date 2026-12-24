@@ -2,7 +2,7 @@ import { dirname } from 'node:path';
 import { promises as fs } from 'node:fs';
 import { z } from 'zod';
 import type { PublishedSince, PublishStatus } from '@shared/api';
-import type { HostingPreview, HostingProviderId } from '@shared/hosting';
+import type { CloudHostingProviderId, HostingPreview, HostingProviderId } from '@shared/hosting';
 import { VERSION_NAME_MAX } from '@shared/version-review';
 import { changedParts, unexportedChanges, type WebsitePrint } from './later-edits';
 import { readRegularFile } from './packs/files';
@@ -66,6 +66,7 @@ export type PublishRecords = Partial<Record<PublishSlot, PublishRecord>> & {
 export interface DestinationTarget {
   id: string;
   name: string;
+  provider: CloudHostingProviderId;
   /** The host as the editor names it. */
   label: string;
   /** The address it is served at once published, else the name of the target it publishes to. */
@@ -393,6 +394,7 @@ export function destinationStatuses(
     return {
       id: d.id,
       name: d.name,
+      provider: d.provider,
       host: d.label,
       site: url ? siteHost(url) : d.siteName,
       state,

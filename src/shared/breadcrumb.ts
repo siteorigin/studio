@@ -155,12 +155,13 @@ export function breadcrumb(state: ProjectState, ref: ElementRef): Crumb[] {
 }
 
 /**
- * What Escape steps out to from an element of a collection's layout: the layer around it on its path, the same repeated
- * item included, so the wrappers a click passes over (model.ts selectionFromChain) are a key away. A slot on the way is
- * passed for the placement it is in. Null at the top of the layout, and for an element of anything else.
+ * What Escape steps out to from an element of a page, the header or footer, or a collection's layout: the layer around
+ * it on its path, the same repeated item included, so the wrappers a click passes over (model.ts selectionFromChain) are
+ * a key away. A slot on the way is passed for the placement it is in. Null for a section, at the top, and for a part of
+ * a placed component, which steps out to its placement.
  */
-export function layoutStepOut(state: ProjectState, ref: ElementRef): ElementRef | null {
-  if ((ref.owner.kind !== 'template' && ref.owner.kind !== 'archive') || ref.instancePath.length) return null;
+export function stepOut(state: ProjectState, ref: ElementRef): ElementRef | null {
+  if (ref.instancePath.length) return null;
   return (
     breadcrumb(state, ref)
       .slice(0, -1)

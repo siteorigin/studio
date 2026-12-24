@@ -19,7 +19,7 @@ import { formEventsScript } from './form-events';
 import { placedWidgets, siteBookingHosts } from './embed';
 import { newsletterEmbedHosts } from './newsletter';
 import { commentAdapter } from '@shared/comments';
-import { COMMENTS_ATTR, commentConsentHosts, commentServices } from './comments';
+import { COMMENTS_ATTR, commentConsentHosts, commentServices, type CommentService } from './comments';
 
 /**
  * Asking visitors before analytics and marketing load (#1946), for a site that asks (SiteDoc.privacyConsent). The
@@ -90,15 +90,33 @@ export const widgetHosts = (state: ProjectState): string[] =>
   [...new Set([...placedWidgets(state).values()].flatMap((s) => s.widget?.hosts ?? []))].sort();
 
 /**
- * Whether anything on the site goes by the visitor's Analytics answer alone: a form's Turnstile check, a widget, a
- * booking calendar, a newsletter provider's own embedded form, or an entry's comments.
+ * What on the site's pages goes by the visitor's Analytics answer, outside the head: a form's Turnstile check, and, by
+ * the sites they load from, widgets, booking calendars, newsletter providers' own embedded forms and entries' comments.
+ * The one list the banner, the consent switch (renderer/panels/SiteCode.tsx) and the assistant's consent review
+ * (pipeline/consent-review.ts) all read, so none leaves out what another names.
  */
+export interface PageWaits {
+  turnstile: boolean;
+  widgets: readonly string[];
+  bookings: readonly string[];
+  newsletters: readonly string[];
+  comments: readonly CommentService[];
+}
+
+/** What waits on the pages of a site with nothing that does. */
+export const NO_PAGE_WAITS: PageWaits = { turnstile: false, widgets: [], bookings: [], newsletters: [], comments: [] };
+
+export const pageWaits = (state: ProjectState): PageWaits => ({
+  turnstile: showsTurnstile(state),
+  widgets: widgetHosts(state),
+  bookings: bookingHosts(state),
+  newsletters: newsletterHosts(state),
+  comments: commentServices(state)
+});
+
+/** Whether anything on the site's pages goes by the visitor's Analytics answer (pageWaits). */
 export const goesByAnalytics = (state: ProjectState): boolean =>
-  showsTurnstile(state) ||
-  widgetHosts(state).length > 0 ||
-  bookingHosts(state).length > 0 ||
-  newsletterHosts(state).length > 0 ||
-  commentServices(state).length > 0;
+  Object.values(pageWaits(state)).some((w) => (typeof w === 'boolean' ? w : w.length > 0));
 
 /** The visitor text the banner and its button say on every site that shows them. */
 const CONSENT_SHARED_KEYS = ['consentTitle', 'consentMessage', 'consentSettings', 'consentClose'];

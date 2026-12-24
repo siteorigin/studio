@@ -47,7 +47,7 @@ To keep custom HTML as it is, [write it as code](help:code.custom-code) instead.
 - **Nothing can be added**: what you copied holds only things that are left out, such as an embed.
 - **No place to put it**: open a page, or select where the section goes.
 - **The project cannot be changed now**: a project open read-only takes no paste, and one the AI is changing takes it once the AI is done.
-- **Content mode is on**: unlock design editing first.
+- **The design is locked**: unlock design editing first.
 - **You joined a live session to view or to edit words**: only the host and collaborators can paste.
 - **Only images were copied, and none could be added**: a section with other content is still pasted, with those images left out and a note that says why. A collaborator in a live session cannot add images to Assets, so the host should paste a section that needs them.
 

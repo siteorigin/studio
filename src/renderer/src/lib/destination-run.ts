@@ -5,15 +5,24 @@
  * the main process refuses a second.
  */
 import { publicationIds, publicationPlan } from '@generator/checks';
-import { HOSTING_CANCELLED, type HostingProgress, type HostingPublishOutcome } from '@shared/hosting';
+import { openProtectedPages, PAGE_PASSWORD_CODE } from '@pipeline/validate';
+import { isRuleOff } from '@shared/health-rules';
+import {
+  type CloudHostingProviderId,
+  HOSTING_CANCELLED,
+  HOSTING_PROVIDER_LABELS,
+  type HostingProgress,
+  type HostingPublishOutcome
+} from '@shared/hosting';
 import { api, confirmDialog, getState, setState, toast } from '../store';
 import { hostingRunBusy, publishModeOf } from './hosting-run';
 import { settleEdits } from './leave';
 import { afterEditsSettle } from './pending';
 import { firstBlocker, publishStopsNow } from './publish-readiness';
 import { openPublishDialog } from './publish-changes';
+import { askingPrivateValues } from './private-values';
 import { isRemoteShell } from './remote-session';
-import { branchName, canvasBranch, canvasMayBeBranch, DESIGN_CHANGED } from './canvas-branch';
+import { branchName, canvasBranch, canvasOpened, DESIGN_CHANGED, openedInstead, openedName, publishAsks } from './canvas-branch';
 
 /** What a publish to a destination came to. */
 export type DestinationOutcome =
@@ -41,6 +50,10 @@ const MODE_CHANGED =
   'How the website is published changed before publishing started, so nothing was published. Check it, then publish again.';
 
 /** What a publish says when another conversation's design took the canvas between asking for it and its start (#5406). */
+
+/** Names in a sentence: every one, as the answer is about them all. */
+const namesAll = (names: readonly string[]): string =>
+  names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 
 let runs = 0;
 const nextId = () => `dest-${Date.now().toString(36)}-${++runs}`;
@@ -76,9 +89,10 @@ export function destinationOutcomeOf(r: HostingPublishOutcome): DestinationOutco
 /**
  * Publish the open project's website to the destination `destinationId`, named `name`: its edits saved first, and
  * the checks every publish has run, which open the Publish dialog at whatever stops it. Never while another publish,
- * to Production or a destination, is under way.
+ * to Production or a destination, is under way. Password protected pages its `provider` can't check are confirmed
+ * first, once what is being typed is saved: the Publish dialog's notes speak of Production's host alone.
  */
-export async function publishToDestination(destinationId: string, name: string): Promise<void> {
+export async function publishToDestination(destinationId: string, name: string, provider: CloudHostingProviderId): Promise<void> {
   const s = getState();
   const snap = s.snapshot;
   if (!snap || isRemoteShell(s) || snap.readOnly) return;
@@ -89,18 +103,25 @@ export async function publishToDestination(destinationId: string, name: string):
   // From the dialog, which says links to missing sections already, they don't send it back there (#6260).
   const first = firstBlocker(publishStopsNow(s), s.modal?.kind === 'export');
   if (first) return openPublishDialog(first.at);
-  // A forked conversation's design on the canvas (#5406), or one not known yet to be the main design, is confirmed
-  // first, outside the Publish dialog, which names it already. The popover it was asked from shows the run after.
+  // A forked conversation's design on the canvas (#5406), one not known yet to be the main design, or one that opening
+  // another conversation put there, is confirmed first, outside the Publish dialog, which names it already. The popover it was asked from shows the run after.
   // The design it is asked for on (#5406): main stops it if another lands before its capture.
   const seen = snap.designPuts;
-  if (s.modal?.kind !== 'export' && canvasMayBeBranch(s)) {
+  if (s.modal?.kind !== 'export' && publishAsks(s)) {
     const branch = canvasBranch(s);
+    const opened = canvasOpened(s);
     const popover = s.publishOpen;
     const ok = await confirmDialog({
-      title: branch ? `Publish the design branch ${branchName(branch)}?` : 'Publish the design on the canvas?',
+      title: branch
+        ? `Publish the design branch ${branchName(branch)}?`
+        : opened
+          ? `Publish ${openedName(opened)}?`
+          : 'Publish the design on the canvas?',
       body: branch
         ? `The canvas shows this branch, not the main design, so it is what goes to ${name}.`
-        : `Whose design it is isn’t known yet, so it may not be the main design. It is what goes to ${name}.`,
+        : opened
+          ? `Opening that chat put its design on the canvas, ${openedInstead(opened)}. It is what goes to ${name}.`
+          : `Whose design it is isn’t known yet, so it may not be the main design. It is what goes to ${name}.`,
       confirmLabel: branch ? 'Publish branch' : 'Publish'
     });
     const now = getState();
@@ -135,15 +156,33 @@ export async function publishToDestination(destinationId: string, name: string):
           return { ok: false as const, code: 'cancelled' as const, message: DESIGN_CHANGED, warnings: [] as string[] };
         if (publishModeOf(now) !== mode)
           return { ok: false as const, code: 'unsupported-target' as const, message: MODE_CHANGED, warnings: [] as string[] };
+        // Asked of the very revision sent (`checked`): one changed while the question is open is not published.
+        const open = !now || isRuleOff(now.state.manifest, PAGE_PASSWORD_CODE) ? [] : openProtectedPages(now.state, provider);
+        if (open.length) {
+          const popover = getState().publishOpen;
+          const ok = await confirmDialog({
+            title: `Publish password protected pages to ${name}?`,
+            body: `SiteOrigin Studio can’t check a password for this website on ${HOSTING_PROVIDER_LABELS[provider]}, so anyone with the address can open ${namesAll(open)} there.`,
+            confirmLabel: 'Publish anyway'
+          });
+          if (!ok || !current() || getState().destinationRun?.stopping) return null;
+          if (popover && !getState().modal) setState({ publishOpen: popover });
+        }
         mine.asked = true;
-        return api.project.hostingPublish({
+        const request = {
           mode,
           id,
-          intent: { kind: 'destination', destinationId },
+          intent: { kind: 'destination' as const, destinationId },
           ...(seen !== undefined ? { designSeen: seen } : {}),
           published: now ? publicationIds(publicationPlan(now.state)) : undefined,
           ...(now ? { checked: now.revision, publicUrl: now.state.site.baseUrl ?? '' } : {})
-        });
+        };
+        return askingPrivateValues(
+          opening,
+          'publish',
+          () => api.project.hostingPublish(request),
+          () => current() && !getState().destinationRun?.stopping
+        );
       }
     );
     if (!current()) return;

@@ -9,6 +9,7 @@ import './EndpointsPanel.css';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { newEndpointProblem, newEndpointRoute, type EndpointFile, type EndpointLanguage } from '@shared/endpoints';
+import { trashName } from '@shared/chrome-platform';
 import { runsOnNode } from '@shared/deploy-target';
 import { api, confirmDialog, markDraft, useStore } from '../store';
 import { CodeEditor } from '../components/CodeEditor';
@@ -221,13 +222,16 @@ export function EndpointsPanel({ frame }: { frame?: (parts: EndpointParts) => Re
   const remove = async () => {
     if (!open || saving || deleting || creatingNow.current) return;
     const draft = open;
+    const trash = trashName(api.platform);
     const ok = await confirmDialog({
       title: `Delete ${draft.file}?`,
-      body: `The endpoint ${selected?.route ?? draft.file} stops answering in the preview and is left out of the website the next time it is published.${dirty ? ' Your unsaved changes to it go too.' : ''} Folders under src/routes/api it leaves empty are deleted with it.`,
+      body: `The file moves to the ${trash}. The endpoint ${selected?.route ?? draft.file} stops answering in the preview and is left out of the website the next time it is published.${dirty ? ' Your unsaved changes to it go too.' : ''} Folders under src/routes/api it leaves empty are deleted with it.`,
       subject: draft.file,
-      confirmLabel: 'Delete endpoint',
+      details: [{ kind: 'undo', text: `You can put the file back from the ${trash}${dirty ? ', without your unsaved changes' : ''}.` }],
+      confirmLabel: `Move to ${trash}`,
       cancelLabel: 'Keep it',
-      tone: 'danger'
+      tone: 'caution',
+      icon: 'delete'
     });
     if (ok !== true || shownNow.current?.file !== draft.file) return;
     setDeleting(true);
@@ -251,7 +255,7 @@ export function EndpointsPanel({ frame }: { frame?: (parts: EndpointParts) => Re
     }
     // Gone from the list at once, so the tester never moves to it again while the list is read.
     setEndpoints((list) => list?.filter((e) => e.file !== draft.file) ?? list);
-    setMessage({ text: `Deleted ${draft.file}.`, tone: 'info' });
+    setMessage({ text: `Moved ${draft.file} to the ${trash}.`, tone: 'info' });
     void refresh();
   };
 

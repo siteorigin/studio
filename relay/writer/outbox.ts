@@ -4,22 +4,20 @@ import type { Brief } from '../../src/shared/editorial/briefs';
 import { fromBase64Url, toBase64Url } from '../../src/shared/editorial/bytes';
 import { decisionDigest, openDecision, recipientKeyId, sealSubmission, submissionDigest } from '../../src/shared/editorial/envelope';
 import { importHpkePrivateKey } from '../../src/shared/editorial/hpke';
-import { EDITORIAL_VERSION } from '../../src/shared/editorial/limits';
 import {
   MAX_STATUS_ITEMS,
   MESSAGE_SCHEMA,
   PAGE_SCHEMA,
   RECEIPT_SCHEMA,
   STATUS_RESPONSE_SCHEMA,
-  SUBMISSION_PACKAGE_FORMAT,
   UPLOAD_STATUS_SCHEMA,
-  type Receipt,
-  type SubmissionPackage
+  type Receipt
 } from '../../src/shared/editorial/mailbox';
 import { signingKeyId } from '../../src/shared/editorial/signatures';
 import type { DecisionEnvelope } from '../../src/shared/editorial/wire';
 import { transient, type DeviceIdentity, type Failure, type MailboxClient } from './api';
-import { all, get, keepSealed, update, type DraftRecord, type GrantRecord, type SealedRecord, type SubmissionRecord } from './db';
+import { all, get, keepSealed, update, type DraftRecord, type GrantRecord, type SubmissionRecord } from './db';
+import { standsAsSent } from './status';
 import { submissionBody, submissionTitle } from './drafts';
 
 /**
@@ -46,12 +44,13 @@ async function locked<T>(name: string, fn: () => Promise<T>): Promise<T> {
 
 /**
  * Seal a draft revision for the owner and its assignment's reviewers and store it, once: the same revision asked again
- * (a second click, another tab) gets the submission already sealed for it.
+ * (a second click, another tab) gets the submission already sealed for it, unless that one no longer stands as sent (it
+ * was let go uncollected, or refused): the revision is then sealed anew, as a submission of its own.
  */
 export async function sealDraft(grant: GrantRecord, brief: Brief, draft: DraftRecord): Promise<SubmissionRecord> {
   return locked(`siteorigin-writer:seal:${draft.key}`, async () => {
     const outbox = await all('outbox', { name: 'grantKey', value: grant.key });
-    const sealedBefore = outbox.find((s) => s.assignmentId === draft.assignmentId && s.revision === draft.revision);
+    const sealedBefore = outbox.find((s) => s.assignmentId === draft.assignmentId && s.revision === draft.revision && standsAsSent(s));
     if (sealedBefore) return sealedBefore;
     // A tab still showing an older draft than another tab saved or sealed seals nothing: the newer one is the writer's
     // latest, and an Editor would read this one as later still.
@@ -138,7 +137,10 @@ function stopped(failure: Failure): { problem: string; refused: boolean } {
     default:
       return transient(failure)
         ? { problem: 'Waiting to send: the mailbox had a problem. It is tried again later.', refused: false }
-        : { problem: 'The mailbox refused this submission. Download an encrypted copy and send it to the site owner.', refused: true };
+        : {
+            problem: 'The mailbox refused this submission. Tell the site owner, and send them your draft’s text another way.',
+            refused: true
+          };
   }
 }
 
@@ -397,20 +399,4 @@ async function openReply(
       by: signer.kind === 'owner' ? 'owner' : 'editor'
     }
   });
-}
-
-/**
- * The writer's encrypted copy of a submission: what the owner's SiteOrigin Studio can check and open as if it came from the
- * mailbox. It carries no key and nothing in the clear.
- */
-export function submissionPackage(grant: GrantRecord, record: SubmissionRecord, sealed: SealedRecord): SubmissionPackage {
-  return {
-    format: SUBMISSION_PACKAGE_FORMAT,
-    v: EDITORIAL_VERSION,
-    mailboxId: grant.mailboxId,
-    envelope: record.envelope,
-    body: sealed.body.map((f) => toBase64Url(f)),
-    attachments: sealed.attachments.map((frames) => frames.map((f) => toBase64Url(f))),
-    signer: { registration: grant.registration, claim: grant.signedClaim }
-  };
 }

@@ -28,7 +28,7 @@ import {
 } from '../site-folder-update';
 import { existsSync, mkdtempSync, promises as fs } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, sep } from 'node:path';
+import { basename, dirname, join, relative as pathFrom, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import type {
@@ -146,6 +146,7 @@ import {
 } from '@shared/review-edition';
 import {
   answersUnavailable,
+  CLOUDFLARE_EARLIER_DEPLOYMENTS,
   CLOUDFLARE_PASSWORD_COST,
   holdingMode,
   holdingNoindex,
@@ -330,6 +331,7 @@ import { formDestinationProblems } from '@engine/collection-sources';
 import { displayName } from '@engine/tree';
 import { endpointDigests, endpointInventory, listEndpoints } from '../project/endpoints';
 import { readDeclaredEnvNames, readPublicEnvValues } from '../project/endpoint-env';
+import { allowPrivateValues, envValueNotes, privateValuesStop, websiteFiles } from '../env-in-website';
 import { endpointAnswers } from '@shared/endpoints';
 import { BRIEF_FILE } from '@shared/brief';
 import { TASKS_FILE } from '@shared/tasks';
@@ -754,9 +756,12 @@ export class ExportCoordinator {
   /** The temporary archives ZIP exports write beside their destination, and those an interrupted one left (#6373). */
   private readonly zipLeftovers = new ZipLeftovers(() => app.getPath('userData'));
 
-  /** Clear what ZIP exports an earlier run of the app ended during left behind. Only ever for the one running instance. */
+  /** The temporary folders exports to a folder write beside theirs, kept track of the same way. */
+  private readonly folderLeftovers = new ZipLeftovers(() => app.getPath('userData'), 'folder');
+
+  /** Clear what exports an earlier run of the app ended during left behind. Only ever for the one running instance. */
   async clearZipLeftovers(): Promise<void> {
-    await this.zipLeftovers.clear();
+    await Promise.all([this.zipLeftovers.clear(), this.folderLeftovers.clear()]);
   }
 
   /** Previews of the open project's exported websites, one per export. */
@@ -1139,8 +1144,8 @@ export class ExportCoordinator {
 
   /**
    * Put a finished folder or ZIP file in place, unless the project was taken over or closed meanwhile (only the lock's
-   * owner exports, spec 20). A folder that appeared in the meantime is reported instead of merged into. A ZIP export also
-   * clears the temporary archives interrupted ones left (#6373), and says through `warn` which it couldn't.
+   * owner exports, spec 20). A folder that appeared in the meantime is reported instead of merged into. It also
+   * clears the temporary copies interrupted exports of its kind left (#6373), and says through `warn` which it couldn't.
    */
   private async publish(
     s: ProjectSession,
@@ -1177,10 +1182,13 @@ export class ExportCoordinator {
       // The staged export is thrown away once it is in place: it is moved there rather than copied when it can be. A
       // copy to another disk called off meanwhile copies nothing more.
       else
-        await publishFolder(from, dest, stillOwned, {
-          move: true,
-          ...(job ? { stopped: () => job.signal.aborted, beforeMove: gate } : {})
-        });
+        await this.folderLeftovers.during(dest, (tmp) =>
+          publishFolder(from, dest, stillOwned, {
+            move: true,
+            tmp,
+            ...(job ? { stopped: () => job.signal.aborted, beforeMove: gate } : {})
+          })
+        );
       return null;
     } catch (e) {
       if (e instanceof ExportStopped || e instanceof ZipNotRecorded) return e.message;
@@ -1191,10 +1199,8 @@ export class ExportCoordinator {
         return `SiteOrigin Studio cannot write to ${dirname(dest)}. Choose another location for the export.`;
       throw e;
     } finally {
-      if (format === 'zip') {
-        const left = await this.zipLeftovers.clear(dirname(dest));
-        if (left.length) warn(zipLeftoversNote(left));
-      }
+      const left = await (format === 'zip' ? this.zipLeftovers : this.folderLeftovers).clear(dirname(dest));
+      if (left.length) warn(zipLeftoversNote(left, format));
     }
   }
 
@@ -1327,6 +1333,16 @@ export class ExportCoordinator {
         notes.push({
           message: `Password protected is on, but the editable project doesn’t check the password itself: a website built from it opens for anyone. Export it from SiteOrigin Studio for Cloudflare Pages or as a Node.js server, or publish it to Cloudflare, to keep visitors out.${options.publishedOnly ? ' Published content only leaves the password out: set it again under Site visibility before exporting the website.' : ''}`,
           // Who can open what is built from it: said before the files go to anyone (#6865).
+          beforeSharing: true
+        });
+      // Nor that of the protected pages of a Public site (#5515).
+      else if (protectedRoutes(publishedState(snap.state)).length)
+        notes.push({
+          message: `Some pages are password protected, but the editable project doesn’t check the password itself: in a website built from it, anyone with their address can open them. ${
+            runsOnNode(snap.state.site)
+              ? 'Export the website from SiteOrigin Studio as a Node.js server to have it asked for.'
+              : 'Publish the website to Cloudflare Pages from SiteOrigin Studio, or export it for Cloudflare Pages, to have it asked for.'
+          }${options.publishedOnly ? ' Published content only leaves the password out: set it again under Site visibility before publishing or exporting the website.' : ''}`,
           beforeSharing: true
         });
       // Anyone who edits the handoff in SiteOrigin Studio needs the installed theme it uses (#1477).
@@ -1905,6 +1921,14 @@ export class ExportCoordinator {
     );
   }
 
+  /** The author's choice to let the private values the last publish or push stopped for go out (env-in-website.ts). */
+  async allowPrivateValues(opening: unknown, ids: unknown): Promise<boolean> {
+    const s = this.context.session;
+    return (
+      !!s && !!opening && opening === this.context.workspaceKey && allowPrivateValues(app.getPath('userData'), s, ids).catch(() => false)
+    );
+  }
+
   /** The user's secrets and keys, to search the publication for and to keep out of what it says, or why they cannot be read. */
   async publicationSecrets(s: ProjectSession): Promise<{ values: string[] } | { failed: string }> {
     try {
@@ -1977,6 +2001,14 @@ export class ExportCoordinator {
       }
       if (!named.ok) return told({ ok: false, message: named.message, warnings: [] });
       if (this.context.session !== s) return closed;
+      // The private values in the project's .env files stop a push before anything is committed, for the author to answer.
+      if (publishing) {
+        const { files, state } = made;
+        const found = await privateValuesStop(app.getPath('userData'), s, async () => files, state.site, 'push', signal);
+        if (this.context.session !== s) return closed;
+        if (found.stop) return told({ ok: false, code: 'private-values', message: found.message, warnings: [], privateValues: found.stop });
+        publishing.warnings.push(...found.notes);
+      }
       let prepared: Awaited<ReturnType<typeof commitPublication>>;
       try {
         prepared = await commitPublication(repo, named.files, last, {
@@ -3206,8 +3238,8 @@ export class ExportCoordinator {
         notes.push({
           beforeSharing: true,
           message: locked
-            ? `Password protected is on: the website’s _worker.js asks for the password on Cloudflare Pages, and nowhere else. Upload the whole folder to a Pages project (by Direct Upload or wrangler pages deploy), and set the project to Fail closed in its settings, so it stays locked once the account’s free requests run out. ${CLOUDFLARE_PASSWORD_COST}`
-            : `Some pages are password protected: the website’s _worker.js asks for the password at their addresses on Cloudflare Pages, and nowhere else, and sends the rest of the site as it is. Upload the whole folder to a Pages project (by Direct Upload or wrangler pages deploy), and set the project to Fail closed in its settings, so those pages stay locked once the account’s free requests run out. ${CLOUDFLARE_PASSWORD_COST}`
+            ? `Password protected is on: the website’s _worker.js asks for the password on Cloudflare Pages, and nowhere else. Upload the whole folder to a Pages project (by Direct Upload or wrangler pages deploy), and set the project to Fail closed in its settings, so it stays locked once the account’s free requests run out. ${CLOUDFLARE_EARLIER_DEPLOYMENTS} ${CLOUDFLARE_PASSWORD_COST}`
+            : `Some pages are password protected: the website’s _worker.js asks for the password at their addresses on Cloudflare Pages, and nowhere else, and sends the rest of the site as it is. Upload the whole folder to a Pages project (by Direct Upload or wrangler pages deploy), and set the project to Fail closed in its settings, so those pages stay locked once the account’s free requests run out. ${CLOUDFLARE_EARLIER_DEPLOYMENTS} ${CLOUDFLARE_PASSWORD_COST}`
         });
     } else if (pagesForms) {
       // Otherwise the handler alone, which Pages runs for its address and nothing else (#5509).
@@ -3228,6 +3260,28 @@ export class ExportCoordinator {
     const passwordUnchecked = !node && !pagesGate && (hostChecks || protectedRoutes(live).length > 0);
     // Where the built-in forms' messages go is the Pages project's to say (#5509): its variables, set at Cloudflare.
     if (pagesForms) notes.push({ message: pagesFormNote(live) });
+    // The private values in the project's .env files, searched for in everything that goes out: an export says
+    // so, and a publish stops before anything is sent, for the author to answer.
+    if (!opts.review) {
+      const within = hostBuild?.code.filter((abs) => !isInside(out, abs)) ?? [];
+      // What lies outside the served files is named by its place in the build.
+      const inBuild = (abs: string) => pathFrom(project, abs).split(sep).join('/');
+      const files = async () => [
+        ...(await websiteFiles(out)),
+        ...(hostBuild && !oneFolder && !isInside(out, hostBuild.served.prerendered)
+          ? await websiteFiles(hostBuild.served.prerendered, `${inBuild(hostBuild.served.prerendered)}/`)
+          : []),
+        ...within.map((abs) => ({ path: inBuild(abs), abs }))
+      ];
+      const found = opts.deploy ? await privateValuesStop(app.getPath('userData'), s, files, live.site, 'publish', job?.signal) : null;
+      for (const message of found ? found.notes : await envValueNotes(s.dir, files, live.site, 'export', job?.signal))
+        notes.push({ message, beforeSharing: true });
+      if ((off = calledOff())) return off;
+      if (found?.stop) {
+        if (toolsThroughHandoff) await keepTools();
+        return { ok: false, message: found.message, warnings: warnings(), privateValues: found.stop };
+      }
+    }
     // Published straight to a host (#2492): the checked build is handed over from the staging copy, and nothing of a
     // local export (a folder, a preview, Recent exports) is made.
     if (opts.deploy) {
@@ -4302,6 +4356,7 @@ export class ExportCoordinator {
     const destinations: DestinationTarget[] = listed.map((d) => ({
       id: d.id,
       name: d.name,
+      provider: d.target.provider,
       label: HOSTING_PROVIDER_LABELS[d.target.provider],
       siteName: d.target.via === 'alias' ? aliasAddress({ ...d.target, alias: d.target.alias }) : d.target.siteName,
       url: d.receipt?.url ?? null,
@@ -4501,6 +4556,11 @@ export class ExportCoordinator {
   ): Promise<void> {
     // Published: an automatic backup follows once it is due (#5514).
     this.peers.backups.published(s);
+    // Published to the live site, the design it was asked for on is the one the author works on from now, while it is
+    // still the site's.
+    await s
+      .designPublished(() => !designMoved(s))
+      .catch((e: unknown) => console.warn(`Whose design was published was not kept: ${String(e)}`));
     const name = publishVersionName(label, delivered.url, by);
     // A delivery already recorded, with its version listed, is nothing new.
     let listed = false;

@@ -877,10 +877,14 @@ export function fieldConversion(
   if (!blocked) {
     // Tried as the import makes it: each value taken out, the field changed, and each put back as the new kind.
     const entries = Object.keys(values);
+    // A required one is asked for again only then, since a published entry can't be without it.
+    const settle = (field: unknown) => ({ type: 'collection.update', collectionId: id, fields: { ...settings.fields, [name]: field } });
     const ops = [
+      ...(was.required ? [settle({ ...was, required: undefined })] : []),
       ...entries.map((entryId) => ({ type: 'entry.update', collectionId: id, entryId, values: { [name]: null } })),
-      { type: 'collection.update', collectionId: id, fields: { ...settings.fields, [name]: schema } },
-      ...entries.map((entryId) => ({ type: 'entry.update', collectionId: id, entryId, values: { [name]: values[entryId] } }))
+      settle(was.required ? { ...schema, required: undefined } : schema),
+      ...entries.map((entryId) => ({ type: 'entry.update', collectionId: id, entryId, values: { [name]: values[entryId] } })),
+      ...(was.required ? [settle(schema)] : [])
     ] as EditOperation[];
     try {
       for (const op of ops) {

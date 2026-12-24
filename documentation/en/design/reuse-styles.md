@@ -33,8 +33,8 @@ Choosing one size clears nothing. It pastes the values the copy sets for that si
 
 Some styles can move or hide the element:
 
-- **Position**, its offsets, outside spaces and **Visibility** start checked. Clear their checkboxes if the element should stay where it is.
-- Its place and span in a grid, and **Order**, start unchecked.
+- **Position**, its offsets, **Layer**, its place and span in a grid, and **Order** start unchecked, so the element stays where it is. Check them to move it too.
+- Outside spaces and **Visibility** start checked. Clear their checkboxes if you don’t want them.
 
 ## Fix a style that won’t paste {#paste-problems}
 
@@ -51,7 +51,7 @@ If **Copy style** says the element has **no style changes of its own to copy**, 
 
 If **Paste style…** is unavailable, its menu line says why. **Copy a style first** means nothing has been copied from this
 project since you opened it, and **Read-only** means the project can’t be changed. With several layers selected, a line such as **1 takes no style** means one of them, a list for example, can’t be styled. Leave it out of the selection. The commands aren’t offered while you are editing a
-component’s design everywhere, or in [Content mode](help:together.content-mode).
+component’s design everywhere, or while the [design is locked](help:together.content-mode).
 
 When you paste onto one card of a list, the review says whether it changes this card or the style they all share. To switch,
 cancel and change [Apply to](help:design.style#cards) in the **Inspector**.

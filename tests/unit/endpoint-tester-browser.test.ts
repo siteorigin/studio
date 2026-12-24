@@ -354,7 +354,7 @@ describe.skipIf(!browserInstalled)('the API endpoint tester and Add endpoint (#3
     await choose('/api/pricing-quote');
     await page.evaluate("window.__hold('list')");
     await page.getByRole('button', { name: 'Delete src/routes/api/pricing-quote/+server.ts' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Delete endpoint' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Move to Trash' }).click();
     await expect.poll(() => endpoint('/api/pricing-quote').count()).toBe(0);
     expect(await path().inputValue()).toBe('/api/book');
     expect(await method().inputValue()).toBe('POST');

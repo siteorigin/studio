@@ -121,6 +121,29 @@ export function styleUnder({ prop, scope, styles, inherited, designSizesWin, wid
   return { value: fromDesign, from: fromDesign !== undefined ? 'design' : undefined };
 }
 
+/**
+ * The sizes whose own value from the design (or whatever else is under these styles) a value set here for All sizes
+ * would replace: those where it differs from the one for all sizes. `inherited` is each size's resolved value, for
+ * styles stronger than their design. A size this element already sets is left out, as its own value stays, and so are
+ * phones where a value like the design's own is kept off them. Wide is named only where it differs from Desktop.
+ */
+export function designSizesReplaced({
+  prop,
+  styles,
+  inherited,
+  wideColumns
+}: Pick<StyleSourceInput, 'prop' | 'styles' | 'inherited' | 'wideColumns'>): ScreenSize[] {
+  const text = (scope: ResponsiveScope) => JSON.stringify(inherited?.[scope]?.[prop]);
+  return SCREEN_SIZES.filter(
+    (s) =>
+      text(s) !== undefined &&
+      text(s) !== text('base') &&
+      styles?.[s]?.[prop] === undefined &&
+      allSizesReach(prop, inherited?.base?.[prop] ?? inherited?.[s]?.[prop], s, wideColumns) &&
+      !(s === 'wide' && text(s) === text('desktop'))
+  );
+}
+
 export interface ContainerSourceInput {
   prop: string;
   /** The container width range being edited. */

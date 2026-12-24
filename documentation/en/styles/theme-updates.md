@@ -17,7 +17,7 @@ Each project remembers the exact version of the theme it was made with. A newer 
 
 When there is a newer version, a notice over the project says so. Choose **Review the update**, or **Download and review** if it isn't on this computer yet. Once it is downloaded, **Project health** opens at the update. You can also open **Project health** and look under **Updates** at any time. If the version is still only in the theme catalog, choose **Download** and its number there first.
 
-The notice doesn't show in a read-only project, in someone else's live session, or while [Content mode](help:together.content-mode) is on.
+The notice doesn't show in a read-only project, in someone else's live session, or while the [design is locked](help:together.content-mode).
 
 1. Open **What updating to** and the version, to read the list of changes.
 2. Choose **Compare your pages** to see them before and after.

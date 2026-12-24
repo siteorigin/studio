@@ -179,6 +179,26 @@ describe.skipIf(!browserInstalled)('Status bar tooltips (#2967)', { timeout: 60_
     expect(await badge.count()).toBe(0);
   });
 
+  it('names a design opening another chat put on the canvas, with a way back to the one worked on', async () => {
+    await set({
+      aiOpen: false,
+      conversation: { id: 'c_old', title: 'Summer menu', createdAt: '', messages: [] }
+    });
+    await snapshot({ designOwner: 'c_old', openedDesign: { insteadOf: 'c_new' } });
+    const badge = page.locator('.status-bar button[data-opened-design="c_old"]');
+    expect(await badge.innerText()).toContain('Summer menu');
+    expect((await hoverTip(page, badge)).name).toBe('The canvas shows the design from the chat “Summer menu”');
+    await badge.click();
+    const rows = page.locator('[role="menu"] [role="menuitem"]');
+    await rows.first().waitFor();
+    await rows.filter({ hasText: 'Switch to' }).click();
+    await page.waitForFunction(() =>
+      (globalThis as unknown as { calls: unknown[][] }).calls.some((c) => c[0] === 'ai.openConversation' && c[1] === 'c_new')
+    );
+    await snapshot({ designOwner: 'c_new', openedDesign: undefined });
+    expect(await badge.count()).toBe(0);
+  });
+
   it('says the preview is starting, then the page opening, while the canvas outlines the first page (#3767)', async () => {
     const status = page.locator('.status-bar .preview-status');
     await set({ openingPage: true, runtime: { state: 'starting' }, frameReady: false });

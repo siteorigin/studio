@@ -263,6 +263,8 @@ export function mount(target, context) {
 export const REMARK42_COMMENTS: CommentAdapter = {
   id: 'remark42',
   name: 'Remark42',
+  warning:
+    'Remark42 keeps comments under each page’s full address. If you change an entry’s address or the site’s domain, its existing comments stop showing, so settle both first.',
   fields: [
     {
       key: 'host',

@@ -4,7 +4,9 @@
  * archive there, a readable copy of the project as it was, drafts included. This computer records each one, in
  * userData, before the file is made, so what a run of the app left behind can be told from anything else: only a file
  * by the exact name recorded, that no export of this run is writing, is ever removed. One made by another computer or
- * another copy of the app sharing the folder is in no record here, and is left alone.
+ * another copy of the app sharing the folder is in no record here, and is left alone. An export to a folder is written and
+ * renamed the same way, under a temporary folder's name: those have a record of their own, and only a folder is removed
+ * by it, as only a file is by the archives'.
  */
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
@@ -13,15 +15,17 @@ import { atomicWrite } from './project/fsutil';
 import { isMissing } from './project/stable-read';
 import { namesList } from './site-folder-update';
 
-const RECORD = 'zip-exports.json';
+/** What an export writes beside its destination: an archive, or a whole folder. */
+type LeftoverKind = 'zip' | 'folder';
+const RECORDS: Record<LeftoverKind, string> = { zip: 'zip-exports.json', folder: 'folder-exports.json' };
 /** The name this module gives a temporary archive: the record is never trusted to name anything else. */
 const TEMPORARY = /\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/;
 
 /** The archive about to be written couldn't be recorded, so it wasn't: one left behind could never be told from a file of the author's. */
 export class ZipNotRecorded extends Error {
-  constructor() {
+  constructor(kind: LeftoverKind = 'zip') {
     super(
-      'SiteOrigin Studio couldn’t save the record it needs to clear an unfinished ZIP file, so nothing was exported. Check that this computer has free space, then export again.'
+      `SiteOrigin Studio couldn’t save the record it needs to clear an unfinished ${kind === 'zip' ? 'ZIP file' : 'folder'}, so nothing was exported. Check that this computer has free space, then export again.`
     );
   }
 }
@@ -32,7 +36,10 @@ export class ZipLeftovers {
   private queue: Promise<unknown> = Promise.resolve();
 
   /** `userData` is asked when needed: it may be set after this is made. */
-  constructor(private readonly userData: () => string) {}
+  constructor(
+    private readonly userData: () => string,
+    private readonly kind: LeftoverKind = 'zip'
+  ) {}
 
   /**
    * Run `write` with the temporary name the archive for `zipPath` is to be written under, recorded first. `write`
@@ -43,7 +50,7 @@ export class ZipLeftovers {
     this.writing.add(tmp);
     try {
       await this.serial(async () => this.save([...(await this.read()), tmp])).catch(() => {
-        throw new ZipNotRecorded();
+        throw new ZipNotRecorded(this.kind);
       });
       return await write(tmp);
     } finally {
@@ -53,7 +60,8 @@ export class ZipLeftovers {
 
   /**
    * Remove the recorded archives no export is writing, and forget those that are gone: in `folder`, wherever they were
-   * made (it may have been moved since), or each where it was made. Returns the ones still there because they couldn't
+   * made (it may have been moved since), or each where it was made. A temporary folder, removed with all it holds, is
+   * only ever removed at the very path recorded. Returns the ones still there because they couldn't
    * be removed, which stay recorded. It never fails what it follows, and holds up no export's record: a folder on a
    * drive that no longer answers is waited for outside the queue.
    */
@@ -62,8 +70,9 @@ export class ZipLeftovers {
     const gone = new Set<string>();
     const recorded = await this.serial(() => this.read()).catch(() => []);
     for (const tmp of recorded.filter((t) => !this.writing.has(t))) {
+      if (this.kind === 'folder' && folder && dirname(tmp) !== folder) continue;
       const at = folder ? join(folder, basename(tmp)) : tmp;
-      const is = await remove(at);
+      const is = await remove(at, this.kind);
       if (is === 'left') left.push(at);
       // Missing, it is forgotten only by an export into the folder it was made in: elsewhere it may still be there, and
       // at launch an unmounted drive can look like an empty folder.
@@ -77,7 +86,7 @@ export class ZipLeftovers {
   private async read(): Promise<string[]> {
     let text: string;
     try {
-      text = await fs.readFile(join(this.userData(), RECORD), 'utf8');
+      text = await fs.readFile(join(this.userData(), RECORDS[this.kind]), 'utf8');
     } catch (e) {
       if (isMissing(e)) return [];
       throw e;
@@ -91,7 +100,7 @@ export class ZipLeftovers {
   }
 
   private async save(paths: string[]): Promise<void> {
-    await atomicWrite(join(this.userData(), RECORD), `${JSON.stringify(paths, null, 2)}\n`, { mode: 0o600 });
+    await atomicWrite(join(this.userData(), RECORDS[this.kind]), `${JSON.stringify(paths, null, 2)}\n`, { mode: 0o600 });
   }
 
   /** Changes to the record one at a time, so two exports never lose each other's. */
@@ -102,23 +111,24 @@ export class ZipLeftovers {
   }
 }
 
-/** Remove the temporary archive at `path`: `away` when its folder can't be looked in now, `left` when it can't be removed. */
-async function remove(path: string): Promise<'removed' | 'gone' | 'away' | 'left'> {
+/** Remove the temporary archive or folder at `path`: `away` when its folder can't be looked in now, `left` when it can't be removed. */
+async function remove(path: string, kind: LeftoverKind): Promise<'removed' | 'gone' | 'away' | 'left'> {
   try {
     // Never what something else put under the name.
-    if (!(await fs.lstat(path)).isFile()) return 'gone';
+    const there = await fs.lstat(path);
+    if (!(kind === 'zip' ? there.isFile() : there.isDirectory())) return 'gone';
   } catch (e) {
     const folder = isMissing(e) ? await fs.stat(dirname(path)).catch(() => null) : null;
     return folder?.isDirectory() ? 'gone' : 'away';
   }
-  return fs.rm(path, { force: true }).then(
+  return fs.rm(path, { force: true, recursive: kind === 'folder' }).then(
     () => 'removed',
     () => 'left'
   );
 }
 
 /** The export note naming the copies interrupted exports left that couldn't be removed (ZipLeftovers.clear). */
-export function zipLeftoversNote(paths: string[]): string {
+export function zipLeftoversNote(paths: string[], kind: LeftoverKind = 'zip'): string {
   const one = paths.length === 1;
-  return `An earlier ZIP export stopped part way and left ${one ? 'a temporary copy' : 'temporary copies'} beside the ZIP file that SiteOrigin Studio couldn’t remove, which may hold earlier drafts: ${namesList(paths.map((p) => basename(p)))}. Delete ${one ? 'it' : 'them'} before handing over or syncing the folder.`;
+  return `An earlier ${kind === 'zip' ? 'ZIP export' : 'export to a folder'} stopped part way and left ${one ? 'a temporary copy' : 'temporary copies'} beside ${kind === 'zip' ? 'the ZIP file' : 'the exported folder'} that SiteOrigin Studio couldn’t remove, which may hold earlier drafts: ${namesList(paths.map((p) => basename(p)))}. Delete ${one ? 'it' : 'them'} before handing over or syncing the folder.`;
 }

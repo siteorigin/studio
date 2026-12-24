@@ -2,6 +2,7 @@
  * The shapes ProjectSession (session.ts) and the modules it delegates to share: History, AI run checkpoints and markers,
  * the publication journal, conflicts, and how a change is saved. Types only, so any of them can import it.
  */
+import type { OpenedDesign } from '@shared/api';
 import type { NoteChange } from '@shared/live/notes';
 import type { ProjectState } from '@shared/types';
 import type { EditOperation, ToolError } from '@shared/ops';
@@ -185,6 +186,12 @@ export interface HistoryFile {
    * head is the same.
    */
   holder?: string;
+  /**
+   * The conversation whose design the author is working on (OpenedDesign.insteadOf), once a conversation's design has
+   * been put on the site or a design published: while another holds the site, the site shows an opened design
+   * (session-branches.ts openedDesign). Absent when the site has only been carried on from.
+   */
+  opened?: OpenedDesign;
 }
 
 /**
@@ -350,7 +357,12 @@ export interface CommitOptions {
    * the author's saves going to no branch): recorded on its step (HistoryEntry.switched), so Undo and Redo move the
    * site back and forth with it.
    */
-  switched?: { from: string | null; unknown?: true };
+  switched?: {
+    from: string | null;
+    unknown?: true;
+  };
+  /** What HistoryFile.opened becomes with the change, null for none: a switch's, or Undo or Redo of one. */
+  opened?: OpenedDesign | null;
   /** Taking back switch step `entry`, the conversation holding the site now, which putting it back gives the site to. */
   switchedBack?: { entry: string; id: string | undefined };
   /** The conversation the change gives the site to, a switch's or Undo or Redo of one (HistoryFile.holder). */

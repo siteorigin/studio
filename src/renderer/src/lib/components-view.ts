@@ -305,7 +305,7 @@ export type CardCopy =
 
 export function cardCopy(e: LibraryEntry, versions: ReadonlyMap<string, readonly ComponentDefinition[]>): CardCopy {
   if (e.source === 'saved')
-    return { kind: 'refused', reason: 'Saved components are copied once they are on this site. Insert it from Insert first.' };
+    return { kind: 'refused', reason: 'Saved components are copied once they are on this site. Insert it from its card first.' };
   if (e.source === 'shell')
     return { kind: 'refused', reason: 'The header and footer are shared by every page that shows them, so they aren’t copied.' };
   const target = { definitionId: e.def.id, name: e.name };

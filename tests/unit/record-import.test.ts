@@ -2724,3 +2724,56 @@ describe('a Notion database export (#5641)', () => {
     );
   });
 });
+
+describe('a record without a required field', () => {
+  const requiring = (names: string[]) => {
+    const s = courses();
+    const fields = { ...s.collections.courses.settings.fields } as Record<string, object>;
+    const filled = applyOperations(s, [
+      { type: 'entry.update', collectionId: 'courses', entryId: 'en_summer01', values: { code: 'S0' }, draft: names.includes('photo') }
+    ] as EditOperation[]).state;
+    for (const n of names) fields[n] = { ...fields[n], required: true };
+    return applyOperations(filled, [{ type: 'collection.update', collectionId: 'courses', fields }] as unknown as EditOperation[]).state;
+  };
+
+  it('comes in as a draft and is named, while the rest are published', () => {
+    const s = requiring(['code']);
+    const p = plan(s, [
+      ['title', 'slug', 'status', 'code'],
+      ['Soils', 'soils', 'published', 'S1'],
+      ['Botany', 'botany', 'published', ''],
+      ['Fungi', 'fungi', 'draft', '']
+    ]);
+    expect(p.problems).toEqual([]);
+    expect([p.creates, p.published]).toEqual([3, 1]);
+    // One the file has as a draft anyway is no news.
+    expect(p.lacking).toEqual([{ row: 1, fields: ['Course code'] }]);
+    const after = apply(s, p);
+    expect(['soils', 'botany', 'fungi'].map((slug) => bySlug(after, slug).draft)).toEqual([false, true, true]);
+  });
+
+  it('that would empty it in a published entry leaves the value there', () => {
+    const s = requiring(['code']);
+    const p = plan(
+      s,
+      [
+        ['title', 'slug', 'code', 'tuition'],
+        ['Summer', 'summer', '', '950']
+      ],
+      'update'
+    );
+    expect(p.problems).toEqual([]);
+    expect(p.lacking).toEqual([{ row: 0, fields: ['Course code'], kept: true }]);
+    expect(bySlug(apply(s, p), 'summer')).toMatchObject({ draft: false, values: { code: 'S0', tuition: 950 } });
+  });
+
+  it('has it when the file gives a picture still to download, or a link to an entry it makes', () => {
+    const pictured = plan(requiring(['photo']), [
+      ['title', 'slug', 'status', 'photo'],
+      ['Soils', 'soils', 'published', 'https://pictures.example/soils.png'],
+      ['Botany', 'botany', 'published', '']
+    ]);
+    expect(pictured.problems).toEqual([]);
+    expect([pictured.published, pictured.lacking]).toEqual([1, [{ row: 1, fields: ['Photo'] }]]);
+  });
+});
