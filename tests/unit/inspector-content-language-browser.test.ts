@@ -254,7 +254,7 @@ describe.skipIf(!browserInstalled)('the Inspector’s prose fields on a right-to
         { type: 'node.insert', owner: { kind: 'page', id: home }, parentId: null, componentId: 'contact.form' }
       ]);
       const project = structuredClone(placed.state);
-      const def = project.components[project.pages.pg_ar.nodes[placed.results[0].nodeId!].definitionId as string];
+      const def = Object.values(project.components).find((d) => d.componentId === 'contact.form')!;
       for (const p of props) (def.properties[p] as StringProp).placeholderFrom = FROM[p];
       const ref = (id: string, nodeId: string): ElementRef => ({ owner: { kind: 'page', id }, instancePath: [], nodeId });
       return { project, def, ar: ref('pg_ar', placed.results[0].nodeId as string), en: ref(home, placed.results[1].nodeId as string) };
