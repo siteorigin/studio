@@ -257,7 +257,7 @@ describe.skipIf(!browserInstalled)('the Inspector’s prose fields on a right-to
       const def = project.components[project.pages.pg_ar.nodes[placed.results[0].nodeId!].definitionId as string];
       for (const p of props) (def.properties[p] as StringProp).placeholderFrom = FROM[p];
       const ref = (id: string, nodeId: string): ElementRef => ({ owner: { kind: 'page', id }, instancePath: [], nodeId });
-      return { project, def, ar: ref('pg_ar', placed.results[0].nodeId!), en: ref(home, placed.results[1].nodeId!) };
+      return { project, def, ar: ref('pg_ar', placed.results[0].nodeId as string), en: ref(home, placed.results[1].nodeId as string) };
     };
     const box = (panel: Locator, prop: string) => panel.locator(`[data-field="${prop}"] textarea`);
     const placeholders = async (panel: Locator) =>
