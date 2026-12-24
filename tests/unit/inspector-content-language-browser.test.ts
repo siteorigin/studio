@@ -257,7 +257,7 @@ describe.skipIf(!browserInstalled)('the Inspector’s prose fields on a right-to
       const def = project.components[project.pages.pg_ar.nodes[placed.results[0].nodeId!].definitionId as string];
       for (const p of props) (def.properties[p] as StringProp).placeholderFrom = FROM[p];
       const ref = (id: string, nodeId: string): ElementRef => ({ owner: { kind: 'page', id }, instancePath: [], nodeId });
-      return { project, ar: ref('pg_ar', placed.results[0].nodeId!), en: ref(home, placed.results[1].nodeId!) };
+      return { project, def, ar: ref('pg_ar', placed.results[0].nodeId!), en: ref(home, placed.results[1].nodeId!) };
     };
     const box = (panel: Locator, prop: string) => panel.locator(`[data-field="${prop}"] textarea`);
     const placeholders = async (panel: Locator) =>
@@ -268,14 +268,17 @@ describe.skipIf(!browserInstalled)('the Inspector’s prose fields on a right-to
     };
 
     it('shows the text the form will use, in the page’s language and the site’s own wording', async () => {
-      const { project, ar, en } = forms();
+      const { project, def, ar, en } = forms();
       const panel = await show(en, home, project);
       expect(await placeholders(panel)).toEqual(builtIn('en'));
       for (const p of props) {
         expect(await box(panel, p).inputValue()).toBe('');
-        // Its help still describes it.
-        const about = await box(panel, p).getAttribute('aria-describedby');
-        expect(about).toBeTruthy();
+        // Its label and help still name and describe it.
+        const { label, description } = def.properties[p];
+        expect(await panel.getByLabel(label, { exact: true }).getAttribute('placeholder')).toBe(builtIn('en')[FROM[p]]);
+        const about = (await box(panel, p).getAttribute('aria-describedby'))?.split(' ')[0];
+        expect(description).toBeTruthy();
+        expect(await page.locator(`[id="${about}"]`).textContent()).toBe(description);
       }
       expect(await placeholders(await show(ar, 'pg_ar', project))).toEqual(builtIn('ar'));
       // Wording chosen in Site settings, for each language on its own.
@@ -285,6 +288,16 @@ describe.skipIf(!browserInstalled)('the Inspector’s prose fields on a right-to
       ] as EditOperation[]).state;
       expect(await placeholders(await show(ar, 'pg_ar', worded))).toEqual({ ...builtIn('ar'), formSubmit: 'أرسل الآن' });
       expect(await placeholders(await show(en, home, worded))).toEqual({ ...builtIn('en'), formSent: 'We will call you back.' });
+      // A regional page takes its own region's wording first, then its language's.
+      const regional = applyOperations(worded, [
+        { type: 'page.update', pageId: 'pg_ar', language: 'ar-EG' },
+        { type: 'site.update', visitorText: { language: 'ar-EG', text: { formFailed: 'لم تُرسل الرسالة.' } } }
+      ] as EditOperation[]).state;
+      expect(await placeholders(await show(ar, 'pg_ar', regional))).toEqual({
+        ...builtIn('ar'),
+        formSubmit: 'أرسل الآن',
+        formFailed: 'لم تُرسل الرسالة.'
+      });
     });
 
     it('keeps the stored value empty once text typed in the box is cleared', async () => {
@@ -302,7 +315,7 @@ describe.skipIf(!browserInstalled)('the Inspector’s prose fields on a right-to
         return now.pages.pg_ar.nodes[ar.nodeId] as unknown as { props: Record<string, unknown> };
       };
       expect((await save('احجز')).props.submitLabel).toBe('احجز');
-      expect((await save('')).props.submitLabel ?? '').toBe('');
+      expect((await save('')).props.submitLabel).toBe('');
       const field = box(await show(ar, 'pg_ar', now), 'submitLabel');
       expect(await field.inputValue()).toBe('');
       expect(await field.getAttribute('placeholder')).toBe(builtInVisitorText('ar').formSubmit);

@@ -698,6 +698,20 @@ setting, the default it starts on, each by another property's value or a variant
 The loader refuses a release whose rules name what the component doesn't have (`propRuleProblems`), and so does every
 edit to a project's own component.
 
+## Text that falls back to the site's visitor text
+
+A text property a section leaves to the site's visitor text while it is empty (a form's send button) names that piece of
+text with `placeholderFrom`, a key of `VISITOR_TEXT_KEYS` in `src/shared/visitor-text.ts`:
+
+```json
+"submitLabel": { "type": "string", "label": "Button label", "default": "", "placeholderFrom": "formSubmit" }
+```
+
+The Inspector then shows that text in grey in the empty box, in the language of the page (a shared header's or footer's
+in the site's language) and with any wording of the site's own from Site settings. It only describes the fallback: the
+stored value stays empty, and the section's code still has to show the visitor text itself. The loader refuses an
+unknown key, a date, any other type of property, and a field of a list or object.
+
 ## Installed themes
 
 A packaged app has no theme of its own: apart from a theme author's development folders ("Development themes"), every

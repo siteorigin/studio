@@ -13,6 +13,7 @@ import { createStarterState } from '@catalogue/starters';
 import { catalogueComponent } from '@catalogue/index';
 import { validateState } from '@pipeline/validate';
 import { drafts } from '@engine/draft';
+import { normalizePropSchema } from '@engine/schema';
 import { generateComponentsCss, generateManagedComponent, nestedOverrideClass } from '@generator/index';
 import { defFile } from '@shared/component-paths';
 import { renderedContent } from '@generator/checks';
@@ -1257,6 +1258,11 @@ describe('upsert_managed_component: building in one call (#359)', () => {
       );
     expect(await mark('heading', 'formSubmitted')).toMatchObject({ ok: false });
     expect(await mark('plans', 'formSubmit')).toMatchObject({ ok: false });
+    const { heading } = s.state.components[id].properties;
+    const refuses = (schema: Record<string, unknown>) =>
+      expect(() => normalizePropSchema(schema, s.state, 'x')).toThrow(/only a component's own text property can have placeholderFrom/);
+    refuses({ ...heading, format: 'date', default: '', placeholderFrom: 'formSubmit' });
+    refuses({ type: 'object', label: 'Button', fields: { label: { ...heading, placeholderFrom: 'formSubmit' } } });
     expect(await mark('heading', 'formSubmit')).toMatchObject({ ok: true });
     expect((await call(pricing({ definitionId: id, description: 'Prices.' }))).ok).toBe(true);
     expect(s.state.components[id].properties.heading).toMatchObject({ placeholderFrom: 'formSubmit' });
