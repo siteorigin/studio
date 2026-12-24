@@ -709,7 +709,9 @@ text with `placeholderFrom`, a key of `VISITOR_TEXT_KEYS` in `src/shared/visitor
 
 The Inspector then shows that text in grey in the empty box, in the language of the page (a shared header's or footer's
 in the site's language) and with any wording of the site's own from Site settings. It only describes the fallback: the
-stored value stays empty, and the section's code still has to show the visitor text itself. The loader refuses an
+stored value stays empty, and the section's code still has to show the visitor text itself (`visitorText()` reads it in
+the language of the page being visited, so a shared footer's box shows only the site's language of it). A property that
+must be filled in shows no such text. The loader refuses an
 unknown key, a date, any other type of property, and a field of a list or object.
 
 ## Installed themes

@@ -1268,8 +1268,17 @@ describe('loading a theme pack release', () => {
       /the property "sampleIntro" is marked wrongly: only a component's own text property can have placeholderFrom/
     ],
     [
+      'a placeholder from visitor text on a date (#7058)',
+      (d) => editSampled(d, (props) => Object.assign(props.searchLabel, { format: 'date', default: '', placeholderFrom: 'formSubmit' })),
+      /the property "searchLabel" is marked wrongly: only a component's own text property can have placeholderFrom, and never a date/
+    ],
+    [
       'a placeholder from visitor text on a list’s field (#7058)',
-      (d) => editSampled(d, (props) => (props.samplePlans.fields.name.placeholderFrom = 'formSubmit')),
+      (d) =>
+        editSampled(
+          d,
+          (props) => ((props.samplePlans.fields as Record<string, Record<string, unknown>>).name.placeholderFrom = 'formSubmit')
+        ),
       /the field "name" of "samplePlans" is marked wrongly: only a component's own text property can have placeholderFrom/
     ],
     [
