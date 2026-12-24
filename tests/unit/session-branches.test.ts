@@ -24,6 +24,7 @@ import { manifestText, readManifest, withTheme } from '../../src/main/project/de
 import { getTheme } from '@catalogue/index';
 import { BRANCH_STATE_DAMAGED, BRANCH_STATE_GONE } from '../../src/main/project/session-branches';
 import { asRequest } from '../../src/main/project/asked-branch';
+import { designMoved, onDesignAsked } from '../../src/main/design-asked';
 import { RESTORE_OWNER_MOVED, VERSION_DESIGN_MOVED } from '../../src/main/project/session-saved-versions';
 import { MOVED_WHILE_WAITING } from '../../src/main/project/session-branches';
 import { reviewPlan } from '../../src/renderer/src/lib/turn-review';
@@ -590,7 +591,7 @@ describe('design states (#5168)', () => {
     const info = await s.storageInfo();
     expect(info.kept.files).toBe(2);
     const plan = info.reclaim!;
-    expect(plan).toMatchObject({ files: { files: 2, bytes: 2000 }, undo: [], redo: [] });
+    expect(plan).toMatchObject({ files: { files: 2, bytes: 2000 }, undo: [], redo: [], replies: 1 });
     expect((await s.reclaimStorage(plan.key)).ok).toBe(true);
     for (const f of files) expect(existsSync(join(dir, 'static/assets', f))).toBe(false);
     expect(existsSync(blob(dir, imgRef))).toBe(false);
@@ -989,7 +990,7 @@ describe('checking out a conversation’s design (#5170)', () => {
     const heard: string[] = [];
     s.on('changed', (e: { label: string }) => heard.push(e.label));
 
-    expect(await open(s, 'c_b', { title: 'Fork' })).toEqual({ status: 'applied', revision: s.revision });
+    expect(await open(s, 'c_b', { title: 'Fork' })).toEqual({ status: 'applied', revision: s.revision, opened: true });
     expect(s.state.site.name).toBe('Branches');
     expect(diskName(dir)).toBe('Branches');
     expect(heard).toEqual(['Switch to “Fork”']);
@@ -1012,6 +1013,113 @@ describe('checking out a conversation’s design (#5170)', () => {
         .entries.map((e) => e.label)
         .slice(-4)
     ).toEqual(['Rename site', 'Switch to “Fork”', 'Rename site', 'Switch to “c_a”']);
+  });
+
+  /** Two ordinary conversations, one after the other: A changed the site, then B, started since, carried on from it. */
+  async function carriedOn() {
+    const { dir, s } = await make();
+    for (const id of ['c_a', 'c_b', 'c_c']) chatFile(dir, id);
+    await s.ownBranch('c_a');
+    await rename(s, 'Older, in A');
+    await s.ownBranch('c_b');
+    await rename(s, 'Newer, in B');
+    return { dir, s };
+  }
+
+  it('knows a design an ordinary conversation brought back from the one being worked on, until that is opened again', async () => {
+    const { s } = await carriedOn();
+    const told: Array<unknown> = [];
+    s.on('changed', () => told.push(s.openedDesign));
+    // Carrying on from one conversation to the next is no design brought back.
+    expect(s.openedDesign).toBeNull();
+    expect(await open(s, 'c_a')).toEqual({ status: 'applied', revision: s.revision, opened: true });
+    expect(s.state.site.name).toBe('Older, in A');
+    expect(s.openedDesign).toEqual({ insteadOf: 'c_b' });
+    // Told with the documents themselves, so no snapshot shows them as the design worked on.
+    expect(told).toEqual([{ insteadOf: 'c_b' }]);
+    // Edits made on it, or a new conversation carrying on from it, leave it what it is.
+    await rename(s, 'Edited in A');
+    expect(s.openedDesign).toEqual({ insteadOf: 'c_b' });
+    expect(await open(s, 'c_c')).toEqual({ status: 'unchanged' });
+    expect(s.openedDesign).toEqual({ insteadOf: 'c_b' });
+    expect(await open(s, 'c_b')).toEqual({ status: 'applied', revision: s.revision });
+    expect(s.state.site.name).toBe('Newer, in B');
+    expect(s.openedDesign).toBeNull();
+    // A new conversation carries on from it, and asks nothing.
+    await s.ownBranch('c_c');
+    await rename(s, 'Newest, in C');
+    expect(s.openedDesign).toBeNull();
+    expect((await open(s, 'c_b')).status).toBe('applied');
+    expect(s.openedDesign).toEqual({ insteadOf: 'c_c' });
+  });
+
+  it('moves an opened design with Undo and Redo of the switch, and keeps it when the project is opened again', async () => {
+    const { dir, s } = await carriedOn();
+    await open(s, 'c_a');
+    await ok(s.undo());
+    expect([s.state.site.name, s.openedDesign]).toEqual(['Newer, in B', null]);
+    await ok(s.redo());
+    expect([s.state.site.name, s.openedDesign]).toEqual(['Older, in A', { insteadOf: 'c_b' }]);
+    await s.close();
+    const again = await reopen(dir);
+    expect(again.openedDesign).toEqual({ insteadOf: 'c_b' });
+    await again.settleBranch('c_a');
+    expect(again.openedDesign).toEqual({ insteadOf: 'c_b' });
+  });
+
+  it('takes a published design as the one worked on, so the other is the one brought back from then', async () => {
+    const { dir, s } = await carriedOn();
+    await open(s, 'c_a');
+    const told = vi.fn();
+    s.on('design-owner', told);
+    await s.designPublished(() => !designMoved(s));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(s.openedDesign).toBeNull();
+    expect(told).toHaveBeenCalled();
+    expect((await open(s, 'c_b')).status).toBe('applied');
+    expect(s.openedDesign).toEqual({ insteadOf: 'c_a' });
+    // One whose conversation was deleted since is still not the design on the site.
+    await s.dropBranches(['c_a']);
+    expect(s.openedDesign).toEqual({ insteadOf: null });
+    await s.close();
+    expect((await reopen(dir)).openedDesign).toEqual({ insteadOf: null });
+  });
+
+  it('keeps a design published since as the one worked on across Undo and Redo of the switch that opened it', async () => {
+    const { s } = await carriedOn();
+    await open(s, 'c_a');
+    await s.designPublished(() => !designMoved(s));
+    await ok(s.undo());
+    // The other design is what the published one replaced: asked about before it goes out.
+    expect([s.state.site.name, s.openedDesign]).toEqual(['Newer, in B', { insteadOf: 'c_a' }]);
+    await ok(s.redo());
+    expect([s.state.site.name, s.openedDesign]).toEqual(['Older, in A', null]);
+  });
+
+  it('settles nothing when a switch under way puts another design on the site before a publish is recorded', async () => {
+    const { s } = await carriedOn();
+    await onDesignAsked(s, undefined, async () => {
+      // Queued behind the switch, which has not landed as the publish is confirmed.
+      const switching = open(s, 'c_a');
+      const recorded = s.designPublished(() => !designMoved(s));
+      expect(s.state.site.name).toBe('Newer, in B');
+      expect((await switching).status).toBe('applied');
+      await recorded;
+    });
+    expect([s.state.site.name, s.openedDesign]).toEqual(['Older, in A', { insteadOf: 'c_b' }]);
+  });
+
+  it('goes back from a fork to its main design as the one worked on, unless the fork’s was published', async () => {
+    const { s } = await diverged();
+    expect((await open(s, 'c_b')).status).toBe('applied');
+    expect(s.openedDesign).toEqual({ insteadOf: 'c_a' });
+    expect(await open(s, 'c_a')).toEqual({ status: 'applied', revision: s.revision });
+    expect(s.openedDesign).toBeNull();
+    await open(s, 'c_b');
+    await s.designPublished(() => !designMoved(s));
+    expect(s.openedDesign).toBeNull();
+    await open(s, 'c_a');
+    expect(s.openedDesign).toEqual({ insteadOf: 'c_b' });
   });
 
   it('tells the editor whose design the site holds as a switch, its Undo and its Redo change it (#5406)', async () => {

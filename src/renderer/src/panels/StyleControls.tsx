@@ -143,6 +143,7 @@ import {
   cornerOverruled,
   allSizesReach,
   containerUnder,
+  designSizesReplaced,
   readStyleNumber,
   refinementShown,
   stateChangeCount,
@@ -1689,6 +1690,17 @@ export function StyleControls({
       JSON.stringify(designAtPreview) !== JSON.stringify(read.inherited?.base?.[p.id])
     )
       lines.push(uses(preview, designAtPreview, ` from ${inheritedFrom}`));
+    // Under All sizes, a value set here is stronger than the design's own for single sizes: each is named before it goes.
+    if (!state && scope === 'base' && !designSizesWin && value === undefined) {
+      const replaced = designSizesReplaced({ prop: p.id, styles: read.styles, inherited: read.inherited, wideColumns }).filter(
+        (s) => !rivalAt(s)
+      );
+      for (const s of replaced) if (s !== preview) lines.push(uses(s, read.inherited![s]![p.id]!, ` from ${inheritedFrom}`));
+      if (replaced.length)
+        lines.push({
+          text: `A value for All sizes replaces the ${listJoin(replaced.map((s) => SCOPE_LABEL[s]))} ${replaced.length > 1 ? 'values' : 'value'}`
+        });
+    }
     // A size where only a rival is set (nothing of this property's own there) is named too.
     if (scope === 'base')
       for (const s of SIZES) {

@@ -275,20 +275,71 @@ describe.skipIf(!browserInstalled)('the browser writer', { timeout: 120_000 }, (
       await page.locator('.title-input').fill('Spring open day, revised');
       expect(await page.getByRole('button', { name: 'Send to the site owner' }).isDisabled()).toBe(false);
 
-      // An encrypted copy can be kept, holding no key and nothing in the clear.
-      const [download] = await Promise.all([
-        page.waitForEvent('download'),
-        page.getByRole('button', { name: 'Download encrypted copy' }).first().click()
-      ]);
-      const copy = JSON.parse(readFileSync((await download.path())!, 'utf8'));
-      expect(copy).toMatchObject({ format: 'siteorigin-editorial-submission', mailboxId: world.mailboxId, envelope });
-      // With the proof the owner's SiteOrigin Studio checks the writer's device by.
-      expect(copy.signer).toEqual(message.signer);
-      // Every part of the body and the photo, exactly as the mailbox holds them.
-      expect(copy.body).toEqual(message.body);
-      expect(copy.attachments).toEqual(frames.map((chunks) => chunks.map((f) => toBase64Url(f))));
-      expect(JSON.stringify(copy)).not.toContain('Spring open day');
-      expect(download.suggestedFilename().toLowerCase()).not.toContain('spring');
+      // What was sent stays in the page for the writer to copy, also once the link has ended.
+      const copied = async () => {
+        const text = page.locator('.rt-body .rt-text').first();
+        await text.click();
+        await page.keyboard.press('ControlOrMeta+a');
+        return page.evaluate<string>('String(getSelection())');
+      };
+      expect(await copied()).toContain('The gates opened at nine.');
+      expect(await page.getByRole('button', { name: /download/i }).count()).toBe(0);
+      await page.locator('.save-state[data-state="saved"]').waitFor();
+      await page.clock.setFixedTime(Date.now() + 400 * 24 * 60 * 60 * 1000);
+      await page.reload();
+      await page.getByText('Your drafts can still be read and copied here.').waitFor();
+      expect(await page.locator('.title-input').inputValue()).toBe('Spring open day, revised');
+      expect(await copied()).toContain('The gates opened at nine.');
+      expect(problems).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it('sends an unedited draft again as a new submission once the last one no longer stands as sent', async () => {
+    const world = await makeWorld({ now: Date.now(), certified: true });
+    const owner = new Owner(world);
+    await owner.create();
+    const { page, context, problems } = await tab();
+    try {
+      await page.goto(await owner.link());
+      await page.locator('.title-input').fill('Spring open day');
+      await page.getByLabel('Subtitle').fill('A day in the garden');
+      await page.locator('.rt-body .rt-text').first().click();
+      await page.keyboard.type('The gates opened at nine.');
+      await saved(page);
+      const sendButton = page.getByRole('button', { name: 'Send to the site owner' });
+      await sendButton.click();
+      await badge(page, 'Queued for owner');
+      for (const [i, change] of [
+        { state: 'gone' },
+        { receipt: undefined, state: 'sealed', refused: true, problem: 'Refused.' }
+      ].entries()) {
+        // What the mailbox says of every submission so far, as this browser keeps it.
+        await page.evaluate(
+          `new Promise((done, fail) => {
+            const open = indexedDB.open('siteorigin-writer');
+            open.onerror = () => fail(open.error);
+            open.onsuccess = () => {
+              const tx = open.result.transaction('outbox', 'readwrite');
+              const store = tx.objectStore('outbox');
+              const change = ${JSON.stringify(change)};
+              ${'receipt' in change ? 'change.receipt = undefined;' : ''}
+              store.getAll().onsuccess = (e) => { for (const r of e.target.result) store.put({ ...r, ...change }); };
+              tx.oncomplete = () => { open.result.close(); done(); };
+              tx.onerror = () => fail(tx.error);
+            };
+          })`
+        );
+        await page.reload();
+        await page.locator('.title-input').waitFor();
+        await expect.poll(() => sendButton.isDisabled()).toBe(false);
+        await sendButton.click();
+        await badge(page, 'Queued for owner');
+        expect(await inboxSize(owner)).toBe(i + 2);
+        await expect.poll(() => sendButton.isDisabled()).toBe(true);
+      }
+      expect((await collectLatest(owner, world)).body.draft.title).toBe('Spring open day');
       expect(problems).toEqual([]);
     } finally {
       await context.close();

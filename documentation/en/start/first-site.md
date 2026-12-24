@@ -97,13 +97,13 @@ If your site shows a contact or signup form, one step in **Get started** opens t
 
 Studio can’t see your inbox, so the last step records what you tell it. If your forms send to more than one inbox or list, test and confirm each one. If you later change where the form sends, it asks for a fresh test.
 
-**Not now** puts the step away. Choose **Undo** in the message that follows to bring it straight back. Later, hide the whole list with **Hide**, then choose **Show Get started** in the [command menu](help:start.command-menu). If a test doesn’t arrive, see [Test a submission and check missing email](help:editing.contact-form#test).
+**Not now** puts the step away. Choose **Undo** in the message that follows to bring it straight back. Later, choose **Bring back the form step** in the [command menu](help:start.command-menu). If a test doesn’t arrive, see [Test a submission and check missing email](help:editing.contact-form#test).
 
 ## Hide the Get started list or bring it back {#hide-list}
 
 Choose the title to fold or open the list. Until you do, it folds by itself once you have added three pages, or published or exported the site. After the site is online or exported, it stays open while your contact details are missing or a form still needs a real test. To put it away, choose **Hide**. This also hides it in new projects.
 
-To bring it back, open the command menu with Cmd+K (Ctrl+K on Windows and Linux), type `get started` and choose **Show Get started**. If you skipped a step, the same menu has **Bring back Add a page** and **Bring back Add your contact details**.
+To bring it back, open the command menu with Cmd+K (Ctrl+K on Windows and Linux), type `get started` and choose **Show Get started**. If you skipped a step, the same menu has **Bring back Add a page**, **Bring back Add your contact details** and **Bring back the form step**.
 
 When every step is done, the title says how the site left Studio:
 

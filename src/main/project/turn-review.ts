@@ -378,7 +378,7 @@ export function docChanges(
     return out.length ? out : existence('Project brief', 'Details');
   }
   if (path === TASKS_FILE) return taskChanges(a, b);
-  if (path === HANDOVER_FILE) return existence('Project', 'Handover note');
+  if (path === HANDOVER_FILE) return existence('Project', 'Welcome note');
   if (path === WORDPRESS_MIGRATION_FILE) return existence('Project', 'WordPress migration record');
   // The site's authors (#4325), each by name: added, removed, or its profile changed.
   if (path === AUTHORS_FILE) {
@@ -527,7 +527,7 @@ const FIXED_NAMES: Record<string, [AiTurnRowKind, string, ChatChange['view']?]> 
   [`${DOC_DIR}/assets.json`]: ['library', 'Library', { kind: 'assets' }],
   [MANIFEST_FILE]: ['project', 'Project details', { kind: 'brief' }],
   [BRIEF_FILE]: ['project', 'Project brief', { kind: 'brief' }],
-  [HANDOVER_FILE]: ['project', 'Handover note', { kind: 'brief', field: 'handover' }],
+  [HANDOVER_FILE]: ['project', 'Welcome note', { kind: 'brief', field: 'handover' }],
   [TASKS_FILE]: ['project', 'To-do list', { kind: 'tasks' }],
   [AUTHORS_FILE]: ['project', 'Authors'],
   [WORDPRESS_MIGRATION_FILE]: ['project', 'WordPress migration record']

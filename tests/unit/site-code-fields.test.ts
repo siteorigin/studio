@@ -6,11 +6,12 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createElement, type FunctionComponent } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { SiteDoc } from '@shared/types';
+import type { PageWaits } from '@generator/privacy-consent';
 
 /** Renderer code, outside the Node type-check project: loaded by path at run time. */
 const PATH = '../../src/renderer/src/panels/SiteCode';
-type Fields = FunctionComponent<{ site: SiteDoc; developer?: boolean; onChange: () => unknown }>;
-let integrationsScope: (site: SiteDoc) => string | undefined;
+type Fields = FunctionComponent<{ site: SiteDoc; developer?: boolean; pages?: PageWaits; onChange: () => unknown }>;
+let integrationsScope: (site: SiteDoc, pages?: PageWaits) => string | undefined;
 let siteCodeScope: (site: SiteDoc) => string | undefined;
 let SiteCodeFields: Fields;
 let IntegrationFields: Fields;
@@ -33,8 +34,11 @@ beforeAll(async () => {
 const GOOGLE = 'gH3kQ9rT2vXw7yZ1aB4cD5eF6gH7iJ8kL9mN0pQ1rS2';
 const BING = '0123456789ABCDEF0123456789ABCDEF';
 const site = (extra: Partial<SiteDoc>) => ({ name: 'Riverside', language: 'en', pageOrder: [], ...extra }) as unknown as SiteDoc;
-const render = (C: Fields, props: { site: SiteDoc; developer?: boolean }) =>
+const render = (C: Fields, props: { site: SiteDoc; developer?: boolean; pages?: PageWaits }) =>
   renderToStaticMarkup(createElement(C, { ...props, onChange: () => undefined }));
+
+/** A page whose Signup form is a newsletter provider's own, framed. */
+const FRAMED_FORM: PageWaits = { turnstile: false, widgets: [], bookings: [], newsletters: ['embeds.beehiiv.com'], comments: [] };
 
 describe('closed headings', () => {
   it('say which code the site has, and which integrations are added, or how many past two', () => {
@@ -52,6 +56,7 @@ describe('closed headings', () => {
     const ads = { googleAds: { conversionId: 'AW-123456789' } };
     expect(integrationsScope(site({ privacyConsent: true, integrations: ads }))).toMatch(/Google Ads.*asks for consent/);
     expect(integrationsScope(site({ privacyConsent: true }))).toContain('consent on, nothing waiting');
+    expect(integrationsScope(site({ privacyConsent: true }), FRAMED_FORM)).toBe('asks for consent');
   });
 
   it('name the search engines the site has a verification code for', () => {
@@ -104,6 +109,26 @@ describe('Integrations', () => {
     expect(after).toMatch(/<span class="badge green">.*Set up<\/span>/);
     expect(after).toContain('<code class="site-integration-value">ABCDEFGH</code>');
     expect(after).toContain('Each one set up puts its code on every page of the published website. None runs in the editor’s preview.');
+  });
+});
+
+describe('the consent switch', () => {
+  it('names a newsletter provider’s own form among what waits', () => {
+    const html = render(IntegrationFields, { site: site({ privacyConsent: true }), pages: FRAMED_FORM });
+    expect(html).toContain('Waits until a visitor accepts: newsletter sign-up forms from embeds.beehiiv.com.');
+    expect(html).not.toContain('visitors are not asked');
+  });
+
+  it('says a Shopify store and Upstash search are not held back, on a site that has them', () => {
+    const shopify = { connectionId: 'demo', provider: 'shopify', mode: 'mock', shopDomain: 'mock.shop', apiVersion: '2026-10' };
+    const search = { provider: 'searchsocket', endpoint: 'https://search.example.com' };
+    const both = site({ privacyConsent: true, shopify, search } as unknown as Partial<SiteDoc>);
+    const store = 'Your Shopify store loads without asking.';
+    const words = 'Upstash search is sent what visitors search for without asking.';
+    expect(render(IntegrationFields, { site: both })).toContain(`${store} ${words}`);
+    const neither = render(IntegrationFields, { site: site({ privacyConsent: true }) });
+    expect(neither).not.toContain(store);
+    expect(neither).not.toContain(words);
   });
 });
 

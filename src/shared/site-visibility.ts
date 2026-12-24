@@ -274,6 +274,10 @@ export const STATIC_PASSWORD_NOTE =
 export const CLOUDFLARE_PASSWORD_COST =
   'Every visit to a page or file runs the password check, which counts against Cloudflare’s free 100,000 requests a day, shared with the account’s other Workers. Past that, visitors get an error page until the next day, unless the account is on Workers Paid.';
 
+/** What a password set now doesn't reach at Cloudflare, said wherever it is checked there. */
+export const CLOUDFLARE_EARLIER_DEPLOYMENTS =
+  'Earlier deployments keep their own addresses at Cloudflare, and may open without this password: delete them there to take them down.';
+
 /**
  * Why the website can't be delivered as asked while it is Password protected (#2618, #2619), or null when it can: where
  * SiteOrigin Studio's own check runs, a Node.js server or Cloudflare (a static website's `_worker.js` on Pages, a full
@@ -323,5 +327,5 @@ export function passwordHostNote(site: Partial<VisibilityFields & Pick<SiteDoc, 
   if (!passwordProtected(site)) return null;
   if (site?.deployTarget === 'node')
     return `Exported as a Node.js server, or published to a Cloudflare Worker, the website asks for the password before it sends any page, file or API endpoint. Published to Vercel or Netlify, only the host’s own protection can check one: turn it on, then confirm that as you publish. On Cloudflare: ${CLOUDFLARE_PASSWORD_COST}`;
-  return `Published to Cloudflare Pages, or exported for Cloudflare Pages and uploaded there, the website asks for the password before it sends any page or file: its _worker.js checks every visit. ${CLOUDFLARE_PASSWORD_COST} Publishing from SiteOrigin Studio sets the Pages project to Fail closed, so its files stay locked then too; set it yourself for a project you upload to by hand. Earlier deployments keep their own addresses at Cloudflare: delete them there to take them down. Anywhere else a static website is plain files that check no password: published to Vercel or Netlify, only the host’s own protection can check one, so turn it on and confirm that as you publish.`;
+  return `Published to Cloudflare Pages, or exported for Cloudflare Pages and uploaded there, the website asks for the password before it sends any page or file: its _worker.js checks every visit. ${CLOUDFLARE_PASSWORD_COST} Publishing from SiteOrigin Studio sets the Pages project to Fail closed, so its files stay locked then too; set it yourself for a project you upload to by hand. ${CLOUDFLARE_EARLIER_DEPLOYMENTS} Anywhere else a static website is plain files that check no password: published to Vercel or Netlify, only the host’s own protection can check one, so turn it on and confirm that as you publish.`;
 }

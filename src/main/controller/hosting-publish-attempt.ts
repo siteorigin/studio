@@ -138,7 +138,13 @@ export interface SendPlan {
 export const fail = (
   code: HostingFailure['code'],
   message: string,
-  extra: { warnings?: string[]; details?: string; backup?: WebServerBackup; permission?: HostingPermissionNeed } = {}
+  extra: {
+    warnings?: string[];
+    details?: string;
+    backup?: WebServerBackup;
+    permission?: HostingPermissionNeed;
+    privateValues?: HostingFailure['privateValues'];
+  } = {}
 ): HostingPublishResult => ({
   ok: false,
   code,
@@ -146,6 +152,7 @@ export const fail = (
   warnings: extra.warnings ?? [],
   ...(extra.details ? { details: extra.details } : {}),
   ...(extra.backup ? { backup: extra.backup } : {}),
+  ...(extra.privateValues ? { privateValues: extra.privateValues } : {}),
   // What a sign-in lacks (#2637), only with the code that says it.
   ...(code === 'permission-required' && extra.permission ? { permission: extra.permission } : {})
 });

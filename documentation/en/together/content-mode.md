@@ -50,7 +50,7 @@ The lock changes nothing on the website itself. You can’t change it while the 
 **In Assets**
 
 - adding fonts, or replacing a picture that is used in more than one place
-- cropping or rotating a picture, restoring its original, replacing its file, converting its format, or removing any file. Apart from **Convert format…**, these buttons still look available, and Studio refuses the change when you apply it.
+- cropping or rotating a picture, restoring its original, replacing its file, converting its format, or removing any file. These buttons are off, and pointing at one says why.
 
 The lock also covers [site-wide changes and history](help:together.content-mode#blocked-site). A change that is refused says why. The AI assistant follows the same rules.
 

@@ -163,7 +163,7 @@ import { aiRunning, projectBlock } from './blocked';
 import { copyEditableCode, copyEditableText, copyEditing, copyGrant } from './copy-only';
 import { contentMode } from './content-mode';
 import { inspectUnlessAi, placedPanel, rightSideKey } from './right-rail';
-import { CONTENT_MODE_UNLOCK } from '@shared/content-mode';
+import { CONTENT_MODE_UNLOCK, designLockedTo } from '@shared/content-mode';
 import { saidLocked, selectionLock, structuralLockWhy } from './locks';
 import { partDelete, sameField, type PartOffer } from './part-delete';
 import { EMPTY_LIST_ACTIONS } from './entry-list';
@@ -1420,6 +1420,8 @@ function placingRefusal(snap: ProjectSnapshot | null): string | null {
   if (!snap) return 'No project is open.';
   const held = projectBlock(snap, 'place the image', s.runStatus);
   if (held) return held.text;
+  // A new element on a page is a change to the design.
+  if (contentMode(snap)) return designLockedTo('place the image on a page');
   if (s.definitionMode) return 'Finish editing this component to place the image on a page.';
   if (s.mode === 'preview') return 'Switch to Edit to place the image on a page.';
   if (s.templateMode) return 'To add an image to a collection layout, open Insert. To place it on a page, finish editing the layout.';
@@ -3681,6 +3683,11 @@ export function openImportTool(tool: ImportTool) {
   const opening = s.snapshot?.workspaceKey;
   if (!opening) return;
   if (s.snapshot?.readOnly) return toast(s.snapshot.readOnly.reason, 'info');
+  // The locked design keeps the views these open in closed: said now, and never opened later, once it is unlocked.
+  if (tool !== 'picture-url' && contentMode(s.snapshot)) {
+    toast(designLockedTo(tool === 'figma' ? 'import a Figma frame' : 'import design tokens'), 'info');
+    return;
+  }
   const toolRequest = { tool, opening, seq: ++toolSeq };
   if (tool === 'tokens') {
     setState({ modal: null, toolRequest });

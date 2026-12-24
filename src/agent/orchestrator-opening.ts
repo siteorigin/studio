@@ -213,9 +213,7 @@ export async function openAttempt(attempt: RunAttempt): Promise<boolean> {
     rebuildGone = !rebuildOf
       ? `“${rebuildSent.name}” is no longer in the site or its theme.`
       : (rebuildRefusal(rebuildOf) ??
-        (contentModeOn(session.state)
-          ? 'Content mode is on: the site’s design is protected, so no component can be made your own.'
-          : null));
+        (contentModeOn(session.state) ? 'The design is locked, so no component can be made your own.' : null));
     // Read once, here: a request that can't be given the original never runs as an ordinary one.
     if (!rebuildGone && rebuildOf) {
       // Read in the room this model's window leaves; at the default size when the model can't say.

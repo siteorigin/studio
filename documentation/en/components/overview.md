@@ -42,7 +42,7 @@ While **Your components** is empty, it offers ways to start one. Select a sectio
 
 Choose a card to open it. One of yours opens in [Component Studio](help:components.studio). A theme component opens as a [read-only preview](help:components.theme-sections#preview). The header or footer is shown on a page. A card under **Saved across projects** opens nothing: use its **Insert** button or its menu.
 
-The tab is hidden in Content mode.
+The tab is hidden while the design is locked.
 
 In a live session, a copy editor doesn't have the tab. Other guests can browse the list and go to the pages that use a component, and a collaborator can also insert the host's visual components. Guests don't see **Saved across projects**. For them, cards don't open Component Studio or a preview, can't be copied and have no menu. Places inside a collection layout or another component's design are for the host to open.
 

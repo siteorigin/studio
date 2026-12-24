@@ -33,7 +33,7 @@ Select a picture in the gallery's list to set its **Image**, alt text, **Caption
 - **Show full image**: opens it full size, with buttons for the next and previous pictures. New pictures start with this.
 - **Follow link**: goes to the page or address you choose under **Link**.
 
-In [Content mode](help:together.content-mode#blocked) you can swap a picture and edit its caption, but not add, remove or reorder pictures, or change **When clicked**.
+While the [design is locked](help:together.content-mode#blocked) you can swap a picture and edit its caption, but not add, remove or reorder pictures, or change **When clicked**.
 
 If a picture is cropped in the wrong place, choose **Set image focus** on it. This moves the focus for that picture only. See [keeping faces in view](help:media.edit-images#focus).
 
@@ -62,7 +62,7 @@ Use a gallery when visitors should see everything at once. Pictures late in a ca
 3. Paste the address of one video, such as `https://www.youtube.com/watch?v=…` or `https://vimeo.com/…`.
 4. Fill in **Video title** so screen readers can say what it is.
 
-You can't change the video in [Content mode](help:together.content-mode#blocked).
+You can't change the video while the [design is locked](help:together.content-mode#blocked).
 
 Shorts and unlisted Vimeo links work. A start time in the address is kept. A playlist or channel address doesn't work.
 
@@ -77,7 +77,7 @@ Add the MP4 or WebM file to **Assets**, up to 25 MB. In a **Video** section, cho
 - **With controls**: visitors start it and use the browser's own controls.
 - **Muted loop**: plays silently on repeat by itself, with a button to pause it. Visitors who ask their device for less motion have to press play.
 
-You can't change the video or this setting in [Content mode](help:together.content-mode#blocked).
+You can't change the video or this setting while the [design is locked](help:together.content-mode#blocked).
 
 The setting appears once you have chosen a video file. YouTube and Vimeo videos use their own player, so it isn't shown for them.
 
@@ -109,7 +109,7 @@ Audio players have a **Transcript** field. Visitors open it with a button under 
 2. Under **Recording**, choose a file from Assets, choose **Import recording…**, or choose **Web address…** and paste the `https://` address of one. If you have connected a [media host](help:media.hosts#use), you can also choose **From a media host…**.
 3. Fill in **Title** and **Artist or subtitle**, and replace the sample text.
 
-**Offer a download** adds a link that saves the recording. It is off at first, and works only for a recording in Assets. **Download link** changes its words. You can't change the recording or this switch in [Content mode](help:together.content-mode#blocked).
+**Offer a download** adds a link that saves the recording. It is off at first, and works only for a recording in Assets. **Download link** changes its words. You can't change the recording or this switch while the [design is locked](help:together.content-mode#blocked).
 
 The player loads only the recording's length until a visitor presses Play. Each player holds one recording. For a playlist, add several players, or [embed a Spotify, Bandcamp or Apple Podcasts player](help:media.maps-and-embeds#embed).
 

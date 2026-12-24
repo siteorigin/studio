@@ -1521,7 +1521,7 @@ export function describeOps(ops: EditOperation[], before: ProjectState, after: P
         );
       case 'handover.update':
         // Never sent by a run: the session refuses it from one.
-        return plain(op, 'Changed the handover note', view({ kind: 'brief', field: 'handover' }));
+        return plain(op, 'Changed the welcome note', view({ kind: 'brief', field: 'handover' }));
       case 'health.setRule':
         // Never sent by a run either: the session refuses it from one.
         return plain(op, 'Changed a Project health check');

@@ -37,6 +37,8 @@ const ENTRY = [
   // The test reads the store, and opens the menu again for the next search.
   'window.__store = () => { const s = useStore.getState(); return { modal: s.modal, viewport: s.viewport, zoom: s.zoom, mode: s.mode, shareOpen: s.shareOpen, rightTab: s.rightTab, dockOpen: s.dockOpen, workspace: s.workspace, group: s.siteSettingsGroup, section: document.activeElement?.closest?.("[data-section]")?.dataset.section ?? null, focused: document.activeElement?.id || document.activeElement?.closest?.("[id]")?.id || null }; };',
   "window.__reopen = () => flushSync(() => useStore.setState({ modal: { kind: 'cmdk' }, zoom: 'fit', fitScale: 63, viewport: 1280, styleScope: 'base', mode: 'edit', shareOpen: false, rightTab: 'inspect', dockOpen: false, leftTab: 'pages', siteSettingsGroup: 'details' }));",
+  'window.__set = (patch) => flushSync(() => useStore.setState(patch));',
+  'window.__get = () => useStore.getState();',
   // What the project's history can step, as the main process says it (#4154).
   'window.__history = (history) => flushSync(() => useStore.setState((s) => ({ snapshot: { ...s.snapshot, history } })));',
   // Site settings, built once the menu opens it, so where a row lands can be read.
@@ -583,6 +585,42 @@ describe.skipIf(!browserInstalled)('Command menu search (#1809)', { timeout: 60_
     // A literal address goes before one that only folds to it.
     await page.getByRole('combobox', { name: 'Search pages, sections, content and commands' }).fill('/が/');
     await expect.poll(() => options.allTextContents()).toEqual([expect.stringContaining('Voiced')]);
+    expect(errors).toEqual([]);
+  });
+
+  it('brings back the form step put away in Get started, and offers it no more', async () => {
+    const box = page.getByRole('combobox', { name: 'Search pages, sections, content and commands' });
+    const row = page.getByRole('option', { name: /Bring back the form step/ });
+    await page.evaluate('window.__set({ firstSteps: { start: { pages: [], colorIds: [], headings: [] }, visitor: { dismissed: true } } })');
+    await page.evaluate('window.__reopen()');
+    await box.fill('form step');
+    await row.click();
+    expect(await page.evaluate('window.__get().firstSteps.visitor.dismissed ?? null')).toBeNull();
+    await page.evaluate('window.__reopen()');
+    await box.fill('form step');
+    await page.locator('.cmdk-list[aria-busy="false"]').waitFor({ state: 'attached' });
+    expect(await row.count()).toBe(0);
+    await page.evaluate('window.__set({ firstSteps: null })');
+    expect(errors).toEqual([]);
+  });
+
+  it('lists the imports that change the design as unavailable while it is locked, and pictures by address as ever', async () => {
+    const box = page.getByRole('combobox', { name: 'Search pages, sections, content and commands' });
+    await page.evaluate(
+      "window.__set({ snapshot: { ...window.__get().snapshot, state: { ...window.__get().snapshot.state, manifest: { ...window.__get().snapshot.state.manifest, editingMode: 'content' } } } })"
+    );
+    await page.evaluate('window.__reopen()');
+    for (const [query, name, off] of [
+      ['import a figma frame', /Import a Figma frame/, true],
+      ['paste a webflow section', /Paste a Webflow section/, true],
+      ['import design tokens', /Import design tokens/, true],
+      ['pictures by address', /Import pictures by address/, false]
+    ] as const) {
+      await box.fill(query);
+      const row = page.getByRole('option', { name });
+      await row.waitFor();
+      expect((await row.getAttribute('aria-disabled')) === 'true', query).toBe(off);
+    }
     expect(errors).toEqual([]);
   });
 });

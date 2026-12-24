@@ -492,6 +492,7 @@ export class HostingPublishing extends PublishSending {
     if (signal.aborted) return stopped();
     if (built.message === HOSTING_WANTS_FULL || built.message === HOSTING_WANTS_STATIC) return fail('unsupported-target', built.message);
     if (built.message === HOSTING_CHANGED_SINCE_CHECKS) return fail('busy', built.message);
+    if (built.privateValues) return fail('private-values', redact(built.message), { privateValues: built.privateValues });
     return fail('build-failed', redact(built.message), {
       warnings: built.warnings.map(redact),
       ...(built.details ? { details: redact(built.details) } : {})

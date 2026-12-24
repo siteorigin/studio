@@ -5,7 +5,7 @@ import { Menu, BrowserWindow, app, clipboard, dialog, nativeImage, shell } from 
 import type { MenuItem, BaseWindow, KeyboardEvent } from 'electron';
 import { release } from 'node:os';
 import { externalLink } from '@shared/links';
-import { menuKeyCopy, commandMenuKeyCopy } from '../history-keys';
+import { menuKeyCopy, commandMenuKeyCopy, editKeyCopy } from '../history-keys';
 import {
   menuCommandsOffered,
   viewMenuItems,
@@ -22,6 +22,7 @@ import {
   type MenuDialogState,
   type EditorViewMenuState,
   type ViewMenuAction,
+  type EditMenuAction,
   CANVAS_VIEW_ACTIONS
 } from '@shared/view-menu';
 import { createMenuPopups } from '../app-menu-popup';
@@ -120,6 +121,11 @@ export const windowDialogState = (): MenuDialogState =>
 export let commandMenuKeyAt = -Infinity;
 export function setCommandMenuKeyAt(next: typeof commandMenuKeyAt): void {
   commandMenuKeyAt = next;
+}
+/** When Cut's, Copy's or Paste's key was last pressed in the editor window (performance.now()). */
+let editKeyAt = -Infinity;
+export function setEditKeyAt(next: number): void {
+  editKeyAt = next;
 }
 /** Whether a dialog is open over the editor window's screen, the Command menu included (#4119). */
 const dialogOpen = () => windowDialogState() !== 'none';
@@ -232,6 +238,15 @@ function openMenuLink(url: string) {
   if (link) void shell.openExternal(link.href);
 }
 
+/**
+ * Cut, Copy, Paste or Delete on whatever text has the focus, as the system's own Edit menu does it: on macOS also in a
+ * panel of the system's (the name in a Save panel), which is no window of the app's.
+ */
+function nativeEdit(action: EditMenuAction) {
+  if (process.platform === 'darwin') Menu.sendActionToFirstResponder(`${action}:`);
+  else BrowserWindow.getFocusedWindow()?.webContents[action]();
+}
+
 export function buildMenu() {
   // Undo and Redo belong to whatever has focus, which only the editor knows: a text field (a visitor's in
   // Preview, too) keeps its own history and authoring surfaces undo the project. So these are not the
@@ -241,6 +256,15 @@ export function buildMenu() {
   const history = (action: 'undo' | 'redo') => (_item: MenuItem, focused: BaseWindow | undefined, event: KeyboardEvent) => {
     if (!headless && (!win || focused !== win)) return;
     controller.send('menu:history', { action, fromKey: menuKeyCopy(event, process.platform === 'darwin') });
+  };
+  // Cut, Copy, Paste and Delete chosen from the menu act on what is selected on the canvas, or on text that has the
+  // focus: only the editor knows which, and hands text back (edit:native). Their keys never ask it: the editor has heard
+  // them already, so one that comes this far (macOS, where the page left it alone) is the focused text's.
+  const edit = (action: EditMenuAction) => (_item: MenuItem, focused: BaseWindow | undefined, event: KeyboardEvent) => {
+    const fromKey = editKeyCopy(event, process.platform === 'darwin', performance.now() - editKeyAt);
+    const editor = !!win && !win.isDestroyed() && (headless || (focused === win && !win.webContents.isDevToolsFocused()));
+    if (editor && !fromKey) controller.send('menu:edit', { action });
+    else nativeEdit(action);
   };
   const pastePlain = (_item: MenuItem, focused: BaseWindow | undefined) => {
     if (headless || (win && focused === win)) controller.send('menu:paste-plain');
@@ -291,6 +315,7 @@ export function buildMenu() {
         command: chooseCommand,
         openRecent,
         history,
+        edit,
         view,
         pastePlain,
         openLink: openMenuLink,

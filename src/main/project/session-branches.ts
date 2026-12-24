@@ -6,7 +6,7 @@
  * function of the same name here, handing itself over as the host.
  */
 import { promises as fs } from 'node:fs';
-import type { BranchPreviewSource, ConversationCheckout, ConversationDesignState } from '@shared/api';
+import type { BranchPreviewSource, ConversationCheckout, ConversationDesignState, OpenedDesign } from '@shared/api';
 import type { ApplyResult } from '@shared/ops';
 import { SCHEMA_VERSION, type ProjectState } from '@shared/types';
 import { BRIEF_FILE } from '@shared/brief';
@@ -34,6 +34,7 @@ import {
   STATE_REF,
   usableDesignStates,
   withBranches,
+  withOpened,
   withTheme,
   withTurnState
 } from './design-state';
@@ -140,6 +141,8 @@ export interface BranchesHost {
   putBlob: (content: string) => Promise<string>;
   getBlob: (h: string) => Promise<string>;
   installHistory: (history: HistoryFile) => Promise<void>;
+  /** The editor is told whose design the site holds, once the moves made together are done. */
+  ownerMoved(): void;
   /**
    * Tell the editor History changed (`history`), as a step does, or that the site is now conversation `id`'s design
    * (`site-conversation`, #5397), so its chat follows.
@@ -283,6 +286,7 @@ export async function designRoots(session: BranchesHost): Promise<DesignRoots> {
 export function ownBranch(session: BranchesHost, id: string | null): Promise<void> {
   session.branchWanted = id;
   return session.serialize(async () => {
+    carryOn(session, id);
     session.branchOwner = id;
     session.ownerUnknown = false;
   }, false);
@@ -517,6 +521,73 @@ function take(session: BranchesHost, id: string, note?: string, design?: TakenDe
 }
 
 /**
+ * Conversation `id` is about to take the site as it is. Taking it from the conversation the author was working in, it
+ * carries that work on, so its design is no opened one (HistoryFile.opened). Told with the next History saved, as whose
+ * the site is (HistoryFile.holder).
+ */
+function carryOn(session: BranchesHost, id: string | null): void {
+  const at = session.history.opened;
+  if (at && at.insteadOf !== null && at.insteadOf === session.branchOwner && id !== at.insteadOf)
+    session.history = withOpened(session.history, null);
+}
+
+/**
+ * The conversation whose design the author is working on as another's is about to replace it on the site: the one an
+ * opened design replaced already; else the one holding the site, or the one it was forked from (its main design) until
+ * the fork's own was published. One with no design kept (a new conversation) carries on from another's: that one.
+ */
+async function workedOn(session: BranchesHost, docs: ReadonlyMap<string, string>): Promise<string | null> {
+  const h = session.history;
+  const owner = session.branchOwner;
+  if (h.opened) return h.opened.insteadOf;
+  let id = branchOf(h, owner) ? owner : ((await designOf(session, docs, refOf(session, docs), null, h.holder ?? null)) ?? owner);
+  const seen = new Set<string>();
+  for (let up = branchOf(h, id)?.parent; id && up && !seen.has(up); up = branchOf(h, id)?.parent) {
+    seen.add(up);
+    id = up;
+  }
+  return id;
+}
+
+/** What HistoryFile.opened is once conversation `id`'s design `head` (`docs`) is on the site in place of the one there. */
+async function openedBy(session: BranchesHost, id: string, head: string, docs: ReadonlyMap<string, string>): Promise<OpenedDesign> {
+  const instead = await workedOn(session, session.committedDocs());
+  // The same design as the one worked on, under another conversation: nothing older is put there.
+  const same = instead !== null && (await sameDesign(session, branchOf(session.history, instead)?.head ?? null, docs, head));
+  return { insteadOf: same ? id : instead };
+}
+
+/**
+ * What HistoryFile.opened is once Undo or Redo of a switch hands the site to conversation `owner` (null: none). The
+ * conversation worked on stays the one it is now, never the one it was as the switch was made: a design published since
+ * is worked on from then. Back at a design that was no conversation's, worked on as none's, nothing is opened.
+ */
+export async function openedAcross(session: BranchesHost, owner: string | null): Promise<OpenedDesign | null> {
+  const insteadOf = await workedOn(session, session.committedDocs());
+  return insteadOf === null && owner === null ? null : { insteadOf };
+}
+
+/**
+ * The design on the site was published, as the author confirmed when it was an opened one: it is the one they work on
+ * from now, so publishing it again asks nothing, and opening another conversation's is what does. `still` says whether
+ * the site holds the design that was published, asked in turn with the saves: a switch under way may land first.
+ */
+export function designPublished(session: BranchesHost, still: () => boolean): Promise<void> {
+  return session.serialize(async () => {
+    if (!still()) return;
+    const owner = session.branchOwner;
+    const at = session.history.opened;
+    // Never opened, and no fork's: there is nothing to settle.
+    if (!at && !branchOf(session.history, owner)?.parent) return;
+    if (at && at.insteadOf === owner && owner !== null) return;
+    const next = withOpened(session.history, owner === null ? null : { insteadOf: owner });
+    if (await recordRefusal(session)) session.history = next;
+    else await session.installHistory(next);
+    session.ownerMoved();
+  });
+}
+
+/**
  * Before another conversation's design replaces the site, or the site passes to another conversation, the branch whose
  * design it holds is moved to it as its changes have committed it: one saved as a conversation that is not a branch
  * yet becomes one (`enroll`), so switching back to it brings back what it left. Never one whose owner is not known.
@@ -579,7 +650,9 @@ export async function checkoutBranch(session: BranchesHost, id: string, ask: Che
     if (plan.load || plan.behind) return 'write';
     // Asked again after what deciding awaited: one overtaken meanwhile leaves the site's saves where they are.
     if (ask.current && !ask.current()) return null;
-    return plan.reads ? toRead(plan.note) : take(session, id, plan.note, plan.design);
+    if (plan.reads) return toRead(plan.note);
+    carryOn(session, id);
+    return take(session, id, plan.note, plan.design);
   }, false);
   return first === 'write' ? session.serialize(() => checkoutNow(session, id, ask)) : first;
 }
@@ -593,7 +666,9 @@ async function checkoutNow(session: BranchesHost, id: string, ask: CheckoutAsk):
   if ('blocked' in plan) return { status: 'blocked', message: plan.blocked };
   const keep = async (note?: string, design?: TakenDesign) => {
     if (plan.behind) await checkpoint(session, id, ask, false);
-    return ask.current && !ask.current() ? null : take(session, id, note, design);
+    if (ask.current && !ask.current()) return null;
+    carryOn(session, id);
+    return take(session, id, note, design);
   };
   if (!plan.load) return plan.reads ? toRead(plan.note) : keep(plan.note, plan.design);
   const blocked = (message: string): ConversationCheckout => ({ status: 'blocked', message });
@@ -627,6 +702,7 @@ async function checkoutNow(session: BranchesHost, id: string, ask: CheckoutAsk):
   const unloaded = await session.unloadedEdit(writes);
   if (unloaded) return outside(unloaded);
   await checkpoint(session, id, ask, true);
+  const opened = await openedBy(session, id, plan.head, docs);
   // Asked again with nothing more awaited before the site changes: an open overtaken meanwhile, or a request that
   // started meanwhile, leaves the site as it is.
   if (ask.current && !ask.current()) return null;
@@ -651,6 +727,7 @@ async function checkoutNow(session: BranchesHost, id: string, ask: CheckoutAsk):
         branch: id,
         // Left a design no conversation was known to have (#5406): recorded, so taking the switch back says so.
         switched: { from, ...(from === null && (ask.unknownOwner || session.ownerUnknown) ? { unknown: true as const } : {}) },
+        opened,
         designMoves: true,
         holder: id
       })
@@ -663,7 +740,11 @@ async function checkoutNow(session: BranchesHost, id: string, ask: CheckoutAsk):
   if (session.docs !== before) {
     session.checkouts++;
     take(session, id, undefined, 'known');
-    return { status: 'applied', revision: session.revision };
+    return {
+      status: 'applied',
+      revision: session.revision,
+      ...(opened.insteadOf !== id ? { opened: true as const } : {})
+    };
   }
   // One that stopped after its journal may put them in on Retry, or not (stopMidSwitch).
   if (session.unsettled) session.stopMidSwitch(id, docs, before);
@@ -1118,7 +1199,13 @@ export function dropBranches(session: BranchesHost, ids: string[] | null): Promi
     if (!gone.length || (await recordRefusal(session))) return;
     const branches = { ...all };
     for (const id of gone) delete branches[id];
-    await session.installHistory(withBranches(session.history, branches));
+    // The conversation an opened design replaced can't be gone back to: the design on the site is still not its.
+    const at = session.history.opened;
+    const kept =
+      at && at.insteadOf !== null && gone.includes(at.insteadOf)
+        ? withOpened(session.history, at.insteadOf === session.branchOwner ? null : { insteadOf: null })
+        : session.history;
+    await session.installHistory(withBranches(kept, branches));
     session.sweepSoon();
   });
 }

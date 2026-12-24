@@ -4,7 +4,7 @@
  * is stored there too, under its own hash, which is the state's ref. Nothing here touches Saved versions.
  */
 import type { OnTheme } from '@catalogue/index';
-import { HISTORY_LIMIT } from '@shared/api';
+import { HISTORY_LIMIT, type OpenedDesign } from '@shared/api';
 import type { DesignDiffResult } from '@shared/design-diff';
 import { sha } from './fsutil';
 import type { BranchState, HistoryFile, TurnState } from './session-types';
@@ -165,6 +165,12 @@ export function withBranches(h: HistoryFile, branches: Record<string, BranchStat
   return Object.keys(branches).length ? { ...rest, branches } : rest;
 }
 
+/** `h` with `opened` (HistoryFile.opened), the field left out for null. */
+export function withOpened(h: HistoryFile, opened: OpenedDesign | null): HistoryFile {
+  const { opened: _old, ...rest } = h;
+  return opened ? { ...rest, opened } : rest;
+}
+
 /** The branch of conversation `id` in `h`, if it is one. */
 export function branchOf(h: HistoryFile, id: string | null | undefined): BranchState | null {
   return id && h.branches && Object.hasOwn(h.branches, id) ? h.branches[id] : null;
@@ -226,6 +232,8 @@ export function usableDesignStates(h: HistoryFile): HistoryFile {
   const turns = (Array.isArray(h.turnStates) ? (h.turnStates as unknown[]) : []).filter(
     (t): t is TurnState => !!t && typeof (t as TurnState).runId === 'string' && ref((t as TurnState).ref)
   );
-  const { turnStates: _turns, ...rest } = withBranches(h, branches);
+  const instead = (h.opened as { insteadOf?: unknown } | null | undefined)?.insteadOf;
+  const opened = instead === null || (typeof instead === 'string' && CONVERSATION_ID.test(instead)) ? { insteadOf: instead } : null;
+  const { turnStates: _turns, ...rest } = withOpened(withBranches(h, branches), opened);
   return turns.length ? { ...rest, turnStates: turns.slice(-HISTORY_LIMIT) } : rest;
 }

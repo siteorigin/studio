@@ -2,7 +2,7 @@
  * The editor: its screen, the canvas, the panels and what they bring (the code editor, the engine, the generator).
  * Loaded on demand (lib/editor-module.ts), so a launch to Welcome never evaluates it.
  */
-export { Editor, handleShortcut, stepOutOfArtboard } from './Editor';
+export { Editor, handleShortcut, runEditMenu, stepOutOfArtboard } from './Editor';
 export { frameTextFocus, inlineEdit, stepVisitor } from './panels/Canvas';
 export { RenameOffer } from './components/RenameOffer';
 export { DetailOffers } from './components/DetailOffers';

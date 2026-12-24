@@ -79,7 +79,7 @@ If the page has been published or exported, you can keep its address working by 
 
 ## Delete several pages at once {#delete-many}
 
-Use this to get rid of lots of pages in one go. It isn’t there in Content mode.
+Use this to get rid of lots of pages in one go. It isn’t there while the design is locked.
 
 1. Choose **Pages options**, then **Select pages…**. You can also Cmd+click a page (Ctrl+click on Windows and Linux).
 2. Click each page to pick it. Space picks the focused page and Shift picks a range. Home can’t be picked.
@@ -103,7 +103,7 @@ A draft can’t be Home, so publish it first. A page that asks for a password ca
 
 ## Turn a published page back into a draft {#make-draft}
 
-Choose **Make draft** in **Page options**. It isn’t there in Content mode, or for a guest in a live session. If published parts of the site link to the page, Studio asks what to do:
+Choose **Make draft** in **Page options**. It isn’t there while the design is locked, or for a guest in a live session. If published parts of the site link to the page, Studio asks what to do:
 
 - **Open another page instead**: send those links to a page you choose. Unless you turn that off, the page’s items also leave the header and footer menus. Publishing the page later doesn’t put any of these links back.
 - **Leave them as they are**: for a page you will publish again soon. The site can’t be exported until the page is published or the links change.

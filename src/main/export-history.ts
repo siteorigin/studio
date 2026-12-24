@@ -65,7 +65,7 @@ const DESTINATION = z.discriminatedUnion('kind', [
       kind: z.literal('form'),
       owner: OWNER,
       nodeId: ID,
-      setting: z.enum(['connection', 'service', 'turnstile', 'fieldKeys', 'fieldChoices', 'formName']),
+      setting: z.enum(['connection', 'service', 'turnstile', 'fieldKeys', 'fieldChoices', 'fieldLabel', 'formName']),
       itemId: ID.optional()
     })
     .strict(),

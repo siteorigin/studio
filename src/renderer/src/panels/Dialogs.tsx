@@ -118,6 +118,7 @@ import { shownPublishTarget } from '../lib/published-changes';
 import { publishedDay } from '../lib/publish-state';
 import { reviewPlan, stepChangeText, turnName } from '../lib/turn-review';
 import { swapChoices, type SwapChoice } from '../lib/swap-choices';
+import { themeSourceOf } from '../lib/theme-source';
 import { ComponentThumb } from '../components/ComponentThumb';
 import { DesignSketch, SectionSketch } from './InsertPanel';
 import { LucideIcon } from '../components/InsertIcon';
@@ -1915,8 +1916,7 @@ export function SwitchPlacementsModal({
   const close = useCloseOwn();
   const hold = useProjectBlock('switch placements');
   // Content mode protects the site's design, and a switch changes it: the project would refuse it.
-  const designHeld =
-    st && contentModeOn(st) ? 'Content mode protects the site’s design: unlock design editing to switch placements.' : null;
+  const designHeld = st && contentModeOn(st) ? 'The design is locked: unlock design editing to switch placements.' : null;
   const usable = rows.filter((r) => !r.refusal);
   // A choice stands while its placement can still switch and would lose what it showed when it was chosen.
   const picked = usable.filter((r) => chosen.get(r.key) === lossesOf(r));
@@ -3820,6 +3820,9 @@ export function EditDefinitionModal({ target }: { target: ElementRef }) {
       </Modal>
     );
   const isTheme = def.owner === 'theme';
+  const source = themeSourceOf(st, def);
+  // One no longer installed has only its ID left, which says nothing here.
+  const theme = source && !source.removed ? `the ${source.name} theme` : 'its theme';
   // A code component has no design to open on a page: its copy's Svelte source opens in the code workspace (#3463).
   const code = def.kind === 'code';
   const needs = isTheme ? copyNeedsDeveloperMode(def, dev) : null;
@@ -3951,7 +3954,7 @@ export function EditDefinitionModal({ target }: { target: ElementRef }) {
     details.push({
       kind: 'keep',
       icon: <Package />,
-      text: `The original ${def.name} stays in Insert, as it came with the Foundation theme.`
+      text: `The original ${def.name} stays in Insert, as it came with ${theme}.`
     });
   if (isTheme && staying > 0)
     details.push({
@@ -4004,7 +4007,7 @@ export function EditDefinitionModal({ target }: { target: ElementRef }) {
           icon={<Component />}
           tone="definition"
           name={def.name}
-          note={isTheme ? `From the Foundation theme, ${note.charAt(0).toLowerCase()}${note.slice(1)}` : note}
+          note={isTheme ? `From ${theme}, ${note.charAt(0).toLowerCase()}${note.slice(1)}` : note}
         />
         {(count > 1 || wide) && (
           <div className="placement-block">

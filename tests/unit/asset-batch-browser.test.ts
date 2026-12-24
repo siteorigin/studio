@@ -510,4 +510,68 @@ describe.skipIf(!browserInstalled)('Selecting several images in Assets to conver
     // Only images in use are left selected: Remove has nothing to do, and stays focusable to say why.
     expect(await page.getByTestId('asset-batch-remove').getAttribute('aria-disabled')).toBe('true');
   });
+
+  it('replaces a picture the sample shop also shows in its page’s place alone while the design is locked', async () => {
+    const locked = library(MIXED);
+    locked.manifest.editingMode = 'content';
+    const home = locked.pages[locked.site.homePageId];
+    home.nodes['n_picture'] = {
+      id: 'n_picture',
+      kind: 'image',
+      image: { assetId: 'img-kitchen', alt: 'Kitchen' }
+    } as unknown as (typeof home.nodes)[string];
+    home.rootIds.push('n_picture');
+    locked.site.shopSamples = {
+      products: [{ handle: 'pan', title: 'Pan', price: '9', images: [{ assetId: 'img-kitchen' }] }]
+    } as unknown as ProjectState['site']['shopSamples'];
+    await page.evaluate(
+      ([s]) => {
+        const w = globalThis as unknown as { usage: unknown; assets(s: unknown): void };
+        w.usage = { 'img-kitchen': 2 };
+        w.assets(s);
+      },
+      [locked] as const
+    );
+    await page.locator('[data-asset="img-kitchen"]').click();
+    await page.getByRole('button', { name: 'Replace everywhere…' }).click();
+    // It starts on the places that can change, and every place at once stays off.
+    const every = page.getByRole('button', { name: 'Every place instead' });
+    expect(await every.getAttribute('aria-disabled')).toBe('true');
+    await page.locator('[data-asset="img-lounge"]').click();
+    await page.getByRole('button', { name: 'Replace in 1 place' }).click();
+    await expect.poll(async () => (await sent()).length).toBe(1);
+    expect((await sent())[0].operations).toEqual([
+      { type: 'asset.replace', assetId: 'img-kitchen', withAssetId: 'img-lounge', uses: [expect.objectContaining({})] }
+    ]);
+  });
+
+  it('turns off what the locked design refuses for an image, each saying why, and sends nothing', async () => {
+    const locked = library(MIXED);
+    locked.manifest.editingMode = 'content';
+    const kitchen = locked.assets.assets['img-kitchen'];
+    kitchen.edit = {
+      crop: { x: 0, y: 0, width: 0.5, height: 1 },
+      source: { file: 'static/assets/kitchen-original.png', mime: 'image/png', width: 192, height: 72, bytes: 4000, hash: 'original' }
+    } as unknown as AssetRecord['edit'];
+    await page.evaluate((s) => (globalThis as unknown as { assets(s: unknown): void }).assets(s), locked);
+    await page.locator('[data-asset="img-kitchen"]').click();
+    const why = async (name: RegExp, does: string) => {
+      const button = page.getByRole('button', { name }).first();
+      expect(await button.getAttribute('aria-disabled'), String(name)).toBe('true');
+      await button.hover();
+      await expect
+        .poll(() => page.locator('.tip').allTextContents())
+        .toEqual([expect.stringContaining(`unlock design editing to ${does}`)]);
+      await button.press('Enter');
+    };
+    const place = page.getByRole('button', { name: /^(Place on page|Add as new section)$/ });
+    expect(await place.isDisabled()).toBe(true);
+    expect(await page.getByTestId('asset-place-where').textContent()).toContain('The design is locked');
+    await why(/^Replace file…$/, 'replace a file');
+    await why(/^Crop and rotate…$/, 'crop or rotate images');
+    await why(/^Convert format…$/, 'convert an image');
+    await why(/^Restore original$/, 'restore the original');
+    await why(/^Remove image$/, 'remove an image');
+    expect(await sent()).toEqual([]);
+  });
 });

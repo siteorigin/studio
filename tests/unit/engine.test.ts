@@ -1,3 +1,4 @@
+import { readdingClears } from '@engine/definitions';
 import { describe, expect, it } from 'vitest';
 import type { InstanceNode, ProjectState } from '@shared/types';
 import type { EditOperation } from '@shared/ops';
@@ -1142,6 +1143,57 @@ describe('renaming code component properties', () => {
       { from: 'b', to: 'd' }
     ]);
     expect(s.components[id].examples![0].props).toEqual({ d: 'kept' });
+  });
+
+  it('starts a property named as added again over, whatever its type, dropping what placements held', () => {
+    const p = placed({ a: text('A'), b: text('B') }, { a: 'words', b: 'more' });
+    p.s.components[p.noteId].examples = [{ description: 'One', props: { a: 'sample', b: 'kept' } }];
+    const again = (properties: Record<string, unknown> | undefined, readded: string[], renames?: Array<{ from: string; to: string }>) =>
+      applyOperations(p.s, [
+        {
+          type: 'component.updateSource',
+          definitionId: p.noteId,
+          source: '<p>y</p>\n',
+          ...(properties ? { properties } : {}),
+          readded,
+          ...(renames ? { renames } : {})
+        }
+      ]).state;
+    const flag = { a: { type: 'boolean', label: 'A' }, b: text('B') };
+    // The same schema as an edit of the property is refused, as its content does not fit.
+    expect(() => save(p.s, p.noteId, flag)).toThrow(/Remove the property and add it again to start over/);
+    const s = again(flag, ['a']);
+    expect(s.components[p.noteId].properties.a.type).toBe('boolean');
+    expect(p.page(s)).toEqual({ b: 'more' });
+    expect(s.components[p.noteId].examples![0].props).toEqual({ b: 'kept' });
+    expect(errors(s)).toEqual([]);
+    // A number holds no words, though it holds text that reads as one.
+    const count = { a: { type: 'number', label: 'A' }, b: text('B') };
+    expect(p.page(again(count, ['a']))).toEqual({ b: 'more' });
+    expect(readdingClears(p.s, p.noteId, 'a', flag.a)).toBe(true);
+    expect(readdingClears(p.s, p.noteId, 'a', count.a)).toBe(true);
+    expect(() => again(flag, ['zz'])).toThrow(/no property "zz"/);
+    expect(() => again({ b: text('B') }, ['a'])).toThrow(/not one of the new properties/);
+    expect(() => again({ a: text('A'), c: text('C') }, ['a'], [{ from: 'a', to: 'c' }])).toThrow(/both renamed and added again/);
+    expect(() => again(undefined, ['a'])).toThrow(/needs the whole new schema/);
+  });
+
+  it('keeps what placements hold in a property removed and added again with the same type or one that can hold it', () => {
+    const p = placed({ a: text('A'), b: text('B') }, { a: '42', b: 'more' });
+    const again = (a: Record<string, unknown>) =>
+      applyOperations(p.s, [
+        {
+          type: 'component.updateSource',
+          definitionId: p.noteId,
+          source: '<p>y</p>\n',
+          properties: { a, b: text('B') }
+        }
+      ]).state;
+    expect(p.page(again(text('Another label')))).toEqual({ a: '42', b: 'more' });
+    expect(p.page(again({ type: 'number', label: 'A' }))).toEqual({ a: 42, b: 'more' });
+    expect(p.page(again({ type: 'richtext', label: 'A' }))).toEqual({ a: [{ type: 'p', spans: [{ text: '42' }] }], b: 'more' });
+    for (const a of [text('Another label'), { type: 'number', label: 'A' }, { type: 'richtext', label: 'A' }])
+      expect(readdingClears(p.s, p.noteId, 'a', a)).toBe(false);
   });
 
   it('refuses content the renamed property cannot keep and malformed renames, changing nothing', () => {

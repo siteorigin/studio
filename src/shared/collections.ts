@@ -323,6 +323,37 @@ export function orderedEntries(collection: Collection): EntryDoc[] {
 }
 
 /**
+ * A chosen order with the new entry `id` in it. Records go last. An article joins by its date, where a blog's reader
+ * expects it: above the latest one no newer than it, so an older post put first stays first and the new one leads the
+ * rest; or after that one in an order that runs oldest first (a serial's parts). With none as old, it goes last.
+ */
+export function orderWithNewEntry(collection: Collection, order: readonly string[], id: string): string[] {
+  const listed = order.filter((x) => x !== id);
+  const dateOf = (x: string) => {
+    const at = Object.hasOwn(collection.entries, x) ? collection.entries[x]?.publishedAt : undefined;
+    return typeof at === 'string' ? at : '';
+  };
+  const date = dateOf(id);
+  if (collectionKind(collection.settings) !== 'editorial' || !date) return [...listed, id];
+  const dates = listed.map(dateOf);
+  // How the order runs, by each neighbouring pair: one step alone is an entry moved to first, not a direction.
+  let up = 0;
+  let down = 0;
+  for (let i = 1; i < dates.length; i++) {
+    if (dates[i] > dates[i - 1]) up++;
+    else if (dates[i] < dates[i - 1]) down++;
+  }
+  const oldestFirst = up > 1 && up > down;
+  let at = -1;
+  dates.forEach((d, i) => {
+    if (d && d <= date && (at < 0 || d > dates[at] || (oldestFirst && d === dates[at]))) at = i;
+  });
+  if (at < 0) return oldestFirst ? [id, ...listed] : [...listed, id];
+  if (oldestFirst) at++;
+  return [...listed.slice(0, at), id, ...listed.slice(at)];
+}
+
+/**
  * Told of each walk of every entry for the site's addresses (`siteEntries`), for the performance harness
  * (scripts/perf/README.md): set only while the editor's timing marks are on, so otherwise a walk costs one look at an
  * empty variable.

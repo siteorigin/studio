@@ -37,7 +37,7 @@ A color scheme keeps the site's colors under a name, so you can try others and c
 1. In **Basics**, choose **Add scheme**, the plus button beside **Style variations**.
 2. Give it a **Name** and choose **Add scheme**.
 
-It appears beside the theme's variations, in every project on this computer that uses the same theme. Choosing it replaces the site's light colors. Fonts and spacing you set yourself stay, and so does the dark palette. If a style variation is in use, its fonts and other values go back to the theme's. You can undo it.
+It appears beside the theme's variations, in every project on this computer that uses the same theme. Choosing it replaces the site's light colors. Fonts, spacing and every other style stay as they are, including those from a style variation, and so does the dark palette. You can undo it.
 
 Guests in a live session and read-only projects can't add or manage schemes. Use the scheme's menu to manage it:
 

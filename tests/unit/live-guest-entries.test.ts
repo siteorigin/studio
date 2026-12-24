@@ -279,7 +279,7 @@ describe('what the host lets a copy editor save (#2187)', () => {
     expect(forged((s) => delete s.collections.posts.entries.en_draft1)).not.toBeNull();
   });
 
-  it('saves a new draft with its words, put at the end of a hand-made order, and nothing more', () => {
+  it('saves a new draft with its words, put by its date in a hand-made order, and nothing more', () => {
     const state = applyOperations(project(), [
       { type: 'entry.reorder', collectionId: 'posts', entryIds: ['en_draft1', 'en_live01'] }
     ]).state;
@@ -289,7 +289,7 @@ describe('what the host lets a copy editor save (#2187)', () => {
     ];
     expect(copyEdit(state, ops)).toBeNull();
     const after = applyOperations(state, ops).state;
-    expect(after.collections.posts.settings.entryOrder).toEqual(['en_draft1', 'en_live01', 'en_new001']);
+    expect(after.collections.posts.settings.entryOrder).toEqual(['en_new001', 'en_draft1', 'en_live01']);
     expect(after.collections.posts.entries.en_new001).toMatchObject({ draft: true, seo: { title: 'Autumn at the studio' } });
     const forged = (change: (s: ProjectState) => void) => {
       const s = structuredClone(after);
@@ -298,7 +298,7 @@ describe('what the host lets a copy editor save (#2187)', () => {
     };
     expect(forged((s) => (s.collections.posts.entries.en_new001.draft = false))).not.toBeNull();
     expect(forged((s) => (s.collections.posts.entries.en_new001.featuredImage = 'pic1'))).not.toBeNull();
-    expect(forged((s) => (s.collections.posts.settings.entryOrder = ['en_new001', 'en_draft1', 'en_live01']))).not.toBeNull();
+    expect(forged((s) => (s.collections.posts.settings.entryOrder = ['en_draft1', 'en_live01', 'en_new001']))).not.toBeNull();
     expect(
       forged((s) => (s.collections.posts.entries.en_other = { ...s.collections.posts.entries.en_new001, id: 'en_other' }))
     ).not.toBeNull();

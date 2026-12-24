@@ -2125,7 +2125,7 @@ describe('posts in an AI turn', () => {
     });
     const system = env.adapter.requests[0].system;
     expect(system).toMatch(
-      /is built in and needs no code, but Content mode is on: the site's design is protected, so no request can build it now\. Say so, and that the site's owner can unlock design editing; do not ask to widen for it\./
+      /is built in and needs no code, but the design is locked, so no request can build it now\. Say so, and that the site's owner can unlock design editing; do not ask to widen for it\./
     );
     expect(system).not.toMatch(/come once the author allows more/);
     await env.session.close();

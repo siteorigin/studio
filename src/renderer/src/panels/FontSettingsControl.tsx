@@ -5,7 +5,7 @@ import {
   FEATURE_GROUPS,
   FEATURES,
   axisLabel,
-  familyTypography,
+  readFamily,
   featureDef,
   formatSettings,
   parseSettings,
@@ -13,11 +13,13 @@ import {
   type FamilyTypography,
   type FontAxis,
   type FontTypography,
+  type FontUnknown,
   type Settings
 } from '@shared/font-features';
 import { projectFontFamilies } from '@shared/fonts';
 import { fontFamilies } from '@catalogue/fonts';
 import { followedText, inheritsFont, textMetrics } from '@shared/styles';
+import { isRemoteOpening } from '@shared/remote-snapshot';
 import type { TokenDef } from '@shared/types';
 import { familyName } from './FontSelect';
 import { api, useStore } from '../store';
@@ -30,11 +32,23 @@ import './FontSettingsControl.css';
 const asked = new Map<string, Promise<FamilyTypography | null>>();
 const ASKED_MAX = 64;
 
+/** Why the settings of a font can't be listed: its files (FontUnknown), or a live session whose host has them. */
+type FontUnread = FontUnknown | 'on-host';
+type FontRead = FontTypography | FontUnread | undefined;
+const known = (font: FontRead): FontTypography | undefined => (typeof font === 'object' ? font : undefined);
+
+const unreadWords = (font: FontUnread, name: string, what: 'features' | 'axes'): string =>
+  font === 'no-files'
+    ? `${name}’s ${what} can’t be read: it has no font files in this site.`
+    : font === 'on-host'
+      ? `${name}’s ${what} can’t be read here: the site’s font files are on the host’s computer.`
+      : `${name}’s ${what} can’t be listed: its font files couldn’t be read.`;
+
 /**
  * The OpenType features and variable axes a family's files offer text in `style` at `weight` (#4527): undefined while
- * they are read, null when the family has no files the site loads (a system font) or none could be read.
+ * they are read, or why they aren't known.
  */
-function useFontTypography(family: string | null, style: 'normal' | 'italic', weight: number): FontTypography | null | undefined {
+function useFontTypography(family: string | null, style: 'normal' | 'italic', weight: number): FontRead {
   const opening = useStore((s) => s.snapshot?.workspaceKey);
   // The project's own files of the family, by content and face: a file added, replaced, removed or relabelled asks again.
   const files = useStore((s) => {
@@ -45,29 +59,34 @@ function useFontTypography(family: string | null, style: 'normal' | 'italic', we
     // The theme's release too (#5353): a newer one may ship other files under the same family.
     return `${s.snapshot.state.site.themeId}|${s.snapshot.state.themeLock?.theme?.digest ?? ''}|${faces}`;
   });
-  const [answer, setAnswer] = useState<{ key: string; value: FamilyTypography | null } | null>(null);
+  const [answer, setAnswer] = useState<{ key: string; value: FamilyTypography | null | 'failed' } | null>(null);
   const key = family && opening ? `${opening}\n${family}\n${files}` : '';
   useEffect(() => {
-    if (!key || !family || !opening) return;
+    if (!key || !family || !opening || isRemoteOpening(opening)) return;
     let live = true;
     let ask = asked.get(key);
     if (!ask) {
-      const asking = api.project.fontTypography(family, opening).catch(() => null);
+      const asking = api.project.fontTypography(family, opening);
       ask = asking;
       asked.set(key, asking);
       if (asked.size > ASKED_MAX) asked.delete(asked.keys().next().value!);
       // An answer that came back empty (the project busy closing), or with a file that could not be read (one missing
       // for a moment), is asked for again next time rather than kept.
-      void asking.then((r) => (!r || r.faces.some((f) => !f.typography)) && asked.get(key) === asking && asked.delete(key));
+      const forget = () => asked.get(key) === asking && asked.delete(key);
+      void asking.then((r) => (!r || r.faces.some((f) => !f.typography)) && forget(), forget);
     }
-    void ask.then((value) => live && setAnswer({ key, value }));
+    void ask.then(
+      (value) => live && setAnswer({ key, value }),
+      () => live && setAnswer({ key, value: 'failed' })
+    );
     return () => {
       live = false;
     };
   }, [key, family, opening]);
-  if (!key) return null;
+  if (!key) return 'no-files';
+  if (isRemoteOpening(opening)) return 'on-host';
   if (answer?.key !== key) return undefined;
-  return familyTypography(answer.value, style, weight);
+  return answer.value === 'failed' ? 'unreadable' : readFamily(answer.value, style, weight);
 }
 
 /**
@@ -141,7 +160,7 @@ function FontFeaturesControl({
   id,
   label,
   value,
-  font,
+  font: read,
   fontName,
   clearTo,
   onSet
@@ -152,13 +171,14 @@ function FontFeaturesControl({
   label: string;
   /** The saved font-feature-settings value, or undefined for none. */
   value: string | undefined;
-  /** What the font offers: undefined while it is read, null when it can't be. */
-  font: FontTypography | null | undefined;
+  /** What the font offers: undefined while it is read, or why it isn't known. */
+  font: FontRead;
   /** The font, as the author knows it, for what the control says. */
   fontName: string;
   /** The new value, or null for none. */
   onSet: (v: string | null) => unknown;
 }) {
+  const font = known(read);
   const { settings: saved, save } = useSettings(value, 'features', onSet, clearTo);
   const toggle = (tag: string, on: boolean) => {
     const next = { ...saved };
@@ -180,8 +200,8 @@ function FontFeaturesControl({
   const others = Object.keys(saved).filter((tag) => !listedTags.has(tag));
   return (
     <div id={id} className="font-settings" role="group" aria-label={label}>
-      {font === undefined && <p className="field-hint">Reading the font’s features…</p>}
-      {font === null && <p className="field-hint">{fontName}’s features can’t be read: it has no font files in this site.</p>}
+      {read === undefined && <p className="field-hint">Reading the font’s features…</p>}
+      {typeof read === 'string' && <p className="field-hint">{unreadWords(read, fontName, 'features')}</p>}
       {font && !offered.length && <p className="field-hint">{fontName} has none of these features.</p>}
       {FEATURE_GROUPS.map((group) => {
         const inGroup = offered.filter((f) => f.group === group);
@@ -311,7 +331,7 @@ function FontVariationsControl({
   id,
   label,
   value,
-  font,
+  font: read,
   fontName,
   clearTo,
   onSet,
@@ -321,12 +341,13 @@ function FontVariationsControl({
   clearTo: 'normal' | null;
   label: string;
   value: string | undefined;
-  font: FontTypography | null | undefined;
+  font: FontRead;
   fontName: string;
   onSet: (v: string | null) => unknown;
   /** The value while an axis is dragged, before its save; null when the drag ends where it began. */
   onLive?: (v: string | null) => void;
 }) {
+  const font = known(read);
   const { settings: saved, save } = useSettings(value, 'variations', onSet, clearTo);
   const withAxis = (tag: string, n: number | null) => {
     const next = { ...saved };
@@ -339,8 +360,8 @@ function FontVariationsControl({
   const others = Object.keys(saved).filter((tag) => !axes.some((a) => a.tag === tag));
   return (
     <div id={id} className="font-settings" role="group" aria-label={label}>
-      {font === undefined && <p className="field-hint">Reading the font’s axes…</p>}
-      {font === null && <p className="field-hint">{fontName}’s axes can’t be read: it has no font files in this site.</p>}
+      {read === undefined && <p className="field-hint">Reading the font’s axes…</p>}
+      {typeof read === 'string' && <p className="field-hint">{unreadWords(read, fontName, 'axes')}</p>}
       {font && !axes.length && (
         <p className="field-hint">
           {font.axes.length ? `${fontName} varies only in weight, which Weight sets.` : `${fontName} is not a variable font.`}

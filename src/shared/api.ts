@@ -43,7 +43,7 @@ import type { BundledModelStatus, PersonalizeProgress } from './personalize';
 import type { PreviewControlRequest, PreviewControlResult, PreviewSchemeChoice } from './preview-control';
 import type { ReviewCaptureProgress } from './review-edition';
 import type { StartupChatEvent } from './startup-chat';
-import type { EditorViewMenuSnapshot, MenuDialogState, ViewMenuAction } from './view-menu';
+import type { EditMenuAction, EditorViewMenuSnapshot, MenuDialogState, ViewMenuAction } from './view-menu';
 
 export * from './api/settings';
 export * from './api/diagnostics';
@@ -179,6 +179,8 @@ export interface BuilderApi {
   on(channel: 'lifecycle:request', cb: (req: { requestId: string }) => void): () => void;
   /** Edit → Undo or Redo, chosen from the menu or reached by its key (`fromKey`) when nothing on the page took the key. */
   on(channel: 'menu:history', cb: (e: { action: 'undo' | 'redo'; fromKey: boolean }) => void): () => void;
+  /** Edit → Cut, Copy, Paste or Delete, chosen from the menu, never reached by its key. */
+  on(channel: 'menu:edit', cb: (e: { action: EditMenuAction }) => void): () => void;
   /** Edit → Paste and Match Style: the Posts writer's own when it has the focus, the browser's anywhere else. */
   on(channel: 'menu:paste-plain', cb: () => void): () => void;
   /** F10, off macOS: open the application menu as the menu button does (#1355). */

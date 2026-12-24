@@ -27,7 +27,7 @@ Only an empty collection can be connected, because its first sync brings in ever
 
 **Save** works once a test of the current settings has passed. A new key you typed must be kept before you can test. The kind of source cannot be changed after the first sync. In a live session, only the host can connect a source, change its settings, sync or detach it.
 
-Connecting a source or saving changed settings also needs design editing unlocked, if [Content mode](help:together.content-mode) is on. In a project open read-only, **Source settings…** opens to read and test, but nothing can be saved.
+While the [design is locked](help:together.content-mode), unlock it before you connect a source or save changed settings. In a project open read-only, **Source settings…** opens to read and test, but nothing can be saved.
 
 If you close the dialog before saving, your settings are still there when you open it again, until the project is closed. A link beside them starts over from the saved settings, or from the beginning when none were saved.
 
@@ -112,7 +112,7 @@ If the source suddenly sends no records at all, Studio asks before it deletes en
 
 ## Sync a connected collection {#sync}
 
-Choose **Sync now** in the collection's options or in the note above its entries. It works in Content mode too, but not in a project open read-only or while the AI is making changes. The note says when it last synced. One collection syncs at a time, and Studio waits 30 seconds before the same one can sync again.
+Choose **Sync now** in the collection's options or in the note above its entries. It works while the design is locked too, but not in a project open read-only or while the AI is making changes. The note says when it last synced. One collection syncs at a time, and Studio waits 30 seconds before the same one can sync again.
 
 A sync adds, updates and removes entries to match the source, and copies their pictures into Assets. It cannot be undone. The website changes when you next publish. [Sync and republish](help:editing.code-and-sync#sync) explains how a published site can update itself.
 
@@ -150,7 +150,7 @@ If the source's settings are no longer in the project, a note above the entries 
 
 If entries link to articles on the source's own website, a ticked box offers to point those links at the entries here. The question also names links to things this project does not have, which stop working if that website closes.
 
-Detaching is not available in a project open read-only, or with Content mode on. You can undo it. After that, a collection that has entries cannot be connected again, so to start over, connect an empty one.
+Detaching is not available in a project open read-only, or while the design is locked. You can undo it. After that, a collection that has entries cannot be connected again, so to start over, connect an empty one.
 
 ## Fix a sync that failed {#errors}
 

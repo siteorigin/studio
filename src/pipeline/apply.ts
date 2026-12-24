@@ -561,13 +561,14 @@ function applyOne(state: ProjectState, op: EditOperation, ctx: ApplyContext): Op
       if (op.expectedHash && op.expectedHash !== sourceHash(def.source ?? ''))
         throw new EngineError('CONFLICT', 'The source changed since it was read. Read it again before patching.');
       if (op.renames?.length && !op.properties) fail('renames needs the whole new schema in properties.');
+      if (op.readded?.length && !op.properties) fail('readded needs the whole new schema in properties.');
       // A whole schema edited from an older one (undo or an outside edit landed meanwhile) would silently replace the newer.
       if (op.expectedPropertiesHash !== undefined && op.expectedPropertiesHash !== propertiesHash(def.properties))
         throw new EngineError(
           'CONFLICT',
           `The properties of "${def.name}" changed since they were opened. Review them again before saving.`
         );
-      if (op.properties) replaceProperties(state, def, op.properties, op.renames);
+      if (op.properties) replaceProperties(state, def, op.properties, op.renames, { readded: op.readded });
       def.source = op.source;
       const names = ctx.codeNames?.(op.source);
       if (names && def.owner === 'project') declareCodeNames(def, names);

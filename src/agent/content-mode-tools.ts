@@ -79,7 +79,7 @@ export function contentModeBatchRefusal(
     ? 'send the content changes on their own, and tell the user the design is protected.'
     : 'do not send it again: tell the user the design is protected and offer a content-only alternative.';
   return {
-    message: `${reason} The site’s owner has turned on Content mode, so no request or scope can change the design. Nothing in this batch was applied: ${next}`,
+    message: `${reason} The site’s owner has locked the design, so no request or scope can change the design. Nothing in this batch was applied: ${next}`,
     recoverable: content
   };
 }
@@ -97,7 +97,7 @@ export const refusedByContentMode = (error: { details?: unknown } | undefined): 
 /** Why a run in Content mode may not call `name`, or null when it may (or the project is not in Content mode). */
 export function contentModeToolRefusal(state: ProjectState, name: string): string | null {
   return contentModeOn(state) && CONTENT_MODE_WITHHELD.has(name)
-    ? `${name} changes or runs the site’s design, structure or code, which the site’s owner has protected with Content mode: nothing was changed, and no request or scope can allow it. Tell the user the design is protected, offer a content-only alternative, and say that the site’s owner can unlock design editing in the editor.`
+    ? `${name} changes or runs the site’s design, structure or code, which the site’s owner has locked: nothing was changed, and no request or scope can allow it. Tell the user the design is locked, offer a content-only alternative, and say that the site’s owner can unlock design editing in the editor.`
     : null;
 }
 

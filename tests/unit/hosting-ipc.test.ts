@@ -36,6 +36,7 @@ describe('the hosting IPC', () => {
     'hostingConfirmWebServerApp',
     'hostingProductionUrl',
     'hostingPublish',
+    'allowPrivateValues',
     'hostingCancel',
     'hostingRestartApp',
     'hostingDeployments',

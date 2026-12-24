@@ -27,6 +27,7 @@ import type {
 import { priceText } from '@shared/sample-prices';
 import { isBinding } from '@shared/types';
 import { isImageBlock, isRichBlock, spanRuns, toRichText, type RichBlock } from '@shared/richtext';
+import { orderWithNewEntry } from '@shared/collections';
 import { choosesEntries } from '@shared/entry-feed';
 import { sameValue } from '@shared/same';
 import { cellSpans } from '@shared/table-cells';
@@ -642,7 +643,7 @@ const ENTRY_LEAVES: Record<string, keyof EntryDoc> = {
 
 /**
  * Why a Copy Editor's batch left the site's collections other than as its operations allowed (#2187), or null when it
- * did not: each collection's settings as they were, but for the entries it added put at the end of a hand-made order;
+ * did not: each collection's settings as they were, but for the entries it added, each where a new entry goes in a hand-made order;
  * no entry deleted; each entry changed only at the details its operations named; and each new entry one of theirs, a
  * draft with nothing set but those details and what the engine gives every new entry (its address and date).
  */
@@ -660,7 +661,9 @@ function collectionsProblem(
     if (was === now) continue;
     const made = created.get(cid) ?? [];
     if (!sameExcept(was, now, 'settings', 'entries') || !sameExcept(was.settings, now.settings, 'entryOrder')) return COPY_ONLY;
-    const order = Array.isArray(was.settings.entryOrder) ? [...was.settings.entryOrder, ...made] : was.settings.entryOrder;
+    const order = Array.isArray(was.settings.entryOrder)
+      ? made.reduce((o, id) => orderWithNewEntry(now, o, id), was.settings.entryOrder)
+      : was.settings.entryOrder;
     if (!sameValue(order, now.settings.entryOrder)) return COPY_ONLY;
     for (const id of new Set([...Object.keys(was.entries), ...Object.keys(now.entries)])) {
       const prior = own(was.entries, id);

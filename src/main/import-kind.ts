@@ -719,7 +719,7 @@ function textKind(path: string, bytes: Buffer): ImportKind {
   if (sql) return sql;
   // A post's own settings at its top (YAML, or Hugo's TOML) closed further down, or a Markdown file's name, once its
   // text says nothing else.
-  if (FRONT_MATTER.test(start) || /\.mdx?$/i.test(path))
+  if (FRONT_MATTER.test(start) || /\.(?:md|mdx|markdown)$/i.test(path))
     return {
       kind: 'other',
       looks: `${name} looks like a single Markdown post.`,

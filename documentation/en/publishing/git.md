@@ -30,7 +30,7 @@ Studio keeps the token on this computer. When it expires, choose **Update access
 
 Leave **Branch** empty and Studio chooses. It uses the default branch of an empty repository, or `siteorigin-publish` beside existing history. If you name a branch, it must be empty or hold only this project’s pushes.
 
-Pushing to `main` or `master` when it already holds commits asks first, because a host may put the result live straight away. If you tick **Don’t ask again** there, later pushes to that branch from this project go without asking on this computer. Studio has no setting to bring the question back.
+Pushing to `main` or `master` when it already holds commits asks first, because a host may put the result live straight away. If you tick **Don’t ask again** there, later pushes to that branch from this project go without asking on this computer. To be asked again, choose **Ask before each push** under the branch’s name.
 
 To use another branch later, choose **Change branch**, enter it and choose **Connect**. Nothing is sent until you push.
 

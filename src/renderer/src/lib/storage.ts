@@ -39,11 +39,23 @@ export function storageBreakdown(info: StorageInfo): { rows: StorageRow[]; total
  * Undo it deletes and the Undo history it trims, each in its row's words. Freeing can take only part of a row (steps
  * that stay keep what they need), so its parts are named, and add up to the amount on Free.
  */
-export function freeingNote(plan: Pick<ReclaimPlan, 'files' | 'historyBytes'>): string {
+export function freeingNote(plan: Pick<ReclaimPlan, 'files' | 'historyBytes' | 'undo' | 'redo' | 'replies'>): string {
   const total = formatBytes(plan.files.bytes + plan.historyBytes);
+  const history = formatBytes(plan.historyBytes);
   if (!plan.historyBytes) return `Freeing ${total} deletes files kept for Undo.`;
+  // Only designs kept for AI replies go beside the files: no step does.
+  if (plan.replies && !plan.undo.length && !plan.redo.length)
+    return `Freeing ${total} deletes ${formatBytes(plan.files.bytes)} of files kept for Undo and ${history} of designs kept for recent AI replies.`;
   if (!plan.files.bytes) return `Freeing ${total} trims Undo history.`;
-  return `Freeing ${total} deletes ${formatBytes(plan.files.bytes)} of files kept for Undo and trims ${formatBytes(plan.historyBytes)} of Undo history.`;
+  return `Freeing ${total} deletes ${formatBytes(plan.files.bytes)} of files kept for Undo and trims ${history} of Undo history.`;
+}
+
+/** What freeing up space takes from recent AI replies: the designs kept for them, which branching from one needs. */
+export function repliesLost(replies: number): string | null {
+  if (!replies) return null;
+  return replies === 1
+    ? 'The design kept for 1 recent AI reply goes too, so you can no longer branch from that reply.'
+    : `The designs kept for ${replies} recent AI replies go too, so you can no longer branch from those replies.`;
 }
 
 /**

@@ -317,7 +317,7 @@ describe.skipIf(!browserInstalled)('Command menu AI actions (#2057)', { timeout:
     for (const query of ['chat guide', 'switch chat', 'compare designs']) {
       await search.fill(query);
       await settle();
-      expect(await page.getByRole('option', { name: /AI chat guide|Switch AI chats|Compare AI designs/ }).count()).toBe(0);
+      expect(await page.getByRole('option', { name: /AI chat guide|Switch AI chats|Design Variations/ }).count()).toBe(0);
     }
     // The manual needs no AI, so "help" still finds it (#6860).
     await search.fill('help');

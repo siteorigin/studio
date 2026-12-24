@@ -336,6 +336,56 @@ async function bound(
   return { ...at, binding: set.binding };
 }
 
+describe('a private .env value written in the website', () => {
+  it('stops a publish with nothing sent, until the author lets it out', async () => {
+    const value = 'crm-9f4c1d7a2b8e';
+    const { c, dir, host, binding } = await bound();
+    writeFileSync(join(dir, '.env'), `CRM_KEY=${value}\n`);
+    const home = c.snapshot()!.state.site.homePageId;
+    expect((await c.apply({ operations: [{ type: 'page.update', pageId: home, title: `Books ${value}` }] })).ok).toBe(true);
+    const r = await publish(c, 'p1');
+    expect(r).toMatchObject({
+      ok: false,
+      code: 'private-values',
+      message: expect.stringMatching(/^Nothing was published, .*CRM_KEY in \.env/)
+    });
+    expect(JSON.stringify(r)).not.toContain(value);
+    const now = await c.hostingBinding();
+    expect(now.ok && now.binding?.receipt).toBeFalsy();
+    // A named destination's publish stops the same way.
+    const target = { via: 'alias' as const, bindingId: binding.id, alias: 'staging' };
+    const added = await c.hostingChangeDestination({ kind: 'add', name: 'Staging', target });
+    if (!added.ok) throw new Error(added.message);
+    const intent = { kind: 'destination', destinationId: added.destinations[0].id };
+    const there = await c.hostingPublish({ mode: 'static', id: 'd1', intent } as unknown);
+    expect(there).toMatchObject({ ok: false, code: 'private-values', privateValues: { ids: [expect.any(String)] } });
+    expect(host.deploys).toHaveLength(0);
+    if (r.ok || !('privateValues' in r) || !r.privateValues) throw new Error('nothing to ask about');
+    expect(await c.allowPrivateValues(c.snapshot()!.workspaceKey, r.privateValues.ids)).toBe(true);
+    expect(await publish(c, 'p2')).toMatchObject({ ok: true, receipt: { deployId: 'dpl_1' } });
+  });
+
+  it('is asked about in each file of the server’s code by itself', async () => {
+    const value = 'crm-9f4c1d7a2b8e';
+    const { c, dir } = await bound({ node: true });
+    writeFileSync(join(dir, '.env'), `CRM_KEY=${value}\n`);
+    const serverCode = `export const handler = () => new Response('${value}');\n`;
+    c.hostingServerBuilder = fixtureServerBuilder({ serverCode });
+    const asked = async (id: string) => {
+      const r = await publish(c, id);
+      if (r.ok || !('privateValues' in r) || !r.privateValues) throw new Error('nothing to ask about');
+      return r.privateValues;
+    };
+    const first = await asked('p1');
+    expect(first.lines).toEqual(['The value of CRM_KEY in .env is written in .netlify/v1/server/chunks/api.js.']);
+    expect(await c.allowPrivateValues(c.snapshot()!.workspaceKey, first.ids)).toBe(true);
+    const after = (project: string) =>
+      writeFileSync(join(project, '.netlify/v1/serverless.js'), `export const init = () => () => '${value}';\n`);
+    c.hostingServerBuilder = fixtureServerBuilder({ serverCode, after });
+    expect((await asked('p2')).lines).toEqual(['The value of CRM_KEY in .env is written in .netlify/v1/serverless.js.']);
+  });
+});
+
 describe('connecting to a hosting provider', () => {
   it('has each provider’s own adapter: Vercel’s, Netlify’s and Cloudflare’s', () => {
     const c = new Controller(() => null);
@@ -2166,6 +2216,14 @@ describe('a contributor’s approval deployed unattended (#4341)', () => {
     expect(r).toMatchObject({ ok: true, receipt: { deployId: 'dpl_2' } });
     expect(host.deploys).toHaveLength(2);
     expect(await baseline()).toMatchObject({ baseline: 'dpl_2', authored: expect.any(String) });
+  });
+
+  it('sends nothing while the website holds a private .env value, and says why', async () => {
+    const { dir, host, deploy } = await approved();
+    // A word the approved website has in its text.
+    writeFileSync(join(dir, '.env'), 'CRM_KEY=Bookshop\n');
+    expect(await deploy()).toMatchObject({ ok: false, code: 'private-values', message: expect.stringContaining('CRM_KEY in .env') });
+    expect(host.deploys).toHaveLength(1);
   });
 
   it('stands only on this app’s own record of the last publish, never the project folder’s', async () => {
@@ -6883,6 +6941,24 @@ describe('rolling back to an earlier deployment (#3880)', () => {
     const b = await c.hostingBinding();
     return b.ok ? b.binding?.receipt : undefined;
   };
+
+  it('takes a design another conversation brought back as the one worked on once it is live, not when a publish fails', async () => {
+    const { c, dir } = await published();
+    const session = (c as unknown as { session: InstanceType<typeof ProjectSession> }).session;
+    mkdirSync(join(dir, '.siteorigin/sessions/chat'), { recursive: true });
+    for (const id of ['c_a', 'c_b'])
+      writeFileSync(join(dir, `.siteorigin/sessions/chat/${id}.json`), JSON.stringify({ id, title: id, createdAt: '', messages: [] }));
+    for (const id of ['c_a', 'c_b']) {
+      await session.ownBranch(id);
+      expect((await session.apply({ operations: [{ type: 'site.update', name: `From ${id}` }] }, { label: 'Rename' })).ok).toBe(true);
+    }
+    expect(await session.checkoutBranch('c_a', { title: 'c_a', running: null })).toMatchObject({ status: 'applied', opened: true });
+    expect(c.snapshot()!.openedDesign).toEqual({ insteadOf: 'c_b' });
+    expect(await c.hostingPublish({ bindingId: `hb_${'0'.repeat(24)}`, mode: 'static', id: 'p3' })).toMatchObject({ ok: false });
+    expect(c.snapshot()!.openedDesign).toEqual({ insteadOf: 'c_b' });
+    expect(await publish(c, 'p4')).toMatchObject({ ok: true });
+    expect(c.snapshot()!.openedDesign).toBeUndefined();
+  });
 
   it('lists the deployments newest first, rolls back to one, checks its home page and records it as what the site serves', async () => {
     const { c, host, binding, key, progress, live } = await published();

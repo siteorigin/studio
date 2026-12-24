@@ -93,7 +93,7 @@ export function ChatHead(chat: {
           {/* Design Variations (#5175), once the conversation's family has branches to compare: pressed while it shows. */}
           {(branched || comparing) && (
             <Tooltip
-              label={comparing ? 'Back to the canvas' : 'Compare variations'}
+              label={comparing ? 'Back to the canvas' : 'Design Variations'}
               state={comparing ? 'Esc also closes Design Variations' : 'Side by side, or type /compare'}
             >
               <button

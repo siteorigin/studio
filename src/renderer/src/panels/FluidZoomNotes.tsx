@@ -1,6 +1,6 @@
 import type { FluidZoomIssue } from '@shared/fluid-zoom';
 
-/** The zoom problems of a fluid size (WCAG 1.4.4), each as a badge with its explanation and a bound that would pass. */
+/** The zoom problems of a fluid size (WCAG 1.4.4), each as a badge with its explanation and a value that would pass. */
 export function FluidZoomNotes({ issues }: { issues: FluidZoomIssue[] }) {
   return (
     <>

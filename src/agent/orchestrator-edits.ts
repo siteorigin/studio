@@ -150,7 +150,7 @@ export async function applyChange(
         code: 'SCOPE_MISMATCH' as const,
         message: r.message,
         recoverable: r.recoverable,
-        author: 'The site’s design is protected in Content mode, so nothing was changed.',
+        author: 'The design is locked, so nothing was changed.',
         details: CONTENT_MODE_DETAILS
       }
     };

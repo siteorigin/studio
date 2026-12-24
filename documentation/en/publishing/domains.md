@@ -37,7 +37,7 @@ If Studio asks whether to use the domain as your website’s address instead, ch
 
 Either way, links in search results, social previews and the sitemap use the new address after the publish.
 
-You can’t change the address while the [design is locked](help:together.content-mode#unlock) (Studio calls this content mode), the project is read-only, or the AI is making changes. If the button is unavailable, Studio says why.
+You can’t change the address while the [design is locked](help:together.content-mode#unlock), the project is read-only, or the AI is making changes. If the button is unavailable, Studio says why.
 
 After you publish, open the domain in a browser and check a few pages.
 

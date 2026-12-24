@@ -673,6 +673,7 @@ function LiveStart({
         Invite people to watch this project live in their browser, or to help edit it. They join from a link, and you admit each one.
       </p>
       <p className="share-hint">The link works only while SiteOrigin Studio stays open on this computer.</p>
+      <p className="share-hint">Everyone you admit can open every page in the preview, drafts and password protected pages included.</p>
       <div className="share-field">
         <span className="share-label" id={labelId}>
           Session length

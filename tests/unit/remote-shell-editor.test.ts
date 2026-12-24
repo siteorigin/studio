@@ -505,6 +505,11 @@ describe('the host’s project as the editor shows it', () => {
     expect(snapshots.isRemoteOpening(snap.workspaceKey)).toBe(true);
   });
 
+  it('knows whether the site has a password', () => {
+    expect(snapshots.remoteSnapshot(admitted(), live(7))).not.toHaveProperty('sitePasswordSet');
+    expect(snapshots.remoteSnapshot(admitted(), live(7, { passwordSet: true })).sitePasswordSet).toBe(true);
+  });
+
   it('shows Project health as the host found it for the documents it shares (#1797)', () => {
     const host = createStarterState('showcase', 'Harbour', false);
     const found = validateState(host);

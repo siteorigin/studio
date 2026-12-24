@@ -564,7 +564,7 @@ describe('change descriptions', () => {
     ]);
     expect(changes.map((c) => [c.label, c.view])).toEqual([
       ['Changed the project brief', { kind: 'brief', field: 'notes' }],
-      ['Changed the handover note', { kind: 'brief', field: 'handover' }]
+      ['Changed the welcome note', { kind: 'brief', field: 'handover' }]
     ]);
   });
 

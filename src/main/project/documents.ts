@@ -1001,7 +1001,7 @@ function wordpressMigrationDoc(doc: unknown): WordpressMigrationDoc {
 /** A stored handover note (#2406), checked: its note is text, or the project is not read. Kept as stored. */
 function handoverDoc(doc: unknown): ProjectHandoverDoc {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc) || typeof (doc as { note?: unknown }).note !== 'string')
-    throw damagedFile(HANDOVER_FILE, `${HANDOVER_FILE} is not a handover note. Restore it from a copy, or remove it.`);
+    throw damagedFile(HANDOVER_FILE, `${HANDOVER_FILE} is not a welcome note. Restore it from a copy, or remove it.`);
   if (typeof (doc as { schemaVersion?: unknown }).schemaVersion !== 'number')
     throw damagedFile(HANDOVER_FILE, `${HANDOVER_FILE} has no schema version. Restore it from a copy, or remove it.`);
   // Kept as stored: where the site is published is a record the note can do without, so one that is not as the app

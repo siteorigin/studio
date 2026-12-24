@@ -24,6 +24,7 @@ import type {
   ConversationDesignState,
   FileText,
   MissingAssetFiles,
+  OpenedDesign,
   PackageUsage,
   RepairFolder,
   RestoreVersionItemResult,
@@ -719,6 +720,15 @@ export class ProjectSession extends EventEmitter {
     return this.unknownOwner ? null : this.owner;
   }
   /**
+   * Set while the site shows a design that opening a conversation put there, not the one the author was working on
+   * (HistoryFile.opened), as the editor is told it with whose design it is.
+   */
+  get openedDesign(): OpenedDesign | null {
+    const at = this.history.opened;
+    const owner = this.arriving ?? (this.landingUnknown !== null ? null : this.ownerSettled ? this.owner : (this.history.holder ?? null));
+    return at && (owner === null || owner !== at.insteadOf) ? at : null;
+  }
+  /**
    * The conversation a switch's save hands the site to, from the moment its documents are announced until the site is
    * handed over (branchOwner), so no snapshot shows its design as another's.
    */
@@ -742,11 +752,11 @@ export class ProjectSession extends EventEmitter {
     this.ownerMoved();
   }
   private landingUnknown: boolean | null = null;
-  private toldOwner = JSON.stringify([null, false]);
+  private toldOwner = JSON.stringify([null, false, null]);
   private ownerTelling = false;
   /** What the editor is told of whose design the site holds, compared to tell it once it changes. */
   private ownerKey(): string {
-    return JSON.stringify([this.designOwner, this.designUnknown]);
+    return JSON.stringify([this.designOwner, this.designUnknown, this.openedDesign]);
   }
   private ownerMoved() {
     if (this.ownerTelling) return;
@@ -3062,7 +3072,7 @@ export class ProjectSession extends EventEmitter {
             return {
               ok: false,
               revision: rev(),
-              error: { code: 'SCOPE_MISMATCH', message: 'The handover note can only be changed in the editor.', recoverable: true }
+              error: { code: 'SCOPE_MISMATCH', message: 'The welcome note can only be changed in the editor.', recoverable: true }
             };
           // The project's to-do list is the author's (#1927): the assistant changes it only as its task tool composed, when
           // the author asked (#1928).
@@ -4041,6 +4051,10 @@ export class ProjectSession extends EventEmitter {
   checkoutBranch(id: string, ask: CheckoutAsk): Promise<ConversationCheckout | null> {
     return conversationBranches.checkoutBranch(this.host, id, ask);
   }
+  /** The design the request running now was asked for on was published (session-branches.ts designPublished). */
+  designPublished(still: () => boolean): Promise<void> {
+    return conversationBranches.designPublished(this.host, still);
+  }
   /** The project opens with conversation `id` shown: saves go to the branch whose design the site holds (#5170). */
   settleBranch(id: string): Promise<{ owner: string; exact: boolean }> {
     return conversationBranches.settleBranch(this.host, id);
@@ -4064,6 +4078,9 @@ export class ProjectSession extends EventEmitter {
     after: ReadonlyMap<string, string>
   ): Promise<HistoryFile | null> {
     return conversationBranches.followBranch(this.host, h, id, before, after);
+  }
+  private openedAcross(owner: string | null): Promise<OpenedDesign | null> {
+    return conversationBranches.openedAcross(this.host, owner);
   }
   private headIsDesign(id: string, docs: ReadonlyMap<string, string>): Promise<boolean> {
     return conversationBranches.headIsDesign(this.host, id, docs);
@@ -5065,6 +5082,8 @@ type SessionSees = {
   advanceBranch: ProjectSession['advanceBranch'];
   followBranch: ProjectSession['followBranch'];
   headIsDesign: ProjectSession['headIsDesign'];
+  openedAcross: ProjectSession['openedAcross'];
+  ownerMoved: ProjectSession['ownerMoved'];
   runDesignState: ProjectSession['runDesignState'];
   turnDesign: ProjectSession['turnDesign'];
   written: ProjectSession['written'];

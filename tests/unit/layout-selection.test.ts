@@ -7,7 +7,7 @@ import type { ElementRef, GraphNode, NodeTree, OwnerRef, ProjectState } from '@s
 import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
 import { descOf, selectionFromChain } from '@shared/model';
-import { layoutStepOut } from '@shared/breadcrumb';
+import { stepOut } from '@shared/breadcrumb';
 
 // The renderer's modules sit outside the node tsconfig's file list, so they are loaded by a path built at run time.
 const EDITOR = '../../src/renderer/src/Editor';
@@ -148,10 +148,10 @@ describe.each(['template', 'archive'] as const)('a click in a collection’s %s 
   it('steps out with Escape through every wrapper, in the same row', () => {
     const { s, at } = layout(kind);
     const path: string[] = [];
-    for (let ref: ElementRef | null = at('headline'); ref; ref = layoutStepOut(s, ref)) path.push(ref.nodeId);
+    for (let ref: ElementRef | null = at('headline'); ref; ref = stepOut(s, ref)) path.push(ref.nodeId);
     expect(path).toEqual(HEADLINE.filter((id) => kind === 'template' || id !== 'service'));
-    expect(layoutStepOut(s, at('name', 'a'))).toEqual(at('body', 'a'));
-    expect(layoutStepOut(s, at('card', 'a'))).toEqual(at('rows'));
+    expect(stepOut(s, at('name', 'a'))).toEqual(at('body', 'a'));
+    expect(stepOut(s, at('card', 'a'))).toEqual(at('rows'));
   });
 });
 
@@ -180,7 +180,10 @@ describe('a click on a page (#6945)', () => {
     let ref: ElementRef | null = null;
     for (let i = 0; i < HEADLINE.length; i++) steps.push((ref = click(HEADLINE, ref))!.nodeId);
     expect(steps).toEqual([...HEADLINE].reverse());
-    expect(layoutStepOut(s, at('headline'))).toBeNull();
+    // And Escape steps back out the same way, to nothing at the top.
+    const out: string[] = [];
+    for (let r: ElementRef | null = at('headline'); r; r = stepOut(s, r)) out.push(r.nodeId);
+    expect(out).toEqual(HEADLINE);
   });
 });
 
@@ -218,10 +221,12 @@ describe('Escape with a selection in a collection’s layout (#6945)', () => {
     expect(getState().templateMode).toBeNull();
   });
 
-  it('still lets go of an element on a page', () => {
+  it('steps out of an element on a page the same way, and lets go of a section', () => {
     const { s, at } = layout('page');
     setState({ snapshot: { state: s }, mode: 'edit', templateMode: null, selection: at('title') });
     press();
+    expect(getState().selection).toEqual(at('opening'));
+    for (let i = 0; i < 5 && getState().selection; i++) press();
     expect(getState().selection).toBeNull();
   });
 });

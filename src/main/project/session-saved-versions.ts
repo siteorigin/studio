@@ -28,7 +28,8 @@ import type {
   VersionReview,
   VersionReviewItem,
   VersionRestoreItem,
-  VersionsInfo
+  VersionsInfo,
+  OpenedDesign
 } from '@shared/api';
 import { formatRefusal, isOtherFormat } from '@shared/format';
 import { listThemes, themePinProblem } from '@catalogue/index';
@@ -38,7 +39,7 @@ import { lockedChange } from '@engine/locks';
 import { findRemoval, restoreRemoval } from '@engine/restore';
 import { revertedReview, reviewOnlyChange, settleTranslationReview, withReview } from '@engine/translation-review';
 import { pageLinkUses } from '@engine/page-links';
-import { foreignSyncedEntry, strandedSyncedEntry, syncedEntryChange } from '@engine/collections';
+import { foreignSyncedEntry, strandedSyncedEntry, syncedEntryChange, unfilledFields } from '@engine/collections';
 import { sourceIntegrityChange, syncedDependencyLoss } from '@engine/sources';
 import { codeNeeds } from '@engine/definitions';
 import { publicationPlan, scheduledTarget } from '@generator/checks';
@@ -52,7 +53,7 @@ import {
   validateState
 } from '@pipeline/validate';
 import { CONTENT_MODE_UNLOCK, contentModeOn, contentModeRefusal } from '@pipeline/content-mode';
-import { isSyncedCollection } from '@shared/collections';
+import { isSyncedCollection, orderWithNewEntry } from '@shared/collections';
 import {
   collectionClashMessage,
   collectionTranslationClashes,
@@ -298,6 +299,7 @@ export interface SavedVersionsHost {
   stopMidSwitch: (to: string | null, docs: ReadonlyMap<string, string>, before: ReadonlyMap<string, string>, toUnknown?: boolean) => void;
   conversationKept: (id: string) => Promise<boolean>;
   headIsDesign: (id: string, docs: ReadonlyMap<string, string>) => Promise<boolean>;
+  openedAcross: (owner: string | null) => Promise<OpenedDesign | null>;
   readonly cloudCopies: CloudCopy[];
   aiTurnReview: (entryId: string, keys?: readonly string[]) => Promise<{ error: string } | AiTurnReviewed>;
   captureAuto: (name: string, opts?: Omit<CaptureOptions, 'auto' | 'plain'>) => Promise<SavedVersion>;
@@ -1412,7 +1414,7 @@ export function reviewVersion(session: SavedVersionsHost, id: string): Promise<{
       else {
         review.other = true;
         if (p === MANIFEST_FILE) label = 'Project settings';
-        else if (p === HANDOVER_FILE) label = 'Handover note';
+        else if (p === HANDOVER_FILE) label = 'Welcome note';
         else if (p === WORDPRESS_MIGRATION_FILE) label = 'WordPress migration record';
       }
       docItems.push({ path: p, label, change });
@@ -1756,6 +1758,8 @@ async function restoreDocItem(session: SavedVersionsHost, v: SavedVersion, targe
   let next: ProjectState;
   let name: string;
   let content = false;
+  /** What the author should know of an entry put back otherwise than the version had it. */
+  let note: string | undefined;
   if (pageId !== undefined) {
     const page = Object.hasOwn(saved.pages, pageId) ? saved.pages[pageId] : undefined;
     if (!page) return refuse(`“${v.name}” has no such page to restore.`);
@@ -1796,15 +1800,26 @@ async function restoreDocItem(session: SavedVersionsHost, v: SavedVersion, targe
     // leaves its entries.
     const restored: EntryDoc = { ...entry };
     delete restored.source;
-    if (now && sameValue(now, restored)) return { ok: true, unchanged: true, revision: session.revision };
-    // Gone since: listed again last, as a new entry is, when the collection keeps an order of its own.
+    // A field required since may be empty in it: it comes back as a draft to fill in, as any entry without one is.
+    if (restored.draft === false && !isSyncedCollection(col.settings)) {
+      const had = now?.draft === false ? unfilledFields(col.settings.fields, now) : [];
+      const lacks = unfilledFields(col.settings.fields, restored).filter((f) => !had.includes(f));
+      if (lacks.length) {
+        restored.draft = true;
+        const labels = lacks.map((f) => col.settings.fields![f].label);
+        note = `It is a draft for now, because ${new Intl.ListFormat('en').format(labels)} ${labels.length > 1 ? 'are' : 'is'} required and empty.`;
+      }
+    }
+    if (now && sameValue(now, restored))
+      return { ok: true, unchanged: true, revision: session.revision, ...(note ? { message: note } : {}) };
+    // Gone since: listed again where a new entry goes, when the collection keeps an order of its own.
     const order = col.settings.entryOrder;
+    const entries = { ...col.entries, [entryId!]: restored };
     const settings =
-      !now && Array.isArray(order) && !order.includes(entryId!) ? { ...col.settings, entryOrder: [...order, entryId!] } : col.settings;
-    next = {
-      ...state,
-      collections: { ...state.collections, [collectionId]: { settings, entries: { ...col.entries, [entryId!]: restored } } }
-    };
+      !now && Array.isArray(order) && !order.includes(entryId!)
+        ? { ...col.settings, entryOrder: orderWithNewEntry({ settings: col.settings, entries }, order, entryId!) }
+        : col.settings;
+    next = { ...state, collections: { ...state.collections, [collectionId]: { settings, entries } } };
   }
   // A post crediting an author the directory no longer has, or a version in a language another of its translations
   // has taken since: refused, as an edit is.
@@ -1839,7 +1854,7 @@ async function restoreDocItem(session: SavedVersionsHost, v: SavedVersion, targe
     if (e instanceof DiskConflictError && !session.unsettled) return { ...ITEM_STALE, message: session.diskConflict(e).message };
     throw e;
   }
-  return { ok: true, revision: session.revision, entryId: ev.entryId };
+  return { ok: true, revision: session.revision, entryId: ev.entryId, ...(note ? { message: note } : {}) };
 }
 
 /**
@@ -2670,7 +2685,7 @@ export async function travel(session: SavedVersionsHost, to: number, checkpointR
       revision: session.revision,
       error: {
         code: 'SCOPE_MISMATCH',
-        message: `Cannot ${direction} "${designStep.label}": it was made before Content mode was turned on. ${CONTENT_MODE_UNLOCK}`,
+        message: `Cannot ${direction} "${designStep.label}": it was made before the design was locked. Unlock design editing first.`,
         recoverable: true
       }
     };
@@ -2960,6 +2975,7 @@ export async function travel(session: SavedVersionsHost, to: number, checkpointR
         ...(fileMoves.length ? { runFiles: fileMoves } : {}),
         ...(owner !== undefined ? { branch: owner } : {}),
         ...(owner ? { holder: owner } : {}),
+        ...(crossed ? { opened: await session.openedAcross(owner ?? null) } : {}),
         ...(follows ? { follows } : {}),
         ...(back ? { switchedBack: back } : {})
       })
@@ -3379,7 +3395,7 @@ export async function restoreOnItsOwn(session: SavedVersionsHost, entry: History
       revision: session.revision,
       error: {
         code: 'SCOPE_MISMATCH',
-        message: `Cannot undo “${entry.label}”: it was made before Content mode was turned on. ${CONTENT_MODE_UNLOCK}`,
+        message: `Cannot undo “${entry.label}”: it was made before the design was locked. Unlock design editing first.`,
         recoverable: true
       }
     };
@@ -3627,7 +3643,7 @@ export function revertAiEntry(
         revision: session.revision,
         error: {
           code: 'SCOPE_MISMATCH',
-          message: `Cannot undo “${entry.label}”: it was made before Content mode was turned on. ${CONTENT_MODE_UNLOCK}`,
+          message: `Cannot undo “${entry.label}”: it was made before the design was locked. Unlock design editing first.`,
           recoverable: true
         }
       };
@@ -3721,7 +3737,7 @@ export function docName(session: SavedVersionsHost, path: string): string {
   if (path === `${DOC_DIR}/tokens.json` || path === `${DOC_DIR}/theme-lock.json`) return 'the site styles';
   if (path === `${DOC_DIR}/assets.json`) return 'the library';
   if (path === TASKS_FILE) return 'the to-do list';
-  if (path === HANDOVER_FILE) return 'the handover note';
+  if (path === HANDOVER_FILE) return 'the welcome note';
   if (path === AUTHORS_FILE) return 'the author directory';
   if (path === WORDPRESS_MIGRATION_FILE) return 'the WordPress migration record';
   const source = sourcePathOf(path) ?? converterPathOf(path);

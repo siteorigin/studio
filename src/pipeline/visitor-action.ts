@@ -29,7 +29,7 @@ export const VISITOR_GOALS: readonly VisitorGoal[] = ['contact', 'signup'];
 export const goalOf = (f: Pick<WebsiteForm, 'def'>): VisitorGoal => (formNoun(f.def) === 'signup form' ? 'signup' : 'contact');
 
 /** The form setting a place's way there opens: the one that fixes why it can't send, else its connection. */
-export type VisitorSetting = 'connection' | 'service' | 'turnstile' | 'fieldKeys' | 'fieldChoices';
+export type VisitorSetting = 'connection' | 'service' | 'turnstile' | 'fieldKeys' | 'fieldChoices' | 'fieldLabel';
 
 /**
  * One place the website shows a form of the goal, sending to one destination: a page, the shared header or footer, or
@@ -188,7 +188,9 @@ function problemOf(f: WebsiteForm, live: ProjectState, provider: string | null):
         ? 'fieldKeys'
         : why.includes('no choices')
           ? 'fieldChoices'
-          : 'connection';
+          : why.includes('no label')
+            ? 'fieldLabel'
+            : 'connection';
   const words = why.replace(/^it /, '');
   return { problem: `${words[0].toUpperCase()}${words.slice(1)}`, setting };
 }

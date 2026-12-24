@@ -15,7 +15,7 @@ These findings are about where visitors are sent, and about services connected t
 
 - **Buttons with no link**: the button is left out of the website, because it goes nowhere. Choose where it goes, or hide it.
 - **Menu links with nowhere to go**: choose a page or address for the menu item, or remove it.
-- **A social link has no profile address**: its icon doesn't show. Add the address, or remove the link.
+- **Social links with no profile address**: the icon doesn't show. Add the address, or remove the link.
 - **Links to sections hidden at some screen sizes**: a visitor on a phone, say, follows the link and nothing happens. Show the section there, hide the link there, or choose another section.
 - **Buttons that call or email something other than their words**: a button or link says one number or address and opens another. Make them the same.
 - **Payment links to check before publishing**: the link is missing, isn't a checkout page from a provider Studio knows, or is a test link that takes no money. Paste the live one.
@@ -67,7 +67,7 @@ A setting that can't be used is left out of the website, and the rest of the sit
 - **Integrations that aren’t set up right**: correct the ID or address in [Integrations](help:site.analytics-and-integrations#fix).
 - **Site verification codes that can’t be used**: paste the code or the whole tag again. See [verifying the site](help:seo.crawlers-and-ai#verification).
 - **Site code that can’t be used**: the head code or custom CSS has a mistake. The finding gives the line and column.
-- **Password protected pages the website can’t check**: no password is set, the site is static, or a version in another language is open to all. **Project health** doesn't look at where you publish, so it can't tell you whether your host asks for the password. Check [which hosts do](help:site.visibility-and-passwords#hosts) before you publish, and read the warnings in the **Publish** window.
+- **Password protected pages the website can’t check**: the page or collection asks for a password that only some hosts check, no password is set, or a version in another language is open to all. **Project health** doesn't look at where you publish, so the message names what checks the password for your kind of site. Check [which hosts do](help:site.visibility-and-passwords#hosts) before you publish, and read the warnings in the **Publish** window.
 
 ## Shopify store warnings {#shopify}
 

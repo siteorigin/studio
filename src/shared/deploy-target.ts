@@ -90,11 +90,14 @@ export function settledDeployTarget(
   return code.complete || target === 'node' ? target : null;
 }
 
+/** The oldest Node.js a website built as a Node.js server runs on. */
+export const NODE_SERVER_MIN_VERSION = '22.17.0';
+
 /** What each target delivers, as Site settings explains it. */
 export const DEPLOY_TARGET_HINTS: Record<DeployTarget, string> = {
   static:
     'Every page is built into plain files that any host serves. Publish to web adds a server by itself when a live route needs one. To export the site with live routes, choose Site with server.',
-  node: 'Content pages are still built ahead of time. The server handles live pages, API endpoints and server hooks. Publish it to Vercel, Netlify or Cloudflare under Publish › Publish to web, or export it as a Node.js server (SvelteKit adapter-node) under Export files and start it with node index.js on any host that runs Node.js 22 or later.'
+  node: `Content pages are still built ahead of time. The server handles live pages, API endpoints and server hooks. Publish it to Vercel, Netlify or Cloudflare under Publish › Publish to web, or export it as a Node.js server (SvelteKit adapter-node) under Export files and start it with node index.js on any host that runs Node.js ${NODE_SERVER_MIN_VERSION} or later.`
 };
 
 /** The hosts a server can be built for with their own SvelteKit adapter, besides Node.js (adapter-node). */
@@ -103,9 +106,6 @@ export type ServerHost = (typeof SERVER_HOSTS)[number];
 
 /** The variable the project's vite.config.js reads the host of one server build from (unset: a Node.js server). */
 export const SERVER_HOST_VARIABLE = 'SITEORIGIN_ADAPTER';
-
-/** The oldest Node.js a website built as a Node.js server runs on. */
-export const NODE_SERVER_MIN_VERSION = '22.17.0';
 
 /** The command that starts an exported Node.js server, from inside its folder. */
 export const NODE_START_COMMAND = 'node index.js';

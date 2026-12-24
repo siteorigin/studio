@@ -28,7 +28,8 @@ import { applyOperations } from '@pipeline/apply';
 import { websiteFormProblems } from '@pipeline/validate';
 import { compile } from 'svelte/compiler';
 import { RUNTIME_DIR, generateLibrary, generateProject } from '@generator/index';
-import { newsletterHosts } from '@generator/privacy-consent';
+import { NO_PAGE_WAITS, newsletterHosts, pageWaits, showsConsent } from '@generator/privacy-consent';
+import { consentChange, consentNewsletters } from '@pipeline/consent-review';
 import { projectHandover } from '../../src/main/handover';
 import { allTrees } from '@engine/tree';
 
@@ -228,6 +229,20 @@ describe('the Beehiiv connection', () => {
     expect(newsletterHosts(site(LOADER_CODE).state)).toEqual(['subscribe-forms.beehiiv.com']);
     expect(newsletterHosts(site(SLIM_CODE).state)).toEqual(['embeds.beehiiv.com']);
     expect(newsletterHosts(site(HOSTED).state)).toEqual([]);
+  });
+
+  it('is named wherever what waits for consent is: the banner, the consent switch and the assistant’s review', () => {
+    const asking = (typed: string) => applyOperations(site(typed).state, [{ type: 'site.update', privacyConsent: true }]).state;
+    const off = (state: ProjectState) => applyOperations(state, [{ type: 'site.update', privacyConsent: false }]).state;
+    const embedded = asking(SLIM_CODE);
+    expect(showsConsent(embedded)).toBe(true);
+    expect(pageWaits(embedded)).toEqual({ ...NO_PAGE_WAITS, newsletters: ['embeds.beehiiv.com'] });
+    expect(consentChange(embedded, off(embedded))?.loads).toEqual([consentNewsletters(['embeds.beehiiv.com'])]);
+    // A link to the subscribe page loads nothing into the site: none of them has anything to say.
+    const linked = asking(HOSTED);
+    expect(showsConsent(linked)).toBe(false);
+    expect(pageWaits(linked)).toEqual(NO_PAGE_WAITS);
+    expect(consentChange(linked, off(linked))).toBeNull();
   });
 
   it('keeps a pasted code as text in the page’s source, which still compiles', () => {

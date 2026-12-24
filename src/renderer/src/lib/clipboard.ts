@@ -34,6 +34,7 @@ import {
 import { markArrival } from './arrival';
 import { isRemoteShell, structureOffered } from './remote-session';
 import { contentMode } from './content-mode';
+import { designLockedTo } from '@shared/content-mode';
 import { activeWorkspace } from './workspace';
 import { isVersionOf, originOf, themeCopyHere, themeCopyRefusal } from '@shared/component-lineage';
 import { catalogueDefinition } from '@engine/install';
@@ -260,17 +261,36 @@ function defer(run: () => unknown): true {
   return true;
 }
 
+/** Whether what is selected is a part of a placed component, or a slot of one, rather than a layer of the page. */
+const partSelected = (sel: ElementRef | null | undefined): sel is ElementRef =>
+  !!sel && (sel.instancePath.length > 0 || sel.slot !== undefined);
+const PART_CUT = 'A part of a placed component can’t be cut on its own. Select the whole component to cut it.';
+
+/** What ⌘C copies: what is selected, or the whole placement when a part of one, or a slot in it, is. */
+function copyPlan(): LayersPlan | null {
+  const s = getState();
+  const plan = planLayers(s);
+  const sel = s.selection;
+  if (plan || !partSelected(sel)) return plan;
+  return planLayers({ ...s, layerSet: null, selection: { owner: sel.owner, instancePath: [], nodeId: sel.instancePath[0] ?? sel.nodeId } });
+}
+
 /** Copy the selected section or element (the whole section when a part of one is selected), or the sections or
  *  elements selected together in Layers; or what `plan` names (a menu's, made as it opened). False when nothing is
  *  selected to copy. */
-export function copySelection(plan: LayersPlan | null = planLayers(), stamp?: Promise<string | null>): boolean {
+export function copySelection(plan: LayersPlan | null = copyPlan(), stamp?: Promise<string | null>): boolean {
   // A new element selected as the canvas shows it is copied once the project has it (actions' afterEarly), after the
   // Webflow copy on the clipboard as it is pressed.
   if (waitsForEarly()) {
     const pressed = stamp ?? stampNow();
     return defer(() => copySelection(undefined, pressed));
   }
-  if (!plan) return false;
+  if (!plan) {
+    // Said rather than passed over: what is selected can be copied once the design is unlocked.
+    if (!getState().selection || !contentMode(getState().snapshot)) return false;
+    toast(designLockedTo('copy sections and elements'), 'info');
+    return true;
+  }
   const g = plan.group;
   if (g.owner.kind !== 'page') {
     toast(
@@ -309,7 +329,12 @@ export function cutSelection(plan: LayersPlan | null = planLayers(), stamp?: Pro
     const pressed = stamp ?? stampNow();
     return defer(() => cutSelection(undefined, pressed));
   }
-  if (!plan || !cutOffered(getState())) return false;
+  if (!cutOffered(getState())) return false;
+  if (!plan) {
+    if (!partSelected(getState().selection)) return false;
+    toast(PART_CUT, 'error');
+    return true;
+  }
   const why = cutRefusal(plan);
   if (why) return (toast(why, 'error'), true);
   const snap = plan.snap;
@@ -341,9 +366,7 @@ export function cutRefusal(plan: LayersPlan): string | null {
   if (g.owner.kind === 'shell')
     return 'The shared header and footer are shared by the pages that show them, so they aren’t cut. Hide either one on a page in its page settings instead.';
   if (g.owner.kind !== 'page') return 'Cut sections and elements from a page. Inside a component, use Move into… instead.';
-  const sel = plan.selection;
-  if (!plan.several && sel && (sel.instancePath.length || sel.slot !== undefined))
-    return 'A part of a placed component can’t be cut on its own. Select the whole component to cut it.';
+  if (!plan.several && partSelected(plan.selection)) return PART_CUT;
   return lockedGroup(plan.snap.state, g);
 }
 

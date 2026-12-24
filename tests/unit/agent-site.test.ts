@@ -1502,8 +1502,8 @@ describe('a change to where a contact form sends (#1128)', () => {
           rows: [
             {
               label: 'Form service',
-              before: 'Form endpoint (Formspree, Basin, Getform…)',
-              after: 'Form endpoint (Formspree, Basin, Getform…)'
+              before: 'Form endpoint (Formspree, Basin…)',
+              after: 'Form endpoint (Formspree, Basin…)'
             },
             { label: 'Sends to', before: `${SALES} (Form endpoint URL)`, after: `${EVIL} (Form endpoint URL)` }
           ]

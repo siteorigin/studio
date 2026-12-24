@@ -725,12 +725,12 @@ describe('Design direction branches (#5179)', () => {
     expect(await env.orch.branchDirections(parent, reply, [ids[0]])).toEqual({ ok: true, branches: [existing] });
     expect(await env.orch.branchDirections(parent, reply, [ids[1]])).toEqual({
       ok: false,
-      message: expect.stringContaining('Content mode')
+      message: expect.stringContaining('The design is locked')
     });
     expect(await env.orch.branchDirections(parent, reply, ids)).toEqual({
       ok: true,
       branches: [existing],
-      message: expect.stringContaining('Content mode')
+      message: expect.stringContaining('The design is locked')
     });
     expect((await env.orch.loadConversations()).list.map((c) => c.id)).toEqual(left);
     expect(env.orch.busy).toBe(false);

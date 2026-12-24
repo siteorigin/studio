@@ -119,7 +119,7 @@ import {
   useStore
 } from '../store';
 import { focusWritingShown } from '../lib/focus-writing';
-import { restoreContactStep, restorePageStep, showGetStarted } from './FirstSteps';
+import { restoreContactStep, restorePageStep, restoreVisitorRoute, showGetStarted } from './FirstSteps';
 import { pageShowing, partName } from '@shared/page-shell';
 import {
   insert,
@@ -201,7 +201,7 @@ import { designVariationsShown } from '../lib/design-variations';
 import { VIEWPORT_PRESETS } from '@shared/styles';
 
 /**
- * Commands Content mode (#2403) leaves out: each adds to a page, makes a component, or opens Site styles or Site settings,
+ * Commands Content mode (#2403) leaves out: each adds to a page, makes a component, imports a design, or opens Site styles or Site settings,
  * whose changes it refuses too.
  */
 const DESIGN_COMMANDS: ReadonlySet<string> = new Set([
@@ -211,6 +211,9 @@ const DESIGN_COMMANDS: ReadonlySet<string> = new Set([
   'newcollection',
   'newcomponent',
   'newcode',
+  'import:figma',
+  'import:webflow-paste',
+  'import:tokens',
   'styles',
   'paste',
   'panel:insert',
@@ -763,6 +766,10 @@ export function CommandMenu() {
   const contactSkipped = useStore(
     (s) => !!s.firstSteps?.skipContact && !s.firstSteps.hidden && !s.snapshot?.readOnly && !contentMode(s.snapshot)
   );
+  // And the form step put away with Not now (#5878), likewise.
+  const visitorPutAway = useStore(
+    (s) => !!s.firstSteps?.visitor?.dismissed && !s.firstSteps.hidden && !s.snapshot?.readOnly && !contentMode(s.snapshot)
+  );
   // AI features off (#3385): no AI commands, and AI assistant settings is the way back to them.
   const aiOn = useStore(aiFeaturesOn);
   // Personalize with AI's brief, opened again on a starter (#6816): only where the card could write. While the
@@ -1019,8 +1026,8 @@ export function CommandMenu() {
       },
       {
         id: 'ai:compare',
-        label: 'Compare AI designs…',
-        keywords: 'design variations side by side',
+        label: 'Design Variations',
+        keywords: 'compare ai designs side by side',
         action: 'Compare branches of the current conversation',
         group: 'AI',
         icon: <Columns2 />,
@@ -1111,6 +1118,19 @@ export function CommandMenu() {
               group: 'View',
               icon: <ListChecks />,
               run: () => restoreContactStep()
+            }
+          ]
+        : []),
+      ...(visitorPutAway
+        ? [
+            {
+              id: 'getstarted-visitors',
+              label: 'Bring back the form step',
+              keywords: 'get started first steps checklist not now contact signup route make your form work',
+              action: 'Show the form step in Get started again',
+              group: 'View',
+              icon: <ListChecks />,
+              run: () => restoreVisitorRoute()
             }
           ]
         : []),
@@ -1879,6 +1899,7 @@ export function CommandMenu() {
     getStartedHidden,
     pageSkipped,
     contactSkipped,
+    visitorPutAway,
     selection,
     slotTarget,
     pageId,

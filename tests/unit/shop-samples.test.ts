@@ -17,6 +17,7 @@ import { assetPlaces } from '@engine/asset-places';
 import { imageUses } from '@engine/image-uses';
 import { publishedState } from '@engine/published-state';
 import { websitePrint } from '../../src/main/later-edits';
+import { replaceHeld } from '../../src/renderer/src/lib/replace-held';
 import { imageUseRows } from '../../src/renderer/src/lib/asset-uses';
 import { publicationState } from '../../src/main/publication';
 import { shopConnectionJs } from '@generator/commerce';
@@ -316,6 +317,29 @@ describe('the sample shop in the project', () => {
     expect(contentModeRefusal(content, [{ type: 'asset.replace', assetId: 'img-loaf', withAssetId: 'img-other' }])?.message).toContain(
       'shown only in the site’s sample shop'
     );
+  });
+
+  it('holds back a replacement everywhere while the design is locked, not one in the page’s place alone', () => {
+    const s = bakery();
+    s.manifest.editingMode = 'content';
+    const [at, second] = Object.values(s.pages).flatMap((p) =>
+      Object.values(p.nodes).flatMap((n) => (n.kind === 'instance' && 'image' in n.props ? [n] : []))
+    );
+    const held = (assetId: string) =>
+      replaceHeld(
+        s,
+        assetId,
+        imageUseRows(s, assetId).flatMap((u) => (u.target ? [u.target] : []))
+      );
+    at.props.image = { assetId: 'img-bread', alt: 'Loaves' };
+    expect(held('img-bread')).toEqual({ everywhere: expect.stringContaining('also in the site’s sample shop'), atAll: null });
+    // Only the sample shop shows it: nowhere to choose.
+    expect(held('img-loaf').atAll).toContain('shown only in the site’s sample shop');
+    // On a page alone, both can be done; in two places, neither.
+    at.props.image = { assetId: 'img-other', alt: 'Loaves' };
+    expect(held('img-other')).toEqual({ everywhere: null, atAll: null });
+    second.props.image = { assetId: 'img-other', alt: 'Loaves' };
+    expect(held('img-other').atAll).toContain('used in more than one place');
   });
 
   it('is left out of the website’s own count of its pictures, and nothing else of the state', () => {

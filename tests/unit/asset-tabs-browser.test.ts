@@ -811,7 +811,16 @@ describe.skipIf(!browserInstalled)('the five asset kind tabs fit the sidebar (#2
       kept: { files: 3, bytes: 3_000_000 },
       history: { steps: 3, bytes: 900 },
       versions: { count: 0, bytes: 0 },
-      reclaim: { key: 'k', files: { files: 3, bytes: 3_000_000 }, historyBytes: 0, undo: [], redo: [], keptUndo: 3, keptRedo: 0 }
+      reclaim: {
+        key: 'k',
+        files: { files: 3, bytes: 3_000_000 },
+        historyBytes: 0,
+        undo: [],
+        redo: [],
+        keptUndo: 3,
+        keptRedo: 0,
+        replies: 2
+      }
     };
 
     it('puts Sort and Filter on one line in the 260px sidebar, and the first picture 50px higher than three rows did', async () => {
@@ -991,6 +1000,16 @@ describe.skipIf(!browserInstalled)('the five asset kind tabs fit the sidebar (#2
             expect(await clipped(page, '.asset-storage-head button')).toEqual([]);
             // Nothing beside Search is about the whole site any more.
             expect(await page.locator('.asset-search-row').getByRole('button', { name: 'Review alt text' }).count()).toBe(0);
+            // Free says first that branching from the replies whose kept design goes is lost too.
+            if (report) {
+              await page.getByRole('button', { name: /^Free / }).click();
+              const dialog = page.getByRole('dialog', { name: 'Free up space' });
+              expect(await dialog.locator('li[data-kind="lose"]').allInnerTexts()).toEqual([
+                'The designs kept for 2 recent AI replies go too, so you can no longer branch from those replies.'
+              ]);
+              await dialog.getByRole('button', { name: 'Cancel' }).click();
+              await dialog.waitFor({ state: 'detached' });
+            }
             await review.click();
             expect(await page.evaluate('so.modal()')).toBe('alt-text');
           } finally {

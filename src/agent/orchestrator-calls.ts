@@ -607,7 +607,7 @@ function recordOutcome(attempt: RunAttempt, batch: CallBatch, ran: RanCall): Pro
         return stopAtLimit(
           attempt,
           'asking again for a design change',
-          'The site’s design is protected in Content mode. The site’s owner can unlock design editing in the editor to change it.'
+          'The design is locked. The site’s owner can unlock design editing in the editor to change it.'
         );
       }
     }
@@ -809,7 +809,7 @@ export async function runCalls(
                 toolError('SCOPE_MISMATCH', protectedDesign, {
                   recoverable: false,
                   details: CONTENT_MODE_DETAILS,
-                  author: 'The site’s design is protected in Content mode, so this was not made.'
+                  author: 'The design is locked, so this was not made.'
                 }),
                 readRevision(attempt)
               )

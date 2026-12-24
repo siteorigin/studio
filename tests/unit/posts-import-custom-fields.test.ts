@@ -799,6 +799,24 @@ describe('one meta key imported again with more or less of what ACF says of it (
     expect(applyOperations(plain, planOperations(p, new Map())).state.collections.posts.entries.hall.values.site).toBe(
       'https://hall.example/'
     );
+    // One that is required changes too while an entry with a value is published, and stays required.
+    const site = plain.collections.posts.settings.fields!.site;
+    const required = applyOperations(plain, [
+      { type: 'entry.update', collectionId: 'posts', entryId: 'hall', draft: false },
+      {
+        type: 'collection.update',
+        collectionId: 'posts',
+        fields: { ...plain.collections.posts.settings.fields, site: { ...site, required: true } }
+      }
+    ] as unknown as EditOperation[]).state;
+    const q = planPostImport(required, await read(acfText('site', 'field_5f1site', 'text', 'https://gallery.example/')), '2026-12-14', {
+      customFields: ['site'],
+      convertFields: { site: [{ own: 'link', kind: 'string' }] }
+    });
+    expect(postImportPreview('r', q).customFields![0].conflict!.conversion).toMatchObject({ chosen: true });
+    const posts = applyOperations(required, planOperations(q, new Map())).state.collections.posts;
+    expect(posts.settings.fields!.site).toMatchObject({ type: 'string', required: true });
+    expect(posts.entries.hall).toMatchObject({ draft: false, values: { site: 'https://hall.example/' } });
   });
 
   it('can’t change a field anything on the site reads from the entries, or any field in content mode', async () => {

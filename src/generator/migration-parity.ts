@@ -80,6 +80,11 @@ export interface MigrationParity {
    * the import never knew it, so none of the rows' counts can say it works. Its latest import says.
    */
   unverified: number;
+  /**
+   * The groupings, by name, whose terms' old archives no import knew the addresses of (WordpressMigrationBatch): not
+   * among the rows either, until an import names one of that grouping's.
+   */
+  unknownArchives: string[];
 }
 
 /** Whether the project has a migration scorecard to show: a WordPress import went into it, and it is not dismissed. */
@@ -121,7 +126,22 @@ export function migrationParity(state: ProjectState): MigrationParity | null {
       if (item.unverifiedAddress) unverified.add(at);
       else unverified.delete(at);
     }
-  return { imports: batches.length, rows, counts, replaced, unverified: unverified.size };
+  // Nor is a grouping whose archives a later import of the same old site knows the addresses of.
+  const archives = new Map<string, string>();
+  for (const batch of batches) {
+    const grouping = (collectionId: string, taxonomy: string) => JSON.stringify([batch.site ?? '', collectionId, taxonomy]);
+    for (const { target } of batch.urls)
+      if (target?.kind === 'collection' && target.taxonomy) archives.delete(grouping(target.collectionId, target.taxonomy));
+    for (const a of batch.unknownArchives ?? []) archives.set(grouping(a.collectionId, a.taxonomy), a.label);
+  }
+  return {
+    imports: batches.length,
+    rows,
+    counts,
+    replaced,
+    unverified: unverified.size,
+    unknownArchives: [...new Set(archives.values())]
+  };
 }
 
 type Fate = Omit<ParityRow, 'from' | 'kind' | 'url'>;

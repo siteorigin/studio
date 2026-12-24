@@ -275,7 +275,7 @@ export function PasteStyleModal({ targets, label, opening }: { targets: ElementR
   const stored = useStore((s) => s.styleCopy);
   const [scope, setScope] = useState<PasteScope>('every');
   const [busy, setBusy] = useState(false);
-  // Each change can be left out: the user's choice here, else placement in the parent starts left out.
+  // Each change can be left out: the user's choice here, else where the element sits (PLACEMENT_PROPS) starts left out.
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
   // Keyed by the layer it lands on as well: two layers can have the same part and property.
   const toggle = (i: number, r: PasteRow) => setChosen((c) => ({ ...c, [`${i}|${pasteRowKey(r)}`]: !!r.left }));
@@ -613,7 +613,7 @@ export function PasteStyleModal({ targets, label, opening }: { targets: ElementR
   const blocked =
     hold ??
     (designProtected
-      ? { icon: <Info aria-hidden="true" />, text: 'Styles are protected in Content mode.' }
+      ? { icon: <Info aria-hidden="true" />, text: 'The design is locked, so styles can’t be pasted.' }
       : overLimit
         ? {
             icon: <Info aria-hidden="true" />,

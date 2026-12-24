@@ -5,7 +5,8 @@
  *
  * Auto Layout frames become Stacks (vertical) and Rows (horizontal) with their gap, padding and solid fill, and explicit
  * grid frames (a column count) become Grids with their column and row sizes and gaps (#5381); strokes become borders and
- * corner radii become radii; text layers become headings and paragraphs. A frame fetched by its link brings its
+ * corner radii become radii; text layers become headings and paragraphs with their size
+ * and weight, in the site's fonts. A frame fetched by its link brings its
  * pictures (#5383): a rectangle or ellipse filled with an image becomes an Image, and a frame's image fill its
  * background picture, each showing the library Asset the picture was downloaded into (figmaImageRefs says which). What
  * SiteOrigin Studio can't edit yet (vectors and other shapes, freely positioned layers, gradient and video fills) is left out and
@@ -90,7 +91,7 @@ export type FigmaNode = {
   layoutAlign?: unknown;
   layoutGrow?: unknown;
   characters?: unknown;
-  style?: { fontSize?: unknown } | null;
+  style?: { fontSize?: unknown; fontWeight?: unknown; fontFamily?: unknown } | null;
   characterStyleOverrides?: unknown;
 };
 
@@ -188,6 +189,8 @@ export type FigmaNotes = {
   strokes: string[];
   /** Text layers whose mixed styling was left for their own style. */
   mixed: string[];
+  /** The fonts its text layers use, each once: their text takes the site's fonts instead. */
+  fonts: string[];
 };
 
 /** A kind of fill left out: one SiteOrigin Studio can't show yet, or one beyond those a layer takes. */
@@ -433,7 +436,7 @@ export function figmaImageRefs(json: unknown): Array<{ ref: string; name: string
 export function figmaImportOps(json: unknown, at: FigmaPlace, from: FigmaSource = 'file', images: FigmaImages = {}): FigmaImport {
   const frame = figmaFrameOf(json, from);
   if (!frame.ok) return frame;
-  const notes: FigmaNotes = { skipped: [], stacked: [], grids: [], overlap: [], fills: [], images: [], strokes: [], mixed: [] };
+  const notes: FigmaNotes = { skipped: [], stacked: [], grids: [], overlap: [], fills: [], images: [], strokes: [], mixed: [], fonts: [] };
   const ops: EditOperation[] = [];
   const { owner } = at;
   let layers = 0;
@@ -565,6 +568,13 @@ export function figmaImportOps(json: unknown, at: FigmaPlace, from: FigmaSource 
       const fill = fillsOf(node.fills, 'text');
       if (fill.color) style(id, 'color', fill.color);
       leftOut(fill, name || text.slice(0, 40));
+      const size = num(node.style?.fontSize) ?? 0;
+      if (size > 0) style(id, 'fontSize', px(size));
+      // A variable font's weight between two of the steps Studio offers takes the nearest.
+      const weight = num(node.style?.fontWeight);
+      if (weight !== undefined) style(id, 'fontWeight', String(Math.min(900, Math.max(100, Math.round(weight / 100) * 100))));
+      const font = typeof node.style?.fontFamily === 'string' ? node.style.fontFamily.trim().slice(0, 60) : '';
+      if (font && !notes.fonts.includes(font)) notes.fonts.push(font);
       // Line breaks and the spaces that line up columns, as Figma shows them.
       if (text.includes('\n')) style(id, 'whiteSpace', 'pre-wrap');
       if (Array.isArray(node.characterStyleOverrides) && node.characterStyleOverrides.some((s) => s !== 0))
@@ -770,6 +780,10 @@ export function figmaFeedback(imp: Extract<FigmaImport, { ok: true }>): string {
     lines.push(`${said[0].toUpperCase()}${said.slice(1)} were left out.`);
   }
   if (notes.strokes.length) lines.push(`Gradient, image and extra strokes on ${namesIn(notes.strokes)} were left out.`);
+  if (notes.fonts.length)
+    lines.push(
+      `The ${notes.fonts.length === 1 ? 'font' : 'fonts'} ${namesIn(notes.fonts)} ${notes.fonts.length === 1 ? 'was' : 'were'} left out, so the text uses the site’s own fonts.`
+    );
   if (notes.mixed.length) lines.push(`Mixed text styling in ${namesIn(notes.mixed)} was left out.`);
   return lines.join(' ');
 }

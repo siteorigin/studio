@@ -14,7 +14,7 @@ Work from [contributor links](help:together.contributors) arrives in the **Revie
 
 ## Find work that is waiting {#open}
 
-When something needs your decision, a label such as **2 to review** appears at the top of a panel. For page work, it is beside the **Pages** heading. For posts and other entries, it is beside the **Content** heading, and beside the collection’s name when you open the collection. Choose it to open the **Review inbox**. The label is only there while something waits.
+When something needs your decision, a label such as **2 to review** appears at the top of a panel. For page work, it is beside the **Pages** heading. For posts and other entries, it is beside the **Content** heading, and beside the collection’s name when you open the collection. Choose it to open the **Review inbox**. The label is only there while something waits. To look back at work you have decided, open **Contributor links** and choose **Review inbox**.
 
 The inbox opens on the first submission that is waiting, and also lists the ones you have already decided. Choose one to read it. **Text** shows the words as they would read, and **Changes** marks what was added and removed. **The writer’s note** is their message to you. If they sent more than once, choose **Version 1**, **Version 2** and so on to look at earlier ones. An Editor’s recommendation appears here too.
 

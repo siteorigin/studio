@@ -3,6 +3,7 @@
  * the +server.js and +server.ts files, test requests to the preview, the environment variables they read (#1481), and
  * the source secrets linked to those variables (#3045).
  */
+import { shell } from 'electron';
 import { holdingMode } from '@shared/site-visibility';
 import { ProjectSession } from '../project/session';
 import { sourceStores } from '../sources/process';
@@ -176,7 +177,7 @@ export class EndpointCoordinator {
     const at = await this.endpointsSession(opening, { write: true });
     if ('message' in at) return { ok: false, message: at.message };
     if (typeof file !== 'string' || typeof hash !== 'string') return { ok: false, message: 'Choose an endpoint.' };
-    return this.landEndpoint(at.s, [file], (fence) => deleteEndpoint(at.s.dir, file, hash, fence));
+    return this.landEndpoint(at.s, [file], (fence) => deleteEndpoint(at.s.dir, file, hash, fence, (abs) => shell.trashItem(abs)));
   }
 
   /**

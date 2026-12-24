@@ -135,11 +135,11 @@ let organizing: Promise<void> = Promise.resolve();
 export const afterOrganizing = (): Promise<void> => organizing;
 
 /**
- * What opening a branch does beyond the chat (#5433), said before it is done, in the same words by the conversation
- * manager and the chat title's switcher, either of which opens one.
+ * What opening a conversation with a design of its own does beyond the chat (#5433), said before it is done, in the same
+ * words by the conversation manager and the chat title's switcher, either of which opens one.
  */
 export const branchCanvasNote = (): string =>
-  `Opening a branch or a conversation with branches, here or with ${shortcutLabel('⌃⇥', api.platform)}, puts its design on the canvas.`;
+  `Opening a branch, or a chat that changed the site, puts its design on the canvas in place of the one there now, here or with ${shortcutLabel('⌃⇥', api.platform)}.`;
 
 /** Where a dragged conversation would land: in group `group` (null: no section), before conversation `before` (null: at its end). */
 interface Drop {
@@ -873,8 +873,8 @@ export function ConversationsModal({
     const glance = c.design ? designSummary(c.design) : null;
     // Opening a conversation of a family with branches puts its design on the canvas; Compare shows the family.
     const branched = branchedFamilies.has(familyOf(c));
-    // A fork left alone in its family still has a design of its own to put on the canvas.
-    const switchesCanvas = branched || fork;
+    // A fork left alone in its family still has a design of its own to put on the canvas, as has any that changed the site.
+    const switchesCanvas = branched || fork || (!!c.ownDesign && !current);
     // A search's match when it is in a request, reply or change; otherwise the first request, when the title doesn't
     // already say all of it. A title cut from that request gives way to the request itself.
     const shown = match && match.in !== 'title' ? matchExcerpt(match) : null;
@@ -1341,8 +1341,8 @@ export function ConversationsModal({
         {narrowed && found > 0 && !orgBlocked && (
           <p className="muted conversation-moves-off">Clear the search and filters to move conversations.</p>
         )}
-        {/* What opening a branch does beyond the chat (#5433), said before it is done, by Open or by Ctrl+Tab. */}
-        {(branchedFamilies.size > 0 || items.some((c) => !!c.lineage)) && (
+        {/* What opening one with its own design does beyond the chat (#5433), said before it is done, by Open or by Ctrl+Tab. */}
+        {(branchedFamilies.size > 0 || items.some((c) => !!c.lineage || (!!c.ownDesign && c.id !== openId))) && (
           <p className="muted conversation-canvas-note" id={canvasNote} data-testid="conversation-canvas-note">
             {readNote ?? branchCanvasNote()}
           </p>

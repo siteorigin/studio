@@ -32,7 +32,7 @@ To select what holds the current selection, do one of these:
 
 For a part of a placed component, you can also press Escape, choose the name after **in** on the toolbar above the page, or right-click and choose **Select** followed by the component's name.
 
-Escape works in a different way for an element you placed on the page yourself: it clears the selection. In a collection's layout, it steps out one layer at a time.
+For an element you placed yourself, on a page or in a collection's layout, Escape steps out one layer at a time: to the container around it, then the one around that. Pressed on whatever sits straight on the page, it clears the selection.
 
 Selecting the parent is the way to change the space between items, because the gap belongs to the box that holds them.
 
@@ -75,7 +75,7 @@ With focus on the canvas and no text being edited:
 - Down and Up arrows: select the next or previous neighbor.
 - Right arrow: select the first thing inside.
 - Left arrow: select what holds it.
-- Escape: step out from a part to its component. For an element placed on the page, clear the selection.
+- Escape: step out from a part to its component. For an element placed yourself, step out to its container, and clear the selection once there is none.
 - Tab: move to the selection's toolbar. Left, Right, Home and End move between its buttons.
 
 F6 moves between the panels and the canvas, and Shift+F6 goes back. For every key, see [keyboard shortcuts](help:start.shortcuts).

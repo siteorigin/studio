@@ -236,7 +236,7 @@ describe('restoring one item of a saved version (#4619)', () => {
     // Its own page as the version has it can be looked at first (#5897), renamed since or not.
     expect(row.view).toBe('entry:posts/en_kept');
     const page = await s.restoreVersionItem(saved.id!, review!.revision, item(review, pagePath(home))!);
-    expect(page).toMatchObject({ ok: false, message: expect.stringMatching(/brings back its design too\. Content mode protects/) });
+    expect(page).toMatchObject({ ok: false, message: expect.stringMatching(/brings back its design too\. The design is locked/) });
     expect(s.state.pages[home].title).toBe('Redesigned home');
 
     await ok(s.restoreVersionItem(saved.id!, review!.revision, row));
@@ -281,6 +281,44 @@ describe('restoring one item of a saved version (#4619)', () => {
     expect(s.state.collections.posts.entries.en_posta.title).toBe('Post A');
     expect(s.state.collections.posts.settings.entryOrder).toEqual(['en_postb', 'en_posta']);
     expect(s.state.collections.news).toBeUndefined();
+  });
+
+  both('puts back an entry without a field required since as a draft, and says so', async () => {
+    const { s } = await make();
+    const source = { type: 'string', label: 'Source', default: '' };
+    const settings = (required: boolean) =>
+      ({
+        type: 'collection.update',
+        collectionId: 'posts',
+        fields: { source: { ...source, ...(required ? { required: true } : {}) } }
+      }) as unknown as EditOperation;
+    await edit(
+      s,
+      'Posts',
+      { type: 'collection.create', collectionId: 'posts' },
+      settings(false),
+      { type: 'entry.create', collectionId: 'posts', entryId: 'en_posta', title: 'Post A', draft: false },
+      { type: 'entry.create', collectionId: 'posts', entryId: 'en_postb', title: 'Post B', draft: false, values: { source: 'Ada' } }
+    );
+    const saved = await ok(s.saveVersion('V1'));
+    await edit(
+      s,
+      'Require it',
+      { type: 'entry.remove', collectionId: 'posts', entryId: 'en_posta' },
+      { type: 'entry.remove', collectionId: 'posts', entryId: 'en_postb' },
+      settings(true)
+    );
+    const back = async (id: string) => {
+      const { review } = await ok(s.reviewVersion(saved.id!));
+      return s.restoreVersionItem(saved.id!, review!.revision, item(review, entryPath('posts', id))!);
+    };
+    expect(await back('en_posta')).toMatchObject({
+      ok: true,
+      message: 'It is a draft for now, because Source is required and empty.'
+    });
+    expect((await ok(back('en_postb'))).ok).toBe(true);
+    const { en_posta, en_postb } = s.state.collections.posts.entries;
+    expect([en_posta.draft, en_postb.draft]).toEqual([true, false]);
   });
 
   both('offers no view of an entry the version has no page for (#5897), and still offers it back', async () => {
@@ -413,7 +451,7 @@ describe('restoring one item of a saved version (#4619)', () => {
     expect(row).toMatchObject({ kind: 'media', status: 'changed', design: true, detail: 'static/brand' });
     expect(await s.restoreVersionItem(saved.id!, review!.revision, { ...row, replace: true })).toMatchObject({
       ok: false,
-      message: expect.stringMatching(/changes the site’s design\. Content mode protects/)
+      message: expect.stringMatching(/changes the site’s design\. The design is locked/)
     });
     expect(readFileSync(join(dir, 'static/brand/mark.svg'), 'utf8')).toBe('<svg>new</svg>');
     // Missing now, putting it back changes the design all the same.
@@ -423,7 +461,7 @@ describe('restoring one item of a saved version (#4619)', () => {
     expect(gone).toMatchObject({ status: 'back', current: null, design: true });
     expect(await s.restoreVersionItem(saved.id!, again.review!.revision, gone)).toMatchObject({
       ok: false,
-      message: expect.stringMatching(/changes the site’s design\. Content mode protects/)
+      message: expect.stringMatching(/changes the site’s design\. The design is locked/)
     });
   });
 

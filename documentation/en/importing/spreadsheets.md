@@ -55,7 +55,7 @@ An entry's main text, its featured image, galleries, lists of rows and recording
 
 One import downloads up to 500 pictures, 1 GB in all, for up to 15 minutes. If a picture fails, nothing is imported and the review names the row. While you use **View as**, pictures cannot be downloaded: go back to Author view, or leave the picture columns out.
 
-With Content mode on, a file cannot add new categories, tags or other terms. Use the ones the collection has.
+While the design is locked, a file cannot add new categories, tags or other terms. Use the ones the collection has.
 
 ## Update existing entries from a spreadsheet {#update}
 
@@ -69,6 +69,8 @@ When updating, a blank cell resets its field to the default. A blank status or p
 ## Choose whether imported entries are drafts or published {#review}
 
 New entries with no status in the file are imported as drafts. Choose **Import as published** to put them on the website the next time you publish it.
+
+An entry that leaves a field marked **Required** empty comes in as a draft, whatever its status, and the rest are imported as usual. The review names each one and the field it lacks. An entry that is already published keeps the value it has instead.
 
 Everything lands in one step, which you can undo. If any value does not fit, nothing is imported. The review names each problem by row and column, and **Leave this column out** skips a column you can do without. Otherwise fix the file and import it again.
 

@@ -30,7 +30,7 @@ The section goes to the end of that page, which opens with it selected. One **Un
 ## Copy a section or element to another page {#copy}
 
 1. Select the whole section or an element you placed. A part of a ready-made section cannot be copied alone.
-2. Press Cmd+C (Ctrl+C on Windows and Linux), or right-click and choose **Copy**.
+2. Press Cmd+C (Ctrl+C on Windows and Linux), or right-click and choose **Copy**. If you selected a part of a section, Cmd+C copies the whole section.
 3. Open the other page and select what it should go after.
 4. Press Cmd+V (Ctrl+V), or choose **Paste**.
 

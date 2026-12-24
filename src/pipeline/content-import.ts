@@ -4,6 +4,7 @@
  * once it knows what the file is.
  */
 import type { ProjectState } from '@shared/types';
+import { contentModeOn } from '@shared/content-mode';
 import { collectionKind, importBlogId, postImportTargetProblem } from '@shared/collections';
 import { recordImportTargetProblem } from './record-import';
 
@@ -16,13 +17,27 @@ export type ImportFormat = 'wordpress' | 'markdown' | 'static-site' | 'records';
  * posts go into the blog): the formats it reads there, and a note saying why it takes nothing, or only an export's
  * pages, when that is so. `refused`: it takes nothing.
  */
-export function importOffer(
-  state: ProjectState,
-  target: { collectionId: string | null; pages?: boolean }
-): { formats: ImportFormat[]; note: string | null; refused: boolean } {
+export function importOffer(state: ProjectState, target: { collectionId: string | null; pages?: boolean }): ImportOffer {
+  const offer = targetOffer(state, target);
+  // The locked design takes changes to what an earlier import brought, and nothing new from one.
+  return offer.note === null && contentModeOn(state) && offer.formats.some((f) => f !== 'records')
+    ? { ...offer, note: LOCKED_NOTE }
+    : offer;
+}
+
+export interface ImportOffer {
+  formats: ImportFormat[];
+  note: string | null;
+  refused: boolean;
+}
+
+const LOCKED_NOTE =
+  'The design is locked, so an export or folder can update posts and pages it brought before, but can’t add new ones. Unlock design editing to add them.';
+
+function targetOffer(state: ProjectState, target: { collectionId: string | null; pages?: boolean }): ImportOffer {
   // The blog (#4200), when none is named, is the project's own once it has one: what it takes is what Import takes.
   const blogId = importBlogId(state);
-  const blog = () => (Object.hasOwn(state.collections, blogId) ? importOffer(state, { collectionId: blogId }) : null);
+  const blog = () => (Object.hasOwn(state.collections, blogId) ? targetOffer(state, { collectionId: blogId }) : null);
   if (target.pages) {
     // An export's pages, or a website's (#4562), come in as the site's whatever the blog takes; its posts, or a Markdown
     // folder's, only if it takes them.

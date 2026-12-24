@@ -245,6 +245,19 @@ describe.skipIf(!browserInstalled)('picking one of the site’s endpoints for a 
     await page.getByText(/None of your site’s endpoints answers a POST yet/).waitFor();
   });
 
+  it('says why when those that answer a POST are at an address no form can send to', async () => {
+    await page.evaluate(
+      () =>
+        ((globalThis as unknown as { endpoints: unknown }).endpoints = [
+          { file: 'src/routes/api/orders/[id]/+server.ts', route: '/api/orders/[id]', language: 'ts', methods: ['POST'] }
+        ])
+    );
+    const { s, node } = project();
+    await show(s, node.id);
+    await choose().click();
+    await page.getByText(/its address has to start with \/api\/ and have no parameter, such as \[id\]/).waitFor();
+  });
+
   it('offers no new tab for the page a form goes to after sending, which always opens in the same tab (#1914)', async () => {
     const { s, node } = project();
     (s.pages[s.site.homePageId].nodes[node.id] as InstanceNode).props.redirect = { type: 'page', target: s.site.pageOrder[1] };

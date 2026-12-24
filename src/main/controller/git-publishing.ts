@@ -917,7 +917,13 @@ export class GitPublishing {
       const prepared = await this.exports.preparePublicationNow(s, run.signal, after, author, publishing);
       if (run.signal.aborted) return stopped();
       // A branch another Git held, or a worker out of time, is said as such: trying again may be all it takes (#4625).
-      if (!prepared.ok) return { ok: false, code: prepared.code ?? 'not-prepared', message: prepared.message };
+      if (!prepared.ok)
+        return {
+          ok: false,
+          code: prepared.code ?? 'not-prepared',
+          message: prepared.message,
+          ...(prepared.privateValues ? { privateValues: prepared.privateValues } : {})
+        };
       let notSent: (() => Promise<void>) | null = null;
       const sending = async () => void (notSent = s ? await this.exports.publishSending(s, 'git', bindingId) : null);
       const pushed = await this.pushPublicationNow(s, {

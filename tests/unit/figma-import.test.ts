@@ -61,7 +61,7 @@ function hero(): FigmaNode {
         name: 'Build {faster}',
         type: 'TEXT',
         characters: 'Build {faster} <today>',
-        style: { fontSize: 48 },
+        style: { fontSize: 48, fontWeight: 650, fontFamily: 'Inter' },
         fills: [solid(0.1, 0.2, 0.3)]
       },
       {
@@ -69,7 +69,7 @@ function hero(): FigmaNode {
         name: 'Body',
         type: 'TEXT',
         characters: 'Line one\nLine two',
-        style: { fontSize: 16 },
+        style: { fontSize: 16, fontWeight: 400, fontFamily: 'Inter' },
         characterStyleOverrides: [0, 0, 1, 1],
         fills: [solid(0, 0, 0, 0.5, 0.5)]
       },
@@ -200,7 +200,9 @@ describe('inserting a Figma frame', () => {
       background: '#ffffff'
     });
     const [title, body, cards] = kids(state, root);
-    expect(title.styles?.base).toMatchObject({ color: '#1a334d' });
+    // Text keeps its size and its weight, one between two steps taking the nearest.
+    expect(title.styles?.base).toMatchObject({ color: '#1a334d', fontSize: '48px', fontWeight: '700' });
+    expect(body.styles?.base).toMatchObject({ fontSize: '16px', fontWeight: '400' });
     // The color's alpha times the paint's opacity, and the line breaks kept.
     expect(body.styles?.base).toMatchObject({ color: 'rgba(0, 0, 0, 0.25)', whiteSpace: 'pre-wrap' });
     // Overlapping layers (negative spacing) get no gap rather than failing the frame.
@@ -224,12 +226,14 @@ describe('inserting a Figma frame', () => {
       overlap: ['Cards'],
       fills: [],
       images: [{ name: 'Card two', why: 'file' }],
-      mixed: ['Body']
+      mixed: ['Body'],
+      fonts: ['Inter']
     });
     expect(figmaFeedback(plan)).toBe(
       'Imported “Hero” from Figma. Left out 3 layers SiteOrigin Studio can’t edit yet: “Logo” (a vector); “Badge” (positioned freely over the others); “Dot” (an ellipse). ' +
         '“Card two” has no Auto Layout, so its layers are stacked in order. “Cards” overlapped its layers, which now have no gap. ' +
-        'Image fills on “Card two” come in only when a frame is imported by its link, so they were left out. Mixed text styling in “Body” was left out.'
+        'Image fills on “Card two” come in only when a frame is imported by its link, so they were left out. ' +
+        'The font “Inter” was left out, so the text uses the site’s own fonts. Mixed text styling in “Body” was left out.'
     );
   });
 

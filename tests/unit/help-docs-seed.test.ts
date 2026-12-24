@@ -551,7 +551,7 @@ describe('the history article', () => {
     expect(branch).toMatch(/separate copy.*latest reply.*recent manual edits.*From/s);
     for (const term of ['/branch', '/chats', 'Draft', 'Hand off', 'Open original chat']) expect(branch).toContain(term);
     const compare = section('history.versions#variations').text;
-    for (const term of ['Try variations', '/compare', 'Compare designs', 'Choose changes', 'Promote', 'Escape'])
+    for (const term of ['Try variations', '/compare', 'Design Variations', 'Choose changes', 'Promote', 'Escape'])
       expect(compare).toContain(term);
     expect(compare).toMatch(
       /specific changes into the design on the canvas.*whole design to the original.*return without applying changes/s

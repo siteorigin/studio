@@ -71,7 +71,10 @@ let within: {
     what: string
   ) => { heading: string; label: string; places: Array<{ ops: EditOperation[]; label: string; said: string }> };
 };
-let editor: { handleShortcut: (key: string, mod: boolean, shift: boolean, askAi?: boolean, repeat?: boolean) => boolean };
+let editor: {
+  handleShortcut: (key: string, mod: boolean, shift: boolean, askAi?: boolean, repeat?: boolean) => boolean;
+  runEditMenu: (action: 'cut' | 'copy' | 'paste' | 'delete') => boolean;
+};
 const getState = () => store.getState();
 const setState = (p: Partial<EditorState>) => store.setState(p);
 
@@ -128,6 +131,46 @@ const componentIdOf = (pageId: string, nodeId: string) =>
   session.state.components[(session.state.pages[pageId].nodes[nodeId] as InstanceNode).definitionId].componentId;
 const entries = () => session.historyInfo().entries.filter((e) => e.applied).length;
 const lastToast = () => getState().toasts.at(-1);
+
+describe('Cut, Copy, Paste and Delete chosen from the Edit menu', () => {
+  type Focus = { tagName: string; isContentEditable?: boolean; closest: (selector: string) => unknown };
+  const choose = (action: 'cut' | 'copy' | 'paste' | 'delete', at?: Focus) => {
+    const body: Focus = { tagName: 'BODY', closest: () => null };
+    vi.stubGlobal('document', {
+      activeElement: at ?? body,
+      body,
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    });
+    return editor.runEditMenu(action);
+  };
+  afterEach(() => void Reflect.deleteProperty(globalThis, 'document'));
+
+  it('acts on the selected section, as the keys do', async () => {
+    const [first, second] = roots();
+    setState({ selection: ref(home(), first) });
+    expect(choose('copy')).toBe(true);
+    await vi.waitFor(() => expect(lastToast()?.text).toMatch(/^Copied /));
+    setState({ selection: ref(home(), second) });
+    expect(choose('delete')).toBe(true);
+    await vi.waitFor(() => expect(roots()).not.toContain(second));
+    await pending;
+    const before = roots().length;
+    expect(choose('paste')).toBe(true);
+    await vi.waitFor(() => expect(roots()).toHaveLength(before + 1));
+  });
+
+  it('leaves a text field, and a control elsewhere, their own', () => {
+    const [first] = roots();
+    setState({ selection: ref(home(), first) });
+    for (const action of ['cut', 'copy', 'paste', 'delete'] as const)
+      expect(choose(action, { tagName: 'INPUT', closest: () => null }), action).toBe(false);
+    for (const action of ['cut', 'copy', 'delete'] as const)
+      expect(choose(action, { tagName: 'BUTTON', closest: () => null }), action).toBe(false);
+    expect(roots()).toContain(first);
+  });
+});
 
 describe('Cut', () => {
   it('lists Cut with this platform’s key before Copy, only when the menu gives it', () => {
@@ -356,6 +399,10 @@ describe('Cut', () => {
     setState({ selection: ref(home(), placed) });
     const part = { ...actions.planLayers()!, selection: { owner: home(), instancePath: [placed], nodeId: 'n_part' } };
     expect(clipboard.cutRefusal(part)).toMatch(/part of a placed component/);
+    setState({ toasts: [], selection: part.selection });
+    expect(clipboard.cutSelection()).toBe(true);
+    expect(lastToast()?.text).toMatch(/part of a placed component/);
+    expect(roots()).toContain(placed);
 
     const header = session.state.site.shell.header.rootIds[0];
     expect(header).toBeTruthy();

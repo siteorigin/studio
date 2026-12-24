@@ -451,7 +451,7 @@ describe('what a model is offered', () => {
     const { s } = await project({ connection: CANDLES });
     const content = { ...s.state, manifest: { ...s.state.manifest, editingMode: 'content' as const } };
     for (const n of ['connect_shopify_demo', 'install_shopify_endpoints', 'bind_shopify_product', 'bind_shopify_collection'])
-      expect(contentModeToolRefusal(content, n), n).toMatch(/Content mode/);
+      expect(contentModeToolRefusal(content, n), n).toMatch(/has locked/);
     for (const n of ['list_shopify_catalogue', 'inspect_unresolved_shopify_bindings'])
       expect(contentModeToolRefusal(content, n), n).toBeNull();
     for (const n of ['connect_shopify_demo', 'install_shopify_endpoints']) expect(contentModeToolRefusal(s.state, n), n).toBeNull();

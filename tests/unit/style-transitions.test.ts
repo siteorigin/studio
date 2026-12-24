@@ -26,7 +26,7 @@ import {
   TRANSITION_PROPERTIES
 } from '@shared/transitions';
 import { easingCss } from '@shared/easing';
-import { hoverPresetRules } from '@shared/hover-presets';
+import { hoverPresetMatch, hoverPresetRules, transitionWithPreset } from '@shared/hover-presets';
 import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
 import { validateState } from '@pipeline/validate';
@@ -241,6 +241,77 @@ describe('transition lists', () => {
         preset
       ).toMatch(/^transition-delay: 0s(, 0s)*$/);
     }
+  });
+
+  describe('beside a hover preset', () => {
+    const lift = (s: ProjectState, on: boolean, scope = 'base') =>
+      applyOperations(s, [
+        { type: 'node.setHoverPreset', owner: owner(s), nodeId: 'n_box', preset: 'lift-card', on, scope } as EditOperation
+      ]).state;
+    const entry = { property: 'common', duration: '200ms', easing: 'smooth' };
+
+    it('stay after the preset’s own entry, so they keep their timing, and stay when it goes', () => {
+      const own = set(withBoxes(), 'transition', list);
+      const before = styles(own)!.base!.transition as TransitionValue;
+      const on = lift(own, true);
+      expect(styles(on)!.base!.transition).toEqual({ transitions: [entry, ...before.transitions] });
+      expect(hoverPresetMatch(styles(on), 'lift-card')).toBe('all');
+      // Applied again, nothing is added twice.
+      expect(styles(lift(on, true))).toEqual(styles(on));
+      expect(styles(lift(on, false))).toEqual({ base: { transition: before } });
+    });
+
+    it('keep an entry of the author’s like the preset’s own', () => {
+      const own = set(withBoxes(), 'transition', { transitions: [entry] });
+      const on = lift(own, true);
+      expect(styles(lift(on, true))).toEqual(styles(on));
+      expect(styles(lift(on, false))).toEqual(styles(own));
+    });
+
+    it('stay off at a size they were turned off at, and off over a design’s', () => {
+      const none = { transitions: [] };
+      const phone = set(set(withBoxes(), 'transition', list), 'transition', none, 'phone');
+      expect(styles(lift(lift(phone, true, 'phone'), false, 'phone'))).toEqual(styles(phone));
+      const base = set(withBoxes(), 'transition', none);
+      expect(styles(lift(lift(base, true), false))).toEqual(styles(base));
+    });
+
+    it('go with the preset at one size when another has the preset too', () => {
+      const own = lift(set(withBoxes(), 'transition', list), true);
+      expect(styles(lift(lift(own, true, 'desktop'), false, 'desktop'))).toEqual(styles(own));
+    });
+
+    it('take a word’s timing from the styles every item shares', () => {
+      const item = { base: { transition: 'opacity' } };
+      const shared = { base: { transitionDuration: 700 } };
+      expect(transitionWithPreset([item, shared], 'lift-card', 'base')).toEqual({
+        transitions: [entry, { property: 'opacity', duration: '700ms' }]
+      });
+    });
+
+    it('are kept from a preset word, timed as it was', () => {
+      let s = set(withBoxes(), 'transition', 'opacity');
+      s = set(s, 'transitionDuration', 700);
+      expect((styles(lift(s, true))!.base!.transition as TransitionValue).transitions).toEqual([
+        entry,
+        { property: 'opacity', duration: '700ms' }
+      ]);
+    });
+
+    it('come along to a single size, and leave it with the preset', () => {
+      const own = set(withBoxes(), 'transition', list);
+      const on = lift(own, true, 'desktop');
+      expect((styles(on)!.desktop!.transition as TransitionValue).transitions.slice(1)).toEqual(
+        (styles(own)!.base!.transition as TransitionValue).transitions
+      );
+      expect(styles(lift(on, false, 'desktop'))).toEqual(styles(own));
+    });
+
+    it('refuse a preset when the list has no room for its entry, changing nothing', () => {
+      const full = { transitions: Array.from({ length: 12 }, () => ({ property: 'opacity', duration: '100ms' })) };
+      const s = set(withBoxes(), 'transition', full);
+      expect(() => lift(s, true)).toThrow(/already holds 12 transitions/);
+    });
   });
 
   it('offer every property the picker lists exactly once', () => {

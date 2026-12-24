@@ -95,6 +95,7 @@ import {
   type CopyState
 } from '../lib/draft-copies';
 import { useDraftCopyCards } from '../lib/draft-recovery';
+import { copyWords } from '../lib/component-draft';
 import { runPhase } from '../lib/savestate';
 import { useEditorDirection } from '../lib/i18n';
 import { ltrPath } from '../lib/ltr-path';
@@ -3746,6 +3747,7 @@ const COPY_QUOTE = 2000;
  * Copy text and Discard. It stays until it is saved where it was typed, or discarded.
  */
 function DraftCopyRow({ c }: { c: CopyCard }) {
+  const text = copyWords(c.key, c.text);
   const row = useRef<HTMLDivElement>(null);
   useHandOffWhenGone(row);
   const [copied, copy] = useCopyText();
@@ -3767,10 +3769,10 @@ function DraftCopyRow({ c }: { c: CopyCard }) {
       <div className="grow held-body">
         <span className="held-where">{c.label}</span>
         <span id={whyId}>{COPY_STATE_WORDS[c.state]}</span>
-        <q className="held-text">{c.text.length > COPY_QUOTE ? `${c.text.slice(0, COPY_QUOTE)}…` : c.text}</q>
+        <q className="held-text">{text.length > COPY_QUOTE ? `${text.slice(0, COPY_QUOTE)}…` : text}</q>
         <span className="notice-later">Copy text once this dialog is closed.</span>
         <span className="held-actions">
-          <button className="btn btn-sm btn-primary" onClick={() => copy(c.text)}>
+          <button className="btn btn-sm btn-primary" onClick={() => copy(text)}>
             {copied ? (copied === 'yes' ? 'Copied' : 'Could not copy') : 'Copy text'}
           </button>
           {/* Pressed, it takes no focus: the field it discards from is not left first, which would save that very text. */}

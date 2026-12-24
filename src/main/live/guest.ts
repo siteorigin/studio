@@ -421,6 +421,8 @@ function isSnapshot(value: unknown): value is LiveProjectSnapshot {
   const releases = value.shipped ? readThemeReleases(value.releases) : undefined;
   if (releases) value.releases = releases;
   else delete value.releases;
+  // Whether the site has a password (sitePasswordSet): said, or not.
+  if (value.passwordSet !== true) delete value.passwordSet;
   const state = value.state;
   if (!isRecord(state) || !isRecord(state.site) || typeof state.site.homePageId !== 'string' || !Array.isArray(state.site.pageOrder))
     return false;

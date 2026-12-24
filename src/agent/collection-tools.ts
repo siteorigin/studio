@@ -2639,7 +2639,7 @@ export const REORDER_ENTRIES_ARGS = z
 export type ReorderEntriesArgs = z.infer<typeof REORDER_ENTRIES_ARGS>;
 
 export const REORDER_ENTRIES_DESCRIPTION =
-  'Set the editorial order of a collection\'s entries (drafts included; public views show eligible published entries in this order across the index, archive pages and browse Default order (unless the collection\'s archiveSort orders those by a field), on-page entry feeds, and lists sorted by entryOrder, while RSS stays chronological). entryIds go first, in the order given, and every other entry keeps its order after them, so "put Mara first" sends her ID alone. null goes back to newest first. A collection synced from an external source (readOnly) cannot be reordered.';
+  'Set the editorial order of a collection\'s entries (drafts included; public views show eligible published entries in this order across the index, archive pages and browse Default order (unless the collection\'s archiveSort orders those by a field), on-page entry feeds, and lists sorted by entryOrder, while RSS stays chronological). entryIds go first, in the order given, and every other entry keeps its order after them, so "put Mara first" sends her ID alone. null goes back to newest first. A new article then joins by its date, a new record last. A collection synced from an external source (readOnly) cannot be reordered.';
 export const REORDER_ENTRIES_BRIEF =
   'entryIds go first, in order; the rest keep their order after them. null: newest first. Index and archives (unless archiveSort orders them by a field), on-page entry feeds and lists sorted by entryOrder follow it (RSS stays chronological). Never a readOnly one.';
 

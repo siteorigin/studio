@@ -204,6 +204,7 @@ const HOST_ONLY_METHODS = [
   // The provider link files in the project's folder, checked against the host's own connections (#4561).
   'project.hostingDetectLinks',
   'project.hostingPublish',
+  'project.allowPrivateValues',
   'project.hostingCancel',
   'project.hostingCheckLive',
   // Restarting a web server's Node.js app the last publish went to, and checking it again (#3340).

@@ -109,9 +109,9 @@ function fontRefusal(attempt: RunAttempt) {
     return refused(
       attempt,
       'SCOPE_MISMATCH',
-      'Content mode is on: the site’s design is protected, so no font can be added. Nothing was added.',
+      'The design is locked, so no font can be added. Nothing was added.',
       false,
-      'The site’s design is protected in Content mode, so nothing was changed.'
+      'The design is locked, so nothing was changed.'
     );
   if (attempt.authority.kind !== 'site') {
     const widen = attempt.current.tools.some((t) => t.name === 'request_wider_scope')

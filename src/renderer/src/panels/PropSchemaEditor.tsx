@@ -49,6 +49,7 @@ import {
   MAX_ITEM_FIELDS,
   OPTION_LIMITS,
   RANGE_PROBLEM,
+  READDED_NOTE,
   addItemField,
   groupedRuleProblems,
   ruleDefinition,
@@ -79,7 +80,15 @@ import {
 } from '../lib/prop-schema';
 import { isGroupValue } from '@shared/site-grid';
 
-export { hiddenEdits, propertiesFromRows, renamesFromRows, rowsFromProperties, schemaProblems, type SchemaRow } from '../lib/prop-schema';
+export {
+  hiddenEdits,
+  propertiesFromRows,
+  readdedFromRows,
+  renamesFromRows,
+  rowsFromProperties,
+  schemaProblems,
+  type SchemaRow
+} from '../lib/prop-schema';
 
 /**
  * The editable property schema (manifest) of a code component, in the visual language of a collection's fields
@@ -405,6 +414,8 @@ interface RowProps {
   listTitle?: string;
   /** The other rows' code names, so a name taken from the label never clashes with one. */
   siblings: string[];
+  /** A property added under the name of a saved one just removed, whose content it cannot hold. */
+  readded?: boolean;
   /** Where the row stands among its siblings, for its move buttons. */
   index: number;
   count: number;
@@ -430,6 +441,7 @@ function RowEditor({
   list,
   listTitle,
   siblings,
+  readded,
   index,
   count,
   onMove,
@@ -511,7 +523,7 @@ function RowEditor({
     ...(fieldProblemCount > listOwn.length ? [`${plural(fieldProblemCount - listOwn.length, 'problem')} in item fields`] : [])
   ].map((value) => ({ value, error: true, long: value.length > 24 }));
   const summary: SummaryPart[] = firstProblem && fixParts.length ? fixParts : settingsSummary(s, tokens, row.fields?.length);
-  const note = list ? itemFieldNote(row) : renameNote(row);
+  const note = list ? itemFieldNote(row) : readded ? READDED_NOTE : renameNote(row);
   const thing = list ? 'field' : 'property';
   const placementNote =
     type === 'link' || type === 'image' ? (
@@ -925,8 +937,8 @@ function RowEditor({
                 />
                 {/* Where its starting table is changed, before the code that reads it. */}
                 <p className="field-hint schema-table-note">
-                  Each placement starts from this table, which you change under Default table in Edit everywhere. A placement can change its
-                  own in the inspector.
+                  Each placement starts from this table. To change it once this is saved, open the component in Component Studio and find “
+                  {`Default ${String(s.label || row.name).toLowerCase()}`}”. A placement can change its own in the inspector.
                 </p>
                 <TableCodeNote name={row.name} />
               </>
@@ -1495,6 +1507,7 @@ export function PropSchemaEditor({
   onTyping,
   variantAxes,
   marks,
+  readded,
   reveal
 }: {
   rows: SchemaRow[];
@@ -1505,6 +1518,8 @@ export function PropSchemaEditor({
   variantAxes?: ComponentDefinition['variantAxes'];
   /** How the code disagrees with each property, by code name: marked on its line (#5954). */
   marks?: Record<string, string>;
+  /** Saved properties removed and added again, by code name, whose content the new ones cannot hold: each says so. */
+  readded?: string[];
   /** A property to open and focus, its default or its Remove button, asked for again with each new `at` (#5954). */
   reveal?: { key: string; focus: 'default' | 'remove'; at: number } | null;
 }) {
@@ -1791,6 +1806,7 @@ export function PropSchemaEditor({
                       row={r}
                       open={open.has(r.key)}
                       problem={problems.get(r.key)}
+                      readded={r.orig === undefined && readded?.includes(r.name.trim())}
                       siblings={rows.filter((x) => x !== r).map((x) => x.name.trim())}
                       readOnly={readOnly}
                       index={i}

@@ -149,9 +149,10 @@ export function colorSchemeMatches(state: ProjectState, colors: SchemeColors): b
 
 /**
  * Apply a color scheme: each of the theme's colors takes the scheme's value (its theme's own, for one the scheme leaves
- * out), and the site's styles record it as the look they start from. What the look before set that is still as it set it
- * (a variation's fonts) goes back to the theme's; what the author changed since is kept, as are every other style and
- * setting of the site. A scheme with none of the theme's colors is refused whole.
+ * out), and the site's styles record it as the look they start from. Every other style and setting of the site is kept.
+ * What the look before gave besides colors (a variation's fonts and spacing) stays recorded with the scheme, so it is
+ * still where those styles start from, not the author's own change, and the next variation replaces it. A scheme with
+ * none of the theme's colors is refused whole.
  */
 export function applyColorScheme(state: ProjectState, scheme: ColorSchemeLook): void {
   const theme = siteTheme(state);
@@ -163,13 +164,13 @@ export function applyColorScheme(state: ProjectState, scheme: ColorSchemeLook): 
     if (to && !own.has(to)) fail(`The ${scheme.name} color scheme links a color to "${to}", which ${theme.name} doesn't have.`);
   }
   const overrides = state.tokens.overrides;
-  const before = recordedVariation(state.tokens)?.tokens ?? {};
-  for (const [id, value] of Object.entries(before))
-    if (Object.hasOwn(overrides, id) && sameValue(overrides[id], value)) delete overrides[id];
+  const kept = Object.entries(recordedVariation(state.tokens)?.tokens ?? {}).filter(
+    ([id]) => !own.has(id) && theme.tokens.some((t) => t.id === id)
+  );
   delete state.tokens.variation;
   // Every color starts from the theme's own, then takes the scheme's: values, then links.
   for (const id of own.keys()) delete overrides[id];
-  const recorded: Record<string, TokenValue> = {};
+  const recorded: Record<string, TokenValue> = Object.fromEntries(kept);
   const links: [string, string][] = [];
   for (const [id, def] of own) {
     const value = Object.hasOwn(scheme.colors, id) ? scheme.colors[id] : undefined;

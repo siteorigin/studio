@@ -1128,6 +1128,22 @@ export const INTERACTIONS: Interaction[] = [
     ]
   },
   {
+    id: 'pages.get-started-form-step',
+    area: 'pages',
+    intent: 'Put the form step of Get started away, and bring it back later',
+    start: 'A new Business site, whose contact form Get started asks to make work',
+    routes: ['command:getstarted-visitors'],
+    outcome: 'Not now takes the step out of the list, and Bring back the form step shows it again, with the list open in Pages',
+    scenario: 'Business starter · none',
+    proof: [
+      {
+        test: 'tests/unit/command-menu-search-browser.test.ts',
+        kind: 'unit',
+        step: 'brings back the form step put away in Get started, and offers it no more'
+      }
+    ]
+  },
+  {
     id: 'pages.get-started-skip-page',
     area: 'pages',
     intent: 'Finish Get started without adding a page, and bring the step back later (#6819)',
@@ -2081,6 +2097,7 @@ export const INTERACTIONS: Interaction[] = [
       'item:Inspector:Duplicate *',
       'key:Delete',
       'key:Backspace',
+      'menu:Edit > Delete',
       'item:Layers:Delete',
       'item:context-menu:Delete',
       'item:Inspector:Delete',
@@ -2153,7 +2170,17 @@ export const INTERACTIONS: Interaction[] = [
     area: 'layers',
     intent: 'Copy a section to another page',
     start: 'Business site Home, Gallery selected',
-    routes: ['key:c', 'key:v', 'item:CopyPaste:Copy', 'item:CopyPaste:<data>', 'command:copy', 'command:paste', 'canvas:Paste'],
+    routes: [
+      'key:c',
+      'key:v',
+      'menu:Edit > Copy',
+      'menu:Edit > Paste',
+      'item:CopyPaste:Copy',
+      'item:CopyPaste:<data>',
+      'command:copy',
+      'command:paste',
+      'canvas:Paste'
+    ],
     outcome:
       'Gallery copied on Home is pasted on Contact after the section named; Cmd/Ctrl+V works the moment a page switcher has picked the page; Paste is unavailable until something is copied; a text field keeps its own paste; an empty page offers Paste in place of its first section',
     scenario: 'Business starter · none',
@@ -2176,7 +2203,7 @@ export const INTERACTIONS: Interaction[] = [
     area: 'layers',
     intent: 'Cut a section and paste it somewhere else',
     start: 'Business site Home, a section selected',
-    routes: ['key:x', 'item:CopyPaste:Cut'],
+    routes: ['key:x', 'menu:Edit > Cut', 'item:CopyPaste:Cut'],
     outcome:
       'Cut copies the section and removes it as one change that one Undo puts back; Paste then places it as it does a copy; a locked section, a part of a placed component and the shared header are never cut; a text field keeps its own Cut',
     scenario: 'Business starter · none',
@@ -6232,11 +6259,13 @@ export const INTERACTIONS: Interaction[] = [
     routes: [
       'item:CanvasBranchStatus:Switch to *',
       'item:CanvasBranchStatus:Open * in chat',
+      'item:CanvasBranchStatus:Open “*” in chat',
+      'item:CanvasBranchStatus:Open its chat',
       'item:CanvasBranchStatus:Read * in chat',
       'item:CanvasBranchStatus:Design Variations'
     ],
     outcome:
-      'The status bar names the branch whose design is on the canvas, whatever the chat shows or whether it is open; its menu switches to the main design (or the nearest conversation the branch came from that is still there), opens the branch in the chat, or opens Design Variations, and Publish changes, the Publish dialog and Export name the branch before anything goes out (#5406)',
+      'The status bar names the branch whose design is on the canvas, whatever the chat shows or whether it is open; its menu switches to the main design (or the nearest conversation the branch came from that is still there), opens the branch in the chat, or opens Design Variations, and Publish changes, the Publish dialog and Export name the branch before anything goes out (#5406); a design that opening an older conversation put there is named the same way, with a way back to the one worked on',
     scenario: 'Business starter · none',
     proof: [
       {
@@ -6244,8 +6273,14 @@ export const INTERACTIONS: Interaction[] = [
         kind: 'unit',
         step: 'names the design branch on the canvas with the chat closed, with a way back to the main design (#5406)'
       },
+      {
+        test: 'tests/unit/status-bar-tooltips-browser.test.ts',
+        kind: 'unit',
+        step: 'names a design opening another chat put on the canvas, with a way back to the one worked on'
+      },
       { test: 'tests/unit/canvas-branch.test.ts', kind: 'unit' },
-      { test: 'tests/unit/publish-changes.test.ts', kind: 'unit' }
+      { test: 'tests/unit/publish-changes.test.ts', kind: 'unit' },
+      { test: 'tests/e2e/older-chat-publish.mjs', kind: 'e2e', step: 'Publish changes opens the Publish dialog and sends nothing' }
     ],
     gaps: [
       {
@@ -6399,7 +6434,6 @@ export const INTERACTIONS: Interaction[] = [
       'chat:Hand off to parent',
       'chat:Hand off to new chat',
       'chat:Open original chat',
-      'chat:Compare designs',
       'chat:Message',
       'chat:Find, rename or delete…'
     ],
@@ -7528,6 +7562,29 @@ export const INTERACTIONS: Interaction[] = [
     ],
     gaps: [{ missing: 'No e2e script makes a contributor link in the built app', owner: 'posts' }]
   },
+  {
+    id: 'posts.delete-collection',
+    area: 'posts',
+    intent: 'Delete a collection I no longer need, and know what goes with it',
+    start: 'Business site with a collection open in Content',
+    routes: ['item:collection-actions:Delete collection…'],
+    outcome:
+      'A question names the entries, pages and sections that go with it, and Undo brings them all back; while something on the site still needs the collection, it is refused with the reason',
+    scenario: 'unit fixtures · none',
+    proof: [
+      {
+        test: 'tests/unit/collection-delete.test.ts',
+        kind: 'unit',
+        step: 'says its entries, pages and the sections that show it go, and that Undo brings it back'
+      },
+      {
+        test: 'tests/unit/collection-delete.test.ts',
+        kind: 'unit',
+        step: 'is refused, with the reason, while it is synced or a list is filled from it'
+      }
+    ],
+    gaps: [{ missing: 'No e2e script deletes a collection in the built app', owner: 'posts' }]
+  },
   // ---- settings ----
   {
     id: 'settings.provider',
@@ -8025,13 +8082,9 @@ export const INTERACTIONS: Interaction[] = [
   {
     id: 'desktop.system-menus',
     area: 'desktop',
-    intent: 'Use the Edit, View and Window menu items the system supplies',
+    intent: 'Use the Edit, View and Window menu items for text, the app’s size and its windows',
     start: 'A project open, typing in a field',
     routes: [
-      'role:cut',
-      'role:copy',
-      'role:paste',
-      'role:delete',
       'role:selectAll',
       'role:resetZoom',
       'role:zoomIn',
@@ -8050,7 +8103,7 @@ export const INTERACTIONS: Interaction[] = [
       { test: 'tests/e2e/copy-paste.mjs', kind: 'e2e', step: 'stays out of a text field: the toolbar’s width field keeps its own paste' }
     ],
     gaps: [
-      { missing: 'Cut, Copy, Paste, Delete and Select All in the Edit menu are Electron roles no test chooses', owner: 'desktop' },
+      { missing: 'Select All in the Edit menu is an Electron role no test chooses', owner: 'desktop' },
       {
         missing:
           'The View app-zoom/full-screen roles (Reset App Zoom, Increase App Zoom, Decrease App Zoom, Toggle Full Screen) and Window menu roles are Electron roles; no test chooses them',

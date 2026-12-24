@@ -196,7 +196,7 @@ export function runOpenInEditor(a: z.infer<(typeof TOOL_ARGS)['open_in_editor']>
     return opened(
       { kind: 'import', ...(collectionId ? { collectionId } : {}) },
       { view: a.view, collection: name },
-      `${asked} Import is open for ${name}: the author drops or chooses ${what}, which the editor recognizes from what it holds, and sees what it would import before anything is: nothing has been imported. Tell them so.`
+      `${asked} Import is open for ${name}: the author drops or chooses ${what}, which the editor recognizes from what it holds, and sees what it would import before anything is: nothing has been imported. Tell them so.${offer.note ? ` ${offer.note}` : ''}`
     );
   }
   if (a.view === 'entry' || a.view === 'section') {
@@ -246,12 +246,12 @@ export function runOpenInEditor(a: z.infer<(typeof TOOL_ARGS)['open_in_editor']>
     return opened(
       { kind: 'view', view },
       { view, label: VIEW_LABELS[view] },
-      `${asked} Content mode protects the site’s design, so only its Project group shows: the site’s own settings come back once the author unlocks design editing.`
+      `${asked} The design is locked, so only its Project group shows: the site’s own settings come back once the author unlocks design editing.`
     );
   if (view === 'redirects' && contentModeOn(state))
     return toolError(
       'INVALID_ARGUMENT',
-      'Redirects are closed while Content mode protects the site’s design. Nothing was opened: tell the author they can unlock design editing to change them.'
+      'Redirects are closed while the design is locked. Nothing was opened: tell the author they can unlock design editing to change them.'
     );
   // The site's own server code and the values it reads (#3062): the project owner's, with Developer mode on, as the panel is.
   if (view === 'api_endpoints') {
@@ -269,7 +269,7 @@ export function runOpenInEditor(a: z.infer<(typeof TOOL_ARGS)['open_in_editor']>
     if (contentModeOn(state))
       return toolError(
         'INVALID_ARGUMENT',
-        'API endpoints are closed while Content mode protects the site’s design. Nothing was opened: tell the author they can unlock design editing to reach them.'
+        'API endpoints are closed while the design is locked. Nothing was opened: tell the author they can unlock design editing to reach them.'
       );
     return opened(
       { kind: 'view', view },

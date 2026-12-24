@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ProjectState } from '@shared/types';
 import { applyOperations } from '@pipeline/apply';
-import { protectedPageDiagnostics } from '@pipeline/validate';
+import { openProtectedPages, protectedPageDiagnostics, validateState } from '@pipeline/validate';
 import { publishedState } from '@engine/published-state';
 import {
   anyProtected,
@@ -233,6 +233,32 @@ describe('the pre-publish checks', () => {
     expect(protectedPageDiagnostics(linked)).toEqual([]);
     // Nothing to say while the whole site is behind its password, or held.
     expect(protectedPageDiagnostics(run(s, { type: 'site.update', visibility: 'password' }))).toEqual([]);
+  });
+
+  it('say in Project health which hosts check it, for a static website and one with a server', async () => {
+    const { s } = protectedSite();
+    const set = run(s, { type: 'site.update', password: await hashSitePassword('open sesame 1') } as never);
+    const node = run(set, { type: 'site.update', deployTarget: 'node' } as never);
+    const said = (state: ProjectState) =>
+      validateState(state)
+        .filter((d) => d.code === 'PAGE_PASSWORD_UNCHECKED')
+        .map((d) => d.message);
+    expect(said(set)).toHaveLength(2);
+    expect(said(set)[0]).toMatch(/checks it only on Cloudflare Pages.*Anywhere else, anyone with its address can open it/);
+    expect(said(node)).toHaveLength(2);
+    expect(said(node)[0]).toMatch(/only a Node\.js server export checks it\. Published from SiteOrigin Studio to any host, anyone/);
+    // The pages a publish to each host would leave open.
+    expect(openProtectedPages(set, 'cloudflare')).toEqual([]);
+    expect(openProtectedPages(set, 'netlify')).toHaveLength(2);
+    expect(openProtectedPages(node, 'cloudflare')).toHaveLength(2);
+    // A protected collection with nothing published has no address to leave open.
+    const drafts = structuredClone(set);
+    delete drafts.pages.pg_services.passwordProtected;
+    drafts.collections.posts.settings.pages = { ...drafts.collections.posts.settings.pages, detail: true, archive: false };
+    for (const e of Object.values(drafts.collections.posts.entries)) e.draft = true;
+    expect(protectedRoutes(publishedState(drafts))).toEqual([]);
+    expect(openProtectedPages(drafts, 'netlify')).toEqual([]);
+    expect(said(drafts)).toEqual([]);
   });
 
   it('take Cloudflare Pages as checking the password of a static website’s protected pages (#5516)', async () => {

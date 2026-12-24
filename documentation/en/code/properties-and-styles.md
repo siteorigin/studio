@@ -96,7 +96,7 @@ Changing a **Type** clears the settings of the earlier type, such as its default
 - From **Text** to **Rich text**, or to **Choice** or **Number** when each value fits.
 - From **Rich text**, **Choice** or **Number** to **Text**. Rich text loses its formatting.
 
-For any other change, Studio refuses to save while a placement has content of its own there. To go ahead, remove the property, save, then add it again and save. That clears the content on every placement, so copy what you need first. Adding it back under the same name before you save is refused in the same way.
+For any other change, Studio refuses to save while a placement has content of its own there. To go ahead, choose **Remove property**, add a property with the same **Code name** and the type you want, then save. If the new type can hold what placements have filled in, they keep it. If it can’t, a note under the name says that saving clears what placements set, so copy what you need first.
 
 **Remove property** clears what every placement set in it, once you save. **Undo** in the tab reverses a removal or a change of type until you make another change.
 

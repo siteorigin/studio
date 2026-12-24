@@ -6,7 +6,7 @@ import { styleToCss, VIEWPORT_PRESETS } from '@shared/styles';
 import { designStyles } from '@shared/variants';
 import { generateComponentsCss, generateSiteCss } from '@generator/index';
 import { nodeClass, overrideClass, variantClass } from '@shared/component-names';
-import { readStyleNumber, refinementShown, styleReached, styleUnder } from '../../src/renderer/src/lib/style-source';
+import { designSizesReplaced, readStyleNumber, refinementShown, styleReached, styleUnder } from '../../src/renderer/src/lib/style-source';
 import { STICKY_BELOW_HEADER, STYLE_PROP_MAP } from '@shared/styles';
 import { makeInstance } from '@engine/install';
 import { P, tok } from '@catalogue/dsl';
@@ -797,5 +797,33 @@ describe('motion rows in the inspector (#351)', () => {
     expect(readStyleNumber(STYLE_PROP_MAP.zIndex, '1e1')).toBe(10);
     expect(readStyleNumber(STYLE_PROP_MAP.zIndex, '9'.repeat(400))).toBeNull();
     expect(readStyleNumber(STYLE_PROP_MAP.zIndex, ' ')).toBeNull();
+  });
+});
+
+describe('the design sizes a value for All sizes replaces', () => {
+  const replaced = (prop: string, inherited: ResponsiveStyles, styles?: ResponsiveStyles, wideColumns = true) =>
+    designSizesReplaced({ prop, styles, inherited, wideColumns });
+  /** A design's values resolved at each size, as the Inspector reads them. */
+  const at = (prop: string, base: unknown, sizes: Record<string, unknown> = {}) =>
+    Object.fromEntries(
+      Object.entries({ base, phone: base, tablet: base, desktop: base, wide: base, ...sizes })
+        .filter(([, v]) => v !== undefined)
+        .map(([k, v]) => [k, { [prop]: v }])
+    ) as ResponsiveStyles;
+
+  it('names each size where the design has a value of its own, and none this element already sets', () => {
+    const design = at('fontSize', '4rem', { phone: '2rem', tablet: '3rem' });
+    expect(replaced('fontSize', design)).toEqual(['phone', 'tablet']);
+    expect(replaced('fontSize', design, { phone: { fontSize: '1rem' } })).toEqual(['tablet']);
+    expect(replaced('fontSize', at('fontSize', '4rem'))).toEqual([]);
+    expect(replaced('fontSize', at('fontSize', undefined, { phone: '2rem' }))).toEqual(['phone']);
+    expect(replaced('fontSize', at('fontSize', '4rem', { desktop: '5rem', wide: '5rem' }))).toEqual(['desktop']);
+  });
+
+  it('leaves out phones where a value for All sizes is kept off them', () => {
+    const design = at('columns', 3, { phone: 1, tablet: 2 });
+    expect(replaced('columns', design)).toEqual(['tablet']);
+    expect(replaced('columns', design, undefined, false)).toEqual(['phone', 'tablet']);
+    expect(replaced('gridTemplate', at('gridTemplate', undefined, { phone: '1fr' }))).toEqual([]);
   });
 });
