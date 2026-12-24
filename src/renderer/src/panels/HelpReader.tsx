@@ -26,6 +26,7 @@ import { editorDirection, type EditorLocale } from '@shared/i18n/locales';
 import { DialogHandoff, Modal, Spinner, dialogOpener, watchDialogs } from '../components/ui';
 import { quietFocus, Tooltip } from '../components/Tooltip';
 import { DestinationAction } from '../components/DestinationAction';
+import { groupGuides, guideCategory } from '../lib/help-guides';
 import { offeredDestination, type DestinationContext, type HelpHere } from '../lib/help-destinations';
 import { useI18n } from '../lib/i18n';
 import { isImeComposing } from '../lib/ime';
@@ -602,34 +603,6 @@ function Results({
   );
 }
 
-/** Logical workflow categories for Studio's built-in guides so newcomers start with first edits instead of alphabetical IDs. */
-const GUIDE_CATEGORIES: ReadonlyArray<{
-  id: 'start' | 'ai' | 'content' | 'deliver';
-  titleKey: 'category.start' | 'category.ai' | 'category.content' | 'category.deliver';
-  articles: readonly string[];
-}> = [
-  {
-    id: 'start',
-    titleKey: 'category.start',
-    articles: ['editing.first-edits', 'editing.pages', 'editing.links', 'editing.pictures', 'editing.screen-sizes']
-  },
-  {
-    id: 'ai',
-    titleKey: 'category.ai',
-    articles: ['editing.offline-editor', 'editing.page-folder']
-  },
-  {
-    id: 'content',
-    titleKey: 'category.content',
-    articles: ['editing.collections', 'editing.contact-form', 'editing.shop']
-  },
-  {
-    id: 'deliver',
-    titleKey: 'category.deliver',
-    articles: ['history.versions', 'editing.sharing', 'editing.publishing', 'importing.wordpress']
-  }
-];
-
 function TopicList({ topics, locale, onOpen }: { topics: HelpSectionSummary[][]; locale: EditorLocale; onOpen: OpenHelp }) {
   const { t } = useI18n('help');
   return (
@@ -669,21 +642,7 @@ function TopicList({ topics, locale, onOpen }: { topics: HelpSectionSummary[][];
  */
 function Topics({ topics, locale, onOpen }: { topics: HelpSectionSummary[][]; locale: EditorLocale; onOpen: OpenHelp }) {
   const { t } = useI18n('help');
-  const byId = new Map(topics.map((sections) => [sections[0].article, sections]));
-  const placed = new Set<string>();
-  const groups: Array<{ id: string; title: string; items: HelpSectionSummary[][] }> = [];
-  for (const cat of GUIDE_CATEGORIES) {
-    const items: HelpSectionSummary[][] = [];
-    for (const id of cat.articles) {
-      const found = byId.get(id);
-      if (found) {
-        items.push(found);
-        placed.add(id);
-      }
-    }
-    if (items.length) groups.push({ id: cat.id, title: t(cat.titleKey), items });
-  }
-  const ungrouped = topics.filter((sections) => !placed.has(sections[0].article));
+  const { groups, ungrouped } = groupGuides(topics);
 
   return (
     <>
@@ -697,7 +656,7 @@ function Topics({ topics, locale, onOpen }: { topics: HelpSectionSummary[][]; lo
           {groups.map((group) => (
             <section key={group.id} className="help-topic-group" aria-labelledby={`help-cat-${group.id}`}>
               <h4 id={`help-cat-${group.id}`} className="help-category-title">
-                {group.title}
+                {t(`category.${group.id}`)}
               </h4>
               <TopicList topics={group.items} locale={locale} onOpen={onOpen} />
             </section>
@@ -761,7 +720,7 @@ function Article({
   const asked = sections.findIndex((s) => s.anchor !== null && s.ref === at);
   const namedSections = sections.filter((s) => s.anchor !== null);
   const hasOpening = sections[0]?.anchor === null;
-  const showToc = namedSections.length >= 3 && GUIDE_CATEGORIES.some((c) => c.articles.includes(sections[0].article));
+  const showToc = namedSections.length >= 3 && guideCategory(sections[0].article) !== null;
   const toc = showToc ? (
     <nav className="help-toc" aria-label={t('toc.label')} lang={locale} dir={editorDirection(locale)}>
       <span className="help-toc-label">{t('toc.label')}</span>

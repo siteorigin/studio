@@ -20,7 +20,7 @@ Everything is in `tests/unit/fixtures/help-relevance/`:
 - `en/`: sample articles that compete with the real ones. Their IDs start with `sample.`. They are not a description of Studio and never ship: the app's Help is built from `documentation/` alone.
 - `keyword-baseline.json`: the recorded keyword results, with hashes of the articles and questions they came from.
 
-The questions are asked of the English articles in `documentation/en/` and the sample ones together, 64 sections when the baseline was recorded. With only the ten published sections, returning all of them would look perfect.
+The questions are asked of the English articles in `documentation/en/` and the sample ones together, 1,705 sections when the baseline was recorded, 1,651 of them published. The sample ones date from when Help had few sections of its own, when returning all of them would have looked perfect.
 
 A section counts only by its whole reference, so the right article at the wrong heading is a miss. The report gives counts with percentages:
 
@@ -32,22 +32,24 @@ The headline is the `held-out` questions alone. Adjust a ranking with `--tuning`
 
 ## Results
 
-Recorded on 2026-12-14, for held-out questions. Keyword is the recorded baseline, and hybrid is what the app uses:
+Recorded on 2026-12-24, for held-out questions, over the 190 articles Help has since it was extended to cover the whole app. Keyword is the recorded baseline, and hybrid is what the app uses:
 
 | Measure                                        |          Keyword |            Hybrid |
 | ---------------------------------------------- | ---------------: | ----------------: |
-| Correct section in the first ten               | 10 of 32 (31.3%) |  24 of 32 (75.0%) |
-| Everything needed in the first ten             | 10 of 32 (31.3%) |  23 of 32 (71.9%) |
-| First correct section in first place           |  7 of 32 (21.9%) |  14 of 32 (43.8%) |
-| First correct section in second or third place |   3 of 32 (9.4%) |   7 of 32 (21.9%) |
-| First correct section lower down               |   0 of 32 (0.0%) |    3 of 32 (9.4%) |
+| Correct section in the first ten               | 18 of 34 (52.9%) |  28 of 34 (82.4%) |
+| Everything needed in the first ten             | 18 of 34 (52.9%) |  28 of 34 (82.4%) |
+| First correct section in first place           | 12 of 34 (35.3%) |  14 of 34 (41.2%) |
+| First correct section in second or third place |   3 of 34 (8.8%) |   7 of 34 (20.6%) |
+| First correct section lower down               |   3 of 34 (8.8%) |   7 of 34 (20.6%) |
 | WordPress                                      |  7 of 15 (46.7%) | 15 of 15 (100.0%) |
-| History                                        |   1 of 7 (14.3%) |    4 of 7 (57.1%) |
-| Sample articles                                |  2 of 10 (20.0%) |   5 of 10 (50.0%) |
-| Unsupported questions that found something     |   1 of 6 (16.7%) |    1 of 6 (16.7%) |
+| History                                        |   3 of 7 (42.9%) |    4 of 7 (57.1%) |
+| Other                                          |  8 of 12 (66.7%) |   9 of 12 (75.0%) |
+| Unsupported questions that found something     |   5 of 8 (62.5%) |    5 of 8 (62.5%) |
 | Empty questions that found something           |    0 of 3 (0.0%) |     0 of 3 (0.0%) |
 
-Exact names and file types are found for 10 of 10 by both, in the same places.
+Exact names and file types are found for 10 of 10 by both, nine of them in first place.
+
+With only 10 published sections, on 2026-12-14, keyword found 10 of 32 and hybrid 24 of 32. The questions kept their wording, but many gained answers, since the new articles answer them too, four that Help didn't cover then are now covered, and four new questions it doesn't cover were added in their place. So the two dates show what a reader finds, not a change in the ranking alone. More articles also mean more chance matches: five of the eight unsupported questions now find something, against one of six.
 
 Most keyword misses are whole sentences: unless a question is exactly a heading, alias or control name, keyword search needs two thirds of its distinct words (joining words like `how` aside) in one section, and people use other words than the article does. The sample is small, so one question is worth about three points. Finding a correct section for 98% is a longer-term goal that needs a larger manual and more questions, not a target for this set.
 
@@ -60,17 +62,23 @@ Most keyword misses are whole sentences: unless a question is exactly a heading,
 - **Evidence.** A section's vector holds its own tokens and related ones, and Shimmer scores every section with any token of the query. One found by meaning counts only when it has at least a third of the query's weight, and a fifth by how much the section is about it. It also has to rest on two words: the second has to count for at least two fifths of what the first does, so "backup quarterback" finds nothing by "backup" alone. All three are shares of the query's own weights, so they don't move as articles are added.
 - **Languages.** The model reads English. A query with a letter outside the Latin script, or of only one distinct word (joining words aside), is searched by keyword alone, in any locale, and translated titles and aliases are found that way. Other languages of the Latin script aren't told apart: they are held to the same evidence, which they can have only in words, or parts of words, that they share with English. "importer un blog WordPress" finds the import sections, and "cambiar los colores de mi sitio" finds nothing.
 
-The three limits were chosen on the tuning questions alone. Hybrid finds 16 of those 23 against keyword's 6, and something for 1 of the 11 unsupported ones against none.
+- **One good answer first.** Since 2026-12-24, nothing found by meaning is shown unless at least one section has half of the query's weight, a quarter by how much the section is about it, and a second word that counts for at least 45% of the first. With 1,651 sections, some section shares a third of almost any question by chance, and "who won the football last night" had started to find articles.
+
+The section limits were chosen on the tuning questions alone. Over the extended manual, hybrid finds 14 of those 25 against keyword's 9, and something for 4 of the 9 unsupported ones against 2.
+
+The rule for one good answer was chosen on the tuning questions too, and on half of 269 plain questions written for the coverage review, one for each thing a person can do in Studio. It cost one held-out question that was found before. The held-out questions were asked several times while it was being settled, so they are a weaker measure of this rule than of the others. Four other ideas were tried and left out because they gained little on the questions they weren't chosen on, or broke a question that must pass: lifting an article's best section when its opening matches, counting an article's title and aliases for each of its sections, giving partial matches a place in the keyword ranking, and counting common words less.
+
+The rest of this section describes the first two versions, measured on 2026-12-14 over the ten published sections Help had then.
 
 The held-out questions have been asked of two versions. The first had no two-word rule, and found 27 of 32, with something for 2 of the 6 unsupported ones. Review showed that it let one word fill the list, so the rule was added, its limit was chosen on the tuning questions, and the held-out ones were asked again: the 24 above. The rule stopped "merge two projects into one", which Help doesn't cover, from finding three WordPress sections. It lost "change the layout only on mobile", "undo what the AI just did" and "if I press New do my edits still touch the same site". The last is about a published section, New chat, whose evidence is just under the limit (0.39 against 0.4), so that question now finds Branch and not New chat. Neither the rule nor its limit was changed back for those, since that would be tuning on the held-out questions. Whether the rule is worth what it misses is a question for new ones.
 
 **What improved** on held-out questions, among 14 found that were not and 2 that moved up: "bring across my old blog" (second place), "will the photos from my old site come over too" (second), "keep writing in WordPress and have new posts show up in Studio" (first) and "how can I save a version before a big change" (first).
 
-**What got worse.** No question with an answer lost one or moved down. "import my Wix site", which Help doesn't cover, still finds five WordPress sections, as it does by keyword. Eight held-out questions are still missed, such as "undo what the AI just did" and "alt text for blind visitors", and "publish my site and connect my domain" finds only its second half.
+**What got worse.** No question with an answer lost one or moved down. "import my Wix site", which Help didn't cover then, still found five WordPress sections, as it does by keyword. Eight held-out questions are still missed, such as "undo what the AI just did" and "alt text for blind visitors", and "publish my site and connect my domain" finds only its second half.
 
 **What it costs**, measured on 2026-12-14:
 
-- **Package**: nothing more in data. The semantic files, 705,924 bytes, have been in every package since #5804, and search now reads them (`npm run help:check` prints their sizes).
+- **Package**: nothing more in data. The semantic files, 705,924 bytes then, have been in every package since #5804, and search now reads them. They grow with the articles: with 190 of them, they are 4.3 MB and all of Help is 8.1 MB (`npm run help:check` prints the sizes). The time and memory below haven't been measured again at that size.
 - **Code**: the search thread's task, `src/main/thread-tasks/help-search.ts` bundled and minified with esbuild, goes from 12,386 to 35,532 bytes. About half of that growth is the tokenizer and its character classes.
 - **Time**: the first query that can use meaning took 160 to 390 ms, loading included, in Node on an M1 Max busy with other work. That is once for each search thread. Later searches took under 1 ms.
 - **Memory**: about 2 MB in the search thread, until it ends.

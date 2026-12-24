@@ -1989,7 +1989,7 @@ describe('posts in an AI turn', () => {
       /Search checks this collection’s published entries across all index pages.*Hide from site search.*Text search skips them/
     );
     expect(browse).toMatch(
-      /titles, excerpts, category names, fact values on ready-made record cards only.*labels of enabled Choice filters.*skips entry body text/
+      /titles, excerpts, category names, fact values on ready-made record cards only.*labels of the enabled filters that offer choices, such as tags, Choice fields and Entries of a collection references.*skips entry body text/
     );
     expect(browse).toMatch(
       /Whole-site search indexes visible body text.*Combining full-body search with collection filters requires custom code/

@@ -19,15 +19,17 @@ A published website keeps working if you stop using Studio or uninstall it. To k
 
 Studio writes pages, components and styles in `src/routes/` and `src/lib/siteorigin/`. Look for a comment at the start of a generated source file. If you edit one by hand, Studio keeps your changes and asks before regenerating it. Move the changes you want to keep into your own code before you let Studio replace it.
 
-To add code in Studio, turn on **Developer mode** in **Settings** under **General**.
+To add code in Studio, turn on **Developer mode** in **App settings** under **General**.
 
 - In **Components**, choose **New code component**. Its source goes in `src/lib/siteorigin/custom/`. Select the component and choose **Edit code** in the **Inspector** to work on its Svelte code. You can also ask the assistant in **Edit** mode.
 - The component’s properties and supported styles determine what you can change visually. **Component Studio** previews a code component and lets you edit the shared design of a [managed component](help:editing.first-edits#component).
-- For CSS or code in the page head, open **Site settings** and choose **Custom code**.
+- For CSS or code in the page head, open **Site settings**, choose **Integrations and code** and go to **Custom code**.
+
+For each folder’s purpose and how to build the project yourself, see [project folders and npm scripts](help:code.project-files).
 
 ## Add an API endpoint or server hook {#server}
 
-With **Developer mode** on, open **Site settings** and choose **API endpoints**. Endpoint files go in `src/routes/api/`. To run code on each request, the website needs a server. **Publish to web** handles this for a site with an endpoint. If you host it yourself, choose **Node.js server** in **Site settings** under **Deployment** and [export the server](help:editing.publishing#website).
+With **Developer mode** on, open **Site settings**, choose **Deployment and API endpoints** and open **API endpoints**. Endpoint files go in `src/routes/api/`. To run code on each request, the website needs a server. **Publish to web** handles this for a site with an endpoint. If you host it yourself, export a Node.js server: in the same place, set **Site type** to **Site with server**, then [export the website](help:editing.publishing#website). See [building an API endpoint](help:code.endpoints) for the code.
 
 For your own SvelteKit server hook, use `src/hooks.server.ts`. Follow the import paths in the project README. Combine the site’s hook with yours using SvelteKit’s `sequence(siteoriginHandle, yourHandle)` as the exported `handle`, with the site’s hook first. Remove the generated `src/hooks.server.js` if it is still present.
 
@@ -42,6 +44,16 @@ To run this from a webhook or a build job without opening Studio, export an **Ed
 3. Deploy the new build to your host. Check the live pages.
 
 Sync updates entries in `siteorigin/collections/`, pictures in `static/assets/` and the affected pages, collection indexes and archives. It also updates the sitemap, RSS feed, language model files and Markdown copies where the site provides them. New pictures use their full size until Studio opens the project and makes smaller copies.
+
+## Publish scheduled entries from your own build job {#due}
+
+A repository that Studio pushed with [scheduled posts turned on](help:publishing.git#scheduled) can add each post when its time comes. GitHub runs this for you. To run it yourself in another job, use this in the repository folder:
+
+```sh
+node scripts/sync-sources.mjs --due
+```
+
+It writes the pages of each entry whose time has come, and updates the lists, sitemap and feeds. Commit the changed files, then build and deploy. If nothing is due, it changes nothing. In a project that wasn’t pushed this way, it says that the website doesn’t publish its scheduled entries on its own.
 
 ## Recover from an interrupted or empty sync {#retry}
 
