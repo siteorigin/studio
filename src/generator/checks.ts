@@ -1023,6 +1023,34 @@ export function hiddenInDesignEverywhere(def: ComponentDefinition, nodeId: strin
 }
 
 /**
+ * Follows a walk (its `node` and `done`) and says whether where it is now is surely hidden at every size, by the page's
+ * nodes and every design's on the way down between them. Read with and without the options placements chose, and for
+ * every row of a list at once, so what one option or one row shows counts as shown.
+ */
+export function hiddenOnTheWay() {
+  const way: Array<[Set<Size>, Set<Size>]> = [];
+  const own = (n: GraphNode, scope: Scope, def: ComponentDefinition | undefined): [Set<Size>, Set<Size>] => {
+    if (!def) {
+      const page = hiddenSizes([n.styles, n.kind === 'instance' ? n.overrides?.root : undefined]);
+      return [page, page];
+    }
+    const inst = scope.instance;
+    const part = Object.entries(def.parts).find(([, p]) => p.nodeId === n.id)?.[0];
+    const rows = part && inst ? [null, ...Object.keys(liveItemStyles(def, inst, part)?.items ?? {})] : [null];
+    const every = (variants: boolean) =>
+      rows
+        .map((row) => ownHiddenInDesign(def, n.id, scope, variants, inst, row))
+        .reduce((kept, sizes) => new Set([...kept].filter((z) => sizes.has(z))));
+    return [every(false), every(true)];
+  };
+  return {
+    node: (n: GraphNode, scope: Scope, _reportId: string, _inDef: boolean, def?: ComponentDefinition) => void way.push(own(n, scope, def)),
+    done: () => void way.pop(),
+    hidden: () => hiddenEverySize(way.map((w) => w[0])) && hiddenEverySize(way.map((w) => w[1]))
+  };
+}
+
+/**
  * Whether a placement surely hides a code component's part at every size, by its styles for the parts `around` it
  * (outermost first, the part itself last), every part its markup puts around those (a wrapper such as `container` or
  * `intro`, hidden, hides all it holds), and, with `itemId`, that item's own: a code component's markup is all there is

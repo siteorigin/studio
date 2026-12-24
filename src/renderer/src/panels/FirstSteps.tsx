@@ -623,7 +623,9 @@ export function FirstSteps() {
                   <button
                     type="button"
                     className={`gs-step${isDone ? ' done' : ''}${isNext ? ' next' : ''}${isRoute && routeOpen ? ' open' : ''}`}
-                    onClick={() => {
+                    // One press opens it: a double click's second would land on whatever has taken its place.
+                    onClick={(e) => {
+                      if (e.detail > 1) return;
                       if (isRoute) return setRouteOpen((on) => !on);
                       setUnderway(id);
                       go(id);

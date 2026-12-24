@@ -880,7 +880,7 @@ export function SampleContent({
     <section className="health-group quiet health-samples" aria-labelledby={headId} data-group="samples">
       <div className="health-group-head">
         <h3 id={headId} tabIndex={-1} data-autofocus={focusOnOpen || undefined}>
-          Sample content <span className="health-count">{total}</span>
+          Sample content <span className="health-count">{plural(total, 'item')}</span>
         </h3>
         <span className="health-group-tools">
           {keeps && total > 1 && (
@@ -931,7 +931,7 @@ export function SampleContent({
                     {AREA_ICONS[a.kind]}
                     <span className="sample-area-name">{a.name}</span>
                     {a.where && <span className="sample-area-where">{a.where}</span>}
-                    <span className="health-count">{a.count}</span>
+                    <span className="health-count">{plural(a.count, 'item')}</span>
                   </button>
                 </h4>
                 {/* An open place of one item has that item's own Keep. */}

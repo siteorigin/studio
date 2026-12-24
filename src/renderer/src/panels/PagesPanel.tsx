@@ -419,6 +419,8 @@ export const PagesPanel = memo(function PagesPanel() {
   const optionsButton = useRef<HTMLButtonElement>(null);
   const [adding, setAdding] = useState(false);
   const [creating, setCreating] = useState(false);
+  /** The new page's address as the form last showed it. */
+  const heldAddress = useRef<ReturnType<typeof newPageRoute> | null>(null);
   const [title, setTitle] = useState('');
   // The page the new page goes inside (its section), or null for the top level.
   const [parentId, setParentId] = useState<string | null>(null);
@@ -1251,7 +1253,11 @@ export const PagesPanel = memo(function PagesPanel() {
     else refocus(arrange ? '.pages-head-add' : `[data-row="${tabStop}"]`);
   };
   const parent = parentId && st.pages[parentId] && levels(st.pages[parentId].route) < MAX_DEPTH ? st.pages[parentId] : null;
-  const { route: newRoute, base: newBase, reserved: newReserved } = newPageRoute(st, title, parent?.route ?? '/');
+  // Held while the page is made: it reaches the project before the form closes, and would then be told its own address
+  // is taken.
+  const asked = newPageRoute(st, title, parent?.route ?? '/');
+  if (!creating || !heldAddress.current) heldAddress.current = asked;
+  const { route: newRoute, base: newBase, reserved: newReserved } = heldAddress.current;
   // A new page inside another is listed last there: after the last page directly inside it that stays so (the new
   // address can take pages in), and that page's own. In the saved order it follows the last of just those: a page
   // further down an earlier one, saved later, would put it too early once that page is back in its section.
@@ -3377,6 +3383,7 @@ function CollectionRow({
     if (expanded && toggleRef.current && region) revealOpened(toggleRef.current, region);
   }, [expanded, regionId]);
   const route = c.settings.route;
+  const entriesOffered = useStore(contentJumpsOffered);
   const page = collectionPages(state).get(indexRowId(id));
   const count = `${n} ${n === 1 ? 'entry' : 'entries'}`;
   const status = open === 'index' ? 'Index design open' : open ? 'Entry layout open' : null;
@@ -3434,17 +3441,28 @@ function CollectionRow({
         <div className="pages-collection-summary">{summary}</div>
       )}
       <div className="pages-collection-body">
-        {!held && paged && (
+        {((!held && paged) || entriesOffered) && (
           <div className="pages-collection-buttons">
-            <button
-              className="btn btn-sm btn-ghost pages-collection-action"
-              aria-label={`Entry layout for ${name}`}
-              data-testid={`edit-layout-${id}`}
-              onClick={() => openLayout(id)}
-            >
-              <span className="label">Entry layout</span>
-            </button>
-            {indexed && (
+            {entriesOffered && (
+              <button
+                className="btn btn-sm btn-ghost pages-collection-action"
+                aria-label={`Entries of ${name}`}
+                onClick={() => void openInContent(id)}
+              >
+                <span className="label">Entries</span>
+              </button>
+            )}
+            {!held && paged && (
+              <button
+                className="btn btn-sm btn-ghost pages-collection-action"
+                aria-label={`Entry layout for ${name}`}
+                data-testid={`edit-layout-${id}`}
+                onClick={() => openLayout(id)}
+              >
+                <span className="label">Entry layout</span>
+              </button>
+            )}
+            {!held && paged && indexed && (
               <button
                 ref={toggleRef}
                 className="btn btn-sm btn-ghost pages-collection-action pages-collection-toggle"

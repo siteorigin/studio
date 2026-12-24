@@ -308,6 +308,20 @@ describe.skipIf(!browserInstalled)('contact forms in the preview (issue #193)', 
     });
   }, 30_000);
 
+  it('leaves out a form its styles hide, until it shows again, and keeps one waiting in a closed dialog', async () => {
+    await withPreview(async ({ frame, forms }) => {
+      const labels = async () => (await forms()).map((f) => f.label);
+      await frame.evaluate(
+        `document.body.insertAdjacentHTML('beforeend', '<dialog><form method="post" action="${SERVICE}/f/book" aria-label="Booking"></form></dialog>')`
+      );
+      await expect.poll(labels).toEqual(['Send us a message', 'Booking']);
+      await frame.evaluate(`document.head.insertAdjacentHTML('beforeend', '<style id="hide">#app { display: none }</style>')`);
+      await expect.poll(labels).toEqual(['Booking']);
+      await frame.evaluate(`document.getElementById('hide').textContent = ''`);
+      await expect.poll(labels).toEqual(['Send us a message', 'Booking']);
+    });
+  }, 30_000);
+
   it('still lists a form one of whose fields is named like a form method', async () => {
     await withPreview(
       async ({ forms }) => {

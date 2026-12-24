@@ -8,9 +8,10 @@
  * The pointer goes before the keys: a tile the pointer is on shows, else the one the keys moved to. A tile focused by
  * a press shows nothing of its own (the pointer is on it already), so the look goes as the pointer leaves.
  */
-import type { ProjectState } from '@shared/types';
+import type { ProjectState, TokenValue } from '@shared/types';
 import type { ThemePack } from '@catalogue/pack';
 import type { ColorSchemeLook } from '@engine/own-color-scheme';
+import { ownBrandColors } from './own-brand';
 import { chooseTokens, pointTokens, variationPreviewRules, type TokenRule } from './token-preview';
 
 /** What the tiles read of the editor now: the project, its theme, and whether to show nothing early. */
@@ -19,6 +20,8 @@ export interface VariationContext {
   pack: ThemePack;
   /** The author's own color schemes shown beside the theme's variations (#5601), by ID: a new map when any changes. */
   schemes?: ReadonlyMap<string, ColorSchemeLook>;
+  /** Whether a variation leaves a brand color of the author's own as it is (lib/own-brand). */
+  keepsBrand?: boolean;
   /** Show nothing before its save (the AI is changing the project, or it is open read-only). */
   quiet: boolean;
 }
@@ -28,6 +31,10 @@ export type LookId = string;
 
 /** What the engine is given for a tile's look: a scheme's colors, a variation's ID, or null for the theme's own. */
 const lookOf = (c: VariationContext, look: LookId): string | null | ColorSchemeLook => c.schemes?.get(look) ?? (look || null);
+
+/** The brand colors a tile's look leaves alone: a scheme sets them, and the look the site started from is put back whole. */
+const keptBrand = (c: VariationContext, look: LookId): Array<[string, TokenValue]> =>
+  c.state && c.keepsBrand && !c.schemes?.has(look) && (c.state.tokens.variation?.id ?? '') !== look ? ownBrandColors(c.state, c.pack) : [];
 
 /** The tiles of one theme's variations, as Site styles shows them. */
 export class VariationPointer {
@@ -39,7 +46,12 @@ export class VariationPointer {
   private shown: LookId | null = null;
   private visible = false;
   private kept = new Map<LookId, TokenRule[] | null>();
-  private keptFor: { state: ProjectState | null; pack: ThemePack; schemes?: ReadonlyMap<string, ColorSchemeLook> } | null = null;
+  private keptFor: {
+    state: ProjectState | null;
+    pack: ThemePack;
+    schemes?: ReadonlyMap<string, ColorSchemeLook>;
+    keepsBrand?: boolean;
+  } | null = null;
 
   constructor(private readonly context: () => VariationContext) {}
 
@@ -48,11 +60,17 @@ export class VariationPointer {
     const c = this.context();
     if (!c.state) return null;
     // A scheme saved over under the same ID comes with a new map, so its look is worked out again.
-    if (this.keptFor?.state !== c.state || this.keptFor.pack !== c.pack || this.keptFor.schemes !== c.schemes) {
+    if (
+      this.keptFor?.state !== c.state ||
+      this.keptFor.pack !== c.pack ||
+      this.keptFor.schemes !== c.schemes ||
+      this.keptFor.keepsBrand !== c.keepsBrand
+    ) {
       this.kept.clear();
-      this.keptFor = { state: c.state, pack: c.pack, schemes: c.schemes };
+      this.keptFor = { state: c.state, pack: c.pack, schemes: c.schemes, keepsBrand: c.keepsBrand };
     }
-    if (!this.kept.has(look)) this.kept.set(look, variationPreviewRules(c.state, c.pack, lookOf(c, look), { unchanged: false }));
+    if (!this.kept.has(look))
+      this.kept.set(look, variationPreviewRules(c.state, c.pack, lookOf(c, look), { unchanged: false, keep: keptBrand(c, look) }));
     return this.kept.get(look)!;
   }
 
@@ -88,7 +106,7 @@ export class VariationPointer {
   /** Choose a look: kept on the page until its save shows (see chooseTokens). Returns what `save` returns. */
   choose<R>(look: LookId, save: () => R): R {
     const c = this.context();
-    const rules = c.state && !c.quiet ? variationPreviewRules(c.state, c.pack, lookOf(c, look)) : null;
+    const rules = c.state && !c.quiet ? variationPreviewRules(c.state, c.pack, lookOf(c, look), { keep: keptBrand(c, look) }) : null;
     // The tile stays under the pointer, and shows the look it now has: nothing more until it moves.
     this.held = true;
     this.shown = null;

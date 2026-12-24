@@ -15,13 +15,14 @@ import type {
 import { propBindingSchema, propBindingValue } from '@shared/bindings';
 import { codePartTextProps } from '@shared/code-text';
 import { placementValue } from '@shared/prop-rules';
-import { isBinding, refKey } from '@shared/types';
+import { CONTAINER_SCOPES, isBinding, refKey } from '@shared/types';
 import { richTextToPlain, toRichText } from '@shared/richtext';
 import { sectionHeading } from '@shared/section-heading';
 import { childLists, displayName, type ParentInfo } from '@engine/tree';
 import {
   SIZES,
   defOf,
+  neverShows,
   partOf,
   placedStyles,
   present,
@@ -593,4 +594,24 @@ export function eyeFace(own: OwnVisibility, size: Size): Omit<EyeAction, 'edits'
   if (own.hiddenAt.includes(size))
     return { pressed: true, action: own.by[size] === 'size' ? `Show on ${sizeWords(size)}` : 'Show at every size' };
   return { pressed: false, action: 'Hide at every size' };
+}
+
+/**
+ * Whether visitors never meet a node of a tree, whatever their screen: it and what holds it (a slot of a placement's
+ * design included) hide it at every size between them. A layer that a container's width can show again counts as
+ * showing.
+ */
+export function neverOnPage(state: ProjectState, tree: NodeTree | undefined, nodeId: string): boolean {
+  if (!tree?.nodes[nodeId]) return false;
+  const chain: GraphNode[] = [];
+  const seen = new Set<string>();
+  for (let id: string | null | undefined = nodeId; id && !seen.has(id); id = parentOf(tree, id)?.parentId) {
+    seen.add(id);
+    if (tree.nodes[id]) chain.push(tree.nodes[id]);
+  }
+  if (chain.some((n) => neverShows(state, n))) return true;
+  const mayShow = chain.some((n) => visibilityStyles(state, n).some((l) => CONTAINER_SCOPES.some((c) => l.styles?.[c] !== undefined)));
+  if (mayShow) return false;
+  const own = ownVisibility(state, tree.nodes[nodeId]).hiddenAt;
+  return SIZES.every((size) => own.includes(size) || !!hiddenAncestor(state, tree, nodeId, size));
 }

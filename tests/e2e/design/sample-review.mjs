@@ -108,7 +108,7 @@ async function places() {
       els.map((el) => ({
         key: el.getAttribute('data-area'),
         name: el.querySelector('.sample-area-name')?.textContent ?? '',
-        count: Number(el.querySelector('.sample-area-toggle .health-count')?.textContent ?? 0)
+        count: Number.parseInt(el.querySelector('.sample-area-toggle .health-count')?.textContent ?? '0')
       }))
     );
 }
