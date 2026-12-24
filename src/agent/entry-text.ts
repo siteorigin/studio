@@ -147,7 +147,10 @@ export async function runEditEntryText(args: EditEntryTextArgs, host: ToolHost, 
     else {
       const from = action === 'write' ? 0 : at;
       const inPlace = action === 'replace' && saved.length === body.length;
-      const blocks = inPlace ? [...seen.blocks] : seen.blocks.slice(0, from);
+      // One the save joined to the block beside it (a list to a list) is no longer the one that was read.
+      const blocks = (inPlace ? seen.blocks : seen.blocks.slice(0, from)).map((b, i) =>
+        b !== undefined && b === sortedJson(saved[i] ?? null) ? b : undefined
+      );
       if (inPlace) blocks[from] = sortedJson(saved[from]);
       host.macros.entryRead = { collectionId: pin.collectionId, entryId: pin.entryId, body: sortedJson(saved), blocks };
     }
@@ -289,6 +292,7 @@ const LEADS_IN = new RegExp(
   String.raw`(?:^|\b(?:to|into|in|of|at|a|an|the|under|over|below|within|than|maximum|minimum|be|it|use|is|write|draft|need|want|text|body|article|essay|post|length)|\()\s*${ABOUT}$`,
   'i'
 );
+const CHANGES_LENGTH = /\b(?:cut|shorten|reduce|trim|condense|tighten|expand|extend|lengthen|grow|bring|take|get|go|turn)\b/i;
 const amount = (s: string) => Number(s.replace(/,/g, ''));
 const CEILING = /\b(?:at most|under|up to|below|fewer than|less than|maximum(?: of)?|no (?:more|longer) than|within)\s*$/i;
 const FLOOR = /\b(?:at least|over|more than|minimum(?: of)?|no (?:less|fewer) than)\s*$/i;
@@ -319,8 +323,10 @@ export function requestedWords(request: string): WordRange | null {
     const after = request.slice(m.index + m[0].length).split(/[.;:!?\n,]|\band\b/)[0] ?? '';
     if (OTHER_TEXT.test(before) || OTHER_TEXT.test(after.split(/\s+/).slice(0, 4).join(' '))) continue;
     // "from 500 to 100 words" names how long it is, then how long it is to be.
-    const fromTo = !!m[1] && /\bfrom\s*$/i.test(before);
-    if ((!fromTo && NOT_A_TARGET.test(before)) || /^\s*(?:more|fewer|less|longer|shorter)\b/i.test(after)) continue;
+    // Asked of a text to be written, it is a range like any other.
+    const from = !!m[1] && /\bfrom\s*$/i.test(before);
+    const fromTo = from && CHANGES_LENGTH.test(before);
+    if ((!from && NOT_A_TARGET.test(before)) || /^\s*(?:more|fewer|less|longer|shorter)\b/i.test(after)) continue;
     // "Shorten the opening paragraph, keep it under 40 words": the length is the part's named just before.
     const said = request.slice(0, m.index);
     const refersBack = /\b(?:it|that|this|them|these|those)\b/i.test(before);
@@ -337,7 +343,7 @@ export function requestedWords(request: string): WordRange | null {
     const asks =
       WRITES.test(before) || (/^\s*(?:\S+\s*)?$/.test(before) && (WRITES.test(request) || request.trim().split(/\s+/).length <= 8));
     const described = /-\s*words?$/i.test(m[0]) || /^\s+(?:essay|article|post|piece|story|guide)\b/i.test(after);
-    if (!asks || !(described ? WHOLE_TEXT.test(after) : fromTo || LEADS_IN.test(before))) continue;
+    if (!asks || !(described ? WHOLE_TEXT.test(after) : from || LEADS_IN.test(before))) continue;
     // "Turn this 500-word post into ...": how long it is already.
     if (described && /\b(?:this|that|the|my|our|your|existing|current|original)\s*$/i.test(before)) continue;
     const high = amount(m[2]);

@@ -1268,7 +1268,7 @@ export function ListSourceSwitch({
   const keptFields = (next: string): Record<string, string> => {
     // "This collection" is the layout's own: the same one named outright is no move.
     const to = queryCollectionOf(state, owner, { collectionId: next });
-    return !to || to.settings.id === collectionId ? connection.fields : fieldsForCollection(to, schema, connection.fields);
+    return !to || to.settings.id === collectionId ? connection.fields : fieldsForCollection(to, schema, connection.fields, collection);
   };
   /**
    * What an item field can read: the fields offered, and the one it reads already when the collection still has it,

@@ -107,9 +107,15 @@ function hiddenByStyle(form) {
   return false;
 }
 
+/** A form shown or hidden takes or gives up its box, however the page did it. */
+let formBoxes = null;
+
 /** The forms on the page that post, as the editor shows them. */
 function pageForms() {
-  return formsOnPage()
+  const all = formsOnPage();
+  if (all.length) formBoxes ??= new ResizeObserver(scheduleForms);
+  for (const form of all) formBoxes.observe(form);
+  return all
     .filter((form) => !hiddenByStyle(form))
     .slice(0, 20)
     .map((form) => {

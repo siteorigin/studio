@@ -1035,6 +1035,8 @@ export function hiddenOnTheWay() {
       return [page, page];
     }
     const inst = scope.instance;
+    // An option a visitor can change on the page (bound to a component's state) can show what its first one hides.
+    if (Object.values(inst?.variants ?? {}).some(isBinding)) return [new Set(), new Set()];
     const part = Object.entries(def.parts).find(([, p]) => p.nodeId === n.id)?.[0];
     const rows = part && inst ? [null, ...Object.keys(liveItemStyles(def, inst, part)?.items ?? {})] : [null];
     const every = (variants: boolean) =>

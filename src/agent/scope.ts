@@ -1594,6 +1594,10 @@ const ON_A_PAGE = /\b(?:to|on|onto|in|into|inside|within|at|from|for)\b/iu;
 const PART_OF_PAGE =
   /^\s+(?:titles?|descriptions?|headings?|headers?|footers?|breaks?|numbers?|links?|buttons?|menus?|sections?|backgrounds?|images?|layouts?|address|urls?|names?)\b/iu;
 
+/** What follows “page” when it is the thing made: nothing, or words saying what it is for. “Add a page banner” makes a banner. */
+const WHOLE_PAGE =
+  /^\s*(?:$|[,:"“”'’()]|(?:for|with|about|called|named|titled|to|that|where|which|and|in|at|on|using|like|so|please|under|inside|too|as well|\p{L}+ing)\b)/iu;
+
 /** Whether a request asks for a page that is not there yet: “Create a Visit page with opening hours”, “add a new page”. */
 export function asksForNewPage(text: string): boolean {
   // Each instruction on its own: “Add a hero and keep the rest of the page unchanged” makes no page.
@@ -1607,6 +1611,7 @@ export function asksForNewPage(text: string): boolean {
       if (
         !ON_A_PAGE.test(m[1]) &&
         !/\b(?:the|this|that|its|our|my)\s+$|\b(?:of|with)\s+(?:the|this|our|my)\b/iu.test(m[1]) &&
+        WHOLE_PAGE.test(clause.slice(m.index + m[0].length)) &&
         !PART_OF_PAGE.test(clause.slice(m.index + m[0].length))
       )
         return true;

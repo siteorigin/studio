@@ -51,7 +51,8 @@ function linkTarget(state: ProjectState, value: unknown): Destination | undefine
   if (value.type === 'page') return Object.hasOwn(state.pages, id) ? state.pages[id] : undefined;
   if (value.type !== 'collection' || ('term' in value && value.term)) return;
   const index = linkableIndexes(state).find((c) => c.id === id);
-  return index && { id: index.id, title: index.name, route: index.route };
+  // Not by its bare ID, which can be a word of the request or part of one ("news", in "newsletter").
+  return index && { id: `collection:${index.id}`, title: index.name, route: index.route };
 }
 
 function mentioned(text: string, page: Destination) {

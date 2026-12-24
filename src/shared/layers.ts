@@ -610,7 +610,16 @@ export function neverOnPage(state: ProjectState, tree: NodeTree | undefined, nod
     if (tree.nodes[id]) chain.push(tree.nodes[id]);
   }
   if (chain.some((n) => neverShows(state, n))) return true;
-  const mayShow = chain.some((n) => visibilityStyles(state, n).some((l) => CONTAINER_SCOPES.some((c) => l.styles?.[c] !== undefined)));
+  // Styles for one item of a list, or for a container's width, can show what the rest hides: in doubt, it shows.
+  const byWidth = (styles: ResponsiveStyles | undefined) => CONTAINER_SCOPES.some((c) => styles?.[c] !== undefined);
+  const mayShow = chain.some(
+    (n) =>
+      visibilityStyles(state, n).some((l) => byWidth(l.styles)) ||
+      (n.kind === 'instance' &&
+        (Object.keys(n.itemOverrides ?? {}).length > 0 ||
+          Object.values(n.overrides ?? {}).some(byWidth) ||
+          Object.values(defOf(state, n)?.tree?.nodes ?? {}).some((x) => 'styles' in x && byWidth(x.styles))))
+  );
   if (mayShow) return false;
   const own = ownVisibility(state, tree.nodes[nodeId]).hiddenAt;
   return SIZES.every((size) => own.includes(size) || !!hiddenAncestor(state, tree, nodeId, size));

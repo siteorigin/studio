@@ -319,6 +319,11 @@ describe.skipIf(!browserInstalled)('contact forms in the preview (issue #193)', 
       await expect.poll(labels).toEqual(['Booking']);
       await frame.evaluate(`document.getElementById('hide').textContent = ''`);
       await expect.poll(labels).toEqual(['Send us a message', 'Booking']);
+      // Shown by whatever the page's own code changes, an attribute a stylesheet reads say.
+      await frame.evaluate(`(document.getElementById('hide').textContent = 'body:not([data-ready]) #app { display: none }')`);
+      await expect.poll(labels).toEqual(['Booking']);
+      await frame.evaluate(`document.body.setAttribute('data-ready', '')`);
+      await expect.poll(labels).toEqual(['Send us a message', 'Booking']);
     });
   }, 30_000);
 

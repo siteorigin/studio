@@ -115,6 +115,8 @@ describe('a link to a collection’s index', () => {
     node.props.primaryLink = { type: 'page', target: page.id };
     expect(localReviewDetails(state, [op], 'Remove the phone number.').links).toHaveLength(1);
     expect(localReviewDetails(state, [op], 'Open the Articles index.').links).toEqual([]);
+    // Its ID inside another word is no mention of it.
+    expect(localReviewDetails(state, [op], 'Say “Read our blogposts” on the button.').links).toHaveLength(1);
   });
 
   it('can be chosen for a button, and follows the collection', async () => {
@@ -176,6 +178,7 @@ describe('a new page asked for from one page', () => {
     'Make this page warmer',
     'Don’t create a page, just edit the text',
     'Make a two-page spread',
+    'Add a page banner above the introduction',
     'Add a hero and keep the rest of the page unchanged',
     'Add a photo, then update the page title'
   ])('is not heard in: %s', (t) => expect(asksForNewPage(t)).toBe(false));

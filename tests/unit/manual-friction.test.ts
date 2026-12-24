@@ -1,6 +1,7 @@
 /** What a first-time author met editing by hand: a list's collection, a kept brand color, hidden forms and the way to entries. */
 import { describe, expect, it } from 'vitest';
 import { applyOperations } from '@pipeline/apply';
+import { listThemes } from '@catalogue/index';
 import { createStarterState } from '@catalogue/starters';
 import { installComponent, makeInstance } from '@engine/install';
 import { recordedVariation } from '@shared/style-variation';
@@ -74,6 +75,9 @@ describe('a list shown from a collection', () => {
       role: 'field.job'
     });
     expect(fieldsForCollection(s.collections.articles, people, { name: 'title', role: 'field.job' }).role).toBeUndefined();
+    // Left at nothing on purpose where it could be filled, it stays so.
+    const { contributors } = s.collections;
+    expect(fieldsForCollection(contributors, people, { name: 'title' }, contributors)).toEqual({ name: 'title' });
     // Another field than the one it would be given, chosen by the author.
     expect(fieldsForCollection(s.collections.articles, people, { name: 'title', role: 'excerpt' }).role).toBe('excerpt');
   });
@@ -106,6 +110,7 @@ describe('the brand color an author chose', () => {
   } as unknown as Pick<ThemePack, 'tokens'>;
   const styled = (overrides: Record<string, unknown>, variation?: Record<string, unknown>) =>
     ({
+      site: { themeId: 'foundation' },
       tokens: { overrides, custom: [], ...(variation ? { variation: { id: 'almanac', name: 'Almanac', tokens: variation } } : {}) }
     }) as unknown as ProjectState;
 
@@ -137,6 +142,18 @@ describe('a brand color kept over another look', () => {
       brandFades({ ...s, tokens: { ...s.tokens, overrides: { 'color.brand': brand, 'color.background': background } } });
     expect(on('#0e1a16', '#101010')).toBe(true);
     expect(on('#0e1a16', '#ffffff')).toBe(false);
+    // Followed through a style it is linked to, and kept as the color it is rather than the link.
+    const linked = {
+      ...s,
+      tokens: { ...s.tokens, overrides: { 'color.brand': { token: 'color.text' }, 'color.text': '#123456', 'color.background': '#123457' } }
+    };
+    expect(brandFades(linked as never)).toBe(true);
+    expect(
+      ownBrandColors(
+        linked as never,
+        listThemes().find((t) => t.id === s.site.themeId)!
+      )[0]
+    ).toEqual(['color.brand', '#123456']);
   });
 });
 

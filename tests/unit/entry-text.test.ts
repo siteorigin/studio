@@ -236,6 +236,23 @@ describe('a block’s number', () => {
     expect(paragraphs(session)[1]).toContain('Revised');
   });
 
+  it('is refused for a list the last change joined to', async () => {
+    const session = await deviceProject(blog(['- Tea', SECOND] as never));
+    const state = applyOperations(session.state, [
+      { type: 'entry.update', collectionId: 'posts', entryId: 'en_book', body: '- Tea\n\nAfter.' }
+    ] as unknown as EditOperation[]).state;
+    const list = await deviceProject(state);
+    const run = await deviceRun(list, 'Add coffee to the list, then make the tea green', post, [
+      [read],
+      [edit({ action: 'add', block: 0, text: '- Coffee' })],
+      [edit({ action: 'replace', block: 0, text: '- Green tea' })],
+      { say: 'Added coffee.' }
+    ]);
+    // Whether the save joins the two or keeps them apart, coffee is never lost.
+    expect(run.inputs.length).toBeGreaterThan(2);
+    expect(paragraphs(list).join(' ')).toContain('Coffee');
+  });
+
   it('keeps pictures near their places in a rewrite, and says so', async () => {
     const state = blog([]);
     const picture = (id: string) => ({ type: 'image', assetId: id, alt: id });
@@ -352,6 +369,7 @@ describe('the length a request asks for', () => {
     ['Write a 1,200-word guide', 1200, 1200],
     ['Write an essay about the flap, 220–300 words, in short paragraphs', 220, 300],
     ['Shorten the article to about 250 words', 250, 250],
+    ['Write an article from 100 to 200 words', 100, 200],
     ['Turn this 500-word post into 100 words', 100, 100],
     ['Cut the article from 500 to 100 words', 100, 100]
   ])('%s', (request, low, high) => {

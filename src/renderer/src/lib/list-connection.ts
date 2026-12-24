@@ -77,10 +77,20 @@ export function startConnection(
  * What each item field reads when the list moves to another collection: what it read, where that collection has it too,
  * and else what fits there best. A field of the last collection's own would show nothing.
  */
-export function fieldsForCollection(to: Collection, schema: ListProp, was: Record<string, string>): Record<string, string> {
+export function fieldsForCollection(
+  to: Collection,
+  schema: ListProp,
+  was: Record<string, string>,
+  from?: Collection
+): Record<string, string> {
   const sources = rowFieldSchemas(to);
   const kept = Object.entries(was).filter(
     ([name, f]) => Object.hasOwn(schema.fields, name) && Object.hasOwn(sources, f) && fits(sources[f], schema.fields[name])
   );
-  return { ...fill(to, schema).fields, ...Object.fromEntries(kept) };
+  // One left at nothing where the last collection could fill it was left so on purpose.
+  const offered = from ? fill(from, schema).fields : {};
+  const filled = Object.entries(fill(to, schema).fields).filter(
+    ([name]) => schema.fields[name].required || Object.hasOwn(was, name) || !Object.hasOwn(offered, name)
+  );
+  return { ...Object.fromEntries(filled), ...Object.fromEntries(kept) };
 }
