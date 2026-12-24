@@ -8,6 +8,7 @@ import { remainingCopy } from './paragraph';
 import { checkDeviceAnswer, photoCheck, pickedHeadline, revisedOption } from './device-answer';
 import { withoutBriefAsks } from './brief-tools';
 import { completenessNudge, findStubPages } from './completeness';
+import { changedText, requestedWords, wordsShort, wrongWordCount } from './entry-text';
 import { noteChangeLabels } from './note-tools';
 import { describeOps } from './report';
 import { latestSectionRead, missingButtonLabel } from './section-edit';
@@ -222,6 +223,32 @@ export async function judgeEdit(attempt: RunAttempt): Promise<Round> {
 }
 
 /**
+ * How the one text a run wrote falls short: of the length its request asked for, or of the length its reply gives. Read
+ * from the project as saved. A length the author gave while it ran counts as well as the first.
+ */
+function textProblem(attempt: RunAttempt): { nudge: string; unfinished?: string } | null {
+  const text = changedText(attempt.startState, attempt.session.state);
+  if (!text) return null;
+  const request = withoutCode(attempt.userMsg.text);
+  const title = cutAtWord(text.title, 60);
+  const ranges = [request, ...turnSteers(attempt.msg).map((s) => withoutCode(s.text))].flatMap((t) => requestedWords(t) ?? []);
+  const missed = ranges.length ? ranges.map((r) => wordsShort(r, text.words)) : [];
+  if (missed.length && missed.every(Boolean)) {
+    const more = missed[0] === 'short';
+    return {
+      nudge: `The saved text of “${title}” has ${text.words} words, ${more ? 'fewer' : 'more'} than the request asks for. ${more ? 'Add the missing paragraphs after what is there' : 'Shorten it'}, then reply with the saved word count from the result.`,
+      unfinished: `The text of “${title}” has ${text.words} words, ${more ? 'fewer' : 'more'} than you asked for.`
+    };
+  }
+  const said = wrongWordCount(attempt.finalText, request, text);
+  if (said === null) return null;
+  return {
+    nudge: `Your reply says ${said} words, but the saved text of “${title}” has ${text.words}. Read the entry again if you need to. If the text is what was asked for, only correct your reply; otherwise finish the text.`,
+    unfinished: `The text of “${title}” has ${text.words} words, not the ${said} the assistant counted.`
+  };
+}
+
+/**
  * Check what the run changed: its links, its build, the pages and shop sections it left unfinished, and the preview.
  * What it finds goes back to the model while there is room to fix it; otherwise the changes are kept, with it said.
  * Asked to stop and keep them at any point of it (#6943), the run ends as stopAsAsked ends one: the checks have their own
@@ -353,6 +380,17 @@ async function checkChanges(attempt: RunAttempt): Promise<Round> {
     }
     for (const target of pending) unfinished.push(`Check ${target.label} on ${page.title}. ${target.reason}`);
   }
+  // An entry's text is held to the length asked for, and the reply to the text as saved: a small model counts neither.
+  const written = textProblem(attempt);
+  if (written && !attempt.lengthNudged && !attempt.declinedLocalChange && roomToFix(attempt)) {
+    attempt.lengthNudged = true;
+    msg.text = attempt.finalText = '';
+    owner.setStatus(run, 'running');
+    addActivity(attempt, 'Checking the length of the text', 'completeness').status = 'done';
+    items.push({ kind: 'user', text: written.nudge });
+    return nextStep(attempt);
+  }
+  if (written?.unfinished) unfinished.push(written.unfinished);
   // A shop section the run placed or emptied that shows visitors nothing for want of a product or collection
   // (#3604) is sent back once, while the run can read the store and choose one. One it still leaves, though it
   // could choose (sent back or out of room to be), leaves the request unfinished (its work kept, Continue

@@ -1,3 +1,4 @@
+import { textChange } from '@shared/entry-changes';
 import type { ChatChange, ChatChangeView, ChatCheck, SiteSettingsSection } from '@shared/api';
 import { isSiteDetailsField, siteSettingsGroupOf } from '@shared/site-settings';
 import { propBindingValue } from '@shared/bindings';
@@ -1497,10 +1498,15 @@ export function describeOps(ops: EditOperation[], before: ProjectState, after: P
           const e = c && Object.hasOwn(c.entries, op.entryId) ? c.entries[op.entryId] : undefined;
           return c && e ? { c, e } : undefined;
         };
-        const was = own(before)?.e.slug;
+        const old = own(before);
+        const was = old?.e.slug;
         const now = own(after);
+        // Sent again as it was, it changed nothing.
+        if (old && now && JSON.stringify(old.e) === JSON.stringify(now.e)) return null;
         const to = now && was !== undefined && now.e.slug !== was ? entryRoute(now.c, now.e) : undefined;
-        const label = `Changed the entry ${quoted(entryTitle(op.collectionId, op.entryId))}`;
+        // What the change came to, compared with the run's start: a text cut to a paragraph never reads as a small edit.
+        const text = old && now ? textChange(old.e.body, now.e.body) : null;
+        const label = `Changed the entry ${quoted(entryTitle(op.collectionId, op.entryId))}${text ? ` (text: ${text})` : ''}`;
         return plain(op, to !== undefined ? `${label} and moved it to ${to}` : label, entryLink(op.collectionId, op.entryId));
       }
       case 'entry.reorder':

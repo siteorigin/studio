@@ -214,6 +214,8 @@ export interface MacroMemory {
   componentDrafts?: Map<string, { args: Record<string, unknown>; target: string | null }>;
   /** IDs created by the local editor during this request, to distinguish a revision from a second creation. */
   createdComponents?: Set<string>;
+  /** The entry last read whole, each block as it was then: a block number names one of these (edit_entry_text). */
+  entryRead?: { collectionId: string; entryId: string; blocks: string[] };
   /** Finished calls by call ID: a replayed call returns its first result and changes nothing. */
   replay: Map<string, { args: string; result: ToolResult }>;
   /**

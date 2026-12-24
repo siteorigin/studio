@@ -618,6 +618,10 @@ export class RunAttempt {
   /** One option the model already chose for a headline revision. */
   reviseOption?: { previous: Extract<CanonicalItem, { kind: 'assistant' }>; option: string; number: number };
   copyNudged = false;
+  /** The entries whose text a write would have cut down, each said once before it is let through or asked about. */
+  readonly textLossTold = new Set<string>();
+  /** Sent back once for a text of another length than asked for, or than the reply gives. */
+  lengthNudged = false;
   /** The only omission at validation was the label on a newly linked button. */
   buttonRepair?: { revision: number; pageId: string; nodeId: string; field: string; text: string; target: string };
   /** How often each design change Content mode refused (#2407) was asked for, by the same key as failures. */

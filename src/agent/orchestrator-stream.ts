@@ -175,6 +175,9 @@ export async function streamStep(
           // goes as it is; the attempt's first piece is checked against what was sent.
           const follows = turnText !== '' && run.sentText?.id === msg.id && run.sentText.text === msg.text;
           turnText += ev.delta;
+          // A model on this computer sends its words whole, just before the change they announce has run ("I applied…"):
+          // an edit's wait, out of the message too (every step sent carries it), until it is known what came of it.
+          if (ad.onDevice && !teacher && !attempt.ask) continue;
           msg.text = attempt.finalText + turnText;
           owner.emitText(run, msg, follows ? ev.delta : undefined);
         } else if (ev.type === 'done') done = ev;

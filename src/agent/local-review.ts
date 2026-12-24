@@ -6,6 +6,7 @@ import { applyOperations } from '@pipeline/apply';
 import { maskCode } from '@shared/chat-mentions';
 import { describeLink } from '@shared/find-content';
 import { named } from './completeness';
+import { entryTextLosses, LOSS_AUTHOR, lossRefusal, type TextLoss } from './entry-text';
 import { mentionedItems } from './local-items';
 import { quotedLabels, quotedPassages } from './quoted-text';
 import { similarHeadingElsewhere } from './local-buttons';
@@ -491,11 +492,31 @@ function proposedCopy(before: ProjectState, operations: EditOperation[]) {
   return replacedSpan ? fields : undefined;
 }
 
+/** An entry's lost paragraphs as the question lists them: the first few in their own words, then how many more. */
+function lostText(l: TextLoss): string[] {
+  const shown = l.removed.slice(0, 5).map((text) => '“' + clean(l.title) + '”: “' + clean(text) + '”');
+  const more = l.removed.length - shown.length;
+  if (more > 0) shown.push('“' + clean(l.title) + '”: ' + more + ' more ' + (more === 1 ? 'part' : 'parts') + ' of the text');
+  if (l.replaced) shown.push('“' + clean(l.title) + '” would go from ' + l.wordsBefore + ' to ' + l.wordsAfter + ' words');
+  return shown;
+}
+
+/** Whether this step's own menu has the tool for one paragraph: only a run about one entry is given it. */
+export const offersTextTool = (attempt: RunAttempt) => attempt.current.tools.some((t) => t.name === 'edit_entry_text');
+
 export async function approveLocalChanges(attempt: RunAttempt, operations: EditOperation[], revision: number) {
   if (!attempt.ad.onDevice && !isLocalStudent(attempt.teacher)) return null;
   const { session, run } = attempt;
   const stale = () => refused(attempt, 'STALE_REVISION', 'The site changed. Read it again. Nothing was changed.', true);
   if (session.revision !== revision) return stale();
+  // The words an entry would lose. The first write that drops paragraphs while changing others is sent back, since a
+  // small model often sends the one paragraph it changed as the whole text; the next is the author's to allow.
+  const losses = entryTextLosses(session.state, operations);
+  const unsaid = losses.find((l) => l.replaced && !attempt.textLossTold.has(`${l.collectionId}/${l.entryId}`));
+  if (unsaid) {
+    attempt.textLossTold.add(`${unsaid.collectionId}/${unsaid.entryId}`);
+    return refused(attempt, 'INVALID_ARGUMENT', lossRefusal(unsaid, { textTool: offersTextTool(attempt), asks: true }), true, LOSS_AUTHOR);
+  }
   let review;
   try {
     const request = maskCode(attempt.userMsg.text);
@@ -518,6 +539,7 @@ export async function approveLocalChanges(attempt: RunAttempt, operations: EditO
         true
       );
     review = localReviewDetails(session.state, operations, request);
+    for (const l of losses) review.removals.push(...lostText(l));
     if (
       attempt.toolCaps.sectionEdits &&
       !attempt.selected &&

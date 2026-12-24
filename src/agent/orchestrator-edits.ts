@@ -12,7 +12,9 @@ import type { ProjectState } from '@shared/types';
 import { asksDecorative, captionInsteadOfAlt, newlyDecorative } from './alt-text';
 import { assetUseLoss } from './asset-removal';
 import { misplacedDestination, misplacedButton, misplacedHeading, misplacedListEntry } from './local-buttons';
-import { approveLocalChanges } from './local-review';
+import { isLocalStudent } from '@shared/ai-students';
+import { approveLocalChanges, offersTextTool } from './local-review';
+import { entryTextLosses, isLargeLoss, LOSS_AUTHOR, lossRefusal } from './entry-text';
 import { approvePageRemoval } from './page-removal';
 import { checksReached } from './preview-check';
 import { pagesTouched } from './report';
@@ -303,6 +305,17 @@ export async function applyChange(
       'A draft does not delete the page or redirect any links. Nothing was changed. Use delete_page with pageId and the requested replacementPageId. For a redirect from its published address use keepAddress true. Studio will ask the author to confirm.',
       true
     );
+  // A write that leaves an article a fragment of itself is far more often a paragraph sent as the whole text than what
+  // was asked for. It is refused once, with what would go; sent again, it stands.
+  if (!attempt.ad.onDevice && !isLocalStudent(attempt.teacher)) {
+    const loss = entryTextLosses(session.state, operations).find(
+      (l) => isLargeLoss(l) && !attempt.textLossTold.has(`${l.collectionId}/${l.entryId}`)
+    );
+    if (loss) {
+      attempt.textLossTold.add(`${loss.collectionId}/${loss.entryId}`);
+      return refused(attempt, 'INVALID_ARGUMENT', lossRefusal(loss, { textTool: offersTextTool(attempt), asks: false }), true, LOSS_AUTHOR);
+    }
+  }
   const declined = await approveLocalChanges(attempt, operations, expectedRevision);
   if (declined) return declined;
   if (operations.some((op) => op.type === 'page.remove')) {

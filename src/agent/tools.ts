@@ -2,6 +2,7 @@
  * The assistant's tools (spec 13): running a call (executeTool). What each takes, says and does, and the set a run is
  * offered, are in the modules exported here, none of which imports this one.
  */
+import { runEditEntryText, type EditEntryTextArgs } from './entry-text';
 import type { z } from 'zod';
 import { type AUDIT_SEO_ARGS, seoReport } from './seo-report';
 import { type AUDIT_PERFORMANCE_ARGS, performanceReport } from './performance-report';
@@ -350,6 +351,8 @@ async function runTool(
       return runReadEntry(args as z.infer<typeof READ_ENTRY_ARGS>, host);
     case 'upsert_collection_entry':
       return runUpsertEntry(args as z.infer<typeof UPSERT_ENTRY_ARGS>, host, callId);
+    case 'edit_entry_text':
+      return runEditEntryText(args as EditEntryTextArgs, host, callId);
     case 'reorder_collection_entries':
       return runReorderEntries(args as z.infer<typeof REORDER_ENTRIES_ARGS>, host, callId);
     case 'update_collection_term':

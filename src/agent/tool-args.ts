@@ -41,6 +41,7 @@ import {
   READ_ENTRY_ARGS,
   UPSERT_ENTRY_ARGS
 } from './collection-tools';
+import { EDIT_ENTRY_TEXT_ARGS } from './entry-text';
 import { PROJECT_SECTIONS } from './budget';
 import { MANAGED_COMPONENT_ARGS } from './managed-component';
 import { ADD_SECTION_ARGS, EDIT_SECTION_ARGS, MOVE_SECTION_ARGS, REWRITE_PAGE_COPY_ARGS } from './section-edit';
@@ -475,6 +476,7 @@ export const TOOL_ARGS = {
   list_collection_entries: LIST_ENTRIES_ARGS,
   read_collection_entry: READ_ENTRY_ARGS,
   upsert_collection_entry: UPSERT_ENTRY_ARGS,
+  edit_entry_text: EDIT_ENTRY_TEXT_ARGS,
   reorder_collection_entries: REORDER_ENTRIES_ARGS,
   update_collection_term: UPDATE_TERM_ARGS,
   define_collection: DEFINE_COLLECTION_ARGS,

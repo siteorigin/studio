@@ -712,7 +712,7 @@ export function applyContextBudget(
       if (!it.isError && opts.isMutation(it.name) && !readsBriefNotes(it.name, argsByCall.get(it.callId))) {
         lastMutation = i;
         changes.push({ index: i, text: `${JSON.stringify(argsByCall.get(it.callId) ?? {})} ${it.content}` });
-        const written = it.name === 'upsert_collection_entry' ? parse(it.content) : null;
+        const written = it.name === 'upsert_collection_entry' || it.name === 'edit_entry_text' ? parse(it.content) : null;
         if (written?.ok === true && typeof written.collectionId === 'string' && typeof written.entryId === 'string')
           entryWrites.push({ index: i, collectionId: written.collectionId, entryId: written.entryId });
         const kind = it.name === 'reorder_collection_entries' ? 'order' : it.name === 'update_collection_term' ? 'term' : null;
