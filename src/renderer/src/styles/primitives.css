@@ -374,6 +374,10 @@
     color: var(--text-3);
     opacity: 1;
   }
+  /* An empty field that runs the way its text starts runs its placeholder the way the placeholder starts. */
+  :is(input, textarea)[dir='auto']::placeholder {
+    unicode-bidi: plaintext;
+  }
   /* A number with its unit inside the field, after it (px, %), as the toolbar's width field and the colour picker's
      opacity show theirs: the unit is the field's, so its label stays a word and no hint has to say "in pixels". The
      number sits against the unit; a lead mark (a hex colour's #) sits before the text instead. */

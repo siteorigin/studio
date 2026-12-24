@@ -1866,3 +1866,19 @@ export const siteVisitorText = (site: Pick<SiteDoc, 'language' | 'visitorText'>)
 /** Whether a value names a piece of visitor text. */
 export const isVisitorTextKey = (key: unknown): key is VisitorTextKey =>
   typeof key === 'string' && (VISITOR_TEXT_KEYS as readonly string[]).includes(key);
+
+/**
+ * Why a property's `placeholderFrom` (StringProp) cannot stand, or null when it can or there is none. `field` is for a
+ * list's or an object's field, or a collection's, which have none.
+ */
+export function placeholderFromProblem(
+  schema: { type?: unknown; format?: unknown; placeholderFrom?: unknown },
+  field = false
+): string | null {
+  if (schema.placeholderFrom === undefined) return null;
+  if (field || schema.type !== 'string' || schema.format !== undefined)
+    return "only a component's own text property can have placeholderFrom, and never a date";
+  return isVisitorTextKey(schema.placeholderFrom)
+    ? null
+    : `placeholderFrom must name a piece of visitor text, such as "formSubmit", not ${JSON.stringify(schema.placeholderFrom)?.slice(0, 40)}`;
+}

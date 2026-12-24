@@ -28,6 +28,7 @@ import {
 import { codeAxisProblems, variantIdsValid } from '@shared/variants';
 import { propBindingSchema } from '@shared/bindings';
 import { sampleDefaultProblem } from '@shared/sample-defaults';
+import { placeholderFromProblem } from '@shared/visitor-text';
 import { copyFieldsProblems } from '@shared/copy-fields';
 import { outlineProblems } from '@shared/section-outline';
 import { shownRowsProblems, shownWhenProblems } from '@shared/shown-when';
@@ -403,6 +404,8 @@ async function checkComponents(m: PackManifest, source: PackRoot['source'], revi
         tokenGroup?: unknown;
         bindingKind?: unknown;
         sampleDefault?: unknown;
+        format?: unknown;
+        placeholderFrom?: unknown;
         published?: unknown;
         feed?: unknown;
       };
@@ -414,6 +417,9 @@ async function checkComponents(m: PackManifest, source: PackRoot['source'], revi
       // A mark of sample content (shared/sample-defaults.ts) is kept as written, so it must be one the app reads.
       const sample = sampleDefaultProblem(prop);
       if (sample) refuse(`${where}: the property "${name}" is marked wrongly: ${sample}.`);
+      // So is the visitor text a text box shows while it is empty (StringProp.placeholderFrom).
+      const placeholder = placeholderFromProblem(prop);
+      if (placeholder) refuse(`${where}: the property "${name}" is marked wrongly: ${placeholder}.`);
       // So is a table's mark that it shows the whole table (TableProp.published).
       const published = publishedProblem(prop, true);
       if (published) refuse(`${where}: the property "${name}" is marked wrongly: ${published}.`);
@@ -449,6 +455,8 @@ async function checkComponents(m: PackManifest, source: PackRoot['source'], revi
             refuse(`${where}: the choice field "${f}" of "${name}" has no options.`);
           const fieldSample = sampleDefaultProblem(field as { type?: unknown; sampleDefault?: unknown }, true);
           if (fieldSample) refuse(`${where}: the field "${f}" of "${name}" is marked wrongly: ${fieldSample}.`);
+          const fieldPlaceholder = placeholderFromProblem(field as { placeholderFrom?: unknown }, true);
+          if (fieldPlaceholder) refuse(`${where}: the field "${f}" of "${name}" is marked wrongly: ${fieldPlaceholder}.`);
           const fieldPublished = publishedProblem(field as { type?: unknown; published?: unknown }, true, true);
           if (fieldPublished) refuse(`${where}: the field "${f}" of "${name}" is marked wrongly: ${fieldPublished}.`);
         }

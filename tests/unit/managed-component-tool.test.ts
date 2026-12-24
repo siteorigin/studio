@@ -1236,6 +1236,32 @@ describe('upsert_managed_component: building in one call (#359)', () => {
     expect(s.state.components[id].properties.heading).toMatchObject({ copyEditable: true });
   });
 
+  it('keeps through a rebuild the visitor text a property’s empty box shows (#7058)', async () => {
+    const { s, call } = await session();
+    const made = await call(pricing());
+    expect(made.ok).toBe(true);
+    const id = made.content.definitionId;
+    const mark = (prop: string, placeholderFrom: string) =>
+      s.apply(
+        {
+          operations: [
+            {
+              type: 'component.setPropSchema',
+              definitionId: id,
+              prop,
+              schema: { ...s.state.components[id].properties[prop], placeholderFrom }
+            } as never
+          ]
+        },
+        { label: 'Mark' }
+      );
+    expect(await mark('heading', 'formSubmitted')).toMatchObject({ ok: false });
+    expect(await mark('plans', 'formSubmit')).toMatchObject({ ok: false });
+    expect(await mark('heading', 'formSubmit')).toMatchObject({ ok: true });
+    expect((await call(pricing({ definitionId: id, description: 'Prices.' }))).ok).toBe(true);
+    expect(s.state.components[id].properties.heading).toMatchObject({ placeholderFrom: 'formSubmit' });
+  });
+
   it('keeps through a rebuild which defaults are sample content, on a property and on a list field (#1639)', async () => {
     const { s, call } = await session();
     const made = await call(pricing());

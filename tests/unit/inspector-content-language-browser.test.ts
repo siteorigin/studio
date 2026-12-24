@@ -4,12 +4,14 @@
  * an address), and addresses, anchors and names stay left to right. The real Inspector and store run in a real
  * browser, over a project the engine made.
  */
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright';
 import { build, type Rolldown } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { ElementRef, ProjectState } from '@shared/types';
+import type { EditOperation } from '@shared/ops';
+import type { ElementRef, ProjectState, StringProp } from '@shared/types';
+import { builtInVisitorText, type VisitorTextKey } from '@shared/visitor-text';
 import { listThemes } from '@catalogue/index';
 import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
@@ -38,14 +40,22 @@ const ENTRY = [
   '};'
 ].join('\n');
 
-/** The preload bridge: every call answers nothing. */
+/** The preload bridge: an edit is kept in `window.sent`, and every other call answers nothing. */
 const BRIDGE = `
+  window.sent = [];
   const any = (path) => new Proxy(function () {}, {
     get: (_, key) => (key === 'then' || typeof key === 'symbol' ? undefined : any(path ? path + '.' + key : key)),
-    apply: () => any('')
+    apply: (_, _this, [batch]) => {
+      if (path !== 'project.apply') return any('');
+      window.sent.push(...batch.operations);
+      return Promise.resolve({ ok: true, revision: 1, results: [] });
+    }
   });
   window.builder = any('');
 `;
+
+/** The editor's own field styles, for the look of a placeholder. */
+const CSS = ['tokens', 'reset', 'primitives'].map((n) => readFileSync(resolve(`src/renderer/src/styles/${n}.css`), 'utf8')).join('\n');
 
 async function bundle(): Promise<string> {
   const out = (await build({
@@ -229,5 +239,103 @@ describe.skipIf(!browserInstalled)('the Inspector’s prose fields on a right-to
     };
     expect(await langs(arHeader)).toEqual(new Set(['ar']));
     expect(await langs(sharedHeader)).toEqual(new Set(['en']));
+  });
+
+  describe('a text box whose component shows visitor text while it is empty (#7058)', () => {
+    const FROM = { submitLabel: 'formSubmit', successMessage: 'formSent', errorMessage: 'formFailed' } as const satisfies Record<
+      string,
+      VisitorTextKey
+    >;
+    const props = Object.keys(FROM) as (keyof typeof FROM)[];
+    /** A Contact form on the Arabic page and one on the home page, its three texts naming the visitor text they fall back to. */
+    const forms = () => {
+      const placed = applyOperations(state, [
+        { type: 'node.insert', owner: { kind: 'page', id: 'pg_ar' }, parentId: null, componentId: 'contact.form' },
+        { type: 'node.insert', owner: { kind: 'page', id: home }, parentId: null, componentId: 'contact.form' }
+      ]);
+      const project = structuredClone(placed.state);
+      const def = project.components[project.pages.pg_ar.nodes[placed.results[0].nodeId!].definitionId as string];
+      for (const p of props) (def.properties[p] as StringProp).placeholderFrom = FROM[p];
+      const ref = (id: string, nodeId: string): ElementRef => ({ owner: { kind: 'page', id }, instancePath: [], nodeId });
+      return { project, ar: ref('pg_ar', placed.results[0].nodeId!), en: ref(home, placed.results[1].nodeId!) };
+    };
+    const box = (panel: Locator, prop: string) => panel.locator(`[data-field="${prop}"] textarea`);
+    const placeholders = async (panel: Locator) =>
+      Object.fromEntries(await Promise.all(props.map(async (p) => [FROM[p], await box(panel, p).getAttribute('placeholder')])));
+    const builtIn = (lang: string) => {
+      const words = builtInVisitorText(lang);
+      return Object.fromEntries(props.map((p) => [FROM[p], words[FROM[p]]]));
+    };
+
+    it('shows the text the form will use, in the page’s language and the site’s own wording', async () => {
+      const { project, ar, en } = forms();
+      const panel = await show(en, home, project);
+      expect(await placeholders(panel)).toEqual(builtIn('en'));
+      for (const p of props) {
+        expect(await box(panel, p).inputValue()).toBe('');
+        // Its help still describes it.
+        const about = await box(panel, p).getAttribute('aria-describedby');
+        expect(about).toBeTruthy();
+      }
+      expect(await placeholders(await show(ar, 'pg_ar', project))).toEqual(builtIn('ar'));
+      // Wording chosen in Site settings, for each language on its own.
+      const worded = applyOperations(project, [
+        { type: 'site.update', visitorText: { language: 'ar', text: { formSubmit: 'أرسل الآن' } } },
+        { type: 'site.update', visitorText: { language: 'en', text: { formSent: 'We will call you back.' } } }
+      ] as EditOperation[]).state;
+      expect(await placeholders(await show(ar, 'pg_ar', worded))).toEqual({ ...builtIn('ar'), formSubmit: 'أرسل الآن' });
+      expect(await placeholders(await show(en, home, worded))).toEqual({ ...builtIn('en'), formSent: 'We will call you back.' });
+    });
+
+    it('keeps the stored value empty once text typed in the box is cleared', async () => {
+      const { project, ar } = forms();
+      let now = project;
+      const save = async (text: string) => {
+        const field = box(await show(ar, 'pg_ar', now), 'submitLabel');
+        await field.fill(text);
+        await field.blur();
+        const sent = () => page.evaluate(() => (globalThis as unknown as { sent: EditOperation[] }).sent);
+        await expect.poll(async () => (await sent()).length).toBe(1);
+        const ops = await sent();
+        await page.evaluate(() => ((globalThis as unknown as { sent: unknown[] }).sent = []));
+        now = applyOperations(now, ops).state;
+        return now.pages.pg_ar.nodes[ar.nodeId] as unknown as { props: Record<string, unknown> };
+      };
+      expect((await save('احجز')).props.submitLabel).toBe('احجز');
+      expect((await save('')).props.submitLabel ?? '').toBe('');
+      const field = box(await show(ar, 'pg_ar', now), 'submitLabel');
+      expect(await field.inputValue()).toBe('');
+      expect(await field.getAttribute('placeholder')).toBe(builtInVisitorText('ar').formSubmit);
+    });
+
+    it('draws it in ink that reads on the box, light and dark, running the way its own text starts', async () => {
+      const { project, ar } = forms();
+      await page.addStyleTag({ content: CSS });
+      const field = box(await show(ar, 'pg_ar', project), 'submitLabel');
+      for (const look of ['light', 'dark']) {
+        const seen = await field.evaluate((e, appearance) => {
+          const w = globalThis as unknown as {
+            document: { documentElement: { dataset: Record<string, string> }; createElement: (t: string) => any };
+            getComputedStyle: (e: unknown, pseudo?: string) => { color: string; backgroundColor: string; unicodeBidi: string };
+          };
+          w.document.documentElement.dataset.appearance = appearance;
+          (e as unknown as { style: { transition: string } }).style.transition = 'none';
+          const ctx = w.document.createElement('canvas').getContext('2d');
+          const light = (color: string) => {
+            ctx.fillStyle = color;
+            ctx.fillRect(0, 0, 1, 1);
+            const [r, g, b] = [...ctx.getImageData(0, 0, 1, 1).data].map((v: number) =>
+              v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4
+            );
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          };
+          const ink = w.getComputedStyle(e, '::placeholder');
+          const [a, b] = [light(ink.color), light(w.getComputedStyle(e).backgroundColor)].sort((x, y) => y - x);
+          return { contrast: (a + 0.05) / (b + 0.05), bidi: ink.unicodeBidi };
+        }, look);
+        expect(seen.contrast, look).toBeGreaterThanOrEqual(4.5);
+        expect(seen.bidi).toBe('plaintext');
+      }
+    });
   });
 });
