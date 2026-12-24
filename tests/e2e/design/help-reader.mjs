@@ -260,7 +260,7 @@ const WP = 'Import a WordPress site';
   await shot(w, 'wp-start');
   await w.page.evaluate(() => {
     const b = document.querySelector('.modal-body');
-    const h = [...b.querySelectorAll('h4')].find((x) => x.textContent === 'Import into this project');
+    const h = [...b.querySelectorAll('h4')].find((x) => x.textContent === 'Import a WordPress site into this project');
     b.scrollTop += h.getBoundingClientRect().top - b.getBoundingClientRect().top + 160;
   });
   await w.page.waitForTimeout(200);
@@ -268,7 +268,7 @@ const WP = 'Import a WordPress site';
   await w.page.evaluate(() => (document.querySelector('.modal-body').scrollTop = 0));
   await w.page.waitForTimeout(150);
   await link(w, 'add it to a project you already have').click();
-  await landed(w.page, '# Import into this project');
+  await landed(w.page, '# Import a WordPress site into this project');
   await shot(w, 'wp-inline-link');
   await back(w);
   await landed(w.page, 'add it to a project you already have');
@@ -278,20 +278,20 @@ const WP = 'Import a WordPress site';
   // Back comes back to that link, not to the topics.
   await back(w);
   await landed(w.page, WP);
-  await link(w, 'Import into this project').click();
-  await landed(w.page, '# Import into this project');
+  await link(w, 'Import a WordPress site into this project').click();
+  await landed(w.page, '# Import a WordPress site into this project');
   await w.page.evaluate(() => (document.querySelector('.modal-body').scrollTop = 0));
   await w.page.waitForTimeout(150);
   await link(w, 'add it to a project you already have').click();
-  await landed(w.page, '# Import into this project');
+  await landed(w.page, '# Import a WordPress site into this project');
   await back(w);
   await landed(w.page, 'add it to a project you already have');
   await shot(w, 'wp-same-link-back');
   await back(w);
-  await landed(w.page, 'Import into this project');
+  await landed(w.page, 'Import a WordPress site into this project');
 
   // Searching, and a result opened from it.
-  await w.page.locator('.help-search input').fill('pictures');
+  await w.page.locator('.help-search input').fill('bring the pictures too');
   await w.help.locator('.help-results [data-help-link]').first().waitFor();
   await w.page.waitForTimeout(200);
   await shot(w, 'search');

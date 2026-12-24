@@ -1,15 +1,15 @@
 {
   "ranking": "keyword",
   "inputs": {
-    "articles": "bf528a59c9fbc8ce63ebea946791cf1f64f55f4053b4ab30dc9ca83a304fdcb1",
+    "articles": "0e466a3abe6612235ae933a943d8ca691e72cd00915b2ef7dcf9cb301cb89d0c",
     "questions": "6a3ab645c94c3097baffdc84a5114cdfb56c5758584b57ee8285097503f29b3a"
   },
   "heldOut": {
     "answerable": 34,
-    "found": 18,
-    "complete": 18,
+    "found": 19,
+    "complete": 19,
     "firstHits": [
-      12,
+      13,
       3,
       0,
       1,
@@ -35,14 +35,14 @@
     "import-old-site": [
       "importing.wordpress#new-project",
       "importing.wordpress-checks#old-addresses",
+      "importing.wordpress#existing-project",
       "importing.wordpress-checks#check-by-hand",
       "importing.wordpress-content#menus",
       "importing.wordpress",
       "importing.wordpress-checks",
       "importing.review#errors",
       "importing.wordpress-content#post-types",
-      "importing.wordpress-checks#not-covered",
-      "publishing.web-server#existing-site"
+      "importing.wordpress-checks#not-covered"
     ],
     "bring-across-blog": [
       "importing.wordpress-content#menus",
@@ -55,6 +55,7 @@
       "start.welcome#tour"
     ],
     "add-to-open-project": [
+      "importing.wordpress#existing-project",
       "importing.wordpress#new-project",
       "importing.wordpress-content#shortcodes",
       "importing.wordpress-checks#old-addresses",
@@ -63,16 +64,15 @@
       "content.publish-entries#one-click",
       "content.publish-entries#schedule",
       "editing.collections#create",
-      "importing.wordpress",
-      "importing.wordpress-checks#urls"
+      "importing.wordpress"
     ],
     "wordpress-misspelled": [
       "importing.wordpress#new-project",
+      "importing.wordpress#existing-project",
       "importing.review#errors",
       "importing.wordpress",
       "importing.other-sites#refused",
       "importing.spreadsheets#import",
-      "importing.wordpress#existing-project",
       "sample.posts#imported",
       "importing.other-sites#squarespace",
       "start.menus#file",
@@ -88,7 +88,7 @@
       "site.visibility-and-passwords#hosts",
       "together.join-a-session#notes",
       "together.join-a-session#ai",
-      "importing.wordpress-checks#urls"
+      "publishing.variables#public"
     ],
     "wxr-label": [
       "importing.wordpress",
@@ -99,8 +99,8 @@
     ],
     "missing-pictures": [
       "importing.review",
-      "styles.figma#left-out",
       "importing.wordpress#existing-project",
+      "styles.figma#left-out",
       "importing.wordpress-checks#seo",
       "importing.review#report",
       "importing.wordpress-checks#not-covered",
@@ -130,17 +130,17 @@
       "importing.wordpress-content#post-types",
       "content.source-reference#wordpress",
       "importing.review#errors",
+      "importing.wordpress#existing-project",
       "editing.code-and-sync#retry",
       "importing.wordpress-checks#old-addresses",
       "importing.wordpress-content#shortcodes",
       "importing.wordpress-content#custom-fields",
       "sample.posts#imported",
-      "history.undo-and-steps#not-undoable",
-      "content.authors#default-author"
+      "history.undo-and-steps#not-undoable"
     ],
     "file-and-pictures": [
-      "publishing.export#formats",
-      "importing.wordpress#existing-project"
+      "importing.wordpress#existing-project",
+      "publishing.export#formats"
     ],
     "wordpress-plugins": [],
     "once-or-synced": [
@@ -155,15 +155,15 @@
     ],
     "wordpress-label": [
       "importing.wordpress#new-project",
+      "importing.wordpress#existing-project",
       "importing.wordpress-checks#old-addresses",
-      "content.source-reference#wordpress",
       "importing.wordpress-checks#check-by-hand",
       "importing.wordpress-content#menus",
+      "content.source-reference#wordpress",
       "start.welcome#tour",
       "importing.wordpress-content#post-types",
       "importing.wordpress",
-      "publishing.web-server",
-      "importing.other-sites#squarespace"
+      "publishing.web-server"
     ],
     "duplicator": [
       "importing.wordpress#password",
@@ -184,22 +184,22 @@
       "publishing.export#leftovers"
     ],
     "site-untouched": [
-      "importing.review#home",
       "importing.wordpress#existing-project",
+      "importing.review#home",
       "importing.wordpress-checks#not-covered",
       "start.projects#zip-refused"
     ],
     "where-to-download": [
       "importing.wordpress-content#post-types",
       "content.source-reference#wordpress",
+      "importing.wordpress#existing-project",
       "importing.wordpress-checks#check-by-hand",
       "importing.wordpress-checks#old-addresses",
       "importing.wordpress-content#shortcodes",
       "importing.wordpress-content#custom-fields",
       "importing.review#errors",
       "importing.other-sites#squarespace",
-      "importing.review#pictures",
-      "sample.posts#imported"
+      "importing.review#pictures"
     ],
     "check-first": [
       "editing.links#redirects",
@@ -250,8 +250,8 @@
       "ai.branches-and-variations#current-branch",
       "ai.branches-and-variations#stage",
       "ai.branches-and-variations#promote",
-      "design.layers#fold",
       "publishing.git#ahead",
+      "design.layers#fold",
       "ai.branches-and-variations#branch-point",
       "ai.commands#slash"
     ],
@@ -313,16 +313,16 @@
       "history.versions#compare"
     ],
     "slash-new": [
+      "editing.pages#new",
+      "history.versions#new-chat",
+      "ai.models#default-model",
+      "importing.wordpress#new-project",
       "ai.chat#send",
       "ai.dictation#voice-commands",
-      "ai.models#default-model",
       "ai.privacy-and-cost#alt-text",
       "components.create#blank",
       "components.foundation#page-layouts",
-      "content.authors#default-author",
-      "content.source-reference#feed",
-      "design.insert#place",
-      "design.insert#sample-words"
+      "content.authors#default-author"
     ],
     "restore-and-chat": [
       "history.versions#saved-versions"
@@ -362,8 +362,8 @@
       "media.stock-photos#search",
       "start.command-menu#commands",
       "start.glossary#content-words",
-      "content.publish-entries#make-ready",
       "editing.pictures",
+      "content.publish-entries#make-ready",
       "health.checks-content#media"
     ],
     "new-laptop": [
@@ -416,7 +416,7 @@
       "start.command-menu#commands",
       "start.command-menu#project-commands",
       "start.workspace#missing-panel",
-      "ai.questions-and-approvals#permissions"
+      "together.client-review#missing"
     ],
     "publish-and-domain": [
       "publishing.domains",
@@ -504,12 +504,12 @@
       "content.sanity#publish"
     ],
     "google-result": [
-      "design.text#paste",
       "seo.pages-and-entries#hide",
+      "design.text#paste",
       "sample.search-engines#title-description",
       "seo.crawlers-and-ai#verification",
-      "content.writing#paste",
       "seo.overview#submit-sitemap",
+      "content.writing#paste",
       "site.integration-services#google",
       "site.visibility-and-passwords#noindex",
       "seo.pages-and-entries",
@@ -521,11 +521,11 @@
       "publishing.domains#www",
       "sample.publishing#domain",
       "publishing.domains#add",
-      "ai.privacy-and-cost#what-is-sent",
-      "editing.collections#create",
       "media.hosts",
       "media.hosts#connect",
-      "media.hosts#s3"
+      "media.hosts#s3",
+      "media.hosts#manage",
+      "media.hosts#disconnect"
     ],
     "landing-page": [
       "code.components#slots",
@@ -579,14 +579,14 @@
     "wix-site": [
       "importing.other-sites#framer",
       "importing.other-sites",
-      "components.share#styles",
       "importing.wordpress#new-project",
-      "components.share#import",
+      "importing.wordpress#existing-project",
+      "components.share#styles",
       "importing.other-sites#refused",
-      "importing.review#errors",
-      "start.command-menu#import-commands",
       "styles.tokens#import",
-      "importing.markdown"
+      "components.share#import",
+      "importing.review#errors",
+      "start.command-menu#import-commands"
     ],
     "appointments": [],
     "visitors-yesterday": [

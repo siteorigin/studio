@@ -36,12 +36,12 @@ Recorded on 2026-12-24, for held-out questions, over the 190 articles Help has s
 
 | Measure                                        |          Keyword |            Hybrid |
 | ---------------------------------------------- | ---------------: | ----------------: |
-| Correct section in the first ten               | 18 of 34 (52.9%) |  28 of 34 (82.4%) |
-| Everything needed in the first ten             | 18 of 34 (52.9%) |  28 of 34 (82.4%) |
-| First correct section in first place           | 12 of 34 (35.3%) |  14 of 34 (41.2%) |
+| Correct section in the first ten               | 19 of 34 (55.9%) |  28 of 34 (82.4%) |
+| Everything needed in the first ten             | 19 of 34 (55.9%) |  28 of 34 (82.4%) |
+| First correct section in first place           | 13 of 34 (38.2%) |  15 of 34 (44.1%) |
 | First correct section in second or third place |   3 of 34 (8.8%) |   7 of 34 (20.6%) |
-| First correct section lower down               |   3 of 34 (8.8%) |   7 of 34 (20.6%) |
-| WordPress                                      |  7 of 15 (46.7%) | 15 of 15 (100.0%) |
+| First correct section lower down               |   3 of 34 (8.8%) |   6 of 34 (17.6%) |
+| WordPress                                      |  8 of 15 (53.3%) | 15 of 15 (100.0%) |
 | History                                        |   3 of 7 (42.9%) |    4 of 7 (57.1%) |
 | Other                                          |  8 of 12 (66.7%) |   9 of 12 (75.0%) |
 | Unsupported questions that found something     |   5 of 8 (62.5%) |    5 of 8 (62.5%) |
@@ -64,9 +64,9 @@ Most keyword misses are whole sentences: unless a question is exactly a heading,
 
 - **One good answer first.** Since 2026-12-24, nothing found by meaning is shown unless at least one section has half of the query's weight, a quarter by how much the section is about it, and a second word that counts for at least 45% of the first. With 1,651 sections, some section shares a third of almost any question by chance, and "who won the football last night" had started to find articles.
 
-The section limits were chosen on the tuning questions alone. Over the extended manual, hybrid finds 14 of those 25 against keyword's 9, and something for 4 of the 9 unsupported ones against 2.
+The section limits were chosen on the tuning questions alone. Over the extended manual, hybrid finds 15 of those 25 against keyword's 10, and something for 4 of the 9 unsupported ones against 2.
 
-The rule for one good answer was chosen on the tuning questions too, and on half of 269 plain questions written for the coverage review, one for each thing a person can do in Studio. It cost one held-out question that was found before. The held-out questions were asked several times while it was being settled, so they are a weaker measure of this rule than of the others. Four other ideas were tried and left out because they gained little on the questions they weren't chosen on, or broke a question that must pass: lifting an article's best section when its opening matches, counting an article's title and aliases for each of its sections, giving partial matches a place in the keyword ranking, and counting common words less.
+The rule for one good answer was chosen on the tuning questions too, and on half of 269 plain questions written for the coverage review, one for each thing a person can do in Studio. It cost one held-out question that was found before. The held-out questions were asked several times while it was being settled, so they are a weaker measure of this rule than of the others. Sections with one keyword score, of which a common word has dozens, are listed with those of articles about it first; before that they came in the order they are read in. Four other ideas were tried and left out because they gained little on the questions they weren't chosen on, or broke a question that must pass: lifting an article's best section when its opening matches, counting an article's title and aliases for each of its sections, giving partial matches a place in the keyword ranking, and counting common words less.
 
 The rest of this section describes the first two versions, measured on 2026-12-14 over the ten published sections Help had then.
 

@@ -25,7 +25,7 @@ Under **The old site's settings**, the review offers the tagline and language th
 
 Nothing is added until you confirm the review.
 
-## Import into this project {#existing-project}
+## Import a WordPress site into this project {#existing-project}
 
 <!-- destination: import.wordpress -->
 
