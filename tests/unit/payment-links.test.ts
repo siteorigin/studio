@@ -21,7 +21,7 @@ import { unlinkedButtons } from '@generator/checks';
 import { resolveLink } from '@generator/resolve';
 import { normalizeLink, normalizeRichText } from '@engine/values';
 import { checkPaymentLink, paymentLinkCaution, paymentLinkProblem, providerList } from '@shared/payment-links';
-import { publishChecksText } from '@shared/export-summary';
+import { publishChecksSummary } from '@shared/export-summary';
 import { isRuleOff } from '@shared/health-rules';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the renderer's readiness is loaded untyped, as other node tests load it, so its DOM types stay out of this project. */
@@ -757,7 +757,7 @@ describe('payment links before publishing', () => {
       kind: 'review'
     });
     expect(
-      publishChecksText({
+      publishChecksSummary({
         forms: 0,
         sampleContacts: [],
         search: false,
@@ -770,8 +770,8 @@ describe('payment links before publishing', () => {
         seo: 0,
         other: 0,
         samples: 0
-      }).lead
-    ).toBe('2 payment links have no real checkout yet.');
+      })
+    ).toEqual({ review: 1, optional: 0, advisory: true });
     // A project that turned the check off hears nothing of it there.
     const off = { ...placeholder, manifest: { ...placeholder.manifest, healthRules: { [PAYMENT_LINK_CODE]: 'off' } } } as ProjectState;
     expect(isRuleOff(off.manifest, PAYMENT_LINK_CODE)).toBe(true);

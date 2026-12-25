@@ -12,7 +12,7 @@ import { applyOperations } from '@pipeline/apply';
 import { LOCAL_URL_CODE, blocksSaving, stopsExportOnly, validateState } from '@pipeline/validate';
 import { localAddressIn } from '@shared/local-address';
 import { destinationForDiagnostic } from '../../src/renderer/src/lib/destinations';
-import { publishChecksText } from '@shared/export-summary';
+import { publishChecksSummary } from '@shared/export-summary';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the renderer's store is loaded untyped, as other node tests load it, so its DOM types stay out of this project. */
 const load = (path: string): Promise<any> => import(/* @vite-ignore */ path);
@@ -276,7 +276,7 @@ describe('code component properties with a local address', () => {
         .some((x) => x.at === 'local-urls')
     ).toBe(false);
     expect(
-      publishChecksText({
+      publishChecksSummary({
         forms: 0,
         sampleContacts: [],
         search: false,
@@ -289,10 +289,10 @@ describe('code component properties with a local address', () => {
         seo: 0,
         other: 0,
         samples: 0
-      }).lead
-    ).toBe('1 code component setting uses a local address visitors can’t reach.');
+      })
+    ).toEqual({ review: 1, optional: 0, advisory: true });
     expect(
-      publishChecksText({
+      publishChecksSummary({
         forms: 0,
         sampleContacts: [],
         search: false,
@@ -305,7 +305,7 @@ describe('code component properties with a local address', () => {
         seo: 0,
         other: 0,
         samples: 0
-      }).lead
-    ).toBe('2 code component settings use local addresses visitors can’t reach.');
+      })
+    ).toEqual({ review: 1, optional: 0, advisory: true });
   });
 });
