@@ -118,6 +118,10 @@ try {
     assert.equal(await placesIn(/footer/i).count(), 2, 'the shared footer’s places');
   });
   assert.equal(await find.getByRole('button', { name: /^Open\b/ }).count(), 5, 'each place has its way there');
+  const ways = await find
+    .getByRole('button', { name: /^Open\b/ })
+    .evaluateAll((els) => els.map((el) => el.getAttribute('aria-label') ?? ''));
+  assert.equal(new Set(ways).size, 5, `each way names its own field: ${ways.join(' | ')}`);
   await placesIn(/^Contact,/)
     .filter({ hasText: 'Action link' })
     .getByRole('button', { name: /^Open\b/ })
@@ -139,14 +143,19 @@ try {
   await openSamples();
   await email.getByRole('button', { name: /^Replace .+…$/ }).click();
   await replaceAll('studio@kloof.example', 5);
-  await openExport();
+  // Closing Find goes back to the Publish dialog, at the details still to review (#7065).
+  await exportDialog.waitFor();
+  await phone.waitFor();
+  await eventually(async () =>
+    assert.equal(await phone.evaluate((el) => el.contains(document.activeElement)), true, 'focus is on the detail still left')
+  );
   assert.equal(await email.count(), 0, 'the email is no longer reviewed');
   await closeDialog(exportDialog);
 
   step('Get started leads to the detail still left, and ticks its step once that is replaced (#6855)');
   await win.evaluate(() => document.querySelector('.rail [aria-label="Pages"][aria-pressed="false"]')?.click());
   const started = win.locator('.get-started-toggle');
-  // Exported, with the number still the starter's: the list stays open for it.
+  // Exported, with the number still the theme's: the list stays open for it.
   await eventually(async () => assert.match(await started.innerText(), /1 of\s*\/?5/));
   assert.equal(await started.getAttribute('aria-expanded'), 'true', 'the list is open while a detail is left');
   await win.getByRole('button', { name: 'Add your contact details' }).click();
@@ -157,6 +166,9 @@ try {
   assert.equal(await remaining.evaluate((el) => el.contains(document.activeElement)), true, 'focus is on the detail');
   await remaining.getByRole('button', { name: /^Replace .+…$/ }).click();
   await replaceAll('+27 21 555 0199', 4);
+  // Closing Find goes back to Project health, which it was opened from.
+  await health.waitFor();
+  await closeDialog(health);
   await eventually(async () => assert.match(await started.innerText(), /2 of\s*\/?5/, 'the step is ticked'));
 
   step('a kept detail can be put back under review, and kept again');
@@ -240,6 +252,17 @@ try {
       'the Email field, the first empty, is focused'
     )
   );
+  await win.keyboard.type('studio@kloof.example');
+  await win.keyboard.press('Tab');
+  await eventually(async () => assert.equal((await snapshot()).state.site.identity?.email, 'studio@kloof.example'));
+  await openExport();
+  await openSamples();
+  await phone.waitFor();
+  assert.equal(await email.count(), 0, 'the email is no longer reviewed');
+  await closeDialog(exportDialog);
+  // Undone, and the telephone given instead: the email is the one left to review from here.
+  assert.equal((await win.evaluate(() => window.builder.project.undo())).ok, true);
+  await eventually(async () => assert.equal((await snapshot()).state.site.identity?.email, undefined));
   await win.locator('#site-identity-telephone').fill('+27 21 555 0199');
   await win.keyboard.press('Tab');
   await eventually(async () => assert.equal((await snapshot()).state.site.identity?.telephone, '+27 21 555 0199'));
@@ -280,8 +303,7 @@ try {
   await removeDetails.click();
   await removed.waitFor({ timeout: 10000 });
   await closeDialog(find);
-  await openExport();
-  await openSamples();
+  await exportDialog.waitFor();
   await email.waitFor();
   assert.equal(await address.count(), 0, 'the address is no longer reviewed');
   const withoutAddress = readFileSync(join(await exportWebsite('business-no-address'), 'contact', 'index.html'), 'utf8');
@@ -449,7 +471,7 @@ try {
 
   step('Browse all sections opens Insert, and the first section placed takes the note’s place');
   await card.getByRole('button', { name: 'Browse all sections' }).click();
-  const search = win.locator('.side-panel-view:not([hidden])').getByRole('combobox', { name: 'Search items to add' });
+  const search = win.locator('.side-panel-view:not([hidden])').getByRole('combobox', { name: 'Search sections and elements' });
   const searching = () =>
     eventually(async () => assert.equal(await search.evaluate((el) => el === document.activeElement), true, 'focus is in Insert’s search'));
   await searching();

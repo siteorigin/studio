@@ -2001,8 +2001,35 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
       'Keep'
     ]);
     expect((await email.locator('.export-review-what').innerText()).replace(/\s+/g, ' ')).toBe('Email hello@example.com 5 places');
+    await email.getByRole('button', { name: 'Replace on pages…, hello@example.com', exact: true }).click();
+    await expect
+      .poll(() => page.evaluate('window.__modal'))
+      .toEqual({ kind: 'find', query: 'hello@example.com', sample: 'email', replace: true, back: 'files' });
+
+    // Held by Published by alone: nothing on pages to replace, and its own button goes there.
+    const only = JSON.parse(JSON.stringify(state).replaceAll('hello@example.com', 'studio@example.org')) as ProjectState;
+    only.site.identity = { email: 'hello@example.com' };
+    await open(1480, 920, { quiet: true, state: only });
+    await openChecks(page);
+    const held = page.getByTestId('export-sample-email');
+    expect(await held.locator('.export-review-actions button').allInnerTexts()).toEqual(['Go to Published by', 'Keep']);
+    expect((await held.locator('.export-review-what').innerText()).replace(/\s+/g, ' ').trim()).toBe('Email hello@example.com');
+    await held.getByRole('button', { name: 'Go to Published by, hello@example.com', exact: true }).click();
+    await expect.poll(() => page.evaluate('[window.__modal, window.__store.getState().leftTab]')).toEqual([null, 'site']);
   });
 
+  it('keeps all three choices of a detail inside the list at the narrowest width (#7065)', async () => {
+    const state = createStarterState('business', 'Test Studio', false);
+    state.site.identity = { email: 'hello@example.com' };
+    await open(320, 800, { quiet: true, state });
+    await openChecks(page);
+    const over = await page.evaluate<number>(
+      `(() => { const li = document.querySelector('[data-testid="export-sample-email"]'); return Math.max(...[...li.querySelectorAll('button')].map((b) => b.getBoundingClientRect().right)) - li.getBoundingClientRect().right; })()`
+    );
+    expect(over).toBeLessThanOrEqual(0.5);
+  });
+
+  type Edges = Record<'top' | 'bottom' | 'left' | 'right', number>;
   it('wraps a sample detail’s choices under it, and breaks a long one, in a narrow window (#7065)', async () => {
     const state = createStarterState('business', 'Test Studio', false);
     const long = `${'reservations'.repeat(6)}@example.org`;
@@ -2019,15 +2046,21 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     await row.scrollIntoViewIfNeeded();
     const box = await row.evaluate((li) => {
       const at = (q: string) => {
-        const { top, bottom, left, right } = (li as unknown as { querySelector(q: string): { getBoundingClientRect(): DOMRect } })
+        const { top, bottom, left, right } = (li as unknown as { querySelector(q: string): { getBoundingClientRect(): Edges } })
           .querySelector(q)
           .getBoundingClientRect();
         return { top, bottom, left, right };
       };
-      const own = (li as unknown as { getBoundingClientRect(): DOMRect }).getBoundingClientRect();
+      const own = (li as unknown as { getBoundingClientRect(): Edges }).getBoundingClientRect();
       return { what: at('.export-sample-value'), act: at('.export-review-actions'), right: own.right };
     });
     expect(box.act.top).toBeGreaterThanOrEqual(box.what.bottom);
+    // The words themselves break, not only the box they are in.
+    expect(
+      await row
+        .locator('.export-sample-value strong')
+        .evaluate((el) => (el as unknown as { getClientRects(): { length: number } }).getClientRects().length)
+    ).toBeGreaterThan(1);
     expect(box.what.right).toBeLessThanOrEqual(box.right + 0.5);
     expect(box.act.right).toBeLessThanOrEqual(box.right + 0.5);
   });
@@ -2074,6 +2107,21 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     const [, , optional] = await heads();
     const said = (optional.line!.match(/\d+/g) ?? []).reduce((n, d) => n + Number(d), 0);
     expect(optional.title).toBe(`Optional, ${said}`);
+    // The way on sits on its title's line, at the list's far edge.
+    expect(
+      await page.evaluate(
+        `[...document.querySelectorAll('.publish-checks-body .export-section-title')].filter((t) => t.querySelector('.link-btn')).map((t) => { const [h, a, own] = [t.querySelector('h3'), t.querySelector('.link-btn'), t].map((e) => e.getBoundingClientRect()); return Math.abs(h.top + h.height / 2 - a.top - a.height / 2) < 4 && Math.abs(own.right - a.right) < 1; })`
+      )
+    ).toEqual([true, true, true]);
+    // And the files' own note beside them: a Public URL not set counts as one more.
+    const noUrl = createStarterState('business', 'Test Studio', false);
+    await open(1480, 920, { quiet: true, state: noUrl });
+    await openChecks(page);
+    const bare = Number((await heads()).find((h) => h.title.startsWith('Optional'))!.title.match(/\d+/)![0]);
+    await open(1480, 920, { quiet: true, state: withPublicUrl(noUrl) });
+    await openChecks(page);
+    const set = Number((await heads()).find((h) => h.title.startsWith('Optional'))?.title.match(/\d+/)?.[0] ?? 0);
+    expect(bare).toBe(set + 1);
     // Its links are the app's own link, in the accent's ink.
     expect(
       await page.evaluate(
@@ -2552,10 +2600,22 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
   it('moves focus to Stop keeping them once the last sample detail is kept (#1288)', async () => {
     await open(1100, 700);
     await openChecks(page);
-    for (let left = await page.locator('.export-review-keep').count(); left > 0; left--) {
-      await page.locator('.export-review-keep').first().focus();
-      await page.keyboard.press('Enter');
-      await expect.poll(() => page.locator('.export-review-keep').count()).toBe(left - 1);
+    const keeps = page.locator('.export-review-keep');
+    const onRow = () =>
+      page.evaluate<string | null>(`document.activeElement?.closest('.export-samples-list > li')?.getAttribute('data-testid') ?? null`);
+    await keeps.first().focus();
+    for (let left = await keeps.count(); left > 0; left--) {
+      // Held down, it keeps the one it was pressed on: focus moves to the next row, whose choices ignore the held key.
+      await page.keyboard.down('Enter');
+      await expect.poll(() => keeps.count()).toBe(left - 1);
+      if (left > 1) {
+        await expect.poll(onRow).toBe(await page.locator('.export-samples-list > li').first().getAttribute('data-testid'));
+        await page.keyboard.down('Enter');
+        expect(await keeps.count()).toBe(left - 1);
+        expect(await page.evaluate('window.__modal?.kind ?? null')).not.toBe('find');
+      }
+      await page.keyboard.up('Enter');
+      if (left > 1) await keeps.first().focus();
     }
     expect(await page.getByTestId('export-visitor-review').count()).toBe(0);
     await expect.poll(() => page.evaluate<string>(`document.activeElement?.textContent?.trim() ?? ''`)).toBe('Stop keeping them');

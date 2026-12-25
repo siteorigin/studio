@@ -289,7 +289,7 @@ function SampleActions({
       {g.matches.length > 0 && (
         <button
           className="btn btn-sm"
-          aria-label={readOnly ? `Find ${g.value} on pages…` : `Replace ${g.value}${g.identity ? ' on pages' : ''}…`}
+          aria-label={readOnly ? `Find on pages…, ${g.value}` : g.identity ? `Replace on pages…, ${g.value}` : `Replace ${g.value}…`}
           onClick={() =>
             setState({ modal: { kind: 'find', query: g.value, sample: g.key, back: 'contacts', ...(readOnly ? {} : { replace: true }) } })
           }
@@ -332,9 +332,9 @@ function SampleActions({
 function addOwnDetails(list: readonly Diagnostic[], state: ProjectState, role: GuestRole | null) {
   const listed = new Set(list.map(sampleKeyOf).filter(Boolean));
   if (!listed.size || !reachable({ kind: 'site', field: 'identity' } as const, role, state)) return undefined;
-  const unset = sampleGroups(state).find((g) => g.unset && listed.has(g.key))?.unset;
-  return unset ? (
-    <button type="button" className="link-btn" onClick={() => openPublisherField(unset)}>
+  const g = sampleGroups(state).find((x) => x.unset && listed.has(x.key));
+  return g ? (
+    <button type="button" className="link-btn" data-own-detail={g.key} onClick={() => openPublisherField(g.unset!)}>
       {ADD_IN_SITE_SETTINGS}
     </button>
   ) : undefined;
@@ -689,7 +689,11 @@ export function HealthModal() {
       const t = e.target instanceof Element ? e.target : null;
       // A row's own actions, and the ways to each page a repeated finding is on (`.health-places`, Search & AI's pages).
       const action = t?.closest('.health-row button:not(.health-rule-menu):not(.link-btn)');
-      const row = action?.closest<HTMLElement>('.health-row');
+      // The way to add a contact detail of the site's own, over its group, is about that detail's row.
+      const own = t?.closest<HTMLElement>('[data-own-detail]');
+      const row = own
+        ? own.closest('[data-group]')?.querySelector<HTMLElement>(`[data-item="${CSS.escape(`contact:${own.dataset.ownDetail}`)}"]`)
+        : action?.closest<HTMLElement>('.health-row');
       const group = row?.closest<HTMLElement>('[data-group]');
       lastAt.current =
         row && group?.dataset.group

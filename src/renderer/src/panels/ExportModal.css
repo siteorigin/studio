@@ -1990,6 +1990,7 @@
     margin-inline-start: 4px;
   }
   .export-review.is-flat .export-samples-list .export-review-actions {
+    max-width: 100%;
     flex-wrap: wrap;
     gap: 6px;
   }

@@ -45,6 +45,7 @@ const ENTRY = [
   'window.__opened = () => ((s) => [s.post, s.postReveal?.text?.words, s.sampleReview?.at?.area])(useStore.getState());',
   'window.__where = () => [useStore.getState().modal, useStore.getState().leftTab];',
   'window.__review = () => useStore.getState().sampleReview;',
+  'window.__resume = () => useStore.getState().healthResume;',
   // Project health closed and opened again at its sample content.
   "window.__reopen = () => { visit++; flushSync(() => useStore.setState({ modal: { kind: 'health', section: 'samples' } })); };"
 ].join('\n');
@@ -604,6 +605,13 @@ describe.skipIf(!browserInstalled)('sample content in Project health (#1640)', {
     await own.click();
     expect(await page.evaluate('window.__where()')).toEqual([null, 'site']);
     await expect.poll(() => page.evaluate('document.activeElement?.id')).toBe('site-identity-telephone');
+    // Its row is where the author was: reopened, the dialog can carry on there.
+    await page.evaluate('window.__reopen()');
+    expect(await page.evaluate('window.__resume()')).toMatchObject({
+      group: 'review',
+      index: 1,
+      text: expect.stringContaining('+1 555 0134')
+    });
   });
 
   it('opens a large file’s asset from its warning (#2173)', async () => {
@@ -949,6 +957,13 @@ describe.skipIf(!browserInstalled)('sample content in Project health (#1640)', {
 
   it('offers no keeping in a project open read-only', async () => {
     await open(true);
+    // A contact detail is only found on the pages there: neither replaced nor kept (#7065).
+    expect(await Promise.all((await review().all()).map((r) => actions(r).allTextContents()))).toEqual([
+      ['Find on pages…'],
+      ['Find on pages…'],
+      ['Find on pages…']
+    ]);
+    expect(await review().first().getByRole('button', { name: 'Find on pages…, hello@example.com', exact: true }).count()).toBe(1);
     await toggle('Home page').click();
     await expect.poll(() => items().count()).toBeGreaterThan(0);
     expect(await panel().locator('.sample-keep').count()).toBe(0);

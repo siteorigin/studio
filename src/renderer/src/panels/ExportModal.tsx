@@ -574,8 +574,9 @@ function VisitorReview({
             ),
             settle(
               () =>
-                usable(`.export-samples-list > [data-testid="export-sample-${kept[0].key}"] .export-review-actions .btn`)[0] ??
-                usable('.export-samples-list .btn')[0]
+                usable(
+                  `.export-samples-list > [data-testid="${CSS.escape(`export-sample-${kept[0].key}`)}"] .export-review-actions .btn`
+                )[0] ?? usable('.export-samples-list .btn')[0]
             )
           )}
           {...ignoreHeldKey}
@@ -775,7 +776,7 @@ function VisitorReview({
                       <button
                         className="btn btn-sm"
                         disabled={disabled}
-                        aria-label={`Replace ${g.value}${g.identity ? ' on pages' : ''}…`}
+                        aria-label={g.identity ? `Replace on pages…, ${g.value}` : `Replace ${g.value}…`}
                         onClick={() => setState({ modal: { kind: 'find', query: g.value, sample: g.key, replace: true, back: tab } })}
                         {...ignoreHeldKey}
                       >
@@ -946,7 +947,8 @@ function ReviewNotes({
   noteTestId,
   disabled,
   flat = false,
-  quiet = false
+  quiet = false,
+  count = notes.length > 1 ? notes.length : 0
 }: {
   notes: ExportNote[];
   /** The section's heading. */ heading: string;
@@ -955,6 +957,7 @@ function ReviewNotes({
   disabled: boolean;
   /** Inside the Before you publish fold, as one of its rows. */ flat?: boolean;
   /** Not something visitors would meet, as the fold's summary counts it: no warning's mark. */ quiet?: boolean;
+  /** Its badge: none for a heading that says there is one. */ count?: number;
 }) {
   const baseId = useId();
   if (!notes.length) return null;
@@ -965,13 +968,7 @@ function ReviewNotes({
       aria-labelledby={`${baseId}-head`}
     >
       {/* A quiet note sits under the fold's Optional heading, a level below it. */}
-      <SectionHead
-        id={`${baseId}-head`}
-        as={quiet ? 'h4' : 'h3'}
-        warn={!quiet}
-        title={heading}
-        count={notes.length > 1 ? notes.length : 0}
-      />
+      <SectionHead id={`${baseId}-head`} as={quiet ? 'h4' : 'h3'} warn={!quiet} title={heading} count={count} />
       <ul className="export-review-list">
         {notes.map((n, i) => (
           <li
@@ -3746,6 +3743,7 @@ export function ExportModal() {
                 <ReviewNotes
                   notes={protectedPageNotes}
                   heading="Password protected pages"
+                  count={protectedPageNotes.length}
                   testId="export-protected-review"
                   noteTestId="export-protected-note"
                   disabled={locked}
