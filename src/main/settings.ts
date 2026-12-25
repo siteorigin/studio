@@ -82,6 +82,7 @@ const DEFAULTS: SettingsFile = {
     developerMode: false,
     externalEditor: { kind: 'system' },
     gitSnapshots: false,
+    agentAccess: false,
     liveRelayUrl: null,
     shortcuts: DEFAULT_SHORTCUTS,
     dictation: DEFAULT_DICTATION_SETTINGS,
@@ -284,6 +285,8 @@ export async function loadSettings(): Promise<SettingsFile> {
     if (typeof cache.settings.liveRelayUrl !== 'string' || !cache.settings.liveRelayUrl.trim()) cache.settings.liveRelayUrl = null;
     // Only a hand-edited true turns Git snapshots on: anything else is the default, off.
     cache.settings.gitSnapshots = cache.settings.gitSnapshots === true;
+    // Nor does anything else let agents connect.
+    cache.settings.agentAccess = cache.settings.agentAccess === true;
     // An editor that is not a usable choice is the system's default.
     cache.settings.externalEditor = storedEditor(cache.settings.externalEditor);
     // A language the editor isn't shown in (hand-edited, or one no longer shipped) is this computer's.
@@ -381,6 +384,7 @@ export function settingsPatch(raw: unknown): SettingsPatch {
   take(raw, patch, 'language', isEditorLanguage);
   take(raw, patch, 'developerMode', bool);
   take(raw, patch, 'gitSnapshots', bool);
+  take(raw, patch, 'agentAccess', bool);
   take(raw, patch, 'liveRelayUrl', any);
   take(raw, patch, 'externalEditor', any);
   if (isRecord(raw.shortcuts)) {
@@ -476,6 +480,10 @@ export async function updateSettings(raw: SettingsPatch): Promise<AppSettings> {
   // Git snapshots are on or off: any other value is refused, keeping the one in use.
   if ('gitSnapshots' in patch && typeof patch.gitSnapshots !== 'boolean') {
     const { gitSnapshots: _refused, ...rest } = patch;
+    patch = rest;
+  }
+  if ('agentAccess' in patch && typeof patch.agentAccess !== 'boolean') {
+    const { agentAccess: _refused, ...rest } = patch;
     patch = rest;
   }
   // The editor goes back to the system's default this way; an application is chosen only through setExternalEditor,

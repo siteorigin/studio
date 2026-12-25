@@ -1,0 +1,149 @@
+/**
+ * The agent gateway's catalogue (src/main/agent-gateway): everything the app can do is offered to a connected agent or
+ * left out for a reason, each operation says enough to be chosen and called, and ordinary words find it.
+ */
+import { describe, expect, it } from 'vitest';
+import { TOOL_ARGS, type ToolName } from '@agent/tool-args';
+import { IPC, type IpcChannel } from '@shared/ipc-contract';
+import { OPERATION_SCHEMAS } from '@shared/ops';
+import { AREAS, jsonSchema } from '../../src/main/agent-gateway/catalogue';
+import { Discovery } from '../../src/main/agent-gateway/discovery';
+import { agentToolEntries, TOOLS_LEFT_OUT } from '../../src/main/agent-gateway/agent-tools';
+import { operationEntries, OPERATIONS_LEFT_OUT } from '../../src/main/agent-gateway/edit-operations';
+import { makeCatalogue } from '../../src/main/agent-gateway/gateway';
+import { CHANNELS_LEFT_OUT, REQUESTS } from '../../src/main/agent-gateway/studio-requests';
+import { INSTRUCTIONS, SURFACE } from '../../src/main/agent-gateway/surface';
+
+const catalogue = makeCatalogue();
+const entries = catalogue.all();
+
+describe('coverage', () => {
+  it('offers every assistant tool or says why not, never both', () => {
+    const offered = new Set<string>(agentToolEntries().map((e) => e.tool));
+    for (const tool of Object.keys(TOOL_ARGS) as ToolName[])
+      expect([tool, offered.has(tool), Object.hasOwn(TOOLS_LEFT_OUT, tool)]).toEqual([tool, offered.has(tool), !offered.has(tool)]);
+    for (const tool of Object.keys(TOOLS_LEFT_OUT)) expect(Object.keys(TOOL_ARGS)).toContain(tool);
+  });
+
+  it('offers every edit operation or says why not', () => {
+    const offered = new Set<string>(operationEntries().map((e) => e.type));
+    expect(Object.keys(OPERATION_SCHEMAS).filter((t) => offered.has(t) === OPERATIONS_LEFT_OUT.has(t))).toEqual([]);
+  });
+
+  it('uses every request the editor makes or says why not, and names none that is gone', () => {
+    const used = new Set<string>(REQUESTS.flatMap((r) => r.channels));
+    const reason = (channel: string) =>
+      Object.keys(CHANNELS_LEFT_OUT).some((k) => (k.endsWith('*') ? channel.startsWith(k.slice(0, -1)) : k === channel));
+    const channels = Object.keys(IPC) as IpcChannel[];
+    expect(channels.filter((c) => !used.has(c) && !reason(c))).toEqual([]);
+    // One left out by name is not also offered, and names a channel there is.
+    expect(Object.keys(CHANNELS_LEFT_OUT).filter((k) => !k.endsWith('*') && (used.has(k) || !Object.hasOwn(IPC, k)))).toEqual([]);
+    expect(Object.keys(CHANNELS_LEFT_OUT).filter((k) => k.endsWith('*') && !channels.some((c) => c.startsWith(k.slice(0, -1))))).toEqual(
+      []
+    );
+  });
+
+  it('leaves out what takes a credential', () => {
+    const used = new Set<string>(REQUESTS.flatMap((r) => r.channels));
+    for (const c of [
+      'ai:setKey',
+      'figma:setToken',
+      'project:hostingConnect',
+      'project:gitRemoteConnect',
+      'project:setSourceSecret',
+      'project:hostingSetEnv'
+    ])
+      expect(used.has(c)).toBe(false);
+  });
+});
+
+describe('contracts', () => {
+  it('describes every operation with an input an agent can be sent', () => {
+    for (const e of entries) {
+      const d = catalogue.describe(e.id)!;
+      expect(d.description.length, e.id).toBeGreaterThan(10);
+      expect(AREAS, e.id).toContain(e.area);
+      expect(JSON.stringify(d.input), e.id).toMatch(/"(type|anyOf|oneOf)"/);
+    }
+  });
+
+  it('keeps each summary short enough for a list', () => {
+    expect(entries.filter((e) => e.summary.length > 420).map((e) => [e.id, e.summary.length])).toEqual([]);
+  });
+
+  it('keeps what an agent reads small: eight tools, and each operation’s input', () => {
+    const size = (v: unknown) => JSON.stringify(v).length;
+    const surface = Object.values(SURFACE).map((t) => [t.description, jsonSchema(t.schema)]);
+    expect(surface).toHaveLength(8);
+    expect(size([INSTRUCTIONS, surface])).toBeLessThan(10_000);
+    const big = entries.map((e) => [e.id, size(catalogue.describe(e.id))] as const).filter(([, n]) => n > 20_000);
+    // A whole component and every site setting: what they take is what they are.
+    expect(big.map(([id]) => id).sort()).toEqual(['site.update', 'upsert_managed_component']);
+    expect(Math.max(...big.map(([, n]) => n))).toBeLessThan(50_000);
+  });
+
+  it('takes a target’s part once, and says a key that isn’t one', () => {
+    const style = catalogue.get('style_element')!.schema;
+    const styles = [{ property: 'columns', value: 1 }];
+    const target = { pageId: 'p', nodeId: 'n', partId: 'grid' };
+    expect(style.safeParse({ target, scope: 'phone', styles }).error?.issues).toBeUndefined();
+    expect(style.safeParse({ target, scope: 'phone', styles, partId: 'grid' }).success).toBe(false);
+  });
+
+  it('relates only operations there are', () => {
+    const known = new Set([...entries.map((e) => e.id), ...Object.keys(SURFACE)]);
+    expect(entries.flatMap((e) => (e.related ?? []).filter((r) => !known.has(r)).map((r) => `${e.id} → ${r}`))).toEqual([]);
+  });
+
+  it('never asks an agent for the revision the gateway binds itself', () => {
+    for (const e of agentToolEntries().filter((t) => t.effect === 'edit'))
+      expect(JSON.stringify(catalogue.describe(e.id)!.input), e.id).not.toContain('"expectedRevision"');
+  });
+
+  it('asks before anything public or irreversible', () => {
+    for (const id of ['publish_website', 'push_to_git', 'roll_back_publish', 'delete_version', 'apply_package_change', 'add_domain'])
+      expect(catalogue.get(id)!.summary, id).toMatch(/user is asked first/);
+  });
+});
+
+describe('finding an operation', () => {
+  const discovery = new Discovery(entries);
+  const top = (query: string, n = 3) => discovery.search(query, { limit: n }).map((f) => f.id);
+
+  it.each([
+    ['stack the cards on phones', 'style_element'],
+    ['fix a typo in a heading', 'set_text'],
+    ['change the footer', 'set_content'],
+    ['add a blog post', 'upsert_collection_entry'],
+    ['go live', 'publish_website'],
+    ['undo my last change', 'undo'],
+    ['upload a photo', 'import_files'],
+    ['delete a page', 'delete_page'],
+    ['change brand colors', 'update_site_brand'],
+    ['is the site ready to launch', 'check_launch'],
+    ['make a new website', 'create_project'],
+    ['replace a phone number everywhere', 'replace_site_text'],
+    ['turn on dark mode', 'token.setColorScheme'],
+    ['add a section to the homepage', 'upsert_page_with_sections'],
+    ['install an npm package', 'review_package_change'],
+    ['redirect an old url', 'manage_redirects'],
+    ['save a backup', 'save_version'],
+    ['import from wordpress', 'review_content_import'],
+    ['reorder pages', 'manage_pages'],
+    ['add a contact form', 'upsert_page_with_sections'],
+    ['hide on mobile', 'style_element']
+  ])('%s → %s', (query, id) => {
+    expect(top(query)).toContain(id);
+  });
+
+  it('puts an exact ID first, filters, and finds nothing for nonsense', () => {
+    expect(top('node.setStyle', 1)).toEqual(['node.setStyle']);
+    const reads = discovery.search('page', { effect: 'read', limit: 40 });
+    expect(reads.map((f) => f.id)).toContain('read_page');
+    expect(reads.every((f) => f.effect === 'read')).toBe(true);
+    const pages = discovery.search('redirect', { area: 'page' });
+    expect(pages.map((f) => f.id)).toContain('manage_redirects');
+    expect(pages.every((f) => f.area === 'page')).toBe(true);
+    expect(top('zzqx')).toEqual([]);
+  });
+});

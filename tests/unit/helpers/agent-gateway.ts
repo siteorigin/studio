@@ -1,0 +1,131 @@
+/** A real project session behind a stand-in for the app, for the agent gateway's tests. */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import sharp from 'sharp';
+import { createStarterState } from '@catalogue/starters';
+import type { ProjectState } from '@shared/types';
+import { Gateway, type Reply } from '../../../src/main/agent-gateway/gateway';
+import type { Studio } from '../../../src/main/agent-gateway/studio';
+import { ProjectSession } from '../../../src/main/project/session';
+
+export interface Rig {
+  session: ProjectSession;
+  studio: Studio;
+  gateway: Gateway;
+  /** Every request the gateway made of the app. */
+  requests: Array<{ channel: string; args: unknown[] }>;
+  call(tool: string, args?: unknown, signal?: AbortSignal): Promise<Reply>;
+  settings: { developerMode: boolean; opening: string | null };
+}
+
+const rigs: Array<{ session: ProjectSession; dir: string }> = [];
+export async function closeRigs(): Promise<void> {
+  for (const { session, dir } of rigs.splice(0)) {
+    await session.close().catch(() => undefined);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Answers for the requests a test expects; any other is refused by name. */
+export type Answering = Partial<Record<string, (...args: never[]) => unknown>>;
+
+export async function rig(opts: { answers?: Answering; patience?: number; state?: ProjectState } = {}): Promise<Rig> {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-gateway-'));
+  const session = await ProjectSession.create(join(dir, 'site'), opts.state ?? createStarterState('business', 'Coast', false));
+  rigs.push({ session, dir });
+  const settings: Rig['settings'] = { developerMode: false, opening: 'opening-1' };
+  const requests: Rig['requests'] = [];
+  const prepared = new Map<string, ProjectState>();
+  let keys = 0;
+  const studio: Studio = {
+    version: '0.0.0-test',
+    session: () => (settings.opening ? session : null),
+    opening: () => settings.opening,
+    developerMode: async () => settings.developerMode,
+    runHost: () => ({
+      session: session as never,
+      compileAll: async () => [],
+      inspectLayout: async () => ({ issues: [] }),
+      controlPreview: async () => ({ error: 'none' })
+    }),
+    compile: async () => [],
+    preparePage: async (state) => {
+      const key = `k${++keys}`;
+      prepared.set(key, state);
+      return { ok: true, key, path: `/${key}` };
+    },
+    releasePage: async (key) => prepared.delete(key),
+    previewUrl: () => 'http://preview',
+    inspectPage: async () => ({ issues: [] }),
+    // A page's picture stands for its documents: the same site gives the same picture.
+    shoot: async (url, width) => {
+      const state = prepared.get(url.split('/').at(-1)!)!;
+      const shade = [...JSON.stringify(state.pages)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 251, 7);
+      const png = await sharp({ create: { width, height: 1000, channels: 3, background: { r: shade, g: shade, b: shade } } })
+        .png()
+        .toBuffer();
+      return { ok: true, png, height: 1000, copy: null };
+    },
+    webPages: () => {
+      throw new Error('no web in tests');
+    },
+    inspectWebsite: async () => ({ ok: false, reason: 'stopped', message: 'no web in tests' }) as never,
+    editor: async () => {
+      const page = Object.values(session.state.pages)[0];
+      return {
+        now: {
+          width: 1280,
+          preset: null,
+          scheme: 'system',
+          mode: 'edit',
+          darkPalette: false,
+          page: { id: page.id, title: page.title, route: page.route },
+          selection: null
+        },
+        changed: [],
+        refused: []
+      };
+    },
+    runtime: () => ({ state: 'ready', url: 'http://preview' }),
+    hold: () => undefined,
+    files: {
+      exportWebsite: async () => ({ ok: true }),
+      exportProject: async () => ({ ok: true }),
+      exportComponent: async () => ({ ok: true }),
+      importComponent: async () => ({ ok: true })
+    },
+    request: (async (channel: string, ...args: unknown[]) => {
+      requests.push({ channel, args });
+      const answer = opts.answers?.[channel];
+      if (channel === 'project:apply' && !answer) {
+        const [batch, o] = args as [never, { label?: string }];
+        return session.apply(batch, { label: o.label ?? 'Edit', source: 'user', codeAllowed: settings.developerMode });
+      }
+      if (channel === 'project:stepHistory' && !answer) return session.stepTo(...(args.slice(0, 3) as Parameters<typeof session.stepTo>));
+      if (channel === 'project:restoreVersion' && !answer)
+        return session.restoreVersion(...(args.slice(0, 3) as Parameters<typeof session.restoreVersion>));
+      if (!answer) throw new Error(`Not answered in this test: ${channel}`);
+      return answer(...(args as never[]));
+    }) as Studio['request']
+  };
+  const gateway = new Gateway(studio, opts.patience === undefined ? {} : { patience: opts.patience });
+  return {
+    session,
+    studio,
+    gateway,
+    requests,
+    settings,
+    call: (tool, args, signal = new AbortController().signal) => gateway.call(tool, args, signal)
+  };
+}
+
+/** The first element of page `pageId` that `match` picks. */
+export function findNode(
+  state: ProjectState,
+  pageId: string,
+  match: (node: { id: string; kind: string } & Record<string, unknown>) => boolean
+) {
+  const page = state.pages[pageId] as unknown as { nodes: Record<string, { id: string; kind: string } & Record<string, unknown>> };
+  return Object.values(page.nodes).find(match);
+}

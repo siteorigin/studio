@@ -5,9 +5,11 @@ import { app, BrowserWindow } from 'electron';
 import { credentialWritesBusy, credentialWritesSettled } from '../credential-protection';
 import { resumeToolsSeeds, toolsSeeding, endToolsSeeds } from '../runtime/manager';
 import { errorText } from '../main-errors';
+import { loadSettings } from '../settings';
 import { setInstallingUpdate, quitState, setQuitState, setQuitAccepted, win, updates } from './state';
 import { controller, keptDrafts } from './services';
 import { learning } from './recording';
+import { agentGatewayOpen, allowAgents, closeAgentGateway } from './agent-gateway';
 import { themeCatalogue, catalogueInstalls, appDownloads, stopCatalogueInstalls } from './themes';
 import { imageDescriber } from './providers';
 import { deepLinks } from './links';
@@ -29,6 +31,7 @@ function updateInstallFailed() {
   resumeToolsSeeds();
   // The quit drained the theme catalogue's checks: they go on.
   themeCatalogue?.resume();
+  void loadSettings().then(({ settings }) => allowAgents(settings.agentAccess));
   // A quit asked for while the install held it (Quit, the last window closed, a signal) waited for the install to end
   // the app; that failed, so it goes ahead now.
   if (quitHeld) {
@@ -47,6 +50,7 @@ const writesLeft = (): boolean =>
   !!learning?.busy ||
   credentialWritesBusy() ||
   keptDrafts.busy ||
+  agentGatewayOpen() ||
   !!themeCatalogue?.busy() ||
   catalogueInstalls.size > 0 ||
   appDownloads.busy() ||
@@ -65,6 +69,7 @@ const drainWrites = (): Promise<unknown> =>
     appDownloads.busy() && Promise.race([appDownloads.stop(), new Promise((resolve) => setTimeout(resolve, 2000))]),
     credentialWritesSettled(),
     keptDrafts.settled(),
+    agentGatewayOpen() && Promise.race([closeAgentGateway(), new Promise((resolve) => setTimeout(resolve, 2000))]),
     // A backup owed, recorded as the project closed (#6453).
     controller.backupRecordsBusy && Promise.race([controller.backupRecordsSettled(), new Promise((resolve) => setTimeout(resolve, 2000))])
   ]);

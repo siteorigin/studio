@@ -4,6 +4,7 @@
  * its preview bar shows (#1980), and the page the canvas shows (#2747). Nothing here is the site's: no revision, no
  * History step.
  */
+import type { ElementRef } from './types';
 import type { ViewportPreset } from './styles';
 
 /** The toolbar's width presets, by name. */
@@ -35,6 +36,8 @@ export interface PreviewControlSettings {
   studio?: PreviewStudioSettings;
   /** The page to show, by its ID, opened as Pages opens it (its row unfolded into view). */
   pageId?: string;
+  /** Say what page the canvas shows and what is selected too, for an agent the author connected. */
+  report?: true;
 }
 
 /** What the main process asks the editor window to do. */
@@ -65,8 +68,10 @@ export type PreviewControlResult =
         scheme: PreviewSchemeChoice;
         mode: PreviewModeChoice;
         darkPalette: boolean;
-        /** The page the canvas shows, once a request names one. */
+        /** The page the canvas shows, once a request names one or asks (`report`). */
         page?: { id: string; title: string; route: string };
+        /** The element selected, or null, once a request asks (`report`). */
+        selection?: ElementRef | null;
         /** Component Studio's bar, while it is open: the content shown (a sample, or a placement's own), each axis's option and each UI state's value. */
         studio?: {
           component: string;

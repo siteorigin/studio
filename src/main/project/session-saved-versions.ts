@@ -18,6 +18,7 @@ import type {
   AiTurnReview,
   CloudCopy,
   RestoreVersionItemResult,
+  HistoryStepExpectation,
   RestoreReviewed,
   RestoreVersionResult,
   TurnLaterChange,
@@ -2090,8 +2091,12 @@ export function restoreVersion(
     if (why) return { ok: false, message: why };
     if (ownerMoved(session, reviewed?.designOwner)) return { ok: false, stale: true, message: RESTORE_OWNER_MOVED };
     if (!reviewed) return session.restoreNow(id, expectedRevision);
-    const { designOwner: _named, ...files } = reviewed;
-    return session.restoreNow(id, expectedRevision, files);
+    const { designOwner: _named, keepLocks, ...files } = reviewed;
+    const version = keepLocks ? session.versions.versions.find((v) => v.id === id) : undefined;
+    const plan = version && (await session.restorePlan(version));
+    if (plan?.ok && passwordChange(session.state, plan.state))
+      return { ok: false, message: `Restoring “${version!.name}” would change ${PASSWORD_OWN}` };
+    return session.restoreNow(id, expectedRevision, files, undefined, keepLocks);
   });
 }
 
@@ -2640,6 +2645,10 @@ export function inHistoryNow(session: SavedVersionsHost, path: string, text: str
  * checked as a whole project, since nothing in between is ever saved.
  */
 /** How far a move through History (travel) of presses sent together got (#5305). */
+/** The site's password is set by the author alone (#2618), and so is one put back. */
+const passwordChange = (a: ProjectState, b: ProjectState) => JSON.stringify(a.site.password) !== JSON.stringify(b.site.password);
+const PASSWORD_OWN = 'the site’s password, which only the author sets. They can do this from History.';
+
 export interface TravelReach {
   /** It got as far as writing, or may have: one refused, or failed, before that changed nothing at all. */
   write: boolean;
@@ -2648,6 +2657,8 @@ export interface TravelReach {
    * it (a switch between conversations' designs, which says more once it is saved, is never one of several).
    */
   several?: boolean;
+  /** Not the author's own step: it never changes what they locked. */
+  keepLocks?: boolean;
 }
 
 /**
@@ -2780,7 +2791,13 @@ export async function travel(session: SavedVersionsHost, to: number, checkpointR
       error: { code: 'CONFLICT', message: `Cannot ${direction} ${what} together: they change nothing between them.`, recoverable: true }
     };
   // A request's step never changes what the author locked (#2404): that Undo or Redo is the author's to take.
-  const lock = checkpointRun ? lockedChange(session.state, next) : null;
+  if (reach?.keepLocks && passwordChange(session.state, next))
+    return {
+      ok: false,
+      revision: session.revision,
+      error: { code: 'SCOPE_MISMATCH', message: `That would change ${PASSWORD_OWN}`, recoverable: false }
+    };
+  const lock = checkpointRun || reach?.keepLocks ? lockedChange(session.state, next) : null;
   if (lock)
     return {
       ok: false,
@@ -3177,7 +3194,7 @@ export function stepTo(
   session: SavedVersionsHost,
   entryId: string,
   direction: 'undo' | 'redo',
-  expected: { revision?: number; count?: number } = {}
+  expected: HistoryStepExpectation = {}
 ): Promise<ApplyResult> {
   return session.serialize(async () => {
     if (session.activeRun)
@@ -3219,7 +3236,7 @@ export function stepTo(
       };
     const to = direction === 'undo' ? at : at + 1;
     if (expected.count !== undefined && expected.count !== Math.abs(h.cursor - to)) return stale;
-    return session.travel(to);
+    return session.travel(to, undefined, { write: false, keepLocks: expected.keepLocks });
   });
 }
 

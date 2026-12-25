@@ -5,14 +5,14 @@
  */
 import type { BrowserWindow } from 'electron';
 import { guardedSession, inHiddenPage, within } from './hidden-page';
-import { shootReviewPage, type ReviewShot } from './review-shot';
+import { shootReviewPage, type ReviewShot, type ShotOptions } from './review-shot';
 
 /** The windows' own session: in memory, shared with nothing else. */
 const PARTITION = 'siteorigin-review-capture';
 
 export interface ReviewShooter {
   /** Photograph the page at `url` laid out `width` CSS pixels wide. */
-  shoot(url: string, width: number, signal?: AbortSignal): Promise<ReviewShot>;
+  shoot(url: string, width: number, signal?: AbortSignal, opts?: Pick<ShotOptions, 'mounts'>): Promise<ReviewShot>;
   /** Destroy every window still taking a picture. */
   dispose(): void;
 }
@@ -24,7 +24,7 @@ export function createReviewShooter(): ReviewShooter {
   /** The last clear of the windows' stored state, finished or not. */
   let lastClear: Promise<unknown> = Promise.resolve();
 
-  const shoot = async (url: string, width: number, signal?: AbortSignal): Promise<ReviewShot> => {
+  const shoot = async (url: string, width: number, signal?: AbortSignal, opts: Pick<ShotOptions, 'mounts'> = {}): Promise<ReviewShot> => {
     if (signal?.aborted) return { ok: false, reason: 'failed', detail: 'The capture was stopped.' };
     const ses = guardedSession(PARTITION);
     const generation = disposals;
@@ -55,7 +55,7 @@ export function createReviewShooter(): ReviewShooter {
         detail: 'What an earlier page stored could not be cleared, so the page would not be shown as a first visit.'
       };
     const done = await inHiddenPage({ session: ses, width, signal, open }, (page, gone) =>
-      shootReviewPage(page, url, width, { signal: gone })
+      shootReviewPage(page, url, width, { ...opts, signal: gone })
     );
     if (done.ok) {
       if (!done.value.ok && done.lost && !signal?.aborted) return { ok: false, reason: 'failed', detail: 'The page stopped responding.' };

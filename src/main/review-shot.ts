@@ -43,6 +43,8 @@ export interface ShotOptions {
   timeoutMs?: number;
   /** How long fonts get to settle once the page has loaded. */
   fontMs?: number;
+  /** The page is an isolated preview, put in place by its script once it has loaded: it is walked only then. */
+  mounts?: boolean;
 }
 
 /** The tallest page pictured, in CSS pixels; a taller one is unavailable rather than cut short. */
@@ -88,6 +90,16 @@ const SETTLE = (fontMs: number) => `(async () => {
   await frame();
   await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, ${fontMs}))]);
   return true;
+})()`;
+
+/** Run in an isolated preview: null once its page is in place, or why it is not. The picture's own deadline ends the wait. */
+const MOUNTED = `(async () => {
+  for (;;) {
+    const p = window.__siteoriginPreview;
+    if (p?.mounted === true) return null;
+    if (p?.error) return String(p.error);
+    await new Promise((r) => setTimeout(r, 20));
+  }
 })()`;
 
 /** What the page is shown as: a visitor who asks for reduced motion, so nothing of a generated site's motion arms. */
@@ -558,6 +570,10 @@ export async function shootReviewPage(page: CdpPage, url: string, width: number,
       throw new Stop('navigation', `The review server answered ${doc ? doc.status : 'nothing'} for this page.`);
     // A redirect to another page would picture that page under this one's name.
     if (doc.url !== url) throw new Stop('navigation', `The page led to ${shortUrl(doc.url, origin)} instead.`);
+    if (opts.mounts) {
+      const why = await evaluate<string | null>(MOUNTED);
+      if (why !== null) throw new Stop('failed', `The page could not be shown: ${why}`);
+    }
     await evaluate<boolean>(SETTLE(opts.fontMs ?? FONT_MS));
     await until(() => pending.size === 0 && Date.now() - lastActivity >= QUIET_MS);
     assetsOk();

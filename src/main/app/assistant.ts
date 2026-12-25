@@ -73,7 +73,7 @@ useCompileWorkers(compileWorkers);
 
 /** Each open project's build-check outcomes, kept while its session lives, so unchanged files are not compiled again. */
 const compileCaches = new WeakMap<object, CompileCache>();
-const compileCacheFor = (session: object): CompileCache => {
+export const compileCacheFor = (session: object): CompileCache => {
   let cache = compileCaches.get(session);
   if (!cache) compileCaches.set(session, (cache = new CompileCache()));
   return cache;
@@ -107,7 +107,7 @@ controller.compileSvelte = async (files) => {
 };
 
 /** The web pages and sitemaps the assistant fetches are read on the task threads, never the main process (#4290). */
-const webPageParser = threadParser(runThreadTask);
+export const webPageParser = threadParser(runThreadTask);
 
 /**
  * Project health's responsive layout check (#5307): a page of the project open, measured at phone, tablet and desktop
@@ -127,7 +127,7 @@ export const responsiveChecks = createResponsiveChecks({
  * now, with the editor's own preview, which shows it only while it is the project open. A step that reaches the
  * preview after that finds nothing to measure, never another project's pages.
  */
-function liveRunHost(session: NonNullable<typeof controller.session>): RunHost {
+export function liveRunHost(session: NonNullable<typeof controller.session>): RunHost {
   // This opening of the project: the editor applies a request for the run's preview only while it still shows it.
   const opening = controller.openingKey ?? '';
   const live = () => controller.session === session && controller.openingKey === opening;

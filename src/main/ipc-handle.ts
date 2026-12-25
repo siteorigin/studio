@@ -7,7 +7,7 @@
  * No electron import beyond types: the main process passes ipcMain and its checks, so the boundary is tested on its own.
  */
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
-import { checkIpcArgs, type IpcChannel, type IpcHandler } from '@shared/ipc-contract';
+import { checkIpcArgs, type IpcArgs, type IpcChannel, type IpcHandler, type IpcResult } from '@shared/ipc-contract';
 
 export interface IpcBoundary {
   ipcMain: Pick<IpcMain, 'handle'>;
@@ -45,15 +45,14 @@ export interface HandleOptions {
  */
 export function createHandle({ ipcMain, authorize, after, trace, traced, quiet, admit }: IpcBoundary) {
   let asked = 0;
+  const answers = new Map<IpcChannel, (sent: unknown[], again: () => void) => unknown>();
   // The channel is taken from its name alone (NoInfer), so the handler is typed by it: its answers keep their literals.
-  return function handle<C extends IpcChannel>(
+  function handle<C extends IpcChannel>(
     channel: C,
     fn: NoInfer<IpcHandler<C>>,
     { anytime = false, deviceOnly = false, prepare }: HandleOptions = {}
   ): void {
-    ipcMain.handle(channel, (event, ...sent: unknown[]) => {
-      const again = () => authorize(event);
-      again();
+    const answered = (sent: unknown[], again: () => void) => {
       // Each request and its answer are traced (trace.ts), so one that never answers shows as asked and nothing more.
       const id = ++asked;
       const at = Date.now();
@@ -86,8 +85,25 @@ export function createHandle({ ipcMain, authorize, after, trace, traced, quiet, 
           (e: unknown) => trace('ipc', `#${id} ${channel} failed after ${Date.now() - at}ms: ${traced(e)}`)
         );
       return answer;
+    };
+    answers.set(channel, answered);
+    ipcMain.handle(channel, (event, ...sent: unknown[]) => {
+      const again = () => authorize(event);
+      again();
+      return answered(sent, again);
     });
-  };
+  }
+  /**
+   * Answer `channel` for the main process itself, for an agent the author allowed to connect (src/main/agent-gateway):
+   * the editor's own handler, with its arguments checked, its waits and its project as for the editor's request. Only
+   * the sender is not asked about, there being none: the gateway admits its own callers.
+   */
+  async function invoke<C extends IpcChannel>(channel: C, ...args: IpcArgs<C>): Promise<IpcResult<C>> {
+    const answer = answers.get(channel);
+    if (!answer) throw new Error(`No handler answers ${channel}.`);
+    return (await answer(args, () => undefined)) as IpcResult<C>;
+  }
+  return Object.assign(handle, { invoke });
 }
 
 /** A group of handlers that share a first-use dependency. Each is still admitted and authorized by the same boundary. */

@@ -23,38 +23,36 @@ import { OPERATION_SCHEMAS } from '@shared/ops';
 import { takeThemesDir, type CliOptions } from './cli';
 import { COMMANDS, executeCommand, type CommandSpec } from './commands';
 import { CliError, errorEnvelope, exitOf, type Envelope } from './envelope';
+import { StudioBridge } from './studio-bridge';
+import { appUserData } from './themes';
 import { readSnapshot, requireProject } from './plan';
 import { refusePending } from './transaction';
+import {
+  fail,
+  idKey,
+  INTERNAL_ERROR,
+  INVALID_PARAMS,
+  isRecord,
+  McpConnection,
+  messageOf,
+  METHOD_NOT_FOUND,
+  ok,
+  RESOURCE_NOT_FOUND,
+  serve,
+  type Call,
+  type ConnectionOptions,
+  type Id,
+  type McpIo,
+  type Message,
+  type ServerAbout
+} from './mcp-connection';
 import { collectionPathOf, isCanonicalPath, MANIFEST_FILE } from '../project/documents';
 import { sha } from '../project/fsutil';
 
-/**
- * The MCP revisions this server speaks, newest first: a client asking for another is offered the newest. Not 2025-03-26,
- * the one revision whose receivers must take JSON-RPC batches.
- */
-export const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2024-11-05'] as const;
-
 export const SERVER_NAME = 'siteorigin-builder';
-
-/** The largest message accepted, in characters: a batch of operations for a long page fits many times over. */
-export const MAX_MESSAGE = 16 * 1024 * 1024;
 
 /** The most project calls waiting their turn at once: more is a client that is not waiting for its answers. */
 export const MAX_QUEUED = 64;
-
-/**
- * How long answers still being written may hold up the end, once the call running has finished: a client that keeps its
- * output open without reading it never takes them.
- */
-export const DRAIN_MS = 5000;
-
-// JSON-RPC error codes, and MCP's for a resource that is not there.
-export const PARSE_ERROR = -32700;
-export const INVALID_REQUEST = -32600;
-export const METHOD_NOT_FOUND = -32601;
-export const INVALID_PARAMS = -32602;
-export const INTERNAL_ERROR = -32603;
-export const RESOURCE_NOT_FOUND = -32002;
 
 const INSTRUCTIONS = [
   "Reads and edits one SiteOrigin Studio project through the app's own validated edit pipeline, without touching its files by hand.",
@@ -342,74 +340,16 @@ function projectSummary({ state, docs, withheld }: Documents) {
 // Reading lines
 // ---------------------------------------------------------------------------
 
-/**
- * Split a stream into lines, holding at most `max` characters of any one: a longer line is dropped through its
- * newline, unread, and reported once. Ends (once) when the stream ends, closes or fails.
- */
-export function readLines(
-  input: NodeJS.ReadableStream,
-  max: number,
-  on: { line(line: string): void; oversized(): void; end(reason: 'end' | 'error'): void }
-): void {
-  let buffer = '';
-  let dropping = false;
-  let ended = false;
-  const finish = (reason: 'end' | 'error') => {
-    if (ended) return;
-    ended = true;
-    on.end(reason);
-  };
-  const emit = (line: string) => on.line(line.endsWith('\r') ? line.slice(0, -1) : line);
-  input.setEncoding('utf8');
-  input.on('data', (chunk: string) => {
-    let start = 0;
-    for (;;) {
-      const nl = chunk.indexOf('\n', start);
-      const piece = chunk.slice(start, nl === -1 ? undefined : nl);
-      if (dropping) {
-        if (nl !== -1) dropping = false;
-      } else if (buffer.length + piece.length > max) {
-        buffer = '';
-        dropping = nl === -1;
-        on.oversized();
-      } else if (nl === -1) buffer += piece;
-      else {
-        emit(buffer + piece);
-        buffer = '';
-      }
-      if (nl === -1) break;
-      start = nl + 1;
-    }
-  });
-  input.on('end', () => {
-    if (buffer && !dropping) emit(buffer);
-    buffer = '';
-    finish('end');
-  });
-  input.on('close', () => finish('end'));
-  input.on('error', () => finish('error'));
-}
-
 // ---------------------------------------------------------------------------
 // The server
 // ---------------------------------------------------------------------------
 
-export interface ServerOptions {
+export interface ServerOptions extends ConnectionOptions {
   /** The project's folder, as a real path: every call is about it, and nothing else. */
   root: string;
-  /** Write one message line to the client; settles once it has been handed on (or could not be). */
-  write: (line: string) => Promise<void>;
-  /** A lifecycle message, for standard error. */
-  log?: (message: string) => void;
-  version?: string;
   /** Run one command of the table: `executeCommand`, unless a test puts something in its place. */
   execute?: (name: string, args: Record<string, unknown>) => Promise<Envelope>;
-  /** DRAIN_MS, unless a test shortens it. */
-  drainMs?: number;
 }
-
-type Id = string | number;
-type Message = { jsonrpc: '2.0'; id?: Id; result?: unknown; error?: { code: number; message: string; data?: unknown } };
 
 export interface ToolResult {
   content: { type: 'text'; text: string }[];
@@ -424,137 +364,21 @@ export const toolResult = (env: Envelope): ToolResult => ({
   ...(env.ok ? {} : { isError: true as const })
 });
 
-const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-/** A string, or an integer JSON.parse keeps exactly (a larger one could stand for two ids). */
-const isId = (v: unknown): v is Id => typeof v === 'string' || (typeof v === 'number' && Number.isSafeInteger(v));
-const idKey = (id: Id) => `${typeof id}:${id}`;
-const ok = (id: Id, result: unknown): Message => ({ jsonrpc: '2.0', id, result });
-/** An error answer; one to a message whose id could not be read carries none. */
-const fail = (id: Id | null, code: number, message: string, data?: unknown): Message => ({
-  jsonrpc: '2.0',
-  ...(id === null ? {} : { id }),
-  error: { code, message, ...(data === undefined ? {} : { data }) }
-});
-const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-/** An answer to send, and the request id it holds while it is worked out and written. */
-interface Answer {
-  message: Message | null;
-  key?: string;
-}
-
-/** A call waiting its turn, or running: cancelled, it is not started, or its answer is not sent. */
-interface Call {
-  cancelled: boolean;
-}
-
-export class ProjectMcpServer {
-  private readonly opts: ServerOptions;
+export class ProjectMcpServer extends McpConnection<ServerOptions> {
+  protected readonly about: ServerAbout;
   private readonly tools = new Map(COMMANDS.map((c) => [toolName(c.name), toolEntry(c)]));
   private readonly execute: (name: string, args: Record<string, unknown>) => Promise<Envelope>;
-  private initialized = false;
-  private ending: Promise<void> | null = null;
   /** The project calls, one after the other: the last one in line settles when everything before it has. */
   private line: Promise<unknown> = Promise.resolve();
   private queued = 0;
-  /** The project call running now, if any: what the end waits for. */
-  private running: Promise<unknown> | null = null;
-  private readonly inFlight = new Set<Promise<void>>();
-  /** Calls not yet answered, by request id. */
-  private readonly calls = new Map<string, Call>();
-  /** Request ids whose answers are still being worked out or written: one reused meanwhile would be ambiguous. */
-  private readonly live = new Set<string>();
 
   constructor(opts: ServerOptions) {
-    this.opts = opts;
+    super(opts);
     this.execute = opts.execute ?? executeCommand;
+    this.about = { name: SERVER_NAME, title: 'SiteOrigin Studio project', to: opts.root, instructions: INSTRUCTIONS, resources: true };
   }
 
-  private log(message: string) {
-    this.opts.log?.(`siteorigin mcp: ${message}`);
-  }
-
-  /** Take one line from the client. */
-  handle(line: string): void {
-    if (this.ending || !line.trim()) return;
-    this.track(this.receive(line));
-  }
-
-  /** A line longer than MAX_MESSAGE arrived and was dropped unread (readLines). */
-  oversized(): void {
-    if (this.ending) return;
-    this.track(
-      Promise.resolve({ message: fail(null, INVALID_REQUEST, `A message may be at most ${MAX_MESSAGE} characters; that one was dropped.`) })
-    );
-  }
-
-  private track(answer: Promise<Answer>) {
-    const work = answer.then(
-      async ({ message, key }) => {
-        try {
-          if (message) await this.opts.write(JSON.stringify(message));
-        } catch (e) {
-          this.log(`an answer could not be written: ${messageOf(e)}`);
-        } finally {
-          // The id is free again only once its answer has been written.
-          if (key) this.live.delete(key);
-        }
-      },
-      (e: unknown) => this.log(`a message could not be answered: ${messageOf(e)}`)
-    );
-    this.inFlight.add(work);
-    void work.finally(() => this.inFlight.delete(work));
-  }
-
-  private async receive(line: string): Promise<Answer> {
-    const answer = (message: Message | null): Answer => ({ message });
-    let msg: unknown;
-    try {
-      msg = JSON.parse(line);
-    } catch {
-      return answer(fail(null, PARSE_ERROR, 'The line is not JSON.'));
-    }
-    if (Array.isArray(msg)) return answer(fail(null, INVALID_REQUEST, 'Batches are not supported: send one message per line.'));
-    if (!isRecord(msg)) return answer(fail(null, INVALID_REQUEST, 'A message is a JSON-RPC 2.0 object ("jsonrpc": "2.0").'));
-    // An id still in use is dropped before anything could be answered under it: every answer would carry the same id as
-    // the first request's.
-    if (isId(msg.id) && this.live.has(idKey(msg.id))) {
-      this.log(`request id ${JSON.stringify(msg.id)} is still in use; the message reusing it was dropped`);
-      return answer(null);
-    }
-    const readable = isId(msg.id) ? msg.id : null;
-    if (msg.jsonrpc !== '2.0') return answer(fail(readable, INVALID_REQUEST, 'A message is a JSON-RPC 2.0 object ("jsonrpc": "2.0").'));
-    if (typeof msg.method !== 'string') {
-      // An answer to a request: this server sends none, so there is nothing to match it to.
-      if ('result' in msg || 'error' in msg) return answer(null);
-      return answer(fail(readable, INVALID_REQUEST, 'A request or notification has a "method".'));
-    }
-    if (!('id' in msg)) {
-      this.notification(msg.method, msg.params);
-      return answer(null);
-    }
-    if (!isId(msg.id)) return answer(fail(null, INVALID_REQUEST, 'A request\'s "id" is a string or an integer.'));
-    const key = idKey(msg.id);
-    this.live.add(key);
-    if (msg.params !== undefined && !isRecord(msg.params)) return { message: fail(msg.id, INVALID_PARAMS, '"params" is an object.'), key };
-    return { message: await this.request(msg.id, msg.method, msg.params ?? {}), key };
-  }
-
-  private notification(method: string, params: unknown) {
-    if (method !== 'notifications/cancelled') return;
-    const id = isRecord(params) ? params.requestId : undefined;
-    const call = isId(id) ? this.calls.get(idKey(id)) : undefined;
-    if (!call) return;
-    // Waiting, it is never started. Running, it runs on to its end (a write is written whole or put back), and the
-    // client gets no answer to it.
-    call.cancelled = true;
-    this.log(`request ${JSON.stringify(id)} was canceled by the client; it is not answered`);
-  }
-
-  private async request(id: Id, method: string, params: Record<string, unknown>): Promise<Message | null> {
-    if (method === 'ping') return ok(id, {});
-    if (method === 'initialize') return this.initialize(id, params);
-    if (!this.initialized) return fail(id, INVALID_REQUEST, 'Send "initialize" first.');
+  protected answer(id: Id, method: string, params: Record<string, unknown>): Promise<Message | null> | Message {
     switch (method) {
       case 'tools/list':
         return ok(id, { tools: [...this.tools.values()].map((t) => t.tool) });
@@ -569,26 +393,6 @@ export class ProjectMcpServer {
       default:
         return fail(id, METHOD_NOT_FOUND, `There is no method "${method.slice(0, 100)}".`);
     }
-  }
-
-  private initialize(id: Id, params: Record<string, unknown>): Message {
-    if (this.initialized) return fail(id, INVALID_REQUEST, 'This connection is already initialized.');
-    const asked = params.protocolVersion;
-    if (typeof asked !== 'string' || !asked)
-      return fail(id, INVALID_PARAMS, '"protocolVersion" is the MCP revision the client speaks, such as "2025-11-25".');
-    if (!isRecord(params.capabilities)) return fail(id, INVALID_PARAMS, '"capabilities" is an object: what the client supports.');
-    const info = params.clientInfo;
-    if (!isRecord(info) || typeof info.name !== 'string' || !info.name || typeof info.version !== 'string')
-      return fail(id, INVALID_PARAMS, '"clientInfo" is { "name", "version" }: the client\'s own.');
-    this.initialized = true;
-    const version = (MCP_VERSIONS as readonly string[]).includes(asked) ? asked : MCP_VERSIONS[0];
-    this.log(`${info.name.slice(0, 100)} connected (MCP ${version}) to ${this.opts.root}`);
-    return ok(id, {
-      protocolVersion: version,
-      capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
-      serverInfo: { name: SERVER_NAME, title: 'SiteOrigin Studio project', version: this.opts.version ?? '0.0.0' },
-      instructions: INSTRUCTIONS
-    });
   }
 
   /**
@@ -706,43 +510,20 @@ export class ProjectMcpServer {
     const env = await executeCommand('schema', operation === undefined ? {} : { operation });
     return JSON.stringify(env.result, null, 2);
   }
-
-  /**
-   * End: take nothing more, start nothing that is waiting, and let the project call running finish (a write is written
-   * whole or put back, its lock let go), then let the answers being written go out for a moment. Every call gets the
-   * same promise.
-   */
-  end(reason: string): Promise<void> {
-    this.ending ??= (async () => {
-      this.log(`${reason}${this.running ? '; finishing the call that is running' : ''}`);
-      // However long it takes: a write is never cut short.
-      await this.running?.catch(() => undefined);
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([
-        Promise.allSettled([...this.inFlight]),
-        new Promise((r) => (timer = setTimeout(r, this.opts.drainMs ?? DRAIN_MS)))
-      ]);
-      clearTimeout(timer);
-    })();
-    return this.ending;
-  }
 }
 
 // ---------------------------------------------------------------------------
 // Running it
 // ---------------------------------------------------------------------------
 
-export interface McpIo {
-  stdin: NodeJS.ReadableStream;
-  stdout: NodeJS.WritableStream;
-  stderr: NodeJS.WritableStream;
-  /** Where SIGINT, SIGTERM and SIGHUP arrive: the process. */
-  signals: Pick<NodeJS.EventEmitter, 'on' | 'off'>;
-}
-
 export const MCP_USAGE = [
   'Usage: siteorigin mcp [--project <folder>] [--themes-dir <folder>]',
+  '       siteorigin mcp --studio',
   '',
+  'With --studio, connects the tool to the SiteOrigin Studio app running on this computer and the project open in it:',
+  'the whole app, with previews, pictures of pages, and the author able to go on editing. Turn it on in Settings, General.',
+  '',
+  'Without it, serves one project folder, with the app closed or not installed.',
   "Serves the project's commands to an AI coding tool as a local MCP server: one JSON-RPC message a line on standard",
   'input and output. The project is the folder named, or the current folder. Write tools only plan a change unless',
   'they are given "apply": true, and one that removes something needs "yes": true as well.',
@@ -752,10 +533,10 @@ export const MCP_USAGE = [
   'A tool runs it as a command, such as: node /path/to/siteorigin.mjs mcp --project /path/to/project'
 ].join('\n');
 
-const SIGNAL_EXIT: Record<string, number> = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
-
 /** `--project <folder>` (or `--project=<folder>`) and `--themes-dir <folder>`, and nothing else, or why not. */
-function parseArgs(argv: readonly string[]): { project: string; themesDir?: string } | { help: true } | { error: string } {
+function parseArgs(
+  argv: readonly string[]
+): { project: string; themesDir?: string } | { studio: true } | { help: true } | { error: string } {
   let words: string[];
   let themesDir: string | undefined;
   try {
@@ -764,12 +545,17 @@ function parseArgs(argv: readonly string[]): { project: string; themesDir?: stri
     return { error: messageOf(e) };
   }
   let project: string | undefined;
+  let studio = false;
   for (let i = 0; i < words.length; i++) {
     const word = words[i];
+    if (word === '--studio') {
+      studio = true;
+      continue;
+    }
     if (word === '--help' || word === '-h' || word === 'help') return { help: true };
     const [flag, inline] = word.split(/=(.*)/s, 2);
     if (flag !== '--project')
-      return { error: `Unknown argument ${word} for \`mcp\`: it takes --project <folder> and --themes-dir <folder>.` };
+      return { error: `Unknown argument ${word} for \`mcp\`: it takes --studio, or --project <folder> and --themes-dir <folder>.` };
     if (project !== undefined) return { error: '--project is given twice.' };
     const value = inline ?? words[++i];
     // An empty value (a setting left blank) names no folder, never the current one.
@@ -777,6 +563,9 @@ function parseArgs(argv: readonly string[]): { project: string; themesDir?: stri
       return { error: '--project needs a folder (give one that starts with -- as --project=<folder>).' };
     project = value;
   }
+  if (studio && (project !== undefined || themesDir !== undefined))
+    return { error: '--studio works on the project open in SiteOrigin Studio, so it goes without --project and --themes-dir.' };
+  if (studio) return { studio: true };
   return { project: project ?? '.', ...(themesDir !== undefined ? { themesDir } : {}) };
 }
 
@@ -799,6 +588,8 @@ export async function runMcp(
     say(`error: ${args.error}`);
     return exitOf('USAGE');
   }
+  if ('studio' in args)
+    return serve(io, (connection) => new StudioBridge({ ...connection, version: opts.version, userData: appUserData(process.env) }));
   let root: string;
   try {
     root = realpathSync(resolve(args.project));
@@ -819,70 +610,5 @@ export async function runMcp(
     say(`error: ${err.message}`);
     return exitOf(err.code);
   }
-
-  let gone = false;
-  // A client that stopped reading standard error does not end the session: lifecycle messages are dropped from then on.
-  let quiet = false;
-  io.stderr.on('error', () => (quiet = true));
-  const server = new ProjectMcpServer({
-    ...opts,
-    root,
-    write: (line) =>
-      new Promise<void>((done) => {
-        if (gone) return done();
-        try {
-          io.stdout.write(`${line}\n`, () => done());
-        } catch {
-          done();
-        }
-      }),
-    log: (message) => {
-      if (!quiet) io.stderr.write(`${message}\n`);
-    }
-  });
-
-  return new Promise<number>((settled) => {
-    let code = 0;
-    let finishing = false;
-    const settle = () => {
-      for (const [signal, handler] of handlers) io.signals.off(signal, handler);
-      settled(code);
-    };
-    const finish = (reason: string, exit = 0) => {
-      if (finishing) return;
-      finishing = true;
-      code = exit;
-      void server.end(reason).then(() => {
-        if (gone) return settle();
-        // Settled once standard output has taken the last answer, and soon regardless.
-        const timer = setTimeout(settle, 2000);
-        io.stdout.write('', () => {
-          clearTimeout(timer);
-          settle();
-        });
-      });
-    };
-    // Held until the end: a signal while the call running finishes does not cut it short either, and is said in the
-    // exit code.
-    const handlers = Object.keys(SIGNAL_EXIT).map(
-      (signal) =>
-        [
-          signal,
-          () => {
-            if (finishing) code = SIGNAL_EXIT[signal];
-            finish(`got ${signal}`, SIGNAL_EXIT[signal]);
-          }
-        ] as const
-    );
-    for (const [signal, handler] of handlers) io.signals.on(signal, handler);
-    io.stdout.on('error', () => {
-      gone = true;
-      finish('the client stopped reading');
-    });
-    readLines(io.stdin, MAX_MESSAGE, {
-      line: (line) => server.handle(line),
-      oversized: () => server.oversized(),
-      end: (reason) => finish(reason === 'error' ? "the client's input failed" : 'the client closed its input', reason === 'error' ? 1 : 0)
-    });
-  });
+  return serve(io, (connection) => new ProjectMcpServer({ ...opts, ...connection, root }));
 }

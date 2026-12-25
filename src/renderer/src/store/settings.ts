@@ -43,6 +43,7 @@ export async function saveSettings(patch: SettingsPatch): Promise<AppSettings> {
         settings: {
           ...shown,
           gitSnapshots: held.gitSnapshots,
+          agentAccess: held.agentAccess,
           liveRelayUrl: held.liveRelayUrl,
           ai: {
             ...shown.ai,

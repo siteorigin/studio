@@ -1,0 +1,242 @@
+/**
+ * The app's end of the agent gateway: a local socket (in a folder only this user can open; on Windows, a pipe with an
+ * unguessable name) that answers nobody without the token in a file only this user can read, and one Gateway to each connected agent. An
+ * agent whose bridge drops and comes back within a while finds its proposals and finished calls as they were.
+ */
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import { createServer, type Server, type Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AgentConnection } from '@shared/api';
+import { messageOf, readLines } from '../project-cli/mcp-connection';
+import type { Gateway, Reply } from './gateway';
+import { CALL, CANCEL, GATEWAY_FILE, GATEWAY_PROTOCOL, HELLO, MAX_LINE, type GatewayFile } from './protocol';
+import type { Studio } from './studio';
+
+/** How long a dropped agent's proposals are kept for it to come back to. */
+const KEPT_MS = 10 * 60_000;
+/** Connected at once, and calls at work for each: more is a client that has gone wrong. */
+const MAX_AGENTS = 16;
+const MAX_CALLS = 32;
+const HELLO_MS = 5000;
+
+interface Session {
+  /** Loaded as the first agent connects: the app starts without the assistant's tools. */
+  gateway: Promise<Gateway>;
+  client: string;
+  since: number;
+  socket: Socket | null;
+  /** Calls off all it has under way, a job its caller no longer waits for included. */
+  end(): void;
+  forget?: NodeJS.Timeout;
+}
+
+export interface GatewayServerOptions {
+  studio: Studio;
+  /** The app's data folder, where the bridge looks. */
+  userData: string;
+  /** An agent connected or went. */
+  changed?: () => void;
+  log?: (message: string) => void;
+}
+
+export class GatewayServer {
+  private readonly opts: GatewayServerOptions;
+  private server: Server | null = null;
+  private folder: string | null = null;
+  private token = '';
+  private readonly sessions = new Map<string, Session>();
+  private readonly sockets = new Set<Socket>();
+  /** Turning on and off, one after the other. */
+  private turn: Promise<unknown> = Promise.resolve();
+
+  constructor(opts: GatewayServerOptions) {
+    this.opts = opts;
+  }
+
+  /** Every agent's calls called off and its connection ended, at once: nothing here waits for the disk. */
+  private cutOff(): void {
+    for (const s of this.sessions.values()) {
+      clearTimeout(s.forget);
+      s.end();
+    }
+    this.sessions.clear();
+    for (const socket of this.sockets) socket.destroy();
+  }
+
+  /** Start or stop taking agents, and say so in the file the bridge reads. */
+  allow(on: boolean): Promise<void> {
+    if (!on) this.cutOff();
+    const next = this.turn.then(async () => {
+      if (on && !this.server) await this.start();
+      else if (!on) await this.stop();
+      await this.write({ protocol: GATEWAY_PROTOCOL, allowed: on, socket: on ? this.address() : null, token: on ? this.token : null });
+    });
+    this.turn = next.catch(() => undefined);
+    return next;
+  }
+
+  /** The app is quitting: the file goes on saying whether connecting is allowed. */
+  close(): Promise<void> {
+    this.cutOff();
+    const next = this.turn.then(async () => {
+      const allowed = !!this.server;
+      await this.stop();
+      if (allowed) await this.write({ protocol: GATEWAY_PROTOCOL, allowed, socket: null, token: null });
+    });
+    this.turn = next.catch(() => undefined);
+    return next;
+  }
+
+  get open(): boolean {
+    return !!this.server;
+  }
+
+  connections(): AgentConnection[] {
+    return [...this.sessions.values()].filter((s) => s.socket).map(({ client, since }) => ({ client, since }));
+  }
+
+  private address(): string {
+    return process.platform === 'win32' ? `\\\\.\\pipe\\siteorigin-studio-${this.folder}` : join(this.folder!, 's');
+  }
+
+  private async start(): Promise<void> {
+    this.token = randomBytes(32).toString('hex');
+    // A folder of its own in the system's temporary one, open to this user alone: the data folder's path can be too
+    // long for a socket's.
+    this.folder = process.platform === 'win32' ? randomBytes(16).toString('hex') : await fs.mkdtemp(join(tmpdir(), 'sos-'));
+    const server = createServer((socket) => this.connected(socket));
+    await new Promise<void>((done, failed) => {
+      server.once('error', failed);
+      server.listen(this.address(), () => {
+        server.off('error', failed);
+        done();
+      });
+    });
+    server.on('error', (e) => this.opts.log?.(`the socket failed: ${e.message}`));
+    this.server = server;
+  }
+
+  private async stop(): Promise<void> {
+    const server = this.server;
+    this.server = null;
+    this.token = '';
+    this.cutOff();
+    if (server) await new Promise<void>((done) => server.close(() => done()));
+    if (this.folder && process.platform !== 'win32') await fs.rm(this.folder, { recursive: true, force: true });
+    this.folder = null;
+    this.opts.changed?.();
+  }
+
+  private async write(file: GatewayFile): Promise<void> {
+    const path = join(this.opts.userData, GATEWAY_FILE);
+    const next = `${path}.${process.pid}.tmp`;
+    await fs.mkdir(this.opts.userData, { recursive: true });
+    await fs.rm(next, { force: true });
+    await fs.writeFile(next, `${JSON.stringify(file)}\n`, { mode: 0o600 });
+    await fs.rename(next, path);
+  }
+
+  private connected(socket: Socket): void {
+    this.sockets.add(socket);
+    let session: Session | null = null;
+    const calls = new Map<number, AbortController>();
+    const send = (message: unknown) => {
+      if (!socket.destroyed) socket.write(`${JSON.stringify(message)}\n`);
+    };
+    const refuse = (message: string) => {
+      if (!socket.destroyed) socket.end(`${JSON.stringify({ refused: message })}\n`);
+    };
+    const late = setTimeout(() => refuse('No greeting came.'), HELLO_MS);
+    socket.on('error', () => undefined);
+    socket.on('close', () => {
+      clearTimeout(late);
+      this.sockets.delete(socket);
+      for (const c of calls.values()) c.abort();
+      if (session?.socket === socket) this.dropped(session);
+    });
+    readLines(socket, MAX_LINE, {
+      oversized: () => socket.destroy(),
+      end: () => undefined,
+      line: (line) => {
+        let message: unknown;
+        try {
+          message = JSON.parse(line);
+        } catch {
+          return socket.destroy();
+        }
+        if (!session) {
+          clearTimeout(late);
+          const hello = HELLO.safeParse(message);
+          if (!hello.success)
+            return refuse(
+              'This is another release’s connection. Use the command Studio shows in Settings, General, and restart the agent.'
+            );
+          if (!this.known(hello.data.token)) return refuse('The token is not this app’s.');
+          session = this.admit(hello.data.session, hello.data.client, socket);
+          return session ? send({ welcome: this.opts.studio.version }) : refuse('Too many agents are connected.');
+        }
+        const cancel = CANCEL.safeParse(message);
+        if (cancel.success) return calls.get(cancel.data.cancel)?.abort();
+        const call = CALL.safeParse(message);
+        if (!call.success || calls.has(call.data.id)) return;
+        const { id, tool, args } = call.data;
+        if (calls.size >= MAX_CALLS)
+          return send({
+            id,
+            reply: { body: { status: 'refused', message: 'Too many calls are at work. Wait for their answers.' }, isError: true }
+          });
+        const stop = new AbortController();
+        calls.set(id, stop);
+        void session.gateway
+          .then((gateway) => gateway.call(tool, args, stop.signal))
+          .catch((e: unknown): Reply => ({ body: { status: 'failed', message: messageOf(e) }, isError: true }))
+          .then((reply) => {
+            calls.delete(id);
+            send({ id, reply });
+          });
+      }
+    });
+  }
+
+  private known(token: string): boolean {
+    const [a, b] = [Buffer.from(token), Buffer.from(this.token)];
+    return !!this.token && a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  private admit(id: string, client: string, socket: Socket): Session | null {
+    const back = this.sessions.get(id);
+    if (back) {
+      clearTimeout(back.forget);
+      const old = back.socket;
+      back.socket = socket;
+      old?.destroy();
+      this.opts.changed?.();
+      return back;
+    }
+    if (this.connections().length >= MAX_AGENTS) return null;
+    const ended = new AbortController();
+    const session: Session = {
+      gateway: import('./gateway').then((m) => new m.Gateway(this.opts.studio, { ended: ended.signal })),
+      end: () => ended.abort(),
+      client,
+      since: Date.now(),
+      socket
+    };
+    this.sessions.set(id, session);
+    this.opts.log?.(`${client} connected`);
+    this.opts.changed?.();
+    return session;
+  }
+
+  private dropped(session: Session): void {
+    session.socket = null;
+    session.forget = setTimeout(() => {
+      session.end();
+      for (const [id, s] of this.sessions) if (s === session) this.sessions.delete(id);
+    }, KEPT_MS);
+    session.forget.unref();
+    this.opts.changed?.();
+  }
+}

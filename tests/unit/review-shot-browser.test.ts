@@ -75,6 +75,17 @@ beforeAll(async () => {
       '<div class="hero">Hero</div>'
     )
   );
+  // Isolated previews, put in place by a script some time after the page has loaded: one far below the first screen, one
+  // that says it cannot be.
+  put(
+    'mounts/index.html',
+    page(
+      'Mounts',
+      '',
+      `<script>window.__siteoriginPreview={mounted:false};addEventListener('load',()=>setTimeout(()=>{document.body.innerHTML='<div style="height:6000px"></div><img src="/client/blue.png" width="40" height="40" loading="lazy">';window.__siteoriginPreview.mounted=true},700))</script>`
+    )
+  );
+  put('mount-fails/index.html', page('Fails', '', `<script>window.__siteoriginPreview={mounted:false,error:'It threw.'}</script>`));
   // A font file the server delivers whole that is no font: no request fails, the face does.
   put(
     'bad-font/index.html',
@@ -249,7 +260,7 @@ async function session(setup?: (context: BrowserContext) => Promise<void>): Prom
 async function shoot(
   path: string,
   width: number,
-  opts: { timeoutMs?: number; fontMs?: number } = {},
+  opts: { timeoutMs?: number; fontMs?: number; mounts?: boolean } = {},
   setup?: (context: BrowserContext) => Promise<void>
 ) {
   const { cdp, close } = await session(setup);
@@ -493,5 +504,15 @@ describe.skipIf(!browserInstalled)('a review page pictured in Chromium', () => {
 
   it('gives up on a page that never settles in time', async () => {
     expect(await shoot('./', 800, { timeoutMs: 1 })).toMatchObject({ ok: false, reason: 'timeout' });
+  });
+
+  it('waits for an isolated preview to be put in place, and says why one is not', async () => {
+    const shot = await shoot('mounts/', 800, { mounts: true });
+    expect(shot).toMatchObject({ ok: true, height: expect.any(Number) });
+    if (shot.ok) expect(await pixel(shot.png, 20, 6020)).toEqual([0, 0, 255]);
+    expect(await shoot('mount-fails/', 800, { mounts: true })).toMatchObject({
+      ok: false,
+      detail: 'The page could not be shown: It threw.'
+    });
   });
 });

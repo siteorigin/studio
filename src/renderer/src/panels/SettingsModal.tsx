@@ -41,6 +41,7 @@ import {
 import type {
   AppSettings,
   CredentialProtection,
+  AgentAccess,
   GitRuntimeInfo,
   SettingsPatch,
   ProviderConnectResult,
@@ -66,6 +67,7 @@ import { localStudentName, STUDIO_ONE } from '@shared/ai-students';
 import { recommendedSize, useEditorModels } from '../lib/editor-models';
 import { EditorModels } from './EditorModels';
 import { DialogHandoff, dialogOpener, Modal, Segmented, Spinner, SwitchRow, Tabs } from '../components/ui';
+import { CopyText } from '../components/CopyText';
 import { DisclosureMark } from '../components/Disclosure';
 import { aiFeaturesOn } from '../lib/ai-features';
 import { useMediaMatch } from '../lib/use-media-match';
@@ -115,6 +117,7 @@ const hostOf = (url: string) => {
 /** The Developer mode switch, which a chat turn that needed it opens Settings at. */
 export const DEVELOPER_MODE_SWITCH = 'settings-developer-mode';
 const GIT_SNAPSHOTS_SWITCH = 'settings-git-snapshots';
+const AGENT_ACCESS_SWITCH = 'settings-agent-access';
 /** The switch that writes alt text for new images automatically (#4269). */
 const AUTO_ALT_SWITCH = 'settings-auto-alt';
 /** The AI features switch (#3385), which the way back to AI (AI assistant settings… with AI off) opens Settings at. */
@@ -2187,6 +2190,20 @@ export function SettingsModal() {
                       )}
                     </div>
                   </SettingsGroup>
+                  <SettingsGroup id="settings-general-agents" title={t('general.groupAgents')}>
+                    <div className="settings-group">
+                      <div className="settings-row">
+                        <SwitchRow
+                          id={AGENT_ACCESS_SWITCH}
+                          checked={settings.agentAccess}
+                          onChange={(v) => void update({ agentAccess: v })}
+                          label={t('general.agentAccess')}
+                          hint={t('general.agentAccessHint')}
+                        />
+                        {settings.agentAccess && <AgentAccessDetails />}
+                      </div>
+                    </div>
+                  </SettingsGroup>
                   <SettingsGroup id="settings-general-live" title={t('general.groupLive')}>
                     <div className="settings-group">
                       <LiveRelayRow
@@ -2593,6 +2610,48 @@ function CredentialProtectionRow() {
  * Which Git saved versions use while Git snapshots are on (#1153): the one built in, which needs nothing installed, and
  * the computer's own Git when it has one. Asked only while shown: asking starts the built-in Git.
  */
+/** How an agent is set up to connect, and which are connected now. */
+function AgentAccessDetails() {
+  const { t } = useI18n('settings');
+  const [access, setAccess] = useState<AgentAccess | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    // Said by the event, the connections are newer than an answer still on its way.
+    let heard: AgentAccess['connected'] | null = null;
+    const off = api.on('agents:changed', (connected) => {
+      heard = connected;
+      setAccess((a) => a && { ...a, connected });
+    });
+    api.app.agentAccess().then(
+      (a) => live && setAccess(heard ? { ...a, connected: heard } : a),
+      () => live && setFailed(true)
+    );
+    return () => {
+      live = false;
+      off();
+    };
+  }, []);
+  if (failed || access?.failed) return <span className="field-error">{t('general.agentFailed')}</span>;
+  if (!access) return null;
+  const names = [...new Set(access.connected.map((c) => c.client))];
+  return (
+    <div className="settings-agents">
+      <span className="field-hint settings-git-status" role="status" data-testid="agent-status">
+        {names.length ? <Check aria-hidden="true" /> : <Info aria-hidden="true" />}
+        <span>{names.length ? t('general.agentConnected', { names: names.join(', ') }) : t('general.agentNone')}</span>
+      </span>
+      <div className="settings-agents-setup">
+        <span className="field-hint">{t('general.agentSetup')}</span>
+        <CopyText text={access.config} what={t('general.agentSetupName')} />
+      </div>
+      <pre className="settings-agents-config" tabIndex={0} aria-label={t('general.agentSetupName')}>
+        {access.config}
+      </pre>
+    </div>
+  );
+}
+
 function GitStatus() {
   const { t } = useI18n('settings');
   const [status, setStatus] = useState<GitRuntimeInfo | null>(null);

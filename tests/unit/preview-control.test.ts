@@ -417,4 +417,20 @@ describe("Component Studio's preview bar (#1980)", () => {
       refused: [{ setting: 'studio', reason: expect.stringMatching(/no sample "empty"/) }]
     });
   });
+
+  it('reports the page and the selected element when only asked to, changing nothing', () => {
+    open(false);
+    const { state } = store.getState().snapshot as ProjectSnapshot;
+    const page = Object.values(state.pages)[0];
+    const selection = { owner: { kind: 'page', id: page.id }, nodeId: page.rootIds[0] };
+    store.setState({ pageId: page.id, selection });
+    expect(applyPreviewControl({ report: true })).toMatchObject({
+      now: { page: { id: page.id, title: page.title }, selection },
+      changed: [],
+      refused: []
+    });
+    store.setState({ selection: null });
+    expect(applyPreviewControl({ report: true })).toMatchObject({ now: { selection: null } });
+    expect(applyPreviewControl({})).not.toHaveProperty('now.selection');
+  });
 });

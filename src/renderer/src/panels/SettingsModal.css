@@ -427,6 +427,28 @@
     flex: none;
     margin-top: 2px;
   }
+  .settings-agents {
+    display: grid;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .settings-agents-setup {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .settings-agents-config {
+    max-height: 180px;
+    margin: 0;
+    padding: 10px 12px;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--panel-2);
+    font: 11px/1.5 var(--mono);
+    user-select: text;
+  }
   .settings-row-link {
     display: inline-flex;
     align-items: center;

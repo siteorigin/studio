@@ -339,6 +339,15 @@ export interface VersionItemTarget {
   designOwner?: string | null;
 }
 
+/** What a step in History is held to: the History it was chosen from. */
+export interface HistoryStepExpectation {
+  revision?: number;
+  /** How many changes the step takes. */
+  count?: number;
+  /** RestoreReviewed.keepLocks. */
+  keepLocks?: boolean;
+}
+
 /** What a saved version's review saw, which a restore of the whole version holds to. */
 export interface RestoreReviewed {
   files: string[];
@@ -349,6 +358,8 @@ export interface RestoreReviewed {
    * none), as Restore was pressed (#5438): another taking the site since, even with the same documents, is `stale`.
    */
   designOwner?: string | null;
+  /** Asked for by a connected agent, not the author: refused when it would change what they locked (#2404). */
+  keepLocks?: boolean;
 }
 
 export interface RestoreVersionItemResult {

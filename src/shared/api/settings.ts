@@ -149,6 +149,11 @@ export interface AppSettings {
    */
   gitSnapshots: boolean;
   /**
+   * AI agents on this computer may connect to the app and work on the open project (src/main/agent-gateway). Off by
+   * default; turned off, those connected are disconnected at once.
+   */
+  agentAccess: boolean;
+  /**
    * Advanced: the live session relay to use instead of the production one, as a normalized http(s) origin, or null
    * for the default. `SITEORIGIN_LIVE_RELAY_URL` wins over it (see shared/live/relay-url.ts).
    */
@@ -221,6 +226,21 @@ export interface CredentialProtection {
   available: boolean;
   /** What keeps saved credentials from being read now, or null. */
   problem: string | null;
+}
+
+/** An agent connected to the app now: the name its program gave, and when it connected. */
+export interface AgentConnection {
+  client: string;
+  since: number;
+}
+
+/** How an agent connects, and which are. */
+export interface AgentAccess {
+  /** The MCP configuration to give the agent's program, as JSON. */
+  config: string;
+  connected: AgentConnection[];
+  /** Why agents can't connect though they are let, or null. */
+  failed: string | null;
 }
 
 /** What Git the app has for saved versions: the bundled one, which needs nothing installed, and the computer's own. */
