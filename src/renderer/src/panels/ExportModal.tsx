@@ -1311,11 +1311,12 @@ function healthNotesOf(
   state: ProjectState,
   diagnostics: readonly Diagnostic[],
   unpublished: boolean,
-  seo: SeoReportShown | null
+  seo: SeoReportShown | null,
+  /** The dialog lists the Public URL itself, so the audit's finding about it is not counted again (#7064). */ urlListed = false
 ): HealthNotes {
   const audit = seo?.report.audit;
   return healthNotes({
-    seo: audit?.ok ? audit.findings : [],
+    seo: audit?.ok ? audit.findings.filter((f) => !(urlListed && f.site === 'baseUrl')) : [],
     // A report that came back failed is not a clean one: said as unchecked, never counted as nothing found.
     seoUnchecked: !!audit && !audit.ok,
     diagnostics: applyHealthRules(diagnostics, healthRulesOf(state.manifest)),
@@ -1604,6 +1605,11 @@ export function ExportModal() {
   // What the website files will leave out with no usable Public URL (#4214), said before they are exported: the same
   // words as the note after the export, leading to the Public URL field. Not while the holding page is all there is.
   const publicUrlBefore = useMemo(() => (state && !readiness?.held ? publicUrlNote(state, true) : null), [state, readiness?.held]);
+  // The dialog as it was asked for.
+  const asked = useStore.getState().modal;
+  // The tab it opens on (#2497): the one asked for, else Publish to web, for a static site and a full site alike (#2525).
+  // It stays for this opening.
+  const [tab, setTab] = useState<PublishTab>(() => (asked?.kind === 'export' && asked.tab ? asked.tab : 'publish'));
   // What else Project health lists, counted once each beside the forms named here: what keeps the website from being
   // found or shared (as its Search & AI readiness says it), its suggestions, and the project's other notes.
   const diagnostics = useStore((s) => s.snapshot?.diagnostics);
@@ -1629,10 +1635,11 @@ export function ExportModal() {
               sectionLinkStops ?? []
             ),
             unpublished,
-            seoReport
+            seoReport,
+            tab === 'files' && !!publicUrlBefore
           )
         : null,
-    [state, diagnostics, unpublished, seoReport, sectionLinkStops]
+    [state, diagnostics, unpublished, seoReport, sectionLinkStops, tab, publicUrlBefore]
   );
   // What the website card says it publishes: pages named when the list is short and counted when it is long, and a
   // connected store's pages after them (#3605), counted when a static website's build makes them.
@@ -1923,15 +1930,11 @@ export function ExportModal() {
       ...(closeButtonRef.current && !closeButtonRef.current.disabled ? [closeButtonRef.current] : [])
     ].find((b) => b.offsetParent !== null);
   // The dialog opens on its first control in the body, which can be a recent export below everything the body says.
-  const asked = useStore.getState().modal;
   // Opened by Publish changes at what stopped it, or at what its publish came to (#2650): focus goes there once it shows.
   const focusAsked = useRef<PublishFocus | null>(asked?.kind === 'export' ? (asked.focus ?? null) : null);
-  // The tab it opens on (#2497): the one asked for, else Publish to web, for a static site and a full site alike (#2525).
-  // It stays for this opening.
   // Handed over from another dialog (Settings › Hosting, #5249): focus goes back to what opened that one.
   // What opened Publish, read before the dialog takes focus: Client review, handed over to from here, returns there too.
   const [opener] = useState(() => (asked?.kind === 'export' && asked.opener ? asked.opener : dialogOpener()));
-  const [tab, setTab] = useState<PublishTab>(() => (asked?.kind === 'export' && asked.tab ? asked.tab : 'publish'));
   // A forked conversation's design on the canvas (#5406): what is published or exported is that branch, said first.
   const branch = useCanvasBranch();
   // Main names a conversation whose lineage isn't known here yet: it may be a branch, and is said to be unknown.
@@ -2062,7 +2065,18 @@ export function ExportModal() {
     if (document.activeElement === document.body) firstControl()?.focus();
     // The count line goes too once Project health has nothing left, which can change without the project (a missing
     // file restored on disk).
-  }, [availability, longLinks, state, openNoteCount, health?.problems, health?.warnings, health?.seo, health?.other, health?.samples]);
+  }, [
+    availability,
+    longLinks,
+    state,
+    openNoteCount,
+    health?.problems,
+    health?.warnings,
+    health?.seo,
+    health?.other,
+    health?.samples,
+    health?.seoUnchecked
+  ]);
   const resultRef = useRef<HTMLDivElement>(null);
   const buttons = useRef<Record<ExportKind, HTMLButtonElement | null>>({ static: null, source: null });
   // Where focus goes once the job ends: the result when there is one to read, else back on the button used.
