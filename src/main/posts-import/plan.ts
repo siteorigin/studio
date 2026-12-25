@@ -3406,7 +3406,7 @@ export function planPostImport(
     const language = plannedLanguage(state, p.language, into, p === intoHome && homeKept > 0, notes, siteAfter);
     if (starter)
       notes.push(
-        `It takes the place of the starter’s page “${clipAtWord(starter.title, 200).text}” at ${starter.route}, whose sections it replaces. Every link to that page leads here.`
+        `It takes the place of the theme’s page “${clipAtWord(starter.title, 200).text}” at ${starter.route}, whose sections it replaces. Every link to that page leads here.`
       );
     if (p === intoHome) {
       const n = homePage!.rootIds.length;

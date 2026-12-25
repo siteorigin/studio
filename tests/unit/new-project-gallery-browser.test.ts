@@ -2410,14 +2410,14 @@ describe.skipIf(!browserInstalled)('New project’s gallery and naming step (#49
     expect(await page.getByTestId('new-project-website').innerText()).toContain('old-site');
   });
 
-  it('offers a website’s folder its theme’s styles only, the blank site with no starter pages or sample pictures (#5311)', async () => {
+  it('offers a website’s folder its theme’s styles only, the blank site with no sample pages or pictures (#5311)', async () => {
     // Not without a website to start from.
     await open();
     expect(await page.getByTestId('new-project-theme-shell').count()).toBe(0);
     await open({ props: { website: { path: '/Users/test/old-site', folder: 'old-site', siteName: 'Old Site' } } });
     const shell = page.getByTestId('new-project-theme-shell');
     expect(await shell.innerText()).toContain('Theme styles only');
-    expect(await shell.innerText()).toContain('shared header and footer, with no starter pages or sample pictures');
+    expect(await shell.innerText()).toContain('shared header and footer, with no sample pages or pictures');
     await shell.getByRole('button', { name: 'Use theme styles only' }).click();
     await page.getByRole('heading', { name: 'Theme styles only' }).waitFor();
     await page.getByRole('button', { name: 'Use this design' }).click();

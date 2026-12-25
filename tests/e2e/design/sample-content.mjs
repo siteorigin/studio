@@ -186,7 +186,10 @@ await pause(300);
 await openHealth();
 const contactRow = win.locator('.modal .health-row[data-item^="contact:"]');
 for (let kept = 0; (await contactRow.count()) && kept < 3; kept++) {
-  await contactRow.first().getByRole('button', { name: 'Keep it' }).click();
+  await contactRow
+    .first()
+    .getByRole('button', { name: /^Keep / })
+    .click();
   await pause(250);
 }
 if (await contactRow.count()) throw new Error('the starter’s sample contact details are still listed after keeping them');

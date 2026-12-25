@@ -37,7 +37,6 @@ import {
   publishedOnlyDraftsText,
   sampleContactsLead,
   sampleContactsLine,
-  sampleItemsText,
   siteOwnRoutes,
   storePagesOf,
   builtStore,
@@ -617,11 +616,11 @@ describe('the export result in the dialog’s words (#884)', () => {
   it('lists what the dialog still had to fix, in its own words', () => {
     expect(dialogFixes({ samples: [], seo: 0 })).toEqual([]);
     expect(dialogFixes({ samples: [email, phone], seo: 2 })).toEqual([
-      'hello@example.com and +1 555 0134 came with the starter. Visitors who use them may not reach you.',
+      'hello@example.com and +1 555 0134 came with your theme. Visitors who use them may not reach you.',
       '2 search and sharing suggestions are in Project health.'
     ]);
     expect(dialogFixes({ samples: [email], seo: 1 })).toEqual([
-      'hello@example.com came with the starter. Visitors who use it may not reach you.',
+      'hello@example.com came with your theme. Visitors who use it may not reach you.',
       '1 search and sharing suggestion is in Project health.'
     ]);
     // The project's own problems and warnings the line counted are said too, called what Project health calls them
@@ -650,7 +649,7 @@ describe('the export result in the dialog’s words (#884)', () => {
     expect(nothingToFix({ ok: true, warnings: ['One image has not been chosen yet and shows a placeholder.'] })).toBe(false);
     expect(nothingToFix({ ok: false, warnings: [] })).toBe(false);
     expect(dialogFixes({ samples: [email, phone], seo: 0 })).toEqual([
-      'hello@example.com and +1 555 0134 came with the starter. Visitors who use them may not reach you.'
+      'hello@example.com and +1 555 0134 came with your theme. Visitors who use them may not reach you.'
     ]);
     expect(nothingToFix({ ok: true, warnings: [], fixesListed: dialogFixes({ samples: [email], seo: 0 }) })).toBe(false);
   });
@@ -732,11 +731,11 @@ describe('a collection’s index published with nothing on it (#4213)', () => {
 describe('what keeps visitors from reaching the author (#1288)', () => {
   it('names the sample contact details while they are few and short, and not otherwise', () => {
     const named = (...values: string[]) => sampleContactsLine(values.map((value) => ({ kind: 'email' as const, value })));
-    expect(named('hello@example.com')).toBe('hello@example.com came with the starter. Visitors who use it may not reach you.');
-    const them = 'came with the starter. Visitors who use them may not reach you.';
+    expect(named('hello@example.com')).toBe('hello@example.com came with your theme. Visitors who use it may not reach you.');
+    const them = 'came with your theme. Visitors who use them may not reach you.';
     expect(named('a', 'b', 'c')).toBe(`a, b and c ${them}`);
     expect(named('a', 'b', 'c', 'd')).toBe(`They ${them}`);
-    expect(named('x'.repeat(80))).toBe(`${'x'.repeat(80)} came with the starter. Visitors who use it may not reach you.`);
+    expect(named('x'.repeat(80))).toBe(`${'x'.repeat(80)} came with your theme. Visitors who use it may not reach you.`);
     expect(named('x'.repeat(36), 'y'.repeat(36))).toBe(`${'x'.repeat(36)} and ${'y'.repeat(36)} ${them}`);
     expect(named('x'.repeat(36), 'y'.repeat(37))).toBe(`They ${them}`);
   });
@@ -746,11 +745,11 @@ describe('what keeps visitors from reaching the author (#1288)', () => {
       {
         kind: 'contacts',
         lead: 'Your website still includes a sample street address.',
-        text: '12 Harbor Lane, Millbrook came with the starter. Replace it with your own, or remove it if customers don’t visit you.'
+        text: '12 Harbor Lane, Millbrook came with your theme. Replace it with your own, or remove it if customers don’t visit you.'
       }
     ]);
     expect(dialogFixes({ samples: [email, address], seo: 0 })).toEqual([
-      'hello@example.com and 12 Harbor Lane, Millbrook came with the starter. Visitors who use the sample email or phone details may not reach you. If customers don’t visit you, you can remove the street address.'
+      'hello@example.com and 12 Harbor Lane, Millbrook came with your theme. Visitors who use the sample email or phone details may not reach you. If customers don’t visit you, you can remove the street address.'
     ]);
     expect(sampleContactsLead([email])).toBe('Your website still includes a sample email address.');
     expect(sampleContactsLead([phone])).toBe('Your website still includes a sample phone number.');
@@ -884,12 +883,9 @@ describe('the rest of Project health, as one counted line (#1288)', () => {
     ).toEqual({ seo: 1, other: 0, problems: 0, warnings: 1, samples: 4, atSeo: false, atWarnings: true });
     // Sample content alone leaves Project health opening at search and sharing when that leads.
     expect(healthNotes({ seo: [finding('SEO_BASE_URL_MISSING', 'warning')], diagnostics: samples, shown: [] }).atSeo).toBe(true);
-    expect(sampleItemsText(0)).toBe('');
-    expect(sampleItemsText(1)).toBe('1 sample item to replace or keep.');
-    expect(sampleItemsText(105)).toBe('105 sample items to replace or keep.');
     // An export's result lists it last, in the same words.
     expect(dialogFixes({ samples: [email], seo: 1, warnings: 2, content: 105 })).toEqual([
-      'hello@example.com came with the starter. Visitors who use it may not reach you.',
+      'hello@example.com came with your theme. Visitors who use it may not reach you.',
       '1 search and sharing suggestion is in Project health.',
       '2 warnings to check are in Project health.',
       '105 sample items to replace or keep are in Project health.'

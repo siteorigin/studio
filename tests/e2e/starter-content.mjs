@@ -47,7 +47,7 @@ const exportWebsite = async (name) => {
 /** Replace the sample a Find dialog opened for, in every place it lists. */
 const replaceAll = async (replacement, count) => {
   await find.getByTestId('find-sample-note').waitFor();
-  // The sample's Replace everywhere opens ready to replace (#4113): no Replace… step first.
+  // The sample's Replace… opens ready to replace (#4113): no Replace… step first.
   await find.getByLabel('Replace with').waitFor();
   await find.getByLabel('Replace with').fill(replacement);
   await find.getByRole('button', { name: `Replace ${count} matches` }).click();
@@ -74,15 +74,15 @@ try {
   assert.match(await review.locator('.export-review-head').innerText(), /^Sample contact details/);
   assert.match(
     await review.locator('.export-review-lede').innerText(),
-    /^They came with the starter, so visitors who use them reach no one\./
+    /^These came with your theme, so visitors who use them reach no one\.$/
   );
   await openSamples();
   const email = review.getByTestId('export-sample-email');
   const phone = review.getByTestId('export-sample-phone');
   const address = review.getByTestId('export-sample-address');
-  assert.match(await email.innerText(), /^Email\s+hello@example\.com[\s\S]*5 places on Contact and the shared footer/);
-  assert.match(await phone.innerText(), /^Phone\s+\+1 555 0134[\s\S]*4 places on Contact and the shared footer/);
-  assert.match(await address.innerText(), /^Address\s+12 Harbor Lane, Millbrook[\s\S]*2 places on Contact and the shared footer/);
+  assert.match(await email.innerText(), /^Email\s+hello@example\.com\s+5 places\s+Replace…\s+Keep$/);
+  assert.match(await phone.innerText(), /^Phone\s+\+1 555 0134\s+4 places\s+Replace…\s+Keep$/);
+  assert.match(await address.innerText(), /^Address\s+12 Harbor Lane, Millbrook\s+2 places\s+Replace…\s+Keep$/);
   assert.equal(await review.evaluate((el) => !!el.closest('[role="alert"]')), false, 'a review, not an error');
   assert.equal(await websiteButton.getAttribute('aria-disabled'), null, 'the review never stops the website export');
   assert.equal(await websiteButton.isDisabled(), false, 'the website export can be started while details are under review');
@@ -95,37 +95,34 @@ try {
   );
   assert.match(
     await exportDialog.locator('.export-done').innerText(),
-    /Your website still includes sample contact details\. hello@example\.com, \+1 555 0134 and 12 Harbor Lane, Millbrook came with the starter\. Visitors who use the sample email or phone details may not reach you\./,
+    /Your website still includes sample contact details\. hello@example\.com, \+1 555 0134 and 12 Harbor Lane, Millbrook came with your theme\. Visitors who use the sample email or phone details may not reach you\./,
     'the result repeats the details the dialog listed'
   );
   await closeDialog(exportDialog);
 
-  step('Keep it sets aside one detail, listed beside the ones still under review');
+  step('Keep sets aside one detail, listed beside the ones still under review');
   await openExport();
   await openSamples();
-  await address.getByRole('button', { name: 'Keep it' }).click();
+  await address.getByRole('button', { name: /^Keep / }).click();
   await address.waitFor({ state: 'detached' });
   const kept = exportDialog.getByTestId('export-samples-kept');
   assert.match(await kept.innerText(), /12 Harbor Lane, Millbrook is kept as you chose\./);
   assert.equal((await email.count()) + (await phone.count()), 2, 'the email and number are still under review');
 
-  step('Its places list each page and part, then the fields there, and Open goes to that field in the inspector');
-  await email.getByRole('button', { name: /^5 places on Contact and the shared footer/ }).click();
-  assert.deepEqual(await email.locator('.export-place-chip .export-place-name').allInnerTexts(), ['Contact', 'Shared footer']);
-  const places = email.locator('.export-samples-places li span.grow');
-  assert.deepEqual(await places.allInnerTexts(), [
-    'Contact details › Contact methods › Email › Value',
-    'Contact details › Contact methods › Email › Link',
-    'Contact details › Action link'
-  ]);
-  await email.getByRole('button', { name: 'Shared footer, 2 places' }).click();
-  assert.deepEqual(await places.allInnerTexts(), [
-    'Contact details › hello@example.com › Text shown',
-    'Contact details › hello@example.com › Destination'
-  ]);
-  await email.getByRole('button', { name: 'Contact, 3 places' }).click();
-  await email.getByRole('button', { name: 'Open, Contact › Contact details › Action link' }).click();
-  await exportDialog.waitFor({ state: 'detached' });
+  step('Replace… lists every place in Find and Replace, page by page, and Open goes to that field in the inspector (#7065)');
+  await email.getByRole('button', { name: 'Replace hello@example.com…' }).click();
+  await find.getByTestId('find-sample-note').waitFor();
+  const placesIn = (name) => find.getByRole('region', { name }).locator('li');
+  await eventually(async () => {
+    assert.equal(await placesIn(/^Contact,/).count(), 3, 'the Contact page’s places');
+    assert.equal(await placesIn(/footer/i).count(), 2, 'the shared footer’s places');
+  });
+  assert.equal(await find.getByRole('button', { name: /^Open\b/ }).count(), 5, 'each place has its way there');
+  await placesIn(/^Contact,/)
+    .filter({ hasText: 'Action link' })
+    .getByRole('button', { name: /^Open\b/ })
+    .click();
+  await find.waitFor({ state: 'detached' });
   await eventually(async () => {
     const focused = await win.evaluate(() => {
       const el = document.activeElement;
@@ -137,10 +134,10 @@ try {
     assert.match(await win.locator('.toolbar .toolbar-page').innerText(), /Contact/, 'the Contact page is open')
   );
 
-  step('Replace everywhere changes the email in all five places, and the number as written and as dialled');
+  step('Replace… changes the email in all five places, and the number as written and as dialled');
   await openExport();
   await openSamples();
-  await email.getByRole('button', { name: 'Replace everywhere…' }).click();
+  await email.getByRole('button', { name: /^Replace .+…$/ }).click();
   await replaceAll('studio@kloof.example', 5);
   await openExport();
   assert.equal(await email.count(), 0, 'the email is no longer reviewed');
@@ -158,7 +155,7 @@ try {
   await remaining.waitFor();
   assert.match(await remaining.innerText(), /\+1 555 0134/);
   assert.equal(await remaining.evaluate((el) => el.contains(document.activeElement)), true, 'focus is on the detail');
-  await remaining.getByRole('button', { name: 'Replace everywhere…' }).click();
+  await remaining.getByRole('button', { name: /^Replace .+…$/ }).click();
   await replaceAll('+27 21 555 0199', 4);
   await eventually(async () => assert.match(await started.innerText(), /2 of\s*\/?5/, 'the step is ticked'));
 
@@ -169,7 +166,7 @@ try {
   assert.equal(await review.count(), 0, 'nothing else is under review');
   await kept.getByRole('button', { name: 'Stop keeping it' }).click();
   await address.waitFor();
-  await address.getByRole('button', { name: 'Keep it' }).click();
+  await address.getByRole('button', { name: /^Keep / }).click();
   await review.waitFor({ state: 'detached' });
   await eventually(async () =>
     assert.equal(
@@ -208,7 +205,7 @@ try {
   );
   assert.match(
     await result.innerText(),
-    /12 Harbor Lane, Millbrook came with the starter\. Replace it with your own, or remove it if customers don’t visit you\./
+    /12 Harbor Lane, Millbrook came with your theme\. Replace it with your own, or remove it if customers don’t visit you\./
   );
   await result.getByRole('button', { name: 'Review contact details' }).click();
   await address.waitFor();
@@ -226,7 +223,7 @@ try {
   assert.equal((contact.match(/tel:\+27215550199/g) ?? []).length, 2, 'the details and the footer dial the new number');
   await closeDialog(exportDialog);
 
-  step('Go to Site details focuses the publisher’s empty field, and entering the detail there clears its row (#4114)');
+  step('Add your own in Site settings focuses the publisher’s first empty field, and entering the detail there clears its row (#4114)');
   await win.evaluate(() => window.builder.projects.close());
   await win.waitForSelector('.welcome');
   await createProject(win, { name: 'Kloof Studio', parentDir: join(WORK, 'sites'), starter: 'business', sampleImages: false });
@@ -234,10 +231,14 @@ try {
   await openSamples();
   await phone.waitFor();
   await win.screenshot({ path: join(SHOTS, 'publish-sample-rows.png') });
-  await phone.getByRole('button', { name: 'Go to Site details' }).click();
+  await review.getByRole('button', { name: 'Add your own in Site settings' }).click();
   await exportDialog.waitFor({ state: 'detached' });
   await eventually(async () =>
-    assert.equal(await win.evaluate(() => document.activeElement?.id), 'site-identity-telephone', 'the Telephone field is focused')
+    assert.equal(
+      await win.evaluate(() => document.activeElement?.id),
+      'site-identity-email',
+      'the Email field, the first empty, is focused'
+    )
   );
   await win.locator('#site-identity-telephone').fill('+27 21 555 0199');
   await win.keyboard.press('Tab');
@@ -263,7 +264,7 @@ try {
     before[0].map((i) => i.label),
     ['Email', 'Phone', 'Studio', 'Hours']
   );
-  await address.getByRole('button', { name: 'Replace everywhere…' }).click();
+  await address.getByRole('button', { name: /^Replace .+…$/ }).click();
   await find.getByRole('button', { name: 'remove this street address' }).click();
   await find.getByText('Removes the whole contact detail, with its label “Studio” and icon.').waitFor();
   await win.screenshot({ path: join(SHOTS, 'remove-sample-address.png') });

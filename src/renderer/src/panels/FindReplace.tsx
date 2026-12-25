@@ -714,9 +714,9 @@ function sampleNote(key: string): string {
   // One the kit linked to itself is found only in the links that still send to it (#6416).
   if (rest.length)
     return kind === 'email'
-      ? 'Every email link on the published website that still sends to the starter’s address.'
-      : 'Every phone link on the published website that still dials the starter’s number.';
-  return `Every place the published website shows the starter’s sample ${
+      ? 'Every email link on the published website that still sends to the theme’s address.'
+      : 'Every phone link on the published website that still dials the theme’s number.';
+  return `Every place the published website shows the theme’s sample ${
     kind === 'email' ? 'email address' : kind === 'phone' ? 'phone number, as written and as its links dial it' : 'street address'
   }.`;
 }

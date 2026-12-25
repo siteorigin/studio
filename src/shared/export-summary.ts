@@ -408,7 +408,7 @@ export function sampleContactsLine(samples: readonly SampleDetail[]): string {
   const values = samples.map((s) => s.value);
   // A single detail is always named, however long it is.
   const short = values.length === 1 || (values.length <= 3 && values.reduce((n, v) => n + v.length, 0) <= MAX_SAMPLE_CHARS);
-  const named = `${short ? joinAnd(values) : 'They'} came with the starter.`;
+  const named = `${short ? joinAnd(values) : 'They'} came with your theme.`;
   const address = samples.some((s) => s.kind === 'address');
   if (address && samples.length === 1) return `${named} Replace it with your own, or remove it if customers don’t visit you.`;
   // Only of the sample details themselves: the business's own may well work beside them.
@@ -515,11 +515,6 @@ function formsSaid(forms: number, kinds: PublishChecks['formKinds']): string {
 
 /** A search and AI audit that failed, said as Project health says it. */
 export const SEO_UNCHECKED = 'Search and AI readiness couldn’t be checked.';
-
-/** "105 sample items to replace or keep.": the sample content the website still shows, as Project health counts it. */
-export function sampleItemsText(n: number): string {
-  return n ? `${count(n, 'sample item')} to replace or keep.` : '';
-}
 
 /** "1 problem and 3 warnings": the project's own, as the status bar and Project health count them; empty with neither. */
 export function dueText({ problems, warnings }: Pick<HealthNotes, 'problems' | 'warnings'>): string {

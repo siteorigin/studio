@@ -1727,7 +1727,7 @@ describe.skipIf(!browserInstalled)('Posts import review with posts already in th
     expect(await page.getByText('Home’s title, its 3 sections and its search settings, by those of “Welcome”').count()).toBe(1);
     // A starter page chosen meanwhile keeps Home replaced.
     await page.evaluate(`window.__refresh = ${JSON.stringify({ ok: true, preview: welcome('r3', { into: true, replace: true }, true) })}`);
-    await page.getByTestId('post-import-starter-pages').getByRole('radio', { name: 'Replace the starter’s “About”' }).click();
+    await page.getByTestId('post-import-starter-pages').getByRole('radio', { name: 'Replace the theme’s “About”' }).click();
     await expect.poll(() => choice.getByRole('radio', { name: 'Replace Home (/)' }).isChecked()).toBe(true);
     // Without sections to replace, there are only the two.
     await page.evaluate(
@@ -1890,32 +1890,32 @@ describe.skipIf(!browserInstalled)('Posts import review with posts already in th
         ]
       });
     await open(review('r1', false, false), 'post-import-starter-pages');
-    const about = page.getByRole('radiogroup', { name: '“About us” and the starter’s “About” both have /about/' });
+    const about = page.getByRole('radiogroup', { name: '“About us” and the theme’s “About” both have /about/' });
     expect(await about.getByRole('radio', { name: 'Keep both pages' }).isChecked()).toBe(true);
     // Each option says where the page goes and where the old site's links to /about/ then lead (#5953).
     expect(
-      await about.getByText('“About us” gets an address of its own. The old site’s links to /about/ still open the starter’s page.').count()
+      await about.getByText('“About us” gets an address of its own. The old site’s links to /about/ still open the theme’s page.').count()
     ).toBe(1);
     expect(
       await about
         .getByText(
-          '“About us” takes /about/, and the old site’s links to it open “About us”. The starter’s page and its sections are removed.'
+          '“About us” takes /about/, and the old site’s links to it open “About us”. The theme’s page and its sections are removed.'
         )
         .count()
     ).toBe(1);
     await page.evaluate(`window.__refresh = ${JSON.stringify({ ok: true, preview: review('r2', true, false) })}`);
-    await about.getByRole('radio', { name: 'Replace the starter’s “About”' }).click();
-    await expect.poll(() => about.getByRole('radio', { name: 'Replace the starter’s “About”' }).isChecked()).toBe(true);
+    await about.getByRole('radio', { name: 'Replace the theme’s “About”' }).click();
+    await expect.poll(() => about.getByRole('radio', { name: 'Replace the theme’s “About”' }).isChecked()).toBe(true);
     await page.waitForFunction(
-      'document.activeElement?.closest("label")?.textContent?.includes("Replace the starter’s “About”")',
+      'document.activeElement?.closest("label")?.textContent?.includes("Replace the theme’s “About”")',
       undefined,
       { timeout: 5000 }
     );
     // Another one chosen keeps the first, and so does the front page's choice.
-    const contact = page.getByRole('radiogroup', { name: '“Contact” and the starter’s “Contact” both have /contact/' });
+    const contact = page.getByRole('radiogroup', { name: '“Contact” and the theme’s “Contact” both have /contact/' });
     await page.evaluate(`window.__refresh = ${JSON.stringify({ ok: true, preview: review('r3', true, true) })}`);
-    await contact.getByRole('radio', { name: 'Replace the starter’s “Contact”' }).click();
-    await expect.poll(() => contact.getByRole('radio', { name: 'Replace the starter’s “Contact”' }).isChecked()).toBe(true);
+    await contact.getByRole('radio', { name: 'Replace the theme’s “Contact”' }).click();
+    await expect.poll(() => contact.getByRole('radio', { name: 'Replace the theme’s “Contact”' }).isChecked()).toBe(true);
     await page.evaluate(`window.__refresh = ${JSON.stringify({ ok: true, preview: review('r4', true, true, true) })}`);
     await page.getByTestId('post-import-front-page').getByRole('radio', { name: 'Add to Home (/)' }).click();
     await expect
@@ -1971,7 +1971,7 @@ describe.skipIf(!browserInstalled)('Posts import review with posts already in th
     expect(await page.getByTestId('post-import-starter-kept').innerText()).toBe(
       '“About” at /about/: The WordPress menu “Main” has a link to it.'
     );
-    const group = page.getByRole('radiogroup', { name: 'The starter’s sample content' });
+    const group = page.getByRole('radiogroup', { name: 'The theme’s sample content' });
     expect(await group.getByRole('radio', { name: 'Remove it' }).isChecked()).toBe(true);
     await page.getByTestId('post-import-confirm').click();
     await page.waitForFunction('window.__modal === null');
@@ -1980,7 +1980,7 @@ describe.skipIf(!browserInstalled)('Posts import review with posts already in th
 
   it('issue 6130: keeps the starter’s sample content when the author chooses to, and offers none for any other import', async () => {
     await open(withSamples(), 'post-import-starter-content');
-    await page.getByRole('radiogroup', { name: 'The starter’s sample content' }).getByRole('radio', { name: 'Keep it' }).check();
+    await page.getByRole('radiogroup', { name: 'The theme’s sample content' }).getByRole('radio', { name: 'Keep it' }).check();
     await page.getByTestId('post-import-confirm').click();
     await page.waitForFunction('window.__modal === null');
     expect(await page.evaluate('window.__calls')).toEqual([['commit', 'r1', 'w1', false, 'skip']]);

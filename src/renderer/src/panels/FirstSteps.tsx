@@ -49,7 +49,7 @@ import { VisitorRoutePanel, visitorStepHint, visitorStepTitle } from './VisitorR
 const STEPS: Record<FirstStepId, { title: string; hint: string }> = {
   heading: { title: 'Rewrite the main heading', hint: 'Type your own words over the heading on your home page.' },
   style: { title: 'Choose your brand color', hint: 'In Site styles on the right, use the Brand color swatch.' },
-  contact: { title: 'Add your contact details', hint: 'Opens the starter’s details still on your site, to replace or keep each one.' },
+  contact: { title: 'Add your contact details', hint: 'Opens the theme’s details still on your site, to replace or keep each one.' },
   page: { title: 'Add a page', hint: 'Opens the new page form above your pages.' },
   visitors: { title: visitorStepTitle(null), hint: 'Shows every place your form appears, and whether each one can send.' },
   preview: { title: 'Preview your site', hint: 'Shows the site as visitors see it, with working links.' },
@@ -164,7 +164,7 @@ export function restorePageStep() {
 function skipAddingContact() {
   const opening = getState().snapshot?.workspaceKey;
   update({ skipContact: true });
-  toast(`Get started won’t ask for your contact details. The starter’s stay listed in Project health.`, 'info', {
+  toast(`Get started won’t ask for your contact details. The theme’s stay listed in Project health.`, 'info', {
     label: 'Undo',
     opening,
     run: () => update({ skipContact: undefined })

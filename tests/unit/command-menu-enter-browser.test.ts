@@ -152,7 +152,7 @@ describe.skipIf(!browserInstalled)('Command menu Enter (#1371)', { timeout: 60_0
     await review.focus();
     await page.keyboard.press('Enter');
     await expect.poll(() => review.getAttribute('aria-expanded')).toBe('true');
-    await page.getByTestId('export-health-summary').getByRole('button', { name: 'Review in Project health' }).focus();
+    await page.getByTestId('publish-checks-optional-list').getByRole('button', { name: 'Review in Project health' }).focus();
     await page.keyboard.press('Enter');
     await expect.poll(() => page.evaluate('window.__modals.filter(Boolean)')).toEqual(['export', 'health']);
     expect(errors).toEqual([]);

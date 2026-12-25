@@ -2076,9 +2076,9 @@ export function PostImportReviewModal({
         : frontOwn(d)
           ? `The old front page, as a page of its own at ${d.route}.`
           : d.replaced
-            ? `Took the place of the starter’s “${d.replaced}” at ${d.route}. The old site’s links to it open this page.`
+            ? `Took the place of the theme’s “${d.replaced}” at ${d.route}. The old site’s links to it open this page.`
             : beside
-              ? `Came in at ${d.route}. The old site’s links to ${beside.route} still open the starter’s “${beside.starter}”.`
+              ? `Came in at ${d.route}. The old site’s links to ${beside.route} still open the theme’s “${beside.starter}”.`
               : '';
     };
     /**
@@ -2389,9 +2389,7 @@ export function PostImportReviewModal({
               <span data-testid="post-import-addresses-done">
                 {[
                   addressesDone,
-                  toStarter
-                    ? `${toStarter.toLocaleString()} ${toStarter === 1 ? 'opens the starter’s page' : 'open the starter’s pages'}`
-                    : '',
+                  toStarter ? `${toStarter.toLocaleString()} ${toStarter === 1 ? 'opens the theme’s page' : 'open the theme’s pages'}` : '',
                   cannot ? `${cannot.toLocaleString()} can’t keep working` : '',
                   unverified ? `${unverified.toLocaleString()} unverified, as their post types’ old addresses weren’t confirmed` : '',
                   guessedCount
@@ -2853,7 +2851,7 @@ export function PostImportReviewModal({
       : '',
     ...(preview.starterPages ?? [])
       .filter((sp) => sp.into)
-      .map((sp) => `The starter’s “${sp.starter}” at ${sp.route}, and its sections, by “${sp.title}”`)
+      .map((sp) => `The theme’s “${sp.starter}” at ${sp.route}, and its sections, by “${sp.title}”`)
   ].filter(Boolean);
   // The old posts page an export's author named (#6127), and what naming it does, or why one would.
   const postsPageChosen = preview.postsPage?.pages.find((pg) => pg.id === preview.postsPage?.chosen);
@@ -3550,7 +3548,7 @@ export function PostImportReviewModal({
             <h4
               className="post-import-choice-title"
               id={`post-import-starter-title-${preview.id}-${sp.key}`}
-            >{`“${sp.title}” and the starter’s “${sp.starter}” both have ${sp.route}`}</h4>
+            >{`“${sp.title}” and the theme’s “${sp.starter}” both have ${sp.route}`}</h4>
             <span
               className="post-import-options"
               role="radiogroup"
@@ -3574,13 +3572,13 @@ export function PostImportReviewModal({
                         onKeyDown={enterChooses(() => sp.into !== into && choose())}
                         aria-describedby={`post-import-starter-${preview.id}-${sp.key}-${into}`}
                       />,
-                      into ? `Replace the starter’s “${sp.starter}”` : 'Keep both pages',
+                      into ? `Replace the theme’s “${sp.starter}”` : 'Keep both pages',
                       // Each option says where the page goes and where the old site's links to its address then lead.
                       into
-                        ? `“${sp.title}” takes ${sp.route}, and the old site’s links to it open “${sp.title}”. The starter’s page and its sections are removed.`
+                        ? `“${sp.title}” takes ${sp.route}, and the old site’s links to it open “${sp.title}”. The theme’s page and its sections are removed.`
                         : landsAt(sp.route)
-                          ? `“${sp.title}” gets ${landsAt(sp.route)}. The old site’s links to ${sp.route} still open the starter’s page.`
-                          : `“${sp.title}” gets an address of its own. The old site’s links to ${sp.route} still open the starter’s page.`,
+                          ? `“${sp.title}” gets ${landsAt(sp.route)}. The old site’s links to ${sp.route} still open the theme’s page.`
+                          : `“${sp.title}” gets an address of its own. The old site’s links to ${sp.route} still open the theme’s page.`,
                       `post-import-starter-${preview.id}-${sp.key}-${into}`,
                       into && sp.into
                     )}
@@ -3623,7 +3621,7 @@ export function PostImportReviewModal({
     !blocked && samples && (
       <div key="samples" className="post-import-choice" data-testid="post-import-starter-content">
         <h4 className="post-import-choice-title" id={`post-import-samples-title-${preview.id}`}>
-          The starter’s sample content
+          The theme’s sample content
         </h4>
         <ul className="import-summary-list">
           {samples.pages.map((p) => (
@@ -3656,7 +3654,7 @@ export function PostImportReviewModal({
                 />,
                 keep ? 'Keep it' : 'Remove it',
                 keep
-                  ? 'It stays as the starter made it, for you to change or remove.'
+                  ? 'It stays as the theme made it, for you to change or remove.'
                   : `Removed in the same change as the import${samples.pages.length ? ', with the pages’ links in the header and footer menus' : ''}: undoing the import brings it back.`,
                 `post-import-samples-${preview.id}-${keep}`
               )}
@@ -3665,7 +3663,7 @@ export function PostImportReviewModal({
         </span>
         {samples.kept.length > 0 && (
           <>
-            <p className="post-import-choice-note">The starter’s pages that stay either way:</p>
+            <p className="post-import-choice-note">The theme’s pages that stay either way:</p>
             <ul className="import-summary-list" data-testid="post-import-starter-kept">
               {samples.kept.map((k) => (
                 <li key={`kept:${k.route}`}>{`“${k.title}” at ${k.route}: ${k.reason}.`}</li>
@@ -4410,7 +4408,7 @@ export function PostImportReviewModal({
                     {addressesSaid ? ', ' : ''}
                     {jump(
                       `post-import-starter-title-${preview.id}-${startersKept[0].key}`,
-                      `${toStarter.toLocaleString()} ${toStarter === 1 ? 'opens the starter’s page' : 'open the starter’s pages'}`,
+                      `${toStarter.toLocaleString()} ${toStarter === 1 ? 'opens the theme’s page' : 'open the theme’s pages'}`,
                       `go to the page ${toStarter === 1 ? 'choice' : 'choices'}`
                     )}
                   </>

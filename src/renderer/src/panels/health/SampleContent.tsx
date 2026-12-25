@@ -668,7 +668,7 @@ export function SampleContent({
         <div className="sample-retire">
           <p className="sample-retire-note">
             {whole &&
-              'Every section on this page and its search settings are still as the starter made them, so the whole page is sample content. '}
+              'Every section on this page and its search settings are still as the theme made them, so the whole page is sample content. '}
             {acts && 'Taking a page out of the menu leaves it on the website.'}
           </p>
           {acts && (
@@ -805,7 +805,7 @@ export function SampleContent({
           {item.fields.length > 0 && (
             <span className="sample-what sample-fields">
               <span className="sr-only">. </span>
-              Still from the starter:{' '}
+              Still from the theme:{' '}
               {item.fields.map((f, i) => {
                 const to = entry?.kind === 'entry' ? reachable(sampleFieldDestination(state, entry, f.at), role, state) : null;
                 return (
@@ -899,7 +899,7 @@ export function SampleContent({
       <p className="health-note">
         <SquarePen aria-hidden="true" />
         <span>
-          Words, photos and collection entries the website still includes from the starter or a section’s design.{' '}
+          Words, photos and collection entries the website still includes from the theme or a section’s design.{' '}
           {!role
             ? readOnly
               ? 'You can replace or keep them once the project is editable.'
