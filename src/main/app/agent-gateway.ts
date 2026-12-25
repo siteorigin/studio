@@ -67,15 +67,15 @@ const studio: Studio = {
     // A folder this project exported before is updated in place; the controller refuses any other that is there.
     async exportWebsite(path, format) {
       if (format === 'zip') nothingThere(path);
-      return controller.buildStaticTo(path, format);
+      return controller.buildStaticTo(path, format, undefined, undefined, { fresh: true });
     },
     async exportProject(path, format, { publishedOnly }) {
       nothingThere(path);
-      return controller.exportSourceTo(path, format, undefined, { publishedOnly });
+      return controller.exportSourceTo(path, format, undefined, { publishedOnly, fresh: true });
     },
     async exportComponent(definitionId, path) {
       nothingThere(path);
-      return controller.exportComponent(definitionId, path);
+      return controller.exportComponent(definitionId, path, true);
     },
     importComponent: (path, trust) => controller.importComponent(path, false, trust)
   }

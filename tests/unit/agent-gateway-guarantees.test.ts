@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { definitionHash } from '@shared/definition-hash';
 import { applyOperations } from '@pipeline/apply';
 import { createStarterState } from '@catalogue/starters';
-import type { ProjectState } from '@shared/types';
+import type { InstanceNode, ProjectState } from '@shared/types';
 import { closeRigs, findNode, rig, type Rig } from './helpers/agent-gateway';
 
 afterEach(closeRigs);
@@ -110,6 +110,23 @@ describe('what the author set since a proposal began', () => {
     expect((await finish(r, words)).body.message).toMatch(/Content mode/);
     const only = await propose(r, setHeading(r, 'Only words'));
     expect((await finish(r, only)).body.status).toBe('applied');
+  });
+
+  it('holds Content mode to the design as it is now', async () => {
+    const r = await rig();
+    const { home, node } = hero(r);
+    const owner = { kind: 'page', id: home.id };
+    await byHand(r, { type: 'component.fork', definitionId: HERO });
+    const { definitionId } = r.session.state.pages[home.id].nodes[node.id] as InstanceNode;
+    const headingNow = () => (r.session.state.pages[home.id].nodes[node.id] as InstanceNode).props.heading;
+    await r.session.setEditingMode('content');
+    const proposal = await propose(r, { operation: 'instance.resetProp', input: { owner, nodeId: node.id, prop: 'heading' } });
+    await r.session.setEditingMode('full');
+    await byHand(r, { type: 'component.setPropDefault', definitionId, prop: 'heading', value: '' });
+    await r.session.setEditingMode('content');
+    const before = headingNow();
+    expect((await finish(r, proposal)).body.message).toMatch(/Content mode/);
+    expect(headingNow()).toBe(before);
   });
 
   it('holds Developer mode', async () => {
@@ -512,6 +529,18 @@ it('counts a page linked as another’s translation among those a change reaches
   expect(both.body.affected, JSON.stringify(both.body)).toMatchObject({
     pages: expect.arrayContaining([expect.stringContaining(other.id)])
   });
+});
+
+it('counts the other languages of a page whose heads would name it differently', async () => {
+  const r = await rig();
+  await byHand(r, { type: 'site.update', language: 'en' });
+  const [home, other] = Object.values(r.session.state.pages);
+  await byHand(r, { type: 'page.update', pageId: home.id, language: 'fr', linkTranslationTo: other.id });
+  const hide = { operation: 'page.update', input: { pageId: home.id, noindex: true } };
+  expect((await r.call('studio_edit', { changes: [hide], onlyPages: [home.id] })).body.message).toContain(other.id);
+  const words = { operation: 'page.update', input: { pageId: home.id, seoTitle: 'Au bord de la mer' } };
+  const done = await r.call('studio_edit', { changes: [words], onlyPages: [home.id] });
+  expect(done.body.status, JSON.stringify(done.body)).toBe('applied');
 });
 
 it('measures a page at the width it pictures', async () => {

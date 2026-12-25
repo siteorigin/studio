@@ -11,6 +11,7 @@ import { formRoutingQuestion, formRoutingReview, type FormRoutingGrant } from '@
 import { contentModeOn } from '@shared/content-mode';
 import { contentModeRefusal } from '@pipeline/content-mode';
 import { refuseLocked } from '@engine/locks';
+import { applyOperations } from '@pipeline/apply';
 import { developerModeCheck, developerModeRefusal } from '@pipeline/developer-mode';
 import type { AuthorityGrants } from '@agent/scope';
 import type { ToolHost } from '@agent/tools';
@@ -119,6 +120,10 @@ const grantsOf = (g?: AuthorityGrants) => ({
  * changes, or changed Developer mode or Content mode, since it was made.
  */
 export function refusedNow(p: Proposal, live: ProjectState, code: boolean): string | null {
+  const design = (s: ProjectState): ProjectState => ({ ...s, manifest: { ...s.manifest, editingMode: 'content' } });
+  // The project as it is now, with each batch made on it in turn, for as long as they can be: a design changed since can
+  // make a design change of what was none. After that, each as it was made.
+  let now: ProjectState | null = live;
   for (const { before, operations } of p.batches) {
     // Each as it would be made now: what it names may have been locked since.
     for (const o of operations)
@@ -131,8 +136,16 @@ export function refusedNow(p: Proposal, live: ProjectState, code: boolean): stri
     if (source)
       return `${source} Developer mode was turned off since this was proposed: only the author can turn it on, in Settings, General.`;
     if (!contentModeOn(live)) continue;
-    const design = contentModeRefusal({ ...before, manifest: { ...before.manifest, editingMode: 'content' } }, operations);
-    if (design) return design.message;
+    const was = contentModeRefusal(design(before), operations);
+    if (was) return was.message;
+    if (now)
+      try {
+        const is = contentModeRefusal(design(now), operations);
+        if (is) return is.message;
+        now = applyOperations(now, operations).state;
+      } catch {
+        now = null;
+      }
   }
   return null;
 }
