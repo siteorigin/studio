@@ -7677,6 +7677,8 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
     });
     const title = page.locator('#publish-checks-title');
     await expect.poll(() => tab('Publish to web').getAttribute('aria-selected')).toBe('true');
+    // The target's receipt is what makes the website a published one.
+    await expect.poll(() => page.getByTestId('publish-receipt-url').allInnerTexts()).toEqual([RECEIPT.url]);
     await expect.poll(() => title.allInnerTexts()).toEqual(['Website checks']);
     await tab('Export files').click();
     await expect.poll(() => tab('Export files').getAttribute('aria-selected')).toBe('true');
