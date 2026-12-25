@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { promises as fs, existsSync, lstatSync, readdirSync, realpathSync, type BigIntStats } from 'node:fs';
+import { promises as fs, constants, existsSync, lstatSync, readdirSync, realpathSync, type BigIntStats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { perf } from '../perf';
@@ -616,6 +616,24 @@ async function keepOwner(handle: FileHandle, st: BigIntStats, path: string) {
   } catch (e) {
     throw new WriteRefused(path, 'owner', { cause: e });
   }
+}
+
+/**
+ * Put the finished file `tmp` at `dest`, where nothing may be: one that appeared there, however lately, is left alone and
+ * this fails with EEXIST.
+ */
+export async function placeNew(tmp: string, dest: string): Promise<void> {
+  try {
+    await fs.link(tmp, dest);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw e;
+    // A drive with no second names for a file (FAT, exFAT, some shares): copied, which is refused over a file as well.
+    await fs.copyFile(tmp, dest, constants.COPYFILE_EXCL).catch(async (failed: NodeJS.ErrnoException) => {
+      if (failed.code !== 'EEXIST') await fs.rm(dest, { force: true }).catch(() => undefined);
+      throw failed;
+    });
+  }
+  await fs.rm(tmp, { force: true });
 }
 
 /**

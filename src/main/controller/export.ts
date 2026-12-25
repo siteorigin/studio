@@ -379,6 +379,8 @@ const PUBLISHED_ONLY_LEFT_OUT =
 
 /** How an editable project is exported: with `publishedOnly`, only what the website publishes (#2140). */
 export interface SourceExportOptions {
+  /** A ZIP file already there is never replaced: nobody was asked, as the chooser asks. */
+  fresh?: boolean;
   publishedOnly?: boolean;
   /** The copy opens in Content mode (#6992), its design locked, whatever the open project's own mode. */
   lockDesign?: boolean;
@@ -1149,7 +1151,8 @@ export class ExportCoordinator {
     format: ExportFormat,
     warn: (message: string) => void,
     zipFolder = '',
-    job?: SiteExportJob
+    job?: SiteExportJob,
+    fresh = false
   ): Promise<string | null> {
     const stillOwned = async () => {
       const closed = () => new ExportStopped(EXPORT_CLOSED);
@@ -1173,7 +1176,8 @@ export class ExportCoordinator {
     };
     try {
       // A ZIP file of a large site takes a while to write: called off meanwhile, it stops at the next file (#1891).
-      if (format === 'zip') await this.zipLeftovers.during(dest, (tmp) => zipDirectory(from, dest, zipFolder, stillOwned, stop, tmp));
+      if (format === 'zip')
+        await this.zipLeftovers.during(dest, (tmp) => zipDirectory(from, dest, zipFolder, stillOwned, stop, tmp, fresh));
       // The staged export is thrown away once it is in place: it is moved there rather than copied when it can be. A
       // copy to another disk called off meanwhile copies nothing more.
       else
@@ -1186,6 +1190,7 @@ export class ExportCoordinator {
       if (e instanceof ExportStopped || e instanceof ZipNotRecorded) return e.message;
       const code = (e as NodeJS.ErrnoException).code;
       if (format === 'folder' && code === 'EEXIST') return 'Choose a new folder; the export never overwrites an existing location.';
+      if (fresh && code === 'EEXIST') return `Another file was made at ${dest} meanwhile, and was left as it is. Choose another path.`;
       // Asking again cannot help: the chosen location is the problem.
       if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS')
         return `SiteOrigin Studio cannot write to ${dirname(dest)}. Choose another location for the export.`;
@@ -1430,7 +1435,16 @@ export class ExportCoordinator {
       // Written once everything has looked over the copy: what was asked for goes out as the snapshot holds it.
       const included = privateNotes ? await writeExportedNotes(folder, snap.state, privateNotes) : null;
       const said = notes.length;
-      const problem = await this.publish(s, folder, dest, format, warn, `${slugify(snap.state.site.name) || 'website'}-source`);
+      const problem = await this.publish(
+        s,
+        folder,
+        dest,
+        format,
+        warn,
+        `${slugify(snap.state.site.name) || 'website'}-source`,
+        undefined,
+        options.fresh
+      );
       // Of what was noted, only what putting it in place said (a copy left in the folder) is true of one that failed.
       if (problem) return { ok: false, message: problem, warnings: notes.slice(said).map((n) => n.message) };
       this.context.allowReveal(dest);
@@ -1489,7 +1503,7 @@ export class ExportCoordinator {
     format: ExportFormat = 'folder',
     published?: string[],
     id?: string,
-    options: StaticExportOptions = {}
+    options: StaticExportOptions & Pick<SourceExportOptions, 'fresh'> = {}
   ): Promise<ExportResult> {
     return this.siteExport(id, (job) => this.buildStaticNow(dest, format, published, job, options));
   }
@@ -1499,7 +1513,7 @@ export class ExportCoordinator {
     format: ExportFormat,
     published: string[] | undefined,
     job: SiteExportJob,
-    options: StaticExportOptions = {}
+    options: StaticExportOptions & Pick<SourceExportOptions, 'fresh'> = {}
   ): Promise<ExportResult> {
     const blocked = this.exportBlocked();
     if (blocked) return blocked;
@@ -1529,7 +1543,8 @@ export class ExportCoordinator {
         held,
         job,
         ...(update ? { update: true } : {}),
-        ...(options.cloudflarePages ? { cloudflarePages: true } : {})
+        ...(options.cloudflarePages ? { cloudflarePages: true } : {}),
+        ...(options.fresh ? { fresh: true } : {})
       })
     ).finally(() => held.forEach((release) => release()));
   }
@@ -2381,6 +2396,7 @@ export class ExportCoordinator {
     shown?: string[],
     opts: {
       review?: boolean;
+      fresh?: boolean;
       reviewDrafts?: ReviewDraftRoutes;
       held?: Array<() => void>;
       job?: SiteExportJob;
@@ -3364,7 +3380,9 @@ export class ExportCoordinator {
       };
     const updated =
       opts.update && delivered ? await timed('export.publish', () => this.publishUpdate(s, out, dest, delivered.files, job))() : null;
-    const problem = updated ? updated.problem : await timed('export.publish', () => this.publish(s, out, dest, format, warn, '', job))();
+    const problem = updated
+      ? updated.problem
+      : await timed('export.publish', () => this.publish(s, out, dest, format, warn, '', job, opts.fresh))();
     if (problem) return calledOff() ?? { ok: false, message: problem, warnings: warnings() };
     const unremembered = `The website was exported, but SiteOrigin Studio couldn’t remember it, so exporting into ${basename(dest)} again won’t update it.`;
     if (updated?.kept.length) warn(keptSiteFilesNote(updated.kept));

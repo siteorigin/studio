@@ -1806,8 +1806,8 @@ export class Controller {
     return this.library.fontsourceFamilies();
   }
 
-  exportComponent(definitionId: string, dest?: string): Promise<ComponentExportResult> {
-    return this.library.exportComponent(definitionId, dest);
+  exportComponent(definitionId: string, dest?: string, fresh = false): Promise<ComponentExportResult> {
+    return this.library.exportComponent(definitionId, dest, fresh);
   }
 
   importComponent(path?: string, update = false, trust?: (pkg: ComponentPackage) => string | null): Promise<ComponentImportResult> {
@@ -2414,7 +2414,7 @@ export class Controller {
     format: ExportFormat = 'folder',
     published?: string[],
     id?: string,
-    options: StaticExportOptions = {}
+    options: StaticExportOptions & { fresh?: boolean } = {}
   ): Promise<ExportResult> {
     return this.exports.buildStaticTo(dest, format, published, id, options);
   }

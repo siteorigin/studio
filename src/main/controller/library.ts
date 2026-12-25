@@ -5,6 +5,7 @@
  */
 import { app, dialog } from 'electron';
 import type { ReleasePin } from '../packs/kept-releases';
+import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -46,7 +47,7 @@ import type { ImageFetcher } from '../sources/run';
 import { findMissingAssetFiles } from '../project/asset-files';
 import type { FigmaImageDownload } from '../figma/client';
 import type { FigmaImages } from '@shared/figma-import';
-import { atomicWrite, sha } from '../project/fsutil';
+import { atomicWrite, placeNew, sha } from '../project/fsutil';
 import { projectFontStack } from '@shared/fonts';
 import { acquireFamily, fontsourceListing, FontLibraryError, previewFamily, untilStopped } from '../font-library';
 import { savedFontsDir } from '../saved-fonts';
@@ -703,9 +704,10 @@ export class LibraryCoordinator {
 
   /**
    * Save a project component as a package file another project can import (#371): the chooser offers a place unless
-   * `dest` is given. `notes` says what the package leaves out (links to this site's pages, say).
+   * `dest` is given. `notes` says what the package leaves out (links to this site's pages, say). `fresh`: a file already
+   * there is never replaced.
    */
-  async exportComponent(definitionId: string, dest?: string): Promise<ComponentExportResult> {
+  async exportComponent(definitionId: string, dest?: string, fresh = false): Promise<ComponentExportResult> {
     const s = this.context.session;
     if (!s) return { ok: false };
     const state = s.state;
@@ -733,7 +735,15 @@ export class LibraryCoordinator {
     if (isInside(s.dir, file)) return { ok: false, message: 'Choose a location outside the project folder.' };
     try {
       const { text, notes } = await buildComponentPackage(s.dir, state, definitionId, `SiteOrigin Studio ${app.getVersion()}`);
-      await atomicWrite(file, text);
+      if (fresh) {
+        const tmp = `${file}.${randomUUID()}.tmp`;
+        await atomicWrite(tmp, text);
+        try {
+          await placeNew(tmp, file);
+        } finally {
+          await fs.rm(tmp, { force: true }).catch(() => undefined);
+        }
+      } else await atomicWrite(file, text);
       return { ok: true, path: file, notes };
     } catch (e) {
       return { ok: false, message: `“${def.name}” was not exported: ${(e as Error).message}` };

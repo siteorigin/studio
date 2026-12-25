@@ -10,6 +10,7 @@ import type { ToolError } from '@shared/ops';
 import { commentHostChange } from '@engine/comment-review';
 import { formRoutingQuestion } from '@engine/form-routing';
 import { applyOperations } from '@pipeline/apply';
+import { pageAlternates } from '@generator/route-languages';
 import type { ProjectState } from '@shared/types';
 import { introducedDiagnostics, type Diagnostic } from '@pipeline/validate';
 import { describeOps, pagesTouched } from '@agent/report';
@@ -1003,8 +1004,17 @@ function affectedPages(operations: Proposal['operations'], before: ProjectState,
   const [was, now] = [pagesTouched(operations, before), pagesTouched(operations, after)];
   if (was === 'all' || now === 'all') return 'all';
   // And any page changed along with them (a page's other language, linked to it).
-  const along = changedDocuments(before, after).flatMap((path) => PAGE_DOC.exec(path)?.[1] ?? []);
-  return new Set([...was, ...now, ...along]);
+  // The mark that its translation has something to check again is the author's note, not a change to the page.
+  const shown = (state: ProjectState, id: string) =>
+    Object.hasOwn(state.pages, id) ? JSON.stringify({ ...state.pages[id], translationReview: undefined }) : '';
+  const along = changedDocuments(before, after)
+    .flatMap((path) => PAGE_DOC.exec(path)?.[1] ?? [])
+    .filter((id) => shown(before, id) !== shown(after, id));
+  // Its other languages' heads name each page's versions: one hidden, moved or renamed to another language changes them too.
+  const named = (state: ProjectState, id: string) =>
+    Object.hasOwn(state.pages, id) ? JSON.stringify(pageAlternates(state, state.pages[id])) : '[]';
+  const linked = Object.keys(after.pages).filter((id) => named(before, id) !== named(after, id));
+  return new Set([...was, ...now, ...along, ...linked]);
 }
 
 const pageName = (id: string, before: ProjectState, after: ProjectState) => {
