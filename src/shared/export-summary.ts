@@ -391,7 +391,7 @@ const SAMPLE_NOUNS: Record<SampleContactKind, [one: string, many: string]> = {
 /**
  * What of the starter's the website still includes ("Your website still includes a sample street address."): never that
  * visitors can't reach the business, as other ways to get in touch may well work. Details of several kinds are not each
- * named, so the sentence stays one line and Before you publish leaves both exports in reach (#2194).
+ * named, so the sentence stays one line and Website checks leaves both exports in reach (#2194).
  */
 export function sampleContactsLead(samples: readonly Pick<SampleDetail, 'kind'>[]): string {
   const [first] = samples;

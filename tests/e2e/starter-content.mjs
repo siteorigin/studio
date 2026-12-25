@@ -62,7 +62,7 @@ try {
   step('Business: the Export dialog reviews the sample contact details, and the export stays available');
   await createProject(win, { name: 'Kloof Interiors', parentDir: join(WORK, 'sites'), starter: 'business', sampleImages: false });
   await openExport();
-  // Their own section under Before you publish (#1288, #5946): what they share said once, then each detail's choices.
+  // Their own section under Website checks (#1288, #5946): what they share said once, then each detail's choices.
   const review = exportDialog.getByTestId('export-sample-contacts');
   const openSamples = async () => {
     await openPublishChecks(exportDialog);

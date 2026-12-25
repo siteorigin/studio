@@ -1716,7 +1716,7 @@ export function CommandMenu() {
         id: 'health',
         label: 'Project health…',
         keywords:
-          'warnings errors problems broken links contrast accessibility a11y alt text sample content seo check review before publishing before you publish',
+          'warnings errors problems broken links contrast accessibility a11y alt text sample content seo check review before publishing before you publish website checks',
         action: 'Open Project health',
         group: 'Project',
         icon: <Stethoscope />,
