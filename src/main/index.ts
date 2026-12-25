@@ -68,6 +68,7 @@ import { dictationService } from './app/dictation';
 import { deepLinks, registerLinkScheme } from './app/links';
 import { createWindow, recoveryResponse, rendererRoot } from './app/window';
 import { startUpdates } from './app/updates';
+import { allowAgents } from './app/agent-gateway';
 import { registerIpc } from './app/ipc/index';
 import './app/quit';
 
@@ -260,6 +261,7 @@ app
     // build beside it (macOS shows `version` in brackets after the version).
     app.setAboutPanelOptions({ applicationName: app.name, applicationVersion: app.getVersion(), version: buildLabel(BUILD) });
     startUpdates();
+    if (onlyInstance) void allowAgents(initialSettings.agentAccess);
     // Read from its saved copy now, and checked once launch has settled.
     if (onlyInstance) themeCatalogueService().start();
     // The archives ZIP exports left when the app last ended part way through one (#6373).

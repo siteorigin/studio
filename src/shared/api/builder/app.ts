@@ -21,7 +21,7 @@ import type {
   ThemeInstallResult
 } from '../outside';
 import type { HeldCopy, WebflowClipboard } from '../project';
-import type { AppSettings, CredentialProtection, GitRuntimeInfo, SettingsPatch } from '../settings';
+import type { AgentAccess, AppSettings, CredentialProtection, GitRuntimeInfo, SettingsPatch } from '../settings';
 import type { ChosenTableFile, ChosenTokenFile } from '../sources';
 import type { PackCatalogue } from '../themes';
 
@@ -133,6 +133,8 @@ export type BuilderAppApi = {
   editorLocale(): Promise<EditorLocale>;
   /** The Git saved versions use (#1153): the bundled one, ready or why not, and the computer's own if it has one. */
   gitRuntime(): Promise<GitRuntimeInfo>;
+  /** How an AI agent on this computer connects, and which are connected: `agents:changed` says each change. */
+  agentAccess(): Promise<AgentAccess>;
   /** Whether saved credentials are encrypted with a key the operating system keeps, off until turned on here (#3200). */
   credentialProtection(): Promise<CredentialProtection>;
   /** The address `SITEORIGIN_LIVE_RELAY_URL` sets for the live session relay, as written, or null when it is unset or blank. It wins over `liveRelayUrl`, so Settings says so. */

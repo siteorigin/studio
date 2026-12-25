@@ -118,6 +118,15 @@ export default {
   'general.codeEditorChoose': 'Choose…',
   'general.codeEditorUseSystem': 'Use system default',
   'general.codeEditorFailed': 'Your code editor could not be chosen. Try again.',
+  'general.groupAgents': 'AI agents',
+  'general.agentAccess': 'Let AI agents on this computer connect',
+  'general.agentAccessHint':
+    'Another AI agent, such as Claude Code or Codex, can read and change the project open here. You see each change as it is made and can undo it. Agents are told to ask you before they publish or delete anything for good, so connect only ones you trust. Turning this off disconnects them.',
+  'general.agentNone': 'No agent is connected.',
+  'general.agentConnected': 'Connected: {names}.',
+  'general.agentSetup': 'Add this to your agent’s MCP settings, then restart the agent.',
+  'general.agentSetupName': 'agent setup',
+  'general.agentFailed': 'SiteOrigin Studio couldn’t open the connection for agents. Turn this off and on again.',
   'general.gitSnapshots': 'Git snapshots',
   'general.gitSnapshotsHint':
     'Saved versions also keep a snapshot of the whole site in a Git repository inside the project, using the Git built into SiteOrigin Studio. Restoring one brings back its pages, settings and media.',

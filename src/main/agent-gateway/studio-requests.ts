@@ -1,0 +1,1551 @@
+/**
+ * The catalogue's Studio requests: what an agent asks of the app as the editor asks it (src/shared/ipc-contract.ts),
+ * for everything that isn't an edit of the site's documents: projects, versions, History, files, packages, notes,
+ * exports and publishing. Each names the channels it uses, and CHANNELS_LEFT_OUT says why every other one isn't
+ * offered; a test holds the two to the whole contract.
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { isAbsolute, posix } from 'node:path';
+import { z } from 'zod';
+import { startersFor } from '@catalogue/starter-options';
+import type { IpcArgs, IpcChannel, IpcResult } from '@shared/ipc-contract';
+import { editSourceOf } from '@shared/image-edit';
+import type { ProjectState } from '@shared/types';
+import { HANDOVER_FILE } from '@shared/handover-note';
+import type { FileText } from '@shared/api/project';
+import type { ProjectSession } from '../project/session';
+import type { Area, Entry } from './catalogue';
+import type { Answers } from './signals';
+import type { ExportFiles } from './studio';
+
+/** What a request runs with. `C` holds it to the channels its entry names. */
+export interface RequestContext<C extends IpcChannel = IpcChannel> {
+  request: <K extends C>(channel: K, ...args: IpcArgs<K>) => Promise<IpcResult<K>>;
+  /** Aborted once the call is no longer wanted. */
+  signal: AbortSignal;
+  answers: Answers;
+  /** Developer mode is on. */
+  code: boolean;
+  /** The opening of the open project, which the editor's requests name: '' when none is open. */
+  opening: string;
+  /** The open project as it is now. Only for an entry that needs one. */
+  state: () => ProjectState;
+  /** Its History, oldest first. */
+  history: () => ReturnType<ProjectSession['historyInfo']>['entries'];
+  files: ExportFiles;
+  /** Call off work at a host begun under `id`. */
+  cancel: (id: string) => Promise<unknown>;
+}
+
+export interface RequestEntry extends Entry {
+  kind: 'request';
+  channels: readonly IpcChannel[];
+  run(ctx: RequestContext, input: unknown): Promise<unknown>;
+}
+
+function request<const C extends IpcChannel, S extends z.ZodType>(e: {
+  id: string;
+  title: string;
+  summary: string;
+  effect: 'read' | 'act';
+  area: Area;
+  channels: readonly C[];
+  schema: S;
+  run(ctx: RequestContext<C>, input: z.infer<S>): Promise<unknown>;
+  anywhere?: true;
+  code?: true;
+  keywords?: string;
+  related?: string[];
+}): RequestEntry {
+  const { keywords, run, ...entry } = e;
+  return {
+    ...entry,
+    kind: 'request',
+    ...(keywords ? { keywords: keywords.split(' ') } : {}),
+    run: (ctx, input) => run(ctx as unknown as RequestContext<C>, input as z.infer<S>)
+  };
+}
+
+const none = z.object({}).strict();
+const path = z
+  .string()
+  .refine((p) => isAbsolute(p) && !p.includes('\0'), 'Give an absolute path.')
+  .describe('An absolute path on this computer.');
+const mode = z.enum(['static', 'full']).describe('"static": plain files. "full": with the site’s own server code.');
+const provider = z.enum(['cloudflare', 'vercel', 'netlify', 'web-server']);
+const bindingId = z.string().describe('The target’s bindingId, from publishing_status.');
+const widths = z
+  .array(z.object({ label: z.string(), width: z.number() }))
+  .optional()
+  .describe('Left out: a desktop and a phone width.');
+
+const assetOf = (state: ProjectState, id: string) => (Object.hasOwn(state.assets.assets, id) ? state.assets.assets[id] : undefined);
+
+/** Ask before something no Undo takes back; anything but `yes` calls it off. */
+const confirmed = (answers: Answers, question: string, yes: string, detail: string, fact?: string) => {
+  if (answers.ask(question, [yes, 'Cancel'], detail, fact) !== yes)
+    return { ok: false as const, message: 'The user chose not to go ahead, so nothing was done.' };
+  return null;
+};
+
+/** Step History as the editor does from its list: to the entry `steps` away, never through what the author locked. */
+const step = (
+  c: RequestContext<'project:stepHistory'>,
+  direction: 'undo' | 'redo',
+  { steps, revision }: { steps: number; revision: number }
+) => {
+  const all = c.history();
+  // Applied steps come first: what Undo takes back next is the last of them.
+  const cursor = all.filter((e) => e.applied).length;
+  const entry = all[direction === 'undo' ? cursor - steps : cursor + steps - 1];
+  if (!entry) {
+    const left = direction === 'undo' ? cursor : all.length - cursor;
+    return Promise.resolve({
+      ok: false,
+      message: left ? `Only ${left} can be taken. Nothing was done.` : `There is nothing to ${direction}.`
+    });
+  }
+  return c.request('project:stepHistory', entry.id, direction, { revision, count: steps, keepLocks: true }, c.opening);
+};
+
+/** Why an agent isn't shown a project file, or null: the user's private words, and code while Developer mode is off. */
+const keptBack = (file: string, code: boolean): string | null => {
+  const at = posix.normalize(file.replaceAll('\\', '/'));
+  if (at === HANDOVER_FILE) return 'The handover note is between the user and whoever they give the project to.';
+  if (!code && !/^siteorigin\/.+\.json$/.test(at))
+    return 'This file is code, and Developer mode is off. Only the user can turn it on, in Settings, General.';
+  return null;
+};
+/** A document's text without the site password's hash, nor the site's own code while Developer mode is off. */
+const redacted = <T extends FileText | undefined>(file: T, code: boolean): T => {
+  if (file?.state !== 'text') return file;
+  const text = file.text.replace(/("password"\s*:\s*)\{[^}]*\}/g, '$1"(kept back)"');
+  return { ...file, text: code ? text : text.replace(/("(?:headCode|globalCss)"\s*:\s*)"(?:[^"\\]|\\.)*"/g, '$1"(needs Developer mode)"') };
+};
+
+/** Work at a host under an ID of its own, called off with the call for as long as the host allows. */
+const atHost = async <T>(c: Pick<RequestContext, 'signal' | 'cancel'>, work: (id: string) => Promise<T>): Promise<T> => {
+  const id = randomUUID();
+  const stop = () => void c.cancel(id).catch(() => undefined);
+  c.signal.addEventListener('abort', stop, { once: true });
+  try {
+    return await work(id);
+  } finally {
+    c.signal.removeEventListener('abort', stop);
+  }
+};
+
+export const REQUESTS: RequestEntry[] = [
+  // Projects
+  request({
+    id: 'list_projects',
+    title: 'List recent projects',
+    summary: 'The projects this computer has opened, newest first, with their folders.',
+    effect: 'read',
+    area: 'project',
+    anywhere: true,
+    channels: ['projects:recents'],
+    schema: none,
+    run: (c) => c.request('projects:recents')
+  }),
+  request({
+    id: 'list_themes',
+    title: 'List themes and starters',
+    summary: 'The installed themes, with the starting points and style variations a new project can be made from.',
+    effect: 'read',
+    area: 'project',
+    anywhere: true,
+    channels: ['app:catalogue'],
+    keywords: 'site kits templates new website design',
+    related: ['create_project', 'theme.apply'],
+    schema: none,
+    run: async (c) => {
+      const { packs } = await c.request('app:catalogue');
+      return {
+        themes: packs
+          .filter((p) => !p.devOnly)
+          .map((p) => ({
+            id: p.id,
+            name: p.name,
+            version: p.version,
+            description: p.description,
+            starters: startersFor(p.id)
+              .filter((s) => !s.devOnly)
+              .map(({ id, name, description, pages, siteTypes }) => ({ id, name, description, pages, siteTypes })),
+            variations: (p.styleVariations ?? []).map((v) => ({ id: v.id, name: v.name }))
+          }))
+      };
+    }
+  }),
+  request({
+    id: 'list_available_themes',
+    title: 'List themes to install',
+    summary: 'The themes SiteOrigin’s catalogue offers to download, with the release each would install.',
+    effect: 'read',
+    area: 'project',
+    anywhere: true,
+    channels: ['app:themeCatalogue'],
+    keywords: 'gallery download',
+    related: ['install_theme'],
+    schema: none,
+    run: (c) => c.request('app:themeCatalogue')
+  }),
+  request({
+    id: 'install_theme',
+    title: 'Install a theme',
+    summary: 'Download a theme from SiteOrigin’s signed catalogue to this computer, by the release list_available_themes gave.',
+    effect: 'act',
+    area: 'project',
+    anywhere: true,
+    channels: ['app:installCatalogueTheme'],
+    schema: z.object({ theme: z.string(), version: z.string(), digest: z.string() }).strict(),
+    run: (c, i) => c.request('app:installCatalogueTheme', { requestId: randomUUID(), ...i })
+  }),
+  request({
+    id: 'create_project',
+    title: 'Create a website project',
+    summary:
+      'Make a new project from a theme’s starting point and open it in Studio, in place of the project open now. The first one takes a minute while website tools are set up.',
+    effect: 'act',
+    area: 'project',
+    anywhere: true,
+    channels: ['projects:create', 'dialogs:defaultProjectsFolder'],
+    keywords: 'new website start site build from scratch',
+    related: ['list_themes', 'upsert_page_with_sections', 'update_site_brand'],
+    schema: z
+      .object({
+        name: z.string().min(1).describe('The site’s name; its folder is named after it.'),
+        parentDir: z.string().optional().describe('The folder to make it in. Left out: the usual projects folder.'),
+        starter: z.string().default('blank').describe('A starter ID from list_themes, or "blank".'),
+        themeId: z.string().optional(),
+        variation: z.string().nullable().optional().describe('One of the theme’s style variations.'),
+        sampleImages: z.boolean().default(true)
+      })
+      .strict(),
+    run: async (c, i) =>
+      c.request('projects:create', { ...i, parentDir: i.parentDir ?? (await c.request('dialogs:defaultProjectsFolder')) })
+  }),
+  request({
+    id: 'open_project',
+    title: 'Open a project',
+    summary:
+      'Open a project folder or project ZIP file in Studio, in place of the project open now. A project never opened here needs the user’s trust first, since its code runs on this computer.',
+    effect: 'act',
+    area: 'project',
+    anywhere: true,
+    channels: ['projects:open', 'projects:trustAndOpen'],
+    keywords: 'switch website',
+    related: ['list_projects'],
+    schema: z.object({ path }).strict(),
+    run: async (c, i) => {
+      const r = await c.request('projects:open', i.path);
+      if (!r.needsTrust) return r;
+      const no = confirmed(
+        c.answers,
+        `Trust the project in ${r.needsTrust.dir} and open it?`,
+        'Trust and open',
+        'Its preview and website tools run code from that folder on this computer. Open only a project whose source the user knows.'
+      );
+      return no ?? (await c.request('projects:trustAndOpen', r.needsTrust.dir, { projectId: r.needsTrust.projectId }));
+    }
+  }),
+  request({
+    id: 'close_project',
+    title: 'Close the project',
+    summary: 'Save and close the open project, back to Studio’s Welcome screen.',
+    effect: 'act',
+    area: 'project',
+    channels: ['projects:close'],
+    schema: none,
+    run: (c) => c.request('projects:close')
+  }),
+  request({
+    id: 'duplicate_project',
+    title: 'Duplicate the project',
+    summary:
+      'Copy the open project to a new folder: "copy" is exact, "fresh" keeps its structure and styles without its client’s details. The open project stays open.',
+    effect: 'act',
+    area: 'project',
+    channels: ['projects:duplicate'],
+    schema: z.object({ name: z.string().min(1), parentDir: path, mode: z.enum(['copy', 'fresh']).default('copy') }).strict(),
+    run: (c, i) => c.request('projects:duplicate', { ...i, opening: c.opening })
+  }),
+  request({
+    id: 'rename_project',
+    title: 'Rename the project',
+    summary: 'Change the project’s own name, shown in Studio. The website’s name is site.update’s.',
+    effect: 'act',
+    area: 'project',
+    channels: ['project:setProjectName'],
+    schema: z.object({ name: z.string().min(1) }).strict(),
+    run: (c, i) => c.request('project:setProjectName', i.name, c.opening)
+  }),
+
+  // History and versions
+  request({
+    id: 'undo',
+    title: 'Undo',
+    summary: 'Take back the latest History steps of the open project, the user’s own included: read list_history first.',
+    effect: 'act',
+    area: 'version',
+    channels: ['project:stepHistory'],
+    keywords: 'revert back restore',
+    related: ['redo', 'list_history'],
+    schema: z
+      .object({
+        steps: z.number().int().min(1).max(50).default(1),
+        revision: z.number().int().describe('The revision list_history or studio_context gave.')
+      })
+      .strict(),
+    run: (c, i) => step(c, 'undo', i)
+  }),
+  request({
+    id: 'redo',
+    title: 'Redo',
+    summary: 'Put back the latest History steps that were undone.',
+    effect: 'act',
+    area: 'version',
+    channels: ['project:stepHistory'],
+    related: ['undo', 'list_history'],
+    schema: z.object({ steps: z.number().int().min(1).max(50).default(1), revision: z.number().int() }).strict(),
+    run: (c, i) => step(c, 'redo', i)
+  }),
+  request({
+    id: 'save_version',
+    title: 'Save a version',
+    summary: 'Keep the whole site as it is now under a name, to compare with or go back to. Good before a large change.',
+    effect: 'act',
+    area: 'version',
+    channels: ['project:saveVersion'],
+    keywords: 'snapshot backup checkpoint',
+    related: ['list_versions', 'review_version'],
+    schema: z.object({ name: z.string().min(1) }).strict(),
+    run: (c, i) => c.request('project:saveVersion', i.name, c.opening)
+  }),
+  request({
+    id: 'review_version',
+    title: 'Compare with a saved version',
+    summary: 'What restoring a saved version would change now, file by file. Changes nothing.',
+    effect: 'read',
+    area: 'version',
+    channels: ['project:reviewVersion'],
+    related: ['restore_version'],
+    schema: z.object({ id: z.string() }).strict(),
+    run: (c, i) => c.request('project:reviewVersion', i.id, c.opening)
+  }),
+  request({
+    id: 'diff_version',
+    title: 'See one file of a saved version',
+    summary: 'One file as the site has it now and as a saved version holds it, by the path review_version listed.',
+    effect: 'read',
+    area: 'version',
+    channels: ['project:versionDiff'],
+    schema: z.object({ id: z.string(), path: z.string() }).strict(),
+    run: async (c, i) => {
+      const message = keptBack(i.path, c.code);
+      if (message) return { ok: false, message };
+      const r = await c.request('project:versionDiff', i.id, i.path, c.opening);
+      return r.ok ? { ...r, now: redacted(r.now, c.code), saved: redacted(r.saved, c.code) } : r;
+    }
+  }),
+  request({
+    id: 'restore_version',
+    title: 'Restore a saved version',
+    summary:
+      'Put the whole site back to a saved version, as one Undo step, after saving the work it replaces as a version of its own. Give the revision and reviewed lists review_version returned.',
+    effect: 'act',
+    area: 'version',
+    channels: ['project:restoreVersion'],
+    keywords: 'go back rollback',
+    related: ['review_version'],
+    schema: z
+      .object({
+        id: z.string(),
+        revision: z.number().int(),
+        reviewed: z.object({ files: z.array(z.string()), replaced: z.array(z.string()), others: z.array(z.string()).optional() }).strict()
+      })
+      .strict(),
+    run: (c, i) => c.request('project:restoreVersion', i.id, i.revision, { ...i.reviewed, keepLocks: true }, c.opening)
+  }),
+  request({
+    id: 'rename_version',
+    title: 'Rename a saved version',
+    summary: 'Give a saved version another name.',
+    effect: 'act',
+    area: 'version',
+    channels: ['project:renameVersion'],
+    schema: z.object({ id: z.string(), name: z.string().min(1) }).strict(),
+    run: (c, i) => c.request('project:renameVersion', i.id, i.name, c.opening)
+  }),
+  request({
+    id: 'pin_version',
+    title: 'Protect a saved version',
+    summary: 'Pin a saved version so it can’t be deleted, or unpin it.',
+    effect: 'act',
+    area: 'version',
+    channels: ['project:pinVersion'],
+    schema: z.object({ id: z.string(), pinned: z.boolean() }).strict(),
+    run: (c, i) => c.request('project:pinVersion', i.id, i.pinned, c.opening)
+  }),
+  request({
+    id: 'delete_version',
+    title: 'Delete a saved version',
+    summary: 'Delete a saved version for good. The user is asked first.',
+    effect: 'act',
+    area: 'version',
+    channels: ['project:deleteVersion'],
+    schema: z.object({ id: z.string() }).strict(),
+    run: async (c, i) =>
+      confirmed(c.answers, `Delete saved version ${i.id}?`, 'Delete', 'It can’t be put back.') ??
+      (await c.request('project:deleteVersion', i.id, c.opening))
+  }),
+
+  // The editor
+  request({
+    id: 'dismiss_conflict',
+    title: 'Settle a file changed outside Studio',
+    summary:
+      'Decide what happens to a project file another program changed: keep that program’s, or restore Studio’s. studio_context lists them.',
+    effect: 'act',
+    area: 'app',
+    channels: ['project:resolveConflict'],
+    keywords: 'conflict external file disk',
+    related: ['compare_conflict'],
+    schema: z.object({ path: z.string(), choice: z.enum(['keep', 'remove', 'restore', 'convert']) }).strict(),
+    run: async (c, i) =>
+      confirmed(c.answers, `Settle ${i.path} with "${i.choice}"?`, 'Go ahead', 'The other copy of the file is replaced.') ??
+      (await c.request('project:resolveConflict', i.path, i.choice, { opening: c.opening }))
+  }),
+  request({
+    id: 'compare_conflict',
+    title: 'Compare a file changed outside Studio',
+    summary: 'A conflicting file as it is on disk and as Studio has it.',
+    effect: 'read',
+    area: 'app',
+    channels: ['project:compareConflict'],
+    schema: z.object({ path: z.string() }).strict(),
+    run: async (c, i) => {
+      const message = keptBack(i.path, c.code);
+      if (message) return { ok: false, message };
+      const r = await c.request('project:compareConflict', i.path);
+      return { ...r, builder: redacted(r.builder, c.code), disk: redacted(r.disk, c.code), attempted: redacted(r.attempted, c.code) };
+    }
+  }),
+  request({
+    id: 'reload_from_disk',
+    title: 'Reload the project from disk',
+    summary: 'Read the project’s files again after another program changed them.',
+    effect: 'act',
+    area: 'app',
+    channels: ['project:reloadFromDisk'],
+    schema: none,
+    run: (c) => c.request('project:reloadFromDisk')
+  }),
+  request({
+    id: 'restart_preview',
+    title: 'Restart the preview',
+    summary: 'Start the site’s preview server again, when studio_context says it stopped or failed.',
+    effect: 'act',
+    area: 'app',
+    channels: ['project:retryPreview'],
+    schema: none,
+    run: async (c) => {
+      await c.request('project:retryPreview');
+      return { ok: true };
+    }
+  }),
+  request({
+    id: 'read_preview_log',
+    title: 'Read the preview’s log',
+    summary: 'What the site’s preview server printed, for finding out why a page fails.',
+    effect: 'read',
+    area: 'app',
+    code: true,
+    channels: ['project:previewLog'],
+    schema: z.object({ after: z.number().int().min(0).default(0) }).strict(),
+    run: (c, i) => c.request('project:previewLog', c.opening, i.after)
+  }),
+  request({
+    id: 'search_help',
+    title: 'Search Studio’s documentation',
+    summary: 'Find sections of SiteOrigin Studio’s own documentation: how something works, or where the user does it by hand.',
+    effect: 'read',
+    area: 'app',
+    anywhere: true,
+    channels: ['help:search'],
+    keywords: 'how to docs guide explain',
+    related: ['read_help'],
+    schema: z.object({ text: z.string().min(1).max(200), limit: z.number().int().min(1).max(20).default(6) }).strict(),
+    run: (c, i) => c.request('help:search', { requestId: randomUUID(), locale: 'en', ...i })
+  }),
+  request({
+    id: 'read_help',
+    title: 'Read Studio’s documentation',
+    summary: 'One section of the documentation, by the reference search_help gave.',
+    effect: 'read',
+    area: 'app',
+    anywhere: true,
+    channels: ['help:read'],
+    schema: z.object({ ref: z.string() }).strict(),
+    run: (c, i) => c.request('help:read', i.ref as never, 'en')
+  }),
+
+  // Files and media
+  request({
+    id: 'import_files',
+    title: 'Import files to Assets',
+    summary:
+      'Copy images, documents, video, audio or fonts from this computer into the project’s library, as one Undo step. Answers with each file’s asset ID to use in content.',
+    effect: 'act',
+    area: 'media',
+    channels: ['project:importAssets'],
+    keywords: 'upload photo picture logo pdf local add image',
+    related: ['import_remote_image', 'asset.update', 'set_content'],
+    schema: z.object({ paths: z.array(path).min(1).max(100) }).strict(),
+    run: (c, i) => c.request('project:importAssets', i.paths)
+  }),
+  request({
+    id: 'search_stock_photos',
+    title: 'Search free photos',
+    summary: 'Search Openverse for royalty-free photos, with their credits and licences. The words go to Openverse.',
+    effect: 'read',
+    area: 'media',
+    channels: ['project:searchStockPhotos'],
+    keywords: 'stock image picture openverse',
+    related: ['add_stock_photo'],
+    schema: z
+      .object({
+        q: z.string().min(1),
+        orientation: z.enum(['any', 'wide', 'tall', 'square']).default('any'),
+        page: z.number().int().min(1).default(1)
+      })
+      .strict(),
+    run: (c, i) => c.request('project:searchStockPhotos', i as never)
+  }),
+  request({
+    id: 'add_stock_photo',
+    title: 'Add a free photo to Assets',
+    summary: 'Download a photo search_stock_photos found and add it to the library with its credit.',
+    effect: 'act',
+    area: 'media',
+    channels: ['project:downloadStockPhoto', 'project:importAssets', 'project:releasePastedImages'],
+    related: ['search_stock_photos'],
+    schema: z.object({ id: z.string() }).strict(),
+    run: async (c, i) => {
+      const batch = `agent-${randomUUID()}`;
+      try {
+        const got = await c.request('project:downloadStockPhoto', batch, i.id);
+        if (!got) return { ok: false, message: 'Other pictures are still being added. Try again in a moment.' };
+        return 'path' in got ? await c.request('project:importAssets', [got.path]) : { ok: false, message: got.problem };
+      } finally {
+        await c.request('project:releasePastedImages', batch);
+      }
+    }
+  }),
+  request({
+    id: 'edit_image',
+    title: 'Crop or turn an image',
+    summary: 'Crop, turn or flip a library image, or give edit null to show it as it was added. One Undo step; every use follows.',
+    effect: 'act',
+    area: 'media',
+    channels: ['project:editImage'],
+    keywords: 'rotate crop picture',
+    schema: z
+      .object({
+        assetId: z.string(),
+        edit: z
+          .record(z.string(), z.unknown())
+          .nullable()
+          .describe('As the asset’s own edit record: crop {x, y, width, height} in fractions, and rotate.')
+      })
+      .strict(),
+    run: async (c, i) => {
+      const asset = assetOf(c.state(), i.assetId);
+      if (!asset?.hash) return { ok: false, message: 'There is no such image in Assets.' };
+      return c.request('project:editImage', i.assetId, {
+        edit: i.edit as never,
+        expected: { hash: asset.hash, edit: (asset.edit ?? null) as never, source: editSourceOf(asset).hash },
+        opening: c.opening
+      });
+    }
+  }),
+  request({
+    id: 'convert_image',
+    title: 'Convert an image to AVIF or WebP',
+    summary: 'Convert a library image in place to a smaller format. One Undo step; every use, name and description is kept.',
+    effect: 'act',
+    area: 'media',
+    channels: ['project:convertImage'],
+    keywords: 'compress optimize smaller speed',
+    schema: z.object({ assetId: z.string(), target: z.enum(['image/avif', 'image/webp']) }).strict(),
+    run: async (c, i) => {
+      const asset = assetOf(c.state(), i.assetId);
+      if (!asset?.hash) return { ok: false, message: 'There is no such image in Assets.' };
+      return c.request('project:convertImage', i.assetId, {
+        target: i.target,
+        expected: { file: asset.file, hash: asset.hash },
+        opening: c.opening
+      });
+    }
+  }),
+  request({
+    id: 'make_web_copy',
+    title: 'Make a web-sized copy of a large image',
+    summary: 'Add a web-sized copy of a large library image and, with replace, show it everywhere the image is used.',
+    effect: 'act',
+    area: 'media',
+    channels: ['project:makeWebCopy'],
+    keywords: 'compress optimize resize smaller speed',
+    schema: z.object({ assetId: z.string(), replace: z.boolean().default(true) }).strict(),
+    run: (c, i) => c.request('project:makeWebCopy', i.assetId, { replace: i.replace, opening: c.opening })
+  }),
+  request({
+    id: 'relink_asset',
+    title: 'Find a missing image’s file',
+    summary: 'Give the file of a library image whose original is missing from the project folder.',
+    effect: 'act',
+    area: 'media',
+    channels: ['project:locateAsset'],
+    schema: z.object({ assetId: z.string(), path }).strict(),
+    run: (c, i) => c.request('project:locateAsset', i.assetId, i.path)
+  }),
+
+  // Importing content
+  request({
+    id: 'review_content_import',
+    title: 'Read content to import',
+    summary:
+      'Read a WordPress export, a folder of Markdown posts, a website folder, a spreadsheet of records or a web page, and say what importing it would bring. Writes nothing.',
+    effect: 'read',
+    area: 'content',
+    channels: ['project:reviewContentImport'],
+    keywords: 'import wordpress migrate markdown csv html old site',
+    related: ['commit_content_import'],
+    schema: z
+      .object({
+        source: z.union([z.object({ path }).strict(), z.object({ url: z.url() }).strict()]),
+        collectionId: z.string().nullable().default(null).describe('The collection posts go into; null for a new one.'),
+        pages: z.boolean().optional().describe('For the site’s pages rather than a collection.')
+      })
+      .strict(),
+    run: (c, i) =>
+      c.request(
+        'project:reviewContentImport',
+        c.opening,
+        { collectionId: i.collectionId, ...(i.pages ? { pages: true } : {}) } as never,
+        i.source as never
+      )
+  }),
+  request({
+    id: 'commit_content_import',
+    title: 'Import reviewed content',
+    summary: 'Import what review_content_import read, by the review’s ID, as one Undo step.',
+    effect: 'act',
+    area: 'content',
+    channels: ['project:commitPostImport'],
+    related: ['review_content_import'],
+    schema: z
+      .object({
+        id: z.string(),
+        addToNavigation: z.boolean().default(false),
+        existing: z.enum(['skip', 'update']).default('skip').describe('Posts already here: leave them, or update them.'),
+        choices: z.record(z.string(), z.unknown()).optional()
+      })
+      .strict(),
+    run: (c, i) => c.request('project:commitPostImport', i.id, c.opening, i.addToNavigation, i.existing, i.choices as never)
+  }),
+  request({
+    id: 'cancel_content_import',
+    title: 'Let go of a reviewed import',
+    summary: 'Forget what review_content_import read. Nothing of it is imported.',
+    effect: 'act',
+    area: 'content',
+    channels: ['project:cancelPostImport'],
+    schema: z.object({ id: z.string() }).strict(),
+    run: async (c, i) => {
+      await c.request('project:cancelPostImport', i.id);
+      return { ok: true };
+    }
+  }),
+
+  // Components and styles kept for every project
+  request({
+    id: 'list_saved_components',
+    title: 'List the personal component library',
+    summary: 'The components the user saved on this computer to use in any project.',
+    effect: 'read',
+    area: 'component',
+    channels: ['project:savedComponents'],
+    related: ['insert_saved_component'],
+    schema: none,
+    run: (c) => c.request('project:savedComponents', c.opening)
+  }),
+  request({
+    id: 'save_component_to_library',
+    title: 'Save a component to the personal library',
+    summary: 'Keep a component of this project for the user’s other projects, in place of its earlier copy.',
+    effect: 'act',
+    area: 'component',
+    channels: ['project:saveComponentToLibrary'],
+    schema: z.object({ definitionId: z.string() }).strict(),
+    run: (c, i) => c.request('project:saveComponentToLibrary', i.definitionId, c.opening)
+  }),
+  request({
+    id: 'rename_saved_component',
+    title: 'Rename a saved component',
+    summary: 'Rename a component in the personal library, by the digest list_saved_components gave.',
+    effect: 'act',
+    area: 'component',
+    channels: ['project:renameSavedComponent'],
+    schema: z.object({ id: z.string(), digest: z.string(), name: z.string().min(1) }).strict(),
+    run: (c, i) => c.request('project:renameSavedComponent', i.id, i.digest, i.name)
+  }),
+  request({
+    id: 'remove_saved_component',
+    title: 'Remove a saved component',
+    summary: 'Take a component out of the personal library. Projects that use it keep it. The user is asked first.',
+    effect: 'act',
+    area: 'component',
+    channels: ['project:removeSavedComponent'],
+    schema: z.object({ id: z.string(), digest: z.string() }).strict(),
+    run: async (c, i) =>
+      confirmed(c.answers, `Remove ${i.id} from the personal library?`, 'Remove', 'Projects that already use it keep their copy.') ?? {
+        result: await c.request('project:removeSavedComponent', i.id, i.digest)
+      }
+  }),
+  request({
+    id: 'export_component',
+    title: 'Export a component to a file',
+    summary: 'Save a component of this project as a package file another project can import.',
+    effect: 'act',
+    area: 'component',
+    channels: ['project:exportComponent'],
+    schema: z.object({ definitionId: z.string(), path }).strict(),
+    run: (c, i) => c.files.exportComponent(i.definitionId, i.path)
+  }),
+  request({
+    id: 'import_component',
+    title: 'Import a component from a file',
+    summary:
+      'Import a component package from this computer, with its styles and images, as one Undo step. The user is asked first when it holds code, which needs Developer mode.',
+    effect: 'act',
+    area: 'component',
+    channels: ['project:importComponent'],
+    schema: z.object({ path }).strict(),
+    run: (c, i) =>
+      c.files.importComponent(i.path, (pkg) => {
+        if (c.signal.aborted) return 'The call was canceled.';
+        const names = [...pkg.definitions.filter((d) => d.kind === 'code').map((d) => d.name), ...(pkg.files ?? []).map((f) => f.path)];
+        if (!names.length) return null;
+        if (!c.code) return 'It holds code, and Developer mode is off. Only the user can turn it on, in Settings, General.';
+        const no = confirmed(
+          c.answers,
+          `Import code from ${i.path}?`,
+          'Import code',
+          `It holds ${names.join(', ')}, which runs on this computer and in the website. Go ahead only if the user trusts where it came from.`,
+          // The yes is for the file as it was read, not whatever is at the path later.
+          createHash('sha256').update(JSON.stringify(pkg)).digest('hex')
+        );
+        return no?.message ?? null;
+      })
+  }),
+  request({
+    id: 'list_saved_styles',
+    title: 'List saved site styles',
+    summary: 'The site styles the user saved on this computer for every project.',
+    effect: 'read',
+    area: 'design',
+    anywhere: true,
+    channels: ['project:savedStyles'],
+    schema: none,
+    run: (c) => c.request('project:savedStyles')
+  }),
+  request({
+    id: 'save_site_styles',
+    title: 'Save the site styles for other projects',
+    summary: 'Keep this project’s colors, fonts and spacing in the personal style library under a name.',
+    effect: 'act',
+    area: 'design',
+    channels: ['project:saveStyleToLibrary'],
+    schema: z.object({ name: z.string().min(1) }).strict(),
+    run: (c, i) => c.request('project:saveStyleToLibrary', i.name, c.opening)
+  }),
+
+  // Notes and review
+  request({
+    id: 'list_notes',
+    title: 'List pinned notes',
+    summary: 'The notes pinned to the site’s pages, with who wrote each and what it is about.',
+    effect: 'read',
+    area: 'project',
+    channels: ['notes:list'],
+    keywords: 'comments feedback review client',
+    related: ['add_note', 'resolve_note'],
+    schema: none,
+    run: (c) => c.request('notes:list', c.opening)
+  }),
+  request({
+    id: 'add_note',
+    title: 'Pin a note',
+    summary: 'Pin a note to a page, for the user or a reviewer to read in the editor. It is never published.',
+    effect: 'act',
+    area: 'project',
+    channels: ['notes:add'],
+    keywords: 'comment feedback',
+    schema: z.object({ text: z.string().min(1), pageId: z.string() }).strict(),
+    run: (c, i) => c.request('notes:add', c.opening, i as never)
+  }),
+  request({
+    id: 'resolve_note',
+    title: 'Resolve a note',
+    summary: 'Mark a pinned note as dealt with, or open it again.',
+    effect: 'act',
+    area: 'project',
+    channels: ['notes:resolve'],
+    schema: z.object({ id: z.string(), resolved: z.boolean().default(true) }).strict(),
+    run: (c, i) => c.request('notes:resolve', c.opening, i.id, i.resolved)
+  }),
+  request({
+    id: 'edit_note',
+    title: 'Edit a note',
+    summary: 'Change a pinned note’s words.',
+    effect: 'act',
+    area: 'project',
+    channels: ['notes:edit'],
+    schema: z.object({ id: z.string(), text: z.string().min(1) }).strict(),
+    run: (c, i) => c.request('notes:edit', c.opening, i.id, i.text)
+  }),
+  request({
+    id: 'list_review_editions',
+    title: 'List review editions',
+    summary: 'The rounds of page pictures captured for a client to review.',
+    effect: 'read',
+    area: 'publish',
+    channels: ['project:reviewEditions'],
+    related: ['capture_review_edition'],
+    schema: none,
+    run: (c) => c.request('project:reviewEditions')
+  }),
+  request({
+    id: 'capture_review_edition',
+    title: 'Capture a review edition',
+    summary:
+      'Build the site and picture its pages at desktop and phone widths, kept in the project for a client to review. Nothing is published.',
+    effect: 'act',
+    area: 'publish',
+    channels: ['project:captureReviewEdition'],
+    keywords: 'client approval screenshots proof',
+    schema: z
+      .object({
+        routes: z.array(z.string()).min(1).describe('Page addresses, such as "/" and "/pricing/".'),
+        widths,
+        round: z.string().optional(),
+        note: z.string().optional()
+      })
+      .strict(),
+    run: (c, i) => c.request('project:captureReviewEdition', i)
+  }),
+
+  // Checks
+  request({
+    id: 'check_responsive',
+    title: 'Check a page at every width',
+    summary: 'Find overflow, clipping and small tap targets on one page across phone, tablet and desktop widths.',
+    effect: 'read',
+    area: 'check',
+    channels: ['project:checkResponsiveLayout'],
+    keywords: 'mobile responsive launch overflow',
+    related: ['inspect_layout', 'studio_look'],
+    schema: z.object({ pageId: z.string() }).strict(),
+    run: (c, i) => c.request('project:checkResponsiveLayout', c.opening, i.pageId)
+  }),
+  request({
+    id: 'run_project_check',
+    title: 'Run a code check',
+    summary: 'Start the project’s own Svelte check or tests. list_checks says how it went.',
+    effect: 'act',
+    area: 'check',
+    code: true,
+    channels: ['project:runCheck'],
+    related: ['list_checks'],
+    schema: z.object({ task: z.enum(['svelte', 'test']) }).strict(),
+    run: (c, i) => c.request('project:runCheck', c.opening, i.task)
+  }),
+  request({
+    id: 'list_checks',
+    title: 'Read code check results',
+    summary: 'The code checks run in this project, with their output.',
+    effect: 'read',
+    area: 'check',
+    code: true,
+    channels: ['project:checks'],
+    schema: none,
+    run: (c) => c.request('project:checks', c.opening)
+  }),
+
+  // Code and packages (Developer mode)
+  request({
+    id: 'list_code_files',
+    title: 'List the project’s own code files',
+    summary: 'The files the user may write by hand in the project, apart from what Studio generates.',
+    effect: 'read',
+    area: 'code',
+    code: true,
+    channels: ['project:codeFiles'],
+    related: ['read_code_file', 'save_code_file'],
+    schema: none,
+    run: (c) => c.request('project:codeFiles', c.opening)
+  }),
+  request({
+    id: 'read_code_file',
+    title: 'Read a code file',
+    summary: 'One of the project’s own code files, with the hash saving it needs.',
+    effect: 'read',
+    area: 'code',
+    code: true,
+    channels: ['project:readCodeFile'],
+    schema: z.object({ file: z.string() }).strict(),
+    run: (c, i) => c.request('project:readCodeFile', i.file, c.opening)
+  }),
+  request({
+    id: 'save_code_file',
+    title: 'Save a code file',
+    summary: 'Write a code file while it still holds what was read (its hash). A change made meanwhile is a conflict, never overwritten.',
+    effect: 'act',
+    area: 'code',
+    code: true,
+    channels: ['project:saveCodeFile'],
+    schema: z.object({ file: z.string(), text: z.string(), hash: z.string() }).strict(),
+    run: (c, i) => c.request('project:saveCodeFile', i.file, i.text, i.hash, c.opening)
+  }),
+  request({
+    id: 'create_code_file',
+    title: 'Create a code file',
+    summary: 'Make a new, empty code file in the project.',
+    effect: 'act',
+    area: 'code',
+    code: true,
+    channels: ['project:createCodeFile'],
+    schema: z.object({ file: z.string() }).strict(),
+    run: (c, i) => c.request('project:createCodeFile', i.file, c.opening)
+  }),
+  request({
+    id: 'delete_code_file',
+    title: 'Delete a code file',
+    summary: 'Delete a code file while it still holds what was read (its hash). The user is asked first.',
+    effect: 'act',
+    area: 'code',
+    code: true,
+    channels: ['project:deleteCodeFile'],
+    schema: z.object({ file: z.string(), hash: z.string() }).strict(),
+    run: async (c, i) =>
+      confirmed(c.answers, `Delete ${i.file}?`, 'Delete', 'Undo doesn’t put a code file back.') ??
+      (await c.request('project:deleteCodeFile', i.file, i.hash, c.opening))
+  }),
+  request({
+    id: 'read_generated_code',
+    title: 'Read the code Studio generates',
+    summary: 'The Svelte a page or component is exported as.',
+    effect: 'read',
+    area: 'code',
+    code: true,
+    channels: ['project:generatedSource'],
+    keywords: 'svelte html output',
+    schema: z.object({ kind: z.enum(['page', 'component']), id: z.string() }).strict(),
+    run: (c, i) => c.request('project:generatedSource', i.kind, i.id)
+  }),
+  request({
+    id: 'list_packages',
+    title: 'List npm packages',
+    summary: 'The project’s npm packages, its own and the ones Studio needs.',
+    effect: 'read',
+    area: 'code',
+    code: true,
+    channels: ['project:packages'],
+    related: ['review_package_change'],
+    schema: none,
+    run: (c) => c.request('project:packages')
+  }),
+  request({
+    id: 'review_package_change',
+    title: 'Work out a package change',
+    summary: 'Work out adding, removing or updating npm packages, away from the project. Answers with a token for apply_package_change.',
+    effect: 'read',
+    area: 'code',
+    code: true,
+    channels: ['project:reviewPackageChange'],
+    keywords: 'npm install dependency',
+    schema: z.union([
+      z.object({ add: z.string().describe('Such as "zod@4.1.0".') }).strict(),
+      z.object({ remove: z.string() }).strict(),
+      z.object({ update: z.array(z.string()).min(1) }).strict()
+    ]),
+    run: (c, i) => c.request('project:reviewPackageChange', i as never, c.opening, randomUUID())
+  }),
+  request({
+    id: 'apply_package_change',
+    title: 'Make a reviewed package change',
+    summary:
+      'Install the change review_package_change worked out. The user is asked first, since package code runs on this computer and in the website.',
+    effect: 'act',
+    area: 'code',
+    code: true,
+    channels: ['project:applyPackageChange'],
+    schema: z.object({ token: z.string() }).strict(),
+    run: async (c, i) =>
+      confirmed(
+        c.answers,
+        'Change the project’s npm packages as reviewed?',
+        'Change packages',
+        'Code from npm is downloaded and runs on this computer and in the website.'
+      ) ?? (await c.request('project:applyPackageChange', c.opening, i.token, randomUUID()))
+  }),
+  request({
+    id: 'list_variables',
+    title: 'List the server’s variables',
+    summary: 'The names of the variables the site’s endpoints read, and whether each has a value on this computer. Never a value.',
+    effect: 'read',
+    area: 'code',
+    code: true,
+    channels: ['project:endpointEnvironment'],
+    keywords: 'env environment secret',
+    schema: none,
+    run: (c) => c.request('project:endpointEnvironment', c.opening)
+  }),
+
+  // The shop
+  request({
+    id: 'read_shop_status',
+    title: 'Read the shop connection',
+    summary: 'Whether a Shopify store is connected, and what is set up for it. Never a key.',
+    effect: 'read',
+    area: 'shop',
+    channels: ['project:shopifyStatus'],
+    schema: none,
+    run: (c) => c.request('project:shopifyStatus', c.opening)
+  }),
+  request({
+    id: 'remap_shopify_binding',
+    title: 'Point a place at another product',
+    summary:
+      'Replace a product or collection that is no longer in the store with one that is, at the place inspect_unresolved_shopify_bindings gave.',
+    effect: 'act',
+    area: 'shop',
+    channels: ['project:shopifyRemap'],
+    schema: z
+      .object({
+        connectionId: z.string(),
+        place: z.record(z.string(), z.unknown()),
+        from: z.record(z.string(), z.unknown()),
+        id: z.string()
+      })
+      .strict(),
+    run: (c, i) => c.request('project:shopifyRemap', i as never, c.opening)
+  }),
+
+  // Export and publishing
+  request({
+    id: 'export_website',
+    title: 'Export the website',
+    summary: 'Build the finished website to a new folder or ZIP file on this computer. Nothing is put online.',
+    effect: 'act',
+    area: 'publish',
+    channels: ['project:exportStatic'],
+    keywords: 'build download static files zip html launch',
+    related: ['check_launch', 'publish_website'],
+    schema: z
+      .object({
+        path: path.describe('Where to make it: a path with nothing there yet.'),
+        format: z.enum(['folder', 'zip']).default('folder')
+      })
+      .strict(),
+    run: (c, i) => c.files.exportWebsite(i.path, i.format)
+  }),
+  request({
+    id: 'export_project',
+    title: 'Export the editable project',
+    summary: 'Save the project itself, to open in Studio elsewhere or work on as SvelteKit code, to a new folder or ZIP file.',
+    effect: 'act',
+    area: 'publish',
+    channels: ['project:exportSource'],
+    keywords: 'source code backup handover zip',
+    schema: z
+      .object({
+        path: path.describe('Where to make it: a path with nothing there yet.'),
+        format: z.enum(['folder', 'zip']).default('zip'),
+        publishedOnly: z.boolean().default(false)
+      })
+      .strict(),
+    run: (c, i) => c.files.exportProject(i.path, i.format, { publishedOnly: i.publishedOnly })
+  }),
+  request({
+    id: 'publishing_status',
+    title: 'Read where the site publishes',
+    summary: 'The connected hosts, the project’s publishing target and its last publish, for a static and a full site. Never a token.',
+    effect: 'read',
+    area: 'publish',
+    channels: ['project:hostingStatus', 'project:hostingBinding', 'project:hostingDestinations', 'project:gitRemoteStatus'],
+    keywords: 'hosting deploy live online netlify vercel cloudflare git',
+    related: ['publish_website', 'choose_publishing_target'],
+    schema: none,
+    run: async (c) => ({
+      hosts: await c.request('project:hostingStatus'),
+      static: await c.request('project:hostingBinding', 'static'),
+      full: await c.request('project:hostingBinding', 'full'),
+      destinations: await c.request('project:hostingDestinations'),
+      git: await c.request('project:gitRemoteStatus')
+    })
+  }),
+  request({
+    id: 'list_hosting_sites',
+    title: 'List sites at a host',
+    summary:
+      'The accounts and sites a connected host has, to choose where this project publishes. The user connects a host in Studio’s Settings.',
+    effect: 'read',
+    area: 'publish',
+    channels: ['project:hostingListSites'],
+    related: ['choose_publishing_target', 'create_hosting_site'],
+    schema: z.object({ provider, connectionId: z.string().optional() }).strict(),
+    run: (c, i) => c.request('project:hostingListSites', i.provider, i.connectionId)
+  }),
+  request({
+    id: 'create_hosting_site',
+    title: 'Create a site at a host',
+    summary: 'Make a new, empty site in the user’s account at a connected host. Nothing is published to it yet. The user is asked first.',
+    effect: 'act',
+    area: 'publish',
+    channels: ['project:hostingCreateSite'],
+    schema: z
+      .object({
+        provider,
+        accountId: z.string(),
+        name: z.string().optional(),
+        kind: z.enum(['site', 'folder', 'pages', 'worker', 'app']).optional(),
+        connectionId: z.string().optional()
+      })
+      .strict(),
+    run: async (c, i) =>
+      confirmed(
+        c.answers,
+        `Create a new site${i.name ? ` named ${i.name}` : ''} at ${i.provider}?`,
+        'Create',
+        'It is made in the user’s own account there.'
+      ) ?? (await c.request('project:hostingCreateSite', i.provider, i.accountId, i.name, i.kind, i.connectionId))
+  }),
+  request({
+    id: 'choose_publishing_target',
+    title: 'Choose where the site publishes',
+    summary:
+      'Set the site at a host this project publishes to, from what list_hosting_sites gave. The user is asked first. Nothing is published.',
+    effect: 'act',
+    area: 'publish',
+    channels: ['project:hostingSetBinding'],
+    schema: z
+      .object({
+        provider,
+        accountId: z.string(),
+        kind: z.enum(['site', 'folder', 'pages', 'worker', 'app']),
+        siteId: z.string(),
+        siteName: z.string(),
+        mode,
+        connectionId: z.string().optional()
+      })
+      .strict(),
+    run: async (c, i) =>
+      confirmed(
+        c.answers,
+        `Publish this project to ${i.siteName} at ${i.provider} from now on?`,
+        'Use this site',
+        'The next publish replaces what that site shows.'
+      ) ?? (await c.request('project:hostingSetBinding', i as never))
+  }),
+  request({
+    id: 'publish_website',
+    title: 'Publish the website',
+    summary:
+      'Put the site online at its publishing target. The user is asked first, and only the revision that was checked is published. This is public and Undo doesn’t take it back.',
+    effect: 'act',
+    area: 'publish',
+    channels: ['project:hostingPublish', 'project:hostingBinding'],
+    keywords: 'deploy launch go live online',
+    related: ['check_launch', 'publishing_status', 'roll_back_publish'],
+    schema: z
+      .object({
+        mode,
+        checked: z.number().int().describe('The revision check_launch ran on. A site changed since is not published.'),
+        force: z.boolean().optional()
+      })
+      .strict(),
+    run: async (c, i) => {
+      const found = await c.request('project:hostingBinding', i.mode);
+      if (!found.ok) return found;
+      if (!found.binding)
+        return {
+          ok: false,
+          message:
+            'This project has no publishing target for that kind of site yet. Use choose_publishing_target, or the user chooses one in Site settings, Deployment.'
+        };
+      const target = found.binding;
+      const pages = Object.values(c.state().pages).filter((p) => !p.draft).length;
+      return (
+        confirmed(
+          c.answers,
+          `Publish the website to ${target.siteName} at ${target.provider}, as it is at revision ${i.checked}?`,
+          'Publish',
+          `It goes online for everyone: ${pages} published pages replace what the site shows now.`,
+          JSON.stringify(target)
+        ) ??
+        (await atHost(c, (id) =>
+          c.request('project:hostingPublish', {
+            id,
+            bindingId: target.id,
+            mode: i.mode,
+            checked: i.checked,
+            ...(i.force ? { force: true } : {})
+          })
+        ))
+      );
+    }
+  }),
+  request({
+    id: 'list_deployments',
+    title: 'List past publishes',
+    summary: 'The target’s recent deployments that can be put back live, and what it serves now.',
+    effect: 'read',
+    area: 'publish',
+    channels: ['project:hostingDeployments'],
+    related: ['roll_back_publish'],
+    schema: z.object({ bindingId }).strict(),
+    run: (c, i) => c.request('project:hostingDeployments', i.bindingId)
+  }),
+  request({
+    id: 'roll_back_publish',
+    title: 'Put an earlier publish back live',
+    summary: 'Make one of the target’s earlier deployments live again. The project isn’t changed. The user is asked first.',
+    effect: 'act',
+    area: 'publish',
+    channels: ['project:hostingRollback'],
+    schema: z
+      .object({ bindingId, deployId: z.string(), expectedLive: z.string().nullable().describe('What list_deployments said is live now.') })
+      .strict(),
+    run: async (c, i) =>
+      confirmed(c.answers, `Put deployment ${i.deployId} back live?`, 'Roll back', 'Visitors see that earlier website at once.') ??
+      (await atHost(c, (id) => c.request('project:hostingRollback', { ...i, id })))
+  }),
+  request({
+    id: 'check_live_site',
+    title: 'Check what is live',
+    summary: 'What the publishing target serves now, as its host says.',
+    effect: 'read',
+    area: 'publish',
+    channels: ['project:hostingCheckLive'],
+    schema: z.object({ bindingId }).strict(),
+    run: (c, i) => c.request('project:hostingCheckLive', i.bindingId)
+  }),
+  request({
+    id: 'list_domains',
+    title: 'List the site’s domains',
+    summary: 'The user’s own domains on the publishing target, with the DNS records each needs.',
+    effect: 'read',
+    area: 'publish',
+    channels: ['project:hostingDomains'],
+    related: ['add_domain'],
+    schema: z.object({ bindingId }).strict(),
+    run: (c, i) => c.request('project:hostingDomains', i.bindingId)
+  }),
+  request({
+    id: 'add_domain',
+    title: 'Add a domain',
+    summary: 'Attach the user’s domain to the publishing target. Answers with the DNS records they add. The user is asked first.',
+    effect: 'act',
+    area: 'publish',
+    channels: ['project:hostingAddDomain'],
+    schema: z.object({ bindingId, name: z.string(), www: z.boolean().optional() }).strict(),
+    run: async (c, i) =>
+      confirmed(
+        c.answers,
+        `Add ${i.name} to the website?`,
+        'Add domain',
+        'Its host starts answering for that domain once its DNS points there.'
+      ) ?? (await c.request('project:hostingAddDomain', i))
+  }),
+  request({
+    id: 'check_git_remote',
+    title: 'Check the Git repository',
+    summary: 'What the connected repository’s branch holds against this project’s publications. Sends nothing.',
+    effect: 'read',
+    area: 'publish',
+    channels: ['project:gitRemoteCheck'],
+    schema: z.object({ bindingId }).strict(),
+    run: (c, i) => c.request('project:gitRemoteCheck', i.bindingId)
+  }),
+  request({
+    id: 'push_to_git',
+    title: 'Push the website to Git',
+    summary:
+      'Commit the website and push it to the repository the user connected, fast-forward only. A host watching the branch then publishes it. The user is asked first.',
+    effect: 'act',
+    area: 'publish',
+    channels: ['project:gitRemotePublish', 'project:gitRemoteStatus'],
+    keywords: 'github commit deploy repository',
+    schema: none,
+    run: async (c) => {
+      const r = (await c.request('project:gitRemoteStatus')) as {
+        ok: boolean;
+        remote?: { bindingId: string; url: string; branch: string } | null;
+      };
+      if (!r.ok) return r;
+      if (!r.remote) return { ok: false, message: 'No Git repository is connected. The user connects one in Studio, under Publish.' };
+      const { bindingId: id, url, branch } = r.remote;
+      return (
+        confirmed(
+          c.answers,
+          `Push the website to ${branch} at ${url}?`,
+          'Push',
+          'Everyone who can read the repository sees it, and a host watching the branch publishes it.'
+        ) ?? (await c.request('project:gitRemotePublish', { bindingId: id, opening: c.opening }))
+      );
+    }
+  })
+];
+
+const UI = 'It drives the editor’s own window or its previews, which studio_look and show_in_editor stand in for.';
+const CHOOSER = 'It opens a chooser on the user’s screen; the request that takes a path does the same.';
+const SECRET = 'It takes or manages a credential, which only the user enters, in Studio.';
+const CHAT = 'It belongs to Studio’s own assistant and its chat; the connected agent does this work itself.';
+const CANCEL = 'It calls off work the editor began under its own ID. An agent’s own is called off with its call.';
+const LIVE = 'Who joins the user’s live session, and what they see of it, is the user’s own to run.';
+const DRAFT = 'It keeps what the user is typing in the editor.';
+const APP = 'It is the user’s own setting of the app or of this computer.';
+const EDIT = 'The catalogue’s tools and operations make this change through the same checks, and report it.';
+const GATEWAY = 'The gateway answers this itself (studio_context, list_history, list_versions, check_launch).';
+const TEST = 'It exists for the end-to-end tests alone.';
+const NICHE = 'It asks for choices best made looking at the editor’s own dialog. Ask the user to do it there.';
+
+/** Why each channel no entry uses isn't offered. A key ending in "*" stands for every channel that begins with it. */
+export const CHANNELS_LEFT_OUT: Readonly<Record<string, string>> = {
+  'ai:*': CHAT,
+  'live:*': LIVE,
+  'remote:*': LIVE,
+  'dictation:*': APP,
+  'edit:*': UI,
+  'test:*': TEST,
+  'figma:*': NICHE,
+  'dialogs:chooseFolder': CHOOSER,
+  'dialogs:chooseTableFile': CHOOSER,
+  'dialogs:chooseFigmaFile': CHOOSER,
+  'dialogs:chooseTokenFile': CHOOSER,
+  'packs:*': 'Themes from files and in development are managed in Settings, Themes; install_theme installs from the catalogue.',
+  'app:*': APP,
+  'menu:popup': UI,
+  'preview:setReducedMotion': UI,
+  'help:list': 'search_help finds a section.',
+  'help:cancelSearch': CANCEL,
+  'notes:delete': 'resolve_note puts a note away and keeps it; deleting one is the user’s.',
+  'projects:recentChoices': 'list_projects answers this.',
+  'projects:removeRecent': APP,
+  'projects:pinRecent': APP,
+  'projects:checkCreateDestination': 'create_project says the same when it can’t be made.',
+  'projects:suggestRedesignFolder': NICHE,
+  'projects:cancelCreate': CANCEL,
+  'projects:websiteTools': UI,
+  'projects:releaseWebsiteTools': UI,
+  'projects:chooseWordPress': CHOOSER,
+  'projects:chooseWebsiteFolder': CHOOSER,
+  'projects:discardWordPressStart': NICHE,
+  'projects:keptPicture': UI,
+  'projects:recentPicture': UI,
+  'projects:cancelOpen': CANCEL,
+  'projects:interruptedUnpacks': NICHE,
+  'projects:clearUnpack': NICHE,
+  'projects:dismissUnpack': NICHE,
+  'projects:warm': UI,
+  'projects:repair': NICHE,
+  'projects:reveal': UI,
+  'project:snapshot': GATEWAY,
+  'project:feed': GATEWAY,
+  'project:resync': GATEWAY,
+  'project:revision': GATEWAY,
+  'project:retrySave': NICHE,
+  'project:unfinishedSave': NICHE,
+  'project:settlePartialSave': NICHE,
+  'project:chooseBackupFolder': CHOOSER,
+  'project:setBackupSchedule': APP,
+  'project:turnOffBackups': APP,
+  'project:backUpNow': APP,
+  'project:apply': EDIT,
+  'project:saveWhileAsking': CHAT,
+  'project:previewRouteReady': UI,
+  'project:warmPreviewRoute': UI,
+  'project:setPreviewShopView': UI,
+  'project:keepPage': UI,
+  'project:keepPlace': UI,
+  'project:mediaHost*': NICHE,
+  'project:editorial*': 'Who contributes to the site, and what of theirs is accepted, is the user’s own decision.',
+  'project:setPackageRegistryConsent': APP,
+  'project:searchPackages': NICHE,
+  'project:packageDetails': NICHE,
+  'project:cancelPackageLookups': CANCEL,
+  'project:checkPackageUpdates': NICHE,
+  'project:checkPackageAdvisories': NICHE,
+  'project:setPackageAdvisoryConsent': APP,
+  'project:cancelPackageChecks': CANCEL,
+  'project:cancelResponsiveLayout': CANCEL,
+  'project:packageUsage': NICHE,
+  'project:codeIntel': UI,
+  'project:starterPicture': UI,
+  'project:copy': 'node.copy and node.duplicate do this by ID, leaving the user’s clipboard alone.',
+  'project:copyComponent': 'export_component and import_component carry one between projects.',
+  'project:pasteComponent': 'export_component and import_component carry one between projects.',
+  'project:undo': 'undo steps History by count.',
+  'project:redo': 'redo steps History by count.',
+  'project:checkThemeSwitch': 'Previewing theme.apply in a proposal shows what it changes.',
+  'project:undoEntry': 'undo steps History by count.',
+  'project:reviewAiTurn': CHAT,
+  'project:aiTurn*': CHAT,
+  'project:revertAiTurn': CHAT,
+  'project:keepAiTurnChanges': CHAT,
+  'project:reviewImport': 'import_files says what each file became.',
+  'project:stagePastedImages': UI,
+  'project:downloadImages': 'import_remote_image does this.',
+  'project:stockPhotoThumbnail': UI,
+  'project:cancelStockPhotos': CANCEL,
+  'project:restoreSavedComponent': NICHE,
+  'project:savedComponentThumb': UI,
+  'project:exportSavedComponent': CHOOSER,
+  'project:insertSavedComponent': 'insert_saved_component does this.',
+  'project:saveColorSchemeToLibrary': NICHE,
+  'project:updateSavedColorScheme': NICHE,
+  'project:renameSavedStyle': APP,
+  'project:removeSavedStyle': APP,
+  'project:chooseImportSite': NICHE,
+  'project:unlockBackup': SECRET,
+  'project:forgetBackupPassword': SECRET,
+  'project:refreshPostImport': NICHE,
+  'project:reviewPostImportKeep': NICHE,
+  'project:comparePostImport': NICHE,
+  'project:comparePageImport': NICHE,
+  'project:stopPostRead': CANCEL,
+  'project:exportCollectionCsv': CHOOSER,
+  'project:importRecords': 'upsert_collection_entry writes each record, reported one by one.',
+  'project:cancelRecordImport': CANCEL,
+  'project:fontFile': UI,
+  'project:themeFontFace': UI,
+  'project:fontTypography': UI,
+  'project:addLibraryFont': 'update_site_brand adds the font it names.',
+  'project:fontLibraryPreview': UI,
+  'project:fontsourceFamilies': 'update_site_brand finds the family by name.',
+  'project:testSource': 'connect_external_source tests a source before it is saved.',
+  'project:saveSource': 'connect_external_source does this.',
+  'project:syncSource': 'sync_external_source does this.',
+  'project:sanityDraft': NICHE,
+  'project:sourceSecret*': SECRET,
+  'project:setSourceSecret': SECRET,
+  'project:linkSourceSecret': SECRET,
+  'project:webCopyPlan': 'make_web_copy says what it made.',
+  'project:locateEditSource': NICHE,
+  'project:photoMetadata': UI,
+  'project:regenerateAssetCopies': NICHE,
+  'project:listEndpoints': 'list_endpoints does this.',
+  'project:readEndpoint': 'read_endpoint does this.',
+  'project:saveEndpoint': 'update_endpoint does this.',
+  'project:createEndpoint': 'create_endpoint does this.',
+  'project:deleteEndpoint': 'delete_endpoint does this.',
+  'project:staticExportEndpoints': 'export_website says what stops a static build.',
+  'project:publicEnv': 'list_variables names the variables.',
+  'project:sendEndpointRequest': 'test_endpoint does this.',
+  'project:stopEndpointRequest': CANCEL,
+  'project:shopifyCatalogue': 'list_shopify_catalogue does this.',
+  'project:stopShopifyCatalogue': CANCEL,
+  'project:shopifyCatalogueCount': 'list_shopify_catalogue does this.',
+  'project:changeEndpointVariable': SECRET,
+  'project:reloadEndpointEnvironment': UI,
+  'project:shopifyTest': SECRET,
+  'project:shopifyCancel': CANCEL,
+  'project:shopifySave': SECRET,
+  'project:shopifyDisconnect': SECRET,
+  'project:shopifyInstallEndpoints': 'install_shopify_endpoints does this.',
+  'project:shopifySetPrivateToken': SECRET,
+  'project:shopifyAllowDemo': 'connect_shopify_demo does this.',
+  'project:checkEndpoint': 'create_endpoint and update_endpoint check what they write.',
+  'project:storage': NICHE,
+  'project:reclaimStorage': NICHE,
+  'project:cancelVersionDiffs': CANCEL,
+  'project:prepareSavedVersionPage': UI,
+  'project:prepareBranchPagePreview': CHAT,
+  'project:releaseBranchPagePreview': CHAT,
+  'project:prepareThemeReleasePages': UI,
+  'project:reviewVariation': CHAT,
+  'project:checkVariation': CHAT,
+  'project:adoptVariation': CHAT,
+  'project:restoreVersionItem': NICHE,
+  'project:stopExport': CANCEL,
+  'project:recheckExportPages': UI,
+  'project:hostingConnect': SECRET,
+  'project:hostingDisconnect': SECRET,
+  'project:hostingConnectionUsers': SECRET,
+  'project:hostingSignIn': SECRET,
+  'project:hostingSignInCancel': SECRET,
+  'project:hostingDetectLinks': NICHE,
+  'project:hostingProductionUrl': 'publishing_status and check_live_site give the address.',
+  'project:hostingVisitorAccess': NICHE,
+  'project:hostingSetWebServer': SECRET,
+  'project:hostingBrowseWebServer': SECRET,
+  'project:hostingTrustServer': 'Trusting a server’s identity is the user’s own decision.',
+  'project:hostingConfirmWebServerApp': 'It is the user’s word that they set the app up.',
+  'project:hostingCancel': CANCEL,
+  'project:hostingDiscardPreview': NICHE,
+  'project:hostingChangeDestination': NICHE,
+  'project:hostingRestartApp': NICHE,
+  'project:publishingFormer': NICHE,
+  'project:publishingAdopt': NICHE,
+  'project:hostingEnv': NICHE,
+  'project:hostingSetEnv': SECRET,
+  'project:hostingRemoveEnv': SECRET,
+  'project:hostingPublishScripts': NICHE,
+  'project:hostingSetPublishHooks': 'What runs on this computer at each publish is the user’s own decision.',
+  'project:hostingCheckDomain': 'list_domains says how each stands.',
+  'project:hostingDomainDns': NICHE,
+  'project:hostingDnsManager': NICHE,
+  'project:hostingRemoveDomain': 'Taking a domain off a live website is done by the user, in Site settings.',
+  'project:gitRemoteConnect': SECRET,
+  'project:gitRemoteDisconnect': SECRET,
+  'project:gitRemoteSetScheduled': NICHE,
+  'project:gitRemotePull': NICHE,
+  'project:gitRemoteCancel': CANCEL,
+  'project:gitPublicationAuthor': APP,
+  'project:gitSetPublicationAuthor': APP,
+  'project:stopReviewCapture': CANCEL,
+  'project:exportReviewSheet': CHOOSER,
+  'project:deleteReviewEdition': 'What a client reviewed is deleted by the user.',
+  'project:prepareComponentPreview': UI,
+  'project:releaseComponentPreview': UI,
+  'project:componentThumb': UI,
+  'project:repairDependencies': UI,
+  'project:rollbackPackageChange': NICHE,
+  'project:cancelPackageChange': CANCEL,
+  'project:readSource': 'read_source does this.',
+  'project:restoreGenerated': 'dismiss_conflict does this.',
+  'project:compareCloudCopy': NICHE,
+  'project:resolveCloudCopy': NICHE,
+  'project:readSavedCopy': NICHE,
+  'project:dismissSavedCopy': NICHE,
+  'project:restoreSavedCopy': NICHE,
+  'project:unlock': 'Taking the project over from another app is the user’s own decision.',
+  'project:missingTheme': NICHE,
+  'project:installMissingTheme': NICHE,
+  'project:setEditingMode': 'Content mode is the user’s own limit on what may change.',
+  'project:setPublishPostsLive': APP,
+  'project:saveLocalState': UI,
+  'project:dismissStartupBrief': UI,
+  'project:keptDrafts': DRAFT,
+  'project:keepDraft': DRAFT,
+  'project:dropDraft': DRAFT,
+  'project:draftCopies': DRAFT,
+  'project:keepDraftCopies': DRAFT,
+  'project:validateSource': 'apply_source_patch checks what it writes.',
+  'project:flush': UI,
+  'project:renameCodeFile': NICHE,
+  'project:openInEditor': UI,
+  'project:stopCheck': CANCEL
+};

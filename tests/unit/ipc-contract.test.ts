@@ -649,6 +649,18 @@ describe('the main process’s end of a request (src/main/ipc-handle.ts)', () =>
     expect(fn).toHaveBeenCalledWith('/sites/harbour');
   });
 
+  it('answers the main process itself as it answers the editor, the sender alone not asked about', async () => {
+    const b = boundary({ authorized: false });
+    const kept = [{ dir: '/sites/bay' }];
+    const fn = vi.fn(() => kept);
+    b.handle('projects:removeRecent', fn as never);
+    await expect(b.invoke('projects:removeRecent', '/sites/harbour')).rejects.toThrow('Unauthorized sender');
+    expect(await b.handle.invoke('projects:removeRecent', '/sites/harbour')).toBe(kept);
+    expect(fn).toHaveBeenCalledExactlyOnceWith('/sites/harbour');
+    await expect(b.handle.invoke('projects:removeRecent', 7 as never)).rejects.toThrow(/must be a string/);
+    await expect(b.handle.invoke('app:info')).rejects.toThrow('No handler answers app:info');
+  });
+
   it('takes what a request is answered within as it is admitted, before it waits for the packs (#5168)', async () => {
     let verified: () => void = () => undefined;
     const gate = createPacksGate(() => new Promise<void>((resolve) => (verified = resolve)));

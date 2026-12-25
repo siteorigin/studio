@@ -232,7 +232,7 @@ export function applyPreviewControl(req: Omit<PreviewControlRequest, 'requestId'
   // The palette the canvas shows: a single-palette site shows its one palette, whatever was chosen while it had two.
   const studio = studioNow(now);
   const shown =
-    req.pageId !== undefined && now.pageId && Object.hasOwn(s.snapshot.state.pages, now.pageId)
+    (req.pageId !== undefined || req.report) && now.pageId && Object.hasOwn(s.snapshot.state.pages, now.pageId)
       ? s.snapshot.state.pages[now.pageId]
       : undefined;
   const page = shown ? { page: { id: shown.id, title: shown.title, route: shown.route } } : {};
@@ -244,6 +244,7 @@ export function applyPreviewControl(req: Omit<PreviewControlRequest, 'requestId'
       mode: now.mode,
       darkPalette: dark,
       ...page,
+      ...(req.report ? { selection: now.selection ?? null } : {}),
       ...(studio ? { studio } : {})
     },
     changed,

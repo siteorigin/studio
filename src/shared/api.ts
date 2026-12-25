@@ -27,7 +27,7 @@ import type { PackageChangeProgress } from './api/packages';
 import type { PostReadProgressEvent } from './api/post-import';
 import type { Downloading, ProgressEvent, ProjectSnapshot, RuntimeState, Unpacking } from './api/project';
 import type { ExportFormat, ExportProgress, ExportResult } from './api/publishing';
-import type { Appearance } from './api/settings';
+import type { AgentConnection, Appearance } from './api/settings';
 import type { PackCatalogue } from './api/themes';
 import type { ProjectCheckRun } from './code-workspace';
 import type { ComponentPreviewResult, ComponentPreviewStep } from './component-preview';
@@ -122,6 +122,7 @@ export interface BuilderApi {
   on(channel: 'packs:changed', cb: (catalogue: PackCatalogue) => void): () => void;
   /** The theme catalogue changed (#4985): a check ended, the installed themes changed, or the index shown expired. */
   on(channel: 'theme-catalog:changed', cb: (view: ThemeCatalogueView) => void): () => void;
+  on(channel: 'agents:changed', cb: (connected: AgentConnection[]) => void): () => void;
   on(channel: 'app:downloadProgress', cb: (progress: DownloadProgress) => void): () => void;
   /** An install from the theme catalogue moved on (BuilderApi.app.installCatalogueTheme, #4987). */
   on(channel: 'packs:installProgress', cb: (progress: ThemeInstallProgress) => void): () => void;

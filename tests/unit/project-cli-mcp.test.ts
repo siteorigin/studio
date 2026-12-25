@@ -31,17 +31,15 @@ import { stateToDocs } from '../../src/main/project/documents';
 import { runCli } from '../../src/main/project-cli/cli';
 import { COMMANDS, executeCommand } from '../../src/main/project-cli/commands';
 import { okEnvelope, type Envelope } from '../../src/main/project-cli/envelope';
+import { ProjectMcpServer, runMcp, toolName } from '../../src/main/project-cli/mcp';
 import {
   INVALID_PARAMS,
   INVALID_REQUEST,
   MCP_VERSIONS,
   METHOD_NOT_FOUND,
   PARSE_ERROR,
-  ProjectMcpServer,
-  RESOURCE_NOT_FOUND,
-  runMcp,
-  toolName
-} from '../../src/main/project-cli/mcp';
+  RESOURCE_NOT_FOUND
+} from '../../src/main/project-cli/mcp-connection';
 
 /** When on, the CLI's claim on its own new lock fails, as on a full disk; claims on another's lock are made as ever. */
 const claimFailure = vi.hoisted(() => ({ on: false }));

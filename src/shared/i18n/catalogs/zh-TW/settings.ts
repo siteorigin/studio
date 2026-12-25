@@ -116,6 +116,15 @@ export default {
   'general.codeEditorChoose': '選擇…',
   'general.codeEditorUseSystem': '使用系統預設',
   'general.codeEditorFailed': '無法選擇程式碼編輯器。請再試一次。',
+  'general.groupAgents': 'AI 代理程式',
+  'general.agentAccess': '允許這部電腦上的 AI 代理程式連線',
+  'general.agentAccessHint':
+    '其他 AI 代理程式（例如 Claude Code 或 Codex）可以讀取和變更在此開啟的專案。每項變更都會即時顯示，並且可以復原；代理程式會被要求在發佈或永久刪除任何內容之前先詢問你，因此請只連接你信任的代理程式。關閉此選項會中斷它們的連線。',
+  'general.agentNone': '沒有代理程式連線。',
+  'general.agentConnected': '已連線：{names}。',
+  'general.agentSetup': '將以下內容加入代理程式的 MCP 設定，然後重新啟動代理程式。',
+  'general.agentSetupName': '代理程式設定',
+  'general.agentFailed': 'SiteOrigin Studio 無法為代理程式開啟連線。請關閉此選項後再重新開啟。',
   'general.gitSnapshots': 'Git 快照',
   'general.gitSnapshotsHint':
     '儲存的版本也會使用 SiteOrigin Studio 內建的 Git，在專案內的 Git 儲存庫中保留整個網站的快照。還原其中一個快照會找回它的頁面、設定和媒體。',

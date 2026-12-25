@@ -113,6 +113,35 @@ Other scripts:
 
 Write end-to-end steps with `node:assert/strict` and the helpers in `tests/e2e/harness.mjs` (`eventually` instead of fixed sleeps, `MOD` for Cmd/Ctrl shortcuts), so a broken flow exits non-zero.
 
+## The agent gateway: an outside AI agent working in Studio
+
+Studio itself is an MCP server for the author's own agent (`src/main/agent-gateway/`), unlike the test driver below, which is test tooling. It is off until the author turns on "Let AI agents on this computer connect" in Settings, General, which also gives the configuration to paste. The agent's program starts the bridge (`siteorigin mcp --studio`, `src/main/project-cli/studio-bridge.ts`) over stdio, and the bridge talks to the running app over a local socket that answers only the token in a file this user alone can read; no port is opened. (On Windows it is a named pipe with a random name: Node can't restrict who may open it, so the token is what guards it.) The bridge finds the app afresh on each call without a connection, so Studio can be closed and opened under a running agent. `siteorigin mcp --project <folder>` stays as it was: one project folder, with the app closed.
+
+An agent sees eight tools and finds everything else through them:
+
+| Tool                             | What it does                                                                  |
+| -------------------------------- | ----------------------------------------------------------------------------- |
+| `studio_context`                 | What is open, its pages, what the author has selected, what this agent may do |
+| `studio_find`, `studio_describe` | Search the catalogue in ordinary words, then one operation's exact input      |
+| `studio_read`                    | Run an operation that only reads                                              |
+| `studio_edit`                    | Make changes as one step, or hold them as a proposal (`mode: "preview"`)      |
+| `studio_look`                    | Pictures and measurements of a page, saved or as proposed, compared if asked  |
+| `studio_finish`                  | Apply or discard a proposal                                                   |
+| `studio_act`                     | What reaches past an edit: projects, versions, exports, Git, publishing       |
+
+What the gateway enforces, whatever the agent does:
+
+- Every change goes through the edit pipeline and is one Undo step, or nothing is changed.
+- A proposal is worked out on a copy. Applying it merges by element with whatever happened since; an element both changed is a conflict that names it, and the newer work stays (`src/main/project/session-proposals.ts`).
+- `onlyPages` refuses a change that reaches any other page, shared content included.
+- Developer mode, Content mode and locks hold as they do for the editor, checked as each call runs and again as a proposal lands. An agent's Undo, Redo or restored version never changes what the author locked. Credentials are never taken or returned.
+- A call that waited its turn does nothing once it is canceled, the agent is turned off, or another project is open. The editor's Stop ends a change made on the project itself, which is put back.
+- An answer to `needs_decision` allows the call it was asked for, in that project, and no other.
+
+What it does not enforce: publishing, deleting for good and the like answer `needs_decision` with a question, and the agent sends back the answer. Studio cannot tell whether the author gave it, so the setting says to connect only agents you trust.
+
+**Adding to it.** A new edit operation, assistant tool or IPC channel fails `tests/unit/agent-gateway-catalogue.test.ts` until it is offered or left out with a reason: an operation in `edit-operations.ts`, a tool in `agent-tools.ts`, a request in `studio-requests.ts`. Give it keywords an outsider would type, add its phrase to the discovery test, and add a behaviour test to `tests/unit/agent-gateway.test.ts`. The eight tools stay eight. `node tests/e2e/agent-gateway.mjs` runs the trials against the built app with the official MCP client.
+
 ## Driving the app from Codex or another MCP client
 
 The test driver the end-to-end scripts use (`tests/driver/`) is also a local MCP server, so Codex or any other MCP client can launch a disposable copy of the built app, look at it and use it as a person would, with no Playwright script. The server is `tests/driver/mcp.ts`: the client starts it and talks to it over stdio, and it is test tooling only, never part of the app or an exported site.
