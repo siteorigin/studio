@@ -1524,7 +1524,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     expect(await page.locator('#publish-checks-line').innerText()).toMatch(/\b2 failed source syncs\b/);
     await openChecks(page);
     const box = page.getByTestId('export-source-sync-review');
-    expect(await box.locator('.export-review-head').innerText()).toBe('Sources’ last syncs failed');
+    expect(await box.locator('.export-review-head').innerText()).toMatch(/^Sources’ last syncs failed\s*,\s*2$/);
     expect(await box.getByTestId('export-source-sync-note').locator('.export-review-what').allInnerTexts()).toEqual([
       expect.stringMatching(
         /^Catalog: the last sync from Stock API failed on .+\. The source could not be reached, or did not send its records\. Exported project files keep the entries from an earlier sync\. The website shows the holding page alone while it is on\.$/
@@ -1948,10 +1948,11 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     const state = createStarterState('business', 'Test Studio', false);
     await open(1480, 920, { quiet: true, state });
     await openChecks(page);
-    const samples = page.getByTestId('export-sample-contacts');
+    // Asked of the page shown: each opening is a page of its own.
+    const samples = () => page.getByTestId('export-sample-contacts');
     const row = (kind: string) => page.getByTestId(`export-sample-${kind}`);
     const choices = (kind: string) => row(kind).locator('.export-review-actions button').allInnerTexts();
-    const own = samples.getByRole('button', { name: 'Add your own in Site settings' });
+    const own = () => samples().getByRole('button', { name: 'Add your own in Site settings' });
     for (const kind of ['email', 'phone', 'address']) expect(await choices(kind)).toEqual(['Replace…', 'Keep']);
     expect((await row('email').locator('.export-review-what').innerText()).replace(/\s+/g, ' ')).toBe('Email hello@example.com 5 places');
     // One line each at the dialog's width: the detail, where it is and its choices share it.
@@ -1960,9 +1961,9 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
         `[...document.querySelectorAll('.export-samples-list > li .export-review-row')].map((r) => { const [what, act] = [...r.children].map((c) => c.getBoundingClientRect()); return Math.abs(what.top + what.height / 2 - act.top - act.height / 2) < 4 && what.height < 24 ? 1 : 2; })`
       );
     expect(await lines()).toEqual([1, 1, 1]);
-    expect(await own.count()).toBe(1);
+    expect(await own().count()).toBe(1);
     // Nothing folds under a row: Find and Replace lists every place.
-    expect(await samples.locator('[aria-expanded]').count()).toBe(0);
+    expect(await samples().locator('[aria-expanded]').count()).toBe(0);
     await row('phone').getByRole('button', { name: 'Replace +1 555 0134…', exact: true }).click();
     await expect
       .poll(() => page.evaluate('window.__modal'))
@@ -1975,7 +1976,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     await page.evaluate(
       `document.body.insertAdjacentHTML('beforeend', '<div class="site-settings-view">' + ['email', 'telephone', 'address'].map((f) => '<input id="site-identity-' + f + '">').join('') + '</div>')`
     );
-    await own.click();
+    await own().click();
     await expect.poll(() => page.evaluate('[window.__modal, window.__store.getState().leftTab]')).toEqual([null, 'site']);
     expect(await page.evaluate('window.__store.getState().siteSettingsGroup')).toBe('details');
     await expect.poll(() => page.evaluate('document.activeElement?.id')).toBe('site-identity-telephone');
@@ -1985,7 +1986,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     await open(1480, 920, { quiet: true, state });
     await openChecks(page);
     expect(await row('email').count()).toBe(1);
-    expect(await own.count()).toBe(0);
+    expect(await own().count()).toBe(0);
   });
 
   it('counts only the places on pages of a detail Published by holds too, and changes it there (#7065)', async () => {
@@ -2032,7 +2033,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
   });
 
   it('gives each section of the opened list one heading line, counted, with its way on (#7065)', async () => {
-    const state = createStarterState('business', 'Test Studio', false);
+    const state = withPublicUrl(createStarterState('business', 'Test Studio', false));
     await open(1480, 920, { quiet: true, state });
     const found = [
       {
@@ -2056,8 +2057,8 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     );
     await openChecks(page);
     const heads = () =>
-      page.evaluate<Array<{ title: string; mark: boolean; link: string | null; line: string | null; ink: string }>>(
-        `[...document.querySelectorAll('.publish-checks-body .export-section-head')].map((h) => { const link = h.querySelector('.export-section-title > .link-btn'); return { title: h.querySelector('h3').textContent, mark: !!h.querySelector('h3 > svg'), link: link?.textContent ?? null, line: h.querySelector('.export-review-lede')?.textContent ?? null }; })`
+      page.evaluate<Array<{ title: string; mark: boolean; link: string | null; line: string | null }>>(
+        `[...document.querySelectorAll('.publish-checks-body .export-section-head')].filter((h) => h.querySelector('h3')).map((h) => { const link = h.querySelector('.export-section-title > .link-btn'); return { title: h.querySelector('h3').textContent, mark: !!h.querySelector('h3 > svg'), link: link?.textContent ?? null, line: h.querySelector('.export-review-lede')?.textContent ?? null }; })`
       );
     await expect.poll(heads).toEqual([
       {
