@@ -445,6 +445,87 @@ describe('preparing guidance on the open project', () => {
     expect(after.sections).toContainEqual(expect.objectContaining({ id: node.id, props: expect.objectContaining({ heading: text }) }));
   });
 
+  it('binds a heading by its current value on the named route without any editor selection', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const { state } = r.session;
+    const home = state.pages[state.site.homePageId];
+    const hero = home.nodes[home.rootIds[0]];
+    if (hero.kind !== 'instance') throw new Error('No hero');
+    const current = hero.props.heading;
+    const text = 'Saturday workshops in Bath';
+    fetch.mockImplementation(async () =>
+      Response.json({
+        ...guide,
+        focus: { componentId: 'hero.split', route: '/', equals: { field: 'heading', value: 'current' } },
+        steps: [{ tool: 'studio_edit', operation: 'set_text', input: { target: '$heading', field: 'heading', text: '$text' } }]
+      })
+    );
+    const ask = async (values: Record<string, unknown>, page = '/') =>
+      (await a.call('studio_runbook', { task, prepare: { ...context, page, values } })).body;
+    expect(await ask({ text })).toMatchObject({ status: 'needs_input', fields: ['current'] });
+    expect(await ask({ current: 'A different heading', text })).toMatchObject({ status: 'unavailable' });
+    expect(await ask({ current, text }, '/about/')).toMatchObject({ status: 'unavailable' });
+    expect(await ask({ current, text })).toMatchObject({
+      status: 'ready',
+      preview: {
+        onlyPages: [home.id],
+        changes: [
+          { operation: 'set_text', input: { target: { owner: { kind: 'page', id: home.id }, nodeId: hero.id, partId: 'heading' }, text } }
+        ]
+      }
+    });
+    for (const [, request] of fetch.mock.calls) expect(JSON.parse(String(request.body))).toEqual({ task, local: false });
+    expect(r.session.state).toBe(state);
+  });
+
+  it('keeps a selection on its page and rechecks it if the author clicks elsewhere without editing', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const { state } = r.session;
+    const home = state.pages[state.site.homePageId];
+    const hero = home.nodes[home.rootIds[0]];
+    if (hero.kind !== 'instance') throw new Error('No hero');
+    const owner = { kind: 'page' as const, id: home.id };
+    const selection = {
+      owner,
+      instancePath: [hero.id],
+      nodeId: state.components[hero.definitionId].parts.heading.nodeId,
+      partId: 'heading'
+    };
+    const initial = await r.studio.editor({ report: true });
+    if (!('now' in initial)) throw new Error('No editor');
+    let active = false;
+    r.studio.editor = async () => ({ ...initial, now: { ...initial.now, selection: active ? selection : null } });
+    const reply = () =>
+      Response.json({
+        status: 'guide',
+        goal: task,
+        verify: guide.verify,
+        steps: [{ tool: 'studio_edit', operation: 'set_text', input: { target: '$selection', field: 'heading', text: '$text' } }]
+      });
+    fetch.mockImplementation(async () => reply());
+    const ask = async (page?: string) =>
+      (
+        await a.call('studio_runbook', {
+          task,
+          prepare: { ...context, page, values: { text: 'A new title', selection: { owner, nodeId: hero.id } } }
+        })
+      ).body;
+    expect(await ask()).toMatchObject({ status: 'unavailable' });
+    active = true;
+    expect(await ask('/about/')).toMatchObject({ status: 'unavailable' });
+    expect(await ask()).toMatchObject({
+      status: 'ready',
+      preview: { onlyPages: [home.id], changes: [{ input: { target: { owner, nodeId: hero.id, partId: 'heading' } } }] }
+    });
+    fetch.mockImplementationOnce(async () => {
+      active = false;
+      return reply();
+    });
+    expect(await ask()).toMatchObject({ status: 'unavailable' });
+    expect(r.session.state).toBe(state);
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+  });
+
   it('holds the requested page limit until the agent explicitly asks to review wider effects', async () => {
     const { r, a, fetch, context } = await prepare();
     fetch.mockImplementation(async () =>

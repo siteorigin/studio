@@ -3,6 +3,7 @@
  * project and page. Check supported edits on a disposable copy. A
  * suggestion never acquires permission to save, import or run code.
  */
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { Reply } from '../agent-gateway/gateway';
 import { SURFACE } from '../agent-gateway/surface';
@@ -18,7 +19,14 @@ const step = z.union([
 export const guide = z.strictObject({
   status: z.literal('guide'),
   goal: short,
-  focus: z.strictObject({ componentId: name, item: z.strictObject({ list: name, field: name }).optional() }).optional(),
+  focus: z
+    .strictObject({
+      componentId: name,
+      route: short.optional(),
+      equals: z.strictObject({ field: name, value: name }).optional(),
+      item: z.strictObject({ list: name, field: name }).optional()
+    })
+    .optional(),
   steps: z.array(step).min(1).max(8),
   verify: short
 });
@@ -107,11 +115,16 @@ export async function prepareGuide(
   const found = await lookup(local);
   if (!found) return unavailable('No guide. Continue with studio_find.');
   const { goal, focus, steps, verify } = found;
+  const fresh = async () => {
+    const latest = project.safeParse((await read('studio_context', {})).body);
+    return latest.success && latest.data.projectId === projectId && latest.data.revision === revision ? latest.data : undefined;
+  };
   const operations = steps.flatMap((s) => (s.tool === 'studio_look' ? [] : [s.operation]));
   if (operations.length) {
     const described = await read('studio_describe', { operations: [...new Set(operations)] });
     const list = contracts.safeParse(described.body);
     if (
+      described.isError ||
       !list.success ||
       steps.some(
         (s) =>
@@ -132,6 +145,7 @@ export async function prepareGuide(
     const matches = pages.filter((p) => p.id === opts.page || p.route === opts.page);
     if (matches.length !== 1) return unavailable('Choose one page from studio_context.');
     const { id, route } = matches[0];
+    if (focus?.route && route !== focus.route) return unavailable('The selected page does not match this guide.');
     pageId = id;
     const owner = { kind: 'page', id };
     bindings.set('page', id).set('route', route).set('owner', owner);
@@ -141,8 +155,13 @@ export async function prepareGuide(
       const current = page.safeParse(result.body);
       if (!current.success || current.data.projectId !== projectId || current.data.revision !== revision || current.data.id !== id)
         return stale();
+      const { equals: match } = focus;
+      if (match && !Object.hasOwn(values, match.value)) return missing([match.value]);
       const sections = current.data.sections.filter(
-        (s) => s.componentId === focus.componentId && (!Object.hasOwn(values, 'node') || s.id === values.node)
+        (s) =>
+          s.componentId === focus.componentId &&
+          (!Object.hasOwn(values, 'node') || s.id === values.node) &&
+          (!match || (typeof values[match.value] === 'string' && s.props?.[match.field] === values[match.value]))
       );
       if (sections.length !== 1) return unavailable('Choose a single matching section with read_page and supply its ID as values.node.');
       const section = sections[0];
@@ -166,7 +185,24 @@ export async function prepareGuide(
       }
     }
   } else if (focus) return missing(['page']);
-  if (editor?.selected?.target) bindings.set('selection', editor.selected.target);
+  const selectedSteps = steps.filter((s) => s.input.target === '$selection');
+  if (selectedSteps.length) {
+    const target = editor?.selected?.target;
+    if (
+      target?.owner?.kind !== 'page' ||
+      (pageId && pageId !== target.owner.id) ||
+      selectedSteps.some(
+        (s) =>
+          s.tool === 'studio_edit' && s.operation === 'set_text' && (target.itemId || !target.partId || target.partId !== s.input.field)
+      )
+    )
+      return unavailable('Select the requested part on its page, then read studio_context again.');
+    // A click changes the selection without changing the project revision.
+    if (!isDeepStrictEqual((await fresh())?.editor?.selected, editor?.selected))
+      return unavailable('The selection changed. Read studio_context again.');
+    pageId = target.owner.id;
+    bindings.set('selection', target);
+  }
   const fields = new Set<string>();
   // Substitute complete values once. A literal "$price" in user copy is data.
   const bound = JSON.parse(JSON.stringify(steps), (_k, value: unknown) => {
@@ -182,8 +218,7 @@ export async function prepareGuide(
   const changes = bound.flatMap((s) => (s.tool === 'studio_edit' ? [{ operation: s.operation, input: s.input }] : []));
   const checks = bound.filter((s) => s.tool !== 'studio_edit');
   if (!changes.length) {
-    const latest = project.safeParse((await read('studio_context', {})).body);
-    if (!latest.success || latest.data.projectId !== projectId || latest.data.revision !== revision) return stale();
+    if (!(await fresh())) return stale();
     return { body: { status: 'ready', goal, steps: checks, verify, projectId, revision } };
   }
   if (!can.edit) return unavailable('Editing is disabled for this project.');
@@ -192,6 +227,9 @@ export async function prepareGuide(
   if (!changes.every((s) => automatic.has(s.operation))) {
     if (changes.length !== 1 || changes[0].operation !== 'draft_site_copy')
       return unavailable('Use studio_describe to plan this operation locally.');
+    const current = await fresh();
+    if (!current) return stale();
+    if (!current.can.edit || !current.can.localAssistant.ready) return unavailable('Editing or local drafting is no longer available.');
     return {
       body: {
         status: 'ready',
