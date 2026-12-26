@@ -1,0 +1,223 @@
+/**
+ * The agent gateway's catalogue (src/main/agent-gateway): everything the app can do is offered to a connected agent or
+ * left out for a reason, each operation says enough to be chosen and called, and ordinary words find it.
+ */
+import { describe, expect, it } from 'vitest';
+import Ajv2020 from 'ajv/dist/2020.js';
+import { TOOL_ARGS, type ToolName } from '@agent/tool-args';
+import { IPC, type IpcChannel } from '@shared/ipc-contract';
+import { OPERATION_SCHEMAS } from '@shared/ops';
+import { AREAS, jsonSchema } from '../../src/main/agent-gateway/catalogue';
+import { Discovery } from '../../src/main/agent-gateway/discovery';
+import { agentToolEntries, TOOLS_LEFT_OUT } from '../../src/main/agent-gateway/agent-tools';
+import { operationEntries, OPERATIONS_LEFT_OUT } from '../../src/main/agent-gateway/edit-operations';
+import { makeCatalogue } from '../../src/main/agent-gateway/gateway';
+import { CHANNELS_LEFT_OUT, REQUESTS } from '../../src/main/agent-gateway/studio-requests';
+import { INSTRUCTIONS, SURFACE } from '../../src/main/agent-gateway/surface';
+
+const catalogue = makeCatalogue();
+const entries = catalogue.all();
+
+describe('coverage', () => {
+  it('offers every assistant tool or says why not, never both', () => {
+    const offered = new Set<string>(agentToolEntries().map((e) => e.tool));
+    for (const tool of Object.keys(TOOL_ARGS) as ToolName[])
+      expect([tool, offered.has(tool), Object.hasOwn(TOOLS_LEFT_OUT, tool)]).toEqual([tool, offered.has(tool), !offered.has(tool)]);
+    for (const tool of Object.keys(TOOLS_LEFT_OUT)) expect(Object.keys(TOOL_ARGS)).toContain(tool);
+  });
+
+  it('offers every edit operation or says why not', () => {
+    const offered = new Set<string>(operationEntries().map((e) => e.type));
+    expect(Object.keys(OPERATION_SCHEMAS).filter((t) => offered.has(t) === OPERATIONS_LEFT_OUT.has(t))).toEqual([]);
+  });
+
+  it('uses every request the editor makes or says why not, and names none that is gone', () => {
+    const used = new Set<string>(REQUESTS.flatMap((r) => r.channels));
+    const reason = (channel: string) =>
+      Object.keys(CHANNELS_LEFT_OUT).some((k) => (k.endsWith('*') ? channel.startsWith(k.slice(0, -1)) : k === channel));
+    const channels = Object.keys(IPC) as IpcChannel[];
+    expect(channels.filter((c) => !used.has(c) && !reason(c))).toEqual([]);
+    // One left out by name is not also offered, and names a channel there is.
+    expect(Object.keys(CHANNELS_LEFT_OUT).filter((k) => !k.endsWith('*') && (used.has(k) || !Object.hasOwn(IPC, k)))).toEqual([]);
+    expect(Object.keys(CHANNELS_LEFT_OUT).filter((k) => k.endsWith('*') && !channels.some((c) => c.startsWith(k.slice(0, -1))))).toEqual(
+      []
+    );
+  });
+
+  it('leaves out what takes a credential', () => {
+    const used = new Set<string>(REQUESTS.flatMap((r) => r.channels));
+    for (const c of [
+      'ai:setKey',
+      'figma:setToken',
+      'project:hostingConnect',
+      'project:gitRemoteConnect',
+      'project:setSourceSecret',
+      'project:hostingSetEnv'
+    ])
+      expect(used.has(c)).toBe(false);
+  });
+});
+
+describe('contracts', () => {
+  it('gives clients valid JSON Schemas they can compile and no conflicting instructions for private editor fields', () => {
+    const ajv = new Ajv2020({ strict: false, validateFormats: false });
+    for (const t of Object.values(SURFACE)) ajv.compile(jsonSchema(t.schema) as object);
+    for (const e of entries) {
+      const schema = catalogue.describe(e.id)!.input as { properties?: Record<string, unknown> };
+      expect(() => ajv.compile(schema), e.id).not.toThrow();
+      if (e.kind !== 'operation') continue;
+      expect(schema.properties, e.id).not.toHaveProperty('type');
+      expect(JSON.stringify(schema), e.id).not.toMatch(/internal:|not offered to the model|editor-only, not offered/i);
+    }
+    const create = ajv.compile(catalogue.describe('component.create')!.input as object);
+    expect(create({ name: 'Promo', definitionId: 'proj.promo-k3j9x' })).toBe(true);
+    expect(create({ name: 'Promo', definitionId: 'not a component ID' })).toBe(false);
+  });
+
+  it('describes every operation with an input an agent can be sent', () => {
+    for (const e of entries) {
+      const d = catalogue.describe(e.id)!;
+      expect(d.description.length, e.id).toBeGreaterThan(10);
+      expect(AREAS, e.id).toContain(e.area);
+      expect(JSON.stringify(d.input), e.id).toMatch(/"(type|anyOf|oneOf)"/);
+    }
+  });
+
+  it('keeps each summary short enough for a list', () => {
+    expect(entries.filter((e) => e.summary.length > 420).map((e) => [e.id, e.summary.length])).toEqual([]);
+  });
+
+  it('keeps what an agent reads small: eight tools, and each operation’s input', () => {
+    const size = (v: unknown) => JSON.stringify(v).length;
+    const surface = Object.values(SURFACE).map((t) => [t.description, jsonSchema(t.schema)]);
+    expect(surface).toHaveLength(8);
+    expect(size([INSTRUCTIONS, surface])).toBeLessThan(10_000);
+    const big = entries.map((e) => [e.id, size(catalogue.describe(e.id))] as const).filter(([, n]) => n > 20_000);
+    // A whole component and every site setting: what they take is what they are.
+    expect(big.map(([id]) => id).sort()).toEqual(['site.update', 'upsert_managed_component']);
+    expect(Math.max(...big.map(([, n]) => n))).toBeLessThan(50_000);
+  });
+
+  it('takes a target’s part once, and says a key that isn’t one', () => {
+    const style = catalogue.get('style_element')!.schema;
+    const styles = [{ property: 'columns', value: 1 }];
+    const target = { pageId: 'p', nodeId: 'n', partId: 'grid' };
+    expect(style.safeParse({ target, scope: 'phone', styles }).error?.issues).toBeUndefined();
+    expect(style.safeParse({ target, scope: 'phone', styles, partId: 'grid' }).success).toBe(false);
+  });
+
+  it('relates only operations there are', () => {
+    const known = new Set([...entries.map((e) => e.id), ...Object.keys(SURFACE)]);
+    expect(entries.flatMap((e) => (e.related ?? []).filter((r) => !known.has(r)).map((r) => `${e.id} → ${r}`))).toEqual([]);
+  });
+
+  it('never asks an agent for the revision the gateway binds itself', () => {
+    for (const e of agentToolEntries().filter((t) => t.effect === 'edit'))
+      expect(JSON.stringify(catalogue.describe(e.id)!.input), e.id).not.toContain('"expectedRevision"');
+  });
+
+  it('asks before anything public or irreversible', () => {
+    for (const id of ['publish_website', 'push_to_git', 'roll_back_publish', 'delete_version', 'apply_package_change', 'add_domain'])
+      expect(catalogue.get(id)!.summary, id).toMatch(/user is asked first/);
+  });
+});
+
+describe('finding an operation', () => {
+  const discovery = new Discovery(entries);
+  const top = (query: string, n = 3) => discovery.search(query, { limit: n }).map((f) => f.id);
+
+  it.each([
+    ['where is this huge font size coming from', 'inspect_styles'],
+    ['if I change this footer which other pages get it', 'find_references'],
+    ['which pages still say Riverside Bakery', 'search_site_content'],
+    ['show the unpublished articles in the journal', 'list_collection_entries'],
+    ['let me see the full text of the latest article', 'read_collection_entry'],
+    ['who can I pick to credit as the writer', 'read_site_authors'],
+    ['check a WordPress export before importing anything', 'review_content_import'],
+    ['I moved the photo to a different folder. Reconnect it', 'relink_asset'],
+    ['which components have I saved for reuse', 'list_saved_components'],
+    ['reverse the last change I made', 'undo'],
+    ['which products in the store have lost their connection', 'inspect_unresolved_shopify_bindings'],
+    ['stack the cards on phones', 'style_element'],
+    ['which style wins on mobile', 'inspect_styles'],
+    ['show generated CSS', 'read_generated_css'],
+    ['read the headings in order', 'inspect_outline'],
+    ['check accessible names of links and buttons', 'inspect_outline'],
+    ['find images missing an alternative', 'inspect_outline'],
+    ['add alternative text for a photograph', 'set_text'],
+    ['which grid tracks does the browser render', 'inspect_layout'],
+    ['find the box that makes the page scroll sideways', 'inspect_layout'],
+    ['is the phone page wider than the display', 'inspect_layout'],
+    ['where was this website last published', 'publishing_status'],
+    ["what articles haven't been published yet", 'list_collection_entries'],
+    ['who hosts this website', 'publishing_status'],
+    ['where is this component used', 'find_references'],
+    ['fix a typo in a heading', 'set_text'],
+    ['change the footer', 'set_content'],
+    ['add a blog post', 'upsert_collection_entry'],
+    ['go live', 'publish_website'],
+    ['undo my last change', 'undo'],
+    ['upload a photo', 'import_files'],
+    ['see a library image', 'view_asset'],
+    ['hand this selection to the assistant', 'show_in_editor'],
+    ['ask the local 2B model for a second opinion', 'ask_local_assistant'],
+    ['draft copy offline', 'ask_local_assistant'],
+    ['bulk write search descriptions with the local model', 'draft_site_copy'],
+    ['draft blog post excerpts', 'draft_site_copy'],
+    ['choose an exact sentence for each excerpt', 'draft_site_copy'],
+    ['use verbatim quotes for article descriptions', 'draft_site_copy'],
+    ['rewrite my FAQ questions in a batch', 'draft_site_copy'],
+    ['correct or omit one of the draft suggestions', 'revise_copy_drafts'],
+    ['change one suggested excerpt', 'revise_copy_drafts'],
+    ['generate snippets for search results', 'draft_site_copy'],
+    ['write website descriptions locally', 'draft_site_copy'],
+    ['which pages mention pottery', 'search_site_content'],
+    ['list all the pages of this website', 'read_project'],
+    ['swap two cards', 'edit_list'],
+    ['point the button to this page', 'set_content'],
+    ['add a fourth plan to my pricing cards', 'edit_list'],
+    ['how many pages use this photograph', 'find_references'],
+    ['the text is running off the screen', 'inspect_layout'],
+    ['send the editable site to my client', 'export_project'],
+    ['save this block for reuse on another website', 'save_component_to_library'],
+    ['customise this one copy of a component', 'component.makeUnique'],
+    ['set up a collection', 'define_collection'],
+    ['delete a page', 'delete_page'],
+    ['change brand colors', 'update_site_brand'],
+    ['is the site ready to launch', 'check_launch'],
+    ['make a new website', 'create_project'],
+    ['replace a phone number everywhere', 'replace_site_text'],
+    ['turn on dark mode', 'token.setColorScheme'],
+    ['add a section to the homepage', 'upsert_page_with_sections'],
+    ['install an npm package', 'review_package_change'],
+    ['redirect an old url', 'manage_redirects'],
+    ['save a backup', 'save_version'],
+    ['import from wordpress', 'review_content_import'],
+    ['reorder pages', 'manage_pages'],
+    ['add a contact form', 'upsert_page_with_sections'],
+    ['hide on mobile', 'style_element']
+  ])('%s → %s', (query, id) => {
+    expect(top(query)).toContain(id);
+  });
+
+  it.each([
+    ['what is on my homepage', 'read_page'],
+    ['view component source', 'read_source'],
+    ['what did the last agent change', 'list_history'],
+    ['how big is the gap between the title and button', 'inspect_layout'],
+    ['is this site ready to go public', 'check_launch']
+  ])('suggests a read first for “%s”', (query, id) => {
+    expect(top(query, 1)).toEqual([id]);
+  });
+
+  it('puts an exact ID first, filters, and finds nothing for nonsense', () => {
+    for (const { id } of entries) expect(top(id, 1), id).toEqual([id]);
+    const reads = discovery.search('page', { effect: 'read', limit: 40 });
+    expect(reads.map((f) => f.id)).toContain('read_page');
+    expect(reads.every((f) => f.effect === 'read')).toBe(true);
+    const pages = discovery.search('redirect', { area: 'page' });
+    expect(pages.map((f) => f.id)).toContain('manage_redirects');
+    expect(pages.every((f) => f.area === 'page')).toBe(true);
+    expect(top('zzqx')).toEqual([]);
+  });
+});

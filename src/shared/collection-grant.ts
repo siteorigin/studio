@@ -14,6 +14,8 @@
  *   name) or one category's or tag's archive (a category's description, and the term's name with its address kept).
  * - order: its reorder tool (reorder_collection_entries, #1953): one collection's editorial order.
  * - term: its term tool (update_collection_term, #1953): one term renamed with its ID kept, or removed.
+ * - gateway: exactly the collection and entry operations validated by Studio for a connected agent, never a source
+ *   connection, a sync, an import record or a layout edit.
  * - textReplace: the replace tool (replace_site_text, #1948): exactly the batch it planned, whose entry edits change only
  *   the words of entries outside a synced collection (their title, excerpt, text, search settings and custom fields).
  * The model never sets a grant: only the tool's own call, or the run's own authority, does, so a raw batch of
@@ -68,6 +70,7 @@ export type CollectionWriteGrant =
       /** A rename's ID after it, which its archive's address ends in: the term's own to keep that address (#2820). A rename grant without one allows nothing. */
       newTermId?: string;
     }
+  | { kind: 'gateway'; operations: EditOperation[] }
   | { kind: 'textReplace'; operations: EditOperation[] };
 
 /** What define_collection was asked to remove of a collection (#1909), by field name, option value and grouping ID. */
@@ -527,6 +530,20 @@ export function collectionGrantRefusal(
   collections?: Collections
 ): string | null {
   switch (grant.kind) {
+    case 'gateway':
+      if (!ops.length || canonical(ops) !== canonical(grant.operations)) return 'The collection batch changed after it was checked.';
+      for (const op of ops) {
+        if (!(op.type.startsWith('collection.') || op.type.startsWith('entry.')) || !('collectionId' in op))
+          return 'Only collection and entry operations belong in this batch.';
+        if (op.type === 'collection.update' && (op.sourceId !== undefined || op.bringLinksHome !== undefined))
+          return 'Only the author can detach a collection from its source.';
+        if ((op.type === 'entry.create' || op.type === 'entry.update') && op.imported !== undefined)
+          return 'Only the importer records where an entry came from.';
+        const c = collectionIn(collections, op.collectionId);
+        if (c && isSyncedCollection(c.settings) && (op.type.startsWith('entry.') || op.type === 'collection.remove'))
+          return syncedRefusal(c.settings.name);
+      }
+      return null;
     case 'textReplace':
       return textReplaceRefusal(ops, grant, collections);
     case 'entry':

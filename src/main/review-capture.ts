@@ -5,14 +5,16 @@
  */
 import type { BrowserWindow } from 'electron';
 import { guardedSession, inHiddenPage, within } from './hidden-page';
-import { shootReviewPage, type ReviewShot } from './review-shot';
+import { shootReviewPage, type CdpPage, type ReviewFailure, type ReviewOutline, type ReviewShot, type ShotOptions } from './review-shot';
+import type { OutlineRequest } from './review-outline';
 
 /** The windows' own session: in memory, shared with nothing else. */
 const PARTITION = 'siteorigin-review-capture';
 
 export interface ReviewShooter {
   /** Photograph the page at `url` laid out `width` CSS pixels wide. */
-  shoot(url: string, width: number, signal?: AbortSignal): Promise<ReviewShot>;
+  shoot(url: string, width: number, signal?: AbortSignal, opts?: Pick<ShotOptions, 'mounts' | 'scheme' | 'frame'>): Promise<ReviewShot>;
+  outline(url: string, width: number, signal: AbortSignal, request: OutlineRequest, scheme?: ShotOptions['scheme']): Promise<ReviewOutline>;
   /** Destroy every window still taking a picture. */
   dispose(): void;
 }
@@ -24,7 +26,11 @@ export function createReviewShooter(): ReviewShooter {
   /** The last clear of the windows' stored state, finished or not. */
   let lastClear: Promise<unknown> = Promise.resolve();
 
-  const shoot = async (url: string, width: number, signal?: AbortSignal): Promise<ReviewShot> => {
+  const capture = async <T extends ReviewShot | ReviewOutline>(
+    width: number,
+    signal: AbortSignal | undefined,
+    visit: (page: CdpPage, gone: AbortSignal) => Promise<T>
+  ): Promise<T | ReviewFailure> => {
     if (signal?.aborted) return { ok: false, reason: 'failed', detail: 'The capture was stopped.' };
     const ses = guardedSession(PARTITION);
     const generation = disposals;
@@ -54,9 +60,7 @@ export function createReviewShooter(): ReviewShooter {
         reason: 'failed',
         detail: 'What an earlier page stored could not be cleared, so the page would not be shown as a first visit.'
       };
-    const done = await inHiddenPage({ session: ses, width, signal, open }, (page, gone) =>
-      shootReviewPage(page, url, width, { signal: gone })
-    );
+    const done = await inHiddenPage({ session: ses, width, signal, open }, visit);
     if (done.ok) {
       if (!done.value.ok && done.lost && !signal?.aborted) return { ok: false, reason: 'failed', detail: 'The page stopped responding.' };
       return done.value;
@@ -75,7 +79,10 @@ export function createReviewShooter(): ReviewShooter {
   };
 
   return {
-    shoot,
+    shoot: (url, width, signal, opts) =>
+      capture(width, signal, (page, gone) => shootReviewPage(page, url, width, { ...opts, signal: gone })),
+    outline: (url, width, signal, request, scheme) =>
+      capture(width, signal, (page, gone) => shootReviewPage(page, url, width, { mounts: true, scheme, signal: gone }, request)),
     dispose() {
       disposals++;
       for (const w of open) if (!w.isDestroyed()) w.destroy();

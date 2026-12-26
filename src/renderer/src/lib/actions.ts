@@ -1,4 +1,5 @@
 import type { ApplyResult, EditOperation } from '@shared/ops';
+import type { RevealPanel } from '@shared/preview-control';
 import { attachedCopyFor } from './chatCopiedComponent';
 import type { ElementRef, GraphNode, NodeTree, OwnerRef, ProjectState, PropSchema, RichText } from '@shared/types';
 import { newId } from '@shared/ids';
@@ -3479,9 +3480,15 @@ export async function openPost(
  * Bring a placed section into view on its page, selected, as the command menu's "On the site" results do: the page
  * opens first when it is out of sight, and the section is scrolled to even when it is selected already (#902).
  */
-export function revealSection(pageId: string, ref: ElementRef) {
+export function revealSection(pageId: string, ref: ElementRef, panel: RevealPanel = 'inspector') {
   if (pageOutOfSight(getState(), pageId)) selectPage(pageId);
-  setState({ mode: 'edit', selection: ref, rightTab: 'inspect', dockOpen: true, showSelection: getState().showSelection + 1 });
+  // Open one panel in the same update as the pick. The author keeps their conversation, mode and draft.
+  setState({
+    mode: 'edit',
+    selection: ref,
+    showSelection: getState().showSelection + 1,
+    ...(panel === 'assistant' ? { aiOpen: true } : { rightTab: 'inspect' as const, dockOpen: true })
+  });
 }
 
 /**

@@ -56,6 +56,16 @@ describe('a layout check of a page', () => {
     expect(loads[1].command()).not.toHaveProperty('markup');
   });
 
+  it('only requests computed styles for named elements', async () => {
+    const { d, loads } = deps([{ sections }, { sections }]);
+    const req = { requestId: 'styles', pageId: home, width: 390, computed: true };
+    const ref = { owner: { kind: 'page' as const, id: home }, nodeId: state.pages[home].rootIds[0], instancePath: [] };
+    await inspectLayoutPage({ ...req, targets: [ref] }, d);
+    await inspectLayoutPage(req, d);
+    expect(loads[0].command()).toMatchObject({ computed: true, targets: [{ node: ref.nodeId }] });
+    expect(loads[1].command()).not.toHaveProperty('computed');
+  });
+
   it('measures the page once at its address on the preview, and keeps only the evidence for the AI', async () => {
     const { d, loads, pauses } = deps([
       { viewportWidth: 390, issues: [], sections, images: { failed: 0, sources: [] }, settled: { images: 1 }, pictures: {} }
@@ -105,6 +115,18 @@ describe('a layout check of a page', () => {
       [2, 'dark']
     ]);
     expect(report).toEqual({ viewportWidth: 390, issues: [], scheme: 'dark' });
+  });
+
+  it('checks an isolated load against its own address even when another mount has the same sections', async () => {
+    const pageUrl = () => 'http://127.0.0.1:5173/__component/k1/';
+    const wrong = { path: '/__component/k2/', issues: [], sections };
+    const { d, loads } = deps([wrong, wrong], { pageUrl });
+    const request = { requestId: 'r1', pageId: home, width: 390 };
+    expect(await inspectLayoutPage(request, d)).toEqual({ error: NOT_CAUGHT_UP });
+    expect(loads).toHaveLength(2);
+    const next = deps([wrong, { ...wrong, path: '/__component/k1/' }], { pageUrl });
+    expect(await inspectLayoutPage(request, next.d)).toEqual({ issues: [], path: state.pages[home].route });
+    expect(next.loads).toHaveLength(2);
   });
 
   it('does not report an empty draft as clean when both loads actually showed a collection index', async () => {

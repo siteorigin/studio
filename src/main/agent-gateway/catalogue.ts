@@ -1,0 +1,160 @@
+/**
+ * The agent gateway's catalogue: everything an agent connected to SiteOrigin Studio can do, once. Each entry says what
+ * it does, what it takes and what it touches, and every way in (the compact tools, the typed ones, search, the coverage
+ * test) is made from these entries, so there is nothing beside them to keep in step.
+ */
+import { z } from 'zod';
+
+/**
+ * What running an entry can do.
+ * - read: nothing changes.
+ * - edit: the open project changes, as one step Undo takes back; it can be previewed as a proposal first.
+ * - act: something Undo does not take back, or that reaches outside the project: files written, a site published,
+ *   packages installed, another project opened.
+ */
+export type Effect = 'read' | 'edit' | 'act';
+
+/** What part of Studio an entry is about: a coarse shelf for browsing, beside search. */
+export const AREAS = [
+  'project',
+  'page',
+  'design',
+  'component',
+  'content',
+  'media',
+  'seo',
+  'check',
+  'version',
+  'code',
+  'data',
+  'shop',
+  'publish',
+  'review',
+  'help',
+  'app'
+] as const;
+export type Area = (typeof AREAS)[number];
+
+/** How an entry is carried out. */
+export type Kind =
+  /** One of the checked tools Studio's own assistant uses (src/agent/tools.ts). */
+  | 'tool'
+  /** One raw edit operation (shared/ops.ts). */
+  | 'operation'
+  /** A batch of proposed edits assembled from model suggestions. Always reviewed before saving. */
+  | 'draft'
+  /** Corrections to the latest batch of drafts in an existing proposal. */
+  | 'revision'
+  /** A read of the saved or proposed documents. */
+  | 'query'
+  /** One of the editor's own requests (shared/ipc-contract.ts). */
+  | 'request'
+  /** The gateway's own. */
+  | 'gateway';
+
+export interface Entry {
+  /** Stable: agents, scripts and `related` name it. */
+  id: string;
+  title: string;
+  /** The outcome in a line or two: what an agent chooses by. */
+  summary: string;
+  /** Everything else worth knowing before a call, given by describe alone. */
+  detail?: string;
+  effect: Effect;
+  area: Area;
+  kind: Kind;
+  /** Works without a project open. */
+  anywhere?: true;
+  /** Needs Developer mode. */
+  code?: true;
+  /** Uses the active Studio One model. */
+  local?: true;
+  /** Can't be worked out on a copy: it applies at once, and is still one Undo. */
+  liveOnly?: true;
+  /** Words people use for it that its title and summary don't. */
+  keywords?: readonly string[];
+  related?: readonly string[];
+  schema: z.ZodType;
+}
+
+export interface Described {
+  id: string;
+  title: string;
+  description: string;
+  effect: Effect;
+  area: Area;
+  how: string;
+  input: unknown;
+  previewable?: boolean;
+  needs?: string[];
+  related?: string[];
+}
+
+const HOW: Record<Effect, string> = {
+  read: 'studio_read with {operation, input}',
+  edit: 'studio_edit with {projectId, revision, changes: [{operation, input}]}',
+  act: 'studio_act with {operation, input}'
+};
+
+export function jsonSchema(schema: z.ZodType): unknown {
+  const as = (reused: 'inline' | 'ref') => {
+    const { $schema: _dialect, ...rest } = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any', reused }) as Record<
+      string,
+      unknown
+    >;
+    return rest;
+  };
+  // Read in place while it is short; a long one says each shape it repeats once.
+  const whole = as('inline');
+  if (JSON.stringify(whole).length < 6000) return whole;
+  const shared = as('ref');
+  return JSON.stringify(shared).length < JSON.stringify(whole).length ? shared : whole;
+}
+
+export class Catalogue {
+  private readonly entries = new Map<string, Entry>();
+
+  constructor(entries: Iterable<Entry>) {
+    for (const e of entries) {
+      if (this.entries.has(e.id)) throw new Error(`Two operations are called ${e.id}`);
+      this.entries.set(e.id, e);
+    }
+  }
+
+  all(): Entry[] {
+    return [...this.entries.values()];
+  }
+
+  get(id: string): Entry | undefined {
+    return this.entries.get(id);
+  }
+
+  describe(id: string): Described | undefined {
+    const e = this.entries.get(id);
+    if (!e) return undefined;
+    const needs = [
+      ...(e.anywhere ? [] : ['an open project']),
+      ...(e.code ? ['Developer mode (Settings, General)'] : []),
+      ...(e.local ? ['Studio One active on this computer (can.localAssistant)'] : [])
+    ];
+    return {
+      id: e.id,
+      title: e.title,
+      description: e.detail ? `${e.summary}\n\n${e.detail}` : e.summary,
+      effect: e.effect,
+      area: e.area,
+      how:
+        e.kind === 'revision'
+          ? 'studio_edit with {proposal, proposalVersion, changes: [{operation, input}]}'
+          : e.kind === 'draft'
+            ? 'studio_edit with {projectId, revision, mode:"preview", changes: [{operation, input}]}'
+            : e.effect === 'act' && !e.anywhere
+              ? 'studio_act with {projectId, operation, input}'
+              : HOW[e.effect],
+      input: jsonSchema(e.schema),
+      ...(e.effect === 'edit' ? { previewable: !e.liveOnly } : {}),
+      ...(needs.length ? { needs } : {}),
+      ...(e.related?.length ? { related: [...e.related] } : {})
+    };
+  }
+}

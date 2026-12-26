@@ -7,7 +7,6 @@ import { designSeen, onDesignAsked } from '../design-asked';
 import { app } from 'electron';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import type { ProjectState } from '@shared/types';
 import { passwordDeliveryStop } from '@shared/site-visibility';
 import { PAGE_PASSWORD_GIT_STOP, protectedRoutes } from '@shared/route-protection';
 import { publishedState } from '@engine/published-state';
@@ -63,7 +62,7 @@ import { canonicalDir } from '../../runtime/policy';
 import { publicationAuthor, setPublicationAuthor } from '../settings';
 import { timed } from '../perf';
 import type { ControllerContext, Coordinators } from './context';
-import { READ_ONLY, STOPPED, sameBinding, type PublishCapture } from './shared';
+import { READ_ONLY, STOPPED, sameBinding, type GitPublication } from './shared';
 import type { ExportCoordinator } from './export';
 
 /** `v` with its address escapes undone, or as it is when they are not valid. */
@@ -531,6 +530,7 @@ export class GitPublishing {
 
   /** The publish to a Git repository under way: called off when its project closes, is taken over, or its editor goes away, or at the author's word (gitRemoteCancel). */
   gitPublishRun: AbortController | null = null;
+  private pushId?: string;
   /** The checks of the branch asked for and not yet answered: a push checking it again first is stopped with them (#4623). */
   private gitCheckRuns = new Set<AbortController>();
 
@@ -539,7 +539,11 @@ export class GitPublishing {
    * unknown, never as stopped. The checks of the branch waiting or under way are called off too, so a push stopped while
    * it checked the branch leaves nothing holding the queue (#4623).
    */
-  gitRemoteCancel(): void {
+  gitRemoteCancel(id?: string): void {
+    if (id !== undefined) {
+      if (id === this.pushId) this.gitPublishRun?.abort(STOPPED);
+      return;
+    }
     this.gitPublishRun?.abort(STOPPED);
     this.cancelGitChecks();
   }
@@ -791,6 +795,10 @@ export class GitPublishing {
     if (r.over !== undefined && (typeof r.over !== 'string' || !OID_RE.test(r.over)))
       return Promise.resolve({ ok: false, code: 'invalid', message: 'Check the branch again, then choose to publish over it.' });
     const bindingId = r.bindingId;
+    if (r.checked !== undefined && (typeof r.checked !== 'number' || !Number.isSafeInteger(r.checked) || r.checked < 0))
+      return Promise.resolve({ ok: false, code: 'invalid', message: 'Check the project again before pushing.' });
+    if (r.expectedTip !== undefined && r.expectedTip !== null && (typeof r.expectedTip !== 'string' || !OID_RE.test(r.expectedTip)))
+      return Promise.resolve({ ok: false, code: 'invalid', message: 'Check the branch again before pushing.' });
     if (r.host !== undefined && !isCloudHostingProvider(r.host))
       return Promise.resolve({
         ok: false,
@@ -808,10 +816,12 @@ export class GitPublishing {
     const s = this.context.session;
     const run = new AbortController();
     this.gitPublishRun = run;
+    this.pushId = typeof r.id === 'string' ? r.id : undefined;
     const stopped = (): GitRemoteFailure =>
       run.signal.reason === STOPPED ? { ok: false, code: 'cancelled', message: 'Pushing was stopped, so nothing was sent.' } : closed;
     // What it sends is captured as it is staged, and kept until it is recorded or given up.
-    const publishing: { held: Array<() => void>; sent?: PublishCapture; live?: ProjectState; day?: string; warnings: string[] } = {
+    const publishing: GitPublication = {
+      checked: r.checked,
       held: [],
       warnings: []
     };
@@ -859,7 +869,8 @@ export class GitPublishing {
         };
         const c = await this.remoteTransport.compare(s.dir, request);
         // Publishing over the host's own history (#3896) is only ever for the commit the author was shown.
-        if (over !== undefined && c.tip !== over) return { ok: false, code: 'conflict', message: HOST_MOVED, actual: c.tip };
+        if ((over !== undefined && c.tip !== over) || (r.expectedTip !== undefined && c.tip !== r.expectedTip))
+          return { ok: false, code: 'conflict', message: HOST_MOVED, actual: c.tip };
         // A shared branch holding commits (#4623) is pushed to only at the author's word, given after it was checked: one
         // that gained them since is refused here, before anything is pulled, prepared or sent.
         if (over === undefined && c.tip && c.relation !== 'diverged' && isSharedBranch(binding.branch) && !sharedConfirmed)
@@ -958,7 +969,10 @@ export class GitPublishing {
       )
       .finally(() => {
         publishing.held.forEach((release) => release());
-        if (this.gitPublishRun === run) this.gitPublishRun = null;
+        if (this.gitPublishRun === run) {
+          this.gitPublishRun = null;
+          this.pushId = undefined;
+        }
       });
   }
 

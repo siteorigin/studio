@@ -11,7 +11,7 @@ import sharp from 'sharp';
 import { chromium, type Browser, type BrowserContext, type CDPSession } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { StaticPreviews } from '../../src/main/static-preview';
-import { shootReviewPage, type CdpPage } from '../../src/main/review-shot';
+import { shootReviewPage, type CdpPage, type ShotOptions } from '../../src/main/review-shot';
 import { routeUrl } from '../../src/shared/routes';
 import { appearCss, appearJs } from '../../src/generator/appear';
 
@@ -46,6 +46,7 @@ beforeAll(async () => {
   put('blue.png', await png(40, 40, { r: 0, g: 0, b: 255 }));
   put('corrupt.png', Buffer.from('not a picture at all'));
   put('index.html', page('Home', '', tall(2600)));
+  put('very-tall/index.html', page('Long page', '', tall(22000)));
   put(
     'narrow/index.html',
     page('Narrow', '.band{height:300px;background:#f00}@media (max-width: 600px){.band{background:#0f0}}', '<div class="band"></div>')
@@ -66,6 +67,14 @@ beforeAll(async () => {
       '<p>Never settles</p>'
     )
   );
+  put(
+    'palette/index.html',
+    page(
+      'Palette',
+      'div{height:100px;background:#fff}@media (prefers-color-scheme: dark) and (prefers-reduced-motion: reduce){div{background:#123456}}',
+      '<div></div>'
+    )
+  );
   // The phone layout shows a background picture the folder does not have; the desktop layout shows none.
   put(
     'phone/index.html',
@@ -75,6 +84,27 @@ beforeAll(async () => {
       '<div class="hero">Hero</div>'
     )
   );
+  // Isolated previews, put in place by a script some time after the page has loaded: one far below the first screen, one
+  // that says it cannot be.
+  put(
+    'mounts/index.html',
+    page(
+      'Mounts',
+      '',
+      `<script>window.__siteoriginPreview={mounted:false};addEventListener('load',()=>setTimeout(()=>{document.body.innerHTML='<div style="height:6000px"></div><img src="/client/blue.png" width="40" height="40" loading="lazy">';window.__siteoriginPreview.mounted=true},700))</script>`
+    )
+  );
+  put(
+    'menu/index.html',
+    page(
+      'Menu',
+      '',
+      `
+    <details ontoggle="if(this.open) this.open=false"><summary>Menu</summary>Home</details>
+    <script>window.__siteoriginPreview={mounted:true}</script>`
+    )
+  );
+  put('mount-fails/index.html', page('Fails', '', `<script>window.__siteoriginPreview={mounted:false,error:'It threw.'}</script>`));
   // A font file the server delivers whole that is no font: no request fails, the face does.
   put(
     'bad-font/index.html',
@@ -246,12 +276,7 @@ async function session(setup?: (context: BrowserContext) => Promise<void>): Prom
   };
 }
 
-async function shoot(
-  path: string,
-  width: number,
-  opts: { timeoutMs?: number; fontMs?: number } = {},
-  setup?: (context: BrowserContext) => Promise<void>
-) {
+async function shoot(path: string, width: number, opts: ShotOptions = {}, setup?: (context: BrowserContext) => Promise<void>) {
   const { cdp, close } = await session(setup);
   try {
     return await shootReviewPage(cdp, new URL(path, server).href, width, opts);
@@ -268,6 +293,33 @@ async function pixel(image: Buffer, x: number, y: number) {
 }
 
 describe.skipIf(!browserInstalled)('a review page pictured in Chromium', () => {
+  it('captures the requested palette with reduced motion still on', async () => {
+    for (const scheme of ['dark', 'light'] as const) {
+      const shot = await shoot('palette/', 390, { scheme });
+      expect(shot.ok).toBe(true);
+      if (!shot.ok) return;
+      expect(await pixel(shot.png, 10, 10)).toEqual(scheme === 'dark' ? [18, 52, 86] : [255, 255, 255]);
+    }
+  });
+
+  it('does not report a closed menu as open or operate it outside an isolated preview', async () => {
+    const frame = { view: 'page' as const, openDisclosure: 'Menu' };
+    expect(await shoot('menu/', 390, { frame })).toMatchObject({ ok: false, detail: expect.stringMatching(/only.*isolated/) });
+    expect(await shoot('menu/', 390, { mounts: true, frame })).toMatchObject({ ok: false, detail: expect.stringMatching(/closed while/) });
+  });
+
+  it('pictures exactly the requested area beyond the full page height limit', async () => {
+    const area = { x: 20, y: 21940, width: 233, height: 60 };
+    const shot = await shoot('very-tall/', 390, { frame: { view: 'page', area } });
+    expect(shot).toMatchObject({ ok: true, height: 22000, clip: area });
+    if (!shot.ok) return;
+    expect(await sharp(shot.png).metadata()).toMatchObject({ width: 233, height: 60 });
+    expect(await pixel(shot.png, 0, 19)).toEqual([255, 255, 255]);
+    expect(await pixel(shot.png, 232, 20)).toEqual([255, 0, 0]);
+    expect(await pixel(shot.png, 232, 59)).toEqual([255, 0, 0]);
+    expect(await shoot('very-tall/', 390, { frame: { view: 'page', height: 'full' } })).toMatchObject({ ok: false, reason: 'too-tall' });
+  });
+
   it('pictures the whole page at the width asked for, down to its last row', async () => {
     const shot = await shoot('./', 1440);
     expect(shot.ok).toBe(true);
@@ -493,5 +545,15 @@ describe.skipIf(!browserInstalled)('a review page pictured in Chromium', () => {
 
   it('gives up on a page that never settles in time', async () => {
     expect(await shoot('./', 800, { timeoutMs: 1 })).toMatchObject({ ok: false, reason: 'timeout' });
+  });
+
+  it('waits for an isolated preview to be put in place, and says why one is not', async () => {
+    const shot = await shoot('mounts/', 800, { mounts: true });
+    expect(shot).toMatchObject({ ok: true, height: expect.any(Number) });
+    if (shot.ok) expect(await pixel(shot.png, 20, 6020)).toEqual([0, 0, 255]);
+    expect(await shoot('mount-fails/', 800, { mounts: true })).toMatchObject({
+      ok: false,
+      detail: 'The page could not be shown: It threw.'
+    });
   });
 });

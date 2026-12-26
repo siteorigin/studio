@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { ProjectSnapshot } from '@shared/api';
 import type { ElementRef, StyleValue, TokenDef } from '@shared/types';
-import { STYLE_PROP_MAP, cssRivals } from '@shared/styles';
+import { STYLE_PROP_MAP, cssRivals, allSizesReach } from '@shared/styles';
 import {
   RESPONSIVE_SCOPES,
   SCOPE_LABELS,
@@ -46,7 +46,6 @@ import {
 } from '../lib/style-copy';
 import { chosenReach } from '../lib/item-reach';
 import { CONTAINER_SCOPES, isContainerScope, styleScopeKey, type StyleState } from '@shared/types';
-import { allSizesReach } from '../lib/style-source';
 import { isRemoteOpening } from '@shared/remote-snapshot';
 import { contentMode } from '../lib/content-mode';
 import { treeFor } from '@shared/model';

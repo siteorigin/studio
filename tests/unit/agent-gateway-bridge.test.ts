@@ -1,0 +1,266 @@
+/**
+ * An agent's connection to the app: the bridge it starts (`siteorigin mcp --studio`, src/main/project-cli/studio-bridge.ts)
+ * and the local socket the app answers on (src/main/agent-gateway/server.ts), from the official MCP client's end.
+ */
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { GATEWAY_FILE, GATEWAY_PROTOCOL, type GatewayFile } from '../../src/main/agent-gateway/protocol';
+import { Gateway } from '../../src/main/agent-gateway/gateway';
+import { GatewayServer } from '../../src/main/agent-gateway/server';
+import { runMcp } from '../../src/main/project-cli/mcp';
+import { closeRigs, rig, type Answering, type Rig } from './helpers/agent-gateway';
+
+const ends: Array<() => unknown> = [];
+afterEach(async () => {
+  for (const end of ends.splice(0).reverse()) await end();
+  await closeRigs();
+  vi.unstubAllEnvs();
+});
+
+function folder() {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-bridge-'));
+  ends.push(() => rmSync(dir, { recursive: true, force: true }));
+  // Where the bridge looks for the app's data.
+  vi.stubEnv('SITEORIGIN_USER_DATA', dir);
+  return dir;
+}
+const fileIn = (dir: string) => JSON.parse(readFileSync(join(dir, GATEWAY_FILE), 'utf8')) as GatewayFile;
+
+function serving(r: Rig, userData: string) {
+  const changed = vi.fn();
+  const server = new GatewayServer({ studio: r.studio, userData, changed });
+  ends.push(() => server.close());
+  return { server, changed };
+}
+
+/** The bridge as an agent's program runs it, with the SDK's client on its standard input and output. */
+async function agent(name = 'Test agent') {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const stderr = new PassThrough().resume();
+  const code = runMcp(['--studio'], { stdin, stdout, stderr, signals: new EventEmitter() }, { version: '1.2.3' });
+  const transport: Transport = {
+    async start() {
+      let rest = '';
+      stdout.on('data', (chunk) => {
+        const lines = (rest + String(chunk)).split('\n');
+        rest = lines.pop()!;
+        for (const line of lines) if (line) transport.onmessage?.(JSON.parse(line));
+      });
+    },
+    send: async (message) => void stdin.write(`${JSON.stringify(message)}\n`),
+    close: async () => void stdin.end()
+  };
+  const client = new Client({ name, version: '1' });
+  await client.connect(transport);
+  ends.push(async () => {
+    stdin.end();
+    await code;
+  });
+  const call = async (tool: string, args: Record<string, unknown> = {}, opts?: { signal: AbortSignal }) => {
+    const r = await client.callTool({ name: tool, arguments: args }, undefined, opts);
+    const content = r.content as Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+    const body = JSON.parse(content[0].text!) as Record<string, unknown>;
+    expect(r.structuredContent).toEqual(body);
+    return { body, content, isError: r.isError };
+  };
+  return { client, call, code, stdin };
+}
+const rigged = (answers?: Answering) => rig(answers ? { answers } : {});
+
+describe('connecting', () => {
+  it('lists its tools with the app closed, and says how to let agents connect, then that it isn’t running', async () => {
+    const userData = folder();
+    const a = await agent();
+    expect(a.client.getServerVersion()).toMatchObject({ name: 'siteorigin-studio', version: '1.2.3' });
+    expect(a.client.getInstructions()).toMatch(/studio_context/);
+    const { tools } = await a.client.listTools();
+    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['studio_context', 'studio_edit', 'studio_look']));
+    expect(tools).toHaveLength(8);
+    expect(tools.find((t) => t.name === 'studio_read')!.annotations).toMatchObject({ readOnlyHint: true });
+    for (const name of ['studio_edit', 'studio_finish', 'studio_act'])
+      expect(tools.find((t) => t.name === name)!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    expect(await a.call('studio_context')).toMatchObject({
+      isError: true,
+      body: { status: 'unavailable', message: expect.stringMatching(/Settings, General/) }
+    });
+
+    const { server } = serving(await rigged(), userData);
+    await server.allow(true);
+    expect((await a.call('studio_context')).body).toMatchObject({ project: { siteName: 'Coast' } });
+    await server.close();
+    expect(fileIn(userData)).toEqual({ protocol: GATEWAY_PROTOCOL, allowed: true, socket: null, token: null });
+    expect((await a.call('studio_context')).body.message).toMatch(/isn’t running/);
+    // Opened again: the same agent goes on.
+    const again = serving(await rigged(), userData).server;
+    await again.allow(true);
+    expect((await a.call('studio_context')).isError).toBeUndefined();
+  });
+
+  it('says the app isn’t running when it ended without tidying up', async () => {
+    const userData = folder();
+    writeFileSync(
+      join(userData, GATEWAY_FILE),
+      JSON.stringify({ protocol: GATEWAY_PROTOCOL, allowed: true, socket: join(userData, 'gone'), token: 'x' })
+    );
+    expect((await (await agent()).call('studio_context')).body.message).toMatch(/isn’t running/);
+  });
+
+  it('names who is connected, and turned off disconnects them and leaves nothing listening', async () => {
+    const userData = folder();
+    const { server, changed } = serving(await rigged(), userData);
+    await server.allow(true);
+    const socket = fileIn(userData).socket!;
+    const a = await agent('Codex');
+    await a.call('studio_context');
+    expect(server.connections()).toEqual([{ client: 'Codex', since: expect.any(Number) }]);
+    expect(changed).toHaveBeenCalled();
+    await server.allow(false);
+    expect(server.connections()).toEqual([]);
+    if (process.platform !== 'win32') expect(existsSync(dirname(socket))).toBe(false);
+    expect((await a.call('studio_context')).body.message).toMatch(/Settings, General/);
+  });
+
+  it.skipIf(process.platform === 'win32')('is open to this user alone, and only with the token', async () => {
+    const userData = folder();
+    const { server } = serving(await rigged(), userData);
+    await server.allow(true);
+    const { socket, token } = fileIn(userData);
+    expect(statSync(join(userData, GATEWAY_FILE)).mode & 0o777).toBe(0o600);
+    expect(statSync(dirname(socket!)).mode & 0o777).toBe(0o700);
+    const greet = (hello: unknown) =>
+      new Promise<string>((done) => {
+        const s = connect(socket!);
+        let said = '';
+        s.on('data', (d) => (said += String(d)));
+        s.on('close', () => done(said));
+        s.write(`${typeof hello === 'string' ? hello : JSON.stringify(hello)}\n`);
+      });
+    const hello = { hello: GATEWAY_PROTOCOL, token, session: 'session-1', client: 'x' };
+    expect(await greet({ ...hello, token: 'f'.repeat(64) })).toMatch(/token/);
+    expect(await greet({ ...hello, token: '' })).toMatch(/token/);
+    expect(await greet({ ...hello, hello: 99 })).toMatch(/another release/);
+    expect(await greet({ id: 1, tool: 'studio_context', args: {} })).not.toMatch(/reply/);
+    expect(await greet('not json')).toBe('');
+    expect(server.connections()).toEqual([]);
+  });
+});
+
+describe('calls', () => {
+  it('carries pictures as pictures, each after what it shows', async () => {
+    const userData = folder();
+    const { server } = serving(await rigged(), userData);
+    await server.allow(true);
+    const a = await agent();
+    const { content } = await a.call('studio_look', { widths: [390] });
+    expect(content.map((c) => c.type)).toEqual(['text', 'text', 'image']);
+    expect(content[1].text).toMatch(/^Saved, Home, 390 px wide/);
+    expect(content[2].mimeType).toBe('image/jpeg');
+  });
+
+  it('refuses a tool there isn’t before asking the app', async () => {
+    folder();
+    const a = await agent();
+    await expect(a.client.callTool({ name: 'studio_everything', arguments: {} })).rejects.toThrow(/no tool "studio_everything"/);
+  });
+
+  it('gives each agent its own proposals, kept while its connection drops and comes back', async () => {
+    const userData = folder();
+    const r = await rigged();
+    const { server } = serving(r, userData);
+    await server.allow(true);
+    const [a, b] = [await agent('A'), await agent('B')];
+    const page = Object.values(r.session.state.pages)[0];
+    const { projectId, revision } = (await a.call('studio_context')).body;
+    const made = await a.call('studio_edit', {
+      projectId,
+      revision,
+      changes: [{ operation: 'page.update', input: { pageId: page.id, title: 'Welcome' } }],
+      mode: 'preview'
+    });
+    const { proposal, proposalVersion } = made.body;
+    expect((await b.call('studio_finish', { proposal, proposalVersion, action: 'apply' })).isError).toBe(true);
+    for (const s of (server as unknown as { sockets: Set<{ destroy(): void }> }).sockets) s.destroy();
+    await vi.waitFor(() => expect(server.connections()).toEqual([]));
+    expect((await a.call('studio_finish', { proposal, proposalVersion, action: 'apply' })).body.status).toBe('applied');
+    expect(r.session.state.pages[page.id].title).toBe('Welcome');
+  });
+
+  it('calls off what waits when the agent cancels it, or is disconnected', async () => {
+    const userData = folder();
+    let free!: (v: unknown) => void;
+    const r = await rigged({ 'project:saveVersion': () => new Promise((d) => (free = d)) });
+    const { server } = serving(r, userData);
+    const seen: AbortSignal[] = [];
+    const call = Gateway.prototype.call;
+    vi.spyOn(Gateway.prototype, 'call').mockImplementation(function (this: Gateway, name, args, signal) {
+      seen.push(signal);
+      return call.call(this, name, args, signal);
+    });
+    ends.push(() => vi.restoreAllMocks());
+    await server.allow(true);
+    const a = await agent();
+    const page = Object.values(r.session.state.pages)[0];
+    const { projectId, revision } = (await a.call('studio_context')).body;
+    seen.length = 0;
+    const rename = (title: string) => ({ projectId, revision, changes: [{ operation: 'page.update', input: { pageId: page.id, title } }] });
+    const first = a.call('studio_act', { projectId, operation: 'save_version', input: { name: 'v' } });
+    await vi.waitFor(() => expect(r.requests).toHaveLength(1));
+    const stop = new AbortController();
+    const canceled = a.call('studio_edit', rename('Canceled'), { signal: stop.signal }).catch(() => 'canceled');
+    const cutOff = a.call('studio_edit', rename('Cut off'));
+    await vi.waitFor(() => expect(seen).toHaveLength(3));
+    stop.abort();
+    expect(await canceled).toBe('canceled');
+    await vi.waitFor(() => expect(seen.map((s) => s.aborted)).toEqual([false, true, false]));
+    await server.allow(false);
+    expect((await cutOff).body.status).toBe('unknown');
+    free({ ok: true });
+    await first;
+    await new Promise((d) => setTimeout(d, 50));
+    expect(r.session.state.pages[page.id].title).toBe(page.title);
+  });
+
+  it('says a call cut off by the app closing may have been made', async () => {
+    const userData = folder();
+    let reached!: () => void;
+    const asked = new Promise<void>((done) => (reached = done));
+    const { server } = serving(
+      await rigged({
+        'project:saveVersion': () => {
+          reached();
+          return new Promise(() => undefined);
+        }
+      }),
+      userData
+    );
+    await server.allow(true);
+    const a = await agent();
+    const { projectId } = (await a.call('studio_context')).body;
+    const call = a.call('studio_act', { projectId, operation: 'save_version', input: { name: 'v' } });
+    await asked;
+    await server.close();
+    expect(await call).toMatchObject({ isError: true, body: { status: 'unknown', message: expect.stringMatching(/may or may not/) } });
+  });
+
+  it('ends when its client goes', async () => {
+    folder();
+    const a = await agent();
+    a.stdin.end();
+    expect(await a.code).toBe(0);
+  });
+});
+
+it('takes --studio by itself', async () => {
+  const stderr = new PassThrough();
+  const io = { stdin: new PassThrough(), stdout: new PassThrough(), stderr, signals: new EventEmitter() };
+  expect(await runMcp(['--studio', '--project', '/x'], io)).not.toBe(0);
+  expect(String(stderr.read())).toMatch(/without --project/);
+});

@@ -1,0 +1,73 @@
+/** A crop in page CSS pixels, shared by the hidden Chromium window and the returned picture. */
+import { z } from 'zod';
+import type { InspectionDesc } from '@shared/inspection';
+
+const coordinate = z.number().finite().min(-1e7).max(1e7);
+export const box = z.object({ x: coordinate, y: coordinate, width: coordinate.positive(), height: coordinate.positive() });
+const id = z.string().max(2048);
+export const descriptor = z.object({ ctx: id, node: id, items: id, part: id.optional(), partItem: id.optional() });
+const block = z.object({
+  kind: z.enum(['section', 'group', 'media', 'control', 'heading', 'text']),
+  box,
+  desc: descriptor.optional()
+});
+const geometrySchema = z.object({
+  matches: z.array(box).max(4000),
+  blocks: z.array(block).max(4000),
+  truncated: z.boolean().optional()
+});
+export type Box = z.infer<typeof box>;
+export type Block = z.infer<typeof block>;
+
+export function union(boxes: Box[], padding: number): Box {
+  const x = Math.min(...boxes.map((b) => b.x)) - padding;
+  const y = Math.min(...boxes.map((b) => b.y)) - padding;
+  const width = Math.max(...boxes.map((b) => b.x + b.width)) + padding - x;
+  const height = Math.max(...boxes.map((b) => b.y + b.height)) + padding - y;
+  return { x, y, width, height };
+}
+
+/** Round outwards, so a fractional edge never drops a row of pixels. */
+function crop(box: Box, width: number, height: number) {
+  const x = Math.max(0, Math.floor(box.x));
+  const y = Math.max(0, Math.floor(box.y));
+  const right = Math.min(width, Math.ceil(box.x + box.width));
+  const bottom = Math.min(height, Math.ceil(box.y + box.height));
+  return { x, y, width: right - x, height: bottom - y };
+}
+
+export interface CaptureRequest {
+  view: 'page' | 'annotated' | 'wireframe';
+  target?: InspectionDesc;
+  openDisclosure?: string;
+  padding?: number;
+  area?: Box;
+  from?: number;
+  height?: number | 'full';
+  compare?: boolean;
+}
+
+/** An explicit crop is also the comparison area. Without one, compare the entire page, even beyond the picture. */
+export function comparesPage(r: Partial<CaptureRequest>) {
+  return r.compare && r.view !== 'wireframe' && !r.target && !r.area && r.from === undefined && r.height === undefined;
+}
+
+export function captureArea(
+  r: Partial<Omit<CaptureRequest, 'target'>> & { target?: unknown },
+  width: number,
+  height: number,
+  raw: unknown
+) {
+  const measured = r.target || (r.view && r.view !== 'page') ? geometrySchema.safeParse(raw) : undefined;
+  if (measured && !measured.success) return 'The preview could not identify its elements. Try a page screenshot or area instead.';
+  const geometry = measured?.data;
+  const matches = geometry?.matches ?? [];
+  if (r.target && !matches.length) return 'The target has no visible box at this width. Check inspect_layout or try another width.';
+  const wanted = r.target
+    ? union(matches, r.padding ?? 0)
+    : (r.area ?? { x: 0, y: r.from ?? 0, width, height: r.height === 'full' ? height : (r.height ?? 1800) });
+  const bounds = crop(wanted, width, height);
+  if (bounds.width <= 0 || bounds.height <= 0) return `The requested crop falls outside the ${width} × ${height} px page.`;
+  const clipped = wanted.x < 0 || wanted.y < 0 || wanted.x + wanted.width > width || wanted.y + wanted.height > height;
+  return { bounds, geometry, clipped };
+}

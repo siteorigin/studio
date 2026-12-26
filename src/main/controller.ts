@@ -51,6 +51,7 @@ import type {
   ProjectSnapshot,
   RecheckExportResult,
   RestoreVersionItemResult,
+  HistoryStepExpectation,
   RestoreReviewed,
   RestoreVersionResult,
   RetrySaveResult,
@@ -80,6 +81,7 @@ import type {
 import type { SavedStyle } from '@shared/style-preset';
 import type { AdoptVariationResult, VariationReview, VariationSelection, VariationStamp } from '@shared/variation-adopt';
 import type { ApplyResult, EditOperation } from '@shared/ops';
+import type { ComponentPackage } from '@shared/component-package';
 import type { AltReview, AssetRecord, ElementRef, ProjectState } from '@shared/types';
 import type { StartupBrief } from '@shared/startup-brief';
 import type { ComponentCapture } from './app-clipboard';
@@ -988,6 +990,11 @@ export class Controller {
     return this.snapshots.snapshot();
   }
 
+  /** The website preview's state, as the editor is told it. */
+  runtimeStatus() {
+    return this.runtime.runtimeStatus();
+  }
+
   broadcast() {
     return this.snapshots.broadcast();
   }
@@ -1590,12 +1597,7 @@ export class Controller {
     return this.editing.revertAiTurn(entryId, expected, key, items);
   }
 
-  stepHistory(
-    entryId: string,
-    direction: 'undo' | 'redo',
-    expected: { revision?: number; count?: number },
-    key: string
-  ): Promise<ApplyResult> {
+  stepHistory(entryId: string, direction: 'undo' | 'redo', expected: HistoryStepExpectation, key: string): Promise<ApplyResult> {
     return this.editing.stepHistory(entryId, direction, expected, key);
   }
 
@@ -1804,12 +1806,16 @@ export class Controller {
     return this.library.fontsourceFamilies();
   }
 
-  exportComponent(definitionId: string, dest?: string): Promise<ComponentExportResult> {
-    return this.library.exportComponent(definitionId, dest);
+  exportComponent(definitionId: string, dest?: string, fresh = false): Promise<ComponentExportResult> {
+    return this.library.exportComponent(definitionId, dest, fresh);
   }
 
-  importComponent(path?: string, update = false): Promise<ComponentImportResult> {
-    return this.library.importComponent(path, update);
+  importComponent(
+    path?: string,
+    update = false,
+    trust?: (pkg: ComponentPackage) => Promise<string | null>
+  ): Promise<ComponentImportResult> {
+    return this.library.importComponent(path, update, trust);
   }
 
   savedComponents(opening: string): Promise<SavedComponent[]> {
@@ -2412,7 +2418,7 @@ export class Controller {
     format: ExportFormat = 'folder',
     published?: string[],
     id?: string,
-    options: StaticExportOptions = {}
+    options: StaticExportOptions & { fresh?: boolean } = {}
   ): Promise<ExportResult> {
     return this.exports.buildStaticTo(dest, format, published, id, options);
   }
@@ -2544,8 +2550,8 @@ export class Controller {
     return this.git.recordDeploymentReceipt(receipt);
   }
 
-  gitRemoteCancel(): void {
-    return this.git.gitRemoteCancel();
+  gitRemoteCancel(id?: string): void {
+    return this.git.gitRemoteCancel(id);
   }
 
   gitRemoteStatus(): Promise<GitRemoteResult> {

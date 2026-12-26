@@ -383,7 +383,7 @@ export type BuilderProjectPublishingApi = {
    * Stop the publish to a Git repository under way, unless it was already sent: it then ends `outcome-unknown`. Checks
    * of the branch waiting or under way end `cancelled` (#4623).
    */
-  gitRemoteCancel(): Promise<void>;
+  gitRemoteCancel(id?: string): Promise<void>;
   /** Who the user's publications are by (#2662): the author saved for every project, or null, and what their Git settings suggest. */
   gitPublicationAuthor(): Promise<GitPublicationAuthorResult>;
   /** Keep who the user's publications are by: each one prepared from now on names them as its author, the app as its committer. */

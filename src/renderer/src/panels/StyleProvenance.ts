@@ -2,7 +2,7 @@ import type { StyleScope, StyleState, StyleValue } from '@shared/types';
 import { SCOPE_LABELS } from '@shared/responsive-scopes';
 import { isContainerScope } from '@shared/types';
 import { CONTAINER_SCOPE_LABEL, CONTAINER_SCOPE_RANGE, SPACING_PAIRS, STATE_WORDS } from '@shared/styles';
-import type { ProvenanceEntry, ProvenanceLoss } from '../lib/style-provenance';
+import type { ProvenanceEntry, ProvenanceLoss } from '@shared/style-provenance';
 
 const SIZE_NAME = SCOPE_LABELS;
 

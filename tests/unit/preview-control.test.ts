@@ -36,6 +36,7 @@ function open(dark: boolean) {
   else delete state.tokens.colorSchemeMode;
   store.setState({
     screen: 'editor',
+    modal: null,
     leaving: false,
     snapshot: { state, revision: 1, workspaceKey: 'w1' } as unknown as ProjectSnapshot,
     pageId: state.site.homePageId,
@@ -416,5 +417,93 @@ describe("Component Studio's preview bar (#1980)", () => {
       changed: [],
       refused: [{ setting: 'studio', reason: expect.stringMatching(/no sample "empty"/) }]
     });
+  });
+
+  it('reveals the exact part on another page, with the Inspector open and the requested viewport', () => {
+    open(false);
+    const { state } = store.getState().snapshot as ProjectSnapshot;
+    const page = state.pages[state.site.homePageId];
+    const owner = { kind: 'page' as const, id: page.id };
+    const node = Object.values(page.nodes).find((n) => n.kind === 'instance' && n.definitionId === 'foundation.hero.split')!;
+    const reveal = { owner, nodeId: node.id, partId: 'heading' };
+    const other = Object.keys(state.pages).find((id) => id !== page.id)!;
+    store.setState({ pageId: other, mode: 'preview', dockOpen: false });
+    const result = applyPreviewControl({ reveal, viewport: 'phone', report: true });
+    const selection = {
+      owner,
+      instancePath: [node.id],
+      partId: 'heading',
+      nodeId: state.components['foundation.hero.split'].parts.heading.nodeId
+    };
+    expect(result).toMatchObject({ now: { page: { id: page.id }, width: 390, mode: 'edit', selection }, refused: [] });
+    expect(store.getState()).toMatchObject({ selection, rightTab: 'inspect', dockOpen: true });
+  });
+
+  it('can hand the selection to the assistant without changing Ask mode or the words waiting in chat', () => {
+    open(false);
+    const { state } = store.getState().snapshot as ProjectSnapshot;
+    const page = state.pages[state.site.homePageId];
+    const owner = { kind: 'page' as const, id: page.id };
+    const reveal = { owner, nodeId: page.rootIds[0], partId: 'heading' };
+    const chatDrafts = { c_1: 'Is there room for two lines?' };
+    store.setState({ dockOpen: true, chatMode: 'ask', chatDrafts });
+    const result = applyPreviewControl({ reveal, panel: 'assistant', report: true });
+    const selection = { owner, instancePath: [reveal.nodeId], partId: 'heading' };
+    expect(result).toMatchObject({ now: { selection, panel: 'assistant' }, refused: [] });
+    expect(store.getState()).toMatchObject({ selection, aiOpen: true, dockOpen: false, chatMode: 'ask', chatDrafts });
+    expect(applyPreviewControl({ report: true })).toMatchObject({ now: { panel: 'assistant' } });
+    expect(applyPreviewControl({ reveal, report: true })).toMatchObject({ now: { panel: 'inspector' } });
+    expect(store.getState()).toMatchObject({ aiOpen: false, dockOpen: true, chatMode: 'ask', chatDrafts });
+    store.setState({ chatMode: 'edit', chatDrafts: {} });
+  });
+
+  it('leaves the canvas alone when the requested assistant is disabled or the target is missing', () => {
+    open(false);
+    const { state } = store.getState().snapshot as ProjectSnapshot;
+    const home = state.pages[state.site.homePageId];
+    const reveal = { owner: { kind: 'page' as const, id: home.id }, nodeId: home.rootIds[0] };
+    const settings = store.getState().settings;
+    try {
+      store.setState({ settings: { ai: { enabled: false } }, aiOpen: false });
+      const ask = { panel: 'assistant' as const, viewport: 'phone' as const, report: true as const };
+      expect(applyPreviewControl({ ...ask, reveal })).toMatchObject({ error: expect.stringMatching(/turned off/) });
+      expect(applyPreviewControl(ask)).toMatchObject({ error: expect.stringMatching(/target/) });
+      expect(store.getState()).toMatchObject({ viewport: 1280, selection: null, aiOpen: false });
+    } finally {
+      store.setState({ settings });
+    }
+  });
+
+  it('leaves the page and selection alone for a stale part, another page or an open dialog', () => {
+    open(false);
+    const { state } = store.getState().snapshot as ProjectSnapshot;
+    const home = state.pages[state.site.homePageId];
+    const other = Object.keys(state.pages).find((id) => id !== home.id)!;
+    const reveal = { owner: { kind: 'page' as const, id: home.id }, nodeId: home.rootIds[0] };
+    store.setState({ pageId: other });
+    for (const req of [{ reveal: { ...reveal, partId: 'nope' } }, { reveal, pageId: other }, { reveal, mode: 'preview' as const }]) {
+      expect(applyPreviewControl({ ...req, report: true, width: 390 })).toHaveProperty('error');
+      expect(store.getState()).toMatchObject({ pageId: other, viewport: 1280, selection: null });
+    }
+    store.setState({ modal: { kind: 'settings' } });
+    expect(applyPreviewControl({ reveal, report: true })).toMatchObject({ error: expect.stringMatching(/dialog/) });
+    expect(store.getState()).toMatchObject({ pageId: other, modal: { kind: 'settings' }, selection: null });
+    expect(applyPreviewControl({ report: true })).toMatchObject({ now: { page: { id: other } } });
+  });
+
+  it('reports the page and the selected element when only asked to, changing nothing', () => {
+    open(false);
+    const { state } = store.getState().snapshot as ProjectSnapshot;
+    const page = Object.values(state.pages)[0];
+    const selection = { owner: { kind: 'page', id: page.id }, nodeId: page.rootIds[0] };
+    store.setState({ pageId: page.id, selection });
+    expect(applyPreviewControl({ report: true })).toMatchObject({
+      now: { page: { id: page.id, title: page.title }, selection },
+      changed: [],
+      refused: []
+    });
+    store.setState({ selection: null });
+    expect(applyPreviewControl({ report: true })).toMatchObject({ now: { selection: null } });
+    expect(applyPreviewControl({})).not.toHaveProperty('now.selection');
   });
 });

@@ -113,6 +113,127 @@ Other scripts:
 
 Write end-to-end steps with `node:assert/strict` and the helpers in `tests/e2e/harness.mjs` (`eventually` instead of fixed sleeps, `MOD` for Cmd/Ctrl shortcuts), so a broken flow exits non-zero.
 
+## Connecting an external agent to the open project
+
+Studio hosts the MCP gateway (`src/main/agent-gateway/`). In **Settings**, **General**, the author turns on **Let AI agents on this computer connect** and copies the configuration into the client. Access starts off. The client launches `siteorigin mcp --studio` over stdio. The bridge (`src/main/project-cli/studio-bridge.ts`) talks to the app through a local socket and authenticates with a token in a file private to the user. On Windows a random named pipe relies on the token for access control. Studio opens no network port for MCP. On the next call after a disconnect, the bridge looks for the app again.
+
+For a project folder with the app closed, use `siteorigin mcp --project <folder>`. The test driver described below launches a separate, disposable app.
+
+| Tool | What it does |
+| --- | --- |
+| `studio_context` | Read the open project, selection, screen sizes, permissions and outstanding proposals |
+| `studio_find`, `studio_describe` | Find operations in ordinary language, then fetch up to 12 contracts together |
+| `studio_read` | Inspect the project or a proposal |
+| `studio_edit` | Submit an ordered batch as one edit or hold it for review |
+| `studio_look` | Get screenshots, labelled targets, wireframes and measurements |
+| `studio_finish` | Apply or discard a proposal |
+| `studio_act` | Open projects, select an element in the editor, manage versions, export, use Git or publish |
+
+### Start with the selection
+
+Read `structuredContent` or parse the first text block as JSON. Keep the `projectId` and `revision` from `studio_context` or a saved page read for each new edit. The ID belongs to one opening on that connection. Opening the same folder again gives a fresh ID. Pass it to project actions too. Operations that work without an open project, such as `create_project`, need neither field.
+
+For a selected heading, use `editor.selected.target` and the field name in `editor.selected.text` with `set_text`. The address stays fixed if the author clicks elsewhere. For other content, run `search_site_content` through `studio_read`. When a long page list continues, pass `nextPages` to `studio_read`.
+
+### Preview a phone layout
+
+Find the pricing section with `read_page` and its columns control with `inspect_element`. Use `inspect_styles` to see which rule wins at a given width. Check who else uses a design with `find_references`, passing one of `definitionId`, `tokenId`, `presetId` or `assetId`. To see a library image before placing it, use `view_asset` with its `assetId`.
+
+Send this shape to `studio_edit`, substituting the IDs and revision from Studio.
+
+```json
+{
+  "projectId": "<projectId>",
+  "revision": 3,
+  "mode": "preview",
+  "onlyPages": ["pg_pricing"],
+  "changes": [
+    {
+      "operation": "style_element",
+      "input": {
+        "target": { "pageId": "pg_pricing", "nodeId": "n_prices", "partId": "grid" },
+        "scope": "phone",
+        "styles": [{ "property": "columns", "value": 1 }]
+      }
+    }
+  ]
+}
+```
+
+Pass the returned `proposal` to `studio_look` with `pageId`, `compare: true` and `widths: [390, 767, 768, 1440]`. For card positions, call `inspect_layout` on the proposal with the repeated part in `refs` and an exact CSS width or a preset in `viewport`. Check the measured widths, failures and any stale notice before describing the result.
+
+To revise the proposal, give `studio_edit` the `proposal` and `proposalVersion` instead of the saved revision. A successful extension advances the version. After review, send `studio_finish` the pair just reviewed and the user's choice of `apply` or `discard`.
+
+In Developer mode, `read_generated_css` reads the stylesheet the generator produces for the saved project or a proposal. Choose `sheet` from `tokens`, `theme`, `components`, `site`, `global` or `route`. For a route, also pass `pageId`. A page, article or archive can have no separate rules. In that case check the shared sheets. Use `find` for a literal selector or value. Pass `nextOffset` as `offset` and keep the returned `hash` to continue searching or reading the same file.
+
+### Read a picture
+
+`studio_look` accepts a page ID, an entry ID (including a draft with its own page) or a public route such as `/notes/page/2/`. It defaults to the open page at 1280 and 390 CSS pixels. Set `scheme` to check a particular palette on a site that has both.
+
+- To work without pictures, read `inspect_outline` at one `viewport`. It returns Chromium’s accessible names and roles in reading order, including heading levels, controls and links. Filter with `group` and continue with `offset` from `nextOffset`. Keep the page, width and proposal fixed. A `target` identifies the element. A `container` describes its surroundings and can cover other elements too. Use `area` to see one exact box.
+- To confirm the styles Chromium resolved, use `inspect_layout` with `refs` and `computed: true`. Look for `computed` in the first three elements of each target. Use the same width, scheme and proposal with `inspect_styles` to trace Studio’s winning rule. A font family lists the CSS stack, and a transparent background can show a parent’s color or image.
+- To see a phone menu or FAQ answer, use `inspect_outline` with `group: "controls"`. Pass the unique name of a `disclosure` to `openDisclosure` on `studio_look` or `inspect_outline` at the same width. This opens one native `details` element on an isolated preview. Omit `measure` because a separate layout pass would see the page in its initial state. The next call starts fresh.
+- Use `view: "annotated"` for numbered screenshots or `view: "wireframe"` for the layout alone. Add `labels: false` for a clean wireframe. Numbers are local to the reply. Reuse the corresponding `legend[].target` for a crop, as an `inspect_layout` reference, or with `show_in_editor` to select the saved element for the author. Keep any `partId` and `itemId` to identify one item.
+- Choose one crop per call. Use `target` with optional `padding`, an `area` with `x`, `y`, `width` and `height` measured from the page's top left, or `from` and `height`. The default picture shows the first 1800 CSS pixels. Use `height: "full"` for up to 16,384 pixels or request slices of a taller page.
+- Each `picture.image` counts from one among the image blocks. `picture.bounds` is in page CSS pixels. The returned image may be smaller. The measurements cover the whole page even for a crop. Set `measure: false` to skip them.
+- A comparison uses the proposal's starting revision. Ordinary and annotated screenshots compare the whole page unless a crop is requested. A crop compares its pixels and position. Wireframes compare the visible layout. Read each view's `compared` result and pass any `changedArea` back as `area` to inspect it.
+
+To hand a saved selection back, call `show_in_editor` through `studio_act` with its `target`. The default opens the Inspector. Set `panel: "assistant"` to open chat with the element selected. The author keeps their existing draft and choice of Ask or Edit. No message is sent. Check `shows.panel` and `shows.selected` for the result.
+
+### Ask for local help
+
+The ordinary editing loop works without a second model. If `studio_context` reports `can.localAssistant.ready`, an agent can ask the active Studio One model for advice or a single draft. Use `studio_read` with `operation: "ask_local_assistant"`. Pass the reported `model` in the input to require that model. A `proposal` on the read selects its version of the text.
+
+- For advice, supply a `question` and optionally a `target`. The model gets the site name, description, language, page title where available and editable text at that target.
+- To draft, include the `target` and a `field` from `editor.selected.text` or `inspect_element`. Only that field's words and your question go into the request. Include any facts the new words need. The model can suggest text alone. Studio fixes the operation, target and field.
+- For `kind: "draft"`, check the wording, facts and length before passing `changes: [reply.suggestion]` to `studio_edit` with `mode: "preview"`. If the figures differ, Studio returns the words as advice with a warning and leaves out the edit. A reply with `kind: "unchanged"` offers no edit. For an unavailable model, continue the task directly.
+
+This read runs on the device without tools, account routing or downloads. It leaves the project and the author's conversations alone. The calling agent receives the answer and may use an online provider.
+
+### Delegate repeated writing
+
+When `can.localAssistant.ready` is true, send `draft_site_copy` as the only change to `studio_edit`. Studio finds the source for each item, asks the active local model for words only and prepares the checked changes together. This operation always previews. Give it the current revision or extend a proposal. An example for articles in a collection called `notes` follows.
+
+```json
+{
+  "projectId": "from studio_context",
+  "revision": 7,
+  "mode": "preview",
+  "changes": [
+    {
+      "operation": "draft_site_copy",
+      "input": { "task": "excerpts", "collectionId": "notes", "limit": 6 }
+    }
+  ]
+}
+```
+
+- Use `search_descriptions` for pages and articles or `excerpts` for articles. Give `pages` a list of up to twelve IDs or routes, or browse in site order. The batch leaves drafts, protected pages and synced collections out. It keeps existing descriptions and excerpts unless you request `replaceExisting`.
+- Add `verbatim: true` to select a sentence without rewriting it. Studio offers up to 18 statements from the first 3,000 characters of the page text or article body. Each must fit the limit. Include an `instruction` such as “What is included in the class price?” to ask for a particular detail. The model selects a number or declines. Studio copies the original sentence into the preview. Check that it answers the question and still makes sense out of context.
+- Use `rewrite` with an `instruction` and up to twelve `fields`, each a `target` and `field` from `set_text`. For a whole list, use `rewrite_list` with one repeated part as the `target`, its `field` and an `instruction`. For example, use the question part of an FAQ, omit `itemId` and set `field` to `items.question`. Each request sees only its own words and the instruction.
+- Studio skips rewrites that change figures it recognizes, including common currencies, times, ranges and units. Summaries can leave figures out. Check which figure belongs to each offer. For a deliberate price change, use `set_text` with the author's new price.
+- Read `review.drafts` and `review.skipped`. A source quote is a passage with words in common. A verbatim match says the same words occur in the source. Check the meaning, prices, names and language yourself. If all items are skipped, the reply says `unchanged`. For more results, pass `review.nextOffset` as `offset` with the same task on the proposal.
+- To correct only the exceptions, send `revise_copy_drafts` alone in `studio_edit` on that proposal version. For example, `{"items":[{"item":2,"text":"Saturday classes in Muizenberg."},{"item":4,"text":null}]}` replaces the second draft and omits the fourth. These numbers refer to `review.drafts[].item` and last only until a different operation extends the proposal. Corrections use no model.
+- Apply or discard the reviewed version with `studio_finish`. Studio writes the approved changes as one Undo step. Cancellation, a model change or a project change during drafting stops the batch. When merging newer work, Studio rechecks the published text and language behind descriptions and excerpts. If a source changed or became unavailable, read it again and draft from the current revision.
+
+### Check a release
+
+Use `check_launch` on the saved project. By default it samples up to six public pages, entries and archives in total at phone and desktop widths. To select up to twelve, give `pages` a list of IDs or public addresses. Read `notChecked`, including any missing measurements. An export supplies the speed measurements. Publishing or pushing to Git requires the reviewed revision as `checked` and the author's confirmation in Studio.
+
+When a call returns `running`, poll `check_job` through `studio_read` with the job ID. A unique `key` lets a client recover a result by repeating the identical call on that connection. Studio keeps the last 200 completed keyed results and refuses to repeat older actions. After a restart, lost connection or uncertain outcome, check what actually happened before retrying.
+
+### Keep the editor and agents in step
+
+The built-in assistant calls the same checked operations directly. Its compact tool set uses the current selection. The external agent supplies stable targets and discovers more contracts on demand. Keep shared behaviour in the editor and assistant operations. The gateway adapts their inputs and results.
+
+- Each batch of site edits goes through the edit pipeline as one Undo step. A proposal is worked out on a copy. Applying it merges by element with whatever happened since. If both changed the same element, Studio names the conflict and keeps the newer work (`src/main/project/session-proposals.ts`).
+- `onlyPages` limits the whole proposal, including later additions. Studio checks it again against the merged documents just before saving.
+- Developer mode, Content mode and locks apply when each call runs and when a proposal lands. An agent's Undo, Redo or restored version leaves locked content alone.
+- Studio cancels queued edits when the agent disconnects, access is disabled or the project changes. The editor's Stop interrupts a direct edit and rolls it back.
+- Studio asks the author about publishing, permanent deletion, package changes and imported code in its own window (`askAuthor` in `src/main/app/agent-gateway.ts`). The answer covers one call. MCP has no operation to answer it. The call returns `running` with `waitingFor: "the user"` and times out after 10 minutes.
+
+A new edit operation, assistant tool or IPC channel fails `tests/unit/agent-gateway-catalogue.test.ts` until it is offered or left out with a reason in `edit-operations.ts`, `agent-tools.ts` or `studio-requests.ts`. Add an ordinary search phrase and a behaviour test. `tests/unit/agent-gateway-cooperation.test.ts` exercises both agents on one project. Run `node tests/e2e/agent-gateway.mjs` against the built app for the full client, preview and export trials.
+
 ## Driving the app from Codex or another MCP client
 
 The test driver the end-to-end scripts use (`tests/driver/`) is also a local MCP server, so Codex or any other MCP client can launch a disposable copy of the built app, look at it and use it as a person would, with no Playwright script. The server is `tests/driver/mcp.ts`: the client starts it and talks to it over stdio, and it is test tooling only, never part of the app or an exported site.

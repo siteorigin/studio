@@ -174,33 +174,21 @@ function setProp(state: ProjectState, op: Op<'instance.setProp'>, ctx: ApplyCont
     const idx = placedItemIndex(list, op.owner, node.id, op.itemId);
     if (idx < 0) fail(`Item "${op.itemId}" not found in ${schema.label}.`);
     const before = list[idx];
-    let next: ListItem;
     let sent: Record<string, unknown>;
-    if (op.field) {
-      const f = schema.fields[op.field];
-      if (!f) fail(`${schema.itemLabel} has no field "${op.field}". Fields: ${Object.keys(schema.fields).join(', ')}.`);
-      next = normalizeItem(
-        schema,
-        { ...before, [op.field]: op.value },
-        state,
-        itemPath(schema, `${def.name} → ${schema.label}`, idx),
-        { id: before.id } as never,
-        before
-      );
+    if (op.field !== undefined) {
+      if (!Object.hasOwn(schema.fields, op.field))
+        fail(`${schema.itemLabel} has no field "${op.field}". Fields: ${Object.keys(schema.fields).join(', ')}.`);
       sent = { [op.field]: op.value };
     } else {
       if (!op.value || typeof op.value !== 'object' || Array.isArray(op.value))
         fail(`${schema.itemLabel}: send the item's fields as an object, or name one field.`);
-      next = normalizeItem(
-        schema,
-        op.value as Record<string, unknown>,
-        state,
-        itemPath(schema, `${def.name} → ${schema.label}`, idx),
-        before,
-        before
-      );
-      sent = op.value && typeof op.value === 'object' && !Array.isArray(op.value) ? (op.value as Record<string, unknown>) : {};
+      sent = op.value as Record<string, unknown>;
     }
+    // Check the complete row as it will render, but only store the patch. A price edit must leave an
+    // omitted prefix or note unset, and must not rewrite another field or take it off its default.
+    const normalized = normalizeItem(schema, sent, state, itemPath(schema, `${def.name} → ${schema.label}`, idx), before, before);
+    const next = { ...before };
+    for (const field of Object.keys(schema.fields)) if (Object.hasOwn(sent, field)) next[field] = normalized[field];
     refuseUncounted(def, { type: 'object', fields: schema.fields }, before, next, `${def.name} → ${schema.label}`);
     const followed = followItemLinks(state, def, op, before, next, sent, ctx);
     const was = [...list];

@@ -21,6 +21,9 @@ import {
   type ReviewCopy
 } from '@shared/review-edition';
 import { integrationRequest, posthogScript } from '@shared/integrations';
+import { captureArea, comparesPage, type Box, type CaptureRequest } from './capture-area';
+import type { PaletteScheme } from '@shared/color-scheme';
+import { openDisclosure, readOutline, verifyDisclosure, type OutlineRequest, type PageOutline } from './review-outline';
 
 /**
  * A DevTools Protocol session attached to one page. `sessionId`: a session the page's own session attached to (one of
@@ -33,19 +36,26 @@ export interface CdpPage {
   listen(listener: (method: string, params: Record<string, unknown>, sessionId?: string) => void): () => void;
 }
 
-export type ReviewShot =
-  { ok: true; png: Buffer; height: number; copy: ReviewCopy | null } | { ok: false; reason: ReviewCaptureReason; detail: string };
+export type ReviewFailure = { ok: false; reason: ReviewCaptureReason; detail: string };
+export type ReviewShot = { ok: true; png: Buffer; height: number; copy: ReviewCopy | null; geometry?: unknown; clip?: Box } | ReviewFailure;
+export type ReviewOutline = { ok: true; outline: PageOutline } | ReviewFailure;
 
 export interface ShotOptions {
+  /** Show the page as a visitor with this colour preference, independent of the machine taking the picture. */
+  scheme?: PaletteScheme;
+  /** Ask only an isolated preview for the boxes painted in this exact capture. */
+  frame?: CaptureRequest;
   /** Ends the photograph under way (the project closed). */
   signal?: AbortSignal;
   /** How long the whole photograph may take. */
   timeoutMs?: number;
   /** How long fonts get to settle once the page has loaded. */
   fontMs?: number;
+  /** The page is an isolated preview, put in place by its script once it has loaded: it is walked only then. */
+  mounts?: boolean;
 }
 
-/** The tallest page pictured, in CSS pixels; a taller one is unavailable rather than cut short. */
+/** The tallest picture Chromium takes. A smaller area of a taller page still fits. */
 export const MAX_SHOT_HEIGHT = 16384;
 /** The viewport's height while the page is laid out (vh units and the first screen), as a laptop's. */
 const VIEW_HEIGHT = 900;
@@ -88,6 +98,16 @@ const SETTLE = (fontMs: number) => `(async () => {
   await frame();
   await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, ${fontMs}))]);
   return true;
+})()`;
+
+/** Run in an isolated preview: null once its page is in place, or why it is not. The picture's own deadline ends the wait. */
+const MOUNTED = `(async () => {
+  for (;;) {
+    const p = window.__siteoriginPreview;
+    if (p?.mounted === true) return null;
+    if (p?.error) return String(p.error);
+    await new Promise((r) => setTimeout(r, 20));
+  }
 })()`;
 
 /** What the page is shown as: a visitor who asks for reduced motion, so nothing of a generated site's motion arms. */
@@ -395,8 +415,22 @@ class Stop extends Error {
   }
 }
 
-/** Photograph the page at `url` laid out `width` CSS pixels wide, through the DevTools session `page`. */
-export async function shootReviewPage(page: CdpPage, url: string, width: number, opts: ShotOptions = {}): Promise<ReviewShot> {
+/** Photograph the page at `width` CSS pixels or read its outline under the same loading and isolation rules. */
+export function shootReviewPage(page: CdpPage, url: string, width: number, opts?: ShotOptions): Promise<ReviewShot>;
+export function shootReviewPage(
+  page: CdpPage,
+  url: string,
+  width: number,
+  opts: ShotOptions,
+  outline: OutlineRequest
+): Promise<ReviewOutline>;
+export async function shootReviewPage(
+  page: CdpPage,
+  url: string,
+  width: number,
+  opts: ShotOptions = {},
+  outline?: OutlineRequest
+): Promise<ReviewShot | ReviewOutline> {
   const origin = new URL(url).origin;
   /** The requests under way, by ID, with their addresses. */
   const pending = new Map<string, string>();
@@ -546,7 +580,8 @@ export async function shootReviewPage(page: CdpPage, url: string, width: number,
     await race(page.send('Network.setCacheDisabled', { cacheDisabled: true }));
     await race(page.send('Emulation.setDeviceMetricsOverride', { width, height: VIEW_HEIGHT, deviceScaleFactor: 1, mobile: false }));
     await race(page.send('Emulation.setScrollbarsHidden', { hidden: true }));
-    await race(page.send('Emulation.setEmulatedMedia', AT_REST));
+    const media = opts.scheme ? { features: [...AT_REST.features, { name: 'prefers-color-scheme', value: opts.scheme }] } : AT_REST;
+    await race(page.send('Emulation.setEmulatedMedia', media));
     const tree = (await race(page.send('Page.getFrameTree'))) as { frameTree: { frame: { id: string } } };
     mainFrame = tree.frameTree.frame.id;
     const nav = (await race(page.send('Page.navigate', { url }))) as { errorText?: string };
@@ -558,6 +593,15 @@ export async function shootReviewPage(page: CdpPage, url: string, width: number,
       throw new Stop('navigation', `The review server answered ${doc ? doc.status : 'nothing'} for this page.`);
     // A redirect to another page would picture that page under this one's name.
     if (doc.url !== url) throw new Stop('navigation', `The page led to ${shortUrl(doc.url, origin)} instead.`);
+    if (opts.mounts) {
+      const why = await evaluate<string | null>(MOUNTED);
+      if (why !== null) throw new Stop('failed', `The page could not be shown: ${why}`);
+    }
+    const disclosure = outline?.openDisclosure ?? opts.frame?.openDisclosure;
+    if (disclosure) {
+      if (!opts.mounts) throw new Stop('failed', 'Disclosures can only be opened on an isolated preview.');
+      await race(openDisclosure(page, disclosure));
+    }
     await evaluate<boolean>(SETTLE(opts.fontMs ?? FONT_MS));
     await until(() => pending.size === 0 && Date.now() - lastActivity >= QUIET_MS);
     assetsOk();
@@ -568,24 +612,43 @@ export async function shootReviewPage(page: CdpPage, url: string, width: number,
       contentSize: { height: number };
     };
     const height = Math.ceil((metrics.cssContentSize ?? metrics.contentSize).height);
-    if (height > MAX_SHOT_HEIGHT)
-      throw new Stop('too-tall', `The page is ${height} px tall at this width, more than the ${MAX_SHOT_HEIGHT} px a capture can hold.`);
     if (height < 1) throw new Stop('failed', 'The page shows nothing to capture.');
+    if (outline) {
+      const result = await race(readOutline(page, url, width, height, outline));
+      if (disclosure) await race(verifyDisclosure(page, disclosure));
+      await shown();
+      assetsOk();
+      return { ok: true, outline: result };
+    }
+    const frame = opts.frame;
+    const geometry =
+      frame && opts.mounts && (frame.target || frame.view !== 'page')
+        ? await evaluate<unknown>(`window.__siteoriginPreview?.geometry?.(${JSON.stringify(frame)})`)
+        : undefined;
+    const crop = frame ? captureArea(frame, width, height, geometry) : undefined;
+    if (typeof crop === 'string') throw new Stop('failed', crop);
+    const clip = frame && crop && !comparesPage(frame) ? crop.bounds : { x: 0, y: 0, width, height };
+    if (clip.height > MAX_SHOT_HEIGHT)
+      throw new Stop(
+        'too-tall',
+        `The page is ${height} px tall at this width, more than the ${MAX_SHOT_HEIGHT} px a capture can hold.${frame ? ' Choose an area, a target or a shorter height.' : ''}`
+      );
     capturing = true;
     const shot = (await race(
       page.send('Page.captureScreenshot', {
         format: 'png',
         captureBeyondViewport: true,
         fromSurface: true,
-        clip: { x: 0, y: 0, width, height, scale: 1 }
+        clip: { ...clip, scale: 1 }
       })
     )) as { data: string };
     const png = Buffer.from(shot.data, 'base64');
+    if (disclosure) await race(verifyDisclosure(page, disclosure));
     const size = pngSize(png);
-    if (!size || size.width !== width || size.height !== height)
+    if (!size || size.width !== clip.width || size.height !== clip.height)
       throw new Stop(
         'failed',
-        `The picture came out ${size ? `${size.width} × ${size.height}` : 'unreadable'} instead of ${width} × ${height}.`
+        `The picture came out ${size ? `${size.width} × ${size.height}` : 'unreadable'} instead of ${clip.width} × ${clip.height}.`
       );
     // A request of the page's own that failed while the picture was being taken is missing from it, and so is an
     // image the page put in place meanwhile (a timer of its own) that cannot be drawn.
@@ -604,14 +667,22 @@ export async function shootReviewPage(page: CdpPage, url: string, width: number,
     // The words the picture shows, as text, read once the picture is known to be whole (so a page whose text cannot
     // be read in the time left keeps its picture all the same, unless the capture was stopped).
     let copy: ReviewCopy | null = null;
-    try {
-      const read = await evaluate<unknown>(COPY);
-      if (isReviewCopy(read)) copy = read;
-    } catch (e) {
-      if (opts.signal?.aborted) throw e;
-    }
+    if (!frame)
+      try {
+        const read = await evaluate<unknown>(COPY);
+        if (isReviewCopy(read)) copy = read;
+      } catch (e) {
+        if (opts.signal?.aborted) throw e;
+      }
     if (opts.signal?.aborted) throw new Stop('failed', 'The capture was stopped.');
-    return { ok: true, png, height, copy };
+    return {
+      ok: true,
+      png,
+      height,
+      copy,
+      ...(geometry !== undefined ? { geometry } : {}),
+      ...(frame && !comparesPage(frame) ? { clip } : {})
+    };
   } catch (e) {
     if (e instanceof Stop) return { ok: false, reason: e.reason, detail: e.message };
     return { ok: false, reason: 'failed', detail: `The page could not be captured: ${e instanceof Error ? e.message : String(e)}` };

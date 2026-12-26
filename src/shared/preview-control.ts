@@ -4,12 +4,15 @@
  * its preview bar shows (#1980), and the page the canvas shows (#2747). Nothing here is the site's: no revision, no
  * History step.
  */
+import type { InspectionRef } from './inspection';
+import type { ElementRef } from './types';
 import type { ViewportPreset } from './styles';
 
 /** The toolbar's width presets, by name. */
 export type PreviewPreset = ViewportPreset;
 export type PreviewSchemeChoice = 'system' | 'light' | 'dark';
 export type PreviewModeChoice = 'edit' | 'preview';
+export type RevealPanel = 'inspector' | 'assistant';
 /** Component Studio's sample content: its starting content, long copy, empty fields, or a right-to-left or largest table. */
 export type PreviewStudioSample = 'defaults' | 'long' | 'empty' | 'rtl' | 'largest';
 export type PreviewStudioStateValue = boolean | string | number;
@@ -35,6 +38,12 @@ export interface PreviewControlSettings {
   studio?: PreviewStudioSettings;
   /** The page to show, by its ID, opened as Pages opens it (its row unfolded into view). */
   pageId?: string;
+  /** Say what page the canvas shows and what is selected too, for an agent the author connected. */
+  report?: true;
+  /** Reveal a saved element on a page, as the command menu does. */
+  reveal?: Pick<InspectionRef, 'owner' | 'nodeId' | 'partId' | 'itemId'>;
+  /** Which panel to show beside the selection. Opening chat never sends a message. */
+  panel?: RevealPanel;
 }
 
 /** What the main process asks the editor window to do. */
@@ -51,7 +60,7 @@ export interface PreviewControlRequest extends PreviewControlSettings {
 
 /** One setting the editor could not change, and why, in words the author reads too. */
 export interface PreviewControlRefusal {
-  setting: 'viewport' | 'width' | 'scheme' | 'mode' | 'studio' | 'page';
+  setting: 'viewport' | 'width' | 'scheme' | 'mode' | 'studio' | 'page' | 'selection';
   reason: string;
 }
 
@@ -65,8 +74,12 @@ export type PreviewControlResult =
         scheme: PreviewSchemeChoice;
         mode: PreviewModeChoice;
         darkPalette: boolean;
-        /** The page the canvas shows, once a request names one. */
+        /** The page the canvas shows, once a request names one or asks (`report`). */
         page?: { id: string; title: string; route: string };
+        /** The element selected, or null, once a request asks (`report`). */
+        selection?: ElementRef | null;
+        /** Which of the two selection panels is showing, when asked to report the canvas. */
+        panel?: RevealPanel;
         /** Component Studio's bar, while it is open: the content shown (a sample, or a placement's own), each axis's option and each UI state's value. */
         studio?: {
           component: string;

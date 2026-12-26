@@ -31,6 +31,7 @@ import { readOnlyReason } from '../read-only';
 import { learnHistory } from '../recording';
 import { aiFeaturesOff, AI_OFF, AI_TURNS_SPENT } from '../providers';
 import { projectAssistant, sendAi } from '../assistant';
+import { stopAgentRun } from '../agent-gateway';
 
 /** The project's conversations all need its assistant. Settings and the chat on Welcome can run without it. */
 export function registerConversations(handle: ReturnType<typeof whenPrepared>) {
@@ -344,7 +345,7 @@ export function registerConversations(handle: ReturnType<typeof whenPrepared>) {
     }
   });
   // Stop exactly that request, and answer once it has ended and its changes are rolled back, or kept (#6943).
-  handle('ai:stop', (runId, how) => projectAssistant.ready.stopRun(runId, how));
+  handle('ai:stop', (runId, how) => (stopAgentRun(runId) ? { stopped: true } : projectAssistant.ready.stopRun(runId, how)));
   handle('ai:answer', (runId: string, questionId: string, answer: string | { assetId: string }) =>
     projectAssistant.ready.answer(runId, questionId, answer)
   );

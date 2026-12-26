@@ -9,6 +9,7 @@ import { inkBounds } from './ink-bounds.js';
 import { bridge, measuring, parentWin, sessionId } from './bridge/state.js';
 import { installNavigation, reloadMissingPage, shownPath, shownAddress } from './bridge/navigation.js';
 import { layersPassStyle, MOVE_HIDDEN, send } from './bridge/dom.js';
+import { captureAddress, captureGeometry } from './bridge/capture-geometry.js';
 import { installGhost } from './bridge/ghost.js';
 import { scheduleRects, UNLINKED_SELECTED } from './bridge/rects.js';
 import { installKeepInView } from './bridge/keep-in-view.js';
@@ -237,11 +238,12 @@ document.head.appendChild(layersPassStyle());
 document.documentElement.toggleAttribute('data-so-editing', true);
 const previewAtStart = previewState();
 // An isolated component preview opened on its own, with no editor frame around it: the editor photographs it for
-// the thumbnails in Insert (src/main/thumb-capture.ts). It shows as visitors see it, and offers one call that waits
-// for its fonts and images, then measures it.
+// the thumbnails in Insert (src/main/thumb-capture.ts). It shows as visitors see it, and reports the boxes shown in a capture or thumbnail.
 if (parentWin === window && previewAtStart) {
   bridge.mode = 'preview';
   document.documentElement.toggleAttribute('data-so-editing', false);
+  window.__siteoriginPreview.geometry = captureGeometry;
+  window.__siteoriginPreview.address = captureAddress;
   window.__siteoriginThumb = async () => {
     await settled(Date.now() + 4000);
     // Whether everything in view had arrived: a picture taken with a font or image still on its way is not kept.

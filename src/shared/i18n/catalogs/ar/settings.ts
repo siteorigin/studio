@@ -131,6 +131,15 @@ export default {
   'general.codeEditorChoose': 'اختيار…',
   'general.codeEditorUseSystem': 'استخدام الافتراضي في النظام',
   'general.codeEditorFailed': 'تعذّر اختيار محرّر الكود. حاول مرة أخرى.',
+  'general.groupAgents': 'وكلاء الذكاء الاصطناعي',
+  'general.agentAccess': 'السماح لوكلاء الذكاء الاصطناعي على هذا الجهاز بالاتصال',
+  'general.agentAccessHint':
+    'يمكن لوكيل ذكاء اصطناعي آخر، مثل Claude Code أو Codex، قراءة المشروع المفتوح هنا وتعديله. ترى كل تغيير عند إجرائه ويمكنك التراجع عنه، ويسألك SiteOrigin Studio قبل أن ينشر أي وكيل شيئًا أو يحذفه نهائيًا. لا تسمح بالاتصال إلا لمن تثق به. يؤدي إيقاف هذا الخيار إلى قطع اتصالهم.',
+  'general.agentNone': 'لا يوجد وكيل متصل.',
+  'general.agentConnected': 'متصل: {names}.',
+  'general.agentSetup': 'أضف هذا إلى إعدادات MCP في وكيلك، ثم أعد تشغيله.',
+  'general.agentSetupName': 'إعداد الوكيل',
+  'general.agentFailed': 'تعذّر على SiteOrigin Studio فتح الاتصال للوكلاء. أوقف هذا الخيار ثم شغّله من جديد.',
   'general.gitSnapshots': 'لقطات Git',
   'general.gitSnapshotsHint':
     'تحتفظ النسخ المحفوظة أيضًا بلقطة للموقع كاملًا في مستودع Git داخل المشروع، باستخدام Git المدمج في SiteOrigin Studio. استعادة إحداها تعيد صفحاتها وإعداداتها ووسائطها.',

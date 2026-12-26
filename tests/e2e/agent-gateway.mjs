@@ -1,0 +1,817 @@
+// An outside AI agent working in SiteOrigin Studio (src/main/agent-gateway): the official MCP SDK's client starts the
+// bridge exactly as Settings says to, and drives the built app through it. The trials are the ones the design was held
+// to: connect only once allowed; the simplest edit as one Undo; the pricing-page trial (stack the cards on phones, see
+// it, decide) with the project untouched until applied; the author editing the same thing meanwhile; shared content; a
+// check before launch; and the app closed and opened again under a connected agent.
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import sharp from 'sharp';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { answerChoosers, chooseMenu, choosersShown, clickPreview, eventually, launch, openAppSettings, scratch, step } from './harness.mjs';
+
+const { WORK, cleanup } = scratch('agent-gateway');
+const SHOTS = process.env.SHOTS;
+let passed = false;
+let app;
+let win;
+let client;
+
+const start = async () => {
+  ({ app, win } = await launch(WORK, { SITEORIGIN_TEST_DEVICE: '1' }));
+};
+const send = async (name, args = {}) => {
+  const r = await client.callTool({ name, arguments: args }, undefined, { timeout: 300_000 });
+  assert.deepEqual(r.structuredContent, JSON.parse(r.content[0].text), name);
+  return { body: r.structuredContent, images: r.content.filter((c) => c.type === 'image'), isError: !!r.isError };
+};
+const call = async (name, args) => {
+  let reply = await send(name, args);
+  while (reply.body.status === 'running') reply = await send('studio_read', { operation: 'check_job', input: { job: reply.body.job } });
+  return reply;
+};
+const ok = async (name, args) => {
+  const r = await call(name, args);
+  assert.ok(!r.isError, `${name} ${JSON.stringify(args)}: ${JSON.stringify(r.body)}`);
+  return r;
+};
+const save = (name, image) => {
+  if (!SHOTS) return;
+  mkdirSync(SHOTS, { recursive: true });
+  writeFileSync(join(SHOTS, name), Buffer.from(image.data, 'base64'));
+};
+
+/** One generation on the local adapter. The requesting client must still propose, inspect and decide. */
+async function localDraft(projectId, target) {
+  const operation = 'ask_local_assistant';
+  const text = 'Garden studios in Dorset';
+  const before = (await ok('studio_context')).body;
+  assert.equal(before.can.localAssistant.ready, false);
+  const input = { target, field: 'heading', question: 'Give this garden studio a heading that mentions Dorset.' };
+  assert.equal((await call('studio_read', { operation, input })).isError, true);
+  await app.evaluate((_electron, text) => {
+    const models = globalThis[Symbol.for('siteorigin.test.device')];
+    globalThis.releaseTestStudent = models.attach({
+      target: 'local-2b',
+      windowTokens: 16384,
+      async *generate(body) {
+        globalThis.draftPrompt = body;
+        yield { type: 'done', text: JSON.stringify({ text }), stopReason: 'end', toolCalls: [] };
+      }
+    });
+  }, text);
+  try {
+    const { localAssistant } = (await ok('studio_context')).body.can;
+    assert.equal(localAssistant.ready, true);
+    assert.equal(localAssistant.operation, operation);
+    const { body } = await ok('studio_read', { operation, input: { ...input, model: localAssistant.model } });
+    assert.equal(body.kind, 'draft');
+    assert.equal(body.changed, false);
+    assert.equal(body.revision, before.revision);
+    assert.deepEqual(body.suggestion, { operation: 'set_text', input: { target, field: input.field, text } });
+    const prompt = await app.evaluate(() => globalThis.draftPrompt);
+    assert.deepEqual(prompt.tools, []);
+    assert.match(prompt.messages.at(-1).content, /The author’s words/);
+    const { proposal, proposalVersion } = (
+      await ok('studio_edit', { projectId, revision: before.revision, mode: 'preview', changes: [body.suggestion] })
+    ).body;
+    assert.ok(proposal);
+    const page = await ok('studio_read', { operation: 'read_page', input: { pageId: target.owner.id }, proposal });
+    assert.ok(JSON.stringify(page.body).includes(text));
+    const inputOutline = { pageId: target.owner.id, viewport: 'phone', group: 'headings' };
+    const outline = await ok('studio_read', { operation: 'inspect_outline', input: inputOutline, proposal });
+    assert.equal(outline.images.length, 0);
+    const heading = outline.body.items.find((item) => item.name === text);
+    assert.deepEqual(heading.target, target);
+    assert.equal(heading.level, 1);
+    const detail = await ok('studio_look', { proposal, pageId: target.owner.id, widths: [390], target: heading.target, measure: false });
+    assert.deepEqual(detail.body.views[0].picture.bounds, heading.area);
+    await ok('studio_finish', { proposal, proposalVersion, action: 'discard' });
+    assert.equal(localAssistant.batch, 'draft_site_copy');
+    const change = {
+      operation: localAssistant.batch,
+      input: { task: 'search_descriptions', replaceExisting: true, pages: [target.owner.id] }
+    };
+    const { body: batch } = await ok('studio_edit', { projectId, revision: before.revision, changes: [change] });
+    assert.equal(batch.status, 'proposed');
+    assert.equal(batch.saved, false);
+    assert.equal(batch.review.requests, 1);
+    assert.equal(batch.review.drafts[0].pageId, target.owner.id);
+    assert.equal(batch.review.drafts[0].text, text);
+    assert.ok(batch.review.drafts[0].sourceQuote.includes('The author’s words'));
+    const replacement = 'Dorset garden studios made to measure.';
+    const { body: correction } = await ok('studio_edit', {
+      proposal: batch.proposal,
+      proposalVersion: batch.proposalVersion,
+      changes: [{ operation: 'revise_copy_drafts', input: { items: [{ item: 1, text: replacement }] } }]
+    });
+    assert.equal(correction.proposalVersion, 2);
+    assert.deepEqual(correction.review.corrected, [{ item: 1, text: replacement }]);
+    assert.equal(correction.review.requests, 0);
+    await ok('studio_finish', { proposal: batch.proposal, proposalVersion: correction.proposalVersion, action: 'discard' });
+  } finally {
+    await app.evaluate(() => globalThis.releaseTestStudent());
+  }
+  const after = (await ok('studio_context')).body;
+  assert.equal(after.can.localAssistant.ready, false);
+  assert.equal(after.revision, before.revision);
+  assert.deepEqual(after.editor.selected, before.editor.selected);
+}
+
+/** The author changes this preference in the editor. The agent has no way to enable it. */
+async function developerMode(on) {
+  await openAppSettings(win);
+  const dialog = win.getByRole('dialog');
+  const toggle = dialog.getByRole('switch', { name: 'Developer mode' });
+  if ((await toggle.getAttribute('aria-checked')) !== String(on)) await toggle.click();
+  await eventually(async () => assert.equal((await ok('studio_context')).body.can.developerMode, on));
+  await win.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+}
+
+/** A launch check and the exported website should agree on what a visitor can read. */
+async function publication(projectId) {
+  step('measure the second archive page and export two articles while a draft stays private');
+  const collectionId = 'news';
+  const stories = ['Workshop', 'Courtyard', 'Unannounced'];
+  await ok('studio_edit', {
+    projectId,
+    revision: (await ok('studio_context')).body.revision,
+    changes: [
+      { operation: 'update_site_brand', input: { baseUrl: 'https://coast.example' } },
+      { operation: 'collection.update', input: { collectionId, pageSize: 1, rss: true } },
+      ...stories.map((title, i) => ({
+        operation: 'entry.create',
+        input: {
+          collectionId,
+          title,
+          entryId: 'en_' + title.toLowerCase(),
+          slug: title.toLowerCase(),
+          publishedAt: '2025-03-0' + (3 - i),
+          draft: i === 2,
+          body: 'Visiting the ' + title
+        }
+      }))
+    ]
+  });
+  const pages = ['/news/', '/news/page/2/', 'en_workshop', 'en_courtyard'];
+  const check = (await ok('studio_read', { operation: 'check_launch', input: { pages } })).body;
+  assert.deepEqual(check.entries, { published: 2, drafts: ['Unannounced'] });
+  assert.equal(check.archives, 2);
+  assert.deepEqual(
+    check.layout.map((v) => [v.pageId, v.report?.documentWidth]),
+    pages.flatMap((id) => [
+      [id, 390],
+      [id, 1280]
+    ])
+  );
+  const path = join(WORK, 'publication');
+  const site = (await ok('studio_act', { projectId, operation: 'export_website', input: { path, format: 'folder' } })).body;
+  const html = (file) => readFileSync(join(path, file), 'utf8');
+  assert.match(html('news/index.html'), /Workshop/);
+  assert.match(html('news/page/2/index.html'), /Courtyard/);
+  assert.match(html('news/workshop/index.html'), /Visiting the Workshop/);
+  assert.match(html('news/courtyard/index.html'), /Visiting the Courtyard/);
+  assert.equal(html('rss/news.xml').match(/<item>/g)?.length, 2);
+  for (const file of readdirSync(path, { recursive: true })) {
+    assert.doesNotMatch(file, /unannounced/i);
+    if (/\.(html|xml|txt|json|js)$/.test(file)) assert.doesNotMatch(html(file), /unannounced|__siteoriginPreview|data-so-node=/i, file);
+  }
+  const response = await fetch(new URL('/news/page/2/', site.previewUrl));
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /Courtyard/);
+}
+
+async function componentRoundTrip(projectId, pageId, snapshot) {
+  const act = async (operation, input) => (await ok('studio_act', { projectId, operation, input })).body;
+  const edit = async (operation, input) =>
+    (
+      await ok('studio_edit', {
+        projectId,
+        revision: (await ok('studio_context')).body.revision,
+        changes: [{ operation, input }]
+      })
+    ).body;
+  const library = async () => (await ok('studio_read', { operation: 'list_saved_components' })).body.items;
+  step('create a component, place its personal library copy and undo that placement');
+  const made = await edit('component.create', { name: 'Visiting hours' });
+  const { definitionId, rootNodeId } = made.results[0].results[0];
+  await edit('node.insert', {
+    owner: { kind: 'component', id: definitionId },
+    parentId: rootNodeId,
+    primitive: 'heading',
+    text: 'Open on Saturday'
+  });
+  const saved = await act('save_component_to_library', { definitionId });
+  const card = (await library()).find((c) => c.id === saved.id);
+  assert.equal(card.name, 'Visiting hours');
+  const before = await snapshot();
+  const placed = await edit('insert_saved_component', { savedId: card.id, digest: card.digest, pageId });
+  assert.equal(placed.undo.steps, 1);
+  assert.notDeepEqual((await snapshot()).pages[pageId], before.pages[pageId]);
+  await act('undo', { revision: placed.revision });
+  assert.deepEqual(await snapshot(), before);
+  await answerChoosers(app, [{ dialog: 'message', button: 'Remove' }]);
+  const removed = await act('remove_saved_component', { id: card.id, digest: card.digest });
+  assert.equal(removed.result, 'removed');
+  assert.equal((await library()).length, 0);
+  assert.deepEqual(await snapshot(), before);
+
+  step('component files cannot overwrite existing work and imported code requires an answer from the author');
+  await developerMode(true);
+  const code = await edit('component.createCode', { name: 'Hours badge', source: '<span>Open on Saturday</span>\n' });
+  const path = join(WORK, 'hours.json');
+  const send = { definitionId: code.results[0].results[0].definitionId, path };
+  await act('export_component', send);
+  const file = readFileSync(path);
+  assert.equal((await call('studio_act', { projectId, operation: 'export_component', input: send })).isError, true);
+  assert.deepEqual(readFileSync(path), file);
+  await act('undo', { revision: code.revision });
+  const bring = () => call('studio_act', { projectId, operation: 'import_component', input: { path } });
+  await developerMode(false);
+  assert.match((await bring()).body.message, /Developer mode is off/);
+  await developerMode(true);
+  assert.match((await bring()).body.message, /chose not to go ahead/);
+  assert.deepEqual(await snapshot(), before);
+  await answerChoosers(app, [{ dialog: 'message', button: 'Import code' }]);
+  const imported = await act('import_component', { path });
+  assert.equal((await snapshot()).components[imported.definitionId].name, 'Hours badge');
+  await act('undo', { revision: imported.revision });
+  assert.deepEqual(await snapshot(), before);
+  await developerMode(false);
+}
+
+try {
+  await start();
+
+  step('Settings lets agents connect, and gives the setup');
+  await chooseMenu(app, process.platform === 'darwin' ? ['SiteOrigin Studio', 'Settings…'] : ['File', 'Settings…']);
+  await win.getByRole('dialog').locator('.settings-body').getByRole('tab').first().waitFor();
+  const toggle = win.locator('#settings-agent-access');
+  assert.equal(await toggle.getAttribute('aria-checked').then((v) => v ?? 'false'), 'false', 'off by default');
+  const file = join(WORK, 'userdata', 'agent-gateway.json');
+  const setup = JSON.parse(await win.evaluate(async () => (await window.builder.app.agentAccess()).config)).mcpServers['siteorigin-studio'];
+  const transport = new StdioClientTransport({ command: setup.command, args: setup.args, env: setup.env, stderr: 'inherit' });
+  client = new Client({ name: 'Trial agent', version: '1.0.0' });
+  await client.connect(transport);
+  const { tools } = await client.listTools();
+  assert.equal(tools.length, 8);
+  const off = await call('studio_context');
+  assert.equal(off.isError, true);
+  assert.match(off.body.message, /Let AI agents on this computer connect/);
+
+  await toggle.click();
+  await eventually(() => assert.ok(JSON.parse(readFileSync(file, 'utf8')).socket));
+  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
+
+  step('the same agent connects without being restarted, and Settings names it');
+  const welcome = await ok('studio_context');
+  assert.equal(welcome.body.project, null);
+  await win.getByTestId('agent-status').getByText('Connected: Trial agent.').waitFor();
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true });
+    // The configuration itself includes paths on the machine running this test.
+    const group = win.locator('.settings-section').filter({ has: toggle });
+    await group.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    const box = await group.boundingBox();
+    const config = await group.locator('.settings-agents-config').boundingBox();
+    await win.screenshot({ path: join(SHOTS, 'settings.png'), clip: { ...box, height: config.y - box.y - 2 } });
+  }
+  await win.keyboard.press('Escape');
+
+  step('it makes a website');
+  const found = await ok('studio_find', { query: 'make a new website' });
+  assert.equal(found.body.found[0].id, 'create_project');
+  const made = await ok('studio_act', {
+    operation: 'create_project',
+    input: { name: 'Coast', parentDir: WORK, starter: 'business' }
+  });
+  console.log(JSON.stringify(made.body).slice(0, 600));
+  const context = (await ok('studio_context')).body;
+  assert.equal(context.pages.length, 3);
+  const { projectId } = context;
+  const home = context.pages.find((p) => p.route === '/');
+
+  step('the simplest edit: one call, one Undo');
+  const read = async () => win.evaluate(async (id) => (await window.builder.project.snapshot()).state.pages[id], home.id);
+  const heroOf = (page) => Object.values(page.nodes).find((n) => n.definitionId === 'foundation.hero.split');
+  const before = heroOf(await read());
+  const readPage = async (pageId) => (await ok('studio_read', { operation: 'read_page', input: { pageId } })).body;
+  const title = win.frameLocator('.frame-box iframe').getByRole('heading', { name: before.props.heading, exact: true }).first();
+  await title.waitFor({ timeout: 120000 });
+  await win.locator('.canvas[data-frame="ready"]').waitFor();
+  await clickPreview(win, title);
+  let selection;
+  await eventually(async () => {
+    selection = (await ok('studio_context')).body;
+    assert.equal(selection.editor.selected?.target.nodeId, before.id);
+  });
+  const { target, text } = selection.editor.selected;
+  assert.equal(target.partId, 'heading');
+  assert.deepEqual(text, { heading: before.props.heading });
+  const [field] = Object.keys(text);
+  assert.deepEqual(target.owner, { kind: 'page', id: home.id });
+  step('inspect the open phone menu without leaving the page changed');
+  const controls = async (openDisclosure) =>
+    (
+      await ok('studio_read', {
+        operation: 'inspect_outline',
+        input: { pageId: home.id, viewport: 'phone', group: 'controls', openDisclosure }
+      })
+    ).body.items;
+  const menu = (await controls()).find((item) => item.role === 'disclosure' && item.name === 'Menu');
+  assert.equal(menu?.expanded, false);
+  assert.equal((await controls(menu.name)).find((item) => item.name === menu.name)?.expanded, true);
+  const opened = await ok('studio_look', { pageId: home.id, widths: [390], height: 480, openDisclosure: menu.name });
+  assert.equal(opened.images.length, 1);
+  assert.equal(opened.body.views[0].measured, undefined);
+  assert.ok(opened.body.notChecked.includes('layout measurements'));
+  save('menu.jpg', opened.images[0]);
+  assert.deepEqual(
+    (await controls()).find((item) => item.name === menu.name),
+    menu
+  );
+  assert.equal((await ok('studio_context')).body.revision, selection.revision);
+
+  const typo = await ok('studio_find', { query: 'fix a typo in the selected heading', effect: 'edit' });
+  assert.ok(typo.body.found.slice(0, 3).some((e) => e.id === 'set_text'));
+  console.log('Selected heading', JSON.stringify(target));
+  const t0 = Date.now();
+  const edit = await ok('studio_edit', {
+    projectId,
+    revision: selection.revision,
+    changes: [{ operation: 'set_text', input: { target, field, text: 'Calm rooms by the sea' } }],
+    label: 'Fix the heading'
+  });
+  console.log(`${Date.now() - t0} ms`, JSON.stringify(edit.body));
+  assert.equal(edit.body.status, 'applied');
+  assert.equal(heroOf(await read()).props.heading, 'Calm rooms by the sea');
+  await ok('studio_act', { projectId, operation: 'undo', input: { revision: edit.body.revision } });
+  assert.equal(heroOf(await read()).props.heading, before.props.heading);
+
+  step('stack the cards on phones, shown before it is decided');
+  // Give the author a pricing page with matching two-column phone and tablet overrides. From here the agent finds its own target over MCP.
+  const seeded = await win.evaluate(() => {
+    const owner = { kind: 'page', id: 'pg_pricing' };
+    return window.builder.project.apply(
+      {
+        operations: [
+          { type: 'page.create', pageId: owner.id, title: 'Pricing', route: '/pricing/' },
+          { type: 'node.insert', owner, newNodeId: 'n_prices', componentId: 'pricing.plans' },
+          ...['phone', 'tablet'].map((scope) => ({
+            type: 'node.setStyle',
+            owner,
+            nodeId: 'n_prices',
+            partId: 'grid',
+            scope,
+            property: 'columns',
+            value: 2
+          }))
+        ]
+      },
+      { label: 'Pricing page' }
+    );
+  });
+  assert.ok(seeded.ok, JSON.stringify(seeded.error));
+  const snapshot = () => win.evaluate(async () => (await window.builder.project.snapshot()).state);
+  const saved = await snapshot();
+  const pricing = (await ok('studio_context')).body.pages.find((p) => p.route === '/pricing/');
+  const foundStyles = await ok('studio_find', { query: 'stack the cards on phones' });
+  assert.ok(foundStyles.body.found.slice(0, 3).some((op) => op.id === 'style_element'));
+  const contracts = await ok('studio_describe', {
+    operations: ['read_page', 'inspect_element', 'find_references', 'inspect_styles', 'style_element']
+  });
+  assert.equal(contracts.body.operations.length, 5);
+  const page = await readPage(pricing.id);
+  const grid = page.sections.find((s) => s.componentId === 'pricing.plans');
+  const placement = { owner: page.owner, nodeId: grid.id };
+  const inspected = (await ok('studio_read', { operation: 'inspect_element', input: placement })).body;
+  const parts = inspected.component.parts;
+  const partId = Object.keys(parts).find((id) => parts[id].styleControls.includes('columns'));
+  assert.equal(partId, 'grid');
+  const change = {
+    operation: 'style_element',
+    input: { target: { ...placement, partId }, scope: 'phone', styles: [{ property: 'columns', value: 1 }] }
+  };
+  const uses = await ok('studio_read', { operation: 'find_references', input: { definitionId: inspected.node.definitionId } });
+  assert.deepEqual(uses.body.usedOn, { totalPages: 1, pageIds: [pricing.id] });
+  assert.deepEqual(
+    uses.body.references.map((r) => r.target),
+    [placement]
+  );
+  const trace = async (proposal) =>
+    (
+      await ok('studio_read', {
+        operation: 'inspect_styles',
+        proposal,
+        input: { target: change.input.target, width: 390, properties: ['columns'] }
+      })
+    ).body;
+  const original = await trace();
+  assert.deepEqual(original.styles.columns.winning, [{ source: 'placement', property: 'columns', scope: 'phone', value: 2 }]);
+  const proposed = await ok('studio_edit', {
+    projectId,
+    revision: inspected.revision,
+    changes: [change],
+    mode: 'preview',
+    onlyPages: [pricing.id]
+  });
+  console.log(JSON.stringify(proposed.body));
+  const { proposal, proposalVersion } = proposed.body;
+  assert.equal(proposed.body.saved, false);
+  assert.deepEqual(proposed.body.affected.pages, [`Pricing (${pricing.id})`]);
+  const proposedStyle = await trace(proposal);
+  assert.equal(proposedStyle.proposalVersion, proposalVersion);
+  assert.deepEqual(proposedStyle.styles.columns.winning, [{ source: 'placement', property: 'columns', scope: 'phone', value: 1 }]);
+  assert.deepEqual(await trace(), original);
+  let look;
+  await eventually(
+    async () => {
+      look = await call('studio_look', { pageId: pricing.id, proposal, compare: true, widths: [390, 1280, 1440] });
+      assert.ok(!look.isError && look.images.length, JSON.stringify(look.body));
+    },
+    120_000,
+    1000
+  );
+  console.log(JSON.stringify(look.body));
+  look.images.forEach((image, i) => save(`look-${i}.jpg`, image));
+  assert.equal(look.body.views[0].compared.changed, true, 'the phone changed');
+  const delta = look.body.views[0].compared;
+  assert.ok(delta.changedPixels > 0 && delta.changedArea.y > 0 && delta.changedArea.y < 450, JSON.stringify(delta));
+  assert.equal(look.body.views[1].compared, 'identical', 'the desktop did not');
+  assert.equal(look.body.views[2].compared, 'identical', 'the wide desktop did not');
+  assert.equal(look.body.views[0].measured.report.documentWidth, 390);
+  assert.equal(look.body.comparedWithRevision, inspected.revision);
+  const card = Object.keys(parts).find((id) => parts[id].repeatsPerItemOf === 'plans');
+  const boxes = await ok('studio_read', {
+    operation: 'inspect_layout',
+    proposal,
+    input: { pageId: pricing.id, viewport: 'phone', refs: [{ ...placement, partId: card }] }
+  });
+  const cards = boxes.body.report.targets[0].elements.map(({ box }) => box);
+  console.log('Card positions', JSON.stringify(cards));
+  assert.equal(cards.length, 3);
+  for (const [i, box] of cards.entries()) {
+    assert.equal(box.x, cards[0].x);
+    assert.equal(box.width, cards[0].width);
+    assert.ok(box.width > 0 && box.height > 0 && box.x >= 0 && box.x + box.width <= 390);
+    if (i) assert.ok(box.y >= cards[i - 1].y + cards[i - 1].height);
+  }
+  for (const width of [767, 768]) {
+    const input = { pageId: pricing.id, viewport: width, refs: [{ ...placement, partId: card }, change.input.target], computed: true };
+    const savedLayout = await ok('studio_read', { operation: 'inspect_layout', input });
+    const measured = await ok('studio_read', { operation: 'inspect_layout', proposal, input });
+    const columns = (layout) => {
+      const { computed } = layout.body.report.targets[1].elements[0];
+      assert.equal(computed.display, 'grid');
+      return computed.gridTemplateColumns.split(' ');
+    };
+    assert.equal(columns(savedLayout).length, 2);
+    assert.equal(columns(measured).length, width === 767 ? 1 : 2);
+    const before = savedLayout.body.report.targets[0].elements.map(({ box }) => box);
+    assert.equal(new Set(before.map((box) => box.x)).size, 2, JSON.stringify(before));
+    if (width === 768)
+      assert.deepEqual(
+        measured.body.report.targets[0].elements.map(({ box }) => box),
+        before
+      );
+    assert.equal(measured.body.width, width);
+    assert.equal(measured.body.viewport, width === 767 ? 'phone' : 'tablet');
+    assert.equal(measured.body.report.documentWidth, width);
+    const positions = measured.body.report.targets[0].elements.map(({ box }) => box.x);
+    assert.equal(positions.length, 3);
+    assert.equal(new Set(positions).size === 1, width === 767, JSON.stringify(positions));
+  }
+  step('use the wireframe to find a plan, then crop its exact pixels from the proposed page');
+  const photo = { pageId: pricing.id, proposal, widths: [390], measure: false };
+  const drawing = await ok('studio_look', { ...photo, view: 'wireframe', compare: true, height: 'full' });
+  console.log('Wireframe', JSON.stringify(drawing.body));
+  drawing.images.forEach((image, i) => save(`wireframe-${i}.png`, image));
+  assert.equal(drawing.images[0].mimeType, 'image/png');
+  assert.equal(drawing.body.views[0].compared.changed, true);
+  const secondPlan = inspected.node.props.plans[1].id;
+  const isSecondPlan = (label) => label.target.partId === card && label.target.itemId === secondPlan;
+  const label = drawing.body.legend.find(isSecondPlan);
+  assert.ok(label, JSON.stringify(drawing.body.legend));
+  assert.ok(drawing.body.views[0].picture.numbers.includes(label.number));
+  const annotated = await ok('studio_look', { ...photo, view: 'annotated', height: 'full' });
+  save('annotated.jpg', annotated.images[0]);
+  const plainDrawing = await ok('studio_look', { ...photo, view: 'wireframe', labels: false, height: 'full' });
+  save('layout.png', plainDrawing.images[0]);
+  assert.equal(plainDrawing.body.legend, undefined);
+  assert.notEqual(plainDrawing.images[0].data, drawing.images[0].data);
+  assert.deepEqual(annotated.body.legend.find(isSecondPlan)?.target, label.target);
+  const crop = await ok('studio_look', { ...photo, target: label.target, compare: true });
+  save('card.jpg', crop.images[0]);
+  const { bounds, matches } = crop.body.views[0].picture;
+  assert.equal(matches, 1);
+  assert.equal(crop.body.views[0].compared.changed, true);
+  for (const key of ['x', 'y', 'width', 'height']) assert.ok(Math.abs(cards[1][key] - bounds[key]) <= 2, JSON.stringify({ bounds, cards }));
+  const byArea = await ok('studio_look', { ...photo, area: bounds });
+  assert.equal(byArea.images[0].data, crop.images[0].data, 'a rectangle and its named card give the same pixels');
+  const gridShot = await ok('studio_look', { ...photo, target: { ...placement, partId: card }, padding: 30 });
+  assert.equal(gridShot.body.views[0].picture.matches, 3);
+  assert.equal(gridShot.body.views[0].picture.clipped, true);
+  assert.equal(gridShot.body.views[0].picture.bounds.width, 390);
+  assert.equal((await call('studio_look', { ...photo, target: { ...label.target, itemId: 'missing' } })).isError, true);
+  assert.deepEqual(await snapshot(), saved, 'the whole project is untouched');
+  const applied = await ok('studio_finish', { proposal, proposalVersion, action: 'apply' });
+  assert.equal(applied.body.status, 'applied');
+  const after = await snapshot();
+  assert.notDeepEqual(after.pages[pricing.id], saved.pages[pricing.id]);
+  assert.deepEqual({ ...after.pages, [pricing.id]: saved.pages[pricing.id] }, saved.pages);
+  assert.deepEqual(after.components, saved.components);
+
+  step('one price in a repeated list can change independently of the other two');
+  const { plans } = inspected.node.props;
+  const pricePart = Object.keys(parts).find((id) => parts[id].repeatsPerItemOf === 'plans' && parts[id].label === 'Price');
+  const priceMark = annotated.body.legend.find(({ target }) => target.partId === pricePart && target.itemId === plans[1].id);
+  assert.equal(priceMark.label, 'Price');
+  const priceTarget = priceMark.target;
+  assert.deepEqual(priceTarget, { ...placement, partId: pricePart, itemId: plans[1].id });
+  const priceLayout = await ok('studio_read', {
+    operation: 'inspect_layout',
+    input: { pageId: pricing.id, refs: [priceTarget], viewport: 390 }
+  });
+  assert.deepEqual(priceLayout.body.report.targets[0].ref, priceTarget);
+  assert.equal(priceLayout.body.report.targets[0].elements.length, 1);
+  const priceStyle = await ok('studio_read', {
+    operation: 'inspect_styles',
+    input: { target: priceTarget, properties: ['color'], width: 390 }
+  });
+  assert.deepEqual(priceStyle.body.target, priceTarget);
+  const reveal = await ok('studio_act', { projectId, operation: 'show_in_editor', input: { target: priceTarget } });
+  assert.deepEqual(reveal.body.shows.selected.target, priceTarget);
+  const selected = (await ok('studio_context')).body.editor.selected;
+  assert.deepEqual(selected.target, priceTarget);
+  assert.equal(selected.text['plans.price'], plans[1].price, JSON.stringify(selected));
+  const price = await ok('studio_edit', {
+    projectId,
+    revision: applied.body.revision,
+    changes: [{ operation: 'set_text', input: { target: priceTarget, field: 'plans.price', text: '$790' } }],
+    mode: 'preview'
+  });
+  const rechecked = await ok('studio_read', { operation: 'inspect_element', input: placement, proposal: price.body.proposal });
+  assert.deepEqual(
+    rechecked.body.node.props.plans,
+    plans.map((item, i) => (i === 1 ? { ...item, price: '$790' } : item))
+  );
+  const priceLook = await ok('studio_look', {
+    target: priceTarget,
+    padding: 12,
+    proposal: price.body.proposal,
+    compare: true,
+    widths: [390],
+    measure: false
+  });
+  assert.equal(priceLook.images.length, 2);
+  assert.equal(priceLook.body.views[0].compared.changed, true);
+  const neighbour = annotated.body.legend.find(({ target }) => target.partId === pricePart && target.itemId === plans[0].id);
+  const kept = await ok('studio_look', {
+    target: neighbour.target,
+    padding: 12,
+    proposal: price.body.proposal,
+    compare: true,
+    widths: [390],
+    measure: false
+  });
+  assert.equal(kept.body.views[0].compared, 'identical');
+  await ok('studio_finish', { proposal: price.body.proposal, proposalVersion: price.body.proposalVersion, action: 'discard' });
+
+  step('see both palettes while the website still has only one');
+  const palettes = await ok('studio_edit', {
+    projectId,
+    revision: applied.body.revision,
+    changes: [{ operation: 'token.setColorScheme', input: { mode: 'system' } }],
+    mode: 'preview'
+  });
+  const capture = async (scheme) => {
+    const shot = await ok('studio_look', { proposal: palettes.body.proposal, scheme, pageId: pricing.id, widths: [390] });
+    const view = shot.body.views[0];
+    assert.equal(view.scheme, scheme);
+    assert.equal(view.measured.scheme, scheme, JSON.stringify(view));
+    assert.equal(view.measured.report.documentWidth, 390);
+    save(`pricing-${scheme}.jpg`, shot.images[0]);
+    return shot.images[0].data;
+  };
+  assert.notEqual(await capture('dark'), await capture('light'));
+  await ok('studio_finish', { proposal: palettes.body.proposal, proposalVersion: palettes.body.proposalVersion, action: 'discard' });
+  assert.deepEqual(await snapshot(), after, 'the price and palette previews did not change the site');
+
+  step('the author changes the same heading meanwhile, and keeps their words');
+  const second = await ok('studio_edit', {
+    projectId,
+    revision: applied.body.revision,
+    changes: [{ operation: 'set_text', input: { target, field: 'heading', text: 'The agent’s words' } }],
+    mode: 'preview'
+  });
+  await win.evaluate(
+    ([id, nodeId]) =>
+      window.builder.project.apply(
+        { operations: [{ type: 'instance.setProp', owner: { kind: 'page', id }, nodeId, prop: 'heading', value: 'The author’s words' }] },
+        { label: 'Edit heading' }
+      ),
+    [home.id, before.id]
+  );
+  const conflict = await call('studio_finish', {
+    proposal: second.body.proposal,
+    proposalVersion: second.body.proposalVersion,
+    action: 'apply'
+  });
+  assert.equal(conflict.body.status, 'conflict', JSON.stringify(conflict.body));
+  assert.equal(heroOf(await read()).props.heading, 'The author’s words');
+
+  step('content every page shares says so first');
+  const overview = (await ok('studio_read', { operation: 'read_project' })).body;
+  const [shared] = overview.shell.footer;
+  assert.ok(shared.props.tagline !== undefined);
+  const footerEdit = {
+    projectId,
+    revision: (await ok('studio_context')).body.revision,
+    changes: [
+      {
+        operation: 'set_text',
+        input: {
+          target: { owner: { kind: 'shell', id: 'footer' }, nodeId: shared.id },
+          field: 'tagline',
+          text: 'Quiet rooms.'
+        }
+      }
+    ],
+    mode: 'preview'
+  };
+  const bounded = await call('studio_edit', { ...footerEdit, onlyPages: [target.owner.id] });
+  assert.equal(bounded.isError, true);
+  assert.match(bounded.body.message, /header and footer/);
+  assert.equal((await ok('studio_context')).body.revision, footerEdit.revision);
+  const footer = await ok('studio_edit', footerEdit);
+  assert.equal(footer.body.affected.pages, 'All 4 pages');
+  await ok('studio_finish', { proposal: footer.body.proposal, proposalVersion: footer.body.proposalVersion, action: 'discard' });
+
+  step('a change on the project itself, a reach into the editor, and a check before launch');
+  const post = await ok('studio_edit', {
+    projectId,
+    revision: (await ok('studio_context')).body.revision,
+    changes: [{ operation: 'define_collection', input: { action: 'create', collectionId: 'news', name: 'News' } }]
+  });
+  assert.equal(post.body.status, 'applied', JSON.stringify(post.body));
+  assert.ok(await win.evaluate(async () => !!(await window.builder.project.snapshot()).state.collections.news), 'the collection is there');
+  step('one retry key creates one news item and the author can undo it once');
+  const create = {
+    projectId,
+    revision: post.body.revision,
+    changes: [{ operation: 'entry.create', input: { collectionId: 'news', title: 'Open day' } }],
+    key: 'open-day',
+    label: 'Add the open day'
+  };
+  const draft = await ok('studio_edit', { ...create, key: 'preview-open-day', mode: 'preview' });
+  const entryList = { operation: 'list_collection_entries', input: { collectionId: 'news' } };
+  const held = await ok('studio_read', { ...entryList, proposal: draft.body.proposal });
+  assert.match(JSON.stringify(held.body), /Open day/);
+  assert.doesNotMatch(JSON.stringify((await ok('studio_read', entryList)).body), /Open day/);
+  step('see the new draft and its index before anything lands');
+  const entryId = held.body.entries[0].entryId;
+  const newPost = await ok('studio_look', { pageId: entryId, proposal: draft.body.proposal, widths: [390], compare: true });
+  assert.equal(newPost.body.page.id, entryId);
+  assert.equal(newPost.body.page.title, 'Open day');
+  assert.equal(newPost.images.length, 1);
+  assert.match(newPost.body.views[0].compared.unavailable, /new/);
+  assert.equal(newPost.body.views[0].measured.report?.documentWidth, 390, JSON.stringify(newPost.body));
+  const entryLayout = await ok('studio_read', {
+    operation: 'inspect_layout',
+    proposal: draft.body.proposal,
+    input: { pageId: entryId, viewport: 512 }
+  });
+  assert.equal(entryLayout.body.report.documentWidth, 512);
+  const news = await ok('studio_look', { pageId: '/news/', proposal: draft.body.proposal, widths: [390] });
+  assert.equal(news.body.page.kind, 'archive');
+  assert.equal(news.body.views[0].measured.report?.documentWidth, 390, JSON.stringify(news.body));
+  const layout = await ok('studio_read', {
+    operation: 'inspect_layout',
+    input: { pageId: '/news/', viewport: 'phone' },
+    proposal: draft.body.proposal
+  });
+  assert.equal(layout.body.report?.documentWidth, 390, JSON.stringify(layout.body));
+  assert.doesNotMatch(JSON.stringify(layout.body), /__component/);
+  await ok('studio_finish', { proposal: draft.body.proposal, proposalVersion: draft.body.proposalVersion, action: 'discard' });
+  assert.equal(Object.keys((await snapshot()).collections.news.entries).length, 0);
+  const [created, retried] = await Promise.all([ok('studio_edit', create), ok('studio_edit', create)]);
+  assert.equal(created.body.status, 'applied');
+  assert.equal(retried.body.revision, created.body.revision);
+  assert.ok(retried.body.repeated || created.body.repeated);
+  assert.equal(Object.keys((await snapshot()).collections.news.entries).length, 1);
+  const history = (await ok('studio_read', { operation: 'list_history', input: { limit: 1 } })).body;
+  assert.equal(history.steps[0].by, 'ai');
+  assert.equal(history.steps[0].label, create.label);
+  await ok('studio_act', { projectId, operation: 'undo', input: { revision: history.revision } });
+  assert.equal(Object.keys((await snapshot()).collections.news.entries).length, 0);
+  const about = context.pages.find((p) => p.route === '/about/');
+  await ok('studio_act', { projectId, operation: 'show_in_editor', input: { pageId: about.id } });
+  await eventually(async () => assert.equal((await ok('studio_context')).body.editor.page.id, about.id));
+  step('the agent hands the selected heading back to the author');
+  const handoff = await ok('studio_act', { projectId, operation: 'show_in_editor', input: { target, viewport: 'phone' } });
+  assert.equal(handoff.body.shows.page.id, home.id);
+  assert.equal(handoff.body.shows.width, 390);
+  assert.equal(handoff.body.shows.panel, 'inspector');
+  assert.deepEqual(handoff.body.shows.selected.target, target);
+  await eventually(async () => {
+    const shown = (await ok('studio_context')).body.editor.selected;
+    assert.deepEqual(shown.target, target);
+    assert.equal(shown.text.heading, 'The author’s words');
+  });
+  step('hand the same selection to the built-in assistant without sending a message');
+  const messages = () => win.evaluate(async () => (await window.builder.ai.conversations()).active.messages);
+  const chatBefore = await messages();
+  const inChat = await ok('studio_act', { projectId, operation: 'show_in_editor', input: { target, panel: 'assistant' } });
+  assert.equal(inChat.body.shows.panel, 'assistant');
+  assert.deepEqual(inChat.body.shows.selected.target, target);
+  await eventually(async () => {
+    assert.equal(await win.locator('.rail-right [data-rail="ai"]').getAttribute('aria-pressed'), 'true');
+    assert.equal((await ok('studio_context')).body.editor.panel, 'assistant');
+  });
+  assert.deepEqual(await messages(), chatBefore);
+  assert.equal(inChat.body.revision, handoff.body.revision);
+  step('consult Studio One for one draft and preview it without touching the conversation or site');
+  const beforeDraft = await snapshot();
+  await localDraft(projectId, target);
+  assert.deepEqual(await snapshot(), beforeDraft);
+  assert.deepEqual(await messages(), chatBefore);
+  step('see a library image by ID without its file path or metadata');
+  const path = join(WORK, 'courtyard.png');
+  await sharp({ create: { width: 1600, height: 800, channels: 4, background: { r: 15, g: 104, b: 115, alpha: 0.5 } } })
+    .withMetadata()
+    .png()
+    .toFile(path);
+  const imported = await ok('studio_act', { projectId, operation: 'import_files', input: { paths: [path] }, key: 'import-courtyard' });
+  const files = await ok('studio_read', { operation: 'search_assets', input: { query: 'courtyard' } });
+  assert.equal(files.body.assets.length, 1, JSON.stringify(imported.body));
+  const { assetId } = files.body.assets[0];
+  const record = (await snapshot()).assets.assets[assetId];
+  assert.ok(record.variants.length > 0 && !record.copiesPending, 'an agent can use the completed web copies immediately');
+  const picture = await ok('studio_read', { operation: 'view_asset', input: { assetId } });
+  assert.equal(picture.images.length, 1);
+  assert.equal(picture.images[0].mimeType, 'image/png');
+  const meta = await sharp(Buffer.from(picture.images[0].data, 'base64')).metadata();
+  assert.deepEqual([meta.width, meta.height, meta.hasAlpha], [1024, 512, true]);
+  assert.ok(!meta.exif && !meta.icc && !meta.xmp);
+  assert.ok(!JSON.stringify(picture.body).includes(WORK));
+  const launchCheck = await ok('studio_read', { operation: 'check_launch' });
+  assert.equal(launchCheck.body.published, false);
+  assert.equal(launchCheck.body.revision, imported.body.revision);
+  assert.equal(launchCheck.body.stale, undefined);
+  assert.equal(launchCheck.body.project.profile, 'project');
+  const dest = join(WORK, 'site.zip');
+  const zip = (await ok('studio_act', { projectId, operation: 'export_website', input: { path: dest, format: 'zip' } })).body;
+  assert.ok(existsSync(dest), JSON.stringify(zip));
+  await publication(projectId);
+
+  step('Studio asks the author itself before anything is deleted for good');
+  await ok('studio_act', { projectId, operation: 'save_version', input: { name: 'Before launch' } });
+  const versions = () => win.evaluate(async () => (await window.builder.project.snapshot()).versions.list);
+  const [version] = await versions();
+  const remove = () => call('studio_act', { projectId, operation: 'delete_version', input: { id: version.id } });
+  assert.match((await remove()).body.message, /chose not to go ahead/, 'closing the question is a no');
+  assert.ok((await versions()).some((v) => v.id === version.id));
+  await answerChoosers(app, [{ dialog: 'message', button: 'Delete' }]);
+  const removed = await remove();
+  assert.equal(removed.body.status, 'done', JSON.stringify(removed.body));
+  assert.ok(!(await versions()).some((v) => v.id === version.id));
+  const questions = (await choosersShown(app)).filter((q) => q.message === 'Delete the saved version “Before launch”?');
+  assert.deepEqual(
+    questions.map((q) => q.outcome),
+    ['unanswered', 'chosen']
+  );
+  assert.match(questions[0].detail, /An AI agent connected/);
+  await componentRoundTrip(projectId, pricing.id, snapshot);
+
+  step('the app is closed and opened again under the agent');
+  await app.close();
+  const left = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual([left.allowed, left.socket, left.token], [true, null, null], 'nothing is left to connect to');
+  const closed = await call('studio_context');
+  assert.equal(closed.isError, true);
+  assert.match(closed.body.message, /isn’t running/);
+  await start();
+  await eventually(async () => assert.equal((await ok('studio_context')).body.project, null), 30_000);
+
+  step('reopening the same folder does not authorize writes from an old context');
+  await ok('studio_act', { operation: 'open_project', input: { path: context.project.folder } });
+  const reopened = (await ok('studio_context')).body;
+  assert.notEqual(reopened.projectId, projectId);
+  const stale = await call('studio_edit', { projectId, revision: reopened.revision, changes: [change] });
+  assert.equal(stale.isError, true);
+  assert.equal(stale.body.changed, false);
+  assert.equal((await ok('studio_context')).body.revision, reopened.revision);
+
+  step('turned off, agents are disconnected at once');
+  await win.evaluate(() => window.builder.app.setSettings({ agentAccess: false }));
+  const barred = await call('studio_context');
+  assert.match(barred.body.message, /Let AI agents on this computer connect/);
+  passed = true;
+  console.log('\nagent gateway: OK');
+} finally {
+  await client?.close().catch(() => undefined);
+  await app?.close().catch(() => undefined);
+  if (passed) cleanup();
+}
