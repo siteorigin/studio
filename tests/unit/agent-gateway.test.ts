@@ -819,6 +819,50 @@ describe('acting beyond an edit', () => {
     expect(r.requests).toEqual([]);
   });
 
+  it('samples article and archive layouts and names the addresses a launch check left out', async () => {
+    const r = await rig();
+    const collectionId = 'notes';
+    const made = await r.call('studio_edit', {
+      changes: [
+        { operation: 'collection.create', input: { collectionId, name: 'Notes', kind: 'editorial', pageSize: 1 } },
+        ...['first', 'second', 'secret'].map((slug) => ({
+          operation: 'entry.create',
+          input: { collectionId, entryId: 'en_' + slug, title: slug, slug, draft: slug === 'secret' }
+        }))
+      ]
+    });
+    expect(made.body.status, JSON.stringify(made.body)).toBe('applied');
+    const check = async (pages?: string[]) =>
+      (await r.call('studio_read', { operation: 'check_launch', input: pages ? { pages } : {} })).body;
+    const sample = await check();
+    expect(sample).toMatchObject({ published: false, pages: { published: 3 }, entries: { published: 2, drafts: ['secret'] }, archives: 2 });
+    const layout = sample.layout as Array<{ pageId: string; report: unknown }>;
+    expect(layout).toHaveLength(12);
+    expect(layout.every((v) => !!v.report)).toBe(true);
+    const ids = new Set(layout.map((v) => v.pageId));
+    expect(ids.has('en_secret')).toBe(false);
+    expect(ids.has('/notes/')).toBe(true);
+    expect(ids.has('en_first') || ids.has('en_second')).toBe(true);
+    for (const [id, route] of [
+      ['en_first', '/notes/first/'],
+      ['en_second', '/notes/second/'],
+      ['/notes/page/2/', '/notes/page/2/']
+    ]) {
+      if (!ids.has(id)) expect(JSON.stringify(sample.notChecked)).toContain(route);
+    }
+    const chosen = await check(['/notes/page/2', 'en_first', '/notes/first/']);
+    expect(chosen.layout).toMatchObject([
+      { pageId: '/notes/page/2/', viewport: 'phone', report: { issues: [] } },
+      { pageId: '/notes/page/2/', viewport: 'desktop', report: { issues: [] } },
+      { pageId: 'en_first', viewport: 'phone', report: { issues: [] } },
+      { pageId: 'en_first', viewport: 'desktop', report: { issues: [] } }
+    ]);
+    expect(JSON.stringify(chosen.notChecked)).toContain('/notes/second/');
+    expect(await check(['/notes/secret/'])).toMatchObject({ status: 'refused', published: false });
+    expect(await check(['/notes/page/3/'])).toMatchObject({ status: 'refused', published: false });
+    expect(r.requests).toEqual([]);
+  });
+
   it('reports a refusal as one', async () => {
     const r = await rig({ answers: { 'project:saveVersion': () => ({ ok: false, message: 'The disk is full.' }) } });
     expect(await r.call('studio_act', { operation: 'save_version', input: { name: 'v' } })).toMatchObject({

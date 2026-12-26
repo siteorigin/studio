@@ -4,7 +4,7 @@ import { TARGET } from './surface';
 import { libraryImage } from '@agent/asset-tools';
 import { TOOL_ARGS } from '@agent/tool-args';
 import { selectionOf } from './agent-tools';
-import { auditSummary, layoutSummary } from './reports';
+import { auditSummary, launchTargets, layoutSummary } from './reports';
 import { selectedNow } from './targets';
 import type { Entry } from './catalogue';
 import type { Gateway, Reply } from './gateway';
@@ -192,29 +192,28 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
     id: 'check_launch',
     title: 'Check the site before launch',
     summary:
-      'Check the saved project and code, audit SEO, report the last export’s speed measurements and inspect pages at phone and desktop widths. Publishes nothing. Pass the revision as checked to publish_website or push_to_git.',
+      'Check the saved project and code, audit SEO, report the last export’s speed measurements and inspect pages, entries and archives at phone and desktop widths. Publishes nothing. Pass the revision as checked to publish_website or push_to_git.',
     effect: 'read',
     area: 'check',
     keywords: ['launch', 'ready', 'publish', 'prepare', 'go', 'live', 'audit'],
     related: ['publish_website', 'validate_project', 'export_website'],
     schema: z
-      .object({ pages: z.array(z.string()).max(12).optional().describe('Pages to measure. Left out: the first 6 published ones.') })
+      .object({
+        pages: z
+          .array(z.string().min(1))
+          .max(12)
+          .optional()
+          .describe(
+            'Page IDs, entry IDs or public addresses, including archive pages. By default Studio samples up to 6 published pages, entries and archives in total.'
+          )
+      })
       .strict(),
     run: async (c, i) => {
       const { session } = c.open();
       const { revision, state } = session;
-      const published = state.site.pageOrder.map((id) => state.pages[id]).filter((p) => !p.draft);
-      const chosen = [...new Set(i.pages ?? published.slice(0, 6).map((p) => p.id))];
-      const missing = chosen.filter((id) => !Object.hasOwn(state.pages, id));
-      if (missing.length)
-        return {
-          isError: true,
-          body: {
-            status: 'refused',
-            message: `Unknown page IDs: ${missing.join(', ')}. Read studio_context for the page IDs.`,
-            published: false
-          }
-        };
+      const targets = launchTargets(state, i.pages);
+      if ('error' in targets) return { isError: true, body: { status: 'refused', message: targets.error, published: false } };
+      const { chosen } = targets;
       const part = async (operation: string, input: Record<string, unknown> = {}) =>
         auditSummary(operation, input, (await c.readTool(operation, input)).body);
       const [project, seo, speed] = [
@@ -229,11 +228,7 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
           const { revision: _r, projectId: _project, ...found } = (await c.readTool('inspect_layout', { pageId, viewport })).body;
           layout.push(layoutSummary({ pageId, viewport, ...found }, Math.floor(11000 / (chosen.length * 2))));
         }
-      const unmeasured = published.filter((p) => !chosen.includes(p.id)).map((p) => p.title);
-      const drafts = Object.values(state.pages).filter((p) => p.draft);
       const moved = session.revision !== revision;
-      const someNames = (names: string[]) => names.slice(0, 6).map((name) => name.slice(0, 80));
-      const rest = Math.max(0, unmeasured.length - 6);
       return {
         body: {
           revision,
@@ -241,11 +236,7 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
           ...(moved
             ? { stale: `The project changed to revision ${session.revision} while this ran. Run it again before publishing.` }
             : {}),
-          pages: {
-            published: published.length,
-            drafts: someNames(drafts.map((p) => p.title)),
-            ...(drafts.length > 6 ? { moreDrafts: drafts.length - 6 } : {})
-          },
+          ...targets.counts,
           project,
           seo,
           speed,
@@ -255,9 +246,7 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
             ...(project.error ? ['project validation'] : []),
             ...(seo.error ? ['SEO'] : []),
             ...layout.filter((v) => v.error || v.status === 'refused' || !v.report).map((v) => `the ${v.viewport} layout of ${v.pageId}`),
-            ...(unmeasured.length
-              ? [`the layout of ${someNames(unmeasured).join(', ')}${rest ? ' and ' + rest + ' more pages' : ''}`]
-              : []),
+            ...targets.notChecked,
             'whether what the words say is true',
             'real devices and other browsers',
             'the live website'
