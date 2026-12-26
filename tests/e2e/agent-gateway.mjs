@@ -79,6 +79,14 @@ async function localDraft(projectId, target) {
     assert.ok(proposal);
     const page = await ok('studio_read', { operation: 'read_page', input: { pageId: target.owner.id }, proposal });
     assert.ok(JSON.stringify(page.body).includes(text));
+    const inputOutline = { pageId: target.owner.id, viewport: 'phone', group: 'headings' };
+    const outline = await ok('studio_read', { operation: 'inspect_outline', input: inputOutline, proposal });
+    assert.equal(outline.images.length, 0);
+    const heading = outline.body.items.find((item) => item.name === text);
+    assert.deepEqual(heading.target, target);
+    assert.equal(heading.level, 1);
+    const detail = await ok('studio_look', { proposal, pageId: target.owner.id, widths: [390], target: heading.target, measure: false });
+    assert.deepEqual(detail.body.views[0].picture.bounds, heading.area);
     await ok('studio_finish', { proposal, proposalVersion, action: 'discard' });
   } finally {
     await app.evaluate(() => globalThis.releaseTestStudent());

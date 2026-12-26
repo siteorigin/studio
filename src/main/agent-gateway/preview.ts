@@ -18,7 +18,7 @@ import type { CallContext, Proposal } from './work';
 
 type Page = { error: string } | { url: string; inspect(width: number, options?: InspectLayoutOptions): Promise<unknown> };
 
-async function withPage<T>(
+export async function withPage<T>(
   { studio, signal, opening }: CallContext,
   state: ProjectState,
   pageId: string,

@@ -75,6 +75,7 @@ const studio: Studio = {
   imageCopy: modelCopyOfLibraryImage,
   previewScheme: () => inspectionScheme(undefined),
   shoot: (url, width, signal, scheme, frame) => reviewShooter.shoot(url, width, signal, { mounts: true, scheme, frame }),
+  outline: reviewShooter.outline,
   webPages: (signal) => createWebPageHost(signal, { parser: webPageParser }),
   inspectWebsite: (url, signal) => websiteInspector.inspect(url, { signal, picture: true }),
   editor: (settings, signal) => controlPreview(settings, controller.openingKey ?? '', signal),
