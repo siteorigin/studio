@@ -218,50 +218,68 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
       })
       .strict(),
     run: async (c, i) => {
+      await c.studio.copiesMade();
+      c.ctx.signal.throwIfAborted();
       const { session } = c.open();
       const { revision, state } = session;
       const targets = launchTargets(state, i.pages);
       if ('error' in targets) return { isError: true, body: { status: 'refused', message: targets.error, published: false } };
       const { chosen } = targets;
-      const part = async (operation: string, input: Record<string, unknown> = {}) =>
-        auditSummary(operation, input, (await c.readTool(operation, input)).body);
-      const [project, seo, speed] = [
-        await part('validate_project', { profile: 'project' }),
-        await part('audit_seo'),
-        await part('audit_performance')
-      ];
-      const layout: Array<Record<string, unknown>> = [];
-      for (const pageId of chosen)
-        for (const viewport of ['phone', 'desktop']) {
-          c.ctx.signal.throwIfAborted();
-          const { revision: _r, projectId: _project, ...found } = (await c.readTool('inspect_layout', { pageId, viewport })).body;
-          layout.push(layoutSummary({ pageId, viewport, ...found }, Math.floor(11000 / (chosen.length * 2))));
-        }
-      const moved = session.revision !== revision;
-      return {
-        body: {
-          revision,
-          published: false,
-          ...(moved
-            ? { stale: `The project changed to revision ${session.revision} while this ran. Run it again before publishing.` }
-            : {}),
-          ...targets.counts,
-          project,
-          seo,
-          speed,
-          layout,
-          notChecked: [
-            ...(speed.status === 'not_measured' || speed.stale || speed.error ? ['current speed (export_website measures it)'] : []),
-            ...(project.error ? ['project validation'] : []),
-            ...(seo.error ? ['SEO'] : []),
-            ...layout.filter((v) => v.error || v.status === 'refused' || !v.report).map((v) => `the ${v.viewport} layout of ${v.pageId}`),
-            ...targets.notChecked,
-            'whether what the words say is true',
-            'real devices and other browsers',
-            'the live website'
-          ]
-        }
+      // Never combine measurements from different revisions into one launch report.
+      const read = async (operation: string, input: Record<string, unknown>) => {
+        const result = await c.readTool(operation, input);
+        if (session.revision !== revision) throw new Error('The project changed during the launch check.');
+        return result.body;
       };
+      try {
+        const part = async (operation: string, input: Record<string, unknown> = {}) =>
+          auditSummary(operation, input, await read(operation, input));
+        const [project, seo, speed] = [
+          await part('validate_project', { profile: 'project' }),
+          await part('audit_seo'),
+          await part('audit_performance')
+        ];
+        const layout: Array<Record<string, unknown>> = [];
+        for (const pageId of chosen)
+          for (const viewport of ['phone', 'desktop']) {
+            c.ctx.signal.throwIfAborted();
+            const { revision: _r, projectId: _project, ...found } = await read('inspect_layout', { pageId, viewport });
+            layout.push(layoutSummary({ pageId, viewport, ...found }, Math.floor(11000 / (chosen.length * 2))));
+          }
+        return {
+          body: {
+            revision,
+            published: false,
+            ...targets.counts,
+            project,
+            seo,
+            speed,
+            layout,
+            notChecked: [
+              ...(speed.status === 'not_measured' || speed.stale || speed.error ? ['current speed (export_website measures it)'] : []),
+              ...(project.error ? ['project validation'] : []),
+              ...(seo.error ? ['SEO'] : []),
+              ...layout.filter((v) => v.error || v.status === 'refused' || !v.report).map((v) => `the ${v.viewport} layout of ${v.pageId}`),
+              ...targets.notChecked,
+              'whether what the words say is true',
+              'real devices and other browsers',
+              'the live website'
+            ]
+          }
+        };
+      } catch (err) {
+        if (c.ctx.signal.aborted || c.ctx.opening !== c.studio.opening() || session.revision === revision) throw err;
+        return {
+          isError: true,
+          body: {
+            status: 'refused',
+            revision,
+            currentRevision: session.revision,
+            published: false,
+            message: 'The project changed during the launch check. Run check_launch again before publishing.'
+          }
+        };
+      }
     }
   })
 ];

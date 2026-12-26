@@ -68,6 +68,7 @@ export async function rig(opts: { answers?: Answering; patience?: number; askFor
     previewScheme: () => undefined,
     inspectPage: async () => ({ issues: [] }),
     outline: async () => ({ ok: false, reason: 'failed', detail: 'The test page has no outline.' }),
+    copiesMade: async () => undefined,
     imageCopy: async () => ({ ok: false, unreadable: false }),
     // A page's picture stands for its documents: the same site gives the same picture.
     shoot: async (url, width) => {

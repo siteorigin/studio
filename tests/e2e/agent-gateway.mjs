@@ -720,6 +720,8 @@ try {
   const files = await ok('studio_read', { operation: 'search_assets', input: { query: 'courtyard' } });
   assert.equal(files.body.assets.length, 1, JSON.stringify(imported.body));
   const { assetId } = files.body.assets[0];
+  const record = (await snapshot()).assets.assets[assetId];
+  assert.ok(record.variants.length > 0 && !record.copiesPending, 'an agent can use the completed web copies immediately');
   const picture = await ok('studio_read', { operation: 'view_asset', input: { assetId } });
   assert.equal(picture.images.length, 1);
   assert.equal(picture.images[0].mimeType, 'image/png');
@@ -729,6 +731,8 @@ try {
   assert.ok(!JSON.stringify(picture.body).includes(WORK));
   const launchCheck = await ok('studio_read', { operation: 'check_launch' });
   assert.equal(launchCheck.body.published, false);
+  assert.equal(launchCheck.body.revision, imported.body.revision);
+  assert.equal(launchCheck.body.stale, undefined);
   assert.equal(launchCheck.body.project.profile, 'project');
   const dest = join(WORK, 'site.zip');
   const zip = (await ok('studio_act', { projectId, operation: 'export_website', input: { path: dest, format: 'zip' } })).body;
