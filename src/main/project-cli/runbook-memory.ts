@@ -1,0 +1,102 @@
+/**
+ * Optional, per-bridge references to an exact local plan. A client can fix
+ * one field or open a preview without transcribing a long batch. There is no
+ * route from an ID to saving. Every preview still goes through Studio.
+ */
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
+import type { Reply } from '../agent-gateway/gateway';
+import { SURFACE } from '../agent-gateway/surface';
+import type { guide, prepare, Read } from './runbook-inputs';
+
+const edit = SURFACE.studio_edit.schema;
+export const guidedEdit = edit.extend({
+  changes: z.union([edit.shape.changes, z.uuid().describe('One prepared ID from studio_runbook. Use its exact preview request.')])
+});
+type Options = z.infer<typeof prepare>;
+type Guide = z.infer<typeof guide>;
+type Entry = {
+  task: string;
+  context: Options;
+  guide: Guide;
+  local: boolean;
+  preview?: z.infer<typeof edit>;
+};
+const expired = (): Reply => ({
+  isError: true,
+  body: {
+    status: 'unavailable',
+    changed: false,
+    message: 'The prepared edit expired or the request changed. Read studio_context and prepare again.'
+  }
+});
+
+export class RunbookMemory {
+  private readonly entries = new Map<string, { plan: Entry; timer: NodeJS.Timeout }>();
+
+  private forget(id: string) {
+    const entry = this.entries.get(id);
+    if (entry) clearTimeout(entry.timer);
+    this.entries.delete(id);
+  }
+
+  resume(id: string, task: string, context: Options, local: boolean) {
+    const entry = this.entries.get(id)?.plan;
+    if (!entry || task !== entry.task || local !== entry.local) return;
+    const { projectId, revision, page, reviewShared } = entry.context;
+    if (context.projectId !== projectId || context.revision !== revision || context.page !== page || context.reviewShared !== reviewShared)
+      return;
+    this.forget(id);
+    return { guide: entry.guide, context: { ...context, values: { ...entry.context.values, ...context.values } } };
+  }
+
+  retain(plan: Entry, result: Reply): Reply {
+    const { body, isError } = result;
+    // A device choice, editor selection or spoken instruction needs a fresh
+    // lookup. Never turn an opaque reference into a model invocation.
+    if (
+      !plan.context.reuse ||
+      plan.guide.steps.some(
+        (s) =>
+          s.input.target === '$selection' ||
+          (s.tool !== 'studio_look' && (s.operation === 'draft_site_copy' || s.operation === 'ask_local_assistant'))
+      )
+    )
+      return result;
+    if (!isError && body.status !== 'needs_input' && !body.preview) return result;
+    const checked = body.preview && !isError ? edit.safeParse(body.preview) : undefined;
+    if (checked?.success && checked.data.mode === 'preview' && body.checked) plan.preview = checked.data;
+    if (Buffer.byteLength(JSON.stringify(plan)) > 256 * 1024) return result;
+    const id = randomUUID();
+    if (this.entries.size >= 8) this.forget(this.entries.keys().next().value!);
+    const timer = setTimeout(() => this.forget(id), 5 * 60_000).unref();
+    this.entries.set(id, { plan, timer });
+    // The client can review the full batch. Only its return trip is shorter.
+    return {
+      ...result,
+      body: {
+        ...body,
+        prepared: id,
+        ...(plan.preview
+          ? {
+              changes: plan.preview.changes,
+              preview: { ...plan.preview, changes: id }
+            }
+          : {})
+      }
+    };
+  }
+
+  async preview(input: Record<string, unknown>, read: Read): Promise<Reply> {
+    const id = input.changes;
+    if (typeof id !== 'string') return expired();
+    const plan = this.entries.get(id)?.plan;
+    if (!plan?.preview || !isDeepStrictEqual(input, { ...plan.preview, changes: id })) return expired();
+    this.forget(id);
+    const current = await read('studio_context', {});
+    if (current.isError) return current;
+    if (current.body.projectId !== plan.context.projectId || current.body.revision !== plan.context.revision) return expired();
+    return read('studio_edit', plan.preview);
+  }
+}

@@ -37,6 +37,12 @@ export const guide = z.strictObject({
 export const prepare = z.strictObject({
   projectId: key,
   revision: z.number().int().nonnegative(),
+  reuse: z
+    .union([z.literal(true), z.uuid()])
+    .optional()
+    .describe(
+      'True to keep a direct plan in memory for five minutes. Pass its prepared ID here with just the corrected values, or send preview to studio_edit.'
+    ),
   page: key.optional().describe('Page ID or route. Limits suggested edits to this page by default.'),
   reviewShared: z
     .literal(true)
@@ -82,7 +88,10 @@ const emptyContext = z.object({
   proposals: z.array(z.unknown()).length(0),
   fileConflicts: z.array(z.unknown()).length(0).optional()
 });
-type Read = (tool: 'studio_context' | 'studio_read' | 'studio_describe' | 'studio_edit', args: Record<string, unknown>) => Promise<Reply>;
+export type Read = (
+  tool: 'studio_context' | 'studio_read' | 'studio_describe' | 'studio_edit',
+  args: Record<string, unknown>
+) => Promise<Reply>;
 type Prepare = z.infer<typeof prepare>;
 type Guide = z.infer<typeof guide>;
 

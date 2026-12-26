@@ -143,6 +143,10 @@ If a guide requires a blank project, omit `page`. Studio checks the theme, the e
 
 Check the returned scope and any `review` findings. No proposal has been opened. For a page change with potentially wider reach, such as a description shown in page lists, `prepare.reviewShared: true` explicitly lifts the page limit for review. Keep that limit when asked to preserve other pages. When the request fits, send the returned `preview` object to `studio_edit` and review the result before saving. Read the proposal for new page and section IDs. The disposable check identifies new pages by route.
 
+For a long direct batch, set `prepare.reuse` to `true`. The bridge can keep up to eight plans of at most 256 KiB each in this connection’s memory for five minutes. If a response includes `prepared`, repeat the same task, project, revision, page, shared review setting and local preference with that ID in `prepare.reuse`. Supply just the missing or corrected values. Each key replaces the whole value, including a list. Studio rechecks the plan locally. A retry consumes the previous ID.
+
+When `preview.changes` is a short reference, inspect the full `changes` alongside it. Send the exact `preview` to `studio_edit` once. No other session, mode or scope can use it. A stopped connection, expired reference or newer revision calls for a fresh `studio_context` and preparation. Live selection and model requests always use explicit inputs.
+
 ### Check copy before spending a model call
 
 Use `studio_read` with operation `inspect_copy_batch` and put a `draft_site_copy` input under `request`. The result gives eligible item numbers, skip reasons and any next offset. It works without a local model and leaves the site and proposals alone. Use `sources: true` for the text or, with `verbatim: true`, complete candidate sentences.

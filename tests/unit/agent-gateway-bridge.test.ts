@@ -535,6 +535,76 @@ describe('preparing guidance on the open project', () => {
     expect(after.sections).toContainEqual(expect.objectContaining({ id: node.id, props: expect.objectContaining({ heading: text }) }));
   });
 
+  it('prepares once, corrects a field locally and accepts only the exact single-use preview', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const before = r.session.state;
+    const first = await a.call('studio_runbook', { task, prepare: { ...context, reuse: true } });
+    expect(first.body).toMatchObject({ status: 'needs_input', prepared: expect.any(String), fields: ['text'] });
+    const reuse = first.body.prepared;
+    const text = 'Book a wheel this weekend';
+    for (const changed of [
+      { task: 'Another task' },
+      { local: true },
+      { prepare: { ...context, reuse, reviewShared: true } },
+      { prepare: { ...context, reuse, page: '/different/' } }
+    ]) {
+      expect((await a.call('studio_runbook', { task, prepare: { ...context, reuse }, ...changed })).body.status).toBe('unavailable');
+    }
+    const updated = await a.call('studio_runbook', { task, prepare: { ...context, reuse, values: { text } } });
+    expect(updated.body).toMatchObject({
+      status: 'ready',
+      prepared: expect.any(String),
+      changes: [{ operation: 'set_text', input: { text } }]
+    });
+    expect(updated.body.prepared).not.toBe(reuse);
+    expect((await a.call('studio_runbook', { task, prepare: { ...context, reuse } })).body.status).toBe('unavailable');
+    const input = updated.body.preview as Record<string, unknown>;
+    expect(input).toMatchObject({ mode: 'preview', changes: updated.body.prepared, onlyPages: expect.any(Array) });
+    const refused = { isError: true, body: { status: 'unavailable', changed: false } };
+    for (const edit of [
+      { mode: 'apply' },
+      { mode: undefined },
+      { revision: 99 },
+      { projectId: 'elsewhere' },
+      { onlyPages: undefined },
+      { key: 'extra' },
+      { label: 'forged' },
+      { proposal: 'existing' }
+    ]) {
+      expect(await a.call('studio_edit', { ...input, ...edit })).toMatchObject(refused);
+    }
+    const stranger = await agent('Another editor');
+    expect(await stranger.call('studio_edit', input)).toMatchObject(refused);
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    const proposal = await a.call('studio_edit', input);
+    expect(proposal.body).toMatchObject({ status: 'proposed', saved: false, affected: updated.body.affected });
+    expect(await a.call('studio_edit', input)).toMatchObject(refused);
+    const result = await a.call('studio_read', { proposal: proposal.body.proposal, operation: 'read_page', input: { pageId: '/' } });
+    expect(result.body.sections).toContainEqual(expect.objectContaining({ props: expect.objectContaining({ heading: text }) }));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ task, local: false });
+    expect(r.session.state).toEqual(before);
+    expect(r.session.revision).toBe(context.revision);
+    expect(r.asked).toEqual([]);
+  });
+
+  it('closes a prepared reference after the user edits even when an ordinary preview could merge', async () => {
+    const { r, a, context } = await prepare();
+    const ready = await a.call('studio_runbook', { task, prepare: { ...context, reuse: true, values: { text: 'Weekend workshops' } } });
+    const input = ready.body.preview as Record<string, unknown>;
+    expect(typeof input.changes).toBe('string');
+    const applied = await a.call('studio_edit', {
+      projectId: context.projectId,
+      revision: context.revision,
+      changes: [{ operation: 'update_site_brand', input: { tagline: 'A separate change' } }]
+    });
+    expect(applied.body.status).toBe('applied');
+    const revision = r.session.revision;
+    expect(await a.call('studio_edit', input)).toMatchObject({ isError: true, body: { status: 'unavailable', changed: false } });
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.session.revision).toBe(revision);
+  });
+
   it('binds a heading by its current value on the named route without any editor selection', async () => {
     const { r, a, fetch, context } = await prepare();
     const { state } = r.session;

@@ -1,0 +1,40 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RunbookMemory } from '../../src/main/project-cli/runbook-memory';
+
+const context = { projectId: 'test', revision: 4, reuse: true as const, values: { name: 'Local' } };
+const step = { tool: 'studio_edit' as const, operation: 'update_site_brand', input: { siteName: '$name' } };
+const guide = { status: 'guide' as const, goal: 'Change a name', steps: [step], verify: 'Read the name.' };
+const plan = { task: guide.goal, context, guide, local: false };
+const request = { body: { status: 'needs_input', fields: ['name'] } };
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('local runbook references', () => {
+  it('only remembers an explicit, bounded direct suggestion', () => {
+    vi.useFakeTimers();
+    const memory = new RunbookMemory();
+    for (const p of [
+      { ...plan, context: { ...context, reuse: undefined } },
+      { ...plan, context: { ...context, values: { large: 'é'.repeat(132000) } } },
+      { ...plan, guide: { ...guide, steps: [{ ...step, operation: 'draft_site_copy' }] } },
+      { ...plan, guide: { ...guide, steps: [{ ...step, input: { target: '$selection' } }] } }
+    ])
+      expect(memory.retain(p, request)).toBe(request);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('limits the number and lifetime of unsent plans and replaces only the keys supplied', () => {
+    vi.useFakeTimers();
+    const memory = new RunbookMemory();
+    const ids = Array.from({ length: 9 }, () => memory.retain({ ...plan }, request).body.prepared as string);
+    expect(vi.getTimerCount()).toBe(8);
+    const use = (id: string) => memory.resume(id, plan.task, { ...context, reuse: id, values: { title: 'Corrected' } }, false);
+    expect(use(ids[0])).toBeUndefined();
+    vi.advanceTimersByTime(299999);
+    expect(use(ids[1])?.context.values).toEqual({ name: 'Local', title: 'Corrected' });
+    expect(use(ids[1])).toBeUndefined();
+    vi.advanceTimersByTime(1);
+    expect(use(ids[8])).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

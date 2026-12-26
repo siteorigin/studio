@@ -3,7 +3,8 @@
  * flag cross the network. Project preparation uses the existing local socket.
  */
 import { z } from 'zod';
-import { guide, prepare, prepareGuide } from './runbook-inputs';
+import { guide, prepare, prepareGuide, type Read } from './runbook-inputs';
+import { RunbookMemory } from './runbook-memory';
 import { jsonSchema } from '../agent-gateway/catalogue';
 import type { Reply } from '../agent-gateway/gateway';
 import type { Call } from './mcp-connection';
@@ -38,7 +39,8 @@ export function runbookService(env: NodeJS.ProcessEnv) {
   if (!url || url.username || url.password || url.search || url.hash) return;
   const loopback = ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
   if (url.protocol !== 'https:' && !(loopback && url.protocol === 'http:')) return;
-  return async (args: Record<string, unknown>, call: Call, read: Parameters<typeof prepareGuide>[3]): Promise<Reply> => {
+  const memory = new RunbookMemory();
+  const run = async (args: Record<string, unknown>, call: Call, read: Read): Promise<Reply> => {
     const parsed = request.safeParse(args);
     if (!parsed.success)
       return {
@@ -46,12 +48,18 @@ export function runbookService(env: NodeJS.ProcessEnv) {
         isError: true
       };
     const unavailable = { body: { status: 'unavailable', next: 'Continue with studio_find and studio_describe.' } };
-    const { task, local = false, prepare: context } = parsed.data;
+    const { task, local = false, prepare: requested } = parsed.data;
+    const resumed = requested && typeof requested.reuse === 'string' ? memory.resume(requested.reuse, task, requested, local) : undefined;
+    if (typeof requested?.reuse === 'string' && !resumed)
+      return { body: { status: 'unavailable', message: 'The plan expired or its scope changed. Prepare again with the original values.' } };
+    const context = resumed?.context ?? requested;
+    let selected: z.infer<typeof guide> | undefined;
     // Only a live preparation checks the device. A plain lookup also works
     // when the app is closed, so its local steps are always conditional.
     let helper: { mode: 'local' | 'direct' | 'conditional'; reason: string } | undefined;
-    const lookup = async (ready: boolean) => {
+    const fetchGuide = async (ready: boolean) => {
       if (call.cancelled) return;
+      if (resumed) return resumed.guide;
       const controller = new AbortController();
       call.stop = () => controller.abort();
       const timer = setTimeout(call.stop, 10_000);
@@ -84,24 +92,6 @@ export function runbookService(env: NodeJS.ProcessEnv) {
         }
         const body = guide.safeParse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, size))));
         if (!body.success || JSON.stringify(body.data).includes(token)) return;
-        const operations = body.data.steps.flatMap((s) => (s.tool === 'studio_look' ? [] : [s.operation]));
-        const drafting = operations.includes('draft_site_copy') || operations.includes('ask_local_assistant');
-        if (drafting && !ready) return;
-        if (drafting) {
-          helper = context
-            ? { mode: 'local', reason: 'Review the batch. If Studio One stops, repeat with local false.' }
-            : { mode: 'conditional', reason: 'Check can.localAssistant.ready first. If false, repeat with local false.' };
-        } else if (operations.includes('inspect_copy_batch')) {
-          helper = {
-            mode: 'direct',
-            reason:
-              local && !ready && context?.values?.replacements === undefined
-                ? 'Studio One is unavailable. Supply the answers directly.'
-                : 'Use your own answers. Skip Studio One.'
-          };
-        } else if (local) {
-          helper = { mode: 'direct', reason: 'This task needs no local model.' };
-        }
         return body.data;
       } catch {
         // Never return service errors, addresses, credentials or request data.
@@ -111,8 +101,33 @@ export function runbookService(env: NodeJS.ProcessEnv) {
         controller.abort();
       }
     };
+    const lookup = async (ready: boolean) => {
+      const found = await fetchGuide(ready);
+      if (!found) return;
+      const operations = found.steps.flatMap((s) => (s.tool === 'studio_look' ? [] : [s.operation]));
+      const drafting = operations.includes('draft_site_copy') || operations.includes('ask_local_assistant');
+      if (drafting && !ready) return;
+      if (drafting) {
+        helper = context
+          ? { mode: 'local', reason: 'Review the batch. If Studio One stops, repeat with local false.' }
+          : { mode: 'conditional', reason: 'Check can.localAssistant.ready first. If false, repeat with local false.' };
+      } else if (operations.includes('inspect_copy_batch')) {
+        helper = {
+          mode: 'direct',
+          reason:
+            local && !ready && context?.values?.replacements === undefined
+              ? 'Studio One is unavailable. Supply the answers directly.'
+              : 'Use your own answers. Skip Studio One.'
+        };
+      } else if (local) {
+        helper = { mode: 'direct', reason: 'This task needs no local model.' };
+      }
+      selected = found;
+      return found;
+    };
     const result: Reply = context ? await prepareGuide(context, local, lookup, read) : { body: (await lookup(local)) ?? unavailable.body };
     if (helper && !result.isError && result.body.status !== 'unavailable') result.body.helper = helper;
-    return result;
+    return selected && context?.reuse && !call.cancelled ? memory.retain({ task, guide: selected, context, local }, result) : result;
   };
+  return { run, preview: (args: Record<string, unknown>, read: Read) => memory.preview(args, read) };
 }

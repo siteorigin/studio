@@ -1,6 +1,7 @@
 /**
  * `siteorigin mcp --studio`: SiteOrigin Studio itself as a local MCP server, for an agent to work on whatever project its
- * user has open. This end speaks MCP over stdio and holds nothing: each call goes to the running app over a local socket
+ * user has open. This end speaks MCP over stdio. Only explicitly reusable plans stay briefly in memory.
+ * Each local operation goes to the running app over a local socket
  * (src/main/agent-gateway/protocol.ts), found afresh whenever there is no connection, so the app can be started,
  * restarted or given another project while the agent stays connected.
  */
@@ -13,6 +14,7 @@ import { GATEWAY_FILE, GATEWAY_FILE_SCHEMA, GATEWAY_PROTOCOL, MAX_LINE } from '.
 import { INSTRUCTIONS, SURFACE } from '../agent-gateway/surface';
 import type { Reply } from '../agent-gateway/gateway';
 import { runbookService, runbookTool } from './runbook';
+import { guidedEdit } from './runbook-memory';
 import {
   fail,
   idKey,
@@ -47,6 +49,7 @@ const TOOLS = Object.entries(SURFACE).map(([name, t]) => ({
   inputSchema: jsonSchema(t.schema),
   annotations: { title: t.title, ...t.annotations }
 }));
+const GUIDED_TOOLS = [...TOOLS.map((t) => (t.name === 'studio_edit' ? { ...t, inputSchema: jsonSchema(guidedEdit) } : t)), runbookTool];
 
 interface Waiting {
   answer(reply: Reply): void;
@@ -71,7 +74,7 @@ export class StudioBridge extends McpConnection<StudioBridgeOptions> {
   private asked = 0;
 
   protected answer(id: Id, method: string, params: Record<string, unknown>): Promise<Message | null> | Message {
-    if (method === 'tools/list') return ok(id, { tools: this.runbook ? [...TOOLS, runbookTool] : TOOLS });
+    if (method === 'tools/list') return ok(id, { tools: this.runbook ? GUIDED_TOOLS : TOOLS });
     if (method === 'tools/call') return this.callTool(id, params);
     return fail(id, METHOD_NOT_FOUND, `There is no method "${method.slice(0, 100)}".`);
   }
@@ -85,7 +88,12 @@ export class StudioBridge extends McpConnection<StudioBridgeOptions> {
     const call: Call = { cancelled: false };
     this.calls.set(idKey(id), call);
     try {
-      const reply = lookup ? await lookup(args, call, (tool, input) => this.send(tool, input, call)) : await this.send(name, args, call);
+      const read = (tool: string, input: Record<string, unknown>) => this.send(tool, input, call);
+      const reply = lookup
+        ? await lookup.run(args, call, read)
+        : this.runbook && name === 'studio_edit' && typeof args.changes === 'string'
+          ? await this.runbook.preview(args, read)
+          : await read(name, args);
       return call.cancelled ? null : ok(id, result(reply));
     } finally {
       this.calls.delete(idKey(id));
