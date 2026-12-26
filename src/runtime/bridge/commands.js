@@ -159,7 +159,8 @@ export function installCommands() {
             // see it from one still loading). The editor sends it to every page that reports ready. The test driver reads it.
             document.documentElement.setAttribute('data-so-bridge', bridge.mode);
             // A full-size image a visitor opened in Preview is a modal: it would cover the page being edited.
-            if (bridge.mode === 'edit') for (const viewer of document.querySelectorAll('dialog.so-viewer[open]')) viewer.close();
+            if (bridge.mode === 'edit')
+              for (const viewer of document.querySelectorAll('dialog.so-viewer[open], dialog.shop-viewer[open]')) viewer.close();
             // Preview shows the page as visitors find it: nothing held in a state.
             if (bridge.mode === 'preview' && bridge.forced) setForced(null);
             bridge.hovered = null;

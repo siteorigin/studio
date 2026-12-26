@@ -292,17 +292,26 @@ function imageAt(url, width) {
 }
 
 const WIDTHS = [240, 480, 720, 960, 1280, 1600];
+/** The widest Shopify's image service gives. */
+const WIDEST = 5760;
 
-/** What an <img> needs of a Shopify picture: nothing for one whose address is not a web or sample image. */
-export function picture(image, sizes) {
+/**
+ * What an <img> needs of a Shopify picture: nothing for one whose address is not a web or sample image. With `original`
+ * the browser may also choose larger copies, up to the picture's own width, for a visitor looking closely.
+ */
+export function picture(image, sizes, original = false) {
   const url = typeof image?.url === 'string' ? image.url : '';
   // The editor's own samples are drawn pictures, not addresses; the site's are its own images, at their place in it.
   if (samples && url.startsWith('data:image/svg+xml')) return { src: url, sizes };
   if (samples && !connection && url.startsWith('/') && !url.startsWith('//'))
     return { src: asset(url.slice(1)), sizes, width: image.width || undefined, height: image.height || undefined };
   if (!/^https:\/\//i.test(url)) return null;
-  const set = WIDTHS.filter((w) => !image.width || w <= image.width);
-  const shopify = imageAt(url, 720) !== url;
+  const widths = original
+    ? [...new Set([...WIDTHS, 2048, 3072, 4096, Math.min(image.width || WIDEST, WIDEST)])].sort((a, b) => a - b)
+    : WIDTHS;
+  const set = widths.filter((w) => !image.width || w <= image.width);
+  // Known by its address changing at a width no address has: one may already name any of these.
+  const shopify = imageAt(url, 0) !== url;
   return {
     src: imageAt(url, 720),
     srcset: shopify && set.length ? set.map((w) => `${imageAt(url, w)} ${w}w`).join(', ') : undefined,

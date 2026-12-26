@@ -37,7 +37,12 @@ describe('border tokens in the generated CSS (#3531)', () => {
       file(name).match(new RegExp(`\n\t${selector.replace(/\./g, '\\.')}(?: [^{]*)? \\{([^}]*)\\}`))?.[1] ?? '';
     const edge = 'border: 1px solid var(--so-color-control-edge, color-mix(in srgb, currentColor 52%, transparent));';
     expect(rule('ShopGallery.svelte', '.shop-gallery__image')).toContain('aspect-ratio: var(--so-shop-gallery-ratio, 1);');
-    expect(file('ShopGallery.svelte').match(/aspect-ratio:/g)).toHaveLength(1);
+    // Its thumbnails are square, whatever ratio the picture has.
+    expect(rule('ShopGallery.svelte', '.shop-gallery__thumbnail')).toContain('aspect-ratio: 1;');
+    expect(file('ShopGallery.svelte').match(/aspect-ratio:[^;]*/g)).toEqual([
+      'aspect-ratio: var(--so-shop-gallery-ratio, 1)',
+      'aspect-ratio: 1'
+    ]);
     for (const [name, selector] of [
       ['ShopOptions.svelte', '.shop-options__value'],
       ['ShopOptions.svelte', '.shop-options__swatch'],

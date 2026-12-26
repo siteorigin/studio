@@ -7,7 +7,7 @@
 import { existsSync } from 'node:fs';
 import { posix } from 'node:path';
 import { compile, compileModule } from 'svelte/compiler';
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, type Browser, type BrowserContextOptions, type Page } from 'playwright';
 import { build, type Rolldown } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { RUNTIME_DIR, generateProject } from '@generator/index';
@@ -66,7 +66,15 @@ function site(shopify?: ShopifyConnection): ProjectState {
 async function bundle(state: ProjectState, instrument: boolean, alone = false): Promise<string> {
   const files = generateProject(state, { instrument, ...(alone ? { shopSamples: true } : {}) });
   const of = (id: string) => defFile(Object.values(state.components).find((c) => c.componentId === id)!);
-  const ids = ['shop.product-details', 'shop.product-grid', 'shop.collection-filters', 'shop.search', 'shop.price', 'shop.collection-grid'];
+  const ids = [
+    'shop.product-details',
+    'shop.product-gallery',
+    'shop.product-grid',
+    'shop.collection-filters',
+    'shop.search',
+    'shop.price',
+    'shop.collection-grid'
+  ];
   // The site's real shared cart around the components, as its layout makes it, when the site has one and the page asks.
   const cart = files.has(CART_FILE)
     ? `import { provideShopifyCart } from ${JSON.stringify(posix.relative('src/lib/harness', CART_FILE))};
@@ -85,6 +93,7 @@ async function bundle(state: ProjectState, instrument: boolean, alone = false): 
 	${cart}
 	${market}
 	import Details from ${JSON.stringify('../../../' + of('shop.product-details'))};
+	import Gallery from ${JSON.stringify('../../../' + of('shop.product-gallery'))};
 	import Grid from ${JSON.stringify('../../../' + of('shop.product-grid'))};
 	import Filters from ${JSON.stringify('../../../' + of('shop.collection-filters'))};
 	import Search from ${JSON.stringify('../../../' + of('shop.search'))};
@@ -96,6 +105,7 @@ async function bundle(state: ProjectState, instrument: boolean, alone = false): 
 	window.change = (next) => (props = next);
 </script>
 {#if kind === 'details'}<Details {...props} />
+{:else if kind === 'gallery'}<Details {...props} variant_content="blocks">{#snippet slot_gallery()}<Gallery {...props.gallery} />{/snippet}</Details>
 {:else if kind === 'grid'}<Grid {...props}>{#snippet slot_filters()}<Filters />{/snippet}</Grid>
 {:else if kind === 'search'}<Search {...props} />
 {:else if kind === 'card'}<Card {...props} />
@@ -174,6 +184,9 @@ const PRODUCT = (() => {
   });
   return p;
 })();
+/** What the store's pictures are when a test asks for them. */
+const PICTURE =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="4096" height="4096" viewBox="0 0 8 8"><path fill="#8a9" d="M0 0h8v8H0z"/></svg>';
 const BINDING = { kind: 'product', connectionId: 'demo', id: PRODUCT.id, handle: PRODUCT.handle };
 
 const COLLECTION = collectionFixture.data.collection as unknown as Record<string, any>;
@@ -299,19 +312,34 @@ describe.skipIf(!browserInstalled)('the shop components in a browser', () => {
     kind: string,
     props: Record<string, unknown>,
     store: Store,
-    opts: { path?: string; script?: string; prepare?: string } = {}
+    /** `pictures` answers the store's pictures; `html` stands in for the page's own; `context` is the browser's (a phone's touch). */
+    opts: { path?: string; script?: string; prepare?: string; pictures?: boolean; html?: string; context?: BrowserContextOptions } = {}
   ) {
-    const page = await browser.newPage();
+    const page = await browser.newPage(opts.context);
+    const pictures: string[] = [];
     const asked: Array<{ op: string; v: Vars }> = [];
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.route('**/*', async (route) => {
       const request = route.request();
       const url = new URL(request.url());
+      if (url.origin === ORIGIN && url.pathname === '/bridge.js') return route.fulfill({ contentType: 'text/javascript', body: bridge });
+      if (url.origin === ORIGIN && url.pathname === '/host')
+        return route.fulfill({
+          contentType: 'text/html',
+          body: '<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0"><iframe name="so-test" src="/site" style="width:360px;height:740px;border:0"></iframe></body>'
+        });
       if (url.origin === ORIGIN)
         return url.pathname === '/app.js'
           ? route.fulfill({ contentType: 'text/javascript', body: opts.script ?? website })
-          : route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="en-US"><body><div id="app"></div></body></html>' });
+          : route.fulfill({
+              contentType: 'text/html',
+              body: opts.html ?? '<!doctype html><html lang="en-US"><body><div id="app"></div></body></html>'
+            });
+      if (opts.pictures && url.hostname === 'cdn.shopify.com') {
+        pictures.push(url.href);
+        return route.fulfill({ contentType: 'image/svg+xml', body: PICTURE });
+      }
       if (request.url() !== STORE) return route.abort();
       const body = request.postDataJSON() as { query: string; variables: Vars };
       const op = /(?:query|mutation) (\w+)/.exec(body.query)![1];
@@ -336,7 +364,7 @@ describe.skipIf(!browserInstalled)('the shop components in a browser', () => {
       await page.evaluate(`window.show(${JSON.stringify(kind)}, ${JSON.stringify(props)})`);
     };
     await load(opts.path ?? '/');
-    return { page, asked, errors, load };
+    return { page, asked, errors, load, pictures };
   }
 
   /** Long enough for what was just done to have been drawn, and a request it makes sent. */
@@ -530,6 +558,511 @@ describe.skipIf(!browserInstalled)('the shop components in a browser', () => {
     } finally {
       await page.close();
     }
+  });
+
+  describe('a product’s photos (#7070)', () => {
+    /** Canvas Sneakers' five 4096 px originals, the first two of them the two colors' own. */
+    const PHOTOS = ['sand', 'charcoal', 'sole', 'heel', 'weave'];
+    const photo = (name: string) => ({ ...image(name), width: 4096, height: 4096 });
+    const product = (names = PHOTOS) => {
+      const p = structuredClone(PRODUCT);
+      for (const v of p.variants.nodes) v.image = names.length ? photo(v.selectedOptions[0].value.toLowerCase()) : null;
+      p.images.nodes = names.map(photo);
+      p.featuredImage = p.images.nodes[0] ?? null;
+      p.selectedOrFirstAvailableVariant = p.variants.nodes[0];
+      return p;
+    };
+    const HTML = (dir = 'ltr') =>
+      `<!doctype html><html lang="en-US" dir="${dir}"><meta name="viewport" content="width=device-width"><style>.so-visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}body{margin:0 20px;padding-bottom:3000px}</style><body><div id="app"></div></body></html>`;
+    const gallery = (
+      opts: { props?: Record<string, unknown>; names?: string[]; kind?: string; dir?: string; context?: BrowserContextOptions } = {}
+    ) =>
+      open(opts.kind ?? 'gallery', { product: BINDING, ...opts.props }, () => ({ data: { product: product(opts.names) } }), {
+        pictures: true,
+        html: HTML(opts.dir),
+        context: opts.context ?? { viewport: { width: 1280, height: 800 } }
+      });
+    const PHONE: BrowserContextOptions = { viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
+    const opener = (page: Page) => page.getByRole('button', { name: /View full image$/ });
+    const viewer = (page: Page) => page.locator('dialog.shop-viewer');
+    /** Until the viewer shows its photo. */
+    const opened = (page: Page) => page.locator('.shop-viewer__image').waitFor({ state: 'attached' });
+    const button = (page: Page, name: string) => viewer(page).getByRole('button', { name, exact: true });
+    /** The photo the page shows, by its alternative text. */
+    const shown = (page: Page) => page.locator('.shop-gallery__image').first().getAttribute('alt');
+    const full = (page: Page) => page.locator('.shop-viewer__image').getAttribute('alt');
+    const focused = (page: Page) =>
+      page.evaluate<string>('document.activeElement.getAttribute("aria-label") ?? document.activeElement.textContent.trim()');
+    /** How the viewer shows its photo: its scale and how far it is moved. */
+    const at = (page: Page) =>
+      page.evaluate<{ scale: number; x: number; y: number }>(
+        `(() => { const [, x, y, s] = /translate\\((.*?)px, (.*?)px\\) scale\\((.*?)\\)/.exec(document.querySelector('.shop-viewer__image').style.transform); return { scale: +s, x: +x, y: +y }; })()`
+      );
+    type Finger = [x: number, y: number];
+    /** Fingers put down at the first places and moved through the others, as a phone's screen reports them. */
+    async function touch(page: Page, ...path: Finger[][]) {
+      const cdp = await page.context().newCDPSession(page);
+      const points = (fingers: Finger[]) => fingers.map(([x, y], id) => ({ x, y, id }));
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points(path[0]) });
+      for (const [i, to] of path.slice(1).entries())
+        for (let step = 1; step <= 5; step++)
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: points(
+              to.map(([x, y], f) => [path[i][f][0] + ((x - path[i][f][0]) * step) / 5, path[i][f][1] + ((y - path[i][f][1]) * step) / 5])
+            )
+          });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await settled(page);
+    }
+
+    for (const kind of ['details', 'gallery'])
+      it(`goes along the thumbnails with the arrow keys, as one Tab stop, in ${kind}`, async () => {
+        const { page, errors } = await gallery({ kind });
+        try {
+          await opener(page).focus();
+          expect(await focused(page)).toContain('View full image');
+          await page.keyboard.press('Tab');
+          expect(await focused(page)).toBe('Show image 1 of 5, sand');
+          await page.keyboard.press('ArrowRight');
+          expect([await focused(page), await shown(page)]).toEqual(['Show image 2 of 5, charcoal', 'charcoal']);
+          await page.keyboard.press('End');
+          expect([await focused(page), await shown(page)]).toEqual(['Show image 5 of 5, weave', 'weave']);
+          await page.keyboard.press('ArrowRight');
+          expect([await focused(page), await shown(page)]).toEqual(['Show image 1 of 5, sand', 'sand']);
+          await page.keyboard.press('ArrowLeft');
+          expect([await focused(page), await shown(page)]).toEqual(['Show image 5 of 5, weave', 'weave']);
+          await page.keyboard.press('Home');
+          expect(await shown(page)).toBe('sand');
+          // Down is the page's, along a row.
+          await page.keyboard.press('ArrowDown');
+          expect(await shown(page)).toBe('sand');
+          await page.keyboard.press('ArrowRight');
+          expect(await page.locator('.shop-gallery__thumbnail[tabindex="0"]').count()).toBe(1);
+          expect(await page.locator('.shop-gallery__thumbnail[aria-pressed="true"]').getAttribute('tabindex')).toBe('0');
+          // The variant is as it was, and choosing another shows its photo.
+          expect(await page.getByRole('radio', { name: 'Sand' }).count()).toBe(kind === 'details' ? 1 : 0);
+          if (kind === 'details') {
+            expect(await page.getByRole('radio', { name: 'Sand' }).isChecked()).toBe(true);
+            await page.keyboard.press('End');
+            await pick(page, 'Charcoal');
+            expect(await shown(page)).toBe('charcoal');
+          }
+          expect(errors).toEqual([]);
+        } finally {
+          await page.close();
+        }
+      });
+
+    it('presses a thumbnail with Enter and Space', async () => {
+      const { page } = await gallery();
+      try {
+        const third = page.getByRole('button', { name: 'Show image 3 of 5' });
+        await third.focus();
+        await page.keyboard.press('Enter');
+        expect(await shown(page)).toBe('sole');
+        await page.getByRole('button', { name: 'Show image 4 of 5' }).focus();
+        await page.keyboard.press('Space');
+        expect(await shown(page)).toBe('heel');
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('opens the photo whole, moves between photos, and gives the page back as it was', async () => {
+      const { page, errors } = await gallery();
+      try {
+        await opener(page).focus();
+        await page.evaluate('scrollTo(0, 120)');
+        await page.keyboard.press('Enter');
+        await opened(page);
+        expect(await focused(page)).toBe('Close');
+        expect(await page.evaluate('getComputedStyle(document.querySelector(".shop-viewer__image")).objectFit')).toBe('contain');
+        expect(await text(page, '.shop-viewer__count')).toContain('1 of 5');
+        expect(await at(page)).toEqual({ scale: 1, x: 0, y: 0 });
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('ArrowRight');
+        expect([await full(page), await text(page, '.shop-viewer__count')]).toEqual(['sole', expect.stringMatching(/^sole,\s+3 of 5$/)]);
+        await page.keyboard.press('ArrowLeft');
+        expect(await full(page)).toBe('charcoal');
+        await button(page, 'Next image').click();
+        await button(page, 'Next image').click();
+        await button(page, 'Previous image').click();
+        expect(await full(page)).toBe('sole');
+        // The Tab key goes round the viewer's own buttons, either way.
+        await button(page, 'Next image').focus();
+        await page.keyboard.press('Tab');
+        expect(await focused(page)).toBe('Zoom in');
+        await page.keyboard.press('Shift+Tab');
+        expect(await focused(page)).toBe('Next image');
+        await page.keyboard.press('Shift+Tab');
+        expect(await focused(page)).toBe('Previous image');
+        await page.keyboard.press('Escape');
+        await expect.poll(() => viewer(page).count()).toBe(0);
+        expect(await focused(page)).toContain('View full image');
+        expect(await page.evaluate('scrollY')).toBe(120);
+        expect(await shown(page)).toBe('sole');
+        expect(await page.locator('[aria-pressed="true"]').getAttribute('aria-label')).toBe('Show image 3 of 5, sole');
+        // At a place on the screen: Playwright's own click scrolls to what it presses.
+        await page.mouse.click(300, 300);
+        await opened(page);
+        await page.mouse.click(1246, 34);
+        await expect.poll(() => focused(page)).toContain('View full image');
+        expect(await page.evaluate('scrollY')).toBe(120);
+        expect(errors).toEqual([]);
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('reads a larger file only once the photo is enlarged, and starts each photo whole', async () => {
+      const { page, pictures } = await gallery();
+      const widest = () => Math.max(...pictures.map((p) => Number(new URL(p).searchParams.get('width'))));
+      try {
+        await opener(page).click();
+        await opened(page);
+        await settled(page);
+        expect(widest()).toBeLessThanOrEqual(960);
+        expect(await button(page, 'Fit to screen').getAttribute('aria-disabled')).toBe('true');
+        // Pressed on past the end, where it is off and does nothing.
+        for (let i = 0; i < 8; i++) await button(page, 'Zoom in').click({ force: true });
+        const most = await at(page);
+        expect(most.scale).toBeGreaterThan(5);
+        expect(await button(page, 'Zoom in').getAttribute('aria-disabled')).toBe('true');
+        // To the original's own pixels, and no further.
+        const stage = (await page.locator('.shop-viewer__stage').boundingBox())!;
+        expect(most.scale).toBeCloseTo(4096 / stage.height, 1);
+        await expect.poll(widest).toBe(4096);
+        // Up and Down, and Shift with Left and Right, move over it; Left and Right alone go to another photo, whole.
+        await page.keyboard.press('ArrowDown');
+        await page.keyboard.press('Shift+ArrowRight');
+        expect(await at(page)).toEqual({ scale: most.scale, x: -80, y: -80 });
+        await page.keyboard.press('ArrowRight');
+        expect([await full(page), await at(page)]).toEqual(['charcoal', { scale: 1, x: 0, y: 0 }]);
+        await button(page, 'Zoom in').click();
+        await button(page, 'Fit to screen').click();
+        expect(await at(page)).toEqual({ scale: 1, x: 0, y: 0 });
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('moves the enlarged photo with the mouse, never past its edge, and enlarges it where it is clicked', async () => {
+      const { page } = await gallery();
+      try {
+        await opener(page).click();
+        await opened(page);
+        await page.mouse.click(740, 400);
+        const first = await at(page);
+        expect(first.scale).toBe(2.5);
+        expect(first.x).toBeCloseTo(-150, 0);
+        await page.mouse.move(640, 400);
+        await page.mouse.down();
+        await page.mouse.move(700, 420, { steps: 4 });
+        await page.mouse.up();
+        const moved = await at(page);
+        expect([moved.scale, Math.round(moved.x - first.x), Math.round(moved.y - first.y)]).toEqual([2.5, 60, 20]);
+        await page.mouse.down();
+        await page.mouse.move(5000, 420, { steps: 4 });
+        await page.mouse.up();
+        // The photo is as tall as the stage, whole: enlarged, its left edge stops at the screen's.
+        const stage = (await page.locator('.shop-viewer__stage').boundingBox())!;
+        expect(stage.width / 2 + (await at(page)).x - (stage.height * 2.5) / 2).toBeCloseTo(0, 0);
+        await page.mouse.move(640, 400);
+        await page.mouse.down();
+        await page.mouse.move(640, -5000, { steps: 4 });
+        await page.mouse.up();
+        expect(stage.height / 2 + (await at(page)).y + (stage.height * 2.5) / 2).toBeCloseTo(stage.height, 0);
+        expect(await full(page)).toBe('sand');
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('swipes between photos on a phone, and leaves an upright drag to the page', async () => {
+      const { page, errors } = await gallery({ context: PHONE });
+      try {
+        await opener(page).waitFor();
+        await touch(page, [[280, 200]], [[80, 210]]);
+        expect(await shown(page)).toBe('charcoal');
+        expect(await viewer(page).count()).toBe(0);
+        expect(await text(page, '.shop-gallery [role="status"]')).toBe('charcoal, 2 of 5');
+        await touch(page, [[80, 200]], [[280, 205]]);
+        expect(await shown(page)).toBe('sand');
+        // Further up than across, though far enough across to be a swipe on its own.
+        await touch(page, [[180, 280]], [[240, 100]]);
+        expect(await shown(page)).toBe('sand');
+        await expect.poll(() => page.evaluate('scrollY')).toBeGreaterThan(50);
+        await page.evaluate('scrollTo(0, 0)');
+        await settled(page);
+        await page.touchscreen.tap(180, 200);
+        await opened(page);
+        await touch(page, [[280, 370]], [[80, 380]]);
+        expect(await full(page)).toBe('charcoal');
+        // Two fingers enlarge it; one then moves it, and never changes the photo.
+        await touch(
+          page,
+          [
+            [160, 370],
+            [200, 370]
+          ],
+          [
+            [80, 370],
+            [280, 370]
+          ]
+        );
+        const pinched = await at(page);
+        expect(pinched.scale).toBeGreaterThan(3);
+        await touch(page, [[280, 370]], [[80, 370]]);
+        expect(await full(page)).toBe('charcoal');
+        expect((await at(page)).x).toBeLessThan(pinched.x - 100);
+        // Pinched back, it is whole again, and swipes again.
+        await touch(
+          page,
+          [
+            [20, 370],
+            [340, 370]
+          ],
+          [
+            [170, 370],
+            [190, 370]
+          ]
+        );
+        expect(await at(page)).toEqual({ scale: 1, x: 0, y: 0 });
+        await touch(page, [[280, 370]], [[80, 370]]);
+        expect(await full(page)).toBe('sole');
+        expect(errors).toEqual([]);
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('reads larger copies of a photo whose address already names a width, and keeps the last that loaded when one fails', async () => {
+      const sized = product(['sand']);
+      sized.images.nodes[0].url += '?width=720';
+      for (const v of sized.variants.nodes) v.image = sized.images.nodes[0];
+      sized.featuredImage = sized.images.nodes[0];
+      const { page } = await open('gallery', { product: BINDING }, () => ({ data: { product: sized } }), { pictures: true, html: HTML() });
+      const drawn = () => page.evaluate<string>(`document.querySelector('.shop-viewer__image').currentSrc`);
+      try {
+        await opener(page).click();
+        await opened(page);
+        await page.route(/width=4096/, (route) => route.abort());
+        await page.keyboard.press('+');
+        await expect.poll(async () => Number(new URL(await drawn()).searchParams.get('width'))).toBeGreaterThan(960);
+        for (let i = 0; i < 5; i++) await page.keyboard.press('+');
+        await expect.poll(async () => Number(new URL(await drawn()).searchParams.get('width'))).toBeLessThan(4096);
+        expect(Number(new URL(await drawn()).searchParams.get('width'))).toBeGreaterThan(960);
+        await expect.poll(() => page.evaluate(`document.querySelector('.shop-viewer__image').naturalWidth > 0`)).toBe(true);
+      } finally {
+        await page.close();
+      }
+    });
+
+    for (const kind of ['details', 'gallery']) {
+      it(`opens, moves between photos and closes on the exported website, in ${kind}`, async () => {
+        const { page, errors } = await gallery({ kind, context: PHONE });
+        try {
+          await opener(page).tap();
+          await opened(page);
+          await button(page, 'Next image').tap();
+          expect(await full(page)).toBe('charcoal');
+          await button(page, 'Close').tap();
+          await expect.poll(() => viewer(page).count()).toBe(0);
+          expect(await shown(page)).toBe('charcoal');
+          expect(errors).toEqual([]);
+        } finally {
+          await page.close();
+        }
+      });
+
+      it(`does the same in the editor's preview frame, and leaves its photos alone in Edit, in ${kind}`, async () => {
+        const { page, errors } = await open(kind, { product: BINDING }, () => ({ data: { product: product() } }), {
+          pictures: true,
+          html: HTML(),
+          script: editorWithStore,
+          context: PHONE
+        });
+        // The same page in a frame, beside the real bridge, as the editor's canvas has it.
+        await page.goto(`${ORIGIN}/host`);
+        await expect.poll(() => page.frame({ name: 'so-test' })?.url()).toBe(`${ORIGIN}/site`);
+        const frame = page.frame({ name: 'so-test' })!;
+        await frame.waitForLoadState();
+        const mode = async (to: 'edit' | 'preview') => {
+          await page.evaluate(
+            `document.querySelector('iframe').contentWindow.postMessage(${JSON.stringify({ protocolVersion: 1, sessionId: 'so-test', type: 'mode', payload: { mode: to } })}, '*')`
+          );
+          await frame.waitForSelector(`html[data-so-bridge="${to}"]`, { state: 'attached' });
+        };
+        const photo = () => frame.locator('.shop-gallery__image').getAttribute('alt');
+        const press = frame.getByRole('button', { name: /View full image$/ });
+        const dialog = frame.locator('dialog.shop-viewer');
+        try {
+          await frame.addScriptTag({ url: '/app.js', type: 'module' });
+          await frame.waitForFunction('typeof window.show === "function"');
+          await frame.evaluate(`window.show(${JSON.stringify(kind)}, ${JSON.stringify({ product: BINDING })})`);
+          await frame.addScriptTag({ url: '/bridge.js', type: 'module' });
+          await frame.waitForFunction('window.__siteoriginBridge === true');
+          await mode('preview');
+          await press.tap();
+          await dialog.getByRole('button', { name: 'Next image' }).tap();
+          expect(await frame.locator('.shop-viewer__image').getAttribute('alt')).toBe('charcoal');
+          await page.keyboard.press('Escape');
+          await expect.poll(() => dialog.count()).toBe(0);
+          expect(await photo()).toBe('charcoal');
+          // Left open, it goes as the editor turns to Edit, where nothing opens it and a swipe or key changes no photo.
+          await press.tap();
+          await dialog.waitFor();
+          await mode('edit');
+          await expect.poll(() => dialog.count()).toBe(0);
+          await press.tap();
+          await touch(page, [[280, 200]], [[80, 205]]);
+          await frame.locator('.shop-gallery__thumbnail').first().focus();
+          await page.keyboard.press('ArrowRight');
+          expect([await dialog.count(), await photo()]).toEqual([0, 'charcoal']);
+          // The same swipe and a press work again in Preview.
+          await mode('preview');
+          await touch(page, [[280, 200]], [[80, 205]]);
+          await expect.poll(photo).toBe('sole');
+          await press.tap();
+          await dialog.waitFor();
+          expect(errors).toEqual([]);
+        } finally {
+          await page.close();
+        }
+      });
+    }
+
+    it('runs the other way right to left', async () => {
+      const { page } = await gallery({ dir: 'rtl', context: PHONE });
+      try {
+        await page.getByRole('button', { name: 'Show image 1 of 5' }).focus();
+        await page.keyboard.press('ArrowLeft');
+        expect(await shown(page)).toBe('charcoal');
+        await touch(page, [[80, 200]], [[280, 200]]);
+        expect(await shown(page)).toBe('sole');
+        await opener(page).tap();
+        await opened(page);
+        await page.keyboard.press('ArrowLeft');
+        expect(await full(page)).toBe('heel');
+        await touch(page, [[80, 370]], [[280, 370]]);
+        expect(await full(page)).toBe('weave');
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('keeps five thumbnails in one row on a phone, and scrolls to the one shown among more', async () => {
+      const five = await gallery({ context: PHONE });
+      const many = await gallery({ context: PHONE, names: Array.from({ length: 14 }, (_, i) => `photo-${i}`).concat('sand', 'charcoal') });
+      const rows = (page: Page) =>
+        page.evaluate(
+          `new Set([...document.querySelectorAll('.shop-gallery__thumbnail')].map((e) => Math.round(e.getBoundingClientRect().top))).size`
+        );
+      const inside = (page: Page) =>
+        page.evaluate<boolean>(
+          `(() => { const s = document.querySelector('.shop-gallery__thumbnails').getBoundingClientRect(); const t = document.querySelector('[aria-pressed="true"]').getBoundingClientRect(); return t.left >= s.left && t.right <= s.right; })()`
+        );
+      try {
+        await opener(five.page).waitFor();
+        expect(await rows(five.page)).toBe(1);
+        expect(
+          await five.page.evaluate(
+            `(({ scrollWidth, clientWidth }) => scrollWidth <= clientWidth)(document.querySelector('.shop-gallery__thumbnails'))`
+          )
+        ).toBe(true);
+        const box = (await five.page.locator('.shop-gallery__thumbnail').first().boundingBox())!;
+        expect(box.width).toBeGreaterThanOrEqual(48);
+        expect(box.height).toBeCloseTo(box.width, 0);
+        await opener(many.page).waitFor();
+        expect(await rows(many.page)).toBe(1);
+        await expect.poll(() => inside(many.page)).toBe(true);
+        await many.page.getByRole('button', { name: 'Show image 15 of 16' }).focus();
+        for (const key of ['Home', 'End']) {
+          await many.page.keyboard.press(key);
+          expect([await inside(many.page), await shown(many.page)], key).toEqual([true, key === 'Home' ? 'photo-0' : 'charcoal']);
+        }
+        await many.page.setViewportSize({ width: 320, height: 740 });
+        await expect.poll(() => inside(many.page)).toBe(true);
+        await many.page.setViewportSize({ width: 360, height: 740 });
+        expect(await many.page.evaluate('document.documentElement.scrollWidth')).toBe(360);
+        expect(await many.page.evaluate('scrollY')).toBe(0);
+      } finally {
+        await five.page.close();
+        await many.page.close();
+      }
+    });
+
+    it('goes up and down thumbnails beside the photo, which are no taller than it', async () => {
+      const { page } = await gallery({
+        props: { gallery: { variant_thumbnails: 'beside' } },
+        names: Array.from({ length: 18 }, (_, i) => `photo-${i}`).concat('sand', 'charcoal')
+      });
+      try {
+        await page.getByRole('button', { name: 'Show image 19 of 20' }).focus();
+        await page.keyboard.press('ArrowDown');
+        expect(await shown(page)).toBe('charcoal');
+        await page.keyboard.press('ArrowDown');
+        expect(await shown(page)).toBe('photo-0');
+        await page.keyboard.press('ArrowUp');
+        expect(await shown(page)).toBe('charcoal');
+        const strip = (await page.locator('.shop-gallery__thumbnails').boundingBox())!;
+        const last = (await page.locator('[aria-pressed="true"]').boundingBox())!;
+        expect(last.y + last.height).toBeLessThanOrEqual(strip.y + strip.height);
+        const frame = (await opener(page).boundingBox())!;
+        expect(strip.height).toBeCloseTo(frame.height + 12, 0);
+        expect(strip.x).toBeLessThan(frame.x);
+        expect(await page.locator('.shop-gallery__thumbnails').getAttribute('aria-orientation')).toBe('vertical');
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('opens a single photo, or photos with their thumbnails hidden, and nothing for a product with none', async () => {
+      const single = await gallery({ names: ['sand'], props: { product: BINDING } });
+      const hidden = await gallery({ props: { gallery: { showThumbnails: false, variant_thumbnails: 'beside' } } });
+      const none = await gallery({ names: [] });
+      try {
+        // The other color's own photo is only among a product's photos once it is chosen.
+        await opener(single.page).click();
+        await opened(single.page);
+        expect(await viewer(single.page).getByRole('button').count()).toBe(3);
+        await single.page.keyboard.press('ArrowRight');
+        expect(await full(single.page)).toBe('sand');
+        expect(await hidden.page.getByRole('toolbar').count()).toBe(0);
+        await opener(hidden.page).click();
+        await button(hidden.page, 'Next image').click();
+        await hidden.page.keyboard.press('Escape');
+        await expect.poll(() => shown(hidden.page)).toBe('charcoal');
+        await none.page.locator('.shop-gallery__image').waitFor();
+        expect(await none.page.locator('.shop-gallery button').count()).toBe(0);
+      } finally {
+        await Promise.all([single, hidden, none].map((o) => o.page.close()));
+      }
+    });
+
+    it('leaves another gallery on the page, and keys pressed elsewhere, alone', async () => {
+      const { page } = await gallery({ kind: 'details' });
+      try {
+        await page.evaluate(`window.show('gallery', ${JSON.stringify({ product: BINDING })})`);
+        const alts = () => page.evaluate<string[]>(`[...document.querySelectorAll('.shop-gallery__image')].map((e) => e.alt)`);
+        await expect.poll(alts).toEqual(['sand', 'sand']);
+        await opener(page).nth(1).click();
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('Escape');
+        await expect.poll(alts).toEqual(['sand', 'charcoal']);
+        expect(await page.evaluate(`document.activeElement === document.querySelectorAll('.shop-gallery__open')[1]`)).toBe(true);
+        await page.getByRole('radio', { name: 'Sand' }).focus();
+        await page.keyboard.press('ArrowRight');
+        expect(await page.getByRole('radio', { name: 'Charcoal' }).isChecked()).toBe(true);
+        expect(await alts()).toEqual(['charcoal', 'charcoal']);
+        await page.evaluate('document.activeElement.blur()');
+        await page.keyboard.press('ArrowLeft');
+        expect(await alts()).toEqual(['charcoal', 'charcoal']);
+      } finally {
+        await page.close();
+      }
+    });
   });
 
   it('asks for no more of a list that is being replaced, and changes nothing for a filter already as chosen', async () => {
