@@ -445,6 +445,30 @@ describe('preparing guidance on the open project', () => {
     expect(after.sections).toContainEqual(expect.objectContaining({ id: node.id, props: expect.objectContaining({ heading: text }) }));
   });
 
+  it('holds the requested page limit until the agent explicitly asks to review wider effects', async () => {
+    const { r, a, fetch, context } = await prepare();
+    fetch.mockImplementation(async () =>
+      Response.json({
+        status: 'guide',
+        goal: 'Change a description',
+        verify: 'Check page lists.',
+        steps: [{ tool: 'studio_edit', operation: 'update_page_seo', input: { pageId: '$page', description: '$description' } }]
+      })
+    );
+    const local = { ...context, page: '/about/', values: { description: 'Visit the gallery on Friday.' } };
+    const limited = await a.call('studio_runbook', { task: 'Change a description', prepare: local });
+    expect(limited).toMatchObject({ isError: true, body: { changed: false, message: expect.stringContaining('onlyPages') } });
+    const shared = await a.call('studio_runbook', { task: 'Change a description', prepare: { ...local, reviewShared: true } });
+    expect(shared.body).toMatchObject({
+      status: 'review',
+      saved: false,
+      affected: { pages: 'All 3 pages', onlyPageSeo: { route: '/about/', fields: ['description'] } }
+    });
+    expect(shared.body.preview).not.toHaveProperty('onlyPages');
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.session.revision).toEqual(context.revision);
+  });
+
   it('stops on missing fields, stale context and a mismatched target without mutating or sending values', async () => {
     const { r, a, fetch, context } = await prepare();
     for (const bad of [{ projectId: 'elsewhere' }, { revision: 9999 }]) {

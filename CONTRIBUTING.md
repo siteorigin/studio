@@ -139,7 +139,7 @@ Treat a guide as a suggestion. Check the goal, look up operation contracts local
 
 To have the bridge prepare the steps, add `prepare` with `projectId`, `revision`, an optional `page` ID or route, and any `values` keyed without the dollar sign. These fields stay on this computer. The bridge looks up the current operations, resolves a unique placement on the chosen page and checks supported edits on a disposable copy. A page limits the proposed edits to that page. Use `values.node` for a particular section and `values.item` for one list item by ID or exact label. If a field is missing, `needs_input` names it. Run a local copy draft separately when requested.
 
-Check the returned scope and any `review` findings. No proposal has been opened. When the request fits, send the returned `preview` object to `studio_edit` and review the result before saving.
+Check the returned scope and any `review` findings. No proposal has been opened. For a page change with potentially wider reach, such as a description shown in page lists, `prepare.reviewShared: true` explicitly lifts the page limit for review. Keep that limit when asked to preserve other pages. When the request fits, send the returned `preview` object to `studio_edit` and review the result before saving.
 
 ### Start with the selection
 

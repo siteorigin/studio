@@ -25,7 +25,11 @@ export const guide = z.strictObject({
 export const prepare = z.strictObject({
   projectId: key,
   revision: z.number().int().nonnegative(),
-  page: key.optional().describe('Page ID or route. Limits suggested edits to this page.'),
+  page: key.optional().describe('Page ID or route. Limits suggested edits to this page by default.'),
+  reviewShared: z
+    .literal(true)
+    .optional()
+    .describe('With page, also consider effects on other pages. Review their scope before proceeding.'),
   values: z
     .record(name, z.unknown())
     .optional()
@@ -72,6 +76,7 @@ const automatic = new Set([
   'upsert_page_with_sections',
   'upsert_collection_entry',
   'define_collection',
+  'collection.update',
   'update_archive_seo',
   'collection.createTerm',
   'asset.update',
@@ -83,7 +88,7 @@ const evidence = z.object({
   status: z.literal('checked'),
   saved: z.literal(false),
   checked: z.object({ structure: z.literal('passed'), newProblems: z.array(z.unknown()) }),
-  affected: z.record(z.string(), z.unknown())
+  affected: z.looseObject({ pageIds: z.array(key) })
 });
 
 export async function prepareGuide(
@@ -183,7 +188,7 @@ export async function prepareGuide(
   }
   if (!can.edit) return unavailable('Editing is disabled for this project.');
   if (!local && changes.some((s) => s.operation === 'draft_site_copy')) return unavailable('Continue without local drafting.');
-  const preview = { projectId, revision, mode: 'preview', ...(pageId ? { onlyPages: [pageId] } : {}), changes };
+  const preview = { projectId, revision, mode: 'preview', ...(pageId && !opts.reviewShared ? { onlyPages: [pageId] } : {}), changes };
   if (!changes.every((s) => automatic.has(s.operation))) {
     if (changes.length !== 1 || changes[0].operation !== 'draft_site_copy')
       return unavailable('Use studio_describe to plan this operation locally.');
@@ -205,7 +210,7 @@ export async function prepareGuide(
   const { checked, affected } = parsed.data;
   return {
     body: {
-      status: checked.newProblems.length ? 'review' : 'ready',
+      status: checked.newProblems.length || (pageId && affected.pageIds.some((id) => id !== pageId)) ? 'review' : 'ready',
       goal,
       verify,
       preview,
