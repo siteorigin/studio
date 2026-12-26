@@ -556,6 +556,87 @@ it('lets the model select an exact sentence from the article without supplying a
   expect(r.session.state).toEqual(expected);
 });
 
+it('inspects the same eligible excerpts without a model and accepts only numbered verbatim choices', async () => {
+  const { r, inputs } = await connected();
+  const collectionId = 'events';
+  const opening = 'The studio opens on Friday.';
+  const second = 'Our first class meets at the pier.';
+  const entries = ['current', 'draft', 'booked', 'empty'];
+  const made = await r.call('studio_edit', {
+    changes: [
+      { operation: 'collection.create', input: { collectionId, name: 'Events', kind: 'editorial' } },
+      ...entries.map((slug) => ({
+        operation: 'entry.create',
+        input: {
+          collectionId,
+          entryId: 'en_' + slug,
+          title: slug,
+          slug,
+          draft: slug === 'draft',
+          ...(slug === 'booked' ? { excerpt: 'Keep this sentence.' } : {}),
+          body:
+            slug === 'empty' ? [] : [{ type: 'p', spans: [{ text: slug === 'current' ? opening + ' ' + second : 'Private material.' }] }]
+        }
+      }))
+    ]
+  });
+  expect(made.body.status).toBe('applied');
+  const before = r.session.state;
+  const request = { task: 'excerpts', collectionId, verbatim: true };
+  const inspect = (extra: Record<string, unknown> = {}) =>
+    r.call('studio_read', { operation: 'inspect_copy_batch', input: { request, ...extra } });
+  const listing = await inspect();
+  expect(listing.body.items).toEqual([expect.objectContaining({ entryId: 'en_current' })]);
+  expect(JSON.stringify(listing.body)).not.toContain(opening);
+  const sources = await inspect({ sources: true });
+  expect(sources.body.skipped).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ entryId: 'en_empty', reason: 'no source text' }),
+      expect.objectContaining({ entryId: 'en_booked', reason: 'already written' })
+    ])
+  );
+  expect(JSON.stringify(sources.body)).not.toContain('Private material');
+  expect(JSON.stringify(sources.body)).not.toContain('en_draft');
+  const [{ item, sentences }] = sources.body.items as Array<{ item: number; sentences: string[] }>;
+  expect(sentences).toEqual([opening, second]);
+  for (const replacements of [
+    [{ item, sentence: 3 }],
+    [{ item, text: second }],
+    [
+      { item, sentence: 1 },
+      { item, sentence: 2 }
+    ],
+    [{ item: 0, sentence: 1 }]
+  ]) {
+    expect((await inspect({ replacements })).isError).toBe(true);
+  }
+  const supplied = await inspect({ replacements: [{ item, sentence: 2 }] });
+  expect(supplied.body.changes).toEqual([{ operation: 'entry.update', input: { collectionId, entryId: 'en_current', excerpt: second } }]);
+  expect((await r.call('studio_context')).body.proposals).toEqual([]);
+  const checked = await r.call('studio_edit', { changes: supplied.body.changes, mode: 'check' });
+  expect(checked.body.status).toBe('checked');
+  expect(r.session.state).toBe(before);
+  expect(inputs).toEqual([]);
+});
+
+it('uses the same named fields for batch inspection and local drafts without starting the model during inspection', async () => {
+  const { r, inputs, attach, target } = await connected();
+  attach();
+  const request = { task: 'rewrite', fields: [{ target, field: 'heading' }], instruction: 'Make the heading shorter.' };
+  const inspect = (replacements?: unknown[]) =>
+    r.call('studio_read', { operation: 'inspect_copy_batch', input: { request, sources: true, replacements } });
+  const first = await inspect();
+  expect(first.body.items).toMatchObject([{ item: 1, source: expect.any(String) }]);
+  const supplied = await inspect([{ item: 1, text: draft }]);
+  expect(supplied.body.changes).toMatchObject([{ operation: 'set_text', input: { field: 'heading', target, text: draft } }]);
+  expect((await inspect([{ item: 1, sentence: 1 }])).isError).toBe(true);
+  expect((await inspect([{ item: 1, text: 'One\ntwo' }])).isError).toBe(true);
+  expect(inputs).toHaveLength(0);
+  const proposed = await r.call('studio_edit', { changes: batch(request) });
+  expect(proposed.body).toMatchObject({ status: 'proposed', review: { requests: 1, drafts: [{ text: draft, item: 1 }] } });
+  expect(inputs).toHaveLength(1);
+});
+
 it('only drafts missing public excerpts and never reads an unpublished article into the model', async () => {
   const { r, attach, inputs } = await connected();
   attach();

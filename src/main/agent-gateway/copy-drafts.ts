@@ -139,7 +139,15 @@ export const copyDrafts = {
     'quote',
     'verbatim'
   ],
-  related: ['revise_copy_drafts', 'ask_local_assistant', 'audit_seo', 'update_page_seo', 'upsert_collection_entry', 'set_text'],
+  related: [
+    'inspect_copy_batch',
+    'revise_copy_drafts',
+    'ask_local_assistant',
+    'audit_seo',
+    'update_page_seo',
+    'upsert_collection_entry',
+    'set_text'
+  ],
   schema
 } as const;
 
@@ -319,15 +327,97 @@ export function changedCopySource(sources: readonly CopySource[], preview: Proje
   return null;
 }
 
+/** Inspect and draft from the very same snapshot, skip rules and complete sentences. */
+async function copyPlan(state: ProjectState, input: Request) {
+  const rewriting = input.task === 'rewrite' || input.task === 'rewrite_list';
+  const plan = rewriting ? await rewrites(state, input) : documents(publishedState(state), input);
+  if (typeof plan === 'string') return plan;
+  const { task } = input;
+  const limit = input.maxCharacters ?? (task === 'search_descriptions' ? 160 : task === 'excerpts' ? 220 : 300);
+  const rows = plan.items.map((item, index) => {
+    const where = { item: index + 1, ...item.address };
+    let skip = item.skip;
+    if (!skip && !rewriting && !input.replaceExisting && item.before?.trim()) skip = 'already written';
+    if (!skip && !item.source.trim()) skip = 'no source text';
+    if (!skip && rewriting && item.source.length > maxDraftSource) skip = 'choose a shorter field';
+    const source = clipText(item.source, maxDraftSource);
+    const choices =
+      !skip && 'quoteTitle' in item.prompt && item.prompt.quoteTitle !== undefined
+        ? sourceSentences(item.source, limit, item.before)
+        : undefined;
+    if (choices && !choices.length) skip = 'no suitable sentence';
+    return { item, where, source, skip, choices };
+  });
+  return { rows, limit, rewriting, nextOffset: plan.nextOffset };
+}
+
+export const batchSchema = z.strictObject({
+  request: schema.describe('A draft_site_copy request. Inspects eligible fields without calling a model.'),
+  sources: z.boolean().optional().describe('Include the source text or numbered sentences for each eligible item.'),
+  replacements: z
+    .array(
+      z.union([
+        z.strictObject({ item: size, text: z.string().trim().min(1).max(320) }),
+        z.strictObject({ item: size, sentence: z.number().int().positive() })
+      ])
+    )
+    .min(1)
+    .max(maxCopyItems)
+    .optional()
+    .describe(
+      'Supply one answer per eligible item in this window. For verbatim tasks choose a sentence number starting at 1. Returns changes for studio_edit.'
+    )
+});
+
+/** No model, edits, proposals or draft answers. The same targets work for an
+ * external writer that supplies the wording or selects a sentence by number. */
+export async function inspectCopyBatch(state: ProjectState, { request, sources, replacements }: z.infer<typeof batchSchema>) {
+  const plan = await copyPlan(state, request);
+  if (typeof plan === 'string') return plan;
+  const items = [];
+  const changes = [];
+  const skipped = [];
+  for (const { item, where, source, skip, choices } of plan.rows) {
+    if (skip) {
+      skipped.push({ ...where, reason: skip });
+      continue;
+    }
+    items.push({
+      ...where,
+      ...(source.length < item.source.length ? { shortenedSource: true } : {}),
+      ...(sources ? (choices ? { sentences: choices } : { source }) : {})
+    });
+    if (!replacements) continue;
+    const answer = replacements.find((r) => r.item === where.item);
+    if (!answer) return `Give an answer for item ${where.item}.`;
+    const text = 'sentence' in answer ? choices?.[answer.sentence - 1] : choices ? undefined : answer.text;
+    if (!text || !singleLine(text) || text.length > plan.limit)
+      return choices
+        ? `Choose one listed sentence for item ${where.item}.`
+        : `Give one line of up to ${plan.limit} characters for item ${where.item}.`;
+    if (text === item.before?.trim()) continue;
+    const { operation, input } = item.change(text);
+    changes.push({ operation, input });
+  }
+  if (replacements && replacements.length !== items.length) return 'Supply each eligible item exactly once. Leave skipped items out.';
+  return {
+    task: request.task,
+    items,
+    skipped,
+    maxCharacters: plan.limit,
+    ...(plan.nextOffset === undefined ? {} : { nextOffset: plan.nextOffset }),
+    ...(replacements ? { changes } : {})
+  };
+}
+
 /** Build the edits in memory. The model never chooses where they go or what happens to them. */
 export async function prepareCopy(state: ProjectState, input: Request, ctx: CallContext, current: () => boolean) {
   const device = localSession(ctx, input.model);
   if (typeof device === 'string') return device;
-  const rewriting = input.task === 'rewrite' || input.task === 'rewrite_list';
-  const plan = rewriting ? await rewrites(state, input) : documents(publishedState(state), input);
+  const plan = await copyPlan(state, input);
   if (typeof plan === 'string') return plan;
   const { task, instruction } = input;
-  const limit = input.maxCharacters ?? (task === 'search_descriptions' ? 160 : task === 'excerpts' ? 220 : 300);
+  const { rewriting, limit } = plan;
   const changes: Change[] = [];
   const drafts: Array<{ item: number; route?: string; text: string; shortenedSource?: true }> = [];
   const skipped: Array<{ item: number; route?: string; reason: string; before?: string; canRevise?: true }> = [];
@@ -336,37 +426,21 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
   const gaps = new Map<number, Change>();
   const used = new Set<string>();
   let requests = 0;
-  for (const [index, item] of plan.items.entries()) {
+  for (const { item, where, source, skip: reason, choices } of plan.rows) {
     ctx.signal.throwIfAborted();
     if (!current()) return 'The project changed during drafting. Read studio_context again.';
-    const where = { item: index + 1, ...item.address };
     const skip = (reason: string, retry = false) => {
       const editable = retry && rewriting && item.source.length <= reviewCharacters && singleLine(item.source);
       if (editable) gaps.set(where.item, item.change(item.source));
       skipped.push({ ...where, reason, ...(editable ? { before: item.source } : {}) });
     };
-    if (item.skip) {
-      skip(item.skip);
+    if (reason) {
+      skip(reason);
       continue;
     }
-    if (!rewriting && !input.replaceExisting && item.before?.trim()) {
-      skip('already written');
-      continue;
-    }
-    if (!item.source.trim() || (rewriting && item.source.length > maxDraftSource)) {
-      skip(item.source.trim() ? 'choose a shorter field' : 'no source text');
-      continue;
-    }
-    const source = clipText(item.source, maxDraftSource);
     let request;
-    let choices: string[] | undefined;
     if ('field' in item.prompt) request = rewritePrompt(item.prompt.field, source, item.prompt.instruction);
-    else if (item.prompt.quoteTitle !== undefined) {
-      choices = sourceSentences(item.source, limit, item.before);
-      if (!choices.length) {
-        skip('no suitable sentence');
-        continue;
-      }
+    else if (choices && item.prompt.quoteTitle !== undefined) {
       request = sentencePrompt(item.prompt.quoteTitle, choices, instruction);
     } else request = summaryPrompt(item.prompt.task, source, item.prompt.language, instruction, limit);
     requests++;

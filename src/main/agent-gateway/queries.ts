@@ -28,6 +28,7 @@ import type { Entry } from './catalogue';
 import { itemProblem } from './targets';
 import type { CallContext } from './work';
 import { localAdvice } from './local-assistant';
+import { batchSchema, inspectCopyBatch } from './copy-drafts';
 import { generatedCss } from './generated-css';
 import { outline } from './outline';
 import { withPage } from './preview';
@@ -338,4 +339,31 @@ const responsive = query({
   }
 });
 
-export const QUERIES = [styles, references, query(localAdvice), query(generatedCss), query(outline), responsive];
+const copyBatch = query({
+  id: 'inspect_copy_batch',
+  title: 'Check a batch of site copy',
+  summary:
+    'Identify eligible fields and skip reasons before a rewrite, search description or excerpt batch. No model or edits. Request sources to write directly, then supply answers for a studio_edit preview.',
+  detail:
+    'Item and sentence numbers start at one and apply to that request, offset and revision only. If nextOffset is present inspect another window. Review all changes and check the revision before using them.',
+  area: 'content',
+  keywords: [
+    'eligibility',
+    'blank',
+    'batch',
+    'existing',
+    'verbatim',
+    'sentence',
+    'extract',
+    'excerpts',
+    'bulk',
+    'questions',
+    'rewrites',
+    'skipped'
+  ],
+  related: ['draft_site_copy', 'list_collection_entries', 'set_text', 'entry.update', 'page.update'],
+  schema: batchSchema,
+  read: inspectCopyBatch
+});
+
+export const QUERIES = [styles, references, query(localAdvice), copyBatch, query(generatedCss), query(outline), responsive];
