@@ -713,7 +713,17 @@ export class Gateway {
     const ctx = { ...(await this.ctx(signal)), stop: () => call.abort() };
     const { session, opening } = this.open(ctx);
     const drafting = a.changes.some((c) => c.operation === copyDrafts.id || c.operation === reviseDrafts.id);
-    const mode = a.mode ?? (a.proposal || drafting ? 'preview' : 'apply');
+    const checking = a.mode === 'check';
+    // A check takes the isolated preview path, including every refusal to run
+    // a live operation. Nothing is retained and the author is never prompted.
+    const mode = checking ? 'preview' : (a.mode ?? (a.proposal || drafting ? 'preview' : 'apply'));
+    if (checking) {
+      if (a.proposal !== undefined || drafting)
+        return refused('Use preview for copy drafts or to work with an existing proposal.', { changed: false });
+      ctx.answers = new Answers(async () => {
+        throw new Declined('Checking this edit would require a decision from the author.');
+      });
+    }
     if (session.readOnly) return refused(session.readOnly.reason);
 
     if ((!a.proposal || a.projectId !== undefined) && a.projectId !== this.projectId) return refused(WRONG_PROJECT, { changed: false });
@@ -724,6 +734,8 @@ export class Gateway {
         changed: false
       });
     const at = a.revision ?? session.revision;
+    if (checking && at !== session.revision)
+      return refused('Check at the current revision from studio_context.', { revision: session.revision, changed: false });
     const from = a.proposal ? null : at === session.revision ? session.state : this.seen.get(at);
     if (from === undefined)
       return refused(
@@ -733,11 +745,11 @@ export class Gateway {
         }
       );
 
-    if (!a.proposal && mode === 'preview' && this.proposals.size >= MAX_PROPOSALS)
+    if (!checking && !a.proposal && mode === 'preview' && this.proposals.size >= MAX_PROPOSALS)
       return refused(`${MAX_PROPOSALS} proposals are open. Apply or discard some first: ${[...this.proposals.keys()].join(', ')}.`);
 
     const base = a.proposal ? this.proposal(a.proposal, a.proposalVersion) : undefined;
-    let p = base ? base.extend() : new Proposal(session, opening, from!, at, this.macros);
+    let p = base ? base.extend() : new Proposal(session, opening, from!, at, checking ? newMacroMemory() : this.macros);
     let review: Record<string, unknown> | undefined;
     if (drafting) {
       if (mode !== 'preview' || a.changes.length !== 1)
@@ -809,6 +821,8 @@ export class Gateway {
       }
       outcomes.push({ operation: step.id, ...r.step.content });
     }
+    if (checking && (opening !== this.studio.opening() || session.revision !== at))
+      return refused('The project changed during the check. Read studio_context again.', { changed: false });
     if (!p.changed && !p.operations.length)
       return {
         body: { status: 'unchanged', message: 'The project already is as this asks.', revision: session.revision, results: outcomes }
@@ -822,6 +836,7 @@ export class Gateway {
       if (beyond) return refused(beyond, { changed: false });
       const report = impact.report();
       if (opening !== this.studio.opening()) return refused(MOVED, { changed: false });
+      if (checking) return { body: this.fit({ status: 'checked', projectId: this.projectId, revision: at, saved: false, ...report }) };
       this.proposals.set(p.id, p);
       return {
         body: this.fit({

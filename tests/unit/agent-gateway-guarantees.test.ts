@@ -340,6 +340,7 @@ describe('what is the author’s alone', () => {
         }
       }
     ];
+    expect((await r.call('studio_edit', { changes, mode: 'check' })).body.message).toMatch(/can’t be previewed/);
     expect((await r.call('studio_edit', { changes, mode: 'preview' })).body.message).toMatch(/can’t be previewed/);
     expect(r.asked).toHaveLength(0);
     expect((await r.call('studio_edit', { changes })).body.message).toMatch(/chose not to go ahead/);

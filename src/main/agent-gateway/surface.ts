@@ -138,9 +138,11 @@ export const SURFACE = {
           .max(60),
         label: z.string().max(120).optional().describe('What the user reads in History, such as "Fix the heading’s typo".'),
         mode: z
-          .enum(['apply', 'preview'])
+          .enum(['apply', 'preview', 'check'])
           .optional()
-          .describe('Defaults to apply, or preview with a proposal. draft_site_copy always needs preview.'),
+          .describe(
+            'Defaults to apply, or preview with a proposal. Use check at the current revision to test a batch without saving or keeping a proposal. draft_site_copy always needs preview.'
+          ),
         projectId: projectId.optional(),
         proposal,
         proposalVersion: proposalVersion.optional(),

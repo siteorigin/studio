@@ -1074,3 +1074,60 @@ it('never runs a keyed action again after its full result has aged out', async (
   expect(retry).toMatchObject({ isError: true, body: { changed: 'unknown', repeated: true } });
   expect(r.requests).toHaveLength(205);
 });
+
+describe('disposable edit checks', () => {
+  it('reports the same structural and scope evidence as a preview without opening a proposal or changing history', async () => {
+    const r = await rig();
+    const { change, home } = stack(r);
+    const { revision, state } = r.session;
+    const before = r.session.historyInfo();
+    const batch = { changes: [change, setHeading(r, 'A different heading')], onlyPages: [home.id] };
+    const verified = await r.call('studio_edit', { ...batch, mode: 'check' });
+    expect(verified.body, JSON.stringify(verified.body)).toMatchObject({
+      status: 'checked',
+      saved: false,
+      revision,
+      checked: { structure: 'passed', newProblems: [] },
+      affected: { pageIds: [home.id] }
+    });
+    expect(verified.body).not.toHaveProperty('proposal');
+    expect((await r.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.session.state).toEqual(state);
+    expect(r.session.historyInfo()).toEqual(before);
+    expect(r.session.revision).toBe(revision);
+    const p = await r.call('studio_edit', { ...batch, mode: 'preview' });
+    expect(p.body).toMatchObject({ status: 'proposed', checked: verified.body.checked, affected: verified.body.affected });
+    const again = await r.call('studio_edit', {
+      mode: 'check',
+      proposal: p.body.proposal,
+      proposalVersion: p.body.proposalVersion,
+      changes: [change]
+    });
+    expect(again.isError).toBe(true);
+    expect((await r.call('studio_context')).body.proposals).toMatchObject([
+      { id: p.body.proposal, proposalVersion: p.body.proposalVersion }
+    ]);
+  });
+
+  it('refuses stale, out-of-scope and invalid checks, including an attempted action or draft', async () => {
+    const r = await rig();
+    const valid = setHeading(r, 'New visitor information');
+    const before = heading(r);
+    const rev = r.session.revision;
+    for (const batch of [
+      { revision: rev + 1, changes: [valid] },
+      { projectId: 'different', changes: [valid] },
+      { changes: [valid], onlyPages: ['another'] },
+      { changes: [valid, { operation: 'set_text', input: {} }] },
+      { changes: [{ operation: 'open_project', input: {} }] },
+      { changes: [{ operation: 'draft_site_copy', input: {} }] }
+    ]) {
+      expect((await r.call('studio_edit', { mode: 'check', ...batch })).isError).toBe(true);
+      expect(heading(r)).toBe(before);
+      expect(r.session.revision).toBe(rev);
+      expect((await r.call('studio_context')).body.proposals).toEqual([]);
+    }
+    expect(r.asked).toEqual([]);
+    expect(r.requests.filter((q) => q.channel === 'project:apply')).toEqual([]);
+  });
+});
