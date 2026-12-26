@@ -85,7 +85,7 @@ export class StudioBridge extends McpConnection<StudioBridgeOptions> {
     const call: Call = { cancelled: false };
     this.calls.set(idKey(id), call);
     try {
-      const reply = lookup ? await lookup(args, call) : await this.send(name, args, call);
+      const reply = lookup ? await lookup(args, call, (tool, input) => this.send(tool, input, call)) : await this.send(name, args, call);
       return call.cancelled ? null : ok(id, result(reply));
     } finally {
       this.calls.delete(idKey(id));

@@ -135,7 +135,11 @@ To use a trusted runbook service, set `SITEORIGIN_RUNBOOK_URL` to its full HTTPS
 
 The additional `studio_runbook` tool sends the supplied `task` (up to 500 characters) and `local` (defaults to false) to that service. Describe the job in general terms and keep private data out of the task. Set `local` to true only when the author wants on-device help and `can.localAssistant.ready` is true. The bridge attaches no project files, screenshots or context.
 
-Treat a guide as a suggestion. Check the goal, look up operation contracts locally and replace each `$value` with a value the user supplied or an ID from a fresh read. Group the edits as changes in a `studio_edit` preview and review the result before saving. The lookup runs none of the steps. On `unavailable` or a scope mismatch, continue with `studio_find`.
+Treat a guide as a suggestion. Check the goal, look up operation contracts locally and replace each `$value` with a value the user supplied or an ID from a fresh read. On `unavailable` or a scope mismatch, continue with `studio_find`.
+
+To have the bridge prepare the steps, add `prepare` with `projectId`, `revision`, an optional `page` ID or route, and any `values` keyed without the dollar sign. These fields stay on this computer. The bridge looks up the current operations, resolves a unique placement on the chosen page and checks supported edits on a disposable copy. A page limits the proposed edits to that page. Use `values.node` for a particular section and `values.item` for one list item by ID or exact label. If a field is missing, `needs_input` names it. Run a local copy draft separately when requested.
+
+Check the returned scope and any `review` findings. No proposal has been opened. When the request fits, send the returned `preview` object to `studio_edit` and review the result before saving.
 
 ### Start with the selection
 
@@ -144,6 +148,8 @@ Read `structuredContent` or parse the first text block as JSON. Keep the `projec
 For a selected heading, use `editor.selected.target` and the field name in `editor.selected.text` with `set_text`. The address stays fixed if the author clicks elsewhere. For other content, run `search_site_content` through `studio_read`. When a long page list continues, pass `nextPages` to `studio_read`.
 
 ### Preview a phone layout
+
+For a quick structural check without keeping a proposal, send `studio_edit` with `mode: "check"` at the current revision. A successful check reports affected pages and new problems. It runs on a disposable copy, declines changes that need a live project or a decision, and leaves Undo untouched. Use `mode: "preview"` to inspect the result visually or work with a copy draft.
 
 Find the pricing section with `read_page` and its columns control with `inspect_element`. Use `inspect_styles` to see which rule wins at a given width. Check who else uses a design with `find_references`, passing one of `definitionId`, `tokenId`, `presetId` or `assetId`. To see a library image before placing it, use `view_asset` with its `assetId`.
 

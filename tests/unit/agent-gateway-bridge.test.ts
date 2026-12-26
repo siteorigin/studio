@@ -385,3 +385,83 @@ describe('optional runbook guidance', () => {
     expect((await client.listTools()).tools).toHaveLength(9);
   });
 });
+
+describe('preparing guidance on the open project', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const task = 'Change one heading';
+  const guide = {
+    status: 'guide',
+    goal: task,
+    verify: 'Check the heading wraps.',
+    focus: { componentId: 'hero.split' },
+    steps: [{ tool: 'studio_edit', operation: 'set_text', input: { target: '$target', field: 'heading', text: '$text' } }]
+  };
+  async function prepare() {
+    const dir = folder();
+    const r = await rigged();
+    const { server } = serving(r, dir);
+    await server.allow(true);
+    vi.stubEnv('SITEORIGIN_RUNBOOK_URL', 'https://guides.example/v1/runbooks');
+    vi.stubEnv('SITEORIGIN_RUNBOOK_TOKEN', 'only-for-the-test-bridge-without-a-project');
+    const fetch = vi.fn(async (_url: URL, _init: RequestInit) => Response.json(guide));
+    vi.stubGlobal('fetch', fetch);
+    const a = await agent();
+    const { projectId, revision } = (await a.call('studio_context')).body;
+    const context = { projectId, revision, page: '/' };
+    return { r, a, fetch, context };
+  }
+
+  it('checks a fresh target locally, keeps literal dollar values private and never consumes a proposal slot', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const before = r.session.state;
+    const text = '$page';
+    const first = await a.call('studio_runbook', { task, local: true, prepare: { ...context, values: { text } } });
+    const home = Object.values(before.pages).find((p) => p.route === '/')!;
+    const { body: page } = await a.call('studio_read', { operation: 'read_page', input: { pageId: home.id } });
+    const node = (page.sections as Array<{ componentId: string; id: string }>).find((s) => s.componentId === 'hero.split')!;
+    expect(first.body, JSON.stringify(first.body)).toMatchObject({
+      status: 'ready',
+      goal: task,
+      saved: false,
+      checked: { structure: 'passed', newProblems: [] },
+      affected: { pageIds: [home.id] },
+      preview: {
+        mode: 'preview',
+        projectId: context.projectId,
+        revision: context.revision,
+        onlyPages: [home.id],
+        changes: [{ operation: 'set_text', input: { target: { pageId: home.id, nodeId: node.id }, field: 'heading', text } }]
+      }
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ task, local: false });
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.session.state).toEqual(before);
+    expect(r.session.revision).toBe(context.revision);
+    expect(r.asked).toEqual([]);
+    const p = await a.call('studio_edit', first.body.preview as Record<string, unknown>);
+    expect(p.body).toMatchObject({ status: 'proposed', saved: false, affected: first.body.affected, checked: first.body.checked });
+    const { body: after } = await a.call('studio_read', { operation: 'read_page', input: { pageId: home.id }, proposal: p.body.proposal });
+    expect(after.sections).toContainEqual(expect.objectContaining({ id: node.id, props: expect.objectContaining({ heading: text }) }));
+  });
+
+  it('stops on missing fields, stale context and a mismatched target without mutating or sending values', async () => {
+    const { r, a, fetch, context } = await prepare();
+    for (const bad of [{ projectId: 'elsewhere' }, { revision: 9999 }]) {
+      expect((await a.call('studio_runbook', { task, prepare: { ...context, ...bad } })).body.status).toBe('unavailable');
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    expect((await a.call('studio_runbook', { task, prepare: context })).body).toMatchObject({ status: 'needs_input', fields: ['text'] });
+    for (const extra of [{ page: '/elsewhere/' }, { values: { node: 'wrong', text: 'Surprise' } }]) {
+      expect((await a.call('studio_runbook', { task, prepare: { ...context, ...extra } })).body.status).toBe('unavailable');
+    }
+    for (const operation of ['unknown', 'publish_website', 'open_project', 'draft_site_copy', 'read_page']) {
+      fetch.mockResolvedValueOnce(Response.json({ ...guide, steps: [{ tool: 'studio_edit', operation, input: {} }] }));
+      expect((await a.call('studio_runbook', { task, prepare: context })).body.status).toBe('unavailable');
+    }
+    expect(r.session.revision).toBe(context.revision);
+    expect(r.asked).toEqual([]);
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.requests.filter((q) => q.channel === 'project:apply')).toEqual([]);
+  });
+});
