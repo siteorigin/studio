@@ -1,7 +1,19 @@
 /** An agent names the work once. Studio finds each source and owns every address and operation.
  * Only short pieces of text come back from the writer. The normal edit pipeline previews them together. */
 import { z } from 'zod';
-import { draftText, rewritePrompt, sameFigures, searchOpening, singleLine, sourceEvidence, summaryPrompt } from '@agent/copy-draft';
+import {
+  draftText,
+  maxDraftSource,
+  rewritePrompt,
+  sameFigures,
+  searchOpening,
+  selectSentence,
+  sentencePrompt,
+  singleLine,
+  sourceEvidence,
+  sourceSentences,
+  summaryPrompt
+} from '@agent/copy-draft';
 import { publishedState } from '@engine/published-state';
 import { getTree } from '@engine/tree';
 import { entryText, pageText } from '@generator/search';
@@ -9,6 +21,7 @@ import { isSyncedCollection, siteEntries } from '@shared/collections';
 import { previewPage } from '@shared/inspect-target';
 import { placementItems, repeatedPartList } from '@shared/item-styles';
 import { collectionLanguage, pageLanguage } from '@shared/languages';
+import { richTextToPlain } from '@shared/richtext';
 import { collectionProtected, pageProtected } from '@shared/route-protection';
 import { siteNameIn } from '@shared/site-text';
 import { passwordProtected } from '@shared/site-visibility';
@@ -51,6 +64,12 @@ const schema = z.discriminatedUnion('task', [
       collectionId: z.string().min(1).optional().describe('Limit to entries in one collection. Use instead of pages.'),
       ...pagination,
       replaceExisting: z.boolean().default(false).describe('Include fields that already have their own text.'),
+      verbatim: z
+        .boolean()
+        .optional()
+        .describe(
+          'Choose a sentence from the page or article body. The model returns only its number. Use instruction to ask for a particular detail.'
+        ),
       instruction: instruction.optional(),
       ...common
     })
@@ -85,7 +104,7 @@ export const copyDrafts = {
   summary:
     'Use the active local model to draft search descriptions, post excerpts or rewrites of named fields or a repeated list. Pass this change alone. Review the preview before saving with studio_finish.',
   detail:
-    'Check can.localAssistant in studio_context. No tools, downloads or online fallback. Keeps existing descriptions and excerpts unless replaceExisting is true. Review each draft against its sourceQuote, verbatim match or previous wording. Check facts and language. Correct individual changes with studio_edit on the proposal.',
+    'Check can.localAssistant in studio_context. No tools, downloads or online fallback. Keeps existing descriptions and excerpts unless replaceExisting is true. Use verbatim to choose a sentence without rewording it. Review each draft against its sourceQuote, verbatim match or previous wording. Check relevance, facts and language. Correct individual changes with revise_copy_drafts on the proposal.',
   local: true,
   kind: 'draft',
   effect: 'edit',
@@ -114,7 +133,10 @@ export const copyDrafts = {
     'cards',
     'faq',
     'descriptions',
-    'excerpts'
+    'excerpts',
+    'sentence',
+    'quote',
+    'verbatim'
   ],
   related: ['revise_copy_drafts', 'ask_local_assistant', 'audit_seo', 'update_page_seo', 'upsert_collection_entry', 'set_text'],
   schema
@@ -125,12 +147,13 @@ type Rewrite = Extract<Request, { task: 'rewrite' | 'rewrite_list' }>;
 export interface CopySource {
   id: string;
   task: 'search_descriptions' | 'excerpts';
+  verbatim?: boolean;
 }
 type Change = { operation: 'page.update' | 'entry.update' | 'set_text'; input: Record<string, unknown>; document?: CopySource };
 interface Item {
   source: string;
   address: { itemId?: string } | { route: string; pageId: string } | { route: string; collectionId: string; entryId: string };
-  prompt: { language: string; task: 'search_descriptions' | 'excerpts' } | { field: string; instruction: string };
+  prompt: { language: string; task: 'search_descriptions' | 'excerpts'; quoteTitle?: string } | { field: string; instruction: string };
   before?: string;
   skip?: string;
   change: (text: string) => Change;
@@ -211,8 +234,10 @@ function documents(site: ProjectState, input: Exclude<Request, Rewrite>): Plan |
     const { id, route, title } = at;
     if (seen.has(id)) return 'Give each document only once.';
     seen.add(id);
-    const document = { id, task: input.task };
+    const document = { id, task: input.task, verbatim: input.verbatim };
+    const promptFor = (language: string) => ({ language, task: input.task, quoteTitle: input.verbatim ? title : undefined });
     const words = (language: string, body: string) => {
+      if (input.verbatim) return body;
       if (!body.trim()) return '';
       // Page titles can be navigation labels. Prefer the visitor's actual opening for a search description.
       const content = excerpts ? [title, body] : [searchOpening(body)];
@@ -224,7 +249,7 @@ function documents(site: ProjectState, input: Exclude<Request, Rewrite>): Plan |
       const skip = pageProtected(site, page) ? 'protected' : undefined;
       items.push({
         address: { route: clipText(route, 160), pageId: id },
-        prompt: { language, task: input.task },
+        prompt: promptFor(language),
         skip,
         before: page.seo?.description,
         source: skip ? '' : words(language, pageText(site, page)),
@@ -242,10 +267,14 @@ function documents(site: ProjectState, input: Exclude<Request, Rewrite>): Plan |
           : undefined;
       items.push({
         address: { route: clipText(route, 160), collectionId, entryId: id },
-        prompt: { language, task: input.task },
+        prompt: promptFor(language),
         skip,
         before: excerpts ? entry.excerpt : entry.seo?.description,
-        source: skip ? '' : words(language, (!excerpts && entry.excerpt?.trim()) || entryText(site, collection, entry)),
+        source: skip
+          ? ''
+          : input.verbatim
+            ? richTextToPlain(entry.body)
+            : words(language, (!excerpts && entry.excerpt?.trim()) || entryText(site, collection, entry)),
         change: (text) => ({
           operation: 'entry.update',
           input: { collectionId, entryId: id, [excerpts ? 'excerpt' : 'description']: text },
@@ -263,16 +292,18 @@ export function changedCopySource(sources: readonly CopySource[], preview: Proje
   if (!sources.length || preview === merged) return null;
   const before = publishedState(preview);
   const after = publishedState(merged);
-  for (const { id, task } of sources) {
+  for (const { id, task, verbatim } of sources) {
     const read = (site: ProjectState) => {
-      const plan = documents(site, { task, pages: [id], replaceExisting: true });
+      const plan = documents(site, { task, verbatim, pages: [id], replaceExisting: true });
       if (typeof plan === 'string') return null;
       const item = plan.items[0];
-      return item && !item.skip && 'language' in item.prompt ? { text: item.source, language: item.prompt.language } : null;
+      return item && !item.skip && 'language' in item.prompt
+        ? { text: item.source, language: item.prompt.language, title: item.prompt.quoteTitle }
+        : null;
     };
     const expected = read(before);
     const actual = read(after);
-    if (!expected || !actual || actual.text !== expected.text || actual.language !== expected.language) {
+    if (!expected || !actual || actual.text !== expected.text || actual.language !== expected.language || actual.title !== expected.title) {
       return `The source for ${id} changed since the copy preview. Nothing was applied. Read the document again and draft from the current revision.`;
     }
   }
@@ -308,21 +339,28 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
       skip('already written');
       continue;
     }
-    if (!item.source.trim() || (rewriting && item.source.length > 3000)) {
+    if (!item.source.trim() || (rewriting && item.source.length > maxDraftSource)) {
       skip(item.source.trim() ? 'choose a shorter field' : 'no source text');
       continue;
     }
-    const source = clipText(item.source, 3000);
-    const { system, prompt } =
-      'field' in item.prompt
-        ? rewritePrompt(item.prompt.field, source, item.prompt.instruction)
-        : summaryPrompt(item.prompt.task, source, item.prompt.language, instruction, limit);
+    const source = clipText(item.source, maxDraftSource);
+    let request;
+    let choices: string[] | undefined;
+    if ('field' in item.prompt) request = rewritePrompt(item.prompt.field, source, item.prompt.instruction);
+    else if (item.prompt.quoteTitle !== undefined) {
+      choices = sourceSentences(item.source, limit, item.before);
+      if (!choices.length) {
+        skip('no suitable sentence');
+        continue;
+      }
+      request = sentencePrompt(item.prompt.quoteTitle, choices, instruction);
+    } else request = summaryPrompt(item.prompt.task, source, item.prompt.language, instruction, limit);
     requests++;
-    const result = await device.answer(system, prompt);
+    const result = await device.answer(request.system, request.prompt);
     if ('error' in result) return result.error;
-    const text = draftText(result.reply);
+    const text = choices ? selectSentence(choices, result.reply) : draftText(result.reply);
     if (!text || !singleLine(text)) {
-      skip('expected one plain text answer');
+      skip(choices ? (text === null ? 'no matching sentence' : 'invalid sentence number') : 'expected one plain text answer');
       continue;
     }
     if (text.length > limit) {

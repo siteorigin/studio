@@ -153,6 +153,8 @@ describe('finding an operation', () => {
     ['draft copy offline', 'ask_local_assistant'],
     ['bulk write search descriptions with the local model', 'draft_site_copy'],
     ['draft blog post excerpts', 'draft_site_copy'],
+    ['choose an exact sentence for each excerpt', 'draft_site_copy'],
+    ['use verbatim quotes for article descriptions', 'draft_site_copy'],
     ['rewrite my FAQ questions in a batch', 'draft_site_copy'],
     ['correct or omit one of the draft suggestions', 'revise_copy_drafts'],
     ['change one suggested excerpt', 'revise_copy_drafts'],

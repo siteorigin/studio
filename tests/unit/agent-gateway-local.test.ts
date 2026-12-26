@@ -460,6 +460,63 @@ it('expands one FAQ part to its item IDs, pages through a proposal and leaves ev
   expect(r.session.state).toEqual(state);
 });
 
+it('lets the model select an exact sentence from the article without supplying any of the words', async () => {
+  const replies = ['{"pick":2}', '{"pick":0}', '{"pick":1,"text":"Other words"}', '{"pick":100}'];
+  const { r, attach, inputs } = await connected(async function* () {
+    yield done(replies.shift()!);
+  });
+  attach();
+  const collectionId = 'notes';
+  const sentence = 'Collection is on Friday from 10 am to 4 pm.';
+  const entries = ['first', 'second', 'third', 'fourth', 'fifth'].map((slug, i) => ({
+    operation: 'entry.create',
+    input: {
+      collectionId,
+      entryId: 'en_' + slug,
+      slug,
+      title: slug,
+      draft: false,
+      excerpt: 'This is an old excerpt.',
+      body: [{ type: 'p', spans: [{ text: i === 4 ? 'An unfinished line' : 'Our workshop faces the sea. ' + sentence }] }]
+    }
+  }));
+  const creation = await r.call('studio_edit', {
+    changes: [{ operation: 'collection.create', input: { collectionId, name: 'Notes', kind: 'editorial' } }, ...entries]
+  });
+  expect(creation.body, JSON.stringify(creation.body)).toMatchObject({ status: 'applied' });
+  const initial = r.session.state;
+  const changes = batch({
+    task: 'excerpts',
+    verbatim: true,
+    replaceExisting: true,
+    instruction: 'When is collection?',
+    pages: entries.map((e) => e.input.entryId)
+  });
+  const preview = await r.call('studio_edit', { changes });
+  expect(preview.body, JSON.stringify(preview.body)).toMatchObject({
+    status: 'proposed',
+    review: {
+      requests: 4,
+      drafts: [{ item: 1, entryId: 'en_first', text: sentence, verbatim: true }],
+      skipped: [
+        { item: 2, reason: 'no matching sentence' },
+        { item: 3, reason: 'invalid sentence number' },
+        { item: 4, reason: 'invalid sentence number' },
+        { item: 5, reason: 'no suitable sentence' }
+      ]
+    }
+  });
+  expect(inputs).toHaveLength(4);
+  expect(JSON.stringify(inputs)).not.toContain('old excerpt');
+  expect(JSON.stringify(inputs[0])).toContain('When is collection?');
+  expect(r.session.state).toBe(initial);
+  const applied = await r.call('studio_finish', { proposal: preview.body.proposal, proposalVersion: 1, action: 'apply' });
+  expect(applied.body.status).toBe('applied');
+  const expected = structuredClone(initial);
+  expected.collections.notes.entries.en_first.excerpt = sentence;
+  expect(r.session.state).toEqual(expected);
+});
+
 it('only drafts missing public excerpts and never reads an unpublished article into the model', async () => {
   const { r, attach, inputs } = await connected();
   attach();

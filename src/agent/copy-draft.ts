@@ -2,6 +2,8 @@
 import { z } from 'zod';
 import { clipText } from '@shared/visitor-text';
 
+export const maxDraftSource = 3000;
+
 // A fictional example can leak its business name or opening hours into a small model's answer.
 const example = '...';
 const format = ' Reply with one JSON object containing only the new text, like ' + JSON.stringify({ text: example }) + '.';
@@ -24,6 +26,58 @@ export function searchOpening(text: string) {
     if (index + segment.length >= 120) return opening.slice(0, index + segment.length).trimEnd();
   }
   return opening;
+}
+
+/** Offer complete statements only. A question above the answer can be the closest match to the request. */
+export function sourceSentences(source: string, limit: number, before?: string) {
+  const choices = new Set<string>();
+  for (const { segment, index } of new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(source)) {
+    // Find boundaries before clipping. A decimal point at the cut could look like the end of a sentence.
+    if (index + segment.trimEnd().length > maxDraftSource) break;
+    const line = segment.trim();
+    if (
+      line.length >= 10 &&
+      line.length <= limit &&
+      line !== before?.trim() &&
+      singleLine(line) &&
+      /[\p{L}\p{N}]/u.test(line) &&
+      /\p{Sentence_Terminal}[\p{Pe}\p{Pf}"']*$/u.test(line) &&
+      !/[?？؟]/u.test(line)
+    )
+      choices.add(line);
+    if (choices.size === 18) break;
+  }
+  return [...choices];
+}
+
+/** Give the editor a real "none" option when the caller asks about a particular fact. */
+export function sentencePrompt(title: string, choices: string[], instruction?: string) {
+  const goal =
+    instruction ??
+    'Pick a self-contained sentence with a named subject. A new reader should be able to understand exactly who or what it is about.';
+  const sentences = choices.map((text, i) => ({ number: i + 1, text }));
+  if (instruction) sentences.unshift({ number: 0, text: 'No information on this topic.' });
+  return {
+    system:
+      (instruction
+        ? 'You select a sentence for an editor. Which sentence most directly answers the question? Choose 0 if the page does not say.'
+        : 'You select a sentence for an editor. Pick the one sentence that best answers the request. Prefer a concrete detail about the main subject.') +
+      ' Respond with one JSON object containing only its number, like {"pick":2}.',
+    prompt: JSON.stringify({ title: clipText(title, 160), goal, sentences })
+  };
+}
+
+const selection = z.object({ pick: z.number().int().nonnegative() }).strict();
+
+/** Zero lets the model decline. The only words we can return are the author's. */
+export function selectSentence(choices: string[], reply: string) {
+  try {
+    const parsed = selection.safeParse(JSON.parse(reply));
+    if (parsed.success) return parsed.data.pick === 0 ? null : choices[parsed.data.pick - 1];
+  } catch {
+    // A missing or invalid answer can't supply any text.
+  }
+  return undefined;
 }
 
 const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu));
