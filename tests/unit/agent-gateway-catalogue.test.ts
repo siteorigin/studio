@@ -129,6 +129,7 @@ describe('finding an operation', () => {
   it.each([
     ['stack the cards on phones', 'style_element'],
     ['which style wins on mobile', 'inspect_styles'],
+    ['show generated CSS', 'read_generated_css'],
     ['where is this component used', 'find_references'],
     ['fix a typo in a heading', 'set_text'],
     ['change the footer', 'set_content'],

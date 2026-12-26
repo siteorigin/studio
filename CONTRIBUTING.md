@@ -164,6 +164,8 @@ Pass the returned `proposal` to `studio_look` with `pageId`, `compare: true` and
 
 To revise the proposal, give `studio_edit` the `proposal` and `proposalVersion` instead of the saved revision. A successful extension advances the version. After review, send `studio_finish` the pair just reviewed and the user's choice of `apply` or `discard`.
 
+In Developer mode, `read_generated_css` reads the stylesheet the generator produces for the saved project or a proposal. Choose `sheet` from `tokens`, `theme`, `components`, `site`, `global` or `route`. For a route, also pass `pageId`. A page, article or archive can have no separate rules. In that case check the shared sheets. Use `find` for a literal selector or value. Pass `nextOffset` as `offset` and keep the returned `hash` to continue searching or reading the same file.
+
 ### Read a picture
 
 `studio_look` accepts a page ID, an entry ID (including a draft with its own page) or a public route such as `/notes/page/2/`. It defaults to the open page at 1280 and 390 CSS pixels. Set `scheme` to check a particular palette on a site that has both.
