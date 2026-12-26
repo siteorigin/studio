@@ -347,6 +347,14 @@ describe('the first encounter', () => {
     expect(edit).toMatchObject({ isError: true, body: { message: expect.stringMatching(/No project is open/) } });
   });
 
+  it('finds the direct visual tool by outcome even with other suggested operations', async () => {
+    const r = await rig();
+    for (const query of ['take a picture of this page', 'dark mode screenshot', 'show me a wire frame of the mobile layout']) {
+      const { body } = await r.call('studio_find', { query, limit: 3 });
+      expect(body.found, query).toContainEqual(expect.objectContaining({ id: 'studio_look', direct: true }));
+    }
+  });
+
   it('refuses arguments that don’t fit, and names an unknown tool’s neighbours', async () => {
     const r = await rig();
     expect((await r.call('studio_edit', { changes: [] })).body.message).toMatch(/changes/);

@@ -69,7 +69,8 @@ export const makeCatalogue = () =>
 const LOOK: Entry = {
   id: 'studio_look',
   title: 'See a page',
-  summary: 'Screenshot, wireframe or numbered map of a page, area, element or card at chosen widths. Call studio_look.',
+  summary:
+    'Screenshot, wireframe or numbered map of a page, area, element or card at chosen widths. Compare visual changes in a proposal against its starting revision. Call studio_look directly.',
   effect: 'read',
   area: 'check',
   kind: 'gateway',
@@ -81,12 +82,18 @@ const LOOK: Entry = {
     'preview',
     'look',
     'phone',
+    'page',
+    'layout',
+    'dark',
+    'light',
+    'pixel',
     'crop',
     'region',
     'rectangle',
     'wireframe',
     'annotated',
     'compare',
+    'changed',
     'before',
     'after',
     'numbered'
@@ -449,7 +456,7 @@ export class Gateway {
       };
     }
     const results = this.discovery.search(query, { effect, area: area as Area | undefined, offset, limit: limit + 1 });
-    const found = results.slice(0, limit);
+    const found = results.slice(0, limit).map((entry) => (entry.id === LOOK.id ? { ...entry, direct: true } : entry));
     return {
       body: {
         found,

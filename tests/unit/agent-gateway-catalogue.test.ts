@@ -140,6 +140,17 @@ describe('finding an operation', () => {
     ['hand this selection to the assistant', 'show_in_editor'],
     ['ask the local 2B model for a second opinion', 'ask_local_assistant'],
     ['draft copy offline', 'ask_local_assistant'],
+    ['which pages mention pottery', 'search_site_content'],
+    ['list all the pages of this website', 'read_project'],
+    ['swap two cards', 'edit_list'],
+    ['point the button to this page', 'set_content'],
+    ['add a fourth plan to my pricing cards', 'edit_list'],
+    ['how many pages use this photograph', 'find_references'],
+    ['the text is running off the screen', 'inspect_layout'],
+    ['send the editable site to my client', 'export_project'],
+    ['save this block for reuse on another website', 'save_component_to_library'],
+    ['customise this one copy of a component', 'component.makeUnique'],
+    ['set up a collection', 'define_collection'],
     ['delete a page', 'delete_page'],
     ['change brand colors', 'update_site_brand'],
     ['is the site ready to launch', 'check_launch'],
@@ -159,7 +170,7 @@ describe('finding an operation', () => {
   });
 
   it('puts an exact ID first, filters, and finds nothing for nonsense', () => {
-    expect(top('node.setStyle', 1)).toEqual(['node.setStyle']);
+    for (const { id } of entries) expect(top(id, 1), id).toEqual([id]);
     const reads = discovery.search('page', { effect: 'read', limit: 40 });
     expect(reads.map((f) => f.id)).toContain('read_page');
     expect(reads.every((f) => f.effect === 'read')).toBe(true);
