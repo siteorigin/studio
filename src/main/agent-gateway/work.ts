@@ -27,7 +27,7 @@ import type { ToolImage } from '@agent/types';
 import { confirmAssetRemovals } from '@agent/asset-removal';
 import { confirmControlClearing } from '@agent/control-clearing';
 import { altUnchecked } from '@shared/asset-alt';
-import { inspectProposal } from './preview';
+import { inspectProposal, readyPreview } from './preview';
 import type { CopySource } from './copy-drafts';
 import { targetHost } from './targets';
 import { TYPED_YES } from '@shared/api';
@@ -215,8 +215,17 @@ function sharedHost(ctx: CallContext, session: ProjectSession) {
   };
   const room = () => web.left(++turn);
   const library = run.library?.() ?? null;
+  const inspectLayout: typeof run.inspectLayout = async (...args) => {
+    const ready = await readyPreview(ctx);
+    if ('error' in ready) return ready;
+    signal.throwIfAborted();
+    if (studio.opening() !== ctx.opening || studio.previewUrl() !== ready.url)
+      return { error: 'The preview changed. Read studio_context again.' };
+    return run.inspectLayout(...args);
+  };
   return {
     run,
+    inspectLayout,
     host: {
       signal,
       isolatedLayouts: true,
@@ -253,7 +262,7 @@ function sharedHost(ctx: CallContext, session: ProjectSession) {
 /** The host `step` of a change to `p` runs against: the copy alone, whatever it does. */
 export function proposalHost(ctx: CallContext, p: Proposal, step?: Step): ToolHost {
   const { studio, signal, answers } = ctx;
-  const { run, host } = sharedHost(ctx, p.session);
+  const { run, host, inspectLayout } = sharedHost(ctx, p.session);
   return {
     ...host,
     macros: p.macros,
@@ -264,7 +273,7 @@ export function proposalHost(ctx: CallContext, p: Proposal, step?: Step): ToolHo
     diagnostics: () => p.session.documentDiagnostics(p.state),
     compileAll: () => studio.compile(p.session, p.state),
     inspectLayout: (pageId, width, opts) =>
-      p.changed || pageId.startsWith('en_') ? inspectProposal(ctx, p, pageId, width, opts) : run.inspectLayout(pageId, width, opts ?? {}),
+      p.changed || pageId.startsWith('en_') ? inspectProposal(ctx, p, pageId, width, opts) : inspectLayout(pageId, width, opts ?? {}),
     // Files are brought in only for a change that lands: it is made on the project itself, which can put them back.
     addLibraryFont: async () => answers.needLive('it adds a font’s files to the project'),
     fontsourceFamilies: async () => answers.needLive('it looks a font up to add its files to the project'),
@@ -387,7 +396,7 @@ export async function runLive(
       settled = true;
       return { ok: false, message: early, steps: [], restored: await undo() };
     }
-    const { run, host } = sharedHost(ctx, session);
+    const { run, host, inspectLayout } = sharedHost(ctx, session);
     const library = run.library?.() ?? null;
     const fonts = run.fontLibrary?.() ?? null;
     const images = run.images?.() ?? null;
@@ -400,7 +409,7 @@ export async function runLive(
       revision: () => session.revision,
       diagnostics: () => session.documentDiagnostics(session.state),
       compileAll: () => run.compileAll(),
-      inspectLayout: (pageId, width, opts) => run.inspectLayout(pageId, width, opts ?? {}),
+      inspectLayout: (pageId, width, opts) => inspectLayout(pageId, width, opts ?? {}),
       ...(run.sources ? { sources: run.sources(signal, runId, signal) } : {}),
       ...(run.endpoints ? { endpoints: run.endpoints(session, runId, signal) ?? undefined } : {}),
       ...(run.shopify ? { shopify: run.shopify(session, runId, signal, signal) ?? undefined } : {}),

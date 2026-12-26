@@ -19,12 +19,7 @@ import type { CallContext, Proposal } from './work';
 
 type Page = { error: string } | { url: string; inspect(width: number, options?: InspectLayoutOptions): Promise<unknown> };
 
-export async function withPage<T>(
-  { studio, signal, opening }: CallContext,
-  state: ProjectState,
-  pageId: string,
-  use: (page: Page) => Promise<T>
-): Promise<T> {
+export async function readyPreview({ studio, signal, opening }: CallContext): Promise<{ url: string } | { error: string }> {
   // A fast client can finish editing a new site before the preview server has a URL.
   // Wait only while startup is in progress. Never follow a different project opening.
   let preview = studio.previewUrl();
@@ -37,14 +32,23 @@ export async function withPage<T>(
   }
   if (!preview) {
     const runtime = studio.runtime();
-    return use({
+    return {
       error:
         runtime.state === 'error' || runtime.state === 'unavailable'
           ? `The preview isn’t running: ${runtime.message}`
           : 'The preview is still starting. Try again in a moment.'
-    });
+    };
   }
   signal.throwIfAborted();
+  if (!opening || studio.opening() !== opening) throw new Error('The project closed. Read studio_context again.');
+  return { url: preview };
+}
+
+export async function withPage<T>(ctx: CallContext, state: ProjectState, pageId: string, use: (page: Page) => Promise<T>): Promise<T> {
+  const { studio, signal, opening } = ctx;
+  const ready = await readyPreview(ctx);
+  if ('error' in ready) return use(ready);
+  const preview = ready.url;
   if (!opening || studio.opening() !== opening) throw new Error('The project closed. Read studio_context again.');
   const made = await studio.preparePage(state, pageId, opening);
   if (!made.ok) return use({ error: made.message });

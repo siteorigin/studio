@@ -418,6 +418,29 @@ it.each(['extend', 'discard'])('drops in-flight pictures and layout reports when
   expect(freed).toHaveBeenCalledTimes(3);
 });
 
+it('waits for the saved preview before measuring layout and never measures a failed or different opening', async () => {
+  const { r, home } = await camera();
+  const inspectLayout = vi.fn(async () => ({ issues: [] }));
+  const runHost = r.studio.runHost;
+  r.studio.runHost = (...args) => ({ ...runHost(...args), inspectLayout });
+  const measure = () => r.call('studio_read', { operation: 'inspect_layout', input: { pageId: home.id, viewport: 'phone' } });
+  const preview = vi.spyOn(r.studio, 'previewUrl').mockReturnValueOnce(null);
+  vi.spyOn(r.studio, 'runtime').mockReturnValueOnce({ state: 'preparing', message: 'Preparing preview' });
+  const answer = await measure();
+  expect(answer.isError).toBeFalsy();
+  expect(preview.mock.calls.length).toBeGreaterThanOrEqual(2);
+  expect(inspectLayout).toHaveBeenCalledTimes(1);
+  r.studio.previewUrl = () => null;
+  r.studio.runtime = () => ({ state: 'error', message: 'No preview available' });
+  expect((await measure()).body.message).toContain('No preview available');
+  r.studio.runtime = () => {
+    r.settings.opening = 'other';
+    return { state: 'starting' };
+  };
+  expect((await measure()).isError).toBe(true);
+  expect(inspectLayout).toHaveBeenCalledTimes(1);
+});
+
 it('refuses a live layout report if an edit happened while measuring it', async () => {
   const { r, home, target } = await camera();
   const runHost = r.studio.runHost;
