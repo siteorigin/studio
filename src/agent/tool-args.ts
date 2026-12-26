@@ -274,19 +274,12 @@ export const TOOL_ARGS = {
       .min(1)
       .max(MAX_LAYOUT_TARGETS)
       .optional()
-      .describe("Findings' refs, or elements by owner and nodeId: measure only those. Omit for the whole page."),
-    computed: z
-      .boolean()
-      .optional()
-      .describe(
-        'With refs, include computed colors, typography and layout on the first three matches per target. The font family is the CSS stack.'
-      ),
+      .describe('Findings’ refs or {owner,nodeId} elements. Omit for the whole page.'),
+    computed: z.boolean().optional().describe('With refs, include CSS values for the first three matches per target.'),
     scheme: z
       .enum(['light', 'dark'])
       .optional()
-      .describe(
-        "A site with a dark palette: measure in its light or dark colors, which contrast depends on. Omitted, the colors the preview shows. The result's scheme names the colors measured."
-      )
+      .describe('Palette for contrast checks. Defaults to the preview’s. The result names the scheme measured.')
   }),
   inspect_component: z.object({
     definitionId: z.string().optional().describe('A component of the project.'),
@@ -297,9 +290,7 @@ export const TOOL_ARGS = {
     scheme: z
       .enum(['light', 'dark'])
       .optional()
-      .describe(
-        "A site with a dark palette: measure in its light or dark colors, which contrast depends on. Omitted, the colors the preview shows. The result's scheme names the colors measured."
-      )
+      .describe('Palette for contrast checks. Defaults to the preview’s. The result names the scheme measured.')
   }),
   validate_project: VALIDATE_ARGS,
   audit_seo: AUDIT_SEO_ARGS,
