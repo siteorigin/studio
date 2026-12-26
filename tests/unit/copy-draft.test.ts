@@ -1,5 +1,36 @@
 import { expect, it } from 'vitest';
-import { draftText, sameFigures, searchOpening, sourceEvidence } from '@agent/copy-draft';
+import { draftText, sameFigures, searchOpening, selectSentence, sourceEvidence, sourceSentences } from '@agent/copy-draft';
+
+it('offers complete source sentences without clipping them or copying a nearby question', () => {
+  const price = 'R650 per person covers the clay, tools and firing.';
+  const sentence = '毎週土曜日、丸の内で季節の花を使って生け花を学びます。';
+  const source = [
+    'Class prices',
+    'How much is a workshop?',
+    price + ' Please arrive at 9 am.',
+    'Where is the studio？',
+    price,
+    'A long sentence ' + 'x'.repeat(80) + '.',
+    '<a href="#">Read the page</a>.',
+    sentence,
+    'A cut off line of text'
+  ].join('\n');
+  expect(sourceSentences(source, 60)).toEqual([price, 'Please arrive at 9 am.', sentence]);
+  expect(sourceSentences(source, 60, price)).toEqual(['Please arrive at 9 am.', sentence]);
+  expect(sourceSentences('A completely different sentence.', 12)).toEqual([]);
+  const cut = 'Prices from R119.';
+  const crossing = 'x'.repeat(2999 - cut.length) + '\n' + cut + '95 per person.';
+  expect(crossing.slice(0, 3000).endsWith(cut)).toBe(true);
+  expect(sourceSentences(crossing, 60)).toEqual([]);
+});
+
+it('copies only the numbered sentence and accepts an explicit abstention', () => {
+  const choices = ['The walk takes ten minutes.', 'The shop opens at 10 am.'];
+  expect(selectSentence(choices, '{"pick":2}')).toBe(choices[1]);
+  expect(selectSentence(choices, '{"pick":0}')).toBeNull();
+  for (const reply of ['{"pick":-1}', '{"pick":3}', '{"pick":1.5}', '{"pick":"1"}', '{"pick":1,"text":"Wrong"}', '1', 'not JSON'])
+    expect(selectSentence(choices, reply)).toBeUndefined();
+});
 
 it('only accepts one non-empty field and discards an echo of the formatting example', () => {
   expect(draftText('{"text":"  Tea at the wheel  "}')).toBe('Tea at the wheel');
