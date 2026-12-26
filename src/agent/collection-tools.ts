@@ -64,7 +64,8 @@ import {
 } from '@shared/collections';
 import { instantMs } from '@shared/dates';
 import { resolveRedirects } from '@shared/redirects';
-import { holdingMode } from '@shared/site-visibility';
+import { holdingMode, passwordProtected } from '@shared/site-visibility';
+import { collectionProtected } from '@shared/route-protection';
 import { addressKey } from '@shared/routes';
 import { archivePages } from '@shared/archives';
 import { syncedRefusal, type CollectionWriteGrant, type SchemaRemoval } from '@shared/collection-grant';
@@ -81,6 +82,7 @@ import {
   isListBlock,
   NumberMarks,
   richTextToMarkdown,
+  richTextToPlain,
   type RichBlock,
   type RichImageBlock,
   type RichText
@@ -197,7 +199,18 @@ const VALUE_FORMAT =
 const entryId = z.string().min(1).max(40).describe('en_… from list_collection_entries.');
 const offset = z.number().int().min(0).optional().describe('Go on from the next a previous call returned.');
 
-export const LIST_ENTRIES_ARGS = z.object({ collectionId, offset }).strict();
+export const LIST_ENTRIES_ARGS = z
+  .object({
+    collectionId,
+    offset,
+    excerptSources: z
+      .boolean()
+      .optional()
+      .describe(
+        'For a batch of missing excerpts. Include plain article text in excerptSource or a skipExcerpt reason. Read clipped articles individually with read_collection_entry.'
+      )
+  })
+  .strict();
 export const READ_ENTRY_ARGS = z
   .object({
     collectionId,
@@ -406,7 +419,7 @@ const BLOCK_EDIT_FORMAT =
 const BODY_FORMAT =
   'Each line of body is a block: a paragraph, "## " or "### " a heading, "- " or "1. " a list item (indented two spaces a level for a list inside the item above it; a numbered list counts from its first number), "> " a quote, "---" a horizontal rule, with **bold**, *italic*, `code` and [label](/route/, https://… or entry:en_…) links. {#id} after a heading or before words names a place links go to (entry:en_…#id, or #id in the same entry): keep it. A block of code is its lines between lines of ``` (more backticks when it holds them), its language named after the opening ones when it has one (```bash), and a table is its rows as "| a | b |" lines with "| --- | --- |" under a row of headings (first, for a table without one), "\\|" a pipe in a cell and "<br>" a line break there. A picture is a line of its own: keep each one already there exactly as read (pictureEdit changes its words); add a library image as ![alt](asset:<assetId>) or ![alt](asset:<assetId> "caption"), with an assetId from search_assets or an attached image, and {decorative} after it when it says nothing a visitor needs (screen readers pass it over).';
 
-export const LIST_ENTRIES_DESCRIPTION = `List a collection's entries (blog posts, projects), ${ENTRY_LIST_PAGE} at a time in the collection's order, drafts included: each entry's ID, title, date and whether it is a draft. Call again with offset set to next for more.`;
+export const LIST_ENTRIES_DESCRIPTION = `List a collection's entries (blog posts, projects), up to ${ENTRY_LIST_PAGE} at a time in the collection's order, drafts included. Turn on excerptSources to get the article text for missing public excerpts. Call again with offset set to next for more.`;
 export const LIST_ENTRIES_BRIEF = `${ENTRY_LIST_PAGE} entries at a time: ID, title, date, draft. More: offset=next.`;
 export const READ_ENTRY_DESCRIPTION =
   "Read one entry of a collection: its title, date, last-revised date and byline (authors, in order) when it has them, draft status, excerpt, search title and meta description when set, featured image, categories, other terms and custom field values, and its text as Markdown a part at a time. blocks locates each block of the part in the text (from start to end), with a hash for each one blockEdit (or, for a picture, pictureEdit) can change. Call again with offset set to next until next is null before rewriting the text: body replaces it whole. A value shown cut short (clipped) is read whole with field, the same way, before it is rewritten; one marked editorOnly is the author's to change in the editor: leave it out of values to keep it. A list field shows its total rows and as many whole rows as fit, each { id, cells: [{ field, value }] }; read it with field, offset (and limit) until next is null before sending its rows, and send back every row you keep by its id.";
@@ -653,6 +666,13 @@ function outsidePost(host: ToolHost, collectionId: string, entryId?: string, ver
   };
 }
 
+function skipExcerpt(state: ProjectState, { settings }: Collection, entry: EntryDoc, scheduled: boolean) {
+  if (entry.draft !== false || scheduled) return 'unpublished';
+  if (collectionProtected(settings) || passwordProtected(state.site)) return 'protected';
+  if (isSyncedCollection(settings)) return 'synced collection';
+  if (entry.excerpt?.trim()) return 'already written';
+}
+
 export function runListEntries(args: ListEntriesArgs, host: ToolHost): ToolOutcome {
   const outside = outsidePost(host, args.collectionId);
   if (outside) return fieldError([outside], 'Nothing was read.');
@@ -661,14 +681,36 @@ export function runListEntries(args: ListEntriesArgs, host: ToolHost): ToolOutco
   if ('error' in found) return fieldError([found.error], 'Nothing was read.');
   const all = orderedEntries(found.collection).filter((e) => !!e && typeof e === 'object');
   const start = Math.min(args.offset ?? 0, all.length);
-  const rows = all.slice(start, start + ENTRY_LIST_PAGE).map((e) => ({
-    entryId: e.id,
-    title: e.title,
-    publishedAt: e.publishedAt,
-    ...(e.draft !== false ? { draft: true } : {}),
-    // Out of drafts, but waiting for its time to go on the website (#5504).
-    ...(isScheduledEntry(e) ? { scheduled: true } : {})
-  }));
+  const rows = [];
+  let room = ENTRY_PART_CHARS;
+  for (const e of all.slice(start, start + ENTRY_LIST_PAGE)) {
+    const scheduled = isScheduledEntry(e);
+    const row = {
+      entryId: e.id,
+      title: e.title,
+      publishedAt: e.publishedAt,
+      ...(e.draft !== false ? { draft: true } : {}),
+      ...(scheduled ? { scheduled: true } : {})
+    };
+    if (!args.excerptSources) {
+      rows.push(row);
+      continue;
+    }
+    const skip = skipExcerpt(state, found.collection, e, scheduled);
+    const text = skip ? '' : richTextToPlain(e.body).trim();
+    if (!text) {
+      rows.push({ ...row, skipExcerpt: skip ?? 'no source text' });
+      continue;
+    }
+    // Fit complete articles into the same text budget as a single entry read. A larger
+    // article gets its own row, flagged for a full read. Always advance the cursor.
+    const { end } = textPart(text, 0, ENTRY_PART_CHARS);
+    const excerptSource = text.slice(0, end);
+    const size = JSON.stringify(excerptSource).length - 2;
+    if (rows.length && size > room) break;
+    rows.push({ ...row, excerptSource, ...(end < text.length ? { clipped: true } : {}) });
+    room -= size;
+  }
   const end = start + rows.length;
   return {
     ok: true,

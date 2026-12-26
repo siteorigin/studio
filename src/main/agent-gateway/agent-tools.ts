@@ -95,8 +95,8 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'List a collection’s entries',
     effect: 'read',
     area: 'content',
-    keywords: 'posts drafts unpublished',
-    related: ['read_collection_entry']
+    keywords: 'posts drafts unpublished missing excerpts sources batch',
+    related: ['read_collection_entry', 'upsert_collection_entry', 'draft_site_copy']
   },
   read_collection_entry: {
     title: 'Read a post or entry',
