@@ -1094,7 +1094,8 @@ export const REQUESTS: RequestEntry[] = [
   request({
     id: 'export_website',
     title: 'Export the website',
-    summary: 'Build the finished website to a new folder or ZIP file on this computer. Nothing is put online.',
+    summary:
+      'Build the website to a local folder or a new ZIP. A folder previously exported by this project can be updated. Edited files are protected. Nothing is put online.',
     effect: 'act',
     area: 'publish',
     channels: ['project:exportStatic'],
@@ -1102,7 +1103,7 @@ export const REQUESTS: RequestEntry[] = [
     related: ['check_launch', 'publish_website'],
     schema: z
       .object({
-        path: path.describe('Where to make it: a path with nothing there yet.'),
+        path: path.describe('A new path, or the folder this project exported earlier.'),
         format: z.enum(['folder', 'zip']).default('folder')
       })
       .strict(),

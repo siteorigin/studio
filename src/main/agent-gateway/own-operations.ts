@@ -4,6 +4,7 @@ import { TARGET } from './surface';
 import { libraryImage } from '@agent/asset-tools';
 import { TOOL_ARGS } from '@agent/tool-args';
 import { selectionOf } from './agent-tools';
+import { auditSummary, layoutSummary } from './reports';
 import { selectedNow } from './targets';
 import type { Entry } from './catalogue';
 import type { Gateway, Reply } from './gateway';
@@ -191,7 +192,7 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
     id: 'check_launch',
     title: 'Check the site before launch',
     summary:
-      'Check the saved project and code, audit SEO, report the last export’s speed measurements and inspect pages at phone and desktop widths. Publishes nothing. Its revision is what publish_website takes.',
+      'Check the saved project and code, audit SEO, report the last export’s speed measurements and inspect pages at phone and desktop widths. Publishes nothing. Pass the revision as checked to publish_website or push_to_git.',
     effect: 'read',
     area: 'check',
     keywords: ['launch', 'ready', 'publish', 'prepare', 'go', 'live', 'audit'],
@@ -202,7 +203,7 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
     run: async (c, i) => {
       const { session } = c.open();
       const { revision, state } = session;
-      const published = Object.values(state.pages).filter((p) => !p.draft);
+      const published = state.site.pageOrder.map((id) => state.pages[id]).filter((p) => !p.draft);
       const chosen = [...new Set(i.pages ?? published.slice(0, 6).map((p) => p.id))];
       const missing = chosen.filter((id) => !Object.hasOwn(state.pages, id));
       if (missing.length)
@@ -214,7 +215,8 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
             published: false
           }
         };
-      const part = async (id: string, input: Record<string, unknown> = {}) => (await c.readTool(id, input)).body;
+      const part = async (operation: string, input: Record<string, unknown> = {}) =>
+        auditSummary(operation, input, (await c.readTool(operation, input)).body);
       const [project, seo, speed] = [
         await part('validate_project', { profile: 'project' }),
         await part('audit_seo'),
@@ -223,13 +225,15 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
       const layout: Array<Record<string, unknown>> = [];
       for (const pageId of chosen)
         for (const viewport of ['phone', 'desktop']) {
-          if (c.ctx.signal.aborted) break;
-          const { revision: _r, projectId: _project, ...found } = await part('inspect_layout', { pageId, viewport });
-          layout.push({ pageId, viewport, ...found });
+          c.ctx.signal.throwIfAborted();
+          const { revision: _r, projectId: _project, ...found } = (await c.readTool('inspect_layout', { pageId, viewport })).body;
+          layout.push(layoutSummary({ pageId, viewport, ...found }, Math.floor(11000 / (chosen.length * 2))));
         }
       const unmeasured = published.filter((p) => !chosen.includes(p.id)).map((p) => p.title);
       const drafts = Object.values(state.pages).filter((p) => p.draft);
       const moved = session.revision !== revision;
+      const someNames = (names: string[]) => names.slice(0, 6).map((name) => name.slice(0, 80));
+      const rest = Math.max(0, unmeasured.length - 6);
       return {
         body: {
           revision,
@@ -237,7 +241,11 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
           ...(moved
             ? { stale: `The project changed to revision ${session.revision} while this ran. Run it again before publishing.` }
             : {}),
-          pages: { published: published.length, drafts: drafts.map((p) => p.title) },
+          pages: {
+            published: published.length,
+            drafts: someNames(drafts.map((p) => p.title)),
+            ...(drafts.length > 6 ? { moreDrafts: drafts.length - 6 } : {})
+          },
           project,
           seo,
           speed,
@@ -246,8 +254,10 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
             ...(speed.status === 'not_measured' || speed.stale || speed.error ? ['current speed (export_website measures it)'] : []),
             ...(project.error ? ['project validation'] : []),
             ...(seo.error ? ['SEO'] : []),
-            ...layout.filter((v) => v.error || v.status === 'refused').map((v) => `the ${v.viewport} layout of ${v.pageId}`),
-            ...(unmeasured.length ? [`the layout of ${unmeasured.join(', ')}`] : []),
+            ...layout.filter((v) => v.error || v.status === 'refused' || !v.report).map((v) => `the ${v.viewport} layout of ${v.pageId}`),
+            ...(unmeasured.length
+              ? [`the layout of ${someNames(unmeasured).join(', ')}${rest ? ' and ' + rest + ' more pages' : ''}`]
+              : []),
             'whether what the words say is true',
             'real devices and other browsers',
             'the live website'
