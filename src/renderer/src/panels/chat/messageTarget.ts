@@ -6,6 +6,7 @@ import {
   chatContextFor,
   codeDesign,
   composerScope,
+  selectedCellLabel,
   editScope,
   seoChatView,
   targetKey,
@@ -124,7 +125,8 @@ export function messageTarget(chat: {
   // Whole site, chosen for the post, layout or component design open now (#1961): never for another, nor a question.
   const openKey = targetKey(scope);
   const wide = !askMode && !!openKey && targetSite === openKey;
-  const selLabel = scope.selectionLabel;
+  const cellLabel = selectedCellLabel(st, scope, heldItemMarker(scope.selection));
+  const selLabel = cellLabel ?? scope.selectionLabel;
   const sel = selLabel?.toLowerCase();
   // A conversation that allowed the whole site starts its next edit there (#1412); a question changes nothing.
   const granted = !askMode && !!conversation && Object.hasOwn(siteGrants, conversation.id);
@@ -312,6 +314,7 @@ export function messageTarget(chat: {
     openKey,
     wide,
     selLabel,
+    cellLabel,
     ctxOn,
     chosen,
     toSelection,

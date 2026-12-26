@@ -19,7 +19,8 @@ import {
 } from '@shared/api';
 import { entryNoun, inSentence, postEntryNoun } from '@shared/collections';
 import { refKey, type ElementRef, type ProjectState } from '@shared/types';
-import { inDefinition, placementsOn, refExists, refLabel, studioRef, withoutSlot } from '@shared/model';
+import { placementItems } from '@shared/item-styles';
+import { codeTextTarget, inDefinition, placementsOn, refExists, refLabel, studioRef, withoutSlot } from '@shared/model';
 import type { DefinitionMode } from '@shared/studio';
 import { NEW_STUDIO } from '@shared/studio-view';
 import { postAt, type PostRef } from './post-view';
@@ -263,6 +264,29 @@ export function composerScope(
   return { page, component: null, selection, selectionLabel: selection ? refLabel(state, selection) : null, ...together };
 }
 
+/** Name the single cell the text edit reaches. Canvas styling can still
+ * apply to the whole part. Keep the ordinal on the sent message, but find
+ * the live position by item ID again when sending the next one. */
+export function selectedCellLabel(state: ProjectState, scope: ComposerScope, bind?: string) {
+  const ref = scope.selection;
+  if (
+    !bind ||
+    scope.additionalSelections?.length ||
+    !ref?.partId ||
+    ref.owner.kind !== 'page' ||
+    ref.instancePath.length !== 1 ||
+    ref.itemPath?.length
+  )
+    return;
+  const node = state.pages[ref.owner.id]?.nodes[ref.instancePath[0]];
+  if (node?.kind !== 'instance') return;
+  const hit = codeTextTarget(state, { ctx: 'page:' + ref.owner.id, node: node.id, bind });
+  if (!hit?.itemId || hit.rich || !hit.field) return;
+  const def = state.components[node.definitionId];
+  const row = placementItems(def, node, hit.prop).findIndex((r) => r.id === hit.itemId);
+  if (row >= 0) return hit.label + ' in item ' + (row + 1);
+}
+
 /**
  * How far the next message goes, from the composer's choice: the selected element only while one is selected. With
  * nothing selected, the choice to keep to a selection keeps to the page, so an edit starts there by default. With the
@@ -451,7 +475,7 @@ export function chatContextFor(
     pageTitle: page ? page.title : (state.pages[home]?.title ?? ''),
     selection: selection ? structuredClone(selection) : null,
     ...(selection && opts.selectionText && !scope.additionalSelections?.length ? { selectionText: opts.selectionText } : {}),
-    selectionLabel: selection ? scope.selectionLabel : null,
+    selectionLabel: selection ? (selectedCellLabel(state, scope, opts.selectionText) ?? scope.selectionLabel) : null,
     // The layers selected together with it go with it (#2064); a page or site request sends none.
     ...(selection && scope.additionalSelections?.length ? { additionalSelections: structuredClone(scope.additionalSelections) } : {}),
     ...(scope.component ? { component: { ...scope.component } } : {}),
