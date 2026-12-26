@@ -115,6 +115,7 @@ const automatic = new Set([
   'redirect.add',
   'upsert_page_with_sections',
   'upsert_collection_entry',
+  'edit_entry_text',
   'define_collection',
   'collection.update',
   'update_archive_seo',

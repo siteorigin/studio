@@ -413,6 +413,51 @@ describe('preparing guidance on the open project', () => {
     return { r, a, fetch, context };
   }
 
+  it('checks an article paragraph on the same connection that read it, without changing the site or consuming the read', async () => {
+    const { r, a, fetch } = await prepare();
+    const target = { collectionId: 'reports', entryId: 'en_peak' };
+    const created = await r.call('studio_edit', {
+      changes: [
+        { operation: 'collection.create', input: { collectionId: target.collectionId, name: 'Reports', kind: 'editorial' } },
+        {
+          operation: 'entry.create',
+          input: { ...target, slug: 'forest', title: 'Forest walk', body: 'Follow the old path.\n\nStay on the track.' }
+        }
+      ]
+    });
+    expect(created.body.status).toBe('applied');
+    const before = r.session.state;
+    const { projectId, revision } = (await a.call('studio_context')).body;
+    const input = { ...target, action: 'replace', block: 0, text: 'Start at the south gate.' };
+    fetch.mockImplementation(async () =>
+      Response.json({
+        status: 'guide',
+        goal: 'Correct one paragraph',
+        verify: 'Check the following paragraph is unchanged.',
+        steps: [
+          {
+            tool: 'studio_edit',
+            operation: 'edit_entry_text',
+            input: { collectionId: '$collection', entryId: '$entry', action: 'replace', block: '$block', text: '$text' }
+          }
+        ]
+      })
+    );
+    const values = { collection: target.collectionId, entry: target.entryId, block: 0, text: input.text };
+    const plan = () => a.call('studio_runbook', { task: 'Correct one paragraph', prepare: { projectId, revision, values } });
+    expect((await plan()).isError).toBe(true);
+    expect((await a.call('studio_read', { operation: 'read_collection_entry', input: target })).body.next).toBeNull();
+    const { body } = await plan();
+    expect(body).toMatchObject({
+      status: 'ready',
+      saved: false,
+      preview: { mode: 'preview', changes: [{ operation: 'edit_entry_text', input }] }
+    });
+    expect(JSON.stringify(fetch.mock.calls)).not.toContain(input.text);
+    expect((await a.call('studio_edit', body.preview as Record<string, unknown>)).body.status).toBe('proposed');
+    expect(r.session.state).toBe(before);
+  });
+
   const starter = {
     status: 'guide',
     goal: 'Build a site on a blank project',
