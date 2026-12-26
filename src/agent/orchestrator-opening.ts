@@ -27,7 +27,7 @@ import { designReferenceScale } from './theme-design-reference';
 import { rebuildBrief } from './theme-rebuild';
 import type { RunAttempt } from './orchestrator-attempt';
 import { askUser } from './orchestrator-questions';
-import { quotedItem } from './local-items';
+import { quotedItem, selectedItemReply } from './local-items';
 import { withoutQuotedText } from './quoted-text';
 import { setUpAttempt } from './orchestrator-setup';
 import { endBeforeWork, endUnusedRun, finish } from './orchestrator-ending';
@@ -341,6 +341,13 @@ async function prepareLocalScope(attempt: RunAttempt) {
     attempt.ctl.carried
   )
     return true;
+  if (authority.kind === 'selection' && selected?.texts?.pickedItem) {
+    const reply = selectedItemReply(session.state, selected, attempt.userMsg.text);
+    if (reply) {
+      await endUnusedRun(attempt, 'no-changes', reply.summary, { replacementDraft: reply.replacementDraft });
+      return false;
+    }
+  }
   const words = withoutQuotedText(gateText);
   const palette =
     !contentModeOn(session.state) &&

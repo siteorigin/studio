@@ -3,10 +3,13 @@
  * to show, never as permission to move or rewrite anything. */
 import { contentModeOn } from '@pipeline/content-mode';
 import { maskCode } from '@shared/chat-mentions';
+import { parseCodeTextPath } from '@shared/code-text';
 import { placementItems } from '@shared/item-styles';
 import type { ListItem, ListProp, ProjectState } from '@shared/types';
 import { fieldQuotes } from './quoted-text';
 import type { SectionRead } from './section-edit';
+import type { SelectionTarget } from './selection';
+import { draftText } from './device-recovery';
 
 const words = (s: string) =>
   s
@@ -51,6 +54,79 @@ export function mentionedItems(request: string, list: ListProp, items: readonly 
     if (matches[0].end > matches[1].start) return [];
   }
   return matches;
+}
+
+/** Only for a verified click in one plain-text list field. An explicit
+ * request to see a literal without applying it can use a draft card.
+ * A clearly different destination needs a fresh selection. Never retarget
+ * a write, even if another field or row matches the request. */
+export function selectedItemReply(
+  state: ProjectState,
+  target: SelectionTarget,
+  request: string
+): { summary: string; replacementDraft?: string } | undefined {
+  const { texts, owner, itemId } = target;
+  if (
+    !itemId ||
+    texts?.pickedItem !== itemId ||
+    texts.paths.length !== 1 ||
+    owner.kind !== 'page' ||
+    request.length > 560 ||
+    maskCode(request) !== request
+  )
+    return;
+  const path = parseCodeTextPath(texts.paths[0]);
+  const node = state.pages[owner.id]?.nodes[target.nodeId];
+  if (!path?.field || node?.kind !== 'instance') return;
+  const def = state.components[node.definitionId];
+  const list = def?.properties[path.prop];
+  if (list?.type !== 'list' || list.feed || !Object.hasOwn(list.fields, path.field)) return;
+
+  const quotes = fieldQuotes(request);
+  if (quotes.length !== 1 || !quotes[0].value) return;
+  const { start, end, value } = quotes[0];
+  const before = request
+    .slice(0, start)
+    .trim()
+    .toLowerCase()
+    .replace(/^please /, '');
+  const after = request.slice(end).trim().toLowerCase();
+  if (
+    /^(?:preview|show me how (?:it|this) would (?:look|read) (?:as|with))$/.test(before) &&
+    /^[,.]?\s*(?:but )?(?:make no (?:changes|edits)|without (?:changing|saving) anything|do not save)[.!]?$/.test(after)
+  ) {
+    const replacementDraft = draftText(value);
+    return {
+      summary: replacementDraft
+        ? 'Here is the proposed text. Nothing changed on the page.'
+        : 'The page is unchanged. For a text preview, put just the replacement words in quotes.',
+      replacementDraft
+    };
+  }
+
+  // Match the destination of a direct instruction, never a mention in
+  // supplied copy, a question or a comparison between multiple candidates.
+  const change = /^(?:(?:keep|leave) [^.!?\n]{1,100}[.!]\s+)?(?:set|change|replace|update|make|edit) (.+?)(?: (?:to|with|read|say))?$/.exec(
+    before
+  );
+  if (!change || after.includes('?')) return;
+  const subject = change[1].replace(/^(?:the selected |the |this |selected )/, '');
+  const keys = Object.keys(list.fields).map((k) => k.toLowerCase());
+  const multiple = /^(?:all |every |each )(?:the )?([a-z]+)$/.exec(subject)?.[1];
+  if (multiple && [...keys, 'item', 'row'].some((key) => multiple === key || multiple === key + 's'))
+    return { summary: 'Only one field of one item is selected. Select the whole section to change several items. Nothing changed.' };
+  const field = subject.replace(/ of (?:this|the selected) item$/, '');
+  if (/^[a-z]+$/.test(field) && keys.includes(field)) {
+    if (field === path.field.toLowerCase()) return;
+    return { summary: 'Only one field of this item is selected. Select its ' + field + ' and try again. Nothing changed.' };
+  }
+  const pageField = /^(?:page (title|heading)|(title|heading) (?:at the top of|on) (?:the|this) page)$/.exec(subject);
+  if (pageField)
+    return { summary: 'Only one item is selected. Select the page ' + (pageField[1] ?? pageField[2]) + ' and try again. Nothing changed.' };
+  const rows = placementItems(def, node, path.prop);
+  const [other, second] = mentionedItems(subject, list, rows);
+  if (other && !second && words(other.label) === words(subject) && rows[other.item - 1].id !== itemId)
+    return { summary: 'A different item is selected. Select the text in the item you want to change and try again. Nothing changed.' };
 }
 
 /** Use final positions even if removing the moving item shifts the other

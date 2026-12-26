@@ -6,6 +6,7 @@ import { authorityFor, checkAuthority, pickedItemText } from '@agent/scope';
 import { selectedText, selectionTarget, selectionTools } from '@agent/selection';
 import { codePartTexts } from '../../src/main/codecheck';
 import { localReviewDetails } from '@agent/local-review';
+import { selectedItemReply } from '@agent/local-items';
 import { closeRigs, rig } from './helpers/agent-gateway';
 
 afterEach(closeRigs);
@@ -56,6 +57,36 @@ async function menu() {
   const bind = 'items.price#' + itemId;
   return { r, state, owner, nodeId, node, rows, def, selection, bind, itemId };
 }
+
+it('only preflights a clear destination outside the exact field clicked on the canvas', async () => {
+  const { state, selection, bind, itemId } = await menu();
+  const at = await pickedItemText(state, selection, bind, codePartTexts);
+  const target = { ...selectionTarget(selection)!, itemId, texts: at!.texts };
+  const check = (request: string) => selectedItemReply(state, target, request);
+  for (const question of [
+    'Set the selected price to “£85”.',
+    'Set the price of this item to “£104”.',
+    'Change the chair to “£90”.',
+    'Change this to “Update all the prices”.',
+    'Replace “£980” with “£850”.',
+    'Would you change the category to “Tables”?',
+    'Set the name to “Kitchen chair”?',
+    'Show me how this would look as “£0” and update the item.',
+    'Set each word of the description to “sale”.',
+    'Set the price to “£500”. Keep the name alone.',
+    'Use “£69” as the price for the selected chair.',
+    'Change the selected price to “£80” or “£90”.',
+    'Set the selected price to “Make no changes.”'
+  ])
+    expect(check(question), question).toBeUndefined();
+  expect(check('Change the selected name to “A chair”.')?.summary).toContain('Select its name');
+  expect(check('Please change the lamp to “£80”.')?.summary).toContain('different item');
+  expect(check('Update every description to “For sale”.')?.summary).toContain('whole section');
+  expect(check('Preview “Sold out” without saving anything.')).toMatchObject({ replacementDraft: 'Sold out' });
+  expect(check('Preview “<script>” without saving anything.')?.replacementDraft).toBeUndefined();
+  expect(selectedItemReply(state, { ...target, itemId: 'gone' }, 'Set this name to “Chair”.')).toBeUndefined();
+  expect(selectedItemReply(state, { ...target, texts: undefined }, 'Set this name to “Chair”.')).toBeUndefined();
+});
 
 it('passes the clicked row to an external editor, including when all prices read alike', async () => {
   const { r, owner, nodeId, selection, bind, itemId, state } = await menu();

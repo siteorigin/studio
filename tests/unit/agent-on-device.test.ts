@@ -658,10 +658,69 @@ describe('SiteOrigin Studio’s own model loader', () => {
         message: { result: { status }, model: { provider: 'local', id: studentModel(student), tier: 'local' } }
       });
       expect(describer).not.toHaveBeenCalled();
-      return { bodies, events, undo: () => orch.undoTurn(sent.runId!), message: turn?.kind === 'message' ? turn.message : undefined };
+      return {
+        bodies,
+        events,
+        close: () => orch.close(),
+        undo: () => orch.undoTurn(sent.runId!),
+        message: turn?.kind === 'message' ? turn.message : undefined
+      };
     };
     return { session, id, send };
   }
+
+  it('keeps an exact price selection out of requests for another row, field or set of items', async () => {
+    const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
+    const owner = { kind: 'page' as const, id };
+    const nodeId = 'n_chairs';
+    const items = ['Oak chair', 'Walnut desk', 'Green lamp'].map((name) => ({ name, price: '£30', description: 'In stock' }));
+    const result = await session.apply(
+      { operations: [{ type: 'node.insert', componentId: 'pricing.menu', owner, parentId: null, newNodeId: nodeId, props: { items } }] },
+      { source: 'user', label: 'Add three items' }
+    );
+    expect(result.ok).toBe(true);
+    const before = structuredClone(session.state);
+    const node = before.pages[id].nodes[nodeId] as InstanceNode;
+    const def = before.components[node.definitionId];
+    const list = node.props.items as { id: string; price: string }[];
+    const selected = (field: string) => {
+      const partId = field === 'description' ? 'item' : field;
+      return {
+        scope: 'selection' as const,
+        selectionLabel: 'Menu',
+        selection: { owner, nodeId: def.parts[partId].nodeId, instancePath: [nodeId], partId },
+        selectionText: 'items.' + field + '#' + list[0].id
+      };
+    };
+    for (const [part, question, help] of [
+      ['price', 'Set the name of this item to “Oak kitchen chair”. Keep the price the same.', /select.*name/i],
+      ['name', 'Make this price “£50”. Leave the name alone.', /select.*price/i],
+      ['price', 'Keep this chair at £30. Change the green lamp to “£50” instead.', /select.*item/i],
+      ['price', 'Update all the prices to “£50” on this page.', /section/i],
+      ['description', 'Change the heading at the top of the page to “Seating”.', /select.*heading/i]
+    ] as const) {
+      const { bodies, message, close } = await send(question, selected(part), [], 'no-changes');
+      await close();
+      expect(bodies, question).toHaveLength(0);
+      expect(message?.result?.summary).toMatch(help);
+      expect(session.state).toEqual(before);
+    }
+    const trial = await send('Show me how this would look as “£52”, but make no changes.', selected('price'), [], 'no-changes');
+    await trial.close();
+    expect(trial.bodies).toHaveLength(0);
+    expect(trial.message?.result).toMatchObject({ canUndo: false, replacementDraft: '£52' });
+    expect(session.state).toEqual(before);
+    const changed = await send('Set this price to “£45”.', selected('price'), [
+      { id: 'update', name: 'set_selected_text', args: { field: 'items.price', text: '£45' } }
+    ]);
+    const expected = structuredClone(before);
+    const updated = expected.pages[id].nodes[nodeId] as InstanceNode;
+    (updated.props.items as { price: string }[])[0].price = '£45';
+    expect(session.state).toEqual(expected);
+    expect((await changed.undo()).ok).toBe(true);
+    await changed.close();
+    expect(session.state).toEqual(before);
+  });
 
   it('shows long input progress while waiting, with no extra step in the transcript', async () => {
     const { send } = await offlineEditor('local-4b');
