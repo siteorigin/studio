@@ -72,7 +72,7 @@ export interface PartAuthority {
 export interface CodePartTexts {
   sourceHash: string;
   paths: string[];
-  /** The one inline item hit on the canvas, when a part has no per-item styles. */
+  /** The item whose one text field was hit on the canvas, verified against the part’s source. */
   pickedItem?: string;
   imageAlts?: string[];
   /** Properties whose presence also decides what shows outside the part: a change may not empty or fill them. */

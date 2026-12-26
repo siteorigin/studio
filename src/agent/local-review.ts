@@ -126,7 +126,7 @@ interface Review {
 // A single available field does not mean the author asked to change it.
 // Skip review only for a complete instruction with the exact proposed value.
 // Unfamiliar wording and rewrites still work after the owner sees the edit.
-function exactItemChange(request: string, value: string, field: string, row: ListItem, rows: ListItem[]) {
+function exactItemChange(request: string, value: string, field: string, row: ListItem, rows: ListItem[], picked: boolean) {
   if (!value || request.length > 500) return false;
   const quoted = fieldQuotes(request);
   let words: string;
@@ -146,7 +146,10 @@ function exactItemChange(request: string, value: string, field: string, row: Lis
   const subject = change?.[1] ?? use?.[1];
   if (!subject) return false;
   const name = subject.replace(/^(?:this |the selected |the |selected )(?:card |item )?/, '');
-  if (subject === 'this' || subject === 'it' || name === 'text' || name === field.toLowerCase()) return true;
+  // A row selected in Layers can expose several strings. Only the verified
+  // pointer marker tells us which one “this” or “the selected text” means.
+  if (subject === 'this' || subject === 'it' || name === 'text') return picked;
+  if (name === field.toLowerCase()) return true;
   const named = /^(\w+) (?:for|of) (?:this|the selected) ([\p{L}\p{N} ]+)$/u.exec(name);
   if (!named || named[1] !== field.toLowerCase()) return false;
   const matches = rows.filter((item) =>
@@ -261,7 +264,13 @@ function splitParagraph(ops: EditOperation[], request: string) {
   return splits;
 }
 
-export function localReviewDetails(before: ProjectState, operations: EditOperation[], request: string, selectedItem?: string): Review {
+export function localReviewDetails(
+  before: ProjectState,
+  operations: EditOperation[],
+  request: string,
+  selected?: { id: string; picked?: string }
+): Review {
+  const selectedItem = selected?.id;
   const changes = operations.filter((op): op is Change => needsReview(before, op, selectedItem));
   const removals: string[] = [],
     links: string[] = [];
@@ -421,7 +430,7 @@ export function localReviewDetails(before: ProjectState, operations: EditOperati
           cell.type === 'string' &&
           previous !== value &&
           typeof value === 'string' &&
-          !exactItemChange(request, value, name, row, rows)
+          !exactItemChange(request, value, name, row, rows, selected?.picked === op.prop + '.' + name)
         ) {
           (review.items ??= []).push(
             item + ', ' + clean(cell.label || name) + '\nFrom “' + String(previous ?? '') + '”\nTo “' + value + '”'
@@ -600,7 +609,13 @@ export async function approveLocalChanges(attempt: RunAttempt, operations: EditO
           ' For a new question use a separate answer supplied by the author.',
         true
       );
-    const selected = attempt.authority.kind === 'selection' ? attempt.authority.part?.itemId : undefined;
+    const part = attempt.authority.kind === 'selection' ? attempt.authority.part : undefined;
+    const selected = part?.itemId
+      ? {
+          id: part.itemId,
+          picked: part.texts?.pickedItem === part.itemId && part.texts.paths.length === 1 ? part.texts.paths[0] : undefined
+        }
+      : undefined;
     review = localReviewDetails(session.state, operations, request, selected);
     for (const l of losses) review.removals.push(...lostText(l));
     if (

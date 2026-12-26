@@ -14,7 +14,10 @@ afterEach(closeRigs);
 it('reviews the actual changed field for contradictory, ambiguous and wider instructions', async () => {
   const { state, owner, nodeId, itemId } = await menu();
   const review = (request: string, field = 'price', value = '£500') =>
-    localReviewDetails(state, [{ type: 'instance.setProp', owner, nodeId, prop: 'items', itemId, field, value }], request, itemId);
+    localReviewDetails(state, [{ type: 'instance.setProp', owner, nodeId, prop: 'items', itemId, field, value }], request, {
+      id: itemId,
+      picked: 'items.' + field
+    });
   for (const request of [
     'Change the selected price to “£500”.',
     'Use “£500” as the price for the selected chair.',
@@ -37,6 +40,19 @@ it('reviews the actual changed field for contradictory, ambiguous and wider inst
   ])
     expect(review(request).items, request).toEqual([expect.stringMatching(/Chair.*Price.*£980.*£500/s)]);
   expect(review('Make this price “£500”. Leave the name alone.', 'name').items).toEqual([expect.stringMatching(/Chair.*Name.*£500/s)]);
+});
+
+it('does not infer which text the owner meant from an item ID alone', async () => {
+  const { state, owner, nodeId, itemId } = await menu();
+  const update = { type: 'instance.setProp', owner, nodeId, prop: 'items', itemId, field: 'name', value: 'Blue seat' } as const;
+  for (const request of ['Set the selected text to “Blue seat”.', 'Make this “Blue seat”.', 'Change it to “Blue seat”.']) {
+    expect(localReviewDetails(state, [update], request, { id: itemId }).items, request).toEqual([
+      expect.stringMatching(/Chair.*Name.*Blue seat/s)
+    ]);
+  }
+  expect(localReviewDetails(state, [update], 'Change it to “Blue seat”.', { id: itemId, picked: 'items.price' }).items).toHaveLength(1);
+  expect(localReviewDetails(state, [update], 'Change it to “Blue seat”.', { id: itemId, picked: 'items.name' }).items).toBeUndefined();
+  expect(localReviewDetails(state, [update], 'Set this name to “Blue seat”.', { id: itemId }).items).toBeUndefined();
 });
 
 // Menu items are grouped by category. A price has an inline text marker,
@@ -214,4 +230,58 @@ it('keeps a clicked contact value apart from its label on a styleable list row',
   node.props.items = [rows[1], rows[0]];
   expect((await read(ref))?.itemId).toBe(itemId);
   expect((await read(ref, 'items.label#' + itemId))?.field).toBe('label');
+});
+
+it('distinguishes other rows, protected fields and unsaved drafts from live replacement requests', async () => {
+  const { state, selection, bind, itemId, node } = await menu();
+  const at = await pickedItemText(state, selection, bind, codePartTexts);
+  const target = { ...selectionTarget(selection)!, itemId, texts: at!.texts };
+  const check = (request: string) => selectedItemReply(state, target, request);
+  const rows = node.props.items as Array<{ price: string }>;
+  rows[2].price = '£342';
+  for (const q of [
+    'Change the desk price to “£125”.',
+    'Only change the first price to “£100”.',
+    'Please update the last item to “£120”.',
+    'Set the price on the third row to “£300”.',
+    'The price on the last card should be “£500”.',
+    'Replace “£342” with “£300”.',
+    'Edit the name of the last item to “Lamp stand”.',
+    'It’s the lamp that should cost £25. Please update it.',
+    'Leave this chair alone, change the desk price to “£490”.'
+  ])
+    expect(check(q)?.summary, q).toMatch(/different item/i);
+  for (const q of [
+    'Set this item to “The desk price is lower”.',
+    'Use “£342” for this price.',
+    'Use the price of the lamp as a starting point.',
+    'Use the first word of the desk title for a new price.',
+    'Set the second price to “£510”.',
+    'Replace “£980” with “£470”.',
+    'Change this to “Leave the price as it is”.',
+    'Update this price to “£500”. Leave the description as it is.',
+    'Please preview “£900” then change it.',
+    'What do you think about “£500”?',
+    'Create a draft advertisement for “£850” but do not save it.',
+    'Set the first digit of this price to “7”.'
+  ])
+    expect(check(q), q).toBeUndefined();
+  for (const q of [
+    'Rename this item to “A folding chair”. Keep the same price.',
+    'Change its category to “Dining”.',
+    'The name above it needs to say “Oak chair”.'
+  ])
+    expect(check(q)?.summary, q).toMatch(/one field/i);
+  for (const q of ['Change all three prices to “£900”.', 'Set both prices to £55.', 'Move both classes to 8 pm.'])
+    expect(check(q)?.summary, q).toContain('whole section');
+  for (const q of [
+    'Give me a preview of “£750” without saving it.',
+    'Draft “£750” here but do not save it.',
+    'How would “£750” read here? Just show me, leave it unsaved.',
+    'Show the chair price as “£750” in a draft. Leave the site alone.'
+  ])
+    expect(check(q), q).toMatchObject({ replacementDraft: '£750' });
+  const labelTarget = { ...target, texts: { ...target.texts, paths: ['items.name'] } };
+  expect(selectedItemReply(state, labelTarget, 'Set the price for the chair to “£80”.')?.summary).toContain('identifying this item');
+  expect(selectedItemReply(state, labelTarget, 'Set the name for the chair to “Folding chair”.')).toBeUndefined();
 });
