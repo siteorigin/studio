@@ -1,7 +1,6 @@
 /** An attempt's opening: its model, its hold on the project, and the checks that its target is still there. */
 import { themeDefinition } from '@engine/install';
 import { getTree } from '@engine/tree';
-import { sourceHash } from '@pipeline/apply';
 import { contentModeOn } from '@pipeline/content-mode';
 import { localStudentName } from '@shared/ai-students';
 import { type ChatContext, codeModeOff } from '@shared/api';
@@ -12,7 +11,7 @@ import { rebuildRefusal } from '@engine/theme-rebuild';
 import { turnModelTexts } from '@shared/turn-model';
 import type { GraphNode, ProjectState } from '@shared/types';
 import { modelInfo } from './models';
-import { type Authority, liveEntry, liveLayout, requestAuthority, selectionGroupProblem } from './scope';
+import { type Authority, liveEntry, liveLayout, readCodePart, requestAuthority, selectionGroupProblem } from './scope';
 import { seoArchive } from './seo-view-context';
 import { teacherFor } from './teacher';
 import { designReferenceScale } from './theme-design-reference';
@@ -77,23 +76,8 @@ async function withCodePartTexts(session: RunSession, authority: Authority): Pro
       ? session.state.components[inst.definitionId]
       : undefined;
   if (def?.kind !== 'code' || def.tree || typeof def.source !== 'string') return authority;
-  const source = def.source;
-  const read = await session.codePartTexts(source).catch(() => null);
-  const own = read && Object.hasOwn(read, authority.part.partId) ? read[authority.part.partId] : null;
-  return {
-    ...authority,
-    part: {
-      ...authority.part,
-      texts: {
-        sourceHash: sourceHash(source),
-        paths: own?.paths ?? [],
-        imageAlts: own?.imageAlts ?? [],
-        keep: own?.keep ?? [],
-        perItem: own?.perItem ?? [],
-        parts: own?.parts ?? []
-      }
-    }
-  };
+  const texts = await readCodePart(def.source, authority.part.partId, session.codePartTexts.bind(session));
+  return { ...authority, part: { ...authority.part, texts } };
 }
 
 /**

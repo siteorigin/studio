@@ -221,6 +221,7 @@ export const TOOL_ARGS = {
     placement: z.string().optional().describe('With structure: a node ID placing it, for its overrides.')
   }),
   search_assets: z.object({
+    offset: z.number().int().nonnegative().optional(),
     query: z.string().optional(),
     limit: z.number().int().min(1).max(50).optional(),
     unusedOnly: z.boolean().optional()
@@ -635,6 +636,12 @@ export const TOOL_ARGS = {
 } as const;
 
 export type ToolName = keyof typeof TOOL_ARGS;
+
+/** A host that can mount an isolated snapshot can inspect drafts by ID and compare exact widths across a breakpoint.
+ * The chat model's own schema stays at the four editor presets. */
+export const PREVIEW_LAYOUT_ARGS = TOOL_ARGS.inspect_layout.extend({
+  viewport: TOOL_ARGS.inspect_layout.shape.viewport.or(z.number().int().min(240).max(2560))
+});
 
 /** How many tasks a small window's read of the list takes at a time. */
 export const TASK_READ_LIMIT = z.number().int().min(1).max(50).optional();

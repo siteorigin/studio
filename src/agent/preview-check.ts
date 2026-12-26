@@ -9,7 +9,7 @@ import {
   translationMembers,
   translationPeers
 } from '@shared/languages';
-import { pageShowing, pagesShowing as partPages, showsPart, type ShellPart } from '@shared/page-shell';
+import { pageShowing, pagesShowing as partPages, shellCollections, showsPart, type ShellPart } from '@shared/page-shell';
 import { codeImports } from '@engine/code-imports';
 import { shellLanguageMark, shellLanguages, shellMarkFor, shellMarkOf } from '@shared/shell-languages';
 import type { EditOperation, OperationType } from '@shared/ops';
@@ -688,27 +688,36 @@ export function introducedProblems(before: Findings | null, after: Findings): st
 interface ComponentHosts {
   /** The pages that place one, in site order. */
   pages: string[];
-  /** The shared parts (the header, the footer) that place one: every page that shows the part shows it. */
-  parts: Set<ShellPart>;
-  /** Whether the layout of a collection's entry pages or index places one while the website has those pages: no page check covers them. */
-  layouts: boolean;
+  /** Keep each placement: a language may have its own header or footer. */
+  parts: Map<ShellPart, Set<string>>;
+  /** The collections with live entry or index pages whose layouts place one. */
+  layouts: Set<string>;
 }
 
 function componentHosts(state: ProjectState, definitionIds: Iterable<string>): ComponentHosts {
   const wanted = new Set(definitionIds);
   const pages = new Set<string>();
-  const parts = new Set<ShellPart>();
-  let layouts = false;
+  const parts = new Map<ShellPart, Set<string>>();
+  const layouts = new Set<string>();
   const trees = allTrees(state);
   const code = Object.values(state.components).filter((d) => d.kind === 'code');
   for (let grew = true; grew;) {
     grew = false;
     for (const t of trees) {
+      if (t.owner.kind === 'shell') {
+        const part = t.owner.id as ShellPart;
+        for (const node of Object.values(t.tree.nodes)) {
+          if (node.kind !== 'instance' || !wanted.has(node.definitionId)) continue;
+          if (!parts.has(part)) parts.set(part, new Set());
+          parts.get(part)!.add(node.id);
+        }
+        continue;
+      }
       if (!Object.values(t.tree.nodes).some((n) => n.kind === 'instance' && wanted.has(n.definitionId))) continue;
       if (t.owner.kind === 'page') pages.add(t.owner.id);
-      else if (t.owner.kind === 'shell') parts.add(t.owner.id as ShellPart);
-      else if (t.owner.kind === 'template' || t.owner.kind === 'archive') layouts ||= layoutShown(state, t.owner.kind, t.owner.id);
-      else if (t.owner.kind === 'component' && !wanted.has(t.owner.id)) {
+      else if (t.owner.kind === 'template' || t.owner.kind === 'archive') {
+        if (!layouts.has(t.owner.id) && layoutShown(state, t.owner.kind, t.owner.id)) layouts.add(t.owner.id);
+      } else if (t.owner.kind === 'component' && !wanted.has(t.owner.id)) {
         wanted.add(t.owner.id);
         grew = true;
       }
@@ -745,11 +754,18 @@ function layoutShown(state: ProjectState, kind: 'template' | 'archive', collecti
  * The live pages that show a change to these components, and whether it also shows beyond them, in a collection's
  * layout, where no page check reaches all it shows.
  */
-function pagesShowingChange(state: ProjectState, definitionIds: Iterable<string>): { pages: string[]; beyond: boolean } {
+export function pagesShowingChange(state: ProjectState, definitionIds: Iterable<string>) {
   const hosts = componentHosts(state, definitionIds);
   const out = new Set(hosts.pages);
-  for (const part of hosts.parts) for (const p of partPages(state, part)) out.add(p.id);
-  return { pages: state.site.pageOrder.filter((id) => out.has(id) && Object.hasOwn(state.pages, id)), beyond: hosts.layouts };
+  for (const [part, ids] of hosts.parts)
+    for (const id of ids) {
+      for (const p of partPages(state, part, id)) out.add(p.id);
+      for (const c of shellCollections(state, part, id)) hosts.layouts.add(c.id);
+    }
+  return {
+    pages: state.site.pageOrder.filter((id) => out.has(id) && Object.hasOwn(state.pages, id)),
+    collectionIds: [...hosts.layouts]
+  };
 }
 
 /** A page as it was before the run reached it: measured, empty (the run created it), or not known. */
@@ -984,7 +1000,10 @@ export class PreviewCheck {
     // A change every page shows is checked on a few of them; the rest are said to be unchecked. A change to placed
     // components alone shows only where they are placed: those pages are the rest (#2834).
     const showing = this.shared && !this.everywhere ? pagesShowingChange(state, this.components) : undefined;
-    if (this.shared && (showing?.beyond || (showing?.pages ?? state.site.pageOrder).some((id) => live(id) && !pages.includes(id))))
+    if (
+      this.shared &&
+      (showing?.collectionIds.length || (showing?.pages ?? state.site.pageOrder).some((id) => live(id) && !pages.includes(id)))
+    )
       unchecked.push({
         status: 'unverified',
         text: 'Some pages that show this change were not checked in the preview.'

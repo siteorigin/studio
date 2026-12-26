@@ -15,6 +15,7 @@ import { packsGeneration } from '@catalogue/index';
 import type { FileMap } from '@generator/index';
 import { themeReleaseAsk, themeReleasePage, themeReleasePageFiles, themeReleasePages, themeReleaseSides } from '../theme-release-preview';
 import type { ProjectState } from '@shared/types';
+import { previewPage } from '@shared/inspect-target';
 import type { ProjectSession } from '../project/session';
 import type { DesignPin } from '../project/session-branches';
 import {
@@ -326,7 +327,14 @@ export class PagePreviews {
     // A project another app took over is previewed from a copy once its preview restarts: nothing is written into its
     // folder meanwhile.
     if (!this.peers.previewStage.stage && session.readOnly) return notRunning;
-    const made = generatePagePreview(state, pageId, 'That page isn’t in this variation.');
+    const page = previewPage(state, pageId);
+    if (!page) return { ok: false, message: 'That page isn’t in this variation.' };
+    const made =
+      page.kind === 'entry'
+        ? generateSavedEntryPreview(state, page.collectionId, page.id)
+        : page.kind === 'archive'
+          ? generateSavedIndexPreview(state, page.collectionId, page.route)
+          : generatePagePreview(state, page.id);
     if ('error' in made) return { ok: false, message: made.error };
     const inlined = await inlinePackFonts(made.files, state, readPackFile);
     if ('error' in inlined) return { ok: false, message: inlined.error };

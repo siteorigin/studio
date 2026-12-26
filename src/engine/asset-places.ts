@@ -1,4 +1,4 @@
-import type { ProjectState } from '@shared/types';
+import type { OwnerRef, ProjectState } from '@shared/types';
 import { orderedEntries } from '@shared/collections';
 import { projectAuthors } from '@shared/authors';
 import { collectionAssetValues, documentRedirects, isDocumentLink } from './apply-helpers';
@@ -13,6 +13,12 @@ export interface AssetPlace {
   where: string;
   what?: string;
   count: number;
+  /** The editor can select a specific element or open a page's sharing settings by these IDs. */
+  target?: { owner: OwnerRef; nodeId: string };
+  pageId?: string;
+  definitionId?: string;
+  collectionId?: string;
+  entryId?: string;
 }
 
 /**
@@ -30,8 +36,14 @@ export function assetPlaces(state: ProjectState, assetId: string): AssetPlace[] 
     return n;
   };
   const out: AssetPlace[] = [];
-  const add = (key: string, where: string, what: string | undefined, c: number) => {
-    if (c) out.push({ key, where, ...(what ? { what } : {}), count: c });
+  const add = (
+    key: string,
+    where: string,
+    what: string | undefined,
+    c: number,
+    ref?: Omit<AssetPlace, 'key' | 'what' | 'where' | 'count'>
+  ) => {
+    if (c) out.push({ key, where, ...(what ? { what } : {}), count: c, ...ref });
   };
   for (const t of allTrees(state)) {
     const where =
@@ -45,26 +57,33 @@ export function assetPlaces(state: ProjectState, assetId: string): AssetPlace[] 
     for (const n of Object.values(t.tree.nodes)) {
       let c = count(n);
       iconTokenPlaces(n, (id) => void (id === assetId && c++), state);
-      add(`${t.owner.kind}/${t.owner.id}/${n.id}`, where, displayName(state, n), c);
+      if (c) add(`${t.owner.kind}/${t.owner.id}/${n.id}`, where, displayName(state, n), c, { target: { owner: t.owner, nodeId: n.id } });
     }
   }
   for (const d of Object.values(state.components)) {
     let c = count(d.properties) + count(d.variantAxes);
     definitionIconTokens(state, d, (id) => void (id === assetId && c++));
-    add(`default/${d.id}`, `the "${d.name}" component`, 'its starting values', c);
+    add(`default/${d.id}`, `the "${d.name}" component`, 'its starting values', c, { definitionId: d.id });
   }
   for (const id of state.site.pageOrder) {
     const p = state.pages[id];
     if (p)
-      add(`seo/${p.id}`, `the "${p.title}" page (${p.route})`, 'its sharing image', count(p.seo) + (p.seo.socialImage === assetId ? 1 : 0));
+      add(
+        `seo/${p.id}`,
+        `the "${p.title}" page (${p.route})`,
+        'its sharing image',
+        count(p.seo) + (p.seo.socialImage === assetId ? 1 : 0),
+        { pageId: p.id }
+      );
   }
   for (const collectionId of Object.keys(state.collections ?? {}).sort()) {
     const collection = state.collections[collectionId];
     const entries = orderedEntries(collection);
     for (const e of entries) {
       const where = `"${e.title || e.id}" in ${collection.settings.name}`;
-      add(`featured/${collectionId}/${e.id}`, where, 'its featured image', e.featuredImage === assetId ? 1 : 0);
-      add(`sharing/${collectionId}/${e.id}`, where, 'its sharing image', e.seo?.socialImage === assetId ? 1 : 0);
+      const ref = { collectionId, entryId: e.id };
+      add(`featured/${collectionId}/${e.id}`, where, 'its featured image', e.featuredImage === assetId ? 1 : 0, ref);
+      add(`sharing/${collectionId}/${e.id}`, where, 'its sharing image', e.seo?.socialImage === assetId ? 1 : 0, ref);
     }
     for (const v of collectionAssetValues(collection, entries)) {
       if (!v.entry)
@@ -72,14 +91,16 @@ export function assetPlaces(state: ProjectState, assetId: string): AssetPlace[] 
           `field/${collectionId}/${v.name}`,
           `the ${collection.settings.name} collection`,
           `the starting value of ${v.field.label}`,
-          count(v.value)
+          count(v.value),
+          { collectionId }
         );
       else
         add(
           `entry/${collectionId}/${v.entry.id}/${v.name ?? ''}`,
           `"${v.entry.title || v.entry.id}" in ${collection.settings.name}`,
           v.field?.label ?? 'its text',
-          count(v.value)
+          count(v.value),
+          { collectionId, entryId: v.entry.id }
         );
     }
   }

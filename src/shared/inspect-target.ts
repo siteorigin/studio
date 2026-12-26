@@ -68,3 +68,35 @@ export function indexName(state: ProjectState, ref: string): string | undefined 
   if (index.route !== index.collection.settings.route) return `the ${name || index.collectionId} archive for ${index.route}`;
   return `the ${name || index.collectionId} index`;
 }
+
+export type PreviewPage =
+  | { kind: 'page'; id: string; title: string; route: string; draft?: true }
+  | { kind: 'entry'; id: string; title: string; route: string; collectionId: string; draft?: true }
+  | { kind: 'archive'; id: string; title: string; route: string; collectionId: string };
+
+/**
+ * A page Studio can render from an isolated snapshot. Use IDs to follow pages and entries when their address
+ * changes. An archive has one address per filter and page number. A public index can occupy a draft page's route.
+ */
+export function previewPage(state: ProjectState, ref: string): PreviewPage | null {
+  const address = ref.trim().startsWith('/');
+  const index = address && collectionIndexAt(state, ref);
+  if (index) {
+    const { collectionId, route, collection } = index;
+    return { kind: 'archive', id: route, route, collectionId, title: `${collection.settings.name || collectionId} index` };
+  }
+  const routeRef = address && normalizeRoute(ref.trim());
+  const page = Object.hasOwn(state.pages, ref) ? state.pages[ref] : address && Object.values(state.pages).find((p) => p.route === routeRef);
+  if (page) return { kind: 'page', id: page.id, title: page.title, route: page.route, ...(page.draft ? { draft: true } : {}) };
+  const found = address ? publishedEntryAt(state, ref) : previewedEntry(state, ref);
+  if (!found) return null;
+  const { entry, collection, route } = found;
+  return {
+    kind: 'entry',
+    id: entry.id,
+    title: entry.title,
+    route,
+    collectionId: collection.settings.id,
+    ...(isDraftEntry(entry) ? { draft: true } : {})
+  };
+}

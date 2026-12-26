@@ -130,7 +130,7 @@ export const DESCRIPTIONS: Record<ToolName, string> = {
     'Search themes, project and personal library by keywords. Prefer in-use matches. Read a placement with read_component and structure:true for its local styles. For node.insert and read_component use a project definitionId or a componentId (include packId for other themes). For savedComponent use insert_saved_component with savedId and digest.',
   read_component: `${CONTRACT_READ} Read a component’s property schema, parts, variants, slots and examples before use. Use componentIds alone for up to 8 theme contracts. Theme markup and CSS are read-only.`,
   search_assets:
-    'List images, documents to download, recordings and font files by name, file name and description, with kind, assetId (names can repeat) and uses across the project (unusedOnly: only 0). Link to a document with { type: "document", target: assetId }. You cannot see image contents.',
+    'Find media, documents and fonts by name, file or description. Returns assetId and uses (unusedOnly for 0). Names can repeat. You cannot see image contents.',
   import_remote_image:
     'Bring a JPEG, PNG, WebP, GIF, AVIF or SVG image from the public web (25 MB at most) into the library, by its address, one per call. Returns its assetId, file, mime, width and height (null for an SVG that gives none), to place like any library image. One the library already has comes back as it is (existing: true). Use only addresses the author gave or a page they asked you to work from shows, exactly as written: never one you made up or added anything to. The app asks the author about each address they did not write in this conversation.',
   search_site_content: SEARCH_CONTENT_DESCRIPTION,
@@ -262,8 +262,7 @@ export const BRIEFS: Partial<Record<ToolName, string>> = {
   read_component: `${CONTRACT_READ} Read props, variants and slots. Use componentIds alone for up to 8 contracts. Theme source is read-only.`,
   import_remote_image:
     'Bring an image from the web into the library by its exact address, as the author or their page gives it; returns its assetId.',
-  search_assets:
-    'Images, documents (link one as document:<assetId>), videos and fonts by name, each with its kind, assetId and uses (names can repeat). You cannot see images.',
+  search_assets: 'Media, fonts and documents (link as document:<assetId>) by assetId (names can repeat). You cannot see images.',
   search_site_content: SEARCH_CONTENT_BRIEF,
   replace_site_text: REPLACE_TEXT_BRIEF,
   read_source:

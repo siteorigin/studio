@@ -103,7 +103,7 @@ import {
   type UPDATE_THEME_COMPONENT_ARGS,
   type UPDATE_THEME_RELEASE_ARGS
 } from './theme-update';
-import { TOOL_ARGS, decodeToolArgs, type ToolName } from './tool-args';
+import { PREVIEW_LAYOUT_ARGS, TOOL_ARGS, decodeToolArgs, type ToolName } from './tool-args';
 import type { ToolHost } from './tool-host';
 import { readProject, readPage, inspectElement } from './project-reads';
 import { searchAssets, importRemoteImage } from './asset-tools';
@@ -194,7 +194,7 @@ async function runTool(
   parsed = decodeToolArgs(name, parsed);
   // Its own checks name each problem by its path, and keep the call for a repair that sends only what was wrong.
   if (name === 'upsert_managed_component') return runManagedComponent(parsed, host, callId, (host.macros ??= newMacroMemory()));
-  const schema = TOOL_ARGS[name as ToolName];
+  const schema = name === 'inspect_layout' && host.isolatedLayouts ? PREVIEW_LAYOUT_ARGS : TOOL_ARGS[name as ToolName];
   const r = schema.safeParse(parsed);
   if (!r.success && name === 'upsert_page_with_sections' && host.macros) supersedeDraft(host.state(), host.macros, parsed);
   if (!r.success)
@@ -235,7 +235,7 @@ async function runTool(
     case 'apply_source_patch':
       return applySourcePatch(args as z.infer<(typeof TOOL_ARGS)['apply_source_patch']>, state, host, callId);
     case 'inspect_layout':
-      return inspectLayout(args as z.infer<(typeof TOOL_ARGS)['inspect_layout']>, state, host, revision);
+      return inspectLayout(args as z.infer<typeof PREVIEW_LAYOUT_ARGS>, state, host, revision);
     case 'inspect_component':
       return inspectComponent(args as z.infer<(typeof TOOL_ARGS)['inspect_component']>, state, host);
     case 'validate_project':
