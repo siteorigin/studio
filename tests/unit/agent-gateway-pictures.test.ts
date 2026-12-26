@@ -21,6 +21,79 @@ async function camera() {
   return { r, home, target, look, propose };
 }
 
+it('waits for a starting preview in the same opening and reports a failed start without mounting', async () => {
+  const { r, look } = await camera();
+  const mount = vi.spyOn(r.studio, 'preparePage');
+  vi.spyOn(r.studio, 'previewUrl').mockReturnValueOnce(null);
+  vi.spyOn(r.studio, 'runtime').mockReturnValueOnce({ state: 'starting' });
+  const shot = await look();
+  expect(shot.images).toHaveLength(1);
+  expect(mount).toHaveBeenCalledTimes(1);
+  r.studio.previewUrl = () => null;
+  r.studio.runtime = () => ({ state: 'error', message: 'Start failed' });
+  expect((await look()).body.views).toMatchObject([{ picture: { unavailable: expect.stringContaining('Start failed') } }]);
+  expect(mount).toHaveBeenCalledTimes(1);
+});
+
+it('checks all three widths on one isolated proposal and reports unavailable widths separately', async () => {
+  const { r, home, propose, target: ref } = await camera();
+  const before = r.session.state;
+  const { proposal } = await propose();
+  const mount = vi.spyOn(r.studio, 'preparePage');
+  const release = vi.spyOn(r.studio, 'releasePage');
+  const inspected: number[] = [];
+  r.studio.inspectPage = async (request, _signal, target) => {
+    expect(target.state()).not.toBe(before);
+    inspected.push(request.width);
+    if (request.width === 834) throw new Error('Tablet unavailable');
+    return { issues: [{ kind: 'text-overflow', ref, text: 'Example', message: 'Text spills at ' + request.width }] };
+  };
+  const result = await r.call('studio_read', { operation: 'check_responsive', proposal, input: { pageId: home.route } });
+  expect(result.body, JSON.stringify(result.body)).toMatchObject({
+    proposal,
+    proposalVersion: 1,
+    pageId: home.id,
+    complete: false,
+    widths: [{ width: 390 }, { width: 834, error: 'Tablet unavailable' }, { width: 1280 }],
+    findings: [{ kind: 'text-overflow', viewports: ['phone', 'desktop'] }]
+  });
+  expect(inspected).toEqual([390, 834, 1280]);
+  expect(mount).toHaveBeenCalledTimes(1);
+  expect(release).toHaveBeenCalledTimes(1);
+  expect(r.session.state).toBe(before);
+  expect(r.requests).toEqual([]);
+});
+
+it('pages grouped findings without losing the count of contrast checks that need human review', async () => {
+  const { r, home } = await camera();
+  const issues = Array.from({ length: 11 }, (_, i) => ({ kind: 'contrast-unverified', message: 'Check the picture', text: 'Text ' + i }));
+  r.studio.inspectPage = async () => ({ issues, checks: { contrast: { unverified: 17 } } });
+  const read = (offset: number) => r.call('studio_read', { operation: 'check_responsive', input: { pageId: home.id, offset } });
+  const first = (await read(0)).body;
+  expect(first).toMatchObject({ complete: true, total: 11, nextOffset: 10 });
+  expect(first.widths).toEqual(Array(3).fill(expect.objectContaining({ unlistedContrast: 6, findings: 11 })));
+  const last = (await read(10)).body;
+  expect(last).not.toHaveProperty('nextOffset');
+  expect(last).toMatchObject({ total: 11, offset: 10, findings: [{ viewports: ['phone', 'tablet', 'desktop'] }] });
+  const texts = [first, last].flatMap(({ findings }) => (findings as { text: string }[]).map((f) => f.text));
+  expect(new Set(texts)).toEqual(new Set(issues.map((i) => i.text)));
+});
+
+it('stops waiting for the preview when the requester cancels', async () => {
+  const { r, home } = await camera();
+  const stop = new AbortController();
+  const mount = vi.spyOn(r.studio, 'preparePage');
+  r.studio.previewUrl = () => null;
+  r.studio.runtime = () => {
+    stop.abort();
+    return { state: 'starting' };
+  };
+  const result = await r.call('studio_read', { operation: 'check_responsive', input: { pageId: home.id } }, stop.signal);
+  expect(result.isError).toBe(true);
+  expect(result.body).not.toHaveProperty('findings');
+  expect(mount).not.toHaveBeenCalled();
+});
+
 it('returns only checked outline targets and separates enclosing placements from exact matches', async () => {
   const { r, home, target, propose } = await camera();
   const { proposal } = await propose();
@@ -277,8 +350,9 @@ it.each(['extend', 'discard'])('drops in-flight pictures and layout reports when
   const freed = vi.spyOn(r.studio, 'releasePage');
   const shot = look({ proposal });
   const report = r.call('studio_read', { operation: 'inspect_layout', input: { pageId: home.id, viewport: 'phone' }, proposal });
+  const responsive = r.call('studio_read', { operation: 'check_responsive', input: { pageId: home.id }, proposal });
   try {
-    await expect.poll(() => mounted.mock.calls.length).toBe(2);
+    await expect.poll(() => mounted.mock.calls.length).toBe(3);
     const draft = { proposal, proposalVersion: 1 };
     if (action === 'extend') {
       const changes = [{ operation: 'set_text', input: { target, field: 'heading', text: 'The new showroom in Bath' } }];
@@ -289,13 +363,14 @@ it.each(['extend', 'discard'])('drops in-flight pictures and layout reports when
   } finally {
     release();
   }
-  for (const late of await Promise.all([shot, report])) {
+  for (const late of await Promise.all([shot, report, responsive])) {
     expect.soft(late.isError).toBe(true);
     expect.soft(late.body.message).toMatch(action === 'extend' ? /Inspect version 2/ : /discarded/);
     expect.soft(late.images).toBeUndefined();
     expect.soft(late.body).not.toHaveProperty('report');
+    expect.soft(late.body).not.toHaveProperty('findings');
   }
-  expect(freed).toHaveBeenCalledTimes(2);
+  expect(freed).toHaveBeenCalledTimes(3);
 });
 
 it('refuses a live layout report if an edit happened while measuring it', async () => {

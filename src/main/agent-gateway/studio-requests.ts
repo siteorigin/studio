@@ -890,18 +890,6 @@ export const REQUESTS: RequestEntry[] = [
 
   // Checks
   request({
-    id: 'check_responsive',
-    title: 'Check a page at every width',
-    summary: 'Find overflow, clipping and small tap targets on one page across phone, tablet and desktop widths.',
-    effect: 'read',
-    area: 'check',
-    channels: ['project:checkResponsiveLayout'],
-    keywords: 'mobile responsive launch overflow',
-    related: ['inspect_layout', 'studio_look'],
-    schema: z.object({ pageId: z.string() }).strict(),
-    run: (c, i) => c.request('project:checkResponsiveLayout', c.opening, i.pageId)
-  }),
-  request({
     id: 'run_project_check',
     title: 'Run a code check',
     summary: 'Start the project’s own Svelte check or tests. list_checks says how it went.',
@@ -1477,6 +1465,7 @@ export const CHANNELS_LEFT_OUT: Readonly<Record<string, string>> = {
   'project:checkPackageAdvisories': NICHE,
   'project:setPackageAdvisoryConsent': APP,
   'project:cancelPackageChecks': CANCEL,
+  'project:checkResponsiveLayout': 'check_responsive runs the same measurements against an isolated snapshot, including proposals.',
   'project:cancelResponsiveLayout': CANCEL,
   'project:packageUsage': NICHE,
   'project:codeIntel': UI,

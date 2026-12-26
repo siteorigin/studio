@@ -1,5 +1,6 @@
 /** One isolated render per snapshot. Every width and measurement uses those same files until the call ends. */
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { resolveLayoutTargets } from '@agent/layout-targets';
 import { measurePage } from '@agent/inspection-tools';
 import type { InspectLayoutOptions } from '@shared/api';
@@ -24,7 +25,16 @@ export async function withPage<T>(
   pageId: string,
   use: (page: Page) => Promise<T>
 ): Promise<T> {
-  const preview = studio.previewUrl();
+  // A fast client can finish editing a new site before the preview server has a URL.
+  // Wait only while startup is in progress. Never follow a different project opening.
+  let preview = studio.previewUrl();
+  for (let attempts = 0; !preview && attempts < 80; attempts++) {
+    if (!opening || studio.opening() !== opening) throw new Error('The project closed. Read studio_context again.');
+    const { state } = studio.runtime();
+    if (state !== 'starting' && state !== 'preparing') break;
+    await delay(100, undefined, { signal });
+    preview = studio.previewUrl();
+  }
   if (!preview) {
     const runtime = studio.runtime();
     return use({

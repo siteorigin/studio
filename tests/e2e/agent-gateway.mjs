@@ -458,6 +458,14 @@ try {
   assert.equal(proposedStyle.proposalVersion, proposalVersion);
   assert.deepEqual(proposedStyle.styles.columns.winning, [{ source: 'placement', property: 'columns', scope: 'phone', value: 1 }]);
   assert.deepEqual(await trace(), original);
+  const responsive = await ok('studio_read', { operation: 'check_responsive', proposal, input: { pageId: pricing.id } });
+  assert.equal(responsive.body.proposalVersion, proposalVersion);
+  assert.equal(responsive.body.complete, true, JSON.stringify(responsive.body));
+  assert.deepEqual(
+    responsive.body.widths.map((row) => row.width),
+    [390, 834, 1280]
+  );
+  assert.ok(!responsive.body.findings.some((f) => f.kind === 'horizontal-overflow'), JSON.stringify(responsive.body));
   let look;
   await eventually(
     async () => {

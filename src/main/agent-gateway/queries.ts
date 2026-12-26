@@ -15,6 +15,8 @@ import { hasDarkPalette } from '@shared/color-scheme';
 import { familyUses } from '@shared/fonts';
 import { partVariable } from '@shared/part-variables';
 import { scopeForWidth } from '@shared/responsive-scopes';
+import { previewPage } from '@shared/inspect-target';
+import { responsiveRows, unlistedContrast } from '@shared/responsive-check';
 import { ruleToken } from '@shared/start-styles';
 import { styleProvenance, type ProvenanceEntry } from '@shared/style-provenance';
 import { followToken, STYLE_PROP_MAP, VIEWPORT_PRESETS, type StyleLayer } from '@shared/styles';
@@ -27,6 +29,8 @@ import type { CallContext } from './work';
 import { localAdvice } from './local-assistant';
 import { generatedCss } from './generated-css';
 import { outline } from './outline';
+import { withPage } from './preview';
+import { measureResponsive } from '../responsive-check';
 
 type Result = Record<string, unknown> | string;
 type Read<T> = (state: ProjectState, args: T, context: CallContext) => Result | Promise<Result>;
@@ -283,4 +287,44 @@ const references = query({
   }
 });
 
-export const QUERIES = [styles, references, query(localAdvice), query(generatedCss), query(outline)];
+const responsive = query({
+  id: 'check_responsive',
+  title: 'Check a page on phone, tablet and desktop',
+  summary:
+    'Measure overflow, clipping, contrast and tap targets on a saved page or a proposal. Groups findings by element across widths. Check complete and each width’s error before reporting success.',
+  area: 'check',
+  keywords: ['mobile', 'responsive', 'launch', 'overflow', 'contrast', 'clipping', 'tap'],
+  related: ['inspect_layout', 'studio_look', 'inspect_outline'],
+  schema: z.strictObject({
+    pageId: z.string().min(1).describe('Page ID, entry ID or route.'),
+    offset: z.number().int().nonnegative().default(0).describe('Continue at nextOffset on the same version.')
+  }),
+  async read(state, { pageId, offset }, ctx) {
+    const resolved = previewPage(state, pageId);
+    if (!resolved) return 'Unknown page, entry or archive. Use a page ID, an entry ID or a public route.';
+    return withPage(ctx, state, resolved.id, async (page) => {
+      if ('error' in page) return page.error;
+      const measurements = await measureResponsive((width) => page.inspect(width));
+      const rows = responsiveRows(measurements);
+      const findings = rows.slice(offset, offset + 10).map(({ key: _key, ...finding }) => finding);
+      return {
+        pageId: resolved.id,
+        complete: measurements.every((w) => !w.error),
+        widths: measurements.map((m) => ({
+          viewport: m.viewport,
+          width: m.width,
+          error: m.error,
+          checks: m.checks,
+          findings: m.findings.length,
+          unlistedContrast: unlistedContrast(m)
+        })),
+        total: rows.length,
+        offset,
+        findings,
+        ...(offset + findings.length < rows.length ? { nextOffset: offset + findings.length } : {})
+      };
+    });
+  }
+});
+
+export const QUERIES = [styles, references, query(localAdvice), query(generatedCss), query(outline), responsive];
