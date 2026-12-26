@@ -8,6 +8,7 @@ import {
   sameFigures,
   searchOpening,
   selectSentence,
+  sentenceCheck,
   sentencePrompt,
   singleLine,
   sourceEvidence,
@@ -69,7 +70,7 @@ const schema = z.discriminatedUnion('task', [
         .boolean()
         .optional()
         .describe(
-          'Choose a sentence from the page or article body. The model returns only its number. Use instruction to ask for a particular detail.'
+          'Choose an exact sentence from the page or article body by number. An instruction asks for a specific fact and triggers a second local check on each selection. Check relevance before saving.'
         ),
       instruction: instruction.optional(),
       ...common
@@ -434,6 +435,7 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
   const sentences = new Map<number, string[]>();
   const used = new Set<string>();
   let requests = 0;
+  let checks = 0;
   for (const { item, where, source, skip: reason, choices } of plan.rows) {
     ctx.signal.throwIfAborted();
     if (!current()) return 'The project changed during drafting. Read studio_context again.';
@@ -460,6 +462,19 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
     if (!text || !singleLine(text)) {
       skip(choices ? (text === null ? 'no matching sentence' : 'invalid sentence number') : 'expected one plain text answer', true);
       continue;
+    }
+    if (instruction && choices) {
+      ctx.signal.throwIfAborted();
+      if (!current()) return 'The project changed during drafting. Read studio_context again.';
+      const check = sentenceCheck(instruction, text);
+      checks++;
+      requests++;
+      const checked = await device.answer(check.system, check.prompt);
+      if ('error' in checked) return checked.error;
+      if (!/^yes[.!]?$/i.test(checked.reply)) {
+        skip('unconfirmed sentence', true);
+        continue;
+      }
     }
     if (text.length > limit) {
       skip('over the character limit', true);
@@ -491,6 +506,7 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
     task,
     model: device.model,
     requests,
+    ...(checks ? { checks } : {}),
     drafts,
     skipped,
     ...(changes.length && gaps.size
