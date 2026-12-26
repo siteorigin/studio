@@ -119,7 +119,7 @@ export default {
   'general.groupAgents': 'AI 代理程式',
   'general.agentAccess': '允許這部電腦上的 AI 代理程式連線',
   'general.agentAccessHint':
-    '其他 AI 代理程式（例如 Claude Code 或 Codex）可以讀取和變更在此開啟的專案。每項變更都會即時顯示，並且可以復原；代理程式會被要求在發佈或永久刪除任何內容之前先詢問你，因此請只連接你信任的代理程式。關閉此選項會中斷它們的連線。',
+    '其他 AI 代理程式（例如 Claude Code 或 Codex）可以讀取和變更在此開啟的專案。每項變更都會即時顯示，並且可以復原；代理程式發佈或永久刪除任何內容之前，SiteOrigin Studio 會先詢問你。請只連接你信任的代理程式。關閉此選項會中斷它們的連線。',
   'general.agentNone': '沒有代理程式連線。',
   'general.agentConnected': '已連線：{names}。',
   'general.agentSetup': '將以下內容加入代理程式的 MCP 設定，然後重新啟動代理程式。',

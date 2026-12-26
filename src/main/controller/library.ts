@@ -757,7 +757,11 @@ export class LibraryCoordinator {
    * of the project's that it matches is updated in place (#2204) rather than joined by a copy. An agent's `path` is asked
    * about by `trust`, given the package as it was read: why it is refused, or null.
    */
-  async importComponent(path?: string, update = false, trust?: (pkg: ComponentPackage) => string | null): Promise<ComponentImportResult> {
+  async importComponent(
+    path?: string,
+    update = false,
+    trust?: (pkg: ComponentPackage) => Promise<string | null>
+  ): Promise<ComponentImportResult> {
     const s = this.context.session;
     if (!s) return { ok: false };
     if (s.readOnly) return { ok: false, message: s.readOnly.reason };
@@ -780,8 +784,9 @@ export class LibraryCoordinator {
     } catch (e) {
       return { ok: false, message: (e as Error).message };
     }
-    const distrusted = trust?.(pkg);
+    const distrusted = await trust?.(pkg);
     if (distrusted) return { ok: false, message: distrusted };
+    if (this.context.session !== s || this.peers.lifecycle.closing) return closed;
     // A path given directly is an agent's, asked about above, or a test's, which has no one to ask about code (see landPackage).
     return this.landPackage(s, pkg, { ask: !path, closed, update: path ? update : undefined });
   }

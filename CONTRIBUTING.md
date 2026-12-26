@@ -136,9 +136,7 @@ What the gateway enforces, whatever the agent does:
 - `onlyPages` refuses a change that reaches any other page, shared content included.
 - Developer mode, Content mode and locks hold as they do for the editor, checked as each call runs and again as a proposal lands. An agent's Undo, Redo or restored version never changes what the author locked. Credentials are never taken or returned.
 - A call that waited its turn does nothing once it is canceled, the agent is turned off, or another project is open. The editor's Stop ends a change made on the project itself, which is put back.
-- An answer to `needs_decision` allows the call it was asked for, in that project, and no other.
-
-What it does not enforce: publishing, deleting for good and the like answer `needs_decision` with a question, and the agent sends back the answer. Studio cannot tell whether the author gave it, so the setting says to connect only agents you trust.
+- Publishing, deleting for good, package changes, imported code and whatever else the assistant's tools must ask about is put to the author in Studio's own window (`askAuthor` in `src/main/app/agent-gateway.ts`). Only their click there is an answer, for that one call; no agent can send one. The call answers `running` with `waitingFor: "the user"` meanwhile, and gives up after 10 minutes, since other changes wait behind it.
 
 **Adding to it.** A new edit operation, assistant tool or IPC channel fails `tests/unit/agent-gateway-catalogue.test.ts` until it is offered or left out with a reason: an operation in `edit-operations.ts`, a tool in `agent-tools.ts`, a request in `studio-requests.ts`. Give it keywords an outsider would type, add its phrase to the discovery test, and add a behaviour test to `tests/unit/agent-gateway.test.ts`. The eight tools stay eight. `node tests/e2e/agent-gateway.mjs` runs the trials against the built app with the official MCP client.
 

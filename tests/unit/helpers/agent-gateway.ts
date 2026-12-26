@@ -6,6 +6,7 @@ import sharp from 'sharp';
 import { createStarterState } from '@catalogue/starters';
 import type { ProjectState } from '@shared/types';
 import { Gateway, type Reply } from '../../../src/main/agent-gateway/gateway';
+import type { Question } from '../../../src/main/agent-gateway/signals';
 import type { Studio } from '../../../src/main/agent-gateway/studio';
 import { ProjectSession } from '../../../src/main/project/session';
 
@@ -17,6 +18,10 @@ export interface Rig {
   requests: Array<{ channel: string; args: unknown[] }>;
   call(tool: string, args?: unknown, signal?: AbortSignal): Promise<Reply>;
   settings: { developerMode: boolean; opening: string | null };
+  /** What Studio asked the author in its window. */
+  asked: Question[];
+  /** The author, who closes every question until a test has them answer. */
+  author: { answer: (q: Question, signal: AbortSignal) => string | null | Promise<string | null> };
 }
 
 const rigs: Array<{ session: ProjectSession; dir: string }> = [];
@@ -30,12 +35,14 @@ export async function closeRigs(): Promise<void> {
 /** Answers for the requests a test expects; any other is refused by name. */
 export type Answering = Partial<Record<string, (...args: never[]) => unknown>>;
 
-export async function rig(opts: { answers?: Answering; patience?: number; state?: ProjectState } = {}): Promise<Rig> {
+export async function rig(opts: { answers?: Answering; patience?: number; askFor?: number; state?: ProjectState } = {}): Promise<Rig> {
   const dir = mkdtempSync(join(tmpdir(), 'agent-gateway-'));
   const session = await ProjectSession.create(join(dir, 'site'), opts.state ?? createStarterState('business', 'Coast', false));
   rigs.push({ session, dir });
   const settings: Rig['settings'] = { developerMode: false, opening: 'opening-1' };
   const requests: Rig['requests'] = [];
+  const asked: Question[] = [];
+  const author: Rig['author'] = { answer: () => null };
   const prepared = new Map<string, ProjectState>();
   let keys = 0;
   const studio: Studio = {
@@ -89,6 +96,10 @@ export async function rig(opts: { answers?: Answering; patience?: number; state?
     },
     runtime: () => ({ state: 'ready', url: 'http://preview' }),
     hold: () => undefined,
+    askAuthor: async (q, signal) => {
+      asked.push(q);
+      return author.answer(q, signal);
+    },
     files: {
       exportWebsite: async () => ({ ok: true }),
       exportProject: async () => ({ ok: true }),
@@ -109,13 +120,18 @@ export async function rig(opts: { answers?: Answering; patience?: number; state?
       return answer(...(args as never[]));
     }) as Studio['request']
   };
-  const gateway = new Gateway(studio, opts.patience === undefined ? {} : { patience: opts.patience });
+  const gateway = new Gateway(studio, {
+    ...(opts.patience === undefined ? {} : { patience: opts.patience }),
+    ...(opts.askFor === undefined ? {} : { askFor: opts.askFor })
+  });
   return {
     session,
     studio,
     gateway,
     requests,
     settings,
+    asked,
+    author,
     call: (tool, args, signal = new AbortController().signal) => gateway.call(tool, args, signal)
   };
 }

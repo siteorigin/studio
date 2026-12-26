@@ -218,8 +218,8 @@ function sharedHost(ctx: CallContext, session: ProjectSession, target?: Selectio
       // An agent acts for the author, whose request this is: every action the brief and to-do tools have.
       briefWrite: () => ({ actions: BRIEF_ACTIONS }),
       taskWrite: () => ({ actions: TASK_ACTIONS, queueAdds: true }),
-      ask: async (question, choices) => answers.ask(question, choices),
-      confirm: async (question, choices, detail) => answers.ask(question, choices, detail),
+      ask: (question, choices) => answers.ask(question, choices),
+      confirm: (question, choices, detail) => answers.ask(question, choices, detail),
       ...(target ? { selection: () => target } : {}),
       ...(run.fileDiagnostics ? { fileDiagnostics: () => run.fileDiagnostics!() } : {}),
       ...(run.keptSampleContacts ? { keptSampleContacts: () => run.keptSampleContacts!() } : {}),
@@ -472,7 +472,7 @@ export async function runLive(
         const review = r.ok ? null : formRoutingReview(r.error);
         if (review) {
           const { text, choices, allow } = formRoutingQuestion(review.changes, review);
-          const answer = answers.ask(text, [...choices]);
+          const answer = await answers.ask(text, [...choices]);
           if (answer !== allow && !TYPED_YES.test(answer))
             return refusal(
               session.revision,

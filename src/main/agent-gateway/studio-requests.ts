@@ -12,6 +12,7 @@ import type { IpcArgs, IpcChannel, IpcResult } from '@shared/ipc-contract';
 import { editSourceOf } from '@shared/image-edit';
 import type { ProjectState } from '@shared/types';
 import { HANDOVER_FILE } from '@shared/handover-note';
+import type { SavedVersionInfo } from '@shared/api/history';
 import type { FileText } from '@shared/api/project';
 import type { ProjectSession } from '../project/session';
 import type { Area, Entry } from './catalogue';
@@ -32,6 +33,10 @@ export interface RequestContext<C extends IpcChannel = IpcChannel> {
   state: () => ProjectState;
   /** Its History, oldest first. */
   history: () => ReturnType<ProjectSession['historyInfo']>['entries'];
+  /** Its saved versions. */
+  versions: () => SavedVersionInfo[];
+  /** What each package change worked out would do, by its token. */
+  packageReviews: Map<string, string>;
   files: ExportFiles;
   /** Call off work at a host begun under `id`. */
   cancel: (id: string) => Promise<unknown>;
@@ -81,9 +86,12 @@ const widths = z
 
 const assetOf = (state: ProjectState, id: string) => (Object.hasOwn(state.assets.assets, id) ? state.assets.assets[id] : undefined);
 
+/** A moment as the author reads it, in this computer's own time. */
+const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
 /** Ask before something no Undo takes back; anything but `yes` calls it off. */
-const confirmed = (answers: Answers, question: string, yes: string, detail: string, fact?: string) => {
-  if (answers.ask(question, [yes, 'Cancel'], detail, fact) !== yes)
+const confirmed = async (answers: Answers, question: string, yes: string, detail: string, fact?: string) => {
+  if ((await answers.ask(question, [yes, 'Cancel'], detail, fact)) !== yes)
     return { ok: false as const, message: 'The user chose not to go ahead, so nothing was done.' };
   return null;
 };
@@ -240,11 +248,11 @@ export const REQUESTS: RequestEntry[] = [
     run: async (c, i) => {
       const r = await c.request('projects:open', i.path);
       if (!r.needsTrust) return r;
-      const no = confirmed(
+      const no = await confirmed(
         c.answers,
         `Trust the project in ${r.needsTrust.dir} and open it?`,
         'Trust and open',
-        'Its preview and website tools run code from that folder on this computer. Open only a project whose source the user knows.'
+        'Its preview and website tools run code from that folder on this computer. Open it only if you know where it came from.'
       );
       return no ?? (await c.request('projects:trustAndOpen', r.needsTrust.dir, { projectId: r.needsTrust.projectId }));
     }
@@ -395,9 +403,18 @@ export const REQUESTS: RequestEntry[] = [
     area: 'version',
     channels: ['project:deleteVersion'],
     schema: z.object({ id: z.string() }).strict(),
-    run: async (c, i) =>
-      confirmed(c.answers, `Delete saved version ${i.id}?`, 'Delete', 'It can’t be put back.') ??
-      (await c.request('project:deleteVersion', i.id, c.opening))
+    run: async (c, i) => {
+      const version = c.versions().find((v) => v.id === i.id);
+      if (!version) return { ok: false, message: 'There is no saved version with that ID. list_versions gives them.' };
+      return (
+        (await confirmed(
+          c.answers,
+          `Delete the saved version “${version.name}”?`,
+          'Delete',
+          `It was saved on ${when(version.time)} and can’t be put back.`
+        )) ?? (await c.request('project:deleteVersion', i.id, c.opening))
+      );
+    }
   }),
 
   // The editor
@@ -413,7 +430,7 @@ export const REQUESTS: RequestEntry[] = [
     related: ['compare_conflict'],
     schema: z.object({ path: z.string(), choice: z.enum(['keep', 'remove', 'restore', 'convert']) }).strict(),
     run: async (c, i) =>
-      confirmed(c.answers, `Settle ${i.path} with "${i.choice}"?`, 'Go ahead', 'The other copy of the file is replaced.') ??
+      (await confirmed(c.answers, `Settle ${i.path} with "${i.choice}"?`, 'Go ahead', 'The other copy of the file is replaced.')) ??
       (await c.request('project:resolveConflict', i.path, i.choice, { opening: c.opening }))
   }),
   request({
@@ -706,12 +723,20 @@ export const REQUESTS: RequestEntry[] = [
     summary: 'Take a component out of the personal library. Projects that use it keep it. The user is asked first.',
     effect: 'act',
     area: 'component',
-    channels: ['project:removeSavedComponent'],
+    channels: ['project:removeSavedComponent', 'project:savedComponents'],
     schema: z.object({ id: z.string(), digest: z.string() }).strict(),
-    run: async (c, i) =>
-      confirmed(c.answers, `Remove ${i.id} from the personal library?`, 'Remove', 'Projects that already use it keep their copy.') ?? {
-        result: await c.request('project:removeSavedComponent', i.id, i.digest)
-      }
+    run: async (c, i) => {
+      const saved = (await c.request('project:savedComponents', c.opening)).find((x) => x.id === i.id && x.digest === i.digest);
+      if (!saved) return { ok: false, message: 'That copy isn’t in the personal library now. list_saved_components gives what is.' };
+      return (
+        (await confirmed(
+          c.answers,
+          `Remove “${saved.name}” from your component library?`,
+          'Remove',
+          'Projects that already use it keep their copy.'
+        )) ?? { result: await c.request('project:removeSavedComponent', i.id, i.digest) }
+      );
+    }
   }),
   request({
     id: 'export_component',
@@ -733,16 +758,16 @@ export const REQUESTS: RequestEntry[] = [
     channels: ['project:importComponent'],
     schema: z.object({ path }).strict(),
     run: (c, i) =>
-      c.files.importComponent(i.path, (pkg) => {
+      c.files.importComponent(i.path, async (pkg) => {
         if (c.signal.aborted) return 'The call was canceled.';
         const names = [...pkg.definitions.filter((d) => d.kind === 'code').map((d) => d.name), ...(pkg.files ?? []).map((f) => f.path)];
         if (!names.length) return null;
         if (!c.code) return 'It holds code, and Developer mode is off. Only the user can turn it on, in Settings, General.';
-        const no = confirmed(
+        const no = await confirmed(
           c.answers,
           `Import code from ${i.path}?`,
           'Import code',
-          `It holds ${names.join(', ')}, which runs on this computer and in the website. Go ahead only if the user trusts where it came from.`,
+          `It holds ${names.join(', ')}, which runs on this computer and in the website. Go ahead only if you trust where it came from.`,
           // The yes is for the file as it was read, not whatever is at the path later.
           createHash('sha256').update(JSON.stringify(pkg)).digest('hex')
         );
@@ -939,7 +964,7 @@ export const REQUESTS: RequestEntry[] = [
     channels: ['project:deleteCodeFile'],
     schema: z.object({ file: z.string(), hash: z.string() }).strict(),
     run: async (c, i) =>
-      confirmed(c.answers, `Delete ${i.file}?`, 'Delete', 'Undo doesn’t put a code file back.') ??
+      (await confirmed(c.answers, `Delete ${i.file}?`, 'Delete', 'Undo doesn’t put a code file back.')) ??
       (await c.request('project:deleteCodeFile', i.file, i.hash, c.opening))
   }),
   request({
@@ -980,7 +1005,11 @@ export const REQUESTS: RequestEntry[] = [
       z.object({ remove: z.string() }).strict(),
       z.object({ update: z.array(z.string()).min(1) }).strict()
     ]),
-    run: (c, i) => c.request('project:reviewPackageChange', i as never, c.opening, randomUUID())
+    run: async (c, i) => {
+      const r = await c.request('project:reviewPackageChange', i as never, c.opening, randomUUID());
+      if (r.ok && r.review) c.packageReviews.set(r.review.token, r.review.title);
+      return r;
+    }
   }),
   request({
     id: 'apply_package_change',
@@ -992,13 +1021,19 @@ export const REQUESTS: RequestEntry[] = [
     code: true,
     channels: ['project:applyPackageChange'],
     schema: z.object({ token: z.string() }).strict(),
-    run: async (c, i) =>
-      confirmed(
-        c.answers,
-        'Change the project’s npm packages as reviewed?',
-        'Change packages',
-        'Code from npm is downloaded and runs on this computer and in the website.'
-      ) ?? (await c.request('project:applyPackageChange', c.opening, i.token, randomUUID()))
+    run: async (c, i) => {
+      const title = c.packageReviews.get(i.token);
+      if (!title)
+        return { ok: false, message: 'Work the change out with review_package_change first, and give the token it answers with.' };
+      return (
+        (await confirmed(
+          c.answers,
+          `${title}?`,
+          'Change packages',
+          'This changes the project’s npm packages. Their code is downloaded, and runs on this computer and in the website.'
+        )) ?? (await c.request('project:applyPackageChange', c.opening, i.token, randomUUID()))
+      );
+    }
   }),
   request({
     id: 'list_variables',
@@ -1125,12 +1160,12 @@ export const REQUESTS: RequestEntry[] = [
       })
       .strict(),
     run: async (c, i) =>
-      confirmed(
+      (await confirmed(
         c.answers,
         `Create a new site${i.name ? ` named ${i.name}` : ''} at ${i.provider}?`,
         'Create',
-        'It is made in the user’s own account there.'
-      ) ?? (await c.request('project:hostingCreateSite', i.provider, i.accountId, i.name, i.kind, i.connectionId))
+        'It is made in your own account there.'
+      )) ?? (await c.request('project:hostingCreateSite', i.provider, i.accountId, i.name, i.kind, i.connectionId))
   }),
   request({
     id: 'choose_publishing_target',
@@ -1152,12 +1187,12 @@ export const REQUESTS: RequestEntry[] = [
       })
       .strict(),
     run: async (c, i) =>
-      confirmed(
+      (await confirmed(
         c.answers,
         `Publish this project to ${i.siteName} at ${i.provider} from now on?`,
         'Use this site',
-        'The next publish replaces what that site shows.'
-      ) ?? (await c.request('project:hostingSetBinding', i as never))
+        `The next publish replaces what that site shows. The host knows it as ${i.siteId}, in the account ${i.accountId}.`
+      )) ?? (await c.request('project:hostingSetBinding', i as never))
   }),
   request({
     id: 'publish_website',
@@ -1188,13 +1223,13 @@ export const REQUESTS: RequestEntry[] = [
       const target = found.binding;
       const pages = Object.values(c.state().pages).filter((p) => !p.draft).length;
       return (
-        confirmed(
+        (await confirmed(
           c.answers,
           `Publish the website to ${target.siteName} at ${target.provider}, as it is at revision ${i.checked}?`,
           'Publish',
           `It goes online for everyone: ${pages} published pages replace what the site shows now.`,
           JSON.stringify(target)
-        ) ??
+        )) ??
         (await atHost(c, (id) =>
           c.request('project:hostingPublish', {
             id,
@@ -1224,13 +1259,24 @@ export const REQUESTS: RequestEntry[] = [
     summary: 'Make one of the target’s earlier deployments live again. The project isn’t changed. The user is asked first.',
     effect: 'act',
     area: 'publish',
-    channels: ['project:hostingRollback'],
+    channels: ['project:hostingRollback', 'project:hostingDeployments'],
     schema: z
       .object({ bindingId, deployId: z.string(), expectedLive: z.string().nullable().describe('What list_deployments said is live now.') })
       .strict(),
-    run: async (c, i) =>
-      confirmed(c.answers, `Put deployment ${i.deployId} back live?`, 'Roll back', 'Visitors see that earlier website at once.') ??
-      (await atHost(c, (id) => c.request('project:hostingRollback', { ...i, id })))
+    run: async (c, i) => {
+      const past = await c.request('project:hostingDeployments', i.bindingId);
+      if (!past.ok) return past;
+      const back = past.deployments.find((d) => d.deployId === i.deployId);
+      if (!back) return { ok: false, message: 'The host doesn’t list that deployment. list_deployments gives those it can put back.' };
+      return (
+        (await confirmed(
+          c.answers,
+          `Put the website published ${back.createdAt ? `on ${when(back.createdAt)}` : `as ${i.deployId}`} back live?`,
+          'Roll back',
+          'Visitors see that earlier website at once.'
+        )) ?? (await atHost(c, (id) => c.request('project:hostingRollback', { ...i, id })))
+      );
+    }
   }),
   request({
     id: 'check_live_site',
@@ -1262,12 +1308,12 @@ export const REQUESTS: RequestEntry[] = [
     channels: ['project:hostingAddDomain'],
     schema: z.object({ bindingId, name: z.string(), www: z.boolean().optional() }).strict(),
     run: async (c, i) =>
-      confirmed(
+      (await confirmed(
         c.answers,
         `Add ${i.name} to the website?`,
         'Add domain',
         'Its host starts answering for that domain once its DNS points there.'
-      ) ?? (await c.request('project:hostingAddDomain', i))
+      )) ?? (await c.request('project:hostingAddDomain', i))
   }),
   request({
     id: 'check_git_remote',
@@ -1298,12 +1344,12 @@ export const REQUESTS: RequestEntry[] = [
       if (!r.remote) return { ok: false, message: 'No Git repository is connected. The user connects one in Studio, under Publish.' };
       const { bindingId: id, url, branch } = r.remote;
       return (
-        confirmed(
+        (await confirmed(
           c.answers,
           `Push the website to ${branch} at ${url}?`,
           'Push',
           'Everyone who can read the repository sees it, and a host watching the branch publishes it.'
-        ) ?? (await c.request('project:gitRemotePublish', { bindingId: id, opening: c.opening }))
+        )) ?? (await c.request('project:gitRemotePublish', { bindingId: id, opening: c.opening }))
       );
     }
   })

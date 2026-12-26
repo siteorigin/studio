@@ -28,7 +28,7 @@ import { operationEntries, OPERATIONS_LEFT_OUT, toOperation, type OperationEntry
 import { REQUESTS, type RequestEntry } from './studio-requests';
 import { GATEWAY_ENTRIES, type GatewayEntry } from './own-operations';
 import { pagePicture } from './picture';
-import { Answers, DecisionNeeded, NeedsLive } from './signals';
+import { Answers, Declined, NeedsLive, type Question } from './signals';
 import type { Studio } from './studio';
 import { SURFACE, type SurfaceTool } from './surface';
 import { onProposalPage, Proposal, proposalHost, refusedNow, runLive, runStep, type CallContext, type Step, type StepResult } from './work';
@@ -46,8 +46,13 @@ const MOVED = 'The project open in Studio changed after this call was sent, so n
 const MAX_PROPOSALS = 12;
 /** A call still going after this answers with a job to ask about: clients give up on one that is silent for a minute. */
 const PATIENCE_MS = 40_000;
+/** How long the author has to answer a question before the call gives up: other changes wait behind it. */
+const ASK_MS = 10 * 60_000;
+/** A question still open after this long is told to the agent, which can point the author to it. */
+const BELL_MS = 1_500;
 const JOBS_KEPT = 20;
 
+export const DECLINED = 'The user chose not to go ahead, so nothing was done.';
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const refused = (message: string, more: Record<string, unknown> = {}): Reply => ({
   body: { status: 'refused', message, ...more },
@@ -73,6 +78,7 @@ interface Job {
   what: string;
   reply?: Reply;
   done: Promise<Reply>;
+  signal: AbortSignal;
 }
 
 export class Gateway {
@@ -84,21 +90,30 @@ export class Gateway {
   private macros = newMacroMemory();
   private readonly keyed = new Map<string, { fingerprint: string; reply: Promise<Reply> }>();
   private readonly jobs = new Map<string, Job>();
-  private readonly spent = new Map<string, number>();
-  /** The answers of the change being made: one is made at a time. */
-  private asking: Answers | null = null;
+  /** What each package change worked out would do, by its token, for the question asked before it is made. */
+  private readonly packageReviews = new Map<string, string>();
+  /** The calls waiting for the author to answer in Studio's window. */
+  private readonly waiting = new Set<AbortSignal>();
+  /** Told when a call begins to wait for the author, so the agent can say so at once. */
+  private readonly bells = new Map<AbortSignal, () => void>();
   private changes: Promise<unknown> = Promise.resolve();
   private readonly studio: Studio;
   private readonly patience: number;
+  private readonly askFor: number;
   /** Aborted once the agent may no longer connect, or won't come back: nothing it asked for goes on. */
   private readonly ended: AbortSignal;
 
   constructor(
     studio: Studio,
-    { patience = PATIENCE_MS, ended = new AbortController().signal }: { patience?: number; ended?: AbortSignal } = {}
+    {
+      patience = PATIENCE_MS,
+      askFor = ASK_MS,
+      ended = new AbortController().signal
+    }: { patience?: number; askFor?: number; ended?: AbortSignal } = {}
   ) {
     this.studio = studio;
     this.patience = patience;
+    this.askFor = askFor;
     this.ended = ended;
   }
 
@@ -124,7 +139,7 @@ export class Gateway {
     this.keyed.set(key, { fingerprint, reply });
     const settled = await reply;
     // What was done, or may have been, is kept: a call that changed nothing may be made again under the same name.
-    const redo = (r: Reply) => (r.isError && r.body.changed !== 'unknown') || r.body.status === 'needs_decision';
+    const redo = (r: Reply) => r.isError && r.body.changed !== 'unknown';
     if (redo(settled)) this.keyed.delete(key);
     // Still at work: once it ends, the key gives what it came to, or may be used again.
     const job = settled.body.status === 'running' ? this.jobs.get(settled.body.job as string) : undefined;
@@ -149,9 +164,13 @@ export class Gateway {
       .catch((e: unknown) => refused(text(e)))
       .finally(() => this.ended.removeEventListener('abort', stop));
     let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), this.patience)));
+    const late = new Promise<null>((r) => {
+      timer = setTimeout(() => r(null), this.patience);
+      this.bells.set(own.signal, () => r(null));
+    });
     const first = await Promise.race([done, late]);
     clearTimeout(timer);
+    this.bells.delete(own.signal);
     if (first) {
       signal.removeEventListener('abort', stop);
       return first;
@@ -159,16 +178,24 @@ export class Gateway {
     // Its caller has been answered, so the caller's going away no longer calls it off.
     signal.removeEventListener('abort', stop);
     const what = (args as { operation?: string }).operation ?? tool;
-    const job: Job = { id: `j_${randomUUID().slice(0, 8)}`, what, done };
+    const job: Job = { id: `j_${randomUUID().slice(0, 8)}`, what, done, signal: own.signal };
     void done.then((r) => (job.reply = r));
     this.jobs.set(job.id, job);
     for (const [id, j] of this.jobs) if (this.jobs.size > JOBS_KEPT && j.reply) this.jobs.delete(id);
+    return this.running(job);
+  }
+
+  private running(job: Job): Reply {
+    const ask = `Ask with studio_read, operation "check_job", input {"job": "${job.id}"}. Don’t send the call again.`;
     return {
-      body: {
-        status: 'running',
-        job: job.id,
-        message: `${what} is still running. Ask with studio_read, operation "check_job", input {"job": "${job.id}"}. Don’t send the call again.`
-      }
+      body: this.waiting.has(job.signal)
+        ? {
+            status: 'running',
+            job: job.id,
+            waitingFor: 'the user',
+            message: `Studio is asking the user about ${job.what} in its own window. Tell them to answer there. ${ask}`
+          }
+        : { status: 'running', job: job.id, message: `${job.what} is still running. ${ask}` }
     };
   }
 
@@ -180,7 +207,7 @@ export class Gateway {
     const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), this.patience)));
     const reply = await Promise.race([job.done, late]);
     clearTimeout(timer);
-    return reply ?? { body: { status: 'running', job: id, message: `${job.what} is still running.` } };
+    return reply ?? this.running(job);
   }
 
   private async run(tool: SurfaceTool, args: unknown, signal: AbortSignal): Promise<Reply> {
@@ -217,10 +244,7 @@ export class Gateway {
     const due = async () => {
       if (signal.aborted) return refused('The call was canceled before anything was changed.', { changed: false });
       if (meant !== undefined && meant !== this.studio.opening()) return refused(MOVED, { changed: false });
-      this.asking = null;
-      const reply = await work();
-      if (!reply.isError && reply.body.status !== 'needs_decision') (this.asking as Answers | null)?.spend();
-      return reply;
+      return work();
     };
     const turn = this.changes.then(due, due);
     this.changes = turn.catch(() => undefined);
@@ -260,18 +284,34 @@ export class Gateway {
     return p;
   }
 
-  /** `call`: what a decision it needs is about, so the answer to it allows nothing else. */
-  private async ctx(signal: AbortSignal, call?: unknown, answers?: Record<string, string>): Promise<CallContext> {
+  private async ctx(signal: AbortSignal): Promise<CallContext> {
     const opening = this.studio.opening();
-    const asked = new Answers(answers, JSON.stringify([opening, call]), this.spent);
-    if (call !== undefined) this.asking = asked;
     return {
       studio: this.studio,
       signal,
-      answers: asked,
+      answers: new Answers((q) => this.askAuthor(q, signal, opening)),
       opening,
       code: await this.studio.developerMode()
     };
+  }
+
+  /** Ask the author in Studio's window. Only their own yes or no, given while the call is still wanted, is an answer. */
+  private async askAuthor(q: Question, signal: AbortSignal, opening: string | null): Promise<string> {
+    const late = AbortSignal.timeout(this.askFor);
+    this.waiting.add(signal);
+    const bell = setTimeout(() => this.bells.get(signal)?.(), Math.min(this.patience, BELL_MS));
+    let answer: string | null;
+    try {
+      answer = signal.aborted ? null : await this.studio.askAuthor(q, AbortSignal.any([signal, late]));
+    } finally {
+      clearTimeout(bell);
+      this.waiting.delete(signal);
+    }
+    if (signal.aborted) throw new Declined('The call was canceled.');
+    if (late.aborted) throw new Declined('The user didn’t answer in Studio, so nothing was done. Ask them before sending it again.');
+    if (answer === null) throw new Declined(DECLINED);
+    if (opening !== this.studio.opening()) throw new Declined(MOVED);
+    return answer;
   }
 
   // -- studio_context, studio_find, studio_describe -------------------------------------------------------------------
@@ -404,8 +444,8 @@ export class Gateway {
     return cut;
   }
 
-  private async act({ operation, input = {}, answers }: z.infer<typeof SURFACE.studio_act.schema>, signal: AbortSignal): Promise<Reply> {
-    const ctx = await this.ctx(signal, [operation, input], answers);
+  private async act({ operation, input = {} }: z.infer<typeof SURFACE.studio_act.schema>, signal: AbortSignal): Promise<Reply> {
+    const ctx = await this.ctx(signal);
     const e = this.entry(operation, 'act', ctx.code);
     if (e.kind === 'tool') {
       const { session, opening } = this.open(ctx);
@@ -422,7 +462,7 @@ export class Gateway {
     const reply = await this.request(e as GatewayEntry | RequestEntry, input, ctx);
     this.remember();
     const session = this.studio.session();
-    if (reply.isError || reply.body.status === 'needs_decision') return reply;
+    if (reply.isError) return reply;
     return { ...reply, body: { status: 'done', ...reply.body, ...(session ? { revision: session.revision } : {}) } };
   }
 
@@ -461,6 +501,8 @@ export class Gateway {
           opening: ctx.opening ?? '',
           state: () => this.open(ctx).session.state,
           history: () => this.open(ctx).session.historyInfo().entries,
+          versions: () => this.open(ctx).session.versionsInfo().list,
+          packageReviews: this.packageReviews,
           files: studio.files,
           // Never refused for the call being over: that is when it is asked.
           cancel: (id) => studio.request('project:hostingCancel', id)
@@ -471,12 +513,11 @@ export class Gateway {
       if (failed) return { body: { status: 'refused', ...without(answer, 'ok'), message: said(answer) }, isError: true };
       return { body: this.fit(plain(answer)) };
     } catch (err) {
-      if (err instanceof DecisionNeeded) return needsDecision(err);
       return refused(text(err));
     }
   }
 
-  /** Run a tool, answering for the question or limit it stopped at. */
+  /** Run a tool, answering for the refusal or limit it stopped at. */
   private async stopping(
     ctx: CallContext,
     run: () => Promise<StepResult>
@@ -489,7 +530,7 @@ export class Gateway {
       thrown = e;
     }
     const stopped = ctx.answers.stopped;
-    if (stopped instanceof DecisionNeeded) return { reply: needsDecision(stopped) };
+    if (stopped instanceof Declined) return { reply: refused(stopped.message, { changed: false }) };
     if (stopped) return { reply: refused(`This can’t be done here: ${stopped.message}.`), live: stopped };
     if (!step) return { reply: refused(text(thrown)) };
     return { step };
@@ -498,7 +539,7 @@ export class Gateway {
   // -- studio_edit and studio_finish ----------------------------------------------------------------------------------
 
   private async edit(a: z.infer<typeof SURFACE.studio_edit.schema>, signal: AbortSignal): Promise<Reply> {
-    const ctx = await this.ctx(signal, a.changes, a.answers);
+    const ctx = await this.ctx(signal);
     const { session, opening } = this.open(ctx);
     const entries = a.changes.map((c) => this.entry(c.operation, 'edit', ctx.code) as ToolEntry | OperationEntry);
     const mode = a.mode ?? (a.proposal ? 'preview' : 'apply');
@@ -695,8 +736,7 @@ export class Gateway {
         step.kind === 'tool' ? this.toolStep(entries, step, revision) : step
       );
     } catch (e) {
-      if (ctx.answers.stopped instanceof DecisionNeeded) return needsDecision(ctx.answers.stopped);
-      return refused(`${text(e)} The project was put back as it was.`, { revision: session.revision });
+      return refused(`${text(ctx.answers.stopped ?? e)} The project was put back as it was.`, { revision: session.revision });
     }
     if (!r.ok) {
       const last = r.steps.at(-1);
@@ -757,13 +797,7 @@ export class Gateway {
     const comments = commentHostsAfter(base, operations);
     if (comments) {
       const { text: question, choices, allow } = formRoutingQuestion([], { comments });
-      let answer: string;
-      try {
-        answer = ctx.answers.ask(question, [...choices]);
-      } catch (e) {
-        if (e instanceof DecisionNeeded) return needsDecision(e);
-        throw e;
-      }
+      const answer = await ctx.answers.ask(question, [...choices]);
       if (answer !== allow) return refused('The user kept it as it is, so nothing was changed.', { changed: false });
     }
     const r = await this.studio.request('project:apply', { operations, expectedRevision: from }, { label, opening });
@@ -958,15 +992,6 @@ const issues = (e: z.ZodError) =>
     .slice(0, 8)
     .map((i) => `${i.path.join('.') || 'input'}: ${i.message}`)
     .join('; ');
-
-const needsDecision = ({ decision }: DecisionNeeded): Reply => ({
-  body: {
-    status: 'needs_decision',
-    decision,
-    changed: false,
-    next: `Nothing was done. Put this to the user, then send the same call with answers: {"${decision.id}": "<their choice>"}.`
-  }
-});
 
 const without = (value: unknown, key: string): Record<string, unknown> => {
   const { [key]: _gone, ...rest } = (value ?? {}) as Record<string, unknown>;

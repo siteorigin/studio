@@ -40,4 +40,6 @@ Turn off **Let AI agents on this computer connect**. Connected agents are cut of
 
 An agent can create projects, edit pages and content, import pictures, save versions, export and publish. It can't read or enter your passwords and keys, unlock what you locked, or turn on Developer mode.
 
-Studio tells agents to ask you before they publish or delete anything for good. The question reaches you through the agent, so connect only agents you trust.
+Before an agent publishes, deletes anything for good or brings in code from elsewhere, Studio asks you in its own window. Nothing happens until you answer there, and the agent can’t answer for you. If you don’t answer within 10 minutes, nothing is done.
+
+An agent can still read your whole project and change its pages, so connect only agents you trust.

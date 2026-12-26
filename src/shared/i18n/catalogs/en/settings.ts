@@ -121,7 +121,7 @@ export default {
   'general.groupAgents': 'AI agents',
   'general.agentAccess': 'Let AI agents on this computer connect',
   'general.agentAccessHint':
-    'Another AI agent, such as Claude Code or Codex, can read and change the project open here. You see each change as it is made and can undo it. Agents are told to ask you before they publish or delete anything for good, so connect only ones you trust. Turning this off disconnects them.',
+    'Another AI agent, such as Claude Code or Codex, can read and change the project open here. You see each change as it is made and can undo it. SiteOrigin Studio asks you before an agent publishes or deletes anything for good. Connect only agents you trust. Turning this off disconnects them.',
   'general.agentNone': 'No agent is connected.',
   'general.agentConnected': 'Connected: {names}.',
   'general.agentSetup': 'Add this to your agent’s MCP settings, then restart the agent.',
