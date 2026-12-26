@@ -250,7 +250,7 @@ export function registerPublishingRequests() {
   handle('project:gitRemoteCheck', (bindingId: unknown, options: unknown) => controller.gitRemoteCheck(bindingId, options));
   handle('project:gitRemotePublish', (request: unknown) => unlessReadOnly(READ_ONLY, () => controller.gitRemotePublish(request)));
   handle('project:gitRemotePull', (request: unknown) => unlessReadOnly(READ_ONLY, () => controller.gitRemotePull(request)));
-  handle('project:gitRemoteCancel', () => controller.gitRemoteCancel());
+  handle('project:gitRemoteCancel', (id?: string) => controller.gitRemoteCancel(id));
   // Who the user publishes as (#2662): kept in the app's settings for every project, so a project open read-only can show it too.
   handle('project:gitPublicationAuthor', () => controller.gitPublicationAuthor());
   handle('project:gitSetPublicationAuthor', (author: unknown) => controller.gitSetPublicationAuthor(author));

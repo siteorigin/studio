@@ -2550,8 +2550,8 @@ export class Controller {
     return this.git.recordDeploymentReceipt(receipt);
   }
 
-  gitRemoteCancel(): void {
-    return this.git.gitRemoteCancel();
+  gitRemoteCancel(id?: string): void {
+    return this.git.gitRemoteCancel(id);
   }
 
   gitRemoteStatus(): Promise<GitRemoteResult> {

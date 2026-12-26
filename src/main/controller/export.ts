@@ -358,6 +358,7 @@ import {
   TOOLS_SETTING_UP,
   TOOLS_MISSING,
   type PublishCapture,
+  type GitPublication,
   type DeployHandoff,
   type SiteExportJob
 } from './shared';
@@ -1873,7 +1874,7 @@ export class ExportCoordinator {
   private async stagePublicationOnDay(
     s: ProjectSession,
     staging: string,
-    publishing?: { held: Array<() => void>; sent?: PublishCapture; live?: ProjectState; day?: string; warnings: string[] },
+    publishing?: GitPublication,
     deliver = false
   ): Promise<Projection> {
     const project = join(staging, 'project');
@@ -1883,6 +1884,8 @@ export class ExportCoordinator {
       ...(publishing ? { milestone: PUBLISHED_VERSION, held: publishing.held, publishing: true } : {})
     });
     if (!snap.ok) return { ok: false, message: snap.message, warnings: [] };
+    if (publishing?.checked !== undefined && snap.revision !== publishing.checked)
+      return { ok: false, message: 'The project changed after it was checked. Check it again before pushing.', warnings: [] };
     // A publication to deliver goes as its snapshot is (#3218): a demo store connected since the request was checked stops it.
     const demo = deliver ? shopifyDeliveryStop(snap.state.site.shopify, this.context.shopifyDemoAllowed()) : null;
     if (demo) return { ok: false, message: demo, warnings: [] };
@@ -1949,7 +1952,7 @@ export class ExportCoordinator {
     signal?: AbortSignal,
     follows?: { commit: Oid; tree: Oid; adopted?: boolean } | null,
     author?: GitPublicationAuthor | null,
-    publishing?: { held: Array<() => void>; sent?: PublishCapture; live?: ProjectState; day?: string; warnings: string[] }
+    publishing?: GitPublication
   ): Promise<PreparedPublication> {
     const closed = { ok: false as const, message: 'The project was closed before the publication was prepared.', warnings: [] };
     if (s && this.context.session !== s) return closed;
