@@ -215,6 +215,7 @@ describe('finding an operation', () => {
     ['use verbatim quotes for article descriptions', 'draft_site_copy'],
     ['rewrite my FAQ questions in a batch', 'draft_site_copy'],
     ['correct or omit one of the draft suggestions', 'revise_copy_drafts'],
+    ['inspect original sentence choices for a draft', 'inspect_copy_choices'],
     ['change one suggested excerpt', 'revise_copy_drafts'],
     ['generate snippets for search results', 'draft_site_copy'],
     ['write website descriptions locally', 'draft_site_copy'],

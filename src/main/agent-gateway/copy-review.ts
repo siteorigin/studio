@@ -4,26 +4,16 @@ import { singleLine } from '@agent/copy-draft';
 import { maxCopyItems, type prepareCopy } from './copy-drafts';
 import type { Proposal } from './work';
 
-const schema = z
-  .object({
-    items: z
-      .array(
-        z
-          .object({
-            item: z
-              .number()
-              .int()
-              .min(1)
-              .max(maxCopyItems)
-              .describe('A number in the latest review.drafts or a skipped item marked canRevise.'),
-            text: z.string().trim().min(1).max(320).nullable().describe('Replacement text, or null to leave the original field untouched.')
-          })
-          .strict()
-      )
-      .min(1)
-      .max(maxCopyItems)
-  })
-  .strict();
+const item = z.number().int().min(1).max(maxCopyItems).describe('A number in review.drafts or a skipped item marked canRevise.');
+export const choicesSchema = z.strictObject({ items: z.array(item).min(1).max(maxCopyItems) });
+const correction = z.union([
+  z.strictObject({
+    item,
+    text: z.string().trim().min(1).max(320).nullable().describe('Replacement text, or null to leave the original field untouched.')
+  }),
+  z.strictObject({ item, sentence: z.number().int().positive().describe('One-based number from inspect_copy_choices on this proposal.') })
+]);
+const schema = z.strictObject({ items: z.array(correction).min(1).max(maxCopyItems) });
 
 export const reviseDrafts = {
   id: 'revise_copy_drafts',
@@ -31,12 +21,12 @@ export const reviseDrafts = {
   summary:
     'Use the latest draft_site_copy item numbers to correct suggestions or leave them out of the preview. No model call. Send this change alone on the current proposal and proposalVersion.',
   detail:
-    'Send only the exceptions. You can supply text for a skipped item marked canRevise. For verbatim requests use an exact sentence from that item in inspect_copy_batch. Others keep their proposed wording. The numbers last until you extend the proposal with another operation. Use studio_finish with the updated version to apply or discard.',
+    'Send only the exceptions. You can fill a skipped item marked canRevise. For verbatim requests use {item, sentence} from inspect_copy_choices on this proposal or the exact words from that item. Others keep their proposed wording. The numbers last until you extend the proposal with another operation. Use studio_finish with the updated version to apply or discard.',
   kind: 'revision',
   effect: 'edit',
   area: 'content',
   keywords: ['review', 'batch', 'copy', 'remove', 'reject', 'skip', 'revise', 'omit', 'suggestions', 'suggested', 'excerpt'],
-  related: ['draft_site_copy', 'set_text'],
+  related: ['draft_site_copy', 'inspect_copy_choices', 'set_text'],
   schema
 } as const;
 
@@ -74,6 +64,22 @@ export class CopyReviews {
     });
   }
 
+  /** Read the original numbered list. A new inspection against the proposed
+   * state would exclude the current draft and could renumber all later choices. */
+  choices(p: Proposal, items: number[]) {
+    const batch = this.batches.get(p);
+    if (!batch) return 'Use the proposal from a verbatim draft_site_copy batch or its latest correction.';
+    if (new Set(items).size !== items.length) return 'Give each draft number only once.';
+    const choices = [];
+    for (const item of items) {
+      const change = batch.changes.get(item) ?? batch.gaps.get(item);
+      const sentences = batch.sentences.get(item);
+      if (!change?.document?.verbatim || !sentences?.length) return 'No sentence choices for item ' + item + ' in this proposal.';
+      choices.push({ item, id: change.document.id, sentences });
+    }
+    return { choices, next: 'Sentence numbers start at 1. Send only the exceptions as {item, sentence} in revise_copy_drafts.' };
+  }
+
   revise(current: Proposal, input: z.infer<typeof schema>) {
     const batch = this.batches.get(current);
     if (!batch)
@@ -83,9 +89,12 @@ export class CopyReviews {
     const removed: number[] = [];
     const corrected: { item: number; text: string }[] = [];
     const seen = new Set<number>();
-    for (const { item, text } of input.items) {
+    for (const answer of input.items) {
+      const { item } = answer;
       if (seen.has(item)) return 'Give each draft number only once.';
       seen.add(item);
+      const text = 'sentence' in answer ? batch.sentences.get(item)?.[answer.sentence - 1] : answer.text;
+      if (text === undefined) return 'Choose a sentence listed by inspect_copy_choices for item ' + item + '.';
       const change = changes.get(item) ?? (text === null ? undefined : gaps.get(item));
       if (!change) {
         const options = [...batch.changes.keys(), ...(text === null ? [] : batch.gaps.keys())];
@@ -99,9 +108,7 @@ export class CopyReviews {
       if (text.length > batch.limit || !singleLine(text))
         return 'Give item ' + item + ' one line of plain text within the original limit of ' + batch.limit + ' characters.';
       if (change.document?.verbatim && !batch.sentences.get(item)?.includes(text))
-        return (
-          'Choose an exact sentence for item ' + item + ' from its own source. Use inspect_copy_batch with sources to see the choices.'
-        );
+        return 'Choose an exact sentence for item ' + item + ' from its own source. Use inspect_copy_choices on this proposal.';
       const field = change.operation === 'set_text' ? 'text' : Object.hasOwn(change.input, 'excerpt') ? 'excerpt' : 'description';
       gaps.delete(item);
       changes.set(item, { ...change, input: { ...change.input, [field]: text } });

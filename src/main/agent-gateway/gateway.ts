@@ -532,7 +532,11 @@ export class Gateway {
       return { projectId: this.projectId, revision: p.revision };
     };
     if (e.kind === 'query') {
-      const result = await (e as Query).read(p.state, args.data, ctx);
+      const result = await (e as Query).read(
+        p.state,
+        args.data,
+        proposal ? { ...ctx, copyChoices: (items) => this.copyReviews.choices(p, items) } : ctx
+      );
       const where = source();
       return typeof result === 'string' ? refused(result, where) : { body: this.fit({ ...result, ...where }, true, undefined, operation) };
     }

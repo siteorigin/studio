@@ -568,7 +568,7 @@ it('lets the model select an exact sentence from the article without supplying a
 });
 
 it('requires an explicit confirmation only when selecting a specific fact, and saves nothing on an ambiguous check', async () => {
-  const replies = ['{"pick":1}', 'yes, but not for that event', '{"pick":1}'];
+  const replies = ['yes, but not for that event', '{"pick":1}'];
   const { r, attach, inputs } = await connected(async function* () {
     yield done(replies.shift()!);
   });
@@ -592,19 +592,96 @@ it('requires an explicit confirmation only when selecting a specific fact, and s
   expect(fact.body).toMatchObject({
     status: 'unchanged',
     saved: false,
-    review: { requests: 2, checks: 1, drafts: [], skipped: [{ reason: 'unconfirmed sentence' }] }
+    review: { requests: 1, checks: 1, drafts: [], skipped: [{ reason: 'unconfirmed sentence' }] }
   });
   expect(fact.body.review.skipped[0]).not.toHaveProperty('canRevise');
+  expect(fact.body.review.next).toMatch(/inspect_copy_batch/);
   expect((await r.call('studio_context')).body.proposals).toEqual([]);
   const general = await r.call('studio_edit', { changes: batch(request) });
   expect(general.body).toMatchObject({ status: 'proposed', review: { requests: 1, drafts: [{ text }] } });
   expect(general.body.review).not.toHaveProperty('checks');
-  expect(inputs).toHaveLength(3);
+  expect(inputs).toHaveLength(2);
   expect(r.session.state).toBe(initial);
 });
 
+it('keeps sentence numbers tied to the original proposal when checking and replacing just the uncertain suggestions', async () => {
+  const replies = ['{"pick":1}', 'Yes', '{"pick":2}', 'No'];
+  const { r, attach, inputs } = await connected(async function* () {
+    yield done(replies.shift()!);
+  });
+  const detach = attach();
+  const collectionId = 'notes';
+  const ids = ['en_orchard', 'en_harbour'];
+  const sentences = [
+    ['We sell a map of the orchard for £2.', 'A tour of the orchard costs £10.'],
+    ['A tour of the harbour costs £12.', 'Harbour maps are free.']
+  ];
+  const setup = await r.call('studio_edit', {
+    changes: [
+      { operation: 'collection.create', input: { collectionId, name: 'Notes', kind: 'editorial' } },
+      ...ids.map((entryId, i) => ({
+        operation: 'entry.create',
+        input: {
+          collectionId,
+          entryId,
+          slug: 'tour-' + i,
+          title: 'Tour ' + i,
+          draft: false,
+          body: [{ type: 'p', spans: [{ text: sentences[i].join(' ') }] }]
+        }
+      }))
+    ]
+  });
+  expect(setup.body.status).toBe('applied');
+  const before = r.session.state;
+  const { body: draft } = await r.call('studio_edit', {
+    changes: batch({ task: 'excerpts', pages: ids, verbatim: true, instruction: 'How much is the tour?' })
+  });
+  expect(draft).toMatchObject({
+    status: 'proposed',
+    review: { requests: 4, checks: 2, drafts: [{ item: 1, text: sentences[0][0] }], skipped: [{ item: 2, canRevise: true }] }
+  });
+  expect(draft.review.next).toContain('inspect_copy_choices');
+  detach();
+  const { proposal, proposalVersion } = draft;
+  const choices = (items: number[], ref?: string) =>
+    r.call('studio_read', { operation: 'inspect_copy_choices', proposal: ref, input: { items } });
+  expect((await choices([1])).isError).toBe(true);
+  expect((await choices([2, 2], proposal)).isError).toBe(true);
+  expect((await choices([2, 3], proposal)).isError).toBe(true);
+  const second = await choices([2], proposal);
+  expect(second.body).toMatchObject({ proposal, proposalVersion, choices: [{ item: 2, id: ids[1], sentences: sentences[1] }] });
+  expect(JSON.stringify(second.body)).not.toContain('orchard');
+  const correctByNumber = (sentence: number) =>
+    r.call('studio_edit', { proposal, proposalVersion, changes: correct({ item: 2, sentence: 1 }, { item: 1, sentence }) });
+  for (const n of [0, 1.5, 3]) expect((await correctByNumber(n)).isError).toBe(true);
+  expect((await choices([1], proposal)).body).toMatchObject({ proposalVersion, choices: [{ item: 1, sentences: sentences[0] }] });
+  const fixed = await correctByNumber(2);
+  expect(fixed.body).toMatchObject({
+    status: 'proposed',
+    proposalVersion: 2,
+    review: {
+      requests: 0,
+      corrected: [
+        { item: 2, text: sentences[1][0] },
+        { item: 1, text: sentences[0][1] }
+      ]
+    }
+  });
+  expect((await correctByNumber(1)).isError).toBe(true);
+  expect((await choices([1], proposal)).body).toMatchObject({ proposalVersion: 2, choices: [{ item: 1, sentences: sentences[0] }] });
+  expect(r.session.state).toBe(before);
+  expect((await r.call('studio_finish', { proposal, proposalVersion: 2, action: 'apply' })).body.status).toBe('applied');
+  expect((await choices([1], proposal)).isError).toBe(true);
+  const expected = structuredClone(before);
+  expected.collections.notes.entries[ids[0]].excerpt = sentences[0][1];
+  expected.collections.notes.entries[ids[1]].excerpt = sentences[1][0];
+  expect(r.session.state).toEqual(expected);
+  expect(inputs).toHaveLength(4);
+});
+
 it('corrects a skipped verbatim choice only from its own article, without sending either article back to the model', async () => {
-  const replies = ['{"pick":1}', 'Yes.', '{"pick":1}', 'NO'];
+  const replies = ['Yes.', 'NO'];
   const { r, attach, inputs } = await connected(async function* () {
     yield done(replies.shift()!);
   });
@@ -635,13 +712,13 @@ it('corrects a skipped verbatim choice only from its own article, without sendin
   });
   expect(body).toMatchObject({
     status: 'proposed',
-    review: { requests: 4, checks: 2, skipped: [{ item: 2, reason: 'unconfirmed sentence', canRevise: true }] }
+    review: { requests: 2, checks: 2, skipped: [{ item: 2, reason: 'unconfirmed sentence', canRevise: true }] }
   });
   const fix = (text: string) => r.call('studio_edit', { proposal: body.proposal, proposalVersion: 1, changes: correct({ item: 2, text }) });
   expect(await fix(texts[0])).toMatchObject({ isError: true, body: { message: expect.stringMatching(/exact sentence/) } });
   expect((await fix(texts[1])).body).toMatchObject({ status: 'proposed', proposalVersion: 2, review: { requests: 0, remaining: [1, 2] } });
   expect(r.session.state).toBe(initial);
-  expect(inputs).toHaveLength(4);
+  expect(inputs).toHaveLength(2);
   expect((await r.call('studio_finish', { proposal: body.proposal, proposalVersion: 2, action: 'apply' })).body.status).toBe('applied');
   const expected = structuredClone(initial);
   for (const [i, id] of ids.entries()) expected.collections.notes.entries[id].excerpt = texts[i];
@@ -933,7 +1010,9 @@ it('keeps a draft outside the allowed pages out of a proposal and respects autho
   expect(r.session.state).toBe(state);
 });
 
-const correct = (...items: Array<{ item: number; text: string | null }>) => [{ operation: 'revise_copy_drafts', input: { items } }];
+const correct = (...items: Array<{ item: number; text: string | null } | { item: number; sentence: number }>) => [
+  { operation: 'revise_copy_drafts', input: { items } }
+];
 
 it('does not offer correction numbers when every local rewrite was skipped', async () => {
   const { r, attach, target } = await connected(async function* () {

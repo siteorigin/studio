@@ -29,13 +29,15 @@ import { itemProblem } from './targets';
 import type { CallContext } from './work';
 import { localAdvice } from './local-assistant';
 import { batchSchema, inspectCopyBatch } from './copy-drafts';
+import { choicesSchema } from './copy-review';
 import { generatedCss } from './generated-css';
 import { outline } from './outline';
 import { withPage } from './preview';
 import { measureResponsive } from '../responsive-check';
 
 type Result = Record<string, unknown> | string;
-type Read<T> = (state: ProjectState, args: T, context: CallContext) => Result | Promise<Result>;
+type QueryContext = CallContext & { copyChoices?: (items: number[]) => Result };
+type Read<T> = (state: ProjectState, args: T, context: QueryContext) => Result | Promise<Result>;
 
 export interface Query extends Entry {
   kind: 'query';
@@ -366,4 +368,18 @@ const copyBatch = query({
   read: inspectCopyBatch
 });
 
-export const QUERIES = [styles, references, query(localAdvice), copyBatch, query(generatedCss), query(outline), responsive];
+const copyChoices = query({
+  id: 'inspect_copy_choices',
+  title: 'Review original sentences for individual copy drafts',
+  summary:
+    'Use studio_read with the proposal from a verbatim draft_site_copy batch. Get the original numbered sentences for just the drafts or skipped canRevise items you want to check. No model call.',
+  detail:
+    'Use the item numbers from the latest review. Read the words before selecting a sentence. The first sentence is 1. Send {item, sentence} in revise_copy_drafts with the returned proposal and proposalVersion.',
+  area: 'content',
+  keywords: ['choices', 'sources', 'sentence', 'review', 'exception', 'canRevise'],
+  related: ['revise_copy_drafts', 'draft_site_copy', 'inspect_copy_batch'],
+  schema: choicesSchema,
+  read: (_state, { items }, ctx) => ctx.copyChoices?.(items) ?? 'Give the proposal from a verbatim draft_site_copy batch.'
+});
+
+export const QUERIES = [styles, references, query(localAdvice), copyBatch, copyChoices, query(generatedCss), query(outline), responsive];

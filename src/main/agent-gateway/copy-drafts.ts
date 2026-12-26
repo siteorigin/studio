@@ -450,15 +450,21 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
       continue;
     }
     if (choices) sentences.set(where.item, choices);
-    let request;
-    if ('field' in item.prompt) request = rewritePrompt(item.prompt.field, source, item.prompt.instruction);
-    else if (choices && item.prompt.quoteTitle !== undefined) {
-      request = sentencePrompt(item.prompt.quoteTitle, choices, instruction);
-    } else request = summaryPrompt(item.prompt.task, source, item.prompt.language, instruction, limit);
-    requests++;
-    const result = await device.answer(request.system, request.prompt);
-    if ('error' in result) return result.error;
-    const text = choices ? selectSentence(choices, result.reply) : draftText(result.reply);
+    // When there is only one candidate for a specific fact, ask the
+    // relevance question directly. There is nothing to rank.
+    let text: string | null | undefined;
+    if (instruction && choices?.length === 1) text = choices[0];
+    else {
+      let request;
+      if ('field' in item.prompt) request = rewritePrompt(item.prompt.field, source, item.prompt.instruction);
+      else if (choices && item.prompt.quoteTitle !== undefined) {
+        request = sentencePrompt(item.prompt.quoteTitle, choices, instruction);
+      } else request = summaryPrompt(item.prompt.task, source, item.prompt.language, instruction, limit);
+      requests++;
+      const result = await device.answer(request.system, request.prompt);
+      if ('error' in result) return result.error;
+      text = choices ? selectSentence(choices, result.reply) : draftText(result.reply);
+    }
     if (!text || !singleLine(text)) {
       skip(choices ? (text === null ? 'no matching sentence' : 'invalid sentence number') : 'expected one plain text answer', true);
       continue;
@@ -485,7 +491,7 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
       continue;
     }
     if (!rewriting && used.has(text.toLowerCase())) {
-      skip('duplicate suggestion');
+      skip('duplicate suggestion', !!choices);
       continue;
     }
     if (!sameFigures(source, text, rewriting)) {
@@ -510,8 +516,14 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
     drafts,
     skipped,
     ...(changes.length && gaps.size
-      ? { next: 'Fill any canRevise item with revise_copy_drafts on this proposal. Send only the exceptions.' }
-      : {}),
+      ? {
+          next: sentences.size
+            ? 'Use inspect_copy_choices on this proposal for canRevise items. Send just the exceptions as {item, sentence} in revise_copy_drafts.'
+            : 'Fill any canRevise item with revise_copy_drafts on this proposal. Send only the exceptions.'
+        }
+      : !changes.length && gaps.size && sentences.size
+        ? { next: 'No draft to revise. Use inspect_copy_batch with sources true to check the original sentences directly.' }
+        : {}),
     ...(plan.nextOffset !== undefined ? { nextOffset: plan.nextOffset } : {})
   };
   return { changes, review, limit, gaps, sentences };
