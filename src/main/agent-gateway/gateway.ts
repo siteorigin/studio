@@ -834,7 +834,7 @@ export class Gateway {
       const impact = impactOf(session, p.base, p.state, p.operations, p.results);
       const beyond = impact.beyond(p.onlyPages);
       if (beyond) return refused(beyond, { changed: false });
-      const report = impact.report();
+      const report = impact.report(checking);
       if (opening !== this.studio.opening()) return refused(MOVED, { changed: false });
       if (checking) return { body: this.fit({ status: 'checked', projectId: this.projectId, revision: at, saved: false, ...report }) };
       this.proposals.set(p.id, p);

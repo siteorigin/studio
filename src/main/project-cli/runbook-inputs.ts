@@ -96,7 +96,7 @@ const evidence = z.object({
   status: z.literal('checked'),
   saved: z.literal(false),
   checked: z.object({ structure: z.literal('passed'), newProblems: z.array(z.unknown()) }),
-  affected: z.looseObject({ pageIds: z.array(key) })
+  affected: z.looseObject({ pageIds: z.array(key), createdPages: z.array(z.unknown()).optional() })
 });
 
 export async function prepareGuide(
@@ -248,7 +248,10 @@ export async function prepareGuide(
   const { checked, affected } = parsed.data;
   return {
     body: {
-      status: checked.newProblems.length || (pageId && affected.pageIds.some((id) => id !== pageId)) ? 'review' : 'ready',
+      status:
+        checked.newProblems.length || (pageId && (affected.createdPages?.length || affected.pageIds.some((id) => id !== pageId)))
+          ? 'review'
+          : 'ready',
       goal,
       verify,
       preview,

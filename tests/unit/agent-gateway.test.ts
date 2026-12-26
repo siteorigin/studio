@@ -1076,6 +1076,32 @@ it('never runs a keyed action again after its full result has aged out', async (
 });
 
 describe('disposable edit checks', () => {
+  it('reports the same scope on repeat checks without advertising temporary page and entry IDs', async () => {
+    const r = await rig();
+    const before = r.session.state;
+    const changes = [
+      { operation: 'page.create', input: { route: '/classes/', title: 'Classes', draft: true } },
+      { operation: 'collection.create', input: { collectionId: 'calendar', name: 'Calendar', kind: 'editorial' } },
+      { operation: 'entry.create', input: { collectionId: 'calendar', title: 'New dates', draft: true } }
+    ];
+    const first = await r.call('studio_edit', { changes, mode: 'check' });
+    expect(first.body, JSON.stringify(first.body)).toMatchObject({
+      status: 'checked',
+      affected: {
+        createdPages: [{ title: 'Classes', route: '/classes/', draft: true }],
+        documents: expect.arrayContaining(['“Calendar” collection, new entry “New dates”'])
+      }
+    });
+    const second = await r.call('studio_edit', { changes, mode: 'check' });
+    expect(second.body.affected).toEqual(first.body.affected);
+    expect((first.body.affected as { pageIds: string[] }).pageIds.every((id) => Object.hasOwn(before.pages, id))).toBe(true);
+    expect((await r.call('studio_context')).body.proposals).toEqual([]);
+    const preview = await r.call('studio_edit', { changes, mode: 'preview' });
+    expect(preview.body.status).toBe('proposed');
+    expect((preview.body.affected as { pageIds: string[] }).pageIds.filter((id) => !Object.hasOwn(before.pages, id))).toHaveLength(1);
+    expect(r.session.state).toBe(before);
+  });
+
   it('reports the same structural and scope evidence as a preview without opening a proposal or changing history', async () => {
     const r = await rig();
     const { change, home } = stack(r);

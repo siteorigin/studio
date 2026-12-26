@@ -6,7 +6,7 @@ import { introducedDiagnostics, type Diagnostic } from '@pipeline/validate';
 import { isShellPart, pagesShowing, shellCollections } from '@shared/page-shell';
 import type { EditOperation } from '@shared/ops';
 import type { PageSeo, ProjectState } from '@shared/types';
-import { componentDocPath, stateToDocs } from '../project/documents';
+import { collectionPathOf, componentDocPath, stateToDocs } from '../project/documents';
 import type { ProjectSession } from '../project/session';
 import { documentName } from '../project/session-proposals';
 
@@ -103,20 +103,40 @@ export function impactOf(
       ? `Nothing was changed: this would also change ${others.map((id) => pageName(id, before, after)).join(', ')}.`
       : null;
   }
-  function report() {
+  // A check discards its working copy. An ID it generated would point at
+  // nothing when an agent starts the actual preview. Report stable names.
+  function checkedName(path: string) {
+    const at = !was.has(path) && collectionPathOf(path);
+    if (at && at.entryId) {
+      const collection = after.collections[at.collectionId];
+      const entry = collection?.entries[at.entryId];
+      if (entry) return `“${collection.settings.name}” collection, new entry “${entry.title}”`;
+    }
+    return name(path);
+  }
+  function report(disposable = false) {
     const shell = touched === 'all' ? shellReach(operations, after) : undefined;
     const designs = touched === 'all' && !shell ? designReach(documents, after) : undefined;
     const onlyPageSeo = onlySeoChange(before, after, documents);
     const ids = touched === 'all' ? (shell ? [...shell.pages] : (designs?.pages ?? after.site.pageOrder)) : [...touched];
-    const pageIds = ids.slice(0, 60);
+    const shown = ids.slice(0, 60);
+    const created = (id: string) => disposable && !Object.hasOwn(before.pages, id) && Object.hasOwn(after.pages, id);
+    const createdPages = shown.filter(created).map((id) => {
+      const { title, route, draft } = after.pages[id];
+      return { title, route, draft: !!draft };
+    });
+    const pageIds = shown.filter((id) => !created(id));
     const all = touched === 'all' && ids.length === Object.keys(after.pages).length;
     const introduced = introducedDiagnostics(session.documentDiagnostics(before), session.documentDiagnostics(after));
     return {
       changes: describeOps(operations, before, after, results).map((c) => c.label),
       affected: {
-        pages: all ? `All ${ids.length} pages` : pageIds.map((id) => pageName(id, before, after)),
+        pages: all
+          ? `All ${ids.length} pages`
+          : shown.map((id) => (created(id) ? `${after.pages[id].title} (${after.pages[id].route})` : pageName(id, before, after))),
         pageIds,
-        ...(ids.length > pageIds.length ? { morePages: ids.length - pageIds.length } : {}),
+        ...(createdPages.length ? { createdPages } : {}),
+        ...(ids.length > shown.length ? { morePages: ids.length - shown.length } : {}),
         ...(shell?.collections.length ? { collections: shell.collections } : {}),
         ...(designs?.collectionIds.length ? { collectionIds: designs.collectionIds } : {}),
         ...(onlyPageSeo ? { onlyPageSeo } : {}),
@@ -127,7 +147,7 @@ export function impactOf(
                 : 'A shared change can reach these pages. Check the relevant placements before applying it.'
             }
           : {}),
-        documents: documents.map(name)
+        documents: documents.map(disposable ? checkedName : name)
       },
       checked: { structure: 'passed', newProblems: introduced.map(problem) },
       notChecked: ['how it looks (studio_look)', 'the whole site before launch (check_launch)']
