@@ -8052,6 +8052,114 @@ describe('a run limited to one page (#513)', () => {
         expect(asksForBlocks(t, state), t).toBe(false);
     });
 
+    it('links buttons to an existing journal entry by its route and follows a later entry by ID', async () => {
+      const note = (slug: string): EditOperation => ({
+        type: 'entry.create',
+        collectionId: 'notes',
+        entryId: 'en_' + slug,
+        slug,
+        title: slug,
+        draft: false,
+        publishedAt: '2026-10-04'
+      });
+      const state = applyOperations(createStarterState('business', 'Slipway', false), [
+        {
+          type: 'collection.create',
+          collectionId: 'notes',
+          kind: 'editorial',
+          name: 'Kiln notes',
+          singularName: 'Note',
+          route: '/notes/',
+          pages: { detail: true, archive: true }
+        },
+        note('shelf')
+      ]).state;
+      const { host, state: now } = hostFor(state, { kind: 'site' });
+      const memory = newMacroMemory();
+      const result = await runUpsert(
+        {
+          slug: 'visit',
+          sections: [
+            {
+              componentId: 'cta.banner',
+              props: {
+                heading: 'Collect your pot',
+                primaryLabel: 'Find the shelf',
+                primaryLink: '/notes/shelf/',
+                secondaryLabel: 'Next firing',
+                secondaryLink: { type: 'page', target: '/notes/kiln', query: '?via=visit', anchor: 'morning', newTab: true }
+              }
+            }
+          ]
+        },
+        host,
+        'links',
+        memory
+      );
+      expect(result.ok).toBe(true);
+      expect(result.content).toMatchObject({ linksWaitingForPages: ['/notes/kiln/'] });
+      const cta = () => {
+        const page = pageAt(now(), '/visit/')!;
+        return block(page, page.rootIds[0]).props;
+      };
+      expect(cta().primaryLink).toEqual({ type: 'entry', target: 'en_shelf' });
+      expect(cta().secondaryLink).toEqual({ type: 'none', target: '' });
+      const second = applyOperations(now(), [note('kiln')]).state;
+      const { host: next, state: updated } = hostFor(second, { kind: 'site' });
+      expect(await connectPendingLinks(next, memory, 'connect')).toMatchObject({ missing: [], deferred: [] });
+      const visit = pageAt(updated(), '/visit/')!;
+      expect(block(visit, visit.rootIds[0]).props.secondaryLink).toEqual({
+        type: 'entry',
+        target: 'en_kiln',
+        query: '?via=visit',
+        anchor: 'morning',
+        newTab: true
+      });
+      expect(memory.pendingLinks).toEqual([]);
+    });
+
+    it('keeps a journal link’s query and section when a button takes an address', async () => {
+      const state = applyOperations(createStarterState('business', 'Slipway', false), [
+        { type: 'collection.create', collectionId: 'posts' },
+        {
+          type: 'entry.create',
+          collectionId: 'posts',
+          entryId: 'en_shelf',
+          slug: 'shelf',
+          title: 'Collection shelf',
+          draft: false,
+          publishedAt: '2026-10-04'
+        }
+      ]).state;
+      const { host, state: now } = hostFor(state, { kind: 'site' });
+      const result = await runUpsert(
+        {
+          slug: 'visit',
+          sections: [
+            {
+              componentId: 'cta.banner',
+              props: {
+                heading: 'Collect your pot',
+                primaryLabel: 'Notes',
+                primaryLink: '/blog/shelf/?from=visit#after',
+                secondaryLabel: 'More',
+                secondaryLink: { type: 'page', target: '/blog/shelf/', anchor: 'first', query: '?from=more', newTab: true }
+              }
+            }
+          ]
+        },
+        host,
+        'links',
+        newMacroMemory()
+      );
+      expect(result.ok).toBe(true);
+      const visit = pageAt(now(), '/visit/')!;
+      expect(block(visit, visit.rootIds[0]).props).toMatchObject({
+        primaryLink: { type: 'entry', target: 'en_shelf', anchor: 'after', query: '?from=visit' },
+        secondaryLink: { type: 'entry', target: 'en_shelf', anchor: 'first', query: '?from=more', newTab: true }
+      });
+    });
+
     it('connects a slotted block’s link to a page built later in the run', async () => {
       const state = createStarterState('business', 'Test', false);
       const { host, state: now } = hostFor(state, { kind: 'site' });
