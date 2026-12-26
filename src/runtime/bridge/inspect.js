@@ -83,9 +83,12 @@ export async function inspect(deadline, readableBy = deadline + 1500, opts = {})
   const placeholders = [...document.querySelectorAll('.so-img--placeholder')].filter((el) => !within || within(el)).length;
   if (placeholders) issues.push({ kind: 'image-placeholder', message: `${placeholders} image placeholder(s) have no image chosen.` });
   const preview = previewState();
+  // Draft pages share the component mount. A page inspection names its tree and root IDs,
+  // so it gets the same checks as the saved route even at a temporary address.
+  const component = preview && !opts.page;
   // A page has one h1; a component shown on its own is not a page.
   const h1 = document.querySelectorAll('h1').length;
-  if (h1 !== 1 && !preview) issues.push({ kind: 'heading-structure', message: `The page has ${h1} h1 headings (expected 1).` });
+  if (h1 !== 1 && !component) issues.push({ kind: 'heading-structure', message: `The page has ${h1} h1 headings (expected 1).` });
   // An <a> without href is a placeholder (a menu link with nowhere to go yet), not a link to name.
   // A link is named by its text, aria-label, aria-labelledby, title, or a descendant image alt or labelled svg;
   // content under aria-hidden gives no name.
@@ -108,7 +111,7 @@ export async function inspect(deadline, readableBy = deadline + 1500, opts = {})
     if ((!within || within(a)) && !linkNamed(a)) issues.push({ kind: 'empty-link', ...at(a), message: 'A link has no accessible name.' });
   // The readability checks measure pages of the site: a component shown on its own has sample content in a
   // made-up page, with nothing there an edit could address, unless the AI asks for it to check the design itself.
-  const readable = preview && !opts.readability ? null : readability(vw, readableBy, within);
+  const readable = component && !opts.readability ? null : readability(vw, readableBy, within);
   // One list per kind, in the order found, so the cap keeps a finding of every kind.
   const byKind = new Map();
   for (const i of issues) {
@@ -131,7 +134,7 @@ export async function inspect(deadline, readableBy = deadline + 1500, opts = {})
   // Advice on how the sections follow one another, for a page of the site with more than one; a component shown on
   // its own has no page around it.
   // Advice about the whole page, so never for chosen elements.
-  const notes = !preview && opts.page && !found ? rhythm(vw, opts.page, readableBy + 500) : null;
+  const notes = opts.page && !found ? rhythm(vw, opts.page, readableBy + 500) : null;
   // Which top-level sections of the page's tree rendered ("page:<id>|<node>", "template:<collection id>|<node>" on a
   // collection entry's page, or "archive:<collection id>|<node>" on a collection's index), so the editor can tell a
   // stale page load.
@@ -167,7 +170,7 @@ export async function inspect(deadline, readableBy = deadline + 1500, opts = {})
     ...(opts.gaps ? stackReport(readableBy + 500) : {})
   };
   // Optional evidence for inspect_component only, measured after all checks.
-  if (preview?.mounted && opts.readability) {
+  if (component && preview.mounted && opts.readability) {
     const sample = componentGrids(readableBy + 500);
     if (sample.length) report.gridColumns = sample;
   }

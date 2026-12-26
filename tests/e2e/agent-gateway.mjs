@@ -461,6 +461,11 @@ try {
   const responsive = await ok('studio_read', { operation: 'check_responsive', proposal, input: { pageId: pricing.id } });
   assert.equal(responsive.body.proposalVersion, proposalVersion);
   assert.equal(responsive.body.complete, true, JSON.stringify(responsive.body));
+  assert.ok(
+    responsive.body.widths.every((row) => row.checks?.contrast.checked > 0),
+    JSON.stringify(responsive.body)
+  );
+  assert.ok(responsive.body.widths[0].checks.tapTargets.checked > 0);
   assert.deepEqual(
     responsive.body.widths.map((row) => row.width),
     [390, 834, 1280]
@@ -637,6 +642,13 @@ try {
     return shot.images[0].data;
   };
   assert.notEqual(await capture('dark'), await capture('light'));
+  const dark = await ok('studio_read', {
+    operation: 'check_responsive',
+    proposal: palettes.body.proposal,
+    input: { pageId: pricing.id, scheme: 'dark' }
+  });
+  assert.equal(dark.body.scheme, 'dark');
+  assert.ok(dark.body.complete && dark.body.widths.every((row) => row.checks.contrast.checked > 0), JSON.stringify(dark.body));
   await ok('studio_finish', { proposal: palettes.body.proposal, proposalVersion: palettes.body.proposalVersion, action: 'discard' });
   assert.deepEqual(await snapshot(), after, 'the price and palette previews did not change the site');
 

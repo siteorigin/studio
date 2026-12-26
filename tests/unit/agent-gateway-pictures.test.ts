@@ -64,10 +64,31 @@ it('checks all three widths on one isolated proposal and reports unavailable wid
   expect(r.requests).toEqual([]);
 });
 
+const count = { checked: 10, failed: 0, unverified: 0 };
+const checks = { contrast: count, overlaps: count, clippedText: count, tapTargets: count };
+
+it('reports partial checks even if every width loaded without a finding', async () => {
+  const { r, home } = await camera();
+  r.studio.inspectPage = async ({ width }) => ({
+    issues: [],
+    checks: width === 390 ? undefined : width === 834 ? { ...checks, overlaps: { ...count, incomplete: true } } : checks
+  });
+  const reply = await r.call('studio_read', { operation: 'check_responsive', input: { pageId: home.id } });
+  expect(reply.body).toMatchObject({
+    complete: false,
+    findings: [],
+    widths: [
+      { incompleteChecks: ['contrast', 'overlaps', 'clippedText', 'tapTargets'] },
+      { incompleteChecks: ['overlaps'] },
+      { width: 1280 }
+    ]
+  });
+});
+
 it('pages grouped findings without losing the count of contrast checks that need human review', async () => {
   const { r, home } = await camera();
   const issues = Array.from({ length: 11 }, (_, i) => ({ kind: 'contrast-unverified', message: 'Check the picture', text: 'Text ' + i }));
-  r.studio.inspectPage = async () => ({ issues, checks: { contrast: { unverified: 17 } } });
+  r.studio.inspectPage = async () => ({ issues, checks: { ...checks, contrast: { ...count, unverified: 17 } } });
   const read = (offset: number) => r.call('studio_read', { operation: 'check_responsive', input: { pageId: home.id, offset } });
   const first = (await read(0)).body;
   expect(first).toMatchObject({ complete: true, total: 11, nextOffset: 10 });
@@ -77,6 +98,8 @@ it('pages grouped findings without losing the count of contrast checks that need
   expect(last).toMatchObject({ total: 11, offset: 10, findings: [{ viewports: ['phone', 'tablet', 'desktop'] }] });
   const texts = [first, last].flatMap(({ findings }) => (findings as { text: string }[]).map((f) => f.text));
   expect(new Set(texts)).toEqual(new Set(issues.map((i) => i.text)));
+  const dark = await r.call('studio_read', { operation: 'check_responsive', input: { pageId: home.id, scheme: 'dark' } });
+  expect(dark.body.message).toContain('one palette');
 });
 
 it('stops waiting for the preview when the requester cancels', async () => {
