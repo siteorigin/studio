@@ -137,6 +137,7 @@ describe('finding an operation', () => {
     ['undo my last change', 'undo'],
     ['upload a photo', 'import_files'],
     ['see a library image', 'view_asset'],
+    ['hand this selection to the assistant', 'show_in_editor'],
     ['delete a page', 'delete_page'],
     ['change brand colors', 'update_site_brand'],
     ['is the site ready to launch', 'check_launch'],

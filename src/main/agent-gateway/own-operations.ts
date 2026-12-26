@@ -136,7 +136,7 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
     id: 'show_in_editor',
     title: 'Show something in the editor',
     summary:
-      'Show the author a saved page or select a target in its Inspector. Set a viewport, color scheme, mode or Component Studio preview. Changes nothing on the site.',
+      'Show a saved page, select a target in the Inspector or hand the selection to Studio’s assistant. Set a viewport, color scheme, mode or Component Studio preview. Changes nothing on the site.',
     effect: 'act',
     area: 'app',
     keywords: [
@@ -151,6 +151,8 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
       'highlight',
       'scroll',
       'inspector',
+      'assistant',
+      'chat',
       'handoff'
     ],
     related: ['studio_look'],
@@ -158,9 +160,13 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
       .pick({ viewport: true, width: true, scheme: true, mode: true })
       .extend({
         pageId: z.string().min(1).optional().describe('A saved page. With a shared target, choose a page showing it.'),
-        target: TARGET.optional().describe(
-          'An element on a page or in its header or footer. Selects it and opens the Inspector in Edit mode.'
-        ),
+        target: TARGET.optional().describe('An element on a page or in its header or footer. Selects it in Edit mode.'),
+        panel: z
+          .enum(['inspector', 'assistant'])
+          .optional()
+          .describe(
+            'With target. Defaults to inspector. The assistant opens chat for the author without sending anything or changing Ask or Edit.'
+          ),
         studio: TOOL_ARGS.set_preview.shape.studio
           .unwrap()
           .extend({ definitionId: z.string().min(1).describe('The component currently open in Component Studio, from studio_context.') })
@@ -171,6 +177,7 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
       const { session } = c.open();
       const no = (message: string) => ({ body: { status: 'refused', message }, isError: true });
       if (i.width !== undefined && i.viewport) return no('Give width or viewport, not both.');
+      if (i.panel && !target) return no('Give a target to show in this panel.');
       if (i.studio && (target || i.pageId)) return no('Choose either Component Studio or a page target.');
       const reveal = target ? selectionOf(target) : undefined;
       if (typeof reveal === 'string') return no(reveal);

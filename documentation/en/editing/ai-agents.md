@@ -39,6 +39,9 @@ Ask for a screenshot of the whole page, one section or a single item. A wirefram
 - “Show me just the second price card on a phone with a little space around it.”
 - “Show the same section as a wireframe at 767 and 768 pixels wide.”
 - “Select the price in Studio so I can finish editing it myself.”
+- “Select the heading and open Studio’s assistant so I can work on the wording there.”
+
+When your agent opens Studio’s assistant, you choose what to ask. Opening the panel leaves your draft in place and sends no message.
 
 Before you publish, ask the agent to check the site and list what it couldn't check. Studio samples pages, articles and archives at phone and desktop widths. Name any pages you particularly want checked. A website export gives Studio the files it needs to measure page size. Neither check puts your site online.
 

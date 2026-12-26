@@ -946,8 +946,6 @@ export class Gateway {
     };
   }
 
-  // -- What a change did ----------------------------------------------------------------------------------------------
-
   // -- studio_look ----------------------------------------------------------------------------------------------------
 
   private async look(a: z.infer<typeof SURFACE.studio_look.schema>, signal: AbortSignal): Promise<Reply> {
@@ -1024,6 +1022,6 @@ function editorNow(
   now: Extract<Awaited<ReturnType<Studio['editor']>>, { now: unknown }>['now'],
   selected: Awaited<ReturnType<typeof selectedNow>>
 ): Record<string, unknown> {
-  const { page, width, mode, scheme, studio } = now;
-  return { page: page ?? null, selected, width, mode, scheme, ...(studio ? { studio } : {}) };
+  const { page, width, mode, scheme, panel, studio } = now;
+  return { page: page ?? null, selected, width, mode, scheme, ...(panel ? { panel } : {}), ...(studio ? { studio } : {}) };
 }
