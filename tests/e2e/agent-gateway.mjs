@@ -110,6 +110,39 @@ async function localDraft(projectId, target) {
     assert.deepEqual(correction.review.corrected, [{ item: 1, text: replacement }]);
     assert.equal(correction.review.requests, 0);
     await ok('studio_finish', { proposal: batch.proposal, proposalVersion: correction.proposalVersion, action: 'discard' });
+
+    // The writer repeats the current lead, leaving a gap beside a valid heading. A client
+    // can complete just that item by number, without reading the component again.
+    const lead = { target: { ...target, partId: 'lead' }, field: 'lead' };
+    const { body: initial } = await ok('studio_edit', {
+      projectId,
+      revision: before.revision,
+      mode: 'preview',
+      onlyPages: [target.owner.id],
+      changes: [{ operation: 'set_text', input: { ...lead, text } }]
+    });
+    const { body: partial } = await ok('studio_edit', {
+      proposal: initial.proposal,
+      proposalVersion: initial.proposalVersion,
+      changes: [
+        {
+          operation: localAssistant.batch,
+          input: { task: 'rewrite', fields: [{ target, field: 'heading' }, lead], instruction: 'Shorten each line.' }
+        }
+      ]
+    });
+    assert.equal(partial.review.drafts.length, 1);
+    assert.deepEqual(partial.review.skipped, [{ item: 2, reason: 'unchanged', before: text, canRevise: true }]);
+    const { body: filled } = await ok('studio_edit', {
+      proposal: partial.proposal,
+      proposalVersion: partial.proposalVersion,
+      changes: [{ operation: 'revise_copy_drafts', input: { items: [{ item: 2, text: replacement }] } }]
+    });
+    assert.deepEqual(filled.review.remaining, [1, 2]);
+    assert.equal(filled.review.requests, 0);
+    const updated = await ok('studio_read', { operation: 'read_page', proposal: filled.proposal, input: { pageId: target.owner.id } });
+    assert.ok(JSON.stringify(updated.body).includes(replacement));
+    await ok('studio_finish', { proposal: filled.proposal, proposalVersion: filled.proposalVersion, action: 'discard' });
   } finally {
     await app.evaluate(() => globalThis.releaseTestStudent());
   }
