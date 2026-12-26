@@ -35,21 +35,21 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Read the site',
     effect: 'read',
     area: 'project',
-    keywords: 'overview structure summary pages tokens catalogue icons',
+    keywords: 'overview structure summary list pages website tokens catalogue icons',
     related: ['read_page', 'search_components']
   },
   read_page: {
     title: 'Read a page',
     effect: 'read',
     area: 'page',
-    keywords: 'sections content nodes structure',
+    keywords: 'sections content nodes structure homepage',
     related: ['inspect_element', 'studio_look']
   },
   inspect_element: {
     title: 'Inspect one element',
     effect: 'read',
     area: 'page',
-    keywords: 'header footer node properties parts variants where value comes from',
+    keywords: 'header footer section inside node properties parts variants where value comes from',
     related: ['set_text', 'inspect_styles', 'style_element', 'find_references']
   },
   read_layout: {
@@ -63,7 +63,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Find a component',
     effect: 'read',
     area: 'component',
-    keywords: 'contact form section hero pricing features testimonials theme library',
+    keywords: 'contact form section hero pricing features testimonials theme library available',
     related: ['read_component', 'upsert_page_with_sections']
   },
   read_component: {
@@ -86,7 +86,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Search the site’s words',
     effect: 'read',
     area: 'content',
-    keywords: 'text across pages occurrences',
+    keywords: 'text across pages occurrences search',
     related: ['replace_site_text'],
     summary: 'Find words on the site: every page, post, component, the header and footer and SEO fields that hold them, with where each is.'
   },
@@ -112,7 +112,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
       'Measure a page, collection index or entry (including drafts by entryId). Use a viewport preset or exact CSS pixel width. Pass refs for element boxes and spacing.',
     effect: 'read',
     area: 'check',
-    keywords: 'overflow contrast tap target width responsive',
+    keywords: 'overflow clipping contrast readability tap target width responsive gap bounds position',
     related: ['studio_look', 'validate_project']
   },
   inspect_component: { title: 'Stress-test a component', effect: 'read', area: 'check', keywords: 'long empty content variants' },
@@ -125,12 +125,17 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     summary:
       'Check the saved project, or one page, for problems: broken links, missing files, invalid content, contrast and layout at each size.'
   },
-  audit_seo: { title: 'Audit SEO', effect: 'read', area: 'seo', keywords: 'search engines launch descriptions ai readiness' },
+  audit_seo: {
+    title: 'Audit SEO',
+    effect: 'read',
+    area: 'seo',
+    keywords: 'search engines seo visibility ranking launch descriptions ai readiness'
+  },
   audit_performance: { title: 'Audit page speed', effect: 'read', area: 'check', keywords: 'bytes images launch' },
   fetch_web_page: { title: 'Read a web page', effect: 'read', area: 'content', keywords: 'website competitor old site scrape' },
   map_website: { title: 'Map a website', effect: 'read', area: 'content', keywords: 'old site rebuild sitemap crawl' },
   inspect_website: {
-    title: 'See a website’s design',
+    title: 'Inspect another website’s design',
     effect: 'read',
     area: 'design',
     keywords: 'reference inspiration colors screenshot public'
@@ -163,7 +168,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Replace words across the site',
     effect: 'edit',
     area: 'content',
-    keywords: 'rename everywhere',
+    keywords: 'rename everywhere email phone',
     related: ['search_site_content']
   },
   upsert_page_with_sections: {
@@ -215,7 +220,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Create or shape a collection',
     effect: 'edit',
     area: 'content',
-    keywords: 'fields team menu portfolio blog'
+    keywords: 'fields team menu portfolio blog setup'
   },
   connect_collection_list: { title: 'Show a collection on a page', effect: 'edit', area: 'content', keywords: 'latest posts loop dynamic' },
   update_site_authors: { title: 'Change the authors', effect: 'edit', area: 'content', keywords: 'byline bio' },
@@ -223,7 +228,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Change a collection’s layout',
     effect: 'edit',
     area: 'content',
-    keywords: 'post template archive every post',
+    keywords: 'post template archive display displayed',
     related: ['read_layout']
   },
   update_theme_component: { title: 'Update a theme component', effect: 'edit', area: 'design', keywords: 'newer version' },
@@ -245,7 +250,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     effect: 'edit',
     area: 'design',
     targeted: true,
-    keywords: 'phone tablet desktop responsive size spacing background border shadow hover hide grid columns',
+    keywords: 'phone tablet desktop responsive size spacing background border shadow hover hide grid columns stack cards',
     summary:
       'Style a placement or one of its parts locally. To stack cards inside a component, use its grid part from inspect_element with scope "phone" and columns 1. Use stack_grid to reorder children of a plain grid.',
     related: ['stack_grid', 'inspect_element', 'node.setStyle']
@@ -278,7 +283,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     effect: 'edit',
     area: 'content',
     targeted: true,
-    keywords: 'header footer menu link properties image link variant picture alt',
+    keywords: 'header footer menu link properties image variant alt cta button destination point',
     related: ['inspect_element']
   },
   edit_selected_list: {
@@ -287,7 +292,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     effect: 'edit',
     area: 'content',
     targeted: true,
-    keywords: 'header footer menu link card item feature add remove'
+    keywords: 'header footer menu link card item feature add remove reorder swap pricing plan tier'
   },
   edit_selected_table: {
     id: 'edit_table',

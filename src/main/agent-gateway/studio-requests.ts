@@ -254,7 +254,7 @@ export const REQUESTS: RequestEntry[] = [
     area: 'project',
     anywhere: true,
     channels: ['projects:open', 'projects:trustAndOpen'],
-    keywords: 'switch website',
+    keywords: 'switch website site existing reopen',
     related: ['list_projects'],
     schema: z.object({ path }).strict(),
     run: async (c, i) => {
@@ -349,6 +349,7 @@ export const REQUESTS: RequestEntry[] = [
     effect: 'read',
     area: 'version',
     channels: ['project:reviewVersion'],
+    keywords: 'changes differences',
     related: ['restore_version'],
     schema: z.object({ id: z.string() }).strict(),
     run: (c, i) => c.request('project:reviewVersion', i.id, c.opening)
@@ -716,6 +717,7 @@ export const REQUESTS: RequestEntry[] = [
     effect: 'act',
     area: 'component',
     channels: ['project:saveComponentToLibrary'],
+    keywords: 'reuse section another website',
     schema: z.object({ definitionId: z.string() }).strict(),
     run: (c, i) => c.request('project:saveComponentToLibrary', i.definitionId, c.opening)
   }),
@@ -1116,7 +1118,7 @@ export const REQUESTS: RequestEntry[] = [
     effect: 'act',
     area: 'publish',
     channels: ['project:exportSource'],
-    keywords: 'source code backup handover zip',
+    keywords: 'source code backup handover client send zip',
     schema: z
       .object({
         path: path.describe('Where to make it: a path with nothing there yet.'),
@@ -1133,7 +1135,7 @@ export const REQUESTS: RequestEntry[] = [
     effect: 'read',
     area: 'publish',
     channels: ['project:hostingStatus', 'project:hostingBinding', 'project:hostingDestinations', 'project:gitRemoteStatus'],
-    keywords: 'hosting deploy live online netlify vercel cloudflare git',
+    keywords: 'hosting deploy live online netlify vercel cloudflare git host connected',
     related: ['publish_website', 'choose_publishing_target'],
     schema: none,
     run: async (c) => ({
@@ -1215,7 +1217,7 @@ export const REQUESTS: RequestEntry[] = [
     effect: 'act',
     area: 'publish',
     channels: ['project:hostingPublish', 'project:hostingBinding'],
-    keywords: 'deploy launch go live online',
+    keywords: 'deploy launch go live online netlify vercel cloudflare public',
     related: ['check_launch', 'publishing_status', 'roll_back_publish'],
     schema: z
       .object({
@@ -1300,6 +1302,7 @@ export const REQUESTS: RequestEntry[] = [
     effect: 'read',
     area: 'publish',
     channels: ['project:hostingCheckLive'],
+    keywords: 'public published website',
     schema: z.object({ bindingId }).strict(),
     run: (c, i) => c.request('project:hostingCheckLive', i.bindingId)
   }),

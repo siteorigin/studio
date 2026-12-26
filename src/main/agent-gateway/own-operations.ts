@@ -153,7 +153,9 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
       'inspector',
       'assistant',
       'chat',
-      'handoff'
+      'handoff',
+      'myself',
+      'canvas'
     ],
     related: ['studio_look'],
     schema: TOOL_ARGS.set_preview
@@ -202,7 +204,7 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
       'Check the saved project and code, audit SEO, report the last export’s speed measurements and inspect pages, entries and archives at phone and desktop widths. Publishes nothing. Pass the revision as checked to publish_website or push_to_git.',
     effect: 'read',
     area: 'check',
-    keywords: ['launch', 'ready', 'publish', 'prepare', 'go', 'live', 'audit'],
+    keywords: ['launch', 'ready', 'publish', 'prepare', 'go', 'live', 'audit', 'preflight'],
     related: ['publish_website', 'validate_project', 'export_website'],
     schema: z
       .object({

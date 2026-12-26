@@ -9,16 +9,18 @@ import type { Area, Effect, Entry } from './catalogue';
 const SAME: readonly (readonly string[])[] = [
   ['phone', 'phones', 'mobile', 'smartphone', 'handheld', 'small-screen'],
   ['tablet', 'ipad'],
-  ['desktop', 'laptop', 'computer', 'wide'],
+  ['desktop', 'laptop', 'computer'],
   ['stack', 'stacked', 'collapse', 'single-column', 'one-column'],
   ['grid', 'columns', 'column', 'card', 'cards', 'tiles'],
   ['style', 'styles', 'styling', 'css', 'look', 'appearance', 'restyle'],
   ['color', 'colors', 'colour', 'colours', 'palette', 'recolor'],
   ['font', 'fonts', 'typeface', 'typography'],
+  ['width', 'wide', 'wider', 'widths'],
   ['space', 'spacing', 'padding', 'margin', 'gap', 'gaps'],
   ['text', 'copy', 'words', 'wording', 'typo', 'typos', 'spelling', 'heading', 'headline', 'title', 'paragraph'],
-  ['image', 'images', 'picture', 'pictures', 'photo', 'photos', 'graphic'],
+  ['image', 'images', 'picture', 'pictures', 'photo', 'photos', 'photograph', 'photographs', 'graphic'],
   ['page', 'pages', 'screen'],
+  ['homepage', 'home'],
   ['section', 'sections', 'block', 'blocks', 'band'],
   ['menu', 'navigation', 'nav', 'navbar'],
   ['link', 'links', 'url', 'address', 'href'],
@@ -26,11 +28,17 @@ const SAME: readonly (readonly string[])[] = [
   ['remove', 'delete', 'drop', 'trash', 'discard', 'erase'],
   ['change', 'edit', 'update', 'modify', 'set', 'fix', 'correct', 'adjust', 'tweak', 'rewrite'],
   ['move', 'reorder', 'order', 'sort', 'rearrange', 'shift'],
+  ['use', 'uses', 'used', 'using', 'usage'],
+  ['customize', 'customise', 'customization', 'customisation'],
+  ['mention', 'mentions', 'mentioned', 'occurrence', 'occurrences', 'appears', 'contains'],
+  ['across', 'everywhere', 'throughout', 'sitewide', 'globally'],
   ['duplicate', 'clone', 'copies'],
   ['publish', 'deploy', 'live', 'launch', 'release', 'golive', 'ship', 'host', 'hosting'],
   ['check', 'validate', 'verify', 'test', 'inspect', 'audit', 'lint', 'problems', 'issues', 'health'],
-  ['screenshot', 'look', 'see', 'show', 'render', 'preview', 'capture'],
+  ['screenshot', 'screenshots', 'look', 'see', 'show', 'render', 'preview', 'capture'],
+  ['visual', 'visually'],
   ['version', 'versions', 'snapshot', 'backup', 'checkpoint', 'restore'],
+  ['compare', 'comparison', 'difference', 'differences', 'diff', 'different'],
   ['undo', 'revert', 'rollback', 'back'],
   ['post', 'posts', 'entry', 'entries', 'article', 'articles', 'blog', 'news'],
   ['collection', 'collections', 'database', 'cms'],
@@ -44,6 +52,7 @@ const SAME: readonly (readonly string[])[] = [
   ['import', 'upload', 'bring', 'wordpress'],
   ['theme', 'themes', 'template', 'templates'],
   ['redirect', 'redirects', 'moved', '301'],
+  ['available', 'availability', 'options'],
   ['header', 'masthead', 'topbar'],
   ['footer', 'copyright'],
   ['shell', 'shared'],
@@ -64,7 +73,20 @@ const STOP = new Set(
 );
 
 const PHRASES: readonly (readonly [RegExp, string])[] = [
-  [/\bone per row\b|\bone (?:in|to) a row\b|\b(?:one|single)[- ]column\b/g, ' stack grid '],
+  [/\bone (?:[a-z-]+ ){0,3}per row\b|\bone (?:in|to) a row\b|\b(?:one|single)[- ]column\b/g, ' stack grid '],
+  [/\b(?:take|grab|capture) (?:a |an )?(?:picture|image|shot)\b|\bscreen[- ]shot\b/g, ' screenshot '],
+  [/\bpage snapshot\b/g, ' page screenshot '],
+  [/\b(?:what|which) (\w+) can (?:i|we) add\b/g, ' available $1 '],
+  [/\blook for\b/g, ' search '],
+  [/\blook inside\b/g, ' inspect inside '],
+  [/\bwire[- ]frames?\b/g, ' wireframe '],
+  [/\bsearch engines?\b/g, ' seo visibility '],
+  [/\bcall to action\b/g, ' cta '],
+  [/\bset up\b/g, ' create '],
+  [/\b(?:runs?|running|spills?|spilling) (?:off|over|outside)\b/g, ' overflow '],
+  [/\b(?:type scale|type size)\b/g, ' typography scale '],
+  [/\brestore point\b/g, ' checkpoint '],
+  [/^how (?:do|can|would) (?:i|we)\b/g, ' documentation '],
   [/\bgo live\b|\bput (?:it |the site )?live\b|\bput (?:it )?online\b/g, ' publish '],
   [/\balt text\b/g, ' image alt '],
   [/\broll(?:ing)? back\b|\bgo back to\b/g, ' undo version '],
@@ -90,6 +112,7 @@ interface Indexed {
   title: Set<string>;
   keywords: Set<string>;
   summary: Set<string>;
+  literal: Set<string>;
 }
 
 export interface Found {
@@ -125,7 +148,8 @@ export class Discovery {
       id: terms(entry.id.replace(/[._]/g, ' ')),
       title: terms(entry.title),
       keywords: terms((entry.keywords ?? []).join(' ')),
-      summary: terms(entry.summary)
+      summary: terms(entry.summary),
+      literal: new Set(rawWords([entry.id, entry.title, ...(entry.keywords ?? [])].join(' ')))
     }));
     const held = new Map<string, number>();
     for (const i of this.index)
@@ -140,23 +164,29 @@ export class Discovery {
     const start = opts.offset ?? 0;
     const end = start + (opts.limit ?? 8);
     const exact = query.trim().toLowerCase();
-    const words = terms(query);
+    const literal = new Set(rawWords(query));
+    const words = new Set([...literal].flatMap(folded));
     if (!words.size) return exact ? [] : wanted.slice(start, end).map((i) => found(i.entry));
     // A request to change a thing should find the edit ahead of reads that also mention it.
     const changing = ['change', 'create', 'remove', 'move', 'duplicate'].includes([...words][0]);
     const scored = wanted.map((i) => {
-      let score = i.entry.id.toLowerCase() === exact ? 100 : 0;
+      if (i.entry.id.toLowerCase() === exact) return { entry: i.entry, score: Infinity };
+      let score = 0;
       let hit = 0;
       for (const w of words) {
         const by = (i.id.has(w) ? 3 : 0) + (i.title.has(w) ? 3 : 0) + (i.keywords.has(w) ? 3 : 0) + (i.summary.has(w) ? 1 : 0);
         if (by) hit++;
         score += by * (this.weight.get(w) ?? 0);
       }
+      // A specific word such as “product” or “screenshot” also counts in its own right.
+      for (const w of literal) if (i.literal.has(w)) score += 2 * (this.weight.get(folded(w)[0]) ?? 0);
       // An entry holding every word asked comes before one holding a single word many times over.
       score *= 0.5 + hit / words.size;
       // The checked tools do whole jobs: a raw operation of the same words comes after them.
       if (i.entry.kind === 'operation') score *= 0.65;
       if (changing && i.entry.effect === 'read') score *= 0.6;
+      // Naming an object alone is weak evidence that the author wants to remove it.
+      if (i.id.has('remove') && !words.has('remove')) score *= 0.25;
       return { entry: i.entry, score };
     });
     return scored
