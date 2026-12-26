@@ -781,7 +781,7 @@ const chooseSite = async (card: Locator, list: Locator, name: string) => {
   await siteButton(list, name).click();
 };
 
-/** Before you publish starts folded to one line (#2736): opened, as an author reading what it lists would. */
+/** Website checks starts folded to one line (#2736): opened, as an author reading what it lists would. */
 const openChecks = async (page: Page) => {
   const toggle = page.getByTestId('publish-checks').locator('.publish-checks-toggle');
   if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
@@ -1580,7 +1580,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     const setNotes = (notes: object[], opening = 'w1') =>
       page.evaluate(`window.__store.setState({ notes: ${JSON.stringify({ notes, guestNotes: true, opening })} })`);
     const line = page.getByTestId('export-notes-summary');
-    // Nothing else is listed, so without an open note there is no Before you publish at all.
+    // Nothing else is listed, so without an open note there is no Website checks at all.
     expect(await page.getByTestId('publish-checks').count()).toBe(0);
     // Notes read for another opening of a project are not this one's.
     await setNotes([note('a', false)], 'w0');
@@ -1909,13 +1909,13 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     const box = page.getByTestId('export-visitor-review');
     expect(await page.locator('.export-review:not([data-testid="export-public-url-review"])').count()).toBe(1);
     expect(await page.locator('.modal').innerText()).not.toMatch(/won’t stop the export/);
-    // The sample details are one line with one action, Before you publish folded (#2736); their own choices wait
+    // The sample details are one line with one action, Website checks folded (#2736); their own choices wait
     // behind it.
     const checks = page.getByTestId('publish-checks');
     expect(await checks.locator('#publish-checks-line .publish-checks-lead').innerText()).toBe(
       'Your website still includes sample contact details.'
     );
-    const review = checks.getByRole('button', { name: /^Before you publish/ });
+    const review = checks.getByRole('button', { name: /^Website checks/ });
     expect(await review.getAttribute('aria-expanded')).toBe('false');
     expect(await review.locator(':scope > .disclosure-mark').count()).toBe(1);
     const samples = box.getByTestId('export-sample-contacts');
@@ -1957,7 +1957,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     expect(await page.evaluate('window.__store.getState().siteSettingsGroup')).toBe('details');
   });
 
-  it('leads Before you publish with Project health’s warnings, as warnings, and opens Project health at them (#4050)', async () => {
+  it('leads Website checks with Project health’s warnings, as warnings, and opens Project health at them (#4050)', async () => {
     await open(1480, 920, { quiet: true, bridge: CANCEL_BRIDGE });
     // Findings as the project's snapshot brings them, for the issue's kind of case: a blank page and two empty
     // sections, a note, and sample content the pages still show.
@@ -4015,7 +4015,7 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
     expect(await tab('Export files').getAttribute('aria-selected')).toBe('false');
     expect(await page.locator('body').innerText()).not.toContain('SiteOrigin Hosting');
     await expect.poll(() => page.getByTestId('publish-target').innerText()).toContain('Publishes to test-studio on Netlify (Studio)');
-    // The starter's sample contact details are a readiness check, in Before you publish (folded to one line until
+    // The starter's sample contact details are a readiness check, in Website checks (folded to one line until
     // opened, #2736): on Publish to web under the target card, after the task (#2866); on Export files above the tabs.
     expect(await page.locator('[data-testid="publish-target"] ~ .publish-after-target').getByTestId('publish-checks').isVisible()).toBe(
       true
@@ -6112,7 +6112,7 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
     return state;
   };
   /**
-   * Every form finding Before you publish holds, folded or not, each said once over its forms (#5946): what is wrong and
+   * Every form finding Website checks holds, folded or not, each said once over its forms (#5946): what is wrong and
    * what to do, then each kind of form and where it is.
    */
   const formFindings = () => page.getByTestId('export-form-review').locator('.export-form-finding').allTextContents();
@@ -6122,9 +6122,9 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
   it('warns of a Netlify form when the site publishes to another host, with the way to its form service (#2657)', async () => {
     await open({ state: netlifyForm(), setup: "window.__binding = { ...window.__binding, provider: 'vercel' };" });
     await expect.poll(formFindings).toEqual([`${NETLIFY_ON_VERCEL}Contact form “enquiries” on LookbookGo to form`]);
-    // Named on Before you publish's one line, and listed with its way to the form once that is opened (#2736).
+    // Named on Website checks' one line, and listed with its way to the form once that is opened (#2736).
     expect(await page.locator('#publish-checks-line').innerText()).toMatch(/\bVisitors can’t send 1 form\./);
-    // Under Before you publish, folded to its line until it is opened.
+    // Under Website checks, folded to its line until it is opened.
     await openChecks(page);
     const review = page.getByTestId('export-form-review');
     expect(await review.locator('.export-review-lede').innerText()).toBe(NETLIFY_ON_VERCEL);
@@ -7663,11 +7663,26 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
     expect(await page.evaluate('window.__publishes.length')).toBe(0);
   });
 
-  it('shows Before you publish on Publish to web with no host connected, as Export files does (#3778)', async () => {
+  it('shows Website checks on Publish to web with no host connected, as Export files does (#3778)', async () => {
     await open({ state: createStarterState('business', 'Test Studio', false), setup: 'window.__binding = null;' });
     await page.getByTestId('publish-hosts').waitFor();
     await expect.poll(() => page.getByTestId('publish-checks').count()).toBe(1);
-    expect(await page.locator('#publish-checks-title').innerText()).toBe('Before you publish');
+    expect(await page.locator('#publish-checks-title').innerText()).toBe('Website checks');
+  });
+
+  it('titles the checks the same on both tabs once the website is published (#7063)', async () => {
+    await open({
+      state: createStarterState('business', 'Test Studio', false),
+      setup: `window.__binding = { ...window.__binding, receipt: ${JSON.stringify(RECEIPT)} };`
+    });
+    const title = page.locator('#publish-checks-title');
+    await expect.poll(() => tab('Publish to web').getAttribute('aria-selected')).toBe('true');
+    // The target's receipt is what makes the website a published one.
+    await expect.poll(() => page.getByTestId('publish-receipt-url').allInnerTexts()).toEqual([RECEIPT.url]);
+    await expect.poll(() => title.allInnerTexts()).toEqual(['Website checks']);
+    await tab('Export files').click();
+    await expect.poll(() => tab('Export files').getAttribute('aria-selected')).toBe('true');
+    expect(await title.allInnerTexts()).toEqual(['Website checks']);
   });
 
   it('lists every host with its connection, and a host not set up yet says so', async () => {

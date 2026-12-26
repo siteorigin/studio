@@ -957,7 +957,7 @@ describe('the rest of Project health, as one counted line (#1288)', () => {
   });
 });
 
-describe('Before you publish, folded to one line (#4050)', () => {
+describe('Website checks, folded to one line (#4050)', () => {
   const none = {
     forms: 0,
     sampleContacts: [],

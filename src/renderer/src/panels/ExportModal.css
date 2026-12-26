@@ -45,7 +45,7 @@
     .export-intro {
       display: none;
     }
-    /* What follows the exports sits closer, so Before you publish's summary, a line for what visitors would meet and
+    /* What follows the exports sits closer, so Website checks' summary, a line for what visitors would meet and
        one for what is optional (#5946), still leaves both cards in reach once the body scrolls to its end (#2194).
        Scoped to the dialog so they outrank the rules below. */
     .export-dialog .export-files-panel {
@@ -1781,7 +1781,7 @@
     gap: 14px;
   }
 
-  /* Before you publish: one row that says what there is to check, opening to each check with its way to fix it. It
+  /* Website checks: one row that says what there is to check, opening to each check with its way to fix it. It
      informs and never stops a publish, so it is calm: a neutral card, amber only in its glyph when visitors are
      affected. */
   .publish-checks {

@@ -267,7 +267,7 @@ const EMPTY_READINESS: ReadinessContent = {
   protectedNotes: NO_NOTES,
   sourceSyncs: NO_SYNCS
 };
-/** What Publish changes may stop at inside the Before you publish fold: the fold opens to show it. */
+/** What Publish changes may stop at inside the Website checks fold: the fold opens to show it. */
 const IN_CHECKS: ReadonlySet<PublishFocus> = new Set<PublishFocus>([
   'forms',
   'search',
@@ -1012,7 +1012,7 @@ function ReviewNotes({
   testId: string;
   noteTestId: string;
   disabled: boolean;
-  /** Inside the Before you publish fold, as one of its rows. */ flat?: boolean;
+  /** Inside the Website checks fold, as one of its rows. */ flat?: boolean;
   /** Not something visitors would meet, as the fold's summary counts it: no warning's mark. */ quiet?: boolean;
 }) {
   const baseId = useId();
@@ -1088,7 +1088,7 @@ function FailedSyncs({
   syncs: readonly FailedSourceSync[];
   /** Coming soon or Maintenance: the website is the holding page alone. */ held: boolean;
   disabled: boolean;
-  /** Inside the Before you publish fold, as one of its rows. */ flat?: boolean;
+  /** Inside the Website checks fold, as one of its rows. */ flat?: boolean;
 }) {
   const baseId = useId();
   if (!syncs.length) return null;
@@ -2374,8 +2374,6 @@ export function ExportModal() {
     if (locked) setChecksOpen(false);
   }, [locked]);
   const checksShown = checksOpen && !locked;
-  // Once the website has gone out, what is listed is worth checking on it rather than before it.
-  const publishedOnce = !!hosting.binding?.receipt || hosting.outcome?.kind === 'live';
   const backToOptions = (contacts = false) => {
     settle.current = contacts ? 'contacts' : 'setup';
     askSettle((n) => n + 1);
@@ -3738,7 +3736,7 @@ export function ExportModal() {
             <DisclosureMark />
             {checks.advisory && <TriangleAlert className="publish-checks-mark" aria-hidden />}
             <span className="publish-checks-text">
-              <strong id="publish-checks-title">{publishedOnce ? 'Worth checking on your website' : 'Before you publish'}</strong>
+              <strong id="publish-checks-title">Website checks</strong>
               <span id="publish-checks-line">
                 <span className="publish-checks-lead">
                   {(checks.leads.length

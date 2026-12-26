@@ -140,7 +140,7 @@ describe.skipIf(!browserInstalled)('Command menu Enter (#1371)', { timeout: 60_0
     );
     expect(await page.getByRole('tab', { name: 'Publish to web' }).getAttribute('aria-selected')).toBe('true');
     expect(await page.getByTestId('publish-checks').count()).toBe(0);
-    // Export files keeps them above its tabs, Project health's notes folded under Before you publish: the same Enter did
+    // Export files keeps them above its tabs, Project health's notes folded under Website checks: the same Enter did
     // not unfold them (the dialog holds one folded state for both tabs).
     await page.getByRole('tab', { name: 'Export files' }).click();
     const review = page.getByTestId('publish-checks').locator('.publish-checks-toggle');

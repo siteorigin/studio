@@ -1,4 +1,4 @@
-// Design capture for Before you publish in the Publish dialog (#5946): a site in three languages whose signup and
+// Design capture for Website checks in the Publish dialog (#5946): a site in three languages whose signup and
 // contact forms visitors can't send on every language version and whose starter contact details are still on the
 // pages, then the same site down to one warning, then with nothing left that stands between visitors and the author,
 // each in Publish to web and Export files. Opt-in only, never part of `npm run test:e2e`:
@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { MOD, createProject, eventually, launch, openPublishChecks, scratch } from '../harness.mjs';
 
 if (process.env.DESIGN_CAPTURE !== '1') {
-  console.log('before you publish capture: set DESIGN_CAPTURE=1 to run');
+  console.log('website checks capture: set DESIGN_CAPTURE=1 to run');
   process.exit(0);
 }
 const OUT = process.env.DESIGN_CAPTURE_DIR ?? join(realpathSync(tmpdir()), 'so-design-capture', 'publish-checks');
