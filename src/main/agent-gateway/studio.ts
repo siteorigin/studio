@@ -16,6 +16,7 @@ import type { ModelCopyResult } from '../project/media-client';
 import type { ProjectSession } from '../project/session';
 import type { BundledModelRuntime } from '../bundled-model';
 import type { ReviewShot, ShotOptions } from '../review-shot';
+import type { ReviewShooter } from '../review-capture';
 import type { InspectTarget, LayoutRequest } from '../layout-inspection';
 import type { Question } from './signals';
 
@@ -44,6 +45,7 @@ export interface Studio {
   imageCopy(dir: string, record: AssetRecord, signal: AbortSignal): Promise<ModelCopyResult>;
   previewScheme(): PaletteScheme | undefined;
   shoot(url: string, width: number, signal: AbortSignal, scheme?: PaletteScheme, frame?: ShotOptions['frame']): Promise<ReviewShot>;
+  outline: ReviewShooter['outline'];
   webPages(signal: AbortSignal): WebPageHost;
   inspectWebsite(url: string, signal: AbortSignal): Promise<WebsitePageResult>;
   /** Change what the editor shows as `settings` ask, and say what it shows: its page, selection and canvas. */

@@ -1,10 +1,18 @@
 /** A layout drawing from the painted boxes. Only numbers and our own shapes go into the SVG. */
 import { resolveLayoutTargets, targetRef, type LayoutTarget } from '@agent/layout-targets';
 import { inspectionRef, refLabel } from '@shared/model';
+import type { InspectionDesc } from '@shared/inspection';
 import type { ProjectState } from '@shared/types';
 import type { Box, Block } from '../capture-area';
 
 export type Legend = Array<{ number: number; label: string; target: LayoutTarget }>;
+
+/** Pictures and the accessibility tree address the very same placement, part or item. */
+export function renderedTarget(state: ProjectState, desc: InspectionDesc) {
+  const ref = inspectionRef(state, desc);
+  if (!ref || (desc.part && ref.partId !== desc.part)) return;
+  return { target: targetRef(ref), match: ref.match };
+}
 
 const intersects = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 const round = (n: number) => Math.round(n * 10) / 10;
@@ -61,9 +69,9 @@ export function draw(
   for (const b of visible) {
     if (!labels) break;
     if (!b.desc) continue;
-    const ref = inspectionRef(state, b.desc);
-    if (!ref || ref.match || (b.desc.part && ref.partId !== b.desc.part)) continue;
-    const target = targetRef(ref);
+    const foundTarget = renderedTarget(state, b.desc);
+    if (!foundTarget || foundTarget.match) continue;
+    const { target } = foundTarget;
     const key = JSON.stringify(target);
     if (seen.has(key)) continue;
     seen.add(key);

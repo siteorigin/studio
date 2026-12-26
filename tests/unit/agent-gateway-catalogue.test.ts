@@ -130,6 +130,8 @@ describe('finding an operation', () => {
     ['stack the cards on phones', 'style_element'],
     ['which style wins on mobile', 'inspect_styles'],
     ['show generated CSS', 'read_generated_css'],
+    ['read the headings in order', 'inspect_outline'],
+    ['check accessible names of links and buttons', 'inspect_outline'],
     ['where is this component used', 'find_references'],
     ['fix a typo in a heading', 'set_text'],
     ['change the footer', 'set_content'],

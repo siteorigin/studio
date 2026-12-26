@@ -3,12 +3,13 @@ import { z } from 'zod';
 import type { InspectionDesc } from '@shared/inspection';
 
 const coordinate = z.number().finite().min(-1e7).max(1e7);
-const box = z.object({ x: coordinate, y: coordinate, width: coordinate.positive(), height: coordinate.positive() });
+export const box = z.object({ x: coordinate, y: coordinate, width: coordinate.positive(), height: coordinate.positive() });
 const id = z.string().max(2048);
+export const descriptor = z.object({ ctx: id, node: id, items: id, part: id.optional(), partItem: id.optional() });
 const block = z.object({
   kind: z.enum(['section', 'group', 'media', 'control', 'heading', 'text']),
   box,
-  desc: z.object({ ctx: id, node: id, items: id, part: id.optional(), partItem: id.optional() }).optional()
+  desc: descriptor.optional()
 });
 const geometrySchema = z.object({
   matches: z.array(box).max(4000),

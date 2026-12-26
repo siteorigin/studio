@@ -23,6 +23,7 @@ import {
 import { integrationRequest, posthogScript } from '@shared/integrations';
 import { captureArea, comparesPage, type Box, type CaptureRequest } from './capture-area';
 import type { PaletteScheme } from '@shared/color-scheme';
+import { readOutline, type OutlineRequest, type PageOutline } from './review-outline';
 
 /**
  * A DevTools Protocol session attached to one page. `sessionId`: a session the page's own session attached to (one of
@@ -35,9 +36,9 @@ export interface CdpPage {
   listen(listener: (method: string, params: Record<string, unknown>, sessionId?: string) => void): () => void;
 }
 
-export type ReviewShot =
-  | { ok: true; png: Buffer; height: number; copy: ReviewCopy | null; geometry?: unknown; clip?: Box }
-  | { ok: false; reason: ReviewCaptureReason; detail: string };
+export type ReviewFailure = { ok: false; reason: ReviewCaptureReason; detail: string };
+export type ReviewShot = { ok: true; png: Buffer; height: number; copy: ReviewCopy | null; geometry?: unknown; clip?: Box } | ReviewFailure;
+export type ReviewOutline = { ok: true; outline: PageOutline } | ReviewFailure;
 
 export interface ShotOptions {
   /** Show the page as a visitor with this colour preference, independent of the machine taking the picture. */
@@ -414,8 +415,22 @@ class Stop extends Error {
   }
 }
 
-/** Photograph the page at `url` laid out `width` CSS pixels wide, through the DevTools session `page`. */
-export async function shootReviewPage(page: CdpPage, url: string, width: number, opts: ShotOptions = {}): Promise<ReviewShot> {
+/** Photograph the page at `width` CSS pixels or read its outline under the same loading and isolation rules. */
+export function shootReviewPage(page: CdpPage, url: string, width: number, opts?: ShotOptions): Promise<ReviewShot>;
+export function shootReviewPage(
+  page: CdpPage,
+  url: string,
+  width: number,
+  opts: ShotOptions,
+  outline: OutlineRequest
+): Promise<ReviewOutline>;
+export async function shootReviewPage(
+  page: CdpPage,
+  url: string,
+  width: number,
+  opts: ShotOptions = {},
+  outline?: OutlineRequest
+): Promise<ReviewShot | ReviewOutline> {
   const origin = new URL(url).origin;
   /** The requests under way, by ID, with their addresses. */
   const pending = new Map<string, string>();
@@ -593,6 +608,12 @@ export async function shootReviewPage(page: CdpPage, url: string, width: number,
     };
     const height = Math.ceil((metrics.cssContentSize ?? metrics.contentSize).height);
     if (height < 1) throw new Stop('failed', 'The page shows nothing to capture.');
+    if (outline) {
+      const result = await race(readOutline(page, url, width, height, outline));
+      await shown();
+      assetsOk();
+      return { ok: true, outline: result };
+    }
     const frame = opts.frame;
     const geometry =
       frame && opts.mounts && (frame.target || frame.view !== 'page')

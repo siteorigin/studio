@@ -1,0 +1,85 @@
+import { existsSync } from 'node:fs';
+import { chromium, type Browser } from 'playwright';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { readOutline, type OutlineRequest } from '../../src/main/review-outline';
+import type { CdpPage } from '../../src/main/review-shot';
+import { bridge } from './bridge-script';
+
+describe.skipIf(!existsSync(chromium.executablePath()))('the visitor’s reading order in Chromium', () => {
+  const url = 'https://studio.example/isolated/';
+  let browser: Browser;
+  beforeAll(async () => {
+    browser = await chromium.launch();
+  });
+  afterAll(async () => {
+    await browser?.close();
+  });
+
+  async function read(request: Partial<OutlineRequest> = {}, width = 390) {
+    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    try {
+      await page.route('**/*', (route) =>
+        route.fulfill({
+          contentType: 'text/html',
+          body: `<!doctype html>
+        <style>body{margin:0}h1{margin:0;height:80px} @media(max-width:767px){nav{display:none}}</style>
+        <header><nav aria-label="Site"><a href="/desktop/">Wide navigation</a></nav></header>
+        <main><div><div><h1 data-so-ctx="page:p" data-so-node="hero">Pottery</h1></div></div>
+        <h2 hidden>Never rendered</h2><h2 aria-hidden="true">Decorative</h2>
+        <div data-so-node="classes" data-so-ctx="page:p"><a href="/classes/?code=PRIVATE#PRIVATE">Book</a></div>
+        <div data-so-node="visits" data-so-ctx="page:p"><a href="/visit/">Book</a></div>
+        <a href="https://guest:PRIVATE@other.example/PRIVATE?name=PRIVATE">External</a>
+        <a href="mailto:PRIVATE@example.com">Email</a>
+        <button aria-labelledby="label" aria-expanded="false"></button><span id="label" hidden>More lessons</span>
+        <label>First name <input name="first" value="PRIVATE" required></label>
+        <input aria-label="Password" type="password" value="PRIVATE">
+        <button disabled></button>
+        <details><summary>More</summary><h2>Behind the disclosure</h2></details>
+        <img alt="Clay" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">
+        <iframe srcdoc="<h1>PRIVATE</h1>" title="Embedded"></iframe>
+        </main><footer><h2>Visit</h2></footer><script>window.__siteoriginPreview={key:'preview',mounted:true}</script>`
+        })
+      );
+      await page.goto(url);
+      await page.addScriptTag({ content: bridge, type: 'module' });
+      const session = await page.context().newCDPSession(page);
+      return await readOutline(session as unknown as CdpPage, url, width, 900, { offset: 0, limit: 25, ...request });
+    } finally {
+      await page.close();
+    }
+  }
+
+  it('reads actual names including ARIA labels and omits form values, hidden content and embedded documents', async () => {
+    const { items, counts } = await read();
+    expect(JSON.stringify(items)).not.toMatch(/PRIVATE|Never rendered|Decorative|Behind the disclosure|Wide navigation/);
+    expect(counts).toMatchObject({ links: 4, headings: 2, images: 1 });
+    expect(items.find((item) => item.name === 'Pottery')).toMatchObject({
+      role: 'heading',
+      level: 1,
+      area: { x: 0, y: 0, width: 390, height: 80 },
+      desc: { node: 'hero' }
+    });
+    expect(items.filter((i) => i.role === 'link').map((i) => i.destination)).toEqual([
+      '/classes/',
+      '/visit/',
+      'https://other.example',
+      'email'
+    ]);
+    expect(items.map((i) => i.name).indexOf('Pottery')).toBeLessThan(items.map((i) => i.name).indexOf('Book'));
+    expect(items.find((i) => i.name === 'First name')).toMatchObject({ role: 'textbox', required: true });
+    expect(items.find((i) => i.name === 'More lessons')).toMatchObject({ role: 'button', expanded: false });
+    expect(items).toContainEqual(expect.objectContaining({ role: 'button', name: '', disabled: true }));
+    expect(items).toContainEqual(expect.objectContaining({ role: 'image', name: 'Clay' }));
+  });
+
+  it('keeps the addresses of same-name links distinct through pagination and responsive changes', async () => {
+    const first = await read({ group: 'links', limit: 1 });
+    expect(first).toMatchObject({ total: 4, nextOffset: 1, items: [{ name: 'Book', desc: { node: 'classes', inside: true } }] });
+    const next = await read({ group: 'links', offset: first.nextOffset });
+    expect(next.items[0]).toMatchObject({ name: 'Book', desc: { node: 'visits', inside: true } });
+    expect(next).not.toHaveProperty('nextOffset');
+    const desktop = await read({ group: 'links' }, 1280);
+    expect(desktop.total).toBe(5);
+    expect(desktop.items[0].name).toBe('Wide navigation');
+  });
+});

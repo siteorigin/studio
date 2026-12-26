@@ -38,6 +38,7 @@ Ask for a screenshot of the whole page, one section or a single item. A wirefram
 
 - “Show me just the second price card on a phone with a little space around it.”
 - “Show the same section as a wireframe at 767 and 768 pixels wide.”
+- “List the headings and links in reading order. Flag any buttons without an accessible name.”
 - “Select the price in Studio so I can finish editing it myself.”
 - “Select the heading and open Studio’s assistant so I can work on the wording there.”
 

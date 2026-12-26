@@ -1,6 +1,7 @@
 // Read the same settled page the hidden window is about to photograph. No text or markup leaves the page here.
 // The bridge already knows which rendered box belongs to a placement, part or individual list item.
 import { descOf, findAll, partDesc, rectOf } from './dom.js';
+import { findingDesc } from './readability.js';
 
 const PAGE_SECTIONS = new Set(['MAIN', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER', 'NAV', 'ASIDE', 'FORM']);
 const MEDIA = new Set(['IMG', 'VIDEO', 'IFRAME', 'CANVAS', 'SVG', 'OBJECT', 'EMBED']);
@@ -10,6 +11,12 @@ const MAX_BLOCKS = 4000;
 function pageBox(r) {
   if (!r || r.width <= 0 || r.height <= 0) return null;
   return { x: r.x + window.scrollX, y: r.y + window.scrollY, width: r.width, height: r.height };
+}
+
+/** Chromium identifies the node in the accessibility tree. Use its actual element, including a repeated item. */
+export function captureAddress(el) {
+  if (!(el instanceof Element)) return null;
+  return { desc: findingDesc(el), box: pageBox(rectOf(el, 'painted')) };
 }
 
 export function captureGeometry({ target, view, area, from, height, padding = 0 }) {

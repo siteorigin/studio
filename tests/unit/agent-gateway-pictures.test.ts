@@ -21,6 +21,65 @@ async function camera() {
   return { r, home, target, look, propose };
 }
 
+it('returns only checked outline targets and separates enclosing placements from exact matches', async () => {
+  const { r, home, target, propose } = await camera();
+  const { proposal } = await propose();
+  const before = r.session.state;
+  const area = { x: 10, y: 40, width: 200, height: 80 };
+  const desc = { ctx: 'page:' + home.id, items: '', node: target.nodeId, part: 'heading' };
+  const release = vi.spyOn(r.studio, 'releasePage');
+  r.studio.outline = async (url, width, _signal, request) => {
+    expect(url).toMatch(/^http:\/\/preview\//);
+    expect(width).toBe(390);
+    expect(request).toMatchObject({ group: 'headings', limit: 3, offset: 0 });
+    const row = { role: 'heading', name: 'Showroom in Bath', area, level: 1 };
+    return {
+      ok: true,
+      outline: {
+        counts: { headings: 3, controls: 1, links: 0, images: 0, landmarks: 1 },
+        total: 3,
+        items: [
+          { ...row, desc },
+          { ...row, desc: { ...desc, inside: true } },
+          { ...row, desc: { ...desc, node: 'gone' } }
+        ]
+      }
+    };
+  };
+  const input = { pageId: '/', viewport: 'phone', group: 'headings', limit: 3 };
+  const reply = await r.call('studio_read', { operation: 'inspect_outline', input, proposal });
+  expect(reply.images).toBeUndefined();
+  const heading = { ...target, partId: 'heading' };
+  expect(reply.body).toMatchObject({
+    saved: false,
+    proposal,
+    proposalVersion: 1,
+    total: 3,
+    width: 390,
+    page: { id: home.id },
+    items: [{ area, target: heading }, { area, container: heading }, { area }]
+  });
+  const rows = reply.body.items as object[];
+  expect(rows[1]).not.toHaveProperty('target');
+  expect(rows[2]).not.toHaveProperty('target');
+  expect(JSON.stringify(reply.body)).not.toMatch(/http:\/\/preview|gone|"desc"/);
+  expect(r.session.state).toBe(before);
+  expect(release).toHaveBeenCalledOnce();
+});
+
+it('rejects unavailable outlines, widths and unrecognised input without pretending the page was empty', async () => {
+  const { r } = await camera();
+  const input = { pageId: '/', viewport: 767 };
+  const inspect = vi.spyOn(r.studio, 'outline');
+  for (const extra of [{ pageId: '/missing' }, { scheme: 'dark' }, { viewport: 12 }, { group: 'other' }, { limit: 100 }, { click: true }])
+    expect((await r.call('studio_read', { operation: 'inspect_outline', input: { ...input, ...extra } })).isError).toBe(true);
+  expect(inspect).not.toHaveBeenCalled();
+  const failed = await r.call('studio_read', { operation: 'inspect_outline', input });
+  expect(failed.isError).toBe(true);
+  expect(failed.body.message).toMatch(/test page has no outline/);
+  expect(inspect).toHaveBeenCalledOnce();
+});
+
 it('finds the same camera for plain, annotated and layout views', async () => {
   const { r } = await camera();
   for (const query of ['take a screenshot of one card', 'wireframe', 'crop a rectangle', 'numbered picture']) {
