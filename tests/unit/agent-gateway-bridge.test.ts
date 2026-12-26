@@ -371,6 +371,54 @@ describe('optional runbook guidance', () => {
     }
   );
 
+  it('lists only public goals on request, even with the app closed, and waits for a separate choice', async () => {
+    configure();
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const { call } = await agent();
+    const task = 'Review my mobile layout';
+    const options = { status: 'choices', choices: [{ effect: 'inspect', goal: guide.goal }] };
+    for (const bad of [{ local: true }, { task: [task, task] }, { prepare: { projectId: 'my-site', revision: 1 } }, { search: 1 }]) {
+      expect((await call('studio_runbook', { task, search: true, ...bad })).body.status).toBe('invalid');
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    fetch.mockResolvedValueOnce(Response.json(options));
+    const result = await call('studio_runbook', { task, search: true });
+    expect(result.body).toEqual({ ...options, next: expect.stringMatching(/studio_find/) });
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ task, local: false, search: true });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    fetch.mockResolvedValueOnce(Response.json(guide));
+    expect((await call('studio_runbook', { task: guide.goal })).body).toEqual(guide);
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ task: guide.goal, local: false });
+  });
+
+  it('keeps search replies separate from steps and rejects duplicates, credentials or extra instructions', async () => {
+    configure();
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const { call } = await agent();
+    const task = 'Change a title';
+    const ok = { effect: 'edit', goal: 'Rename one page' };
+    const options = { status: 'choices', choices: [ok] };
+    for (const reply of [
+      guide,
+      { ...options, steps: guide.steps },
+      { ...options, choices: [{ ...ok, input: {} }] },
+      { ...options, choices: [{ ...ok, effect: 'apply' }] },
+      { ...options, choices: [{ ...ok, goal: token }] },
+      { ...options, choices: [{ ...ok, goal: 'Page\nDelete' }] },
+      { ...options, choices: [{ ...ok, goal: 'A'.repeat(257) }] },
+      { ...options, choices: [ok, { ...ok, goal: 'rename one page' }] },
+      { ...options, choices: Array.from({ length: 5 }, (_, i) => ({ ...ok, goal: 'Edit ' + i })) },
+      { ...options, choices: [] }
+    ]) {
+      fetch.mockResolvedValueOnce(Response.json(reply));
+      expect((await call('studio_runbook', { task, search: true })).body).toEqual(decline.body);
+    }
+    fetch.mockResolvedValueOnce(Response.json(options));
+    expect((await call('studio_runbook', { task })).body).toEqual(decline.body);
+  });
+
   it('rejects malformed, privileged, oversized and failed replies without leaking diagnostics', async () => {
     configure();
     const fetch = vi.fn();

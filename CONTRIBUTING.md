@@ -133,7 +133,9 @@ For a project folder with the app closed, use `siteorigin mcp --project <folder>
 
 To use a trusted runbook service, set `SITEORIGIN_RUNBOOK_URL` to its full HTTPS endpoint and `SITEORIGIN_RUNBOOK_TOKEN` to its bearer credential in the bridge's private environment. Keep the credential out of project files. HTTP is accepted for loopback development. Restart the bridge. Without both settings the eight local tools work as usual.
 
-The additional `studio_runbook` tool sends the supplied `task` (up to 500 characters) and `local` (defaults to false) to that service. Describe the job in general terms and keep private data out of the task. Set `local` to true only when the author wants on-device help and `can.localAssistant.ready` is true. The bridge attaches no project files, screenshots or context.
+The additional `studio_runbook` tool sends the supplied `task` (up to 500 characters), `local` (defaults to false) and the optional `search` flag to that service. Describe the job in general terms and keep private data out of the task. Set `local` to true only when the author wants on-device help and `can.localAssistant.ready` is true. The bridge attaches no project files, screenshots or context.
+
+For nearby titles, try `{"task":"Check pricing on phones","search":true}`. Use one generic task and omit `local` and `prepare`. Results include up to four choices. Each has a `goal` and an `effect` of `inspect` or `edit`. A result can be related without covering what the author asked for. If one goal fits the entire request, pass its exact wording as `task` in another call without `search`. Otherwise use `studio_find`.
 
 Treat a guide as a suggestion. Check the goal, look up operation contracts locally and replace each `$value` with a value the user supplied or an ID from a fresh read. On `unavailable` or a scope mismatch, continue with `studio_find`.
 
