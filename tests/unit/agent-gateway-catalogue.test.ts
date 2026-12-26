@@ -87,6 +87,14 @@ describe('contracts', () => {
     expect(entries.filter((e) => e.summary.length > 420).map((e) => [e.id, e.summary.length])).toEqual([]);
   });
 
+  it('says how to identify an existing list item before the first write', () => {
+    const update = catalogue.describe('edit_list')!;
+    expect(update.description).toMatch(/target\.itemId/);
+    expect(update.description).toMatch(/index.*(move|insert)/i);
+    expect(update.input).toHaveProperty('properties.target.properties.itemId');
+    expect(update.input).not.toHaveProperty('properties.itemId');
+  });
+
   it('keeps what an agent reads small: eight tools, and each operation’s input', () => {
     const size = (v: unknown) => JSON.stringify(v).length;
     const surface = Object.values(SURFACE).map((t) => [t.description, jsonSchema(t.schema)]);
