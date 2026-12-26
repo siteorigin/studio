@@ -119,7 +119,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     effect: 'read',
     area: 'check',
     keywords:
-      'overflow clipping contrast readability tap target width responsive gap bounds bounding box position computed CSS resolved font size line height browser grid tracks',
+      'overflow clipping text contrast readability tap target width responsive gap bounds bounding box position computed CSS resolved font size line height browser grid tracks',
     related: ['studio_look', 'validate_project']
   },
   inspect_component: { title: 'Stress-test a component', effect: 'read', area: 'check', keywords: 'long empty content variants' },
@@ -301,7 +301,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     effect: 'edit',
     area: 'content',
     targeted: true,
-    keywords: 'header footer copyright typo heading button label correct alt alternative',
+    keywords: 'header footer copyright typo heading card title button label correct alt alternative',
     summary:
       'Replace one text field. For a canvas selection, copy editor.selected.target from studio_context and use a key from editor.selected.text as field. Give the complete new text.',
     related: ['set_content', 'replace_site_text']
