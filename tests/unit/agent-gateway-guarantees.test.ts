@@ -6,6 +6,8 @@
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { definitionHash } from '@shared/definition-hash';
+import { collectionGrantRefusal } from '@shared/collection-grant';
+import type { EditOperation } from '@shared/ops';
 import { applyOperations } from '@pipeline/apply';
 import { createStarterState } from '@catalogue/starters';
 import type { InstanceNode, ProjectState } from '@shared/types';
@@ -41,12 +43,26 @@ const byHand = async (r: Rig, ...operations: unknown[]) => {
 };
 const lock = (r: Rig, locked = true) =>
   byHand(r, { type: 'node.setLocked', owner: { kind: 'page', id: hero(r).home.id }, nodeId: hero(r).node.id, locked });
+
+it('keeps the page list compact and hands back a call that continues in site order', async () => {
+  const r = await rig();
+  await byHand(r, ...Array.from({ length: 34 }, (_, i) => ({ type: 'page.create', title: `Room ${i + 1}` })));
+  const { body } = await r.call('studio_context');
+  const ids = r.session.state.site.pageOrder;
+  const first = body.pages as Array<{ id: string }>;
+  expect(first.length).toBeLessThanOrEqual(30);
+  expect(first.map((p) => p.id)).toEqual(ids.slice(0, first.length));
+  expect(body.morePages).toBe(ids.length - first.length);
+  const more = await r.call('studio_read', body.nextPages as Record<string, unknown>);
+  expect(more.body.pageIndex).toMatchObject({ total: ids.length, items: ids.slice(first.length).map((id) => ({ id })) });
+});
+
 const propose = async (r: Rig, change: unknown) => {
   const { body } = await r.call('studio_edit', { changes: [change], mode: 'preview' });
   expect(body.status, JSON.stringify(body)).toBe('proposed');
   return body.proposal as string;
 };
-const finish = (r: Rig, proposal: string) => r.call('studio_finish', { proposal, action: 'apply' });
+const finish = (r: Rig, proposal: string, proposalVersion = 1) => r.call('studio_finish', { proposal, proposalVersion, action: 'apply' });
 
 describe('what the author set since a proposal began', () => {
   it('holds a lock put around what it changes, or that it was moved into', async () => {
@@ -104,9 +120,9 @@ describe('what the author set since a proposal began', () => {
     await r.session.setEditingMode('content');
     const words = await propose(r, setHeading(r, 'Words'));
     await r.session.setEditingMode('full');
-    expect((await r.call('studio_edit', { changes: [styled(r)], proposal: words })).body.status).toBe('proposed');
+    expect((await r.call('studio_edit', { changes: [styled(r)], proposal: words, proposalVersion: 1 })).body.status).toBe('proposed');
     await r.session.setEditingMode('content');
-    expect((await finish(r, words)).body.message).toMatch(/Content mode/);
+    expect((await finish(r, words, 2)).body.message).toMatch(/Content mode/);
     const only = await propose(r, setHeading(r, 'Only words'));
     expect((await finish(r, only)).body.status).toBe('applied');
   });
@@ -210,6 +226,10 @@ describe('what is the author’s alone', () => {
     const password = { iterations: 100_000, salt: 'A'.repeat(22), hash: 'A'.repeat(43) };
     for (const [operation, input] of [
       ['site.update', { password }],
+      ['page.create', { liveAddress: true, title: 'Dates' }],
+      ['page.update', { liveAddress: true, pageId: hero(r).home.id }],
+      ['page.update', { importedFrom: {}, pageId: hero(r).home.id }],
+      ['redirect.add', { oldUrl: 'https://example.com/before/', from: '/before/', pageId: hero(r).home.id }],
       ['page.update', { pageId: hero(r).home.id, translationUpToDate: true }]
     ] as const) {
       const [field] = Object.keys(input).filter((k) => k !== 'pageId');
@@ -218,6 +238,28 @@ describe('what is the author’s alone', () => {
       expect(JSON.stringify(r.gateway.catalogue.describe(operation)), operation).not.toContain(`"${field}":{`);
     }
     expect(r.session.state.site.password).toBeUndefined();
+  });
+
+  it('lets one batch give a new page, component and placement stable IDs and use them immediately', async () => {
+    const r = await rig();
+    const pageId = 'pg_offers';
+    const definitionId = 'proj.offer-card-k3j9x';
+    const owner = { kind: 'page', id: pageId };
+    const nodeId = 'n_offer';
+    const before = r.session.state;
+    const changes = [
+      { operation: 'page.create', input: { pageId, title: 'Offers' } },
+      { operation: 'component.create', input: { definitionId, name: 'Offer card' } },
+      { operation: 'node.insert', input: { owner, definitionId, newNodeId: nodeId } },
+      { operation: 'node.duplicate', input: { owner, nodeId, newNodeId: 'n_copy', index: 0 } }
+    ];
+    const result = await r.call('studio_edit', { changes });
+    expect(result.body, JSON.stringify(result.body)).toMatchObject({ status: 'applied', undo: { steps: 1 } });
+    const page = r.session.state.pages[pageId];
+    expect(page.rootIds).toEqual(['n_copy', nodeId]);
+    expect(page.nodes[nodeId]).toMatchObject({ definitionId });
+    await r.call('studio_act', { operation: 'undo', input: { revision: r.session.revision } });
+    expect(r.session.state).toEqual(before);
   });
 
   it('keeps private files, code and the password’s hash out of what it compares', async () => {
@@ -298,6 +340,8 @@ describe('what is the author’s alone', () => {
         }
       }
     ];
+    expect((await r.call('studio_edit', { changes, mode: 'preview' })).body.message).toMatch(/can’t be previewed/);
+    expect(r.asked).toHaveLength(0);
     expect((await r.call('studio_edit', { changes })).body.message).toMatch(/chose not to go ahead/);
     expect(r.asked).toEqual([expect.objectContaining({ question: expect.stringContaining('talk.example.com') })]);
     expect(r.requests.filter((q) => q.channel === 'project:apply')).toEqual([]);
@@ -401,6 +445,70 @@ describe('a call that waited its turn', () => {
   });
 });
 
+it('never repeats a keyed publish when the host cannot tell whether it landed', async () => {
+  for (const lost of [false, true]) {
+    let sent = 0;
+    const r = await rig({
+      answers: {
+        'project:hostingBinding': () => ({ ok: true, binding: { id: 'b1', provider: 'netlify', siteName: 'coast', mode: 'static' } }),
+        'project:hostingPublish': () => {
+          sent++;
+          if (lost) throw new Error('Connection lost');
+          return { ok: false, code: 'outcome-unknown', message: 'Check the deployment.' };
+        }
+      }
+    });
+    r.author.answer = () => 'Publish';
+    const args = { operation: 'publish_website', key: 'publish', input: { mode: 'static', checked: 0 } };
+    const outcome = { isError: true, body: { status: 'unknown', changed: 'unknown', next: expect.stringContaining('check_live_site') } };
+    expect(await r.call('studio_act', args)).toMatchObject(outcome);
+    expect(await r.call('studio_act', args)).toMatchObject({ ...outcome, body: { ...outcome.body, repeated: true } });
+    expect(r.asked).toHaveLength(1);
+    expect(sent).toBe(1);
+  }
+});
+
+it('checks Git before asking and only pushes the reviewed revision to that branch with the author’s approval', async () => {
+  let relation = 'current';
+  const tip = '1'.repeat(40);
+  const remote = { bindingId: 'b1', url: 'https://git.example/site.git', branch: 'main' };
+  const send = vi.fn(() => ({ ok: true, commit: '2'.repeat(40) }));
+  const r = await rig({
+    answers: {
+      'project:gitRemoteStatus': () => ({ ok: true, remote }),
+      'project:gitRemoteCheck': () => ({ ok: true, relation, tip, local: tip }),
+      'project:gitRemotePublish': send
+    }
+  });
+  const push = (checked = 0) => r.call('studio_act', { operation: 'push_to_git', input: { checked } });
+  expect((await push(1)).body.message).toMatch(/check_launch/);
+  expect(r.asked).toHaveLength(0);
+  relation = 'diverged';
+  expect((await push()).body.message).toMatch(/diverged/);
+  expect(r.asked).toHaveLength(0);
+  relation = 'current';
+  expect((await push()).isError).toBe(true);
+  expect(r.asked[0].question).toContain(remote.url);
+  expect(r.asked[0].detail).toMatch(/shared branch/);
+  r.author.answer = async () => {
+    await byHand(r, { type: 'site.update', name: 'The author’s newer work' });
+    return 'Push';
+  };
+  expect((await push()).body.message).toMatch(/check_launch/);
+  expect(send).not.toHaveBeenCalled();
+  r.author.answer = () => 'Push';
+  expect((await push(1)).body.status).toBe('done');
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      checked: 1,
+      expectedTip: tip,
+      bindingId: remote.bindingId,
+      opening: r.settings.opening,
+      sharedBranchConfirmed: true
+    })
+  );
+});
+
 it('calls off a publish with the call, for as long as the host allows', async () => {
   const canceled: string[] = [];
   let sent: { id: string } | undefined;
@@ -500,7 +608,7 @@ describe('a change held on the project', () => {
 
   it('says so, and is not made again under its key, when it can’t be put back', async () => {
     const r = await rig();
-    const connect = { ...(await asked(r)), key: 'k' };
+    const connect = { ...(await asked(r)), key: 'k', revision: r.session.revision };
     r.session.completeRun = async () => {
       throw new Error('The disk went away.');
     };
@@ -586,11 +694,279 @@ it('counts the other languages of a page whose heads would name it differently',
 it('measures a page at the width it pictures', async () => {
   const r = await rig();
   const at: number[] = [];
-  r.studio.runHost = ((run) => (session) => ({
-    ...run(session),
-    inspectLayout: async (_p: string, w: number) => (at.push(w), { issues: [] })
-  }))(r.studio.runHost) as typeof r.studio.runHost;
+  r.studio.inspectPage = async ({ width }) => (at.push(width), { issues: [] });
   const { body } = await r.call('studio_look', { pageId: hero(r).home.id, widths: [700, 320] });
   expect(at).toEqual([700, 320]);
+  expect(body.views).toMatchObject([{ viewport: 'phone', measured: { viewport: 'phone' } }, { viewport: 'phone' }]);
   expect((body.views as Array<{ measured: { width: number } }>).map((v) => v.measured.width)).toEqual([700, 320]);
+});
+
+it('measures chosen elements at exact widths on both sides of the breakpoints', async () => {
+  const r = await rig();
+  const { home, node } = hero(r);
+  const proposal = await propose(r, styled(r));
+  const ref = { owner: { kind: 'page', id: home.id }, nodeId: node.id };
+  const requested: number[] = [];
+  r.studio.inspectPage = async ({ width, targets }) => {
+    requested.push(width);
+    return { documentWidth: width, issues: [], ...(targets && { targets: [{ visible: true, elements: [{ box: { width } }] }] }) };
+  };
+  const measure = (viewport: number, refs?: unknown[]) =>
+    r.call('studio_read', { proposal, operation: 'inspect_layout', input: { pageId: home.id, viewport, refs } });
+  for (const [width, viewport] of [
+    [767, 'phone'],
+    [768, 'tablet'],
+    [1023, 'tablet'],
+    [1024, 'desktop'],
+    [1439, 'desktop'],
+    [1440, 'wide']
+  ] as const) {
+    const result = await measure(width, [ref]);
+    expect(result.body, JSON.stringify(result.body)).toMatchObject({
+      width,
+      viewport,
+      scope: 'elements',
+      report: { documentWidth: width, targets: [{ ref, elements: [{ box: { width } }] }] }
+    });
+  }
+  expect((await measure(703)).body).toMatchObject({ width: 703, viewport: 'phone', report: { documentWidth: 703 } });
+  for (const width of [0, 239, 1234.5, 2561]) expect((await measure(width)).isError).toBe(true);
+  expect(requested).toEqual([767, 768, 1023, 1024, 1439, 1440, 703]);
+});
+
+it('paginates duplicate library names, serves only an image by ID, and drops the copy if the project changes', async () => {
+  const r = await rig();
+  const assets = ['courtyard1', 'courtyard2', 'courtyard3'].map((key) => ({
+    id: 'a_' + key,
+    name: 'Courtyard',
+    file: 'static/assets/' + key + '.png',
+    kind: 'image',
+    mime: 'image/png',
+    bytes: 200,
+    width: 100,
+    height: 60,
+    hash: key,
+    createdAt: '2026-01-01T00:00:00Z'
+  }));
+  await byHand(r, ...assets.map((asset) => ({ type: 'asset.add', asset })));
+  const page = async (offset: number) =>
+    (await r.call('studio_read', { operation: 'search_assets', input: { query: 'Courtyard', limit: 2, offset } })).body;
+  const one = await page(0);
+  expect(one).toMatchObject({ nextOffset: 2, assets: [{ assetId: assets[0].id }, { assetId: assets[1].id }] });
+  expect(one.note).not.toMatch(/contents are not available/);
+  const two = await page(Number(one.nextOffset));
+  expect(two.assets).toEqual([expect.objectContaining({ assetId: assets[2].id })]);
+  expect(two.nextOffset).toBeUndefined();
+  const read = (input: object) => r.call('studio_read', { operation: 'view_asset', input });
+  const copy = { data: Buffer.from('thumbnail'), mime: 'image/png' as const, width: 100, height: 60 };
+  const worker = vi.fn(async () => ({ ok: true as const, copy }));
+  r.studio.imageCopy = worker;
+  for (const bad of [{ assetId: 'missing' }, { assetId: assets[0].file }, { assetId: assets[1].id, file: 'other.png' }])
+    expect((await read(bad)).isError).toBe(true);
+  expect(worker).not.toHaveBeenCalled();
+  const good = await read({ assetId: assets[1].id });
+  expect(good).toMatchObject({
+    body: { assetId: assets[1].id, revision: r.session.revision },
+    images: [{ image: { mediaType: 'image/png', data: copy.data.toString('base64') } }]
+  });
+  expect(JSON.stringify(good)).not.toContain('static/assets/');
+  r.studio.imageCopy = async () => {
+    r.settings.opening = 'another';
+    return { ok: true, copy };
+  };
+  const lost = await read({ assetId: assets[1].id });
+  expect(lost.isError).toBe(true);
+  expect(lost.images).toBeUndefined();
+});
+
+it('asks about a used image before a batch removes its placements and library record', async () => {
+  const r = await rig();
+  const { home, node } = hero(r);
+  const target = { owner: { kind: 'page', id: home.id }, nodeId: node.id, prop: 'image' };
+  const asset = {
+    id: 'a_archive01',
+    name: 'Courtyard',
+    file: 'static/assets/courtyard-archive01.png',
+    mime: 'image/png',
+    bytes: 1000,
+    width: 1200,
+    height: 800,
+    hash: 'a_archive01',
+    kind: 'image',
+    createdAt: '2026-01-01T00:00:00Z'
+  };
+  await byHand(r, { type: 'asset.add', asset }, { type: 'instance.setProp', ...target, value: { assetId: asset.id, alt: 'Courtyard' } });
+  const changes = [
+    { operation: 'instance.setProp', input: { ...target, value: { assetId: null, alt: '' } } },
+    { operation: 'asset.remove', input: { assetId: asset.id } }
+  ];
+  const before = r.session.state;
+  const refused = await r.call('studio_edit', { changes });
+  expect(r.asked[0]?.question).toContain('Courtyard');
+  expect(refused.isError).toBe(true);
+  expect(r.session.state).toEqual(before);
+  r.author.answer = () => 'Delete it and remove its uses';
+  const applied = await r.call('studio_edit', { changes });
+  expect(applied.body.status, JSON.stringify(applied.body)).toBe('applied');
+  expect(r.session.state.assets.assets[asset.id]).toBeUndefined();
+  await r.session.undo();
+  expect(r.session.state.assets.assets[asset.id]).toEqual(asset);
+});
+
+it('checks onlyPages against translation links added while a preview was open', async () => {
+  const r = await rig();
+  await byHand(r, { type: 'site.update', language: 'en' });
+  const [home, other] = Object.values(r.session.state.pages);
+  const changes = [{ operation: 'page.update', input: { pageId: home.id, noindex: true } }];
+  const { body } = await r.call('studio_edit', { mode: 'preview', changes, onlyPages: [home.id] });
+  expect(body.status).toBe('proposed');
+  await byHand(r, { type: 'page.update', pageId: home.id, language: 'fr', linkTranslationTo: other.id });
+  const revision = r.session.revision;
+  const done = await finish(r, body.proposal as string);
+  expect(done).toMatchObject({ isError: true, body: { changed: false, message: expect.stringContaining(other.id) } });
+  expect(r.session.revision).toBe(revision);
+});
+
+it('Stop dismisses the question for a held change as well as rolling back the run', async () => {
+  const r = await rig();
+  r.settings.developerMode = true;
+  let stop!: () => void;
+  r.studio.hold = (id, cancel) => {
+    if (id) stop = cancel!;
+  };
+  let dismissed = false;
+  r.author.answer = (_q, signal) => {
+    stop();
+    dismissed = signal.aborted;
+    return null;
+  };
+  const reply = await r.call('studio_edit', {
+    changes: [{ operation: 'site.update', input: { headCode: '<meta name="trial" content="1">' } }]
+  });
+  expect(dismissed).toBe(true);
+  expect(reply.body.message).toMatch(/canceled/);
+  expect(r.session.activeRun).toBeNull();
+  expect(r.session.state.site.headCode).toBeUndefined();
+});
+
+it('shows and measures the same palette, including one enabled only in the proposed design', async () => {
+  const r = await rig();
+  const { home, node } = hero(r);
+  const input = { pageId: home.id, scheme: 'dark', widths: [390] };
+  const shot = vi.spyOn(r.studio, 'shoot');
+  const inspect = vi.spyOn(r.studio, 'inspectPage');
+  expect((await r.call('studio_look', input)).isError).toBe(true);
+  const styles = {
+    operation: 'inspect_styles',
+    input: { target: { pageId: home.id, nodeId: node.id }, scheme: 'dark', properties: ['color'] }
+  };
+  expect((await r.call('studio_read', styles)).isError).toBe(true);
+  expect(shot).not.toHaveBeenCalled();
+  const proposal = await propose(r, { operation: 'token.setColorScheme', input: { mode: 'system' } });
+  expect((await r.call('studio_read', { ...styles, proposal })).body.scheme).toBe('dark');
+  const result = await r.call('studio_look', { ...input, proposal, compare: true });
+  expect(result.body, JSON.stringify(result.body)).toMatchObject({ views: [{ width: 390, scheme: 'dark' }] });
+  expect(shot.mock.calls.map((args) => args[3])).toEqual(['dark', 'dark']);
+  expect(inspect.mock.calls[0][0]).toMatchObject({ width: 390, scheme: 'dark' });
+  expect(r.session.state.tokens.colorSchemeMode).toBeUndefined();
+});
+
+it('reuses each isolated page for every picture and measurement, and releases both even on interruption', async () => {
+  const r = await rig();
+  const proposal = await propose(r, styled(r));
+  const prepare = vi.spyOn(r.studio, 'preparePage');
+  const release = vi.spyOn(r.studio, 'releasePage');
+  const shot = vi.spyOn(r.studio, 'shoot');
+  const inspected: Array<string | null> = [];
+  r.studio.inspectPage = async (_req, _signal, target) => {
+    inspected.push(target.pageUrl('/'));
+    return { issues: [], preview: { text: 'x'.repeat(25000) } };
+  };
+  const input = { pageId: hero(r).home.id, proposal, compare: true, widths: [767, 768, 1024, 1440] };
+  const result = await r.call('studio_look', input);
+  expect(prepare).toHaveBeenCalledTimes(2);
+  expect(release).toHaveBeenCalledTimes(2);
+  expect(shot).toHaveBeenCalledTimes(8);
+  expect(inspected).toEqual(Array(4).fill(shot.mock.calls[0][0]));
+  expect(result.body.views).toMatchObject(['phone', 'tablet', 'desktop', 'wide'].map((viewport) => ({ viewport })));
+  expect(JSON.stringify(result.body)).not.toContain('xxxxx');
+  const stop = new AbortController();
+  r.studio.shoot = async () => {
+    stop.abort();
+    throw new Error('Capture interrupted.');
+  };
+  expect((await r.call('studio_look', input, stop.signal)).isError).toBe(true);
+  expect(release).toHaveBeenCalledTimes(prepare.mock.calls.length);
+});
+
+it('records raw collection and entry batches as agent work, with one Undo and no editor impersonation', async () => {
+  const r = await rig();
+  const changes = [
+    { operation: 'collection.create', input: { collectionId: 'news', name: 'News', kind: 'editorial' } },
+    { operation: 'entry.create', input: { collectionId: 'news', title: 'Open day' } }
+  ];
+  const reply = await r.call('studio_edit', { changes, label: 'Add the open day' });
+  expect(reply.body, JSON.stringify(reply.body)).toMatchObject({ status: 'applied', undo: { steps: 1 } });
+  expect(Object.keys(r.session.state.collections.news.entries)).toHaveLength(1);
+  expect(r.session.historyInfo().entries.at(-1)).toMatchObject({ source: 'ai', label: 'Add the open day' });
+  expect(r.requests.map((q) => q.channel)).not.toContain('project:apply');
+  await r.session.undo();
+  expect(r.session.state.collections.news).toBeUndefined();
+});
+
+it('keeps a collection grant to its checked input and rechecks the source when a proposal lands', async () => {
+  const r = await rig();
+  const collectionId = 'news';
+  const operation = 'entry.create';
+  const input = { collectionId, title: 'Open day' };
+  const ops: EditOperation[] = [{ type: operation, ...input }];
+  const grant = { kind: 'gateway' as const, operations: ops };
+  expect(collectionGrantRefusal(ops, grant)).toBeNull();
+  expect(collectionGrantRefusal([...ops, ...ops], grant)).toMatch(/changed/);
+  expect(collectionGrantRefusal([{ type: operation, ...input, title: 'Other' }], grant)).toMatch(/changed/);
+  for (const bad of [
+    { type: 'site.update', name: 'Other' },
+    { type: 'collection.update', collectionId, sourceId: null },
+    { type: 'collection.update', collectionId, bringLinksHome: true },
+    { type: operation, ...input, imported: {} }
+  ]) {
+    const operations = [bad] as EditOperation[];
+    expect(collectionGrantRefusal(operations, { kind: 'gateway', operations })).toBeTruthy();
+  }
+  await byHand(r, { type: 'collection.create', collectionId, name: 'News', kind: 'editorial' });
+  const proposal = await propose(r, { operation, input });
+  await byHand(r, { type: 'source.upsert', sourceId: 'feed', name: 'Feed', adapter: 'fixture', collectionId, config: {} });
+  const sync = await r.session.apply(
+    { operations: [{ type: 'entry.reorder', collectionId, entryIds: [] }] },
+    { label: 'Sync', source: 'system', history: false, sourceSync: { sourceId: 'feed', collectionId, provenance: {} } }
+  );
+  expect(sync.error).toBeUndefined();
+  const synced = r.session.state;
+  expect(collectionGrantRefusal(ops, grant, synced.collections)).toMatch(/synced/);
+  expect((await finish(r, proposal)).body.message).toMatch(/synced/);
+  expect(r.session.state).toBe(synced);
+  expect(Object.keys(synced.collections.news.entries)).toHaveLength(0);
+});
+
+it('keeps an uncertain change under its retry key even if rolling it back throws', async () => {
+  const r = await rig();
+  r.settings.developerMode = true;
+  r.author.answer = (q) => q.choices[1];
+  const edit = {
+    revision: r.session.revision,
+    key: 'disk-error',
+    changes: [{ operation: 'site.update', input: { headCode: '<meta name="trial" content="1">' } }]
+  };
+  r.session.completeRun = async () => {
+    throw new Error('Could not finish.');
+  };
+  const abort = r.session.abortRun.bind(r.session);
+  r.session.abortRun = async () => {
+    await abort();
+    throw new Error('Could not verify rollback.');
+  };
+  const reply = await r.call('studio_edit', edit);
+  expect(reply).toMatchObject({ isError: true, body: { changed: 'unknown' } });
+  expect((await r.call('studio_edit', edit)).body).toMatchObject({ changed: 'unknown', repeated: true });
+  expect(r.asked).toHaveLength(1);
 });

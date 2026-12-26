@@ -67,7 +67,9 @@ async function agent(name = 'Test agent') {
   const call = async (tool: string, args: Record<string, unknown> = {}, opts?: { signal: AbortSignal }) => {
     const r = await client.callTool({ name: tool, arguments: args }, undefined, opts);
     const content = r.content as Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
-    return { body: JSON.parse(content[0].text!) as Record<string, unknown>, content, isError: r.isError };
+    const body = JSON.parse(content[0].text!) as Record<string, unknown>;
+    expect(r.structuredContent).toEqual(body);
+    return { body, content, isError: r.isError };
   };
   return { client, call, code, stdin };
 }
@@ -83,6 +85,8 @@ describe('connecting', () => {
     expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['studio_context', 'studio_edit', 'studio_look']));
     expect(tools).toHaveLength(8);
     expect(tools.find((t) => t.name === 'studio_read')!.annotations).toMatchObject({ readOnlyHint: true });
+    for (const name of ['studio_edit', 'studio_finish', 'studio_act'])
+      expect(tools.find((t) => t.name === name)!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
     expect(await a.call('studio_context')).toMatchObject({
       isError: true,
       body: { status: 'unavailable', message: expect.stringMatching(/Settings, General/) }
@@ -174,15 +178,18 @@ describe('calls', () => {
     await server.allow(true);
     const [a, b] = [await agent('A'), await agent('B')];
     const page = Object.values(r.session.state.pages)[0];
+    const { projectId, revision } = (await a.call('studio_context')).body;
     const made = await a.call('studio_edit', {
+      projectId,
+      revision,
       changes: [{ operation: 'page.update', input: { pageId: page.id, title: 'Welcome' } }],
       mode: 'preview'
     });
-    const { proposal } = made.body;
-    expect((await b.call('studio_finish', { proposal, action: 'apply' })).isError).toBe(true);
+    const { proposal, proposalVersion } = made.body;
+    expect((await b.call('studio_finish', { proposal, proposalVersion, action: 'apply' })).isError).toBe(true);
     for (const s of (server as unknown as { sockets: Set<{ destroy(): void }> }).sockets) s.destroy();
     await vi.waitFor(() => expect(server.connections()).toEqual([]));
-    expect((await a.call('studio_finish', { proposal, action: 'apply' })).body.status).toBe('applied');
+    expect((await a.call('studio_finish', { proposal, proposalVersion, action: 'apply' })).body.status).toBe('applied');
     expect(r.session.state.pages[page.id].title).toBe('Welcome');
   });
 
@@ -201,8 +208,10 @@ describe('calls', () => {
     await server.allow(true);
     const a = await agent();
     const page = Object.values(r.session.state.pages)[0];
-    const rename = (title: string) => ({ changes: [{ operation: 'page.update', input: { pageId: page.id, title } }] });
-    const first = a.call('studio_act', { operation: 'save_version', input: { name: 'v' } });
+    const { projectId, revision } = (await a.call('studio_context')).body;
+    seen.length = 0;
+    const rename = (title: string) => ({ projectId, revision, changes: [{ operation: 'page.update', input: { pageId: page.id, title } }] });
+    const first = a.call('studio_act', { projectId, operation: 'save_version', input: { name: 'v' } });
     await vi.waitFor(() => expect(r.requests).toHaveLength(1));
     const stop = new AbortController();
     const canceled = a.call('studio_edit', rename('Canceled'), { signal: stop.signal }).catch(() => 'canceled');
@@ -234,7 +243,8 @@ describe('calls', () => {
     );
     await server.allow(true);
     const a = await agent();
-    const call = a.call('studio_act', { operation: 'save_version', input: { name: 'v' } });
+    const { projectId } = (await a.call('studio_context')).body;
+    const call = a.call('studio_act', { projectId, operation: 'save_version', input: { name: 'v' } });
     await asked;
     await server.close();
     expect(await call).toMatchObject({ isError: true, body: { status: 'unknown', message: expect.stringMatching(/may or may not/) } });

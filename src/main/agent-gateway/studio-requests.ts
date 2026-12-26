@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { startersFor } from '@catalogue/starter-options';
 import type { IpcArgs, IpcChannel, IpcResult } from '@shared/ipc-contract';
 import { editSourceOf } from '@shared/image-edit';
+import { isSharedBranch } from '@shared/git-publish';
 import type { ProjectState } from '@shared/types';
 import { HANDOVER_FILE } from '@shared/handover-note';
 import type { SavedVersionInfo } from '@shared/api/history';
@@ -31,6 +32,7 @@ export interface RequestContext<C extends IpcChannel = IpcChannel> {
   opening: string;
   /** The open project as it is now. Only for an entry that needs one. */
   state: () => ProjectState;
+  revision: () => number;
   /** Its History, oldest first. */
   history: () => ReturnType<ProjectSession['historyInfo']>['entries'];
   /** Its saved versions. */
@@ -39,7 +41,7 @@ export interface RequestContext<C extends IpcChannel = IpcChannel> {
   packageReviews: Map<string, string>;
   files: ExportFiles;
   /** Call off work at a host begun under `id`. */
-  cancel: (id: string) => Promise<unknown>;
+  cancel: (id: string, target: 'host' | 'git') => Promise<unknown>;
 }
 
 export interface RequestEntry extends Entry {
@@ -79,6 +81,8 @@ const path = z
 const mode = z.enum(['static', 'full']).describe('"static": plain files. "full": with the site’s own server code.');
 const provider = z.enum(['cloudflare', 'vercel', 'netlify', 'web-server']);
 const bindingId = z.string().describe('The target’s bindingId, from publishing_status.');
+const checked = z.number().int().nonnegative().describe('The revision check_launch ran on. A site changed since is not published.');
+const stale = { ok: false, message: 'The site changed. Run check_launch again before publishing.', published: false };
 const widths = z
   .array(z.object({ label: z.string(), width: z.number() }))
   .optional()
@@ -132,12 +136,20 @@ const redacted = <T extends FileText | undefined>(file: T, code: boolean): T => 
 };
 
 /** Work at a host under an ID of its own, called off with the call for as long as the host allows. */
-const atHost = async <T>(c: Pick<RequestContext, 'signal' | 'cancel'>, work: (id: string) => Promise<T>): Promise<T> => {
+const atHost = async <T>(
+  c: Pick<RequestContext, 'signal' | 'cancel'>,
+  work: (id: string) => Promise<T>,
+  target: 'host' | 'git' = 'host'
+) => {
   const id = randomUUID();
-  const stop = () => void c.cancel(id).catch(() => undefined);
+  const stop = () => void c.cancel(id, target).catch(() => undefined);
+  c.signal.throwIfAborted();
   c.signal.addEventListener('abort', stop, { once: true });
   try {
     return await work(id);
+  } catch {
+    // Once handed off, a lost reply cannot establish that the destination stayed as it was.
+    return { ok: false, code: 'outcome-unknown', message: 'Studio lost the result. Check the destination before doing anything else.' };
   } finally {
     c.signal.removeEventListener('abort', stop);
   }
@@ -1207,12 +1219,14 @@ export const REQUESTS: RequestEntry[] = [
     schema: z
       .object({
         mode,
-        checked: z.number().int().describe('The revision check_launch ran on. A site changed since is not published.'),
+        checked,
         force: z.boolean().optional()
       })
       .strict(),
     run: async (c, i) => {
+      if (i.checked !== c.revision()) return stale;
       const found = await c.request('project:hostingBinding', i.mode);
+      if (i.checked !== c.revision()) return stale;
       if (!found.ok) return found;
       if (!found.binding)
         return {
@@ -1222,23 +1236,23 @@ export const REQUESTS: RequestEntry[] = [
         };
       const target = found.binding;
       const pages = Object.values(c.state().pages).filter((p) => !p.draft).length;
-      return (
-        (await confirmed(
-          c.answers,
-          `Publish the website to ${target.siteName} at ${target.provider}, as it is at revision ${i.checked}?`,
-          'Publish',
-          `It goes online for everyone: ${pages} published pages replace what the site shows now.`,
-          JSON.stringify(target)
-        )) ??
-        (await atHost(c, (id) =>
-          c.request('project:hostingPublish', {
-            id,
-            bindingId: target.id,
-            mode: i.mode,
-            checked: i.checked,
-            ...(i.force ? { force: true } : {})
-          })
-        ))
+      const declined = await confirmed(
+        c.answers,
+        `Publish the website to ${target.siteName} at ${target.provider}, as it is at revision ${i.checked}?`,
+        'Publish',
+        `It goes online for everyone: ${pages} published pages replace what the site shows now.`,
+        JSON.stringify(target)
+      );
+      if (declined) return declined;
+      if (i.checked !== c.revision()) return stale;
+      return atHost(c, (id) =>
+        c.request('project:hostingPublish', {
+          id,
+          bindingId: target.id,
+          mode: i.mode,
+          checked: i.checked,
+          ...(i.force ? { force: true } : {})
+        })
       );
     }
   }),
@@ -1329,27 +1343,47 @@ export const REQUESTS: RequestEntry[] = [
     id: 'push_to_git',
     title: 'Push the website to Git',
     summary:
-      'Commit the website and push it to the repository the user connected, fast-forward only. A host watching the branch then publishes it. The user is asked first.',
+      'Push the checked website to the connected branch, fast-forward only. The user is asked first to confirm the repository, branch and revision. A host watching that branch can publish it.',
     effect: 'act',
     area: 'publish',
-    channels: ['project:gitRemotePublish', 'project:gitRemoteStatus'],
+    channels: ['project:gitRemotePublish', 'project:gitRemoteStatus', 'project:gitRemoteCheck'],
     keywords: 'github commit deploy repository',
-    schema: none,
-    run: async (c) => {
-      const r = (await c.request('project:gitRemoteStatus')) as {
-        ok: boolean;
-        remote?: { bindingId: string; url: string; branch: string } | null;
-      };
+    related: ['check_launch', 'publishing_status', 'check_git_remote'],
+    schema: z.object({ checked }).strict(),
+    run: async (c, i) => {
+      if (i.checked !== c.revision()) return stale;
+      const r = await c.request('project:gitRemoteStatus');
       if (!r.ok) return r;
       if (!r.remote) return { ok: false, message: 'No Git repository is connected. The user connects one in Studio, under Publish.' };
-      const { bindingId: id, url, branch } = r.remote;
-      return (
-        (await confirmed(
-          c.answers,
-          `Push the website to ${branch} at ${url}?`,
-          'Push',
-          'Everyone who can read the repository sees it, and a host watching the branch publishes it.'
-        )) ?? (await c.request('project:gitRemotePublish', { bindingId: id, opening: c.opening }))
+      const { bindingId, url, branch } = r.remote;
+      const host = await c.request('project:gitRemoteCheck', bindingId);
+      if (!host.ok) return host;
+      if (host.relation === 'diverged')
+        return { ok: false, message: 'The branch has diverged. Ask the author to review it in Studio before pushing.' };
+      if (i.checked !== c.revision()) return stale;
+      const shared = !!host.tip && isSharedBranch(branch);
+      const declined = await confirmed(
+        c.answers,
+        `Push revision ${i.checked} to ${branch} at ${url}?`,
+        'Push',
+        (shared ? `This is a shared branch with existing commits. ` : '') +
+          'Everyone who can read the repository sees the website. A host watching the branch may publish it.',
+        JSON.stringify([bindingId, host.tip])
+      );
+      if (declined) return declined;
+      if (i.checked !== c.revision()) return stale;
+      return atHost(
+        c,
+        (id) =>
+          c.request('project:gitRemotePublish', {
+            id,
+            checked: i.checked,
+            opening: c.opening,
+            bindingId,
+            expectedTip: host.tip,
+            ...(shared ? { sharedBranchConfirmed: true as const } : {})
+          }),
+        'git'
       );
     }
   })

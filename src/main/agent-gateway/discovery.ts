@@ -44,7 +44,9 @@ const SAME: readonly (readonly string[])[] = [
   ['import', 'upload', 'bring', 'wordpress'],
   ['theme', 'themes', 'template', 'templates'],
   ['redirect', 'redirects', 'moved', '301'],
-  ['footer', 'header', 'shell', 'shared'],
+  ['header', 'masthead', 'topbar'],
+  ['footer', 'copyright'],
+  ['shell', 'shared'],
   ['animation', 'animate', 'motion', 'hover', 'transition'],
   ['help', 'docs', 'documentation', 'guide', 'how'],
   ['speed', 'performance', 'fast', 'slow'],
@@ -96,11 +98,21 @@ export interface Found {
   summary: string;
   effect: Effect;
   area: Area;
+  previewable?: boolean;
+  developerModeRequired?: true;
 }
 
 const SUMMARY_CHARS = 220;
 const short = (s: string) => (s.length <= SUMMARY_CHARS ? s : `${s.slice(0, SUMMARY_CHARS).replace(/\s+\S*$/, '')}…`);
-export const found = (e: Entry): Found => ({ id: e.id, title: e.title, summary: short(e.summary), effect: e.effect, area: e.area });
+export const found = (e: Entry): Found => ({
+  id: e.id,
+  title: e.title,
+  summary: short(e.summary),
+  effect: e.effect,
+  area: e.area,
+  ...(e.effect === 'edit' ? { previewable: !e.liveOnly } : {}),
+  ...(e.code ? { developerModeRequired: true as const } : {})
+});
 
 export class Discovery {
   private readonly index: Indexed[];
@@ -121,14 +133,17 @@ export class Discovery {
     for (const [w, n] of held) this.weight.set(w, Math.log(1 + entries.length / n));
   }
 
-  search(query: string, opts: { effect?: Effect; area?: Area; limit?: number } = {}): Found[] {
+  search(query: string, opts: { effect?: Effect; area?: Area; limit?: number; offset?: number } = {}): Found[] {
     const wanted = this.index.filter(
       ({ entry }) => (!opts.effect || entry.effect === opts.effect) && (!opts.area || entry.area === opts.area)
     );
-    const limit = opts.limit ?? 8;
+    const start = opts.offset ?? 0;
+    const end = start + (opts.limit ?? 8);
     const exact = query.trim().toLowerCase();
     const words = terms(query);
-    if (!words.size) return exact ? [] : wanted.slice(0, limit).map((i) => found(i.entry));
+    if (!words.size) return exact ? [] : wanted.slice(start, end).map((i) => found(i.entry));
+    // A request to change a thing should find the edit ahead of reads that also mention it.
+    const changing = ['change', 'create', 'remove', 'move', 'duplicate'].includes([...words][0]);
     const scored = wanted.map((i) => {
       let score = i.entry.id.toLowerCase() === exact ? 100 : 0;
       let hit = 0;
@@ -141,12 +156,13 @@ export class Discovery {
       score *= 0.5 + hit / words.size;
       // The checked tools do whole jobs: a raw operation of the same words comes after them.
       if (i.entry.kind === 'operation') score *= 0.65;
+      if (changing && i.entry.effect === 'read') score *= 0.6;
       return { entry: i.entry, score };
     });
     return scored
       .filter((s) => s.score > 0)
       .sort((a, b) => b.score - a.score || (a.entry.id < b.entry.id ? -1 : 1))
-      .slice(0, limit)
+      .slice(start, end)
       .map((s) => found(s.entry));
   }
 }

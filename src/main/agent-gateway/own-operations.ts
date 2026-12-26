@@ -1,5 +1,10 @@
 /** The catalogue's own operations: what neither the assistant's tools nor the editor's requests answer whole. */
 import { z } from 'zod';
+import { TARGET } from './surface';
+import { libraryImage } from '@agent/asset-tools';
+import { TOOL_ARGS } from '@agent/tool-args';
+import { selectionOf } from './agent-tools';
+import { selectedNow } from './targets';
 import type { Entry } from './catalogue';
 import type { Gateway, Reply } from './gateway';
 import type { Studio } from './studio';
@@ -37,6 +42,41 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
     anywhere: true,
     schema: z.object({ job: z.string() }).strict(),
     run: (c, i) => c.gateway.job(i.job)
+  }),
+  own({
+    id: 'view_asset',
+    title: 'See a library image',
+    summary:
+      'Look at a picture by assetId before placing it or writing alt text. Returns a small preview stripped of file metadata, with transparency preserved. Animated images show their first frame.',
+    area: 'media',
+    effect: 'read',
+    keywords: ['image', 'picture', 'photo', 'thumbnail', 'logo', 'preview', 'alt', 'describe'],
+    related: ['search_assets', 'set_content', 'asset.update'],
+    schema: z.object({ assetId: z.string().min(1) }).strict(),
+    run: async (c, { assetId }) => {
+      const { session } = c.open();
+      const { state, revision } = session;
+      const asset = libraryImage(state, assetId);
+      const no = (message: string) => ({ body: { status: 'refused', message }, isError: true });
+      if (!asset) return no('No such image in this project. Use search_assets and give the assetId of an image.');
+      const { signal } = c.ctx;
+      const result = await c.studio.imageCopy(session.dir, asset, signal);
+      signal.throwIfAborted();
+      const current = libraryImage(c.open().session.state, assetId);
+      if (!current || current.hash !== asset.hash || current.file !== asset.file || (!result.ok && result.changed))
+        return no('The picture changed while Studio was reading it. Check Assets and read it again.');
+      if (!result.ok) return no('Studio could not make a preview. Check the image file in Assets.');
+      const { width, height, mime, data } = result.copy;
+      return {
+        body: { revision, assetId, name: asset.name, preview: { width, height, mime } },
+        images: [
+          {
+            label: asset.name || 'Library image',
+            image: { mediaType: mime, data: data.toString('base64'), bytes: data.length, width, height }
+          }
+        ]
+      };
+    }
   }),
   own({
     id: 'list_history',
@@ -94,32 +134,64 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
   own({
     id: 'show_in_editor',
     title: 'Show something in the editor',
-    summary: 'Turn the user’s editor to a page, width, color scheme or mode, so they see what you mean. Changes nothing on the site.',
+    summary:
+      'Show the author a saved page or select a target in its Inspector. Set a viewport, color scheme, mode or Component Studio preview. Changes nothing on the site.',
     effect: 'act',
     area: 'app',
-    keywords: ['open', 'page', 'navigate', 'preview', 'viewport', 'phone'],
+    keywords: [
+      'open',
+      'page',
+      'navigate',
+      'preview',
+      'viewport',
+      'phone',
+      'select',
+      'reveal',
+      'highlight',
+      'scroll',
+      'inspector',
+      'handoff'
+    ],
     related: ['studio_look'],
-    schema: z
-      .object({
-        pageId: z.string().optional(),
-        width: z.number().int().min(240).max(2560).optional(),
-        scheme: z.enum(['system', 'light', 'dark']).optional(),
-        mode: z.enum(['edit', 'preview']).optional()
+    schema: TOOL_ARGS.set_preview
+      .pick({ viewport: true, width: true, scheme: true, mode: true })
+      .extend({
+        pageId: z.string().min(1).optional().describe('A saved page. With a shared target, choose a page showing it.'),
+        target: TARGET.optional().describe(
+          'An element on a page or in its header or footer. Selects it and opens the Inspector in Edit mode.'
+        ),
+        studio: TOOL_ARGS.set_preview.shape.studio
+          .unwrap()
+          .extend({ definitionId: z.string().min(1).describe('The component currently open in Component Studio, from studio_context.') })
+          .optional()
       })
       .strict(),
-    run: async (c, i) => {
-      c.open();
-      const r = await c.studio.editor({ ...i, report: true });
-      return 'error' in r
-        ? { body: { status: 'refused', message: r.error }, isError: true }
-        : { body: { shows: r.now, changed: r.changed, refused: r.refused } };
+    run: async (c, { target, ...i }) => {
+      const { session } = c.open();
+      const no = (message: string) => ({ body: { status: 'refused', message }, isError: true });
+      if (i.width !== undefined && i.viewport) return no('Give width or viewport, not both.');
+      if (i.studio && (target || i.pageId)) return no('Choose either Component Studio or a page target.');
+      const reveal = target ? selectionOf(target) : undefined;
+      if (typeof reveal === 'string') return no(reveal);
+      const r = await c.studio.editor({ ...i, ...(reveal ? { reveal } : {}), report: true }, c.ctx.signal);
+      if ('error' in r) return no(r.error);
+      const { selection, ...shown } = r.now;
+      const selected = await selectedNow(session.state, selection);
+      if (c.ctx.opening !== c.studio.opening()) return no('The project changed while showing this page. Read studio_context again.');
+      const details = { shows: { ...shown, selected }, changed: r.changed, refused: r.refused };
+      if (!r.refused.length) return { body: details };
+      const partial = r.changed.length > 0;
+      return {
+        body: { status: partial ? 'partial' : 'refused', message: r.refused.map((f) => f.reason).join(' '), ...details },
+        isError: !partial
+      };
     }
   }),
   own({
     id: 'check_launch',
     title: 'Check the site before launch',
     summary:
-      'Run every check a launch needs on the saved site: problems, code, SEO, speed, and pages measured at phone and desktop widths. Publishes nothing. Its revision is what publish_website takes.',
+      'Check the saved project and code, audit SEO, report the last export’s speed measurements and inspect pages at phone and desktop widths. Publishes nothing. Its revision is what publish_website takes.',
     effect: 'read',
     area: 'check',
     keywords: ['launch', 'ready', 'publish', 'prepare', 'go', 'live', 'audit'],
@@ -131,14 +203,28 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
       const { session } = c.open();
       const { revision, state } = session;
       const published = Object.values(state.pages).filter((p) => !p.draft);
-      const chosen = i.pages ?? published.slice(0, 6).map((p) => p.id);
+      const chosen = [...new Set(i.pages ?? published.slice(0, 6).map((p) => p.id))];
+      const missing = chosen.filter((id) => !Object.hasOwn(state.pages, id));
+      if (missing.length)
+        return {
+          isError: true,
+          body: {
+            status: 'refused',
+            message: `Unknown page IDs: ${missing.join(', ')}. Read studio_context for the page IDs.`,
+            published: false
+          }
+        };
       const part = async (id: string, input: Record<string, unknown> = {}) => (await c.readTool(id, input)).body;
-      const [project, seo, speed] = [await part('validate_project'), await part('audit_seo'), await part('audit_performance')];
+      const [project, seo, speed] = [
+        await part('validate_project', { profile: 'project' }),
+        await part('audit_seo'),
+        await part('audit_performance')
+      ];
       const layout: Array<Record<string, unknown>> = [];
       for (const pageId of chosen)
         for (const viewport of ['phone', 'desktop']) {
           if (c.ctx.signal.aborted) break;
-          const { revision: _r, ...found } = await part('inspect_layout', { pageId, viewport });
+          const { revision: _r, projectId: _project, ...found } = await part('inspect_layout', { pageId, viewport });
           layout.push({ pageId, viewport, ...found });
         }
       const unmeasured = published.filter((p) => !chosen.includes(p.id)).map((p) => p.title);
@@ -157,6 +243,10 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
           speed,
           layout,
           notChecked: [
+            ...(speed.status === 'not_measured' || speed.stale || speed.error ? ['current speed (export_website measures it)'] : []),
+            ...(project.error ? ['project validation'] : []),
+            ...(seo.error ? ['SEO'] : []),
+            ...layout.filter((v) => v.error || v.status === 'refused').map((v) => `the ${v.viewport} layout of ${v.pageId}`),
             ...(unmeasured.length ? [`the layout of ${unmeasured.join(', ')}`] : []),
             'whether what the words say is true',
             'real devices and other browsers',

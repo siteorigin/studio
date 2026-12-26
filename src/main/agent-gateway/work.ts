@@ -24,8 +24,11 @@ import { newWebRoom } from '@agent/web-page-tool';
 import { withoutFragment } from '@agent/editor-nav';
 import type { SelectionTarget } from '@agent/selection';
 import type { ToolImage } from '@agent/types';
+import { confirmAssetRemovals } from '@agent/asset-removal';
+import { confirmControlClearing } from '@agent/control-clearing';
 import { altUnchecked } from '@shared/asset-alt';
-import type { InspectLayoutOptions } from '@shared/api';
+import { inspectProposal } from './preview';
+import { targetHost } from './targets';
 import { TYPED_YES } from '@shared/api';
 import type { EditOperation, ToolError } from '@shared/ops';
 import type { ProjectState } from '@shared/types';
@@ -38,7 +41,7 @@ import type { Studio } from './studio';
 /** One step of a change, ready to run: a checked tool's call, or raw operations sent together. */
 export type Step =
   | { kind: 'tool'; id: string; tool: string; input: Record<string, unknown>; target?: SelectionTarget }
-  | { kind: 'operations'; id: string; operations: EditOperation[] };
+  | { kind: 'operations'; id: string; operations: EditOperation[]; collection?: boolean };
 
 export interface StepResult {
   ok: boolean;
@@ -157,7 +160,8 @@ export class Proposal {
   readonly session: ProjectSession;
   readonly base: ProjectState;
   readonly baseRevision: number;
-  readonly createdAt = Date.now();
+  version = 1;
+  onlyPages?: string[];
   state: ProjectState;
   /** Counts on from the project's own, so a read of the proposal and one of the project are never taken for each other. */
   revision: number;
@@ -181,10 +185,11 @@ export class Proposal {
     return this.state !== this.base;
   }
 
-  /** Where it stands, to go back to when a later step fails. */
-  mark(): () => void {
-    const { state, revision, operations, results, batches, label } = this;
-    return () => Object.assign(this, { state, revision, operations, results, batches, label });
+  /** Steps replace the state and arrays. Readers keep seeing the reviewed version until the entire addition succeeds. */
+  extend(): Proposal {
+    return Object.assign(new Proposal(this.session, this.opening, this.base, this.baseRevision, this.macros), this, {
+      version: this.version + 1
+    });
   }
 }
 
@@ -192,7 +197,7 @@ export class Proposal {
 const READS = 'agent-read';
 
 /** The parts of a host that are the same wherever the change is made. */
-function sharedHost(ctx: CallContext, session: ProjectSession, target?: SelectionTarget) {
+function sharedHost(ctx: CallContext, session: ProjectSession) {
   const { studio, signal, answers } = ctx;
   const run = studio.runHost(session);
   const web = newWebRoom(200_000);
@@ -211,6 +216,7 @@ function sharedHost(ctx: CallContext, session: ProjectSession, target?: Selectio
     run,
     host: {
       signal,
+      isolatedLayouts: true,
       developerMode: () => ctx.code,
       siteWide: () => true,
       tasksReadable: () => true,
@@ -220,7 +226,6 @@ function sharedHost(ctx: CallContext, session: ProjectSession, target?: Selectio
       taskWrite: () => ({ actions: TASK_ACTIONS, queueAdds: true }),
       ask: (question, choices) => answers.ask(question, choices),
       confirm: (question, choices, detail) => answers.ask(question, choices, detail),
-      ...(target ? { selection: () => target } : {}),
       ...(run.fileDiagnostics ? { fileDiagnostics: () => run.fileDiagnostics!() } : {}),
       ...(run.keptSampleContacts ? { keptSampleContacts: () => run.keptSampleContacts!() } : {}),
       performance: () => run.performance?.() ?? null,
@@ -245,7 +250,7 @@ function sharedHost(ctx: CallContext, session: ProjectSession, target?: Selectio
 /** The host `step` of a change to `p` runs against: the copy alone, whatever it does. */
 export function proposalHost(ctx: CallContext, p: Proposal, step?: Step): ToolHost {
   const { studio, signal, answers } = ctx;
-  const { run, host } = sharedHost(ctx, p.session, step?.kind === 'tool' ? step.target : undefined);
+  const { run, host } = sharedHost(ctx, p.session);
   return {
     ...host,
     macros: p.macros,
@@ -256,7 +261,7 @@ export function proposalHost(ctx: CallContext, p: Proposal, step?: Step): ToolHo
     diagnostics: () => p.session.documentDiagnostics(p.state),
     compileAll: () => studio.compile(p.session, p.state),
     inspectLayout: (pageId, width, opts) =>
-      p.changed ? inspectProposal(ctx, p, pageId, width, opts) : run.inspectLayout(pageId, width, opts ?? {}),
+      p.changed || pageId.startsWith('en_') ? inspectProposal(ctx, p, pageId, width, opts) : run.inspectLayout(pageId, width, opts ?? {}),
     // Files are brought in only for a change that lands: it is made on the project itself, which can put them back.
     addLibraryFont: async () => answers.needLive('it adds a font’s files to the project'),
     fontsourceFamilies: async () => answers.needLive('it looks a font up to add its files to the project'),
@@ -289,48 +294,29 @@ export function proposalHost(ctx: CallContext, p: Proposal, step?: Step): ToolHo
   };
 }
 
-/** The page as the proposal has it, laid out and measured on a page of its own: neither the project nor the canvas moves. */
-async function inspectProposal(ctx: CallContext, p: Proposal, pageId: string, width: number, opts: InspectLayoutOptions = {}) {
-  return onProposalPage(ctx, p.state, p.opening, pageId, (path) =>
-    ctx.studio.inspectPage({ requestId: randomUUID(), pageId, width, ...opts }, ctx.signal, {
-      state: () => p.state,
-      pageUrl: () => (ctx.studio.previewUrl() ? `${ctx.studio.previewUrl()}${path}` : null)
-    })
-  );
-}
-
-/** `use` with the address of `pageId` as `state` has it, which goes again once it is done. */
-export async function onProposalPage<T>(
-  { studio }: Pick<CallContext, 'studio'>,
-  state: ProjectState,
-  opening: string,
-  pageId: string,
-  use: (path: string) => Promise<T>
-): Promise<T | { error: string }> {
-  if (!Object.hasOwn(state.pages, pageId))
-    return { error: 'Only a site’s own pages can be shown from a proposal. Apply it to see its posts and archives.' };
-  const made = await studio.preparePage(state, pageId, opening);
-  if (!made.ok) return { error: made.message };
-  try {
-    return await use(made.path);
-  } finally {
-    await studio.releasePage(made.key).catch(() => undefined);
-  }
-}
-
 /** Run one step against `host`. */
 export async function runStep(host: ToolHost, step: Step): Promise<StepResult> {
   if (step.kind === 'operations') {
+    // Raw operations need the same decisions as the assistant's batch, including uses removed earlier in this edit.
+    const stopped =
+      (await confirmAssetRemovals(step.operations, host.state(), host, host.revision())) ??
+      (await confirmControlClearing(step.operations, host.state(), host, host.revision()));
+    if (stopped) return { ok: false, content: stopped.content };
     // As apply_operations has it: new words for alt text still to check stay marked so, until the author checks them.
     for (const o of step.operations)
       if (o.type === 'asset.update' && o.altSuggestion?.trim() && altUnchecked(host.state().assets.assets[o.assetId]))
         o.altSuggestionUnchecked = true;
-    const r = await host.apply(step.operations, host.revision(), labelForOps(step.operations, host.state()), randomUUID());
+    const grants: AuthorityGrants | undefined = step.collection
+      ? { collectionWrite: { kind: 'gateway', operations: step.operations } }
+      : undefined;
+    const r = await host.apply(step.operations, host.revision(), labelForOps(step.operations, host.state()), randomUUID(), grants);
     return r.ok
       ? { ok: true, content: { results: r.results ?? [], ...(r.codeWarnings ? { codeWarnings: r.codeWarnings } : {}) } }
       : { ok: false, content: { error: r.error } };
   }
-  const r = await executeTool(step.tool, JSON.stringify(step.input), host, randomUUID());
+  const at = step.target ? await targetHost(host, step.target, step.tool) : host;
+  if (typeof at === 'string') return { ok: false, content: { error: { code: 'INVALID_ARGUMENT', message: at } } };
+  const r = await executeTool(step.tool, JSON.stringify(step.input), at, randomUUID());
   const { ok: _ok, revision: _revision, ...content } = r.content;
   return { ok: r.ok, content, ...(r.image ? { image: r.image } : {}) };
 }
@@ -350,7 +336,7 @@ export interface LiveOutcome {
  * when one fails or a person has to decide something, all put back.
  */
 export async function runLive(
-  given: CallContext,
+  ctx: CallContext & { stop(): void },
   session: ProjectSession,
   steps: Step[],
   label: string,
@@ -359,9 +345,6 @@ export async function runLive(
   /** The step as it is sent, once the ones before it have moved the project to `revision`. */
   sent: (step: Step, revision: number) => Step = (step) => step
 ): Promise<{ ok: true; outcome: LiveOutcome } | { ok: false; message: string; steps: StepResult[]; restored: boolean }> {
-  // The author's Stop ends it as its caller's going away does.
-  const halt = new AbortController();
-  const ctx = { ...given, signal: AbortSignal.any([given.signal, halt.signal]) };
   const { studio, signal, answers } = ctx;
   const runId = `agent_${randomUUID()}`;
   const operations: EditOperation[] = [];
@@ -370,8 +353,13 @@ export async function runLive(
   /** The step being made. */
   let running: Step | undefined;
   const undo = async () => {
-    const r = await session.abortRun();
-    return r.restored && !r.conflict;
+    try {
+      const r = await session.abortRun();
+      return r.restored && !r.conflict;
+    } catch {
+      // A disk error during rollback leaves the outcome uncertain. Never promise a retry is safe.
+      return false;
+    }
   };
   let settled = false;
   let held = false;
@@ -382,15 +370,16 @@ export async function runLive(
       return { ok: false, message: busy, steps: [], restored: true };
     }
     held = true;
-    studio.hold(runId, () => halt.abort());
+    studio.hold(runId, ctx.stop);
     // Only now can nobody else change it.
     const base = session.state;
-    const early = signal.aborted
-      ? 'The call was canceled.'
-      : session.revision === at
-        ? null
-        : `The project moved from revision ${at} to ${session.revision}. Read what you are changing again.`;
     ctx.code = await studio.developerMode();
+    const early =
+      signal.aborted || studio.opening() !== ctx.opening
+        ? 'The call was canceled.'
+        : session.revision === at
+          ? null
+          : `The project moved from revision ${at} to ${session.revision}. Read what you are changing again.`;
     if (early) {
       settled = true;
       return { ok: false, message: early, steps: [], restored: await undo() };
@@ -493,7 +482,7 @@ export async function runLive(
     };
     for (const next of steps) {
       const step = (running = sent(next, session.revision));
-      const r = await runStep(step.kind === 'tool' && step.target ? { ...live, selection: () => step.target! } : live, step);
+      const r = await runStep(live, step);
       done.push(r);
       if (answers.stopped) throw answers.stopped;
       if (!r.ok || signal.aborted) {

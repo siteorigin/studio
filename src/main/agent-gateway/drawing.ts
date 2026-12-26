@@ -1,0 +1,127 @@
+/** A layout drawing from the painted boxes. Only numbers and our own shapes go into the SVG. */
+import { resolveLayoutTargets, targetRef, type LayoutTarget } from '@agent/layout-targets';
+import { inspectionRef, refLabel } from '@shared/model';
+import type { ProjectState } from '@shared/types';
+import type { Box, Block } from '../capture-area';
+
+export type Legend = Array<{ number: number; label: string; target: LayoutTarget }>;
+
+const intersects = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+const round = (n: number) => Math.round(n * 10) / 10;
+
+function shape({ kind, box }: Block): string {
+  const { x, y, width: w, height: h } = box;
+  const r = Math.min(8, w / 5, h / 5);
+  const rect = (fill: string, stroke: string, radius = r) =>
+    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${radius}" fill="${fill}" stroke="${stroke}"/>`;
+  switch (kind) {
+    case 'section':
+      return rect('#f2f6fc', '#acc1dc', 2);
+    case 'group':
+      return rect('none', '#c1cfdf');
+    case 'media':
+      return rect('#dce9f6', '#94aecb') + `<path d="M${x} ${y}l${w} ${h}m0 -${h}l-${w} ${h}" stroke="#a4bdd5" fill="none"/>`;
+    case 'control':
+      return rect('#a0ddd5', '#238a80');
+    case 'heading':
+    case 'text': {
+      const bold = kind === 'heading';
+      const height = round(h * (bold ? 0.62 : 0.48));
+      return `<rect x="${x}" y="${round(y + (h - height) / 2)}" width="${w}" height="${height}" rx="${Math.min(3, height / 2)}" fill="${bold ? '#304764' : '#90a4ba'}"/>`;
+    }
+  }
+}
+
+/** One number for the same address in all widths and both revisions. Never guess a target for unmarked content. */
+export function draw(
+  state: ProjectState,
+  pageId: string,
+  blocks: Block[],
+  bounds: Box,
+  width: number,
+  height: number,
+  legend: Legend,
+  labels: boolean
+) {
+  const { x, y } = bounds;
+  const svg = (shapes: string) =>
+    Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${x} ${y} ${bounds.width} ${bounds.height}" preserveAspectRatio="none">${shapes}</svg>`
+    );
+  const visible = blocks.filter((b) => intersects(b.box, bounds));
+  const ink = visible.filter(({ kind }) => kind === 'text' || kind === 'heading' || kind === 'control').map((b) => b.box);
+  const badges: Box[] = [];
+  const numbers: number[] = [];
+  const marks: string[] = [];
+  let omitted = 0;
+  const scale = bounds.width / width;
+  const side = 20 * scale;
+  const gap = 2 * scale;
+  const seen = new Set<string>();
+  for (const b of visible) {
+    if (!labels) break;
+    if (!b.desc) continue;
+    const ref = inspectionRef(state, b.desc);
+    if (!ref || ref.match || (b.desc.part && ref.partId !== b.desc.part)) continue;
+    const target = targetRef(ref);
+    const key = JSON.stringify(target);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const known = legend.find((entry) => JSON.stringify(entry.target) === key);
+    if (!known && (legend.length >= 32 || JSON.stringify(legend).length + key.length > 5600)) {
+      omitted++;
+      continue;
+    }
+    const found = resolveLayoutTargets(state, pageId, [target]);
+    if (!found.ok) continue;
+    const left = Math.max(x, b.box.x);
+    const top = Math.max(y, b.box.y);
+    const right = Math.min(x + bounds.width, b.box.x + b.box.width);
+    const bottom = Math.min(y + bounds.height, b.box.y + b.box.height);
+    // Prefer the nearest empty margin for a short label or price. Never cover words just to keep
+    // the badge inside the box. An anchor in a corner works for larger groups.
+    const outside = [
+      [left - side - gap, top],
+      [left, top - side - gap],
+      [right + gap, top],
+      [left, bottom + gap]
+    ];
+    const inside = [
+      [left, top],
+      [right - side, top],
+      [left + side + gap, top],
+      [left, bottom - side],
+      [right - side, bottom - side]
+    ];
+    const small = bottom - top < side * 3;
+    const candidates = (small ? [...outside, ...inside] : [...inside, ...outside])
+      .map(([bx, by]) => ({ x: bx, y: by, width: side, height: side }))
+      .filter(
+        (r) =>
+          r.x >= x &&
+          r.y >= y &&
+          r.x + side <= x + bounds.width &&
+          r.y + side <= y + bounds.height &&
+          !badges.some((other) => intersects(other, r))
+      );
+    const badge = candidates.find((r) => !ink.some((other) => intersects(other, r))) ?? candidates[0];
+    if (!badge) {
+      omitted++;
+      continue;
+    }
+    badges.push(badge);
+    const number = known?.number ?? legend.length + 1;
+    if (!known) legend.push({ number, label: refLabel(state, found.targets[0]).slice(0, 70), target });
+    numbers.push(number);
+    marks.push(
+      `<g transform="translate(${badge.x} ${badge.y}) scale(${scale})"><rect x="0.75" y="0.75" width="18.5" height="18.5" rx="6" stroke="#fff" stroke-width="1.5" fill="#3d36bd"/><text x="10" y="14" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="bold" fill="white">${number}</text></g>`
+    );
+  }
+  return {
+    wireframe: () =>
+      svg(`<rect x="${x}" y="${y}" width="${bounds.width}" height="${bounds.height}" fill="#fff"/>` + visible.map(shape).join('')),
+    overlay: svg(marks.join('')),
+    numbers,
+    omitted
+  };
+}

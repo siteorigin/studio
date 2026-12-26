@@ -4,6 +4,7 @@
  * here or left out with a reason.
  */
 import { z } from 'zod';
+import { PROJECT_DEFINITION_ID } from '@shared/component-ids';
 import { OPERATION_SCHEMAS, type EditOperation, type OperationType } from '@shared/ops';
 import { OPERATION_POLICY, type OperationDomain } from '@shared/operation-policy';
 import { CODE_OPERATIONS } from '@pipeline/developer-mode';
@@ -12,14 +13,60 @@ import type { Area, Entry } from './catalogue';
 export interface OperationEntry extends Entry {
   kind: 'operation';
   type: OperationType;
-  /**
-   * The editor's own to make (a collection's settings, an entry): made as the editor makes it, at once, never on a copy.
-   */
-  author?: true;
+  /** Group collection and entry operations under their own exact grant. */
+  collection?: true;
 }
 
 /** Fields that say the author did something themselves, which no agent says for them: the assistant doesn't take them either. */
 export const AUTHOR_ONLY: ReadonlyArray<{ type: OperationType; field: string; set: (value: unknown) => boolean; why: string }> = [
+  ...(['page.create', 'page.update'] as const).map((type) => ({
+    type,
+    field: 'liveAddress',
+    set: (v: unknown) => v !== undefined,
+    why: 'the importer records a page’s original live address. Use redirect.add for an old address.'
+  })),
+  {
+    type: 'page.update',
+    field: 'importedFrom',
+    set: (v) => v !== undefined,
+    why: 'only the importer records where a page came from.'
+  },
+  {
+    type: 'redirect.add',
+    field: 'oldUrl',
+    set: (v) => v !== undefined,
+    why: 'the importer records the original website. Give the old path in from.'
+  },
+  {
+    type: 'collection.update',
+    field: 'sourceId',
+    set: (v) => v !== undefined,
+    why: 'the author detaches a collection from its source in the editor.'
+  },
+  {
+    type: 'collection.update',
+    field: 'bringLinksHome',
+    set: (v) => v !== undefined,
+    why: 'the author decides where links go when detaching a collection.'
+  },
+  ...(['entry.create', 'entry.update'] as const).map((type) => ({
+    type,
+    field: 'imported',
+    set: (v: unknown) => v !== undefined,
+    why: 'only the importer records where an entry came from.'
+  })),
+  {
+    type: 'asset.remove',
+    field: 'fontUses',
+    set: (v) => v !== undefined,
+    why: 'the author decides how to replace a font in use, in Assets.'
+  },
+  {
+    type: 'instance.swapComponent',
+    field: 'allowDrops',
+    set: (v) => v !== undefined,
+    why: 'choose a component with room for the content, or explicitly clear the fields the user wants removed first.'
+  },
   {
     type: 'site.update',
     field: 'password',
@@ -42,9 +89,6 @@ export const AUTHOR_ONLY: ReadonlyArray<{ type: OperationType; field: string; se
 ];
 
 type Offered = readonly [title: string, keywords?: string];
-
-/** Collections and entries: an assistant's run writes them through its tools alone, so the raw ones are the editor's. */
-const AUTHOR = (type: OperationType) => type.startsWith('collection.') || type.startsWith('entry.');
 
 /** What each operation is called, or `{ out }`: why an agent isn't offered it. */
 const OPERATIONS: Record<OperationType, Offered | { out: string }> = {
@@ -201,22 +245,58 @@ export const OPERATIONS_LEFT_OUT: ReadonlyMap<string, string> = new Map(
   Object.entries(OPERATIONS).flatMap(([type, o]) => ('out' in o ? [[type, o.out] as const] : []))
 );
 
-/** The operation's fields without its type, which is the entry's ID. One whose own rules read the whole of it keeps it. */
+// Unlike a single editor gesture, an external batch can name an object and then immediately build on it.
+// Describe those choices in terms a caller can use. Keep the original field validators.
+const placeholderPrices = 'Paths of placeholder prices supplied with this write, such as "plans[0].price", for the author to check.';
+const FIELD_HELP: Partial<Record<OperationType, Record<string, string>>> = {
+  'page.create': { pageId: 'Choose a fresh ID to use this page later in the batch. Otherwise Studio assigns one.' },
+  'page.update': {
+    linksTo:
+      'When making a draft, redirect links from published pages to this published page ID. Links on drafts and in synced entries stay as they are.',
+    dropMenuItems: 'When making a draft, remove its header and footer menu items.'
+  },
+  'page.duplicate': { translation: 'Link the copy as a translation of this page in the chosen language, with its own address.' },
+  'node.insert': {
+    newNodeId: 'Choose a fresh ID to use the new node later in the batch. Otherwise Studio assigns one.',
+    startStyles:
+      'Starting styles for a basic element, by size and state. These are the styles Reset restores. Use node.setStyle for overrides.',
+    samplePrices: placeholderPrices
+  },
+  'node.duplicate': {
+    newNodeId: 'Choose a fresh ID to use the copy later in the batch. Otherwise Studio assigns one.',
+    index: 'Zero-based position of the copy among its siblings. Defaults to just after the original.'
+  },
+  'instance.setProp': { samplePrices: placeholderPrices },
+  'site.update': { adoptDetail: 'Keep the listed occurrences of the new email or phone number linked to Site details as it changes.' },
+  'shell.localize': { newNodeIds: 'Fresh IDs for the top-level copies in order, so later edits in the batch can refer to them.' },
+  'component.create': {
+    definitionId: 'Choose a fresh ID such as proj.offer-card-k3j9x to place it later in this batch. Otherwise Studio assigns one.'
+  },
+  'entry.create': { entryId: 'Choose a fresh ID to link to the entry later in this batch. Otherwise Studio assigns one.' }
+};
+
+/** The operation's fields without its type, which is the entry's ID, or fields reserved for Studio. */
 function fieldsOf(type: OperationType): z.ZodType {
   const schema = OPERATION_SCHEMAS[type] as unknown as z.ZodObject;
   const own = AUTHOR_ONLY.filter((f) => f.type === type).map((f) => [f.field, true] as const);
-  try {
-    return schema.omit({ type: true, ...Object.fromEntries(own) });
-  } catch {
-    return schema;
-  }
+  const fields = schema.omit({ type: true, ...Object.fromEntries(own) }).strict();
+  const help = FIELD_HELP[type];
+  if (!help) return fields;
+  const overrides = Object.entries(help).map(([key, description]) => {
+    const field =
+      type === 'component.create' && key === 'definitionId'
+        ? z.string().regex(PROJECT_DEFINITION_ID).optional()
+        : (fields.shape[key] as z.ZodType);
+    return [key, field.describe(description)];
+  });
+  return fields.extend(Object.fromEntries(overrides));
 }
 
 export function operationEntries(): OperationEntry[] {
   return (Object.entries(OPERATIONS) as Array<[OperationType, Offered | { out: string }]>).flatMap(([type, o]) => {
     if ('out' in o) return [];
     const [title, keywords] = o;
-    const author = AUTHOR(type);
+    const collection = type.startsWith('collection.') || type.startsWith('entry.');
     const said = (OPERATION_SCHEMAS[type] as z.ZodType).description;
     const summary = said ? (said.length > 300 ? `${title}. ${said.slice(0, said.indexOf('. ') + 1)}`.trim() : said) : `${title}.`;
     return [
@@ -231,7 +311,7 @@ export function operationEntries(): OperationEntry[] {
         area: AREA[OPERATION_POLICY[type].domain],
         schema: fieldsOf(type),
         ...(CODE_OPERATIONS.has(type) ? { code: true } : {}),
-        ...(author ? { author: true, liveOnly: true } : {}),
+        ...(collection ? { collection: true } : {}),
         ...(keywords ? { keywords: keywords.split(' ') } : {})
       } satisfies OperationEntry
     ];

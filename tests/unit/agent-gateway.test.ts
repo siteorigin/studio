@@ -34,7 +34,296 @@ const stack = (r: Rig) => {
   };
 };
 
+describe('where a change belongs', () => {
+  it('traces a saved override across the phone boundary and on a proposal without changing the original', async () => {
+    const r = await rig();
+    const { change } = stack(r);
+    const { target } = change.input;
+    const edit = await r.call('studio_edit', { changes: [change] });
+    expect(edit.body.status, JSON.stringify(edit.body)).toBe('applied');
+    const styles = async (width: number, proposal?: string) =>
+      (await r.call('studio_read', { operation: 'inspect_styles', input: { target, properties: ['columns'], width }, proposal })).body;
+    const saved = { source: 'placement', scope: 'phone', property: 'columns', value: 1 };
+    expect(await styles(767)).toMatchObject({ revision: r.session.revision, screen: 'phone', styles: { columns: { winning: [saved] } } });
+    expect(await styles(768)).toMatchObject({
+      screen: 'tablet',
+      styles: { columns: { winning: [], other: [{ ...saved, reason: 'size' }] } }
+    });
+    const preview = await r.call('studio_edit', {
+      mode: 'preview',
+      changes: [{ ...change, input: { ...change.input, styles: [{ property: 'columns', value: 2 }] } }]
+    });
+    expect(preview.body.status).toBe('proposed');
+    const proposed = await styles(390, preview.body.proposal as string);
+    expect(proposed).toMatchObject({ saved: false, proposalVersion: 1, styles: { columns: { winning: [{ ...saved, value: 2 }] } } });
+    expect(proposed).not.toHaveProperty('revision');
+    expect(await styles(390)).toMatchObject({ styles: { columns: { winning: [saved] } } });
+  });
+
+  it('resolves style tokens and tells a wide desktop which size supplied the value', async () => {
+    const r = await rig();
+    const target = stack(r).change.input.target;
+    const change = {
+      operation: 'style_element',
+      input: { target, scope: 'desktop', styles: [{ property: 'gap', value: { token: 'space.lg' } }] }
+    };
+    const preview = await r.call('studio_edit', { mode: 'preview', changes: [change] });
+    expect(preview.body.status, JSON.stringify(preview.body)).toBe('proposed');
+    const read = await r.call('studio_read', {
+      operation: 'inspect_styles',
+      input: { target, width: 1440, properties: ['gap'] },
+      proposal: preview.body.proposal
+    });
+    expect(read.body).toMatchObject({
+      screen: 'wide',
+      styles: {
+        gap: { winning: [{ source: 'placement', scope: 'desktop', value: { token: 'space.lg' }, tokenValue: expect.any(String) }] }
+      }
+    });
+    const uses = await r.call('studio_read', {
+      operation: 'find_references',
+      input: { tokenId: 'space.lg' },
+      proposal: preview.body.proposal
+    });
+    expect(uses.body.references).toContainEqual(expect.objectContaining({ kind: 'page', id: target.pageId }));
+    for (const input of [
+      { target, properties: ['noSuchStyle'] },
+      { target: { ...target, partId: 'missing' }, properties: ['columns'] },
+      { target: { ...target, itemId: 'missing' }, properties: ['columns'] }
+    ])
+      expect((await r.call('studio_read', { operation: 'inspect_styles', input })).isError).toBe(true);
+  });
+
+  it('names a linked preset underneath an element’s own rule', async () => {
+    const r = await rig();
+    const owner = { kind: 'page', id: hero(r).home.id };
+    const target = { owner, nodeId: 'n_words' };
+    const changes = [
+      { operation: 'node.insert', input: { owner, newNodeId: target.nodeId, primitive: 'paragraph', text: 'Welcome' } },
+      { operation: 'stylePreset.create', input: { presetId: 'sp_cardcard', name: 'Card', styles: { color: '#112233' } } },
+      { operation: 'node.setStylePresets', input: { ...target, presetIds: ['sp_cardcard'] } },
+      { operation: 'node.setStyle', input: { ...target, scope: 'phone', property: 'color', value: '#445566' } }
+    ];
+    const preview = await r.call('studio_edit', { mode: 'preview', changes });
+    expect(preview.body.status, JSON.stringify(preview.body)).toBe('proposed');
+    const { body } = await r.call('studio_read', {
+      operation: 'inspect_styles',
+      proposal: preview.body.proposal,
+      input: { target, width: 390, properties: ['color'] }
+    });
+    expect(body.styles).toMatchObject({
+      color: { winning: [{ source: 'node', value: '#445566' }], other: [{ source: 'preset', presetId: 'sp_cardcard', value: '#112233' }] }
+    });
+    const read = { operation: 'find_references', input: { presetId: 'sp_cardcard' } };
+    expect((await r.call('studio_read', { ...read, proposal: preview.body.proposal })).body).toMatchObject({
+      references: [{ target }],
+      total: 1
+    });
+    expect((await r.call('studio_read', read)).isError).toBe(true);
+  });
+
+  it('names the actual element, sharing image and font family that use files, excluding their paths', async () => {
+    const r = await rig();
+    const { home, node } = hero(r);
+    const owner = { kind: 'page' as const, id: home.id };
+    const assetId = 'a_coast0001';
+    const common = { bytes: 1000, createdAt: '2026-01-01T00:00:00Z' };
+    const saved = await r.session.apply(
+      {
+        operations: [
+          {
+            type: 'asset.add',
+            asset: {
+              ...common,
+              id: assetId,
+              kind: 'image',
+              name: 'Coast',
+              file: 'static/assets/coast.png',
+              mime: 'image/png',
+              width: 100,
+              height: 50,
+              hash: 'h'
+            }
+          },
+          {
+            type: 'asset.add',
+            asset: {
+              ...common,
+              id: 'a_brandfont',
+              kind: 'font',
+              name: 'Display 400',
+              file: 'static/assets/brand.woff2',
+              mime: 'font/woff2',
+              font: { family: 'Brand Sans', weight: '400', style: 'normal' },
+              hash: 'f'
+            }
+          },
+          { type: 'instance.setProp', owner, nodeId: node.id, prop: 'image', value: { assetId, alt: 'Coast' } },
+          { type: 'page.update', pageId: home.id, socialImage: assetId },
+          { type: 'token.set', tokenId: 'font.body', value: "'Brand Sans', sans-serif" }
+        ]
+      },
+      { label: 'Set a photo and font', source: 'user' }
+    );
+    expect(saved.error).toBeUndefined();
+    const read = (input: object) => r.call('studio_read', { operation: 'find_references', input });
+    const image = await read({ assetId, limit: 1 });
+    expect(image.body).toMatchObject({ total: 2, nextOffset: 1, references: [{ count: 1, target: { owner, nodeId: node.id } }] });
+    expect((await read({ assetId, offset: 1 })).body).toMatchObject({ references: [{ what: 'its sharing image', pageId: home.id }] });
+    const font = await read({ assetId: 'a_brandfont' });
+    expect(font.body).toMatchObject({ family: 'Brand Sans', references: [{ kind: 'token', tokenId: 'font.body' }] });
+    expect(JSON.stringify([image.body, font.body])).not.toContain('static/assets');
+    for (const bad of [{}, { tokenId: 'missing' }, { assetId: 'missing' }, { assetId, tokenId: 'font.body' }])
+      expect((await read(bad)).isError).toBe(true);
+  });
+
+  it('lists component placements by stable ID in both the saved and proposed documents', async () => {
+    const r = await rig();
+    const { home, node } = hero(r);
+    const input = { definitionId: node.definitionId, limit: 1 };
+    const operation = 'find_references';
+    const first = await r.call('studio_read', { operation, input });
+    expect(first.body).toMatchObject({ references: [{ target: { owner: { kind: 'page', id: home.id }, nodeId: node.id } }] });
+    const another = pageAt(r.session.state, '/about/');
+    const change = {
+      operation: 'node.insert',
+      input: { owner: { kind: 'page', id: another.id }, newNodeId: 'n_onemore', definitionId: node.definitionId }
+    };
+    const preview = await r.call('studio_edit', { mode: 'preview', changes: [change] });
+    expect(preview.body.status, JSON.stringify(preview.body)).toBe('proposed');
+    const more = await r.call('studio_read', { operation, input, proposal: preview.body.proposal });
+    expect(more.body).toMatchObject({ nextOffset: 1, total: Number(first.body.total) + 1 });
+    const rest = await r.call('studio_read', {
+      operation,
+      input: { definitionId: node.definitionId, offset: 1 },
+      proposal: preview.body.proposal
+    });
+    expect(rest.body.references).toContainEqual(
+      expect.objectContaining({ target: { owner: { kind: 'page', id: another.id }, nodeId: 'n_onemore' } })
+    );
+    expect((await r.call('studio_read', { operation, input })).body).toEqual(first.body);
+    expect((await r.call('studio_read', { operation, input: { definitionId: 'does.not.exist' } })).isError).toBe(true);
+  });
+
+  it('follows a nested component to the pages using its parent before and after a proposal', async () => {
+    const r = await rig();
+    const { home } = hero(r);
+    const about = pageAt(r.session.state, '/about/');
+    const definitionId = 'proj.badge-aaaaa';
+    const outer = 'proj.card-bbbbb';
+    const created = await r.session.apply(
+      {
+        operations: [
+          { type: 'component.create', definitionId, name: 'Badge' },
+          { type: 'component.create', definitionId: outer, name: 'Card' }
+        ]
+      },
+      { label: 'Two components', source: 'user' }
+    );
+    expect(created.error).toBeUndefined();
+    const root = (id: string) => r.session.state.components[id].tree!.rootIds[0];
+    const owner = { kind: 'component' as const, id: outer };
+    const placed = await r.session.apply(
+      {
+        operations: [
+          { type: 'node.insert', owner, parentId: root(outer), newNodeId: 'n_inside', definitionId },
+          { type: 'node.insert', owner: { kind: 'page', id: home.id }, definitionId: outer }
+        ]
+      },
+      { label: 'Place the card', source: 'user' }
+    );
+    expect(placed.error).toBeUndefined();
+    const change = {
+      operation: 'node.setStyle',
+      input: {
+        owner: { kind: 'component', id: definitionId },
+        nodeId: root(definitionId),
+        scope: 'desktop',
+        property: 'gap',
+        value: '12px'
+      }
+    };
+    const edit = await r.call('studio_edit', { mode: 'preview', changes: [change] });
+    expect(edit.body, JSON.stringify(edit.body)).toMatchObject({ status: 'proposed', affected: { pageIds: [home.id] } });
+    expect((await r.call('studio_edit', { changes: [change], onlyPages: [home.id] })).isError).toBe(true);
+    const read = { operation: 'find_references', input: { definitionId } };
+    expect((await r.call('studio_read', read)).body).toMatchObject({
+      references: [{ target: { owner, nodeId: 'n_inside' } }],
+      usedOn: { pageIds: [home.id] }
+    });
+    const next = await r.call('studio_edit', {
+      mode: 'preview',
+      changes: [{ operation: 'node.insert', input: { owner: { kind: 'page', id: about.id }, definitionId: outer } }]
+    });
+    expect(next.body.status).toBe('proposed');
+    expect((await r.call('studio_read', { ...read, proposal: next.body.proposal })).body).toMatchObject({
+      usedOn: { pageIds: [home.id, about.id] }
+    });
+    expect((await r.call('studio_read', read)).body).toMatchObject({ usedOn: { pageIds: [home.id] } });
+  });
+});
+
 describe('the first encounter', () => {
+  it('returns the current words and edits only the named part of a code component, even after deselection', async () => {
+    const r = await rig();
+    const { home, node } = hero(r);
+    const editor = r.studio.editor;
+    r.studio.editor = async (settings) => {
+      const result = await editor(settings);
+      if ('now' in result)
+        result.now.selection = { owner: { kind: 'page', id: home.id }, instancePath: [node.id], nodeId: 'heading', partId: 'heading' };
+      return result;
+    };
+    const { body } = await r.call('studio_context');
+    const target = { owner: { kind: 'page', id: home.id }, nodeId: node.id, partId: 'heading' };
+    expect(body.editor).toMatchObject({ selected: { target, text: { heading: heading(r) } } });
+    expect(Object.keys((body.editor as { selected: { text: object } }).selected.text)).toEqual(['heading']);
+    r.studio.editor = editor;
+    const change = { operation: 'set_text', input: { target, field: 'heading', text: 'Good morning' } };
+    const part = { ...target, partId: 'missing' };
+    for (const bad of [
+      { ...change, input: { ...change.input, target: part } },
+      { ...change, input: { ...change.input, target: { ...target, partId: 'root', itemId: 'missing' } } },
+      { ...change, input: { ...change.input, target: { ...target, itemId: 'missing' } } },
+      { ...change, input: { ...change.input, field: 'primaryLabel' } },
+      { operation: 'set_content', input: { target, props: { primaryLabel: 'Not the heading' } } }
+    ]) {
+      const refused = await r.call('studio_edit', { changes: [bad] });
+      expect(refused, JSON.stringify(bad)).toMatchObject({ isError: true, body: { changed: false } });
+      expect(hero(r).node).toEqual(node);
+    }
+    const edited = await r.call('studio_edit', { changes: [change] });
+    expect(edited.body, JSON.stringify(edited.body)).toMatchObject({ status: 'applied' });
+    expect(hero(r).node).toEqual({ ...node, props: { ...node.props, heading: 'Good morning' } });
+  });
+
+  it('can hand the element to the author and reports a refused preview control honestly', async () => {
+    const r = await rig();
+    const { node, home } = hero(r);
+    const target = { owner: { kind: 'page', id: home.id }, nodeId: node.id, partId: 'heading' };
+    const editor = r.studio.editor;
+    const operation = 'show_in_editor';
+    r.studio.editor = async (settings) => {
+      const result = await editor(settings);
+      if ('now' in result) {
+        if (settings.scheme) result.refused.push({ setting: 'scheme', reason: 'Only one palette.' });
+        if (settings.reveal) {
+          expect(settings.reveal).toEqual({ owner: { kind: 'page', id: home.id }, nodeId: node.id, partId: 'heading' });
+          result.now.selection = { owner: { kind: 'page', id: home.id }, instancePath: [node.id], nodeId: 'heading', partId: 'heading' };
+          result.changed.push('selection');
+        }
+      }
+      return result;
+    };
+    const show = await r.call('studio_act', { operation, input: { target } });
+    expect(show.body).toMatchObject({ status: 'done', shows: { selected: { target } } });
+    const refused = await r.call('studio_act', { operation, input: { scheme: 'dark' } });
+    expect(refused).toMatchObject({ isError: true, body: { status: 'refused', message: 'Only one palette.' } });
+    const some = await r.call('studio_act', { operation, input: { target, scheme: 'dark' } });
+    expect(some.body).toMatchObject({ status: 'partial', changed: ['selection'], refused: [{ setting: 'scheme' }] });
+    expect((await r.call('studio_act', { operation, input: { width: 400, viewport: 'phone' } })).isError).toBe(true);
+  });
+
   it('says what is open, and what to do when nothing is', async () => {
     const r = await rig();
     const { body } = await r.call('studio_context');
@@ -147,18 +436,18 @@ describe('the design test: stack the cards on phones, show me before I decide', 
     const about = await r.call('studio_look', { pageId: pageAt(r.session.state, '/about/').id, proposal: body.proposal, widths: [390] });
     expect(about.isError).toBeUndefined();
 
-    const done = await r.call('studio_finish', { proposal: body.proposal, action: 'apply' });
+    const done = await r.call('studio_finish', { proposalVersion: 1, proposal: body.proposal, action: 'apply' });
     expect(done.body).toMatchObject({ status: 'applied', undo: { steps: 1 } });
     expect(JSON.stringify(placed(r.session.state, home.id, 'foundation.features.grid'))).toContain('phone');
     await r.session.undo();
     expect(r.session.state.pages).toEqual(JSON.parse(saved));
-    expect((await r.call('studio_finish', { proposal: body.proposal, action: 'apply' })).isError).toBe(true);
+    expect((await r.call('studio_finish', { proposalVersion: 1, proposal: body.proposal, action: 'apply' })).isError).toBe(true);
   });
 
   it('says a page looks identical when the proposal leaves it alone', async () => {
     const r = await rig();
     const { body } = await r.call('studio_edit', {
-      changes: [{ operation: 'site.update', input: { patch: { name: 'Coastline' } } }],
+      changes: [{ operation: 'site.update', input: { name: 'Coastline' } }],
       mode: 'preview'
     });
     expect(body.status, JSON.stringify(body)).toBe('proposed');
@@ -175,20 +464,25 @@ describe('the design test: stack the cards on phones, show me before I decide', 
         setHeading(r, 'Half added'),
         { operation: 'set_text', input: { target: { pageId: 'nope', nodeId: 'n' }, field: 'heading', text: 'x' } }
       ],
-      proposal
+      proposal,
+      proposalVersion: 1
     });
     expect(failed).toMatchObject({ isError: true, body: { failedStep: 2 } });
     const still = await r.call('studio_read', { operation: 'read_page', input: { pageId: hero(r).home.id }, proposal });
     expect(JSON.stringify(still.body)).toContain('Draft one');
     expect(JSON.stringify(still.body)).not.toContain('Half added');
-    expect((await r.call('studio_edit', { changes: [setHeading(r, 'Draft two')], proposal })).body).toMatchObject({
+    expect((await r.call('studio_edit', { changes: [setHeading(r, 'Draft two')], proposal, proposalVersion: 1 })).body).toMatchObject({
       status: 'proposed',
       proposal
     });
     const read = await r.call('studio_read', { operation: 'read_page', input: { pageId: hero(r).home.id }, proposal });
     expect(JSON.stringify(read.body)).toContain('Draft two');
+    expect(read.body).toMatchObject({ proposalVersion: 2, saved: false });
+    expect(read.body).not.toHaveProperty('revision');
+    const stale = await r.call('studio_finish', { proposal, proposalVersion: 1, action: 'apply' });
+    expect(stale).toMatchObject({ isError: true, body: { message: expect.stringContaining('version 2') } });
     expect(heading(r)).not.toContain('Draft');
-    expect((await r.call('studio_finish', { proposal, action: 'discard' })).body.status).toBe('discarded');
+    expect((await r.call('studio_finish', { proposal, proposalVersion: 2, action: 'discard' })).body.status).toBe('discarded');
     expect((await r.call('studio_context')).body.proposals).toEqual([]);
   });
 });
@@ -207,6 +501,23 @@ describe('shared content', () => {
     const r = await rig();
     const { body } = await r.call('studio_edit', { changes: [footer(r)], mode: 'preview' });
     expect(body).toMatchObject({ status: 'proposed', affected: { pages: 'All 3 pages', documents: ['site settings, header and footer'] } });
+  });
+
+  it('names only pages that show the footer and rechecks its reach when applied', async () => {
+    const r = await rig();
+    const pageId = pageAt(r.session.state, '/about/').id;
+    const hide = await r.call('studio_edit', { changes: [{ operation: 'page.update', input: { pageId, showFooter: false } }] });
+    expect(hide.body.status).toBe('applied');
+    const preview = await r.call('studio_edit', { changes: [footer(r)], mode: 'preview' });
+    const visible = r.session.state.site.pageOrder.filter((id) => id !== pageId);
+    expect(preview.body.affected).toMatchObject({
+      pageIds: visible,
+      pages: visible.map((id) => r.session.state.pages[id].title + ' (' + id + ')')
+    });
+    const back = await r.call('studio_edit', { changes: [{ operation: 'page.update', input: { pageId, showFooter: true } }] });
+    expect(back.body.status).toBe('applied');
+    const landed = await r.call('studio_finish', { action: 'apply', proposal: preview.body.proposal, proposalVersion: 1 });
+    expect(landed.body).toMatchObject({ status: 'applied', affected: { pages: 'All 3 pages', pageIds: r.session.state.site.pageOrder } });
   });
 
   it('refuses what reaches past onlyPages', async () => {
@@ -236,7 +547,7 @@ describe('somebody else edits meanwhile', () => {
     const r = await rig();
     const { body } = await r.call('studio_edit', { changes: [setHeading(r, 'The agent’s')], mode: 'preview' });
     await handHeading(r, 'The author’s');
-    const done = await r.call('studio_finish', { proposal: body.proposal, action: 'apply' });
+    const done = await r.call('studio_finish', { proposalVersion: 1, proposal: body.proposal, action: 'apply' });
     expect(done).toMatchObject({ isError: true, body: { status: 'conflict', changed: false, conflicts: [{ nodeId: hero(r).node.id }] } });
     expect(heading(r)).toBe('The author’s');
   });
@@ -246,7 +557,7 @@ describe('somebody else edits meanwhile', () => {
     const { change } = stack(r);
     const { body } = await r.call('studio_edit', { changes: [change], mode: 'preview' });
     await handHeading(r, 'The author’s');
-    const done = await r.call('studio_finish', { proposal: body.proposal, action: 'apply' });
+    const done = await r.call('studio_finish', { proposalVersion: 1, proposal: body.proposal, action: 'apply' });
     expect(done.body).toMatchObject({ status: 'applied', merged: expect.any(String) });
     expect(heading(r)).toBe('The author’s');
     await r.session.undo();
@@ -270,7 +581,7 @@ describe('somebody else edits meanwhile', () => {
     const r = await rig();
     const { body } = await r.call('studio_edit', { changes: [setHeading(r, 'x')], mode: 'preview' });
     r.settings.opening = 'opening-2';
-    expect((await r.call('studio_finish', { proposal: body.proposal, action: 'apply' })).isError).toBe(true);
+    expect((await r.call('studio_finish', { proposalVersion: 1, proposal: body.proposal, action: 'apply' })).isError).toBe(true);
     expect(heading(r)).not.toBe('x');
   });
 });
@@ -361,11 +672,78 @@ describe('limits', () => {
 });
 
 describe('changes made on the project itself', () => {
-  it('creates a collection and an entry as the editor does, and offers no preview of them', async () => {
+  it('shows a draft by its stable entry ID and follows it across a change of address', async () => {
     const r = await rig();
+    const collectionId = 'news';
+    const made = await r.call('studio_edit', {
+      changes: [
+        { operation: 'collection.create', input: { collectionId, name: 'News', kind: 'editorial' } },
+        { operation: 'entry.create', input: { collectionId, title: 'Open day', draft: true } }
+      ]
+    });
+    expect(made.body.status).toBe('applied');
+    const entryId = Object.keys(r.session.state.collections.news.entries)[0];
+    const look = (pageId: string, more = {}) => r.call('studio_look', { pageId, widths: [390], ...more });
+    const draft = await look(entryId);
+    expect(draft.body, JSON.stringify(draft.body)).toMatchObject({ page: { id: entryId, title: 'Open day', collectionId, draft: true } });
+    expect(draft.images).toHaveLength(1);
+    expect((await look('/news/open-day/')).isError).toBe(true);
+    const measured = await r.call('studio_read', { operation: 'inspect_layout', input: { pageId: entryId, viewport: 'phone' } });
+    expect(measured.body).toMatchObject({ pageId: entryId, report: { issues: [] } });
+    const changed = await r.call('studio_edit', {
+      changes: [{ operation: 'entry.update', input: { collectionId, entryId, slug: 'visit', draft: false } }],
+      mode: 'preview'
+    });
+    const proposal = changed.body.proposal;
+    const moved = await look('/news/visit/', { proposal, compare: true });
+    expect(moved.body, JSON.stringify(moved.body)).toMatchObject({
+      page: { id: entryId, route: '/news/visit/' },
+      views: [{ compared: 'identical' }]
+    });
+    const index = await look('/news/', { proposal });
+    expect(index.body, JSON.stringify(index.body)).toMatchObject({ page: { collectionId, route: '/news/' } });
+    expect(index.images).toHaveLength(1);
+    expect((await look('/news/page/9/', { proposal })).isError).toBe(true);
+    expect((await look('https://example.com/')).isError).toBe(true);
+    expect((await look('/')).body).toMatchObject({ page: { id: hero(r).home.id } });
+  });
+
+  it('previews a collection and an entry together with page edits, then allows discarding all of them', async () => {
+    const r = await rig();
+    const { session } = r;
+    const before = session.state;
     const input = { collectionId: 'posts', name: 'Posts', kind: 'editorial' };
-    const preview = await r.call('studio_edit', { changes: [{ operation: 'collection.create', input }], mode: 'preview' });
-    expect(preview.body.message).toMatch(/can’t be previewed/);
+    const changes = [
+      { operation: 'collection.create', input },
+      { operation: 'entry.create', input: { collectionId: 'posts', title: 'Open day' } },
+      { operation: 'node.insert', input: { owner: { kind: 'page', id: hero(r).home.id }, primitive: 'paragraph', text: 'New dates' } },
+      setHeading(r, 'News')
+    ];
+    const preview = await r.call('studio_edit', { changes, mode: 'preview' });
+    expect(preview.body, JSON.stringify(preview.body)).toMatchObject({ status: 'proposed', saved: false });
+    const { proposal, proposalVersion } = preview.body;
+    const read = await r.call('studio_read', { operation: 'list_collection_entries', input: { collectionId: 'posts' }, proposal });
+    expect(read.isError, JSON.stringify(read.body)).toBeFalsy();
+    expect(JSON.stringify(read.body)).toContain('Open day');
+    expect(session.state).toBe(before);
+    expect((await r.call('studio_finish', { proposal, proposalVersion, action: 'discard' })).body.status).toBe('discarded');
+    expect(session.state).toBe(before);
+    const error = await r.call('studio_edit', {
+      changes: [...changes, { operation: 'entry.create', input: { collectionId: 'absent', title: 'No' } }]
+    });
+    expect(error).toMatchObject({ isError: true, body: { changed: false } });
+    expect(session.state).toBe(before);
+    const applied = await r.call('studio_edit', { changes });
+    expect(applied.body).toMatchObject({ status: 'applied', undo: { steps: 1 } });
+    expect(heading(r)).toBe('News');
+    expect(Object.values(session.state.collections.posts.entries)[0].title).toBe('Open day');
+    await session.undo();
+    expect(session.state.pages).toEqual(before.pages);
+    expect(session.state.collections).toEqual(before.collections);
+  });
+
+  it('creates a collection with the writing tool and undoes a raw removal', async () => {
+    const r = await rig();
     const made = await r.call('studio_edit', {
       changes: [{ operation: 'define_collection', input: { action: 'create', collectionId: 'posts', name: 'Posts' } }]
     });
@@ -457,8 +835,153 @@ describe('a long call', () => {
     const started = await r.call('studio_act', { operation: 'save_version', input: { name: 'v' } });
     expect(started.body.status).toBe('running');
     const ask = () => r.call('studio_read', { operation: 'check_job', input: { job: started.body.job } });
-    expect((await ask()).body.status).toBe('running');
+    expect((await ask()).body).toMatchObject({ status: 'running', job: started.body.job });
     finish({ ok: true, id: 'v1' });
     await expect.poll(async () => (await ask()).body).toMatchObject({ status: 'done', id: 'v1' });
   });
+});
+
+describe('what the agent actually reviewed', () => {
+  it('binds edits and project actions to the opening that supplied the target, even at the same revision', async () => {
+    const r = await rig();
+    const { projectId, revision } = (await r.call('studio_context')).body;
+    const send = (tool: string, args: object) => r.gateway.call(tool, args, new AbortController().signal);
+    const changes = [setHeading(r, 'Wrong project')];
+    r.settings.opening = 'opened-again';
+    const edit = await send('studio_edit', { projectId, revision, changes });
+    expect(edit).toMatchObject({ isError: true, body: { changed: false, message: expect.stringContaining('studio_context') } });
+    const act = await send('studio_act', { projectId, operation: 'save_version', input: { name: 'Wrong project' } });
+    expect(act.isError).toBe(true);
+    expect(r.requests).toHaveLength(0);
+    const now = (await r.call('studio_context')).body;
+    expect(now.projectId).not.toBe(projectId);
+    expect((await send('studio_edit', { changes, revision })).isError).toBe(true);
+    expect((await send('studio_edit', { changes, projectId: now.projectId })).isError).toBe(true);
+    expect(r.session.revision).toBe(revision);
+  });
+
+  it('rejects a misplaced part and a mistyped scope before running a batch', async () => {
+    const r = await rig();
+    const { change } = stack(r);
+    const revision = r.session.revision;
+    for (const extra of [{ partId: 'button' }, { scpoe: 'desktop' }]) {
+      const reply = await r.call('studio_edit', {
+        changes: [setHeading(r, 'Should not apply'), { ...change, input: { ...change.input, ...extra } }]
+      });
+      expect(reply).toMatchObject({
+        isError: true,
+        body: { failedStep: 2, changed: false, message: expect.stringContaining(Object.keys(extra)[0]) }
+      });
+    }
+    expect(r.session.revision).toBe(revision);
+  });
+
+  it('keeps a page limit on later changes to the same proposal', async () => {
+    const r = await rig();
+    const { home } = hero(r);
+    const { body } = await r.call('studio_edit', { changes: [setHeading(r, 'Just here')], mode: 'preview', onlyPages: [home.id] });
+    const other = pageAt(r.session.state, '/about/');
+    const changes = [{ operation: 'page.update', input: { pageId: other.id, seoTitle: 'Elsewhere' } }];
+    for (const onlyPages of [undefined, [home.id, other.id]]) {
+      const more = await r.call('studio_edit', { changes, proposal: body.proposal, proposalVersion: 1, onlyPages });
+      expect(more).toMatchObject({ isError: true, body: { message: expect.stringContaining(other.id) } });
+    }
+    expect((await r.call('studio_finish', { proposalVersion: 1, proposal: body.proposal, action: 'apply' })).body.status).toBe('applied');
+    expect(r.session.state.pages[other.id]).toEqual(other);
+  });
+
+  it('does not mix an older page list with a newer revision while waiting for the canvas', async () => {
+    const r = await rig();
+    const editor = r.studio.editor;
+    const { home } = hero(r);
+    r.studio.editor = async (...args) => {
+      await r.session.apply(
+        { operations: [{ type: 'page.update', pageId: home.id, title: 'Renamed' }] },
+        { label: 'Rename', source: 'user' }
+      );
+      return editor(...args);
+    };
+    const { body } = await r.call('studio_context');
+    expect(body.revision).toBe(r.session.revision);
+    expect(body.pages).toContainEqual(expect.objectContaining({ id: home.id, title: 'Renamed' }));
+  });
+
+  it('stops a launch check if Studio switches projects during an inspection', async () => {
+    const r = await rig();
+    r.studio.compile = async () => {
+      r.settings.opening = 'another-opening';
+      return [];
+    };
+    const check = await r.call('studio_read', { operation: 'check_launch' });
+    expect(check).toMatchObject({ isError: true, body: { message: expect.stringContaining('studio_context') } });
+  });
+});
+
+describe('discovering and checking what can actually run', () => {
+  it('can browse a whole area, with counts that respect the requested effect', async () => {
+    const r = await rig();
+    const { body } = await r.call('studio_find', { query: '', effect: 'edit' });
+    const areas = body.areas as Array<{ area: string; operations: number }>;
+    const page = areas.find((a) => a.area === 'page')!;
+    const edits = r.gateway.catalogue.all().filter((e) => e.area === 'page' && e.effect === 'edit');
+    expect(page.operations).toBe(edits.length);
+    const found: string[] = [];
+    let offset: number | undefined = 0;
+    do {
+      const result = await r.call('studio_find', { query: '', effect: 'edit', area: 'page', limit: 5, offset });
+      expect(result.isError).toBeUndefined();
+      for (const op of result.body.found as Array<{ id: string; previewable: boolean }>) {
+        expect(op.previewable).toBe(!r.gateway.catalogue.get(op.id)?.liveOnly);
+        found.push(op.id);
+      }
+      offset = result.body.nextOffset as number | undefined;
+      if (offset !== undefined) expect(offset).toBe(found.length);
+    } while (offset !== undefined);
+    expect(found).toEqual(edits.map((e) => e.id));
+    const look = await r.call('studio_find', { query: 'studio_look', limit: 1 });
+    expect(look.body.next).toMatch(/call studio_look/i);
+  });
+
+  it('says what launch checks missed and does not attribute saved measurements to a proposal', async () => {
+    const r = await rig();
+    const check = await r.call('studio_read', { operation: 'check_launch' });
+    expect(check.body.project).toMatchObject({ profile: 'project' });
+    expect(check.body.notChecked).toContainEqual(expect.stringMatching(/speed/));
+    expect(JSON.stringify(check.body.speed)).not.toContain('cannot export');
+    const typo = await r.call('studio_read', { operation: 'check_launch', input: { pages: ['pg_missing'] } });
+    expect(typo).toMatchObject({ isError: true, body: { published: false } });
+    const { body } = await r.call('studio_edit', { mode: 'preview', changes: [setHeading(r, 'New copy')] });
+    const speed = await r.call('studio_read', { operation: 'audit_performance', proposal: body.proposal });
+    expect(speed).toMatchObject({ isError: true, body: { message: expect.stringContaining('proposal') } });
+  });
+
+  it('refuses an obsolete publish before asking, or if an edit lands while the author answers', async () => {
+    const r = await rig({
+      answers: { 'project:hostingBinding': () => ({ ok: true, binding: { id: 'b1', provider: 'netlify', siteName: 'coast' } }) }
+    });
+    const publish = () => r.call('studio_act', { operation: 'publish_website', input: { mode: 'static', checked: 0 } });
+    r.author.answer = async () => {
+      const { home } = hero(r);
+      await r.session.apply(
+        { operations: [{ type: 'page.update', pageId: home.id, title: 'New title' }] },
+        { label: 'Rename', source: 'user' }
+      );
+      return 'Publish';
+    };
+    for (let i = 0; i < 2; i++) {
+      const result = await publish();
+      expect(result).toMatchObject({ isError: true, body: { message: expect.stringContaining('check_launch') } });
+    }
+    expect(r.asked).toHaveLength(1);
+    expect(r.requests.map((q) => q.channel)).not.toContain('project:hostingPublish');
+  });
+});
+
+it('never runs a keyed action again after its full result has aged out', async () => {
+  const r = await rig({ answers: { 'project:saveVersion': () => ({ ok: true, id: 'v' }) } });
+  const save = (key: string) => r.call('studio_act', { key, operation: 'save_version', input: { name: key } });
+  for (let i = 0; i < 205; i++) expect((await save('version-' + i)).body.status).toBe('done');
+  const retry = await save('version-0');
+  expect(retry).toMatchObject({ isError: true, body: { changed: 'unknown', repeated: true } });
+  expect(r.requests).toHaveLength(205);
 });
