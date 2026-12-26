@@ -12,7 +12,7 @@ const PARTITION = 'siteorigin-review-capture';
 
 export interface ReviewShooter {
   /** Photograph the page at `url` laid out `width` CSS pixels wide. */
-  shoot(url: string, width: number, signal?: AbortSignal, opts?: Pick<ShotOptions, 'mounts'>): Promise<ReviewShot>;
+  shoot(url: string, width: number, signal?: AbortSignal, opts?: Pick<ShotOptions, 'mounts' | 'scheme' | 'frame'>): Promise<ReviewShot>;
   /** Destroy every window still taking a picture. */
   dispose(): void;
 }
@@ -24,7 +24,12 @@ export function createReviewShooter(): ReviewShooter {
   /** The last clear of the windows' stored state, finished or not. */
   let lastClear: Promise<unknown> = Promise.resolve();
 
-  const shoot = async (url: string, width: number, signal?: AbortSignal, opts: Pick<ShotOptions, 'mounts'> = {}): Promise<ReviewShot> => {
+  const shoot = async (
+    url: string,
+    width: number,
+    signal?: AbortSignal,
+    opts: Pick<ShotOptions, 'mounts' | 'scheme' | 'frame'> = {}
+  ): Promise<ReviewShot> => {
     if (signal?.aborted) return { ok: false, reason: 'failed', detail: 'The capture was stopped.' };
     const ses = guardedSession(PARTITION);
     const generation = disposals;
