@@ -309,6 +309,7 @@ describe('the first encounter', () => {
         if (settings.scheme) result.refused.push({ setting: 'scheme', reason: 'Only one palette.' });
         if (settings.reveal) {
           expect(settings.reveal).toEqual({ owner: { kind: 'page', id: home.id }, nodeId: node.id, partId: 'heading' });
+          result.now.panel = settings.panel ?? 'inspector';
           result.now.selection = { owner: { kind: 'page', id: home.id }, instancePath: [node.id], nodeId: 'heading', partId: 'heading' };
           result.changed.push('selection');
         }
@@ -317,6 +318,10 @@ describe('the first encounter', () => {
     };
     const show = await r.call('studio_act', { operation, input: { target } });
     expect(show.body).toMatchObject({ status: 'done', shows: { selected: { target } } });
+    const assistant = await r.call('studio_act', { operation, input: { target, panel: 'assistant' } });
+    expect(assistant.body).toMatchObject({ status: 'done', shows: { panel: 'assistant', selected: { target } } });
+    for (const input of [{ panel: 'assistant' }, { target, panel: 'assistant', message: 'Make this blue' }])
+      expect((await r.call('studio_act', { operation, input })).isError).toBe(true);
     const refused = await r.call('studio_act', { operation, input: { scheme: 'dark' } });
     expect(refused).toMatchObject({ isError: true, body: { status: 'refused', message: 'Only one palette.' } });
     const some = await r.call('studio_act', { operation, input: { target, scheme: 'dark' } });

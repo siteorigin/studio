@@ -12,6 +12,7 @@ import type { ViewportPreset } from './styles';
 export type PreviewPreset = ViewportPreset;
 export type PreviewSchemeChoice = 'system' | 'light' | 'dark';
 export type PreviewModeChoice = 'edit' | 'preview';
+export type RevealPanel = 'inspector' | 'assistant';
 /** Component Studio's sample content: its starting content, long copy, empty fields, or a right-to-left or largest table. */
 export type PreviewStudioSample = 'defaults' | 'long' | 'empty' | 'rtl' | 'largest';
 export type PreviewStudioStateValue = boolean | string | number;
@@ -39,8 +40,10 @@ export interface PreviewControlSettings {
   pageId?: string;
   /** Say what page the canvas shows and what is selected too, for an agent the author connected. */
   report?: true;
-  /** Reveal a saved element on a page with the Inspector open, as the command menu does. */
+  /** Reveal a saved element on a page, as the command menu does. */
   reveal?: Pick<InspectionRef, 'owner' | 'nodeId' | 'partId' | 'itemId'>;
+  /** Which panel to show beside the selection. Opening chat never sends a message. */
+  panel?: RevealPanel;
 }
 
 /** What the main process asks the editor window to do. */
@@ -75,6 +78,8 @@ export type PreviewControlResult =
         page?: { id: string; title: string; route: string };
         /** The element selected, or null, once a request asks (`report`). */
         selection?: ElementRef | null;
+        /** Which of the two selection panels is showing, when asked to report the canvas. */
+        panel?: RevealPanel;
         /** Component Studio's bar, while it is open: the content shown (a sample, or a placement's own), each axis's option and each UI state's value. */
         studio?: {
           component: string;

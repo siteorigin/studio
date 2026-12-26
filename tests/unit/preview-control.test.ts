@@ -439,6 +439,41 @@ describe("Component Studio's preview bar (#1980)", () => {
     expect(store.getState()).toMatchObject({ selection, rightTab: 'inspect', dockOpen: true });
   });
 
+  it('can hand the selection to the assistant without changing Ask mode or the words waiting in chat', () => {
+    open(false);
+    const { state } = store.getState().snapshot as ProjectSnapshot;
+    const page = state.pages[state.site.homePageId];
+    const owner = { kind: 'page' as const, id: page.id };
+    const reveal = { owner, nodeId: page.rootIds[0], partId: 'heading' };
+    const chatDrafts = { c_1: 'Is there room for two lines?' };
+    store.setState({ dockOpen: true, chatMode: 'ask', chatDrafts });
+    const result = applyPreviewControl({ reveal, panel: 'assistant', report: true });
+    const selection = { owner, instancePath: [reveal.nodeId], partId: 'heading' };
+    expect(result).toMatchObject({ now: { selection, panel: 'assistant' }, refused: [] });
+    expect(store.getState()).toMatchObject({ selection, aiOpen: true, dockOpen: false, chatMode: 'ask', chatDrafts });
+    expect(applyPreviewControl({ report: true })).toMatchObject({ now: { panel: 'assistant' } });
+    expect(applyPreviewControl({ reveal, report: true })).toMatchObject({ now: { panel: 'inspector' } });
+    expect(store.getState()).toMatchObject({ aiOpen: false, dockOpen: true, chatMode: 'ask', chatDrafts });
+    store.setState({ chatMode: 'edit', chatDrafts: {} });
+  });
+
+  it('leaves the canvas alone when the requested assistant is disabled or the target is missing', () => {
+    open(false);
+    const { state } = store.getState().snapshot as ProjectSnapshot;
+    const home = state.pages[state.site.homePageId];
+    const reveal = { owner: { kind: 'page' as const, id: home.id }, nodeId: home.rootIds[0] };
+    const settings = store.getState().settings;
+    try {
+      store.setState({ settings: { ai: { enabled: false } }, aiOpen: false });
+      const ask = { panel: 'assistant' as const, viewport: 'phone' as const, report: true as const };
+      expect(applyPreviewControl({ ...ask, reveal })).toMatchObject({ error: expect.stringMatching(/turned off/) });
+      expect(applyPreviewControl(ask)).toMatchObject({ error: expect.stringMatching(/target/) });
+      expect(store.getState()).toMatchObject({ viewport: 1280, selection: null, aiOpen: false });
+    } finally {
+      store.setState({ settings });
+    }
+  });
+
   it('leaves the page and selection alone for a stale part, another page or an open dialog', () => {
     open(false);
     const { state } = store.getState().snapshot as ProjectSnapshot;

@@ -173,6 +173,8 @@ To revise the proposal, give `studio_edit` the `proposal` and `proposalVersion` 
 - Each `picture.image` counts from one among the image blocks. `picture.bounds` is in page CSS pixels. The returned image may be smaller. The measurements cover the whole page even for a crop. Set `measure: false` to skip them.
 - A comparison uses the proposal's starting revision. Ordinary and annotated screenshots compare the whole page unless a crop is requested. A crop compares its pixels and position. Wireframes compare the visible layout. Read each view's `compared` result and pass any `changedArea` back as `area` to inspect it.
 
+To hand a saved selection back, call `show_in_editor` through `studio_act` with its `target`. The default opens the Inspector. Set `panel: "assistant"` to open chat with the element selected. The author keeps their existing draft and choice of Ask or Edit. No message is sent. Check `shows.panel` and `shows.selected` for the result.
+
 ### Check a release
 
 Use `check_launch` on the saved project. By default it samples up to six public pages, entries and archives in total at phone and desktop widths. To select up to twelve, give `pages` a list of IDs or public addresses. Read `notChecked`, including any missing measurements. An export supplies the speed measurements. Publishing or pushing to Git requires the reviewed revision as `checked` and the author's confirmation in Studio.

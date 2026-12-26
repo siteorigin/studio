@@ -21,6 +21,8 @@ import { studioContent, studioStates, studioVariants, type StudioView } from '@s
 import { STUDIO_SAMPLES, sampleChanges } from '@shared/studio-samples';
 import { itemStatePositions } from '@shared/ui-state';
 import { activeWorkspace, canvasCovered } from './workspace';
+import { aiChatOffered, aiChatUnavailable } from './remote-session';
+import { aiShown, shownDockView } from './right-rail';
 
 /** The component open in Component Studio and how its bar is set, while there is one. */
 function openStudio(s: State) {
@@ -140,6 +142,9 @@ export function applyPreviewControl(req: Omit<PreviewControlRequest, 'requestId'
   const changed: PreviewControlRefusal['setting'][] = [];
   let pageId = req.pageId;
   let reveal: ElementRef | null = null;
+  if (req.panel && !req.reveal) return { error: 'Give a target to show in this panel.' };
+  if (req.panel === 'assistant' && !aiChatOffered(s))
+    return { error: aiChatUnavailable(s) ?? 'AI features are turned off in Studio. Use the Inspector to show this selection.' };
   // Resolve the complete selection before changing any controls. Never close a draft or reveal the wrong page.
   if (
     req.report &&
@@ -258,7 +263,7 @@ export function applyPreviewControl(req: Omit<PreviewControlRequest, 'requestId'
   }
   if (reveal && pageId) {
     if (getState().mode !== 'edit') changed.push('mode');
-    revealSection(pageId, reveal);
+    revealSection(pageId, reveal, req.panel);
     changed.push('selection');
   }
   const now = getState();
@@ -269,6 +274,7 @@ export function applyPreviewControl(req: Omit<PreviewControlRequest, 'requestId'
       ? s.snapshot.state.pages[now.pageId]
       : undefined;
   const page = shown ? { page: { id: shown.id, title: shown.title, route: shown.route } } : {};
+  const panel = aiShown(now) ? 'assistant' : shownDockView(now) === 'inspect' ? 'inspector' : undefined;
   return {
     now: {
       width: now.viewport,
@@ -278,6 +284,7 @@ export function applyPreviewControl(req: Omit<PreviewControlRequest, 'requestId'
       darkPalette: dark,
       ...page,
       ...(req.report ? { selection: now.selection ?? null } : {}),
+      ...(req.report && panel ? { panel } : {}),
       ...(studio ? { studio } : {})
     },
     changed,

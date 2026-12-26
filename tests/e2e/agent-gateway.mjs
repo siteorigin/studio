@@ -602,12 +602,25 @@ try {
   const handoff = await ok('studio_act', { projectId, operation: 'show_in_editor', input: { target, viewport: 'phone' } });
   assert.equal(handoff.body.shows.page.id, home.id);
   assert.equal(handoff.body.shows.width, 390);
+  assert.equal(handoff.body.shows.panel, 'inspector');
   assert.deepEqual(handoff.body.shows.selected.target, target);
   await eventually(async () => {
     const shown = (await ok('studio_context')).body.editor.selected;
     assert.deepEqual(shown.target, target);
     assert.equal(shown.text.heading, 'The author’s words');
   });
+  step('hand the same selection to the built-in assistant without sending a message');
+  const messages = () => win.evaluate(async () => (await window.builder.ai.conversations()).active.messages);
+  const chatBefore = await messages();
+  const inChat = await ok('studio_act', { projectId, operation: 'show_in_editor', input: { target, panel: 'assistant' } });
+  assert.equal(inChat.body.shows.panel, 'assistant');
+  assert.deepEqual(inChat.body.shows.selected.target, target);
+  await eventually(async () => {
+    assert.equal(await win.locator('.rail-right [data-rail="ai"]').getAttribute('aria-pressed'), 'true');
+    assert.equal((await ok('studio_context')).body.editor.panel, 'assistant');
+  });
+  assert.deepEqual(await messages(), chatBefore);
+  assert.equal(inChat.body.revision, handoff.body.revision);
   step('see a library image by ID without its file path or metadata');
   const path = join(WORK, 'courtyard.png');
   await sharp({ create: { width: 1600, height: 800, channels: 4, background: { r: 15, g: 104, b: 115, alpha: 0.5 } } })
