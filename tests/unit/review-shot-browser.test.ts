@@ -49,6 +49,36 @@ beforeAll(async () => {
   put('index.html', page('Home', '', tall(2600)));
   put('very-tall/index.html', page('Long page', '', tall(22000)));
   put(
+    'first-paint/index.html',
+    page(
+      'Preview',
+      'html{opacity:0.8} body{height:900px}',
+      `<img src="/client/blue.png" alt="" width="28" height="28"><script>
+        window.__siteoriginPreview = {mounted:false};
+        addEventListener('load', () => {
+          // Mark whether the portrait could already be painted during the mount.
+          const early = document.images[0].checkVisibility({ opacityProperty: true });
+          document.body.style.background = early ? '#ff0000' : '#00ff00';
+          window.__siteoriginPreview.mounted = true;
+        });
+      </script>`
+    )
+  );
+  for (const height of [1200, 22000]) {
+    put(
+      'profile-' + height + '/index.html',
+      page(
+        'Staff',
+        'img {display:block; width:127.5px; height:116.5px; margin-left:20.5px} body{height:' + height + 'px}',
+        `<img src="/client/blue.png" alt="Portrait" width="40" height="40">
+        <script>window.__siteoriginPreview = {
+          mounted: true,
+          geometry: () => ({matches:[document.images[0].getBoundingClientRect().toJSON()],blocks:[]})
+        }</script>`
+      )
+    );
+  }
+  put(
     'narrow/index.html',
     page('Narrow', '.band{height:300px;background:#f00}@media (max-width: 600px){.band{background:#0f0}}', '<div class="band"></div>')
   );
@@ -389,7 +419,7 @@ describe.skipIf(!browserInstalled)('a review page pictured in Chromium', () => {
 
   it('compares a returned pixel rectangle on the same raster as the full page and keeps tall-page crops bounded', async () => {
     const area = { x: 53, y: 1086, width: 319, height: 486 };
-    const frame = { view: 'page' as const, compare: true };
+    const frame = { view: 'page' as const, preferPageRaster: true };
     const page = await shoot('', 390, { frame });
     const crop = await shoot('', 390, { frame: { ...frame, area } });
     if (!page.ok || !crop.ok) throw new Error('Both comparison captures should succeed.');
@@ -400,6 +430,40 @@ describe.skipIf(!browserInstalled)('a review page pictured in Chromium', () => {
       const tall = await shoot('very-tall/', width, { frame: { ...frame, area: small } });
       expect(tall).toMatchObject({ ok: true, height: 22000, clip: small });
     }
+  });
+
+  it('defers the first paint of a comparison until the isolated page is ready, then restores its own opacity', async () => {
+    const frame = { view: 'page' as const, preferPageRaster: true };
+    const review = await shoot('first-paint/', 390, { frame });
+    const mounted = await shoot('first-paint/', 390, { frame, mounts: true });
+    if (!review.ok || !mounted.ok) throw new Error('Expected two complete pictures.');
+    // 80% opaque over a white viewport. Use the reference's rounding.
+    const reference = await pixel(review.png, 100, 100);
+    const blend = reference[1];
+    expect(blend).toBeGreaterThanOrEqual(50);
+    expect(blend).toBeLessThanOrEqual(51);
+    expect(reference).toEqual([255, blend, blend]);
+    expect(await pixel(mounted.png, 100, 100)).toEqual([blend, 255, blend]);
+    expect(await pixel(mounted.png, 12, 12)).toEqual([blend, blend, 255]);
+  });
+
+  it('samples a member portrait, coordinate crop and band from the same pixels while keeping tall-page targets usable', async () => {
+    const target = { ctx: 'page', node: 'profile', items: '' };
+    const area = { x: 20, y: 0, width: 128, height: 117 };
+    const take = (height: number, detail: Partial<NonNullable<ShotOptions['frame']>> = {}) =>
+      shoot('profile-' + height + '/', 240, { mounts: true, frame: { view: 'page', preferPageRaster: true, ...detail } });
+    const reference = await take(1200);
+    if (!reference.ok) throw new Error(reference.detail);
+    expect(await pixel(reference.png, 60, 60)).toEqual([0, 0, 255]);
+    for (const detail of [{ target }, { area }, { from: 0, height: area.height }]) {
+      const shot = await take(1200, detail);
+      if (!shot.ok) throw new Error(shot.detail);
+      expect(shot.clip).toBeUndefined();
+      expect(shot.png.equals(reference.png)).toBe(true);
+    }
+    expect(await take(22000, { target })).toMatchObject({ ok: true, clip: area });
+    expect(await take(22000, { height: 80 })).toMatchObject({ ok: true, clip: { x: 0, y: 0, width: 240, height: 80 } });
+    expect(await take(22000)).toMatchObject({ ok: false, reason: 'too-tall' });
   });
 
   it('pictures exactly the requested area beyond the full page height limit', async () => {

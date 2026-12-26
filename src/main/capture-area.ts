@@ -57,18 +57,26 @@ export interface CaptureRequest {
   area?: Box;
   from?: number;
   height?: number | 'full';
-  compare?: boolean;
+  /** Keep named crops, rectangle reads and comparisons on the same pixel grid when possible. */
+  preferPageRaster?: boolean;
 }
 
 /** Maximum area for locating differences at native resolution. */
 export const MAX_DIFF_PIXELS = 6_000_000;
+/** The tallest picture Chromium takes. A smaller area of a taller page still fits. */
+export const MAX_SHOT_HEIGHT = 16384;
 
-/** With a returned changedArea, render the same raster before cropping.
- * Asking Chromium to clip at a fractional photo edge can round differently.
- * On larger pages keep the small direct capture available. */
-export function needsPageRaster(r: Partial<CaptureRequest>, pixels: number) {
-  if (!r.compare || r.view === 'wireframe') return false;
-  return r.area ? pixels <= MAX_DIFF_PIXELS : !r.target && r.from === undefined && r.height === undefined;
+export function hasCaptureRegion(r: Pick<CaptureRequest, 'area' | 'height' | 'from'> & { target?: unknown }) {
+  return !!(r.target || r.area || r.from !== undefined || r.height !== undefined);
+}
+
+/** Render the same raster before cropping whether the caller gave a
+ * target, a band or a previous changedArea. Chromium can sample a scaled
+ * photo differently when clipping at its fractional edge. Larger pages
+ * still support direct crops and whole-page comparisons stay whole. */
+export function needsPageRaster(r: Partial<CaptureRequest>, width: number, height: number) {
+  if (!r.preferPageRaster || r.view === 'wireframe') return false;
+  return !hasCaptureRegion(r) || (height <= MAX_SHOT_HEIGHT && width * height <= MAX_DIFF_PIXELS);
 }
 
 export function captureArea(

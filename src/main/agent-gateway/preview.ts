@@ -8,7 +8,7 @@ import { previewPage, type PreviewPage } from '@shared/inspect-target';
 import { scopeForWidth } from '@shared/responsive-scopes';
 import { VIEWPORT_PRESETS } from '@shared/styles';
 import type { ProjectState } from '@shared/types';
-import type { Box, CaptureTarget } from '../capture-area';
+import { hasCaptureRegion, type Box, type CaptureTarget } from '../capture-area';
 import type { Legend } from './drawing';
 import type { Reply } from './gateway';
 import { comparePictures, pagePicture, type Look } from './picture';
@@ -116,7 +116,9 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
       padding: a.padding,
       from: a.from,
       height: a.height,
-      compare: !!a.compare
+      // A caller may ask for the same region by target first, then by
+      // coordinates with comparison off. Sample both on the same grid.
+      preferPageRaster: !!a.compare || hasCaptureRegion(a)
     });
     ctx.signal.throwIfAborted();
     return pagePicture(shot, width, a, state, pageId, labels, anchor);

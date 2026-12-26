@@ -5,7 +5,7 @@ import type { z } from 'zod';
 import type { ProjectState } from '@shared/types';
 import type { ReviewShot } from '../review-shot';
 import type { SURFACE } from './surface';
-import { captureArea, MAX_DIFF_PIXELS, union, type Box } from '../capture-area';
+import { captureArea, hasCaptureRegion, MAX_DIFF_PIXELS, union, type Box } from '../capture-area';
 import { draw, type Legend } from './drawing';
 
 export type Look = z.infer<typeof SURFACE.studio_look.schema>;
@@ -22,7 +22,7 @@ export async function pagePicture(
 ) {
   if (!shot.ok) return { unavailable: shot.detail } as const;
   const view = a.view ?? 'page';
-  const frame = captureArea({ ...a, compare: !!a.compare }, width, shot.height, shot.geometry, shot.control?.area ?? anchor);
+  const frame = captureArea(a, width, shot.height, shot.geometry, shot.control?.area ?? anchor);
   if (typeof frame === 'string') return { unavailable: frame } as const;
   const { bounds, clipped, geometry } = frame;
   const { x, y, width: w, height: h } = bounds;
@@ -35,7 +35,7 @@ export async function pagePicture(
       : undefined;
   // An uncropped comparison checks the entire page, including content below the picture. A requested region
   // compares the original pixels inside it and its position. Numbers are a reading aid and never count as edits.
-  const region = !!(a.target || a.area || a.from !== undefined || a.height !== undefined);
+  const region = hasCaptureRegion(a);
   const wire = view === 'wireframe';
   const extract = () => (shot.clip ? sharp(shot.png) : sharp(shot.png).extract({ left: x, top: y, width: w, height: h }));
   const comparison = wire

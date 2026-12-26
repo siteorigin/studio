@@ -1,8 +1,25 @@
 import sharp from 'sharp';
 import { afterEach, expect, it, vi } from 'vitest';
+import { needsPageRaster } from '../../src/main/capture-area';
 import { closeRigs, rig } from './helpers/agent-gateway';
 
 afterEach(closeRigs);
+
+it('compares targets and numeric crops on the same page raster up to both capture limits', () => {
+  const target = { ctx: 'page', node: 'profile', items: '' };
+  const area = { x: 20, y: 10, width: 128, height: 90 };
+  for (const region of [{ target }, { area }, { from: 20 }, { height: 120 }]) {
+    const request = { ...region, preferPageRaster: true };
+    expect(needsPageRaster(request, 1200, 5000)).toBe(true);
+    expect(needsPageRaster(request, 1200, 5001)).toBe(false);
+    expect(needsPageRaster(request, 240, 16384)).toBe(true);
+    expect(needsPageRaster(request, 240, 16385)).toBe(false);
+    expect(needsPageRaster({ ...request, view: 'wireframe' }, 1200, 5000)).toBe(false);
+    expect(needsPageRaster(region, 1200, 5000)).toBe(false);
+  }
+  // A whole-page comparison must never silently shrink to the first screen.
+  expect(needsPageRaster({ preferPageRaster: true }, 1200, 6000)).toBe(true);
+});
 
 async function camera() {
   const r = await rig();

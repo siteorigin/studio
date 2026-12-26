@@ -539,6 +539,9 @@ try {
       assert.ok(compared.changedPixels > 0);
       assert.ok(compared.changedArea.width >= menu.area.width);
       assert.ok(compared.changedArea.height >= menu.area.height);
+      // A focus ring on this control leaves the rest of the page alone.
+      assert.ok(compared.changedArea.width <= menu.area.width + 16);
+      assert.ok(compared.changedArea.height <= menu.area.height + 16);
       const crop = await ok('studio_look', {
         pageId: home.id,
         widths: [390],

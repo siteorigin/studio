@@ -21,7 +21,7 @@ import {
   type ReviewCopy
 } from '@shared/review-edition';
 import { integrationRequest, posthogScript } from '@shared/integrations';
-import { captureArea, needsPageRaster, type Box, type CaptureRequest } from './capture-area';
+import { captureArea, MAX_SHOT_HEIGHT, needsPageRaster, type Box, type CaptureRequest } from './capture-area';
 import type { PaletteScheme } from '@shared/color-scheme';
 import { openDisclosure, readOutline, styleControl, verifyDisclosure, type OutlineRequest, type PageOutline } from './review-outline';
 
@@ -65,8 +65,6 @@ export interface ShotOptions {
   mounts?: boolean;
 }
 
-/** The tallest picture Chromium takes. A smaller area of a taller page still fits. */
-export const MAX_SHOT_HEIGHT = 16384;
 /** The viewport's height while the page is laid out (vh units and the first screen), as a laptop's. */
 const VIEW_HEIGHT = 900;
 const SHOT_MS = 30000;
@@ -86,19 +84,45 @@ const AWAITED = new Set(['Document', 'Stylesheet', 'Image', 'Font', 'Script']);
 const STILL_CSS =
   'html { scroll-behavior: auto !important; } *, *::before, *::after { animation-duration: 0s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition: none !important; }';
 
+// When a preview paints a scaled photo during mount, Chromium can reuse
+// tiles sampled at different sizes. A focus ring then seems to change an
+// unrelated photo. Lay out both isolated snapshots before painting either
+// of them. Keep the document, the accessibility tree and the viewport intact.
+const DEFER_PAINT = `if (window === window.top) {
+  document.addEventListener('DOMContentLoaded', () => {
+    const style = document.createElement('style');
+    style.setAttribute('data-so-defer-paint', '');
+    style.textContent = ':root { opacity: 0 !important; }';
+    document.head.append(style);
+  }, {once: true});
+}`;
+
 /**
  * Run in the page once it has loaded: freezes motion, loads lazy images now, walks down the page a screen at a time
  * so anything waiting to come into view asks for what it needs, comes back to the top, and waits for the fonts. Every
  * image is decoded as it is drawn (#5825): Chromium may draw a frame without an image it decodes on the side (a lazy
  * one is marked so) until its decode lands, and the picture is a frame drawn once, of the whole page.
  */
-const SETTLE = (fontMs: number) => `(async () => {
+const SETTLE = (fontMs: number, deferred: boolean) => `(async () => {
   const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
   const style = document.createElement('style');
   style.textContent = ${JSON.stringify(STILL_CSS)};
   document.head.append(style);
   for (const img of document.images) img.decoding = 'sync';
   for (const img of document.querySelectorAll('img[loading="lazy"]')) img.loading = 'eager';
+  if (${deferred}) {
+    // Prime the chosen sources. CHECK below still verifies the final
+    // images and fonts, including any that change as we scroll.
+    await Promise.race([
+      Promise.allSettled([document.fonts.ready, ...Array.from(document.images, i => i.decode())]),
+      new Promise(r => setTimeout(r, ${fontMs}))
+    ]);
+    await frame();
+    await frame();
+    document.head.querySelector('style[data-so-defer-paint]')?.remove();
+    await frame();
+    await frame();
+  }
   const step = Math.max(200, innerHeight);
   for (let y = 0, i = 0; y < document.documentElement.scrollHeight && i < 200; y += step, i++) {
     scrollTo(0, y);
@@ -594,6 +618,8 @@ export async function shootReviewPage(
     await race(page.send('Emulation.setEmulatedMedia', media));
     const tree = (await race(page.send('Page.getFrameTree'))) as { frameTree: { frame: { id: string } } };
     mainFrame = tree.frameTree.frame.id;
+    const deferred = !!(opts.mounts && opts.frame?.preferPageRaster && opts.frame.view !== 'wireframe' && !outline);
+    if (deferred) await race(page.send('Page.addScriptToEvaluateOnNewDocument', { source: DEFER_PAINT }));
     const nav = (await race(page.send('Page.navigate', { url }))) as { errorText?: string };
     if (nav.errorText) throw new Stop('navigation', `The page could not be opened (${nav.errorText}).`);
     await until(() => loaded || !!documentFailed);
@@ -615,7 +641,7 @@ export async function shootReviewPage(
     const requestedControl = outline?.control ?? opts.frame?.control;
     if (requestedControl && !opts.mounts) throw new Stop('failed', 'Control styles can only be shown on an isolated preview.');
     const styled = requestedControl && (await race(styleControl(page, requestedControl)));
-    await evaluate<boolean>(SETTLE(opts.fontMs ?? FONT_MS));
+    await evaluate<boolean>(SETTLE(opts.fontMs ?? FONT_MS, deferred));
     await until(() => pending.size === 0 && Date.now() - lastActivity >= QUIET_MS);
     assetsOk();
     await shown();
@@ -642,8 +668,7 @@ export async function shootReviewPage(
     const control = styled && (await race(styled.measure(width, height)));
     const crop = frame ? captureArea(frame, width, height, geometry, control?.area) : undefined;
     if (typeof crop === 'string') throw new Stop('failed', crop);
-    const cropped =
-      frame && (!needsPageRaster(frame, width * height) || (frame.area && height > MAX_SHOT_HEIGHT)) ? crop?.bounds : undefined;
+    const cropped = frame && !needsPageRaster(frame, width, height) ? crop?.bounds : undefined;
     const clip = cropped ?? { x: 0, y: 0, width, height };
     if (clip.height > MAX_SHOT_HEIGHT)
       throw new Stop(
