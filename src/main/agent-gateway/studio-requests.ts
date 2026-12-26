@@ -1130,12 +1130,12 @@ export const REQUESTS: RequestEntry[] = [
   }),
   request({
     id: 'publishing_status',
-    title: 'Read where the site publishes',
+    title: 'See which host the website uses',
     summary: 'The connected hosts, the project’s publishing target and its last publish, for a static and a full site. Never a token.',
     effect: 'read',
     area: 'publish',
     channels: ['project:hostingStatus', 'project:hostingBinding', 'project:hostingDestinations', 'project:gitRemoteStatus'],
-    keywords: 'hosting deploy live online netlify vercel cloudflare git host connected',
+    keywords: 'hosting deploy live online netlify vercel cloudflare git hosts provider current connected destination',
     related: ['publish_website', 'choose_publishing_target'],
     schema: none,
     run: async (c) => ({

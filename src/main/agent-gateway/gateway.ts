@@ -99,6 +99,9 @@ const LOOK: Entry = {
     'before',
     'after',
     'numbered',
+    'edges',
+    'section',
+    'mode',
     'disclosure',
     'menu',
     'faq'
