@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { app, dialog } from 'electron';
 import type { AgentAccess } from '@shared/api';
 import { compileProject } from '../compile';
+import { modelCopyOfLibraryImage } from '../project/assets';
 import { errorText } from '../main-errors';
 import { loadSettings } from '../settings';
 import { createWebPageHost } from '../web-page/host';
@@ -63,10 +64,12 @@ const studio: Studio = {
   previewUrl: () => controller.previewServerUrl(),
   inspectPage: (request, signal, target) =>
     layoutInspector.inspect({ ...request, scheme: request.scheme ?? inspectionScheme(undefined) }, signal, undefined, target),
-  shoot: (url, width, signal) => reviewShooter.shoot(url, width, signal, { mounts: true }),
+  imageCopy: modelCopyOfLibraryImage,
+  previewScheme: () => inspectionScheme(undefined),
+  shoot: (url, width, signal, scheme, frame) => reviewShooter.shoot(url, width, signal, { mounts: true, scheme, frame }),
   webPages: (signal) => createWebPageHost(signal, { parser: webPageParser }),
   inspectWebsite: (url, signal) => websiteInspector.inspect(url, { signal, picture: true }),
-  editor: (settings) => controlPreview(settings, controller.openingKey ?? ''),
+  editor: (settings, signal) => controlPreview(settings, controller.openingKey ?? '', signal),
   runtime: () => controller.runtimeStatus(),
   hold(id, stop) {
     held = id;

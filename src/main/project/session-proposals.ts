@@ -184,6 +184,8 @@ const needsAuthor = (before: ProjectState, after: ProjectState): boolean =>
 const CALLED_OFF = 'The call was canceled before anything was changed.';
 
 export interface LandOptions {
+  /** Check the impact of the actual merge, including references added after the proposal began. */
+  review?: (live: ProjectState, after: ProjectState) => string | null;
   /** Asked again as it is about to be saved. */
   stillWanted?: () => boolean;
   /** Why the author's settings, as they are now, no longer allow it. */
@@ -200,7 +202,7 @@ export function landProposal(
   base: ProjectState,
   next: ProjectState,
   label: string,
-  { stillWanted = () => true, refusal }: LandOptions = {}
+  { stillWanted = () => true, refusal, review }: LandOptions = {}
 ): Promise<LandProposalResult> {
   return session.serialize(async (): Promise<LandProposalResult> => {
     const refuse = (message: string, reason: 'blocked' | 'refused' = 'refused'): LandProposalResult => ({ ok: false, reason, message });
@@ -251,6 +253,8 @@ export function landProposal(
     if (problem) return refuse(problem);
     const introduced = introducedDiagnostics(session.savingProblems(live), session.savingProblems(after));
     if (introduced.length) return refuse(refusalText(after, introduced));
+    const outside = review?.(live, after);
+    if (outside) return refuse(outside);
     const unloaded = await session.unloadedEdit(new Set());
     if (unloaded)
       return refuse(

@@ -41,6 +41,8 @@ export type Kind =
   | 'tool'
   /** One raw edit operation (shared/ops.ts). */
   | 'operation'
+  /** A read of the saved or proposed documents. */
+  | 'query'
   /** One of the editor's own requests (shared/ipc-contract.ts). */
   | 'request'
   /** The gateway's own. */
@@ -84,7 +86,7 @@ export interface Described {
 
 const HOW: Record<Effect, string> = {
   read: 'studio_read with {operation, input}',
-  edit: 'studio_edit with changes: [{operation, input}]',
+  edit: 'studio_edit with {projectId, revision, changes: [{operation, input}]}',
   act: 'studio_act with {operation, input}'
 };
 
@@ -131,7 +133,7 @@ export class Catalogue {
       description: e.detail ? `${e.summary}\n\n${e.detail}` : e.summary,
       effect: e.effect,
       area: e.area,
-      how: HOW[e.effect],
+      how: e.effect === 'act' && !e.anywhere ? 'studio_act with {projectId, operation, input}' : HOW[e.effect],
       input: jsonSchema(e.schema),
       ...(e.effect === 'edit' ? { previewable: !e.liveOnly } : {}),
       ...(needs.length ? { needs } : {}),

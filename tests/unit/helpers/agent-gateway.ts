@@ -64,7 +64,9 @@ export async function rig(opts: { answers?: Answering; patience?: number; askFor
     },
     releasePage: async (key) => prepared.delete(key),
     previewUrl: () => 'http://preview',
+    previewScheme: () => undefined,
     inspectPage: async () => ({ issues: [] }),
+    imageCopy: async () => ({ ok: false, unreadable: false }),
     // A page's picture stands for its documents: the same site gives the same picture.
     shoot: async (url, width) => {
       const state = prepared.get(url.split('/').at(-1)!)!;
@@ -109,10 +111,6 @@ export async function rig(opts: { answers?: Answering; patience?: number; askFor
     request: (async (channel: string, ...args: unknown[]) => {
       requests.push({ channel, args });
       const answer = opts.answers?.[channel];
-      if (channel === 'project:apply' && !answer) {
-        const [batch, o] = args as [never, { label?: string }];
-        return session.apply(batch, { label: o.label ?? 'Edit', source: 'user', codeAllowed: settings.developerMode });
-      }
       if (channel === 'project:stepHistory' && !answer) return session.stepTo(...(args.slice(0, 3) as Parameters<typeof session.stepTo>));
       if (channel === 'project:restoreVersion' && !answer)
         return session.restoreVersion(...(args.slice(0, 3) as Parameters<typeof session.restoreVersion>));
@@ -124,6 +122,8 @@ export async function rig(opts: { answers?: Answering; patience?: number; askFor
     ...(opts.patience === undefined ? {} : { patience: opts.patience }),
     ...(opts.askFor === undefined ? {} : { askFor: opts.askFor })
   });
+  // Ordinary test calls use the opening and revision an agent would read. Tests of missing fields call gateway.call directly.
+  const { projectId } = (await gateway.call('studio_context', {}, new AbortController().signal)).body;
   return {
     session,
     studio,
@@ -132,7 +132,13 @@ export async function rig(opts: { answers?: Answering; patience?: number; askFor
     settings,
     asked,
     author,
-    call: (tool, args, signal = new AbortController().signal) => gateway.call(tool, args, signal)
+    call: (tool, args, signal = new AbortController().signal) => {
+      const input = args as Record<string, unknown>;
+      if (tool === 'studio_edit' && !input?.proposal)
+        return gateway.call(tool, { projectId, revision: session.revision, ...input }, signal);
+      if (tool === 'studio_act') return gateway.call(tool, { projectId, ...input }, signal);
+      return gateway.call(tool, args, signal);
+    }
   };
 }
 

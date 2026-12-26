@@ -1,0 +1,117 @@
+/** Scope and evidence for one checked batch, from the same document comparison on preview and on save. */
+import { describeOps, pagesTouched } from '@agent/report';
+import { pagesShowingChange } from '@agent/preview-check';
+import { pageAlternates } from '@generator/route-languages';
+import { introducedDiagnostics, type Diagnostic } from '@pipeline/validate';
+import { isShellPart, pagesShowing, shellCollections } from '@shared/page-shell';
+import type { EditOperation } from '@shared/ops';
+import type { ProjectState } from '@shared/types';
+import { componentDocPath, stateToDocs } from '../project/documents';
+import type { ProjectSession } from '../project/session';
+import { documentName } from '../project/session-proposals';
+
+const PAGE_DOC = /^siteorigin\/pages\/([^/]+)\.json$/;
+
+const problem = (d: Diagnostic) => ({
+  severity: d.severity,
+  message: d.message,
+  ...(d.owner ? { owner: d.owner } : {}),
+  ...(d.nodeId ? { nodeId: d.nodeId } : {})
+});
+
+function affectedPages(operations: EditOperation[], before: ProjectState, after: ProjectState, documents: string[]): Set<string> | 'all' {
+  const [was, now] = [pagesTouched(operations, before), pagesTouched(operations, after)];
+  if (was === 'all' || now === 'all') return 'all';
+  // And any page changed along with them (a page's other language, linked to it).
+  // The mark that its translation has something to check again is the author's note, not a change to the page.
+  const shown = (state: ProjectState, id: string) =>
+    Object.hasOwn(state.pages, id) ? JSON.stringify({ ...state.pages[id], translationReview: undefined }) : '';
+  const along = documents.flatMap((path) => PAGE_DOC.exec(path)?.[1] ?? []).filter((id) => shown(before, id) !== shown(after, id));
+  // Its other languages' heads name each page's versions: one hidden, moved or renamed to another language changes them too.
+  const named = (state: ProjectState, id: string) =>
+    Object.hasOwn(state.pages, id) ? JSON.stringify(pageAlternates(state, state.pages[id])) : '[]';
+  const linked = Object.keys(after.pages).filter((id) => named(before, id) !== named(after, id));
+  return new Set([...was, ...now, ...along, ...linked]);
+}
+
+const pageName = (id: string, before: ProjectState, after: ProjectState) => {
+  const page = Object.hasOwn(after.pages, id) ? after.pages[id] : Object.hasOwn(before.pages, id) ? before.pages[id] : undefined;
+  return page ? `${page.title} (${id})` : id;
+};
+
+/** The pages that actually use a shared element, accounting for hidden and translated headers and footers. */
+function shellReach(operations: EditOperation[], state: ProjectState) {
+  const pages = new Set<string>();
+  const collections = new Map<string, ReturnType<typeof shellCollections>[number]>();
+  if (!operations.length) return;
+  for (const op of operations) {
+    if (!('owner' in op) || op.owner.kind !== 'shell' || !isShellPart(op.owner.id) || !('nodeId' in op) || typeof op.nodeId !== 'string')
+      return;
+    const tree = state.site.shell[op.owner.id];
+    if (!Object.hasOwn(tree.nodes, op.nodeId)) return;
+    for (const page of pagesShowing(state, op.owner.id, op.nodeId)) pages.add(page.id);
+    for (const c of shellCollections(state, op.owner.id, op.nodeId)) collections.set(c.id, c);
+  }
+  return { pages, collections: [...collections.values()] };
+}
+
+/** A managed design is visible through its placements. Code can also declare global styles. */
+function designReach(documents: string[], state: ProjectState) {
+  if (!documents.length) return;
+  const changed = new Set(documents);
+  const ids = Object.values(state.components)
+    .filter((d) => d.kind === 'managed' && changed.has(componentDocPath(d.id)))
+    .map((d) => d.id);
+  if (ids.length === changed.size) return pagesShowingChange(state, ids);
+}
+
+export function impactOf(
+  session: ProjectSession,
+  before: ProjectState,
+  after: ProjectState,
+  operations: EditOperation[],
+  results: unknown[]
+) {
+  const [was, now] = [stateToDocs(before), stateToDocs(after)];
+  const documents = [...new Set([...was.keys(), ...now.keys()])].filter((path) => was.get(path) !== now.get(path));
+  const name = (path: string) => documentName(path, now.has(path) ? after : before);
+  const touched = affectedPages(operations, before, after, documents);
+  // Even when only one page currently shows it, a shared document is outside a page-only change.
+  function beyond(only?: string[]): string | null {
+    if (!only) return null;
+    const unknown = only.filter((id) => !Object.hasOwn(before.pages, id) && !Object.hasOwn(after.pages, id));
+    if (unknown.length) return `onlyPages names no page of this site: ${unknown.join(', ')}.`;
+    const shared = documents.filter((path) => !PAGE_DOC.test(path));
+    if (touched === 'all' || shared.length)
+      return `Nothing was changed: this reaches beyond the pages in onlyPages, through ${shared.map(name).join(', ') || 'something every page shares'}. Change the page’s own placement instead, or tell the user what else would change.`;
+    const others = [...touched].filter((id) => !only.includes(id));
+    return others.length
+      ? `Nothing was changed: this would also change ${others.map((id) => pageName(id, before, after)).join(', ')}.`
+      : null;
+  }
+  function report() {
+    const shell = touched === 'all' ? shellReach(operations, after) : undefined;
+    const designs = touched === 'all' && !shell ? designReach(documents, after) : undefined;
+    const ids = touched === 'all' ? (shell ? [...shell.pages] : (designs?.pages ?? after.site.pageOrder)) : [...touched];
+    const pageIds = ids.slice(0, 60);
+    const all = touched === 'all' && ids.length === Object.keys(after.pages).length;
+    const introduced = introducedDiagnostics(session.documentDiagnostics(before), session.documentDiagnostics(after));
+    return {
+      changes: describeOps(operations, before, after, results).map((c) => c.label),
+      affected: {
+        pages: all ? `All ${ids.length} pages` : pageIds.map((id) => pageName(id, before, after)),
+        pageIds,
+        ...(ids.length > pageIds.length ? { morePages: ids.length - pageIds.length } : {}),
+        ...(shell?.collections.length ? { collections: shell.collections } : {}),
+        ...(designs?.collectionIds.length ? { collectionIds: designs.collectionIds } : {}),
+        ...(touched === 'all' && !shell && !designs
+          ? { scope: 'A shared change can reach these pages. Check the relevant placements before applying it.' }
+          : {}),
+        documents: documents.map(name)
+      },
+      checked: { structure: 'passed', newProblems: introduced.map(problem) },
+      notChecked: ['how it looks (studio_look)', 'the whole site before launch (check_launch)']
+    };
+  }
+  return { beyond, report };
+}

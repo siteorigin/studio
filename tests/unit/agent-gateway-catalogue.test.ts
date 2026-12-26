@@ -3,6 +3,7 @@
  * left out for a reason, each operation says enough to be chosen and called, and ordinary words find it.
  */
 import { describe, expect, it } from 'vitest';
+import Ajv2020 from 'ajv/dist/2020.js';
 import { TOOL_ARGS, type ToolName } from '@agent/tool-args';
 import { IPC, type IpcChannel } from '@shared/ipc-contract';
 import { OPERATION_SCHEMAS } from '@shared/ops';
@@ -58,6 +59,21 @@ describe('coverage', () => {
 });
 
 describe('contracts', () => {
+  it('gives clients valid JSON Schemas they can compile and no conflicting instructions for private editor fields', () => {
+    const ajv = new Ajv2020({ strict: false, validateFormats: false });
+    for (const t of Object.values(SURFACE)) ajv.compile(jsonSchema(t.schema) as object);
+    for (const e of entries) {
+      const schema = catalogue.describe(e.id)!.input as { properties?: Record<string, unknown> };
+      expect(() => ajv.compile(schema), e.id).not.toThrow();
+      if (e.kind !== 'operation') continue;
+      expect(schema.properties, e.id).not.toHaveProperty('type');
+      expect(JSON.stringify(schema), e.id).not.toMatch(/internal:|not offered to the model|editor-only, not offered/i);
+    }
+    const create = ajv.compile(catalogue.describe('component.create')!.input as object);
+    expect(create({ name: 'Promo', definitionId: 'proj.promo-k3j9x' })).toBe(true);
+    expect(create({ name: 'Promo', definitionId: 'not a component ID' })).toBe(false);
+  });
+
   it('describes every operation with an input an agent can be sent', () => {
     for (const e of entries) {
       const d = catalogue.describe(e.id)!;
@@ -112,12 +128,15 @@ describe('finding an operation', () => {
 
   it.each([
     ['stack the cards on phones', 'style_element'],
+    ['which style wins on mobile', 'inspect_styles'],
+    ['where is this component used', 'find_references'],
     ['fix a typo in a heading', 'set_text'],
     ['change the footer', 'set_content'],
     ['add a blog post', 'upsert_collection_entry'],
     ['go live', 'publish_website'],
     ['undo my last change', 'undo'],
     ['upload a photo', 'import_files'],
+    ['see a library image', 'view_asset'],
     ['delete a page', 'delete_page'],
     ['change brand colors', 'update_site_brand'],
     ['is the site ready to launch', 'check_launch'],

@@ -1,0 +1,198 @@
+import sharp from 'sharp';
+import { afterEach, expect, it, vi } from 'vitest';
+import { closeRigs, rig } from './helpers/agent-gateway';
+
+afterEach(closeRigs);
+
+async function camera() {
+  const r = await rig();
+  const home = r.session.state.pages[r.session.state.site.homePageId];
+  const nodeId = home.rootIds[0];
+  const target = { owner: { kind: 'page' as const, id: home.id }, nodeId };
+  const look = (args: Record<string, unknown> = {}) => r.call('studio_look', { widths: [390], measure: false, ...args });
+  const propose = async () => {
+    const p = await r.call('studio_edit', {
+      mode: 'preview',
+      changes: [{ operation: 'set_text', input: { target, text: 'Showroom in Bath', field: 'heading' } }]
+    });
+    expect(p.body.status).toBe('proposed');
+    return { proposal: p.body.proposal, compare: true };
+  };
+  return { r, home, target, look, propose };
+}
+
+it('finds the same camera for plain, annotated and layout views', async () => {
+  const { r } = await camera();
+  for (const query of ['take a screenshot of one card', 'wireframe', 'crop a rectangle', 'numbered picture']) {
+    const result = await r.call('studio_find', { query, limit: 3 });
+    expect(
+      (result.body.found as { id: string }[]).map((entry) => entry.id),
+      query
+    ).toContain('studio_look');
+  }
+});
+
+it('refuses conflicting, invalid and stale crops before opening a mounted preview', async () => {
+  const { r, look, target } = await camera();
+  const mount = vi.spyOn(r.studio, 'preparePage');
+  const area = { x: 0, y: 1, width: 4, height: 2 };
+  for (const input of [
+    { area, target },
+    { area, from: 0 },
+    { target, height: 'full' },
+    { target: { ...target, pageId: target.owner.id } },
+    { padding: 0 },
+    { labels: false },
+    { target: { ...target, itemId: 'a' } },
+    { target: { ...target, nodeId: 'missing' } },
+    { target: { ...target, partId: 'missing' } },
+    { area: { ...area, width: 0 } },
+    { area: { ...area, y: -1 } },
+    { area: { ...area, x: 0.5 } },
+    { target, padding: 301 },
+    { view: 'unknown' },
+    { area: { ...area, selector: 'body' } },
+    { target: { ...target, selector: 'h1' } },
+    { widths: [390, 0] }
+  ])
+    expect((await look(input)).isError, JSON.stringify(input)).toBe(true);
+  expect(mount).not.toHaveBeenCalled();
+});
+
+it('crops in CSS pixels per width, including one pixel, and explains out-of-page regions', async () => {
+  const { look } = await camera();
+  const out = await look({ widths: [240, 390, 390, 768], area: { x: 389, y: 999, width: 90, height: 10 } });
+  expect(out.images).toHaveLength(2);
+  expect(out.body.views).toMatchObject([
+    { width: 240, picture: { unavailable: expect.stringMatching(/outside/) } },
+    { width: 390, picture: { image: 1, bounds: { x: 389, y: 999, width: 1, height: 1 }, imageWidth: 1, imageHeight: 1, clipped: true } },
+    { width: 768, picture: { image: 2, bounds: { x: 389, y: 999, width: 90, height: 1 } } }
+  ]);
+  expect(await sharp(Buffer.from(out.images![0].image.data, 'base64')).metadata()).toMatchObject({ format: 'jpeg', width: 1, height: 1 });
+  expect((await look({ from: 1000 })).isError).toBe(true);
+  expect((await look({ height: 'full', from: 250 })).body.views).toMatchObject([{ picture: { from: 250, to: 1000 } }]);
+});
+
+it('unites fractional matches, ignores unknown markup, and maps a real marker to a reusable target', async () => {
+  const { r, target, look } = await camera();
+  const shoot = r.studio.shoot;
+  const matches = [
+    { x: 3.2, y: 100.1, width: 48, height: 17.1 },
+    { x: 55.6, y: 180.8, width: 70.3, height: 10.6 }
+  ];
+  const desc = { ctx: 'page:' + target.owner.id, node: target.nodeId, items: '' };
+  r.studio.shoot = async (...args) => {
+    const shot = await shoot(...args);
+    expect(args[4]?.target).toMatchObject(desc);
+    return {
+      ...shot,
+      geometry: {
+        matches,
+        blocks: [
+          { box: matches[0], kind: 'group', desc },
+          { box: matches[0], kind: 'heading' },
+          { box: matches[1], kind: 'control', desc: { ...desc, node: 'not-in-this-project' } },
+          { box: matches[1], kind: 'group', desc }
+        ]
+      }
+    };
+  };
+  const result = await look({ view: 'wireframe', target, padding: 6, widths: [390, 1280] });
+  expect(result.body.legend).toEqual([{ number: 1, label: 'Split hero', target }]);
+  expect(result.images).toHaveLength(2);
+  for (const image of result.images!) expect(image.image).toMatchObject({ mediaType: 'image/png', width: 132, height: 104 });
+  for (const view of result.body.views as unknown[])
+    expect(view).toMatchObject({ picture: { numbers: [1], matches: 2, clipped: true, bounds: { x: 0, y: 94, width: 132, height: 104 } } });
+  const clean = await look({ view: 'wireframe', target, padding: 6, labels: false });
+  expect(clean.body.legend).toBeUndefined();
+  expect(clean.images![0].image.data).not.toBe(result.images![0].image.data);
+});
+
+it('never substitutes a page for a hidden element or invalid preview geometry', async () => {
+  const { r, look, target } = await camera();
+  const shoot = r.studio.shoot;
+  for (const geometry of [
+    undefined,
+    { matches: [], blocks: [] },
+    { matches: [{ x: 0, y: 0, width: Infinity, height: 1 }], blocks: [] },
+    { matches: [{ x: 0, y: 0, width: 50, height: 5 }], blocks: [{ kind: 'html', box: { x: 0, y: 0, width: 50, height: 5 } }] }
+  ]) {
+    r.studio.shoot = async (...args) => ({ ...(await shoot(...args)), geometry });
+    const reply = await look({ target });
+    expect(reply.isError).toBe(true);
+    expect(reply.images).toHaveLength(0);
+    expect(reply.body.views).toMatchObject([{ picture: { unavailable: expect.any(String) } }]);
+  }
+});
+
+it('compares native pixels below the fold, a single exact crop, and a layout independently of colours', async () => {
+  const { r, look, propose } = await camera();
+  const proposed = await propose();
+  let base = false;
+  r.studio.shoot = async () => {
+    const canvas = sharp({ create: { width: 390, height: 3000, channels: 3, background: 'white' } });
+    if (!base) canvas.composite([{ input: { create: { width: 27, height: 6, channels: 3, background: 'navy' } }, left: 111, top: 2083 }]);
+    base = !base;
+    return {
+      ok: true,
+      png: await canvas.png().toBuffer(),
+      height: 3000,
+      copy: null,
+      geometry: { matches: [], blocks: [{ kind: 'text', box: { x: 111, y: 2083, width: 27, height: 6 } }] }
+    };
+  };
+  const whole = await look(proposed);
+  const area = { x: 111, y: 2083, width: 27, height: 6 };
+  expect(whole.body.views).toMatchObject([
+    { picture: { to: 1800, compares: 'whole page' }, compared: { changedArea: area, changedPixels: 162 } }
+  ]);
+  const detail = await look({ ...proposed, area });
+  expect(detail.images).toHaveLength(2);
+  expect(detail.body.views).toMatchObject([
+    { picture: { image: 1 }, compared: { changedArea: area, changedPixels: 162, before: { image: 2 } } }
+  ]);
+  for (const input of [{ height: 1800 }, { area: { ...area, y: 2100 } }, { view: 'wireframe', height: 'full' }]) {
+    const reply = await look({ ...proposed, ...input });
+    expect(reply.body.views).toMatchObject([{ compared: 'identical' }]);
+    expect(reply.images).toHaveLength(1);
+  }
+});
+
+it('does not call a moved target identical, even if the same pixels follow it', async () => {
+  const { r, look, target, propose } = await camera();
+  const shoot = r.studio.shoot;
+  let y = 80;
+  r.studio.shoot = async (url, width, signal, scheme) => ({
+    ...(await shoot(url, width, signal, scheme)),
+    geometry: { matches: [{ x: 10, y: (y += 30), width: 10, height: 40 }], blocks: [] }
+  });
+  const reply = await look({ ...(await propose()), target });
+  expect(reply.body.views).toMatchObject([
+    { compared: { changed: true, movedOrResized: true, changedArea: { x: 10, y: 110, width: 10, height: 70 } } }
+  ]);
+});
+
+it('keeps every image and issue counts when four full inspection reports would crowd out the result', async () => {
+  const { r, look } = await camera();
+  r.studio.inspectPage = async ({ width }) => ({
+    documentWidth: width,
+    issueCount: 45,
+    issues: Array.from({ length: 45 }, (_, i) => ({ kind: 'overflow', message: 'Issue ' + i + 'x'.repeat(300) })),
+    runtimeErrorCount: 1,
+    runtimeErrors: ['Oops']
+  });
+  const widths = [320, 768, 1024, 1440];
+  const reply = await look({ widths, measure: true });
+  expect(reply.images).toHaveLength(4);
+  expect(reply.body.views).toMatchObject(
+    widths.map((width, i) => ({
+      width,
+      picture: { image: i + 1 },
+      measured: {
+        width,
+        report: { documentWidth: width, issueCount: 45, runtimeErrorCount: 1, detail: expect.stringContaining('inspect_layout') }
+      }
+    }))
+  );
+  expect(JSON.stringify(reply.body).length).toBeLessThan(24000);
+});

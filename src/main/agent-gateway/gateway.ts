@@ -5,42 +5,43 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { MEDIA_QUERIES } from '@shared/responsive-scopes';
+import { VIEWPORT_PRESETS } from '@shared/styles';
 import { contentModeOn } from '@shared/content-mode';
+import { colorSchemeMode, hasDarkPalette } from '@shared/color-scheme';
 import type { ToolError } from '@shared/ops';
-import { commentHostChange } from '@engine/comment-review';
-import { formRoutingQuestion } from '@engine/form-routing';
-import { applyOperations } from '@pipeline/apply';
-import { pageAlternates } from '@generator/route-languages';
 import type { ProjectState } from '@shared/types';
-import { introducedDiagnostics, type Diagnostic } from '@pipeline/validate';
-import { describeOps, pagesTouched } from '@agent/report';
 import { labelForOps } from '@agent/operation-tools';
+import { pageIndex } from '@agent/context';
 import { newMacroMemory } from '@agent/macros';
 import { serializeResult } from '@agent/result';
-import type { ToolImage } from '@agent/types';
+import type { ModelImage } from '@agent/types';
 import type { ProjectSession } from '../project/session';
-import { stateToDocs } from '../project/documents';
-import { documentName } from '../project/session-proposals';
 import { AREAS, Catalogue, type Area, type Entry } from './catalogue';
+import { impactOf } from './impact';
 import { Discovery } from './discovery';
 import { agentToolEntries, selectionOf, toolInput, TOOLS_LEFT_OUT, type ToolEntry } from './agent-tools';
-import { operationEntries, OPERATIONS_LEFT_OUT, toOperation, type OperationEntry } from './edit-operations';
+import { AUTHOR_ONLY, operationEntries, OPERATIONS_LEFT_OUT, toOperation, type OperationEntry } from './edit-operations';
 import { REQUESTS, type RequestEntry } from './studio-requests';
 import { GATEWAY_ENTRIES, type GatewayEntry } from './own-operations';
-import { pagePicture } from './picture';
+import { renderViews, pictureTarget } from './preview';
+import { previewPage } from '@shared/inspect-target';
+import { QUERIES, type Query } from './queries';
+import { selectedNow } from './targets';
 import { Answers, Declined, NeedsLive, type Question } from './signals';
 import type { Studio } from './studio';
 import { SURFACE, type SurfaceTool } from './surface';
-import { onProposalPage, Proposal, proposalHost, refusedNow, runLive, runStep, type CallContext, type Step, type StepResult } from './work';
+import { Proposal, proposalHost, refusedNow, runLive, runStep, type CallContext, type Step, type StepResult } from './work';
 
 export interface Reply {
   body: Record<string, unknown>;
-  images?: Array<{ label: string; image: ToolImage }>;
+  images?: Array<{ label: string; image: Required<ModelImage> & { bytes: number } }>;
   isError?: boolean;
 }
 
 /** How many revisions back an edit may say it read. */
 const REMEMBERED = 40;
+const WRONG_PROJECT = 'Give the projectId from studio_context for this opening of the project. Check the target again before continuing.';
 const MOVED = 'The project open in Studio changed after this call was sent, so nothing was done. Read studio_context and start again.';
 /** Open at once: past it the agent is told to finish some. */
 const MAX_PROPOSALS = 12;
@@ -51,6 +52,7 @@ const ASK_MS = 10 * 60_000;
 /** A question still open after this long is told to the agent, which can point the author to it. */
 const BELL_MS = 1_500;
 const JOBS_KEPT = 20;
+const REPLIES_KEPT = 200;
 
 export const DECLINED = 'The user chose not to go ahead, so nothing was done.';
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -59,17 +61,35 @@ const refused = (message: string, more: Record<string, unknown> = {}): Reply => 
   isError: true
 });
 
-export const makeCatalogue = () => new Catalogue([...GATEWAY_ENTRIES, ...agentToolEntries(), ...operationEntries(), ...REQUESTS]);
+export const makeCatalogue = () =>
+  new Catalogue([...GATEWAY_ENTRIES, ...QUERIES, ...agentToolEntries(), ...operationEntries(), ...REQUESTS]);
 
 /** studio_look is a tool of its own, and still what someone after a screenshot is looking for. */
 const LOOK: Entry = {
   id: 'studio_look',
   title: 'See a page',
-  summary: 'Pictures of a page at the widths you choose, saved or as proposed. A tool of its own: call studio_look.',
+  summary: 'Screenshot, wireframe or numbered map of a page, area, element or card at chosen widths. Call studio_look.',
   effect: 'read',
   area: 'check',
   kind: 'gateway',
-  keywords: ['screenshot', 'picture', 'render', 'visual', 'preview', 'look', 'phone'],
+  keywords: [
+    'screenshot',
+    'picture',
+    'render',
+    'visual',
+    'preview',
+    'look',
+    'phone',
+    'crop',
+    'region',
+    'rectangle',
+    'wireframe',
+    'annotated',
+    'compare',
+    'before',
+    'after',
+    'numbered'
+  ],
   schema: SURFACE.studio_look.schema
 };
 
@@ -87,8 +107,13 @@ export class Gateway {
   private readonly proposals = new Map<string, Proposal>();
   private readonly seen = new Map<number, ProjectState>();
   private seenIn: string | null = null;
+  /** Revisions and document IDs can recur in a different project or after restarting Studio. */
+  private projectId: string | null = null;
   private macros = newMacroMemory();
   private readonly keyed = new Map<string, { fingerprint: string; reply: Promise<Reply> }>();
+  /** Forget large results in completion order, never an in-flight call or the fact that a key was used. */
+  private readonly completed: string[] = [];
+  private readonly retired = new Set<string>();
   private readonly jobs = new Map<string, Job>();
   /** What each package change worked out would do, by its token, for the question asked before it is made. */
   private readonly packageReviews = new Map<string, string>();
@@ -125,6 +150,14 @@ export class Gateway {
     if (!read.success) return refused(`The arguments don’t fit ${tool}: ${issues(read.error)}`);
     const key = (read.data as { key?: string }).key;
     if (key === undefined) return this.patient(tool, read.data, signal);
+    if (this.retired.has(key))
+      return refused(
+        'This key was already used and its result has expired. Check the project or the destination before doing anything else.',
+        {
+          changed: 'unknown',
+          repeated: true
+        }
+      );
     const fingerprint = createHash('sha256')
       .update(JSON.stringify([tool, read.data, this.meantFor(tool, read.data)]))
       .digest('hex');
@@ -138,17 +171,22 @@ export class Gateway {
     const reply = this.patient(tool, read.data, signal);
     this.keyed.set(key, { fingerprint, reply });
     const settled = await reply;
-    // What was done, or may have been, is kept: a call that changed nothing may be made again under the same name.
-    const redo = (r: Reply) => r.isError && r.body.changed !== 'unknown';
-    if (redo(settled)) this.keyed.delete(key);
-    // Still at work: once it ends, the key gives what it came to, or may be used again.
+    const keep = (result: Reply) => {
+      if (result.isError && result.body.changed !== 'unknown') {
+        this.keyed.delete(key);
+        return;
+      }
+      this.keyed.set(key, { fingerprint, reply: Promise.resolve(result) });
+      this.completed.push(key);
+      if (this.completed.length > REPLIES_KEPT) {
+        const oldest = this.completed.shift()!;
+        this.keyed.delete(oldest);
+        this.retired.add(oldest);
+      }
+    };
     const job = settled.body.status === 'running' ? this.jobs.get(settled.body.job as string) : undefined;
-    void job?.done.then((r) => {
-      if (this.keyed.get(key)?.reply !== reply) return;
-      if (redo(r)) this.keyed.delete(key);
-      else this.keyed.set(key, { fingerprint, reply: job.done });
-    });
-    if (this.keyed.size > 200) this.keyed.delete(this.keyed.keys().next().value!);
+    if (job) void job.done.then(keep);
+    else keep(settled);
     return settled;
   }
 
@@ -160,10 +198,14 @@ export class Gateway {
     signal.addEventListener('abort', stop, { once: true });
     if (this.ended.aborted) stop();
     this.ended.addEventListener('abort', stop, { once: true });
-    const done = this.run(tool, args, own.signal)
+    const done = this.run(tool, args, own)
       .catch((e: unknown) => refused(text(e)))
       .finally(() => this.ended.removeEventListener('abort', stop));
     let timer: NodeJS.Timeout | undefined;
+    // check_job already has its own timeout. Nesting one job inside another loses the original job and its waitingFor.
+    if (tool === 'studio_read' && (args as { operation: string }).operation === 'check_job') {
+      return done.finally(() => signal.removeEventListener('abort', stop));
+    }
     const late = new Promise<null>((r) => {
       timer = setTimeout(() => r(null), this.patience);
       this.bells.set(own.signal, () => r(null));
@@ -179,9 +221,15 @@ export class Gateway {
     signal.removeEventListener('abort', stop);
     const what = (args as { operation?: string }).operation ?? tool;
     const job: Job = { id: `j_${randomUUID().slice(0, 8)}`, what, done, signal: own.signal };
-    void done.then((r) => (job.reply = r));
     this.jobs.set(job.id, job);
-    for (const [id, j] of this.jobs) if (this.jobs.size > JOBS_KEPT && j.reply) this.jobs.delete(id);
+    void done.then((result) => {
+      job.reply = result;
+      // A slow job may have started first. Keep it among the newest results when it finally finishes.
+      this.jobs.delete(job.id);
+      this.jobs.set(job.id, job);
+      const finished = [...this.jobs.values()].filter((j) => j.reply);
+      if (finished.length > JOBS_KEPT) this.jobs.delete(finished[0].id);
+    });
     return this.running(job);
   }
 
@@ -202,7 +250,7 @@ export class Gateway {
   /** The job's answer, waited for a while. */
   async job(id: string): Promise<Reply> {
     const job = this.jobs.get(id);
-    if (!job) return refused(`There is no job ${id}.`);
+    if (!job) return refused(`There is no job ${id}. Its result may have expired. Check the project before retrying.`);
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), this.patience)));
     const reply = await Promise.race([job.done, late]);
@@ -210,7 +258,8 @@ export class Gateway {
     return reply ?? this.running(job);
   }
 
-  private async run(tool: SurfaceTool, args: unknown, signal: AbortSignal): Promise<Reply> {
+  private async run(tool: SurfaceTool, args: unknown, call: AbortController): Promise<Reply> {
+    const { signal } = call;
     this.remember();
     const meant = this.meantFor(tool, args);
     switch (tool) {
@@ -225,7 +274,7 @@ export class Gateway {
       case 'studio_look':
         return this.look(args as z.infer<typeof SURFACE.studio_look.schema>, signal);
       case 'studio_edit':
-        return this.inTurn(signal, meant, () => this.edit(args as z.infer<typeof SURFACE.studio_edit.schema>, signal));
+        return this.inTurn(signal, meant, () => this.edit(args as z.infer<typeof SURFACE.studio_edit.schema>, call));
       case 'studio_finish':
         return this.inTurn(signal, meant, () => this.finish(args as z.infer<typeof SURFACE.studio_finish.schema>, signal));
       case 'studio_act':
@@ -259,7 +308,9 @@ export class Gateway {
       this.seen.clear();
       this.proposals.clear();
       this.macros = newMacroMemory();
+      this.packageReviews.clear();
       this.seenIn = opening;
+      this.projectId = opening ? randomUUID() : null;
     }
     if (!session || !opening) return;
     this.seen.delete(session.revision);
@@ -277,10 +328,14 @@ export class Gateway {
     return { session, opening };
   }
 
-  private proposal(id: string): Proposal {
+  private proposal(id: string, version?: number): Proposal {
     const p = this.proposals.get(id);
     if (!p || p.opening !== this.studio.opening())
       throw new Error(`There is no open proposal ${id}: it was applied or discarded, or its project was closed.`);
+    if (version !== undefined && version !== p.version)
+      throw new Error(
+        `Proposal ${id} changed since version ${version}. Inspect version ${p.version} with studio_read or studio_look before continuing.`
+      );
     return p;
   }
 
@@ -317,8 +372,10 @@ export class Gateway {
   // -- studio_context, studio_find, studio_describe -------------------------------------------------------------------
 
   private async context(): Promise<Reply> {
-    const session = this.studio.session();
+    const opening = this.studio.opening();
     const developerMode = await this.studio.developerMode();
+    if (opening !== this.studio.opening()) return refused(MOVED);
+    const session = this.studio.session();
     if (!session || !this.studio.opening())
       return {
         body: {
@@ -329,17 +386,24 @@ export class Gateway {
           can: { developerMode }
         }
       };
-    const { state } = session;
     const editor = await this.studio.editor({ report: true });
-    const pages = Object.values(state.pages);
+    if (opening !== this.studio.opening()) return refused(MOVED);
+    const { state } = session;
+    const selected = 'now' in editor ? await selectedNow(state, editor.now.selection) : null;
+    if (opening !== this.studio.opening()) return refused(MOVED);
+    if (state !== session.state) return refused('The project changed while reading the selection. Call studio_context again.');
+    this.remember();
+    const pages = pageIndex(state);
     const counted = (severity: string) => diagnostics.filter((d) => d.severity === severity).length;
     const diagnostics = session.documentDiagnostics(state);
     return {
       body: {
         studio: this.studio.version,
+        projectId: this.projectId,
+        screens: { presets: VIEWPORT_PRESETS, mediaQueries: MEDIA_QUERIES, colorSchemeMode: colorSchemeMode(state.tokens) },
         project: { name: state.manifest.workingCopyName ?? state.manifest.name, siteName: state.site.name, folder: session.dir },
         revision: session.revision,
-        editor: 'error' in editor ? { unavailable: editor.error } : editorNow(editor.now),
+        editor: 'error' in editor ? { unavailable: editor.error } : editorNow(editor.now, selected),
         can: {
           edit: !session.readOnly && !session.activeRun,
           ...(session.readOnly ? { readOnly: session.readOnly.reason } : {}),
@@ -347,8 +411,13 @@ export class Gateway {
           contentModeOnly: contentModeOn(state),
           developerMode
         },
-        pages: pages.slice(0, 60).map((p) => ({ id: p.id, title: p.title, route: p.route, ...(p.draft ? { draft: true } : {}) })),
-        ...(pages.length > 60 ? { morePages: pages.length - 60 } : {}),
+        pages: pages.items,
+        ...(pages.nextOffset === undefined
+          ? {}
+          : {
+              morePages: pages.total - pages.nextOffset,
+              nextPages: { operation: 'read_project', input: { sections: ['pageIndex'], offset: pages.nextOffset } }
+            }),
         collections: Object.values(state.collections).map((c) => ({
           id: c.settings.id,
           name: c.settings.name,
@@ -357,26 +426,34 @@ export class Gateway {
         problems: { errors: counted('error'), warnings: counted('warning') },
         ...(session.conflicts.length ? { fileConflicts: session.conflicts.map(({ path, reason }) => ({ path, reason })) } : {}),
         preview: this.studio.runtime().state,
-        proposals: [...this.proposals.values()].map((p) => ({ id: p.id, label: p.label, fromRevision: p.baseRevision }))
+        proposals: [...this.proposals.values()].map((p) => ({
+          id: p.id,
+          proposalVersion: p.version,
+          label: p.label,
+          fromRevision: p.baseRevision,
+          onlyPages: p.onlyPages
+        }))
       }
     };
   }
 
-  private find({ query, effect, area, limit }: z.infer<typeof SURFACE.studio_find.schema>): Reply {
+  private find({ query, effect, area, limit = 8, offset = 0 }: z.infer<typeof SURFACE.studio_find.schema>): Reply {
     if (area !== undefined && !(AREAS as readonly string[]).includes(area))
       return refused(`There is no area "${area}". The areas are ${AREAS.join(', ')}.`);
     if (!query.trim() && !area) {
-      const all = this.catalogue.all();
+      const all = [...this.catalogue.all(), LOOK].filter((e) => !effect || e.effect === effect);
       return {
         body: { areas: AREAS.map((a) => ({ area: a, operations: all.filter((e) => e.area === a).length })).filter((a) => a.operations) }
       };
     }
-    const found = this.discovery.search(query, { effect, area: area as Area | undefined, limit });
+    const results = this.discovery.search(query, { effect, area: area as Area | undefined, offset, limit: limit + 1 });
+    const found = results.slice(0, limit);
     return {
       body: {
         found,
+        ...(results.length > limit ? { nextOffset: offset + limit } : {}),
         ...(found.length
-          ? { next: 'studio_describe gives an operation’s input.' }
+          ? { next: found[0].id === LOOK.id ? 'Call studio_look directly.' : 'studio_describe gives an operation’s input.' }
           : {
               message:
                 'Nothing Studio offers matches that. Try other words, or "" with an area. If it still isn’t here, tell the user Studio can’t do it from here.'
@@ -424,30 +501,45 @@ export class Gateway {
       return this.request(e as GatewayEntry | RequestEntry, input, ctx);
     }
     const { session, opening } = this.open(ctx);
+    const args = e.schema.safeParse(input);
+    if (!args.success) return refused(`The input doesn’t fit ${e.id}: ${issues(args.error)}`);
+    if (proposal && (operation === 'audit_performance' || operation === 'inspect_component'))
+      return refused(`${operation} measures the saved project. Use studio_look or inspect_layout to check the proposal on its page.`);
     const p = proposal ? this.proposal(proposal) : new Proposal(session, opening, session.state, session.revision, this.macros);
+    if (e.kind === 'query') {
+      const result = (e as Query).read(p.state, args.data);
+      const where = proposal ? this.proposalInfo(p) : { projectId: this.projectId, revision: p.revision };
+      return typeof result === 'string' ? refused(result, where) : { body: this.fit({ ...result, ...where }, true, undefined, operation) };
+    }
     const r = await this.stopping(ctx, () => runStep(proposalHost(ctx, p), { kind: 'tool', id: e.id, tool: (e as ToolEntry).tool, input }));
     if ('reply' in r) return r.reply;
-    const where = proposal ? { proposal } : { revision: p.revision };
+    if (opening !== this.studio.opening()) return refused(MOVED);
+    if (operation === 'audit_performance' && r.step.content.status === 'not_measured')
+      r.step.content.note = 'No website export has measured this site yet. With the user’s permission, use export_website and audit again.';
+    const where = proposal ? this.proposalInfo(p) : { projectId: this.projectId, revision: p.revision };
     return {
-      body: this.fit({ ...where, ...r.step.content }, r.step.ok, p.revision),
+      body: this.fit({ ...r.step.content, ...where }, r.step.ok, undefined, operation),
       ...(r.step.image ? { images: [{ label: operation, image: r.step.image }] } : {}),
       ...(r.step.ok ? {} : { isError: true })
     };
   }
 
   /** The result whole, or, when it is too long to send, its start and how to ask for less. */
-  private fit(body: Record<string, unknown>, ok = true, revision = 0): Record<string, unknown> {
+  private fit(body: Record<string, unknown>, ok = true, revision?: number, operation = ''): Record<string, unknown> {
     if (!ok) return { status: 'refused', ...body };
     const { ok: _ok, ...cut } = JSON.parse(
-      serializeResult({ ok: true, ...body, revision: (body.revision as number | undefined) ?? revision })
+      serializeResult({ ok: true, revision, ...body }, operation, body.saved === true && body.status === 'applied')
     ) as Record<string, unknown>;
     return cut;
   }
 
-  private async act({ operation, input = {} }: z.infer<typeof SURFACE.studio_act.schema>, signal: AbortSignal): Promise<Reply> {
+  private async act({ operation, input = {}, projectId }: z.infer<typeof SURFACE.studio_act.schema>, signal: AbortSignal): Promise<Reply> {
     const ctx = await this.ctx(signal);
     const e = this.entry(operation, 'act', ctx.code);
+    if (!e.anywhere && projectId !== this.projectId) return refused(WRONG_PROJECT, { changed: false });
     if (e.kind === 'tool') {
+      const invalid = this.invalidInput(e, input);
+      if (invalid) return refused(invalid);
       const { session, opening } = this.open(ctx);
       const p = new Proposal(session, opening, session.state, session.revision, this.macros);
       const r = await this.stopping(ctx, () =>
@@ -463,7 +555,11 @@ export class Gateway {
     this.remember();
     const session = this.studio.session();
     if (reply.isError) return reply;
-    return { ...reply, body: { status: 'done', ...reply.body, ...(session ? { revision: session.revision } : {}) } };
+    const same = e.anywhere || ctx.opening === this.studio.opening();
+    return {
+      ...reply,
+      body: { status: 'done', ...reply.body, ...(session && same ? { projectId: this.projectId, revision: session.revision } : {}) }
+    };
   }
 
   /** One of the gateway's own operations, or the editor's own request. */
@@ -485,7 +581,12 @@ export class Gateway {
             studio,
             open: () => this.open(e.anywhere ? undefined : ctx),
             ctx,
-            readTool: (id, toolArgs) => this.read({ operation: id, input: toolArgs }, ctx.signal)
+            readTool: async (id, toolArgs) => {
+              due();
+              const result = await this.read({ operation: id, input: toolArgs }, ctx.signal);
+              due();
+              return result;
+            }
           },
           args.data
         );
@@ -499,18 +600,36 @@ export class Gateway {
           answers: ctx.answers,
           code: ctx.code,
           opening: ctx.opening ?? '',
+          revision: () => this.open(ctx).session.revision,
           state: () => this.open(ctx).session.state,
           history: () => this.open(ctx).session.historyInfo().entries,
           versions: () => this.open(ctx).session.versionsInfo().list,
           packageReviews: this.packageReviews,
           files: studio.files,
           // Never refused for the call being over: that is when it is asked.
-          cancel: (id) => studio.request('project:hostingCancel', id)
+          cancel: (id, target) =>
+            target === 'git' ? studio.request('project:gitRemoteCancel', id) : studio.request('project:hostingCancel', id)
         },
         args.data
       );
       const failed = !!answer && typeof answer === 'object' && (answer as { ok?: unknown }).ok === false;
-      if (failed) return { body: { status: 'refused', ...without(answer, 'ok'), message: said(answer) }, isError: true };
+      if (failed) {
+        const fields = without(answer, 'ok');
+        if (fields.code === 'outcome-unknown') {
+          const check = e.id === 'push_to_git' ? 'check_git_remote' : e.id === 'add_domain' ? 'list_domains' : 'check_live_site';
+          return {
+            body: {
+              ...fields,
+              status: 'unknown',
+              changed: 'unknown',
+              message: said(answer),
+              next: `Use publishing_status and ${check} to check the destination before retrying.`
+            },
+            isError: true
+          };
+        }
+        return { body: { status: 'refused', ...fields, message: said(answer) }, isError: true };
+      }
       return { body: this.fit(plain(answer)) };
     } catch (err) {
       return refused(text(err));
@@ -538,13 +657,53 @@ export class Gateway {
 
   // -- studio_edit and studio_finish ----------------------------------------------------------------------------------
 
-  private async edit(a: z.infer<typeof SURFACE.studio_edit.schema>, signal: AbortSignal): Promise<Reply> {
-    const ctx = await this.ctx(signal);
+  private invalidInput(e: Entry, input: Record<string, unknown>): string | null {
+    if (e.kind === 'operation') {
+      const own = AUTHOR_ONLY.find((f) => f.type === e.id && f.set(input[f.field]));
+      if (own) return `${e.id} does not take ${own.field} from an agent: ${own.why}`;
+    }
+    const parsed = e.schema.safeParse(input);
+    return parsed.success ? null : `The input doesn’t fit ${e.id}: ${issues(parsed.error)}`;
+  }
+
+  private proposalInfo(p: Proposal) {
+    return {
+      proposal: p.id,
+      proposalVersion: p.version,
+      fromRevision: p.baseRevision,
+      saved: false,
+      ...(p.onlyPages ? { onlyPages: p.onlyPages } : {}),
+      ...(p.session.revision !== p.baseRevision
+        ? { stale: `The project is now at revision ${p.session.revision}. This preview is based on revision ${p.baseRevision}.` }
+        : {})
+    };
+  }
+
+  private async edit(a: z.infer<typeof SURFACE.studio_edit.schema>, call: AbortController): Promise<Reply> {
+    const { signal } = call;
+    const ctx = { ...(await this.ctx(signal)), stop: () => call.abort() };
     const { session, opening } = this.open(ctx);
     const entries = a.changes.map((c) => this.entry(c.operation, 'edit', ctx.code) as ToolEntry | OperationEntry);
     const mode = a.mode ?? (a.proposal ? 'preview' : 'apply');
     if (session.readOnly) return refused(session.readOnly.reason);
 
+    if ((!a.proposal || a.projectId !== undefined) && a.projectId !== this.projectId) return refused(WRONG_PROJECT, { changed: false });
+    if (
+      a.proposal ? a.proposalVersion === undefined || a.revision !== undefined : a.revision === undefined || a.proposalVersion !== undefined
+    )
+      return refused('Give projectId and revision from studio_context for a new change, or proposal and proposalVersion to extend one.', {
+        changed: false
+      });
+    for (const [i, e] of entries.entries()) {
+      const invalid = this.invalidInput(e, a.changes[i].input);
+      if (invalid)
+        return refused(invalid, {
+          failedStep: i + 1,
+          changed: false,
+          code: 'INVALID_ARGUMENT',
+          next: `studio_describe ${e.id} gives its input.`
+        });
+    }
     const at = a.revision ?? session.revision;
     const from = a.proposal ? null : at === session.revision ? session.state : this.seen.get(at);
     if (from === undefined)
@@ -554,8 +713,6 @@ export class Gateway {
           revision: session.revision
         }
       );
-
-    if (entries.some((e) => e.kind === 'operation' && e.author)) return this.editorEdit(a, entries, mode, session, opening, ctx);
 
     if (!a.proposal && mode === 'preview' && this.proposals.size >= MAX_PROPOSALS)
       return refused(`${MAX_PROPOSALS} proposals are open. Apply or discard some first: ${[...this.proposals.keys()].join(', ')}.`);
@@ -568,22 +725,20 @@ export class Gateway {
     if (only && (mode === 'preview' || a.proposal)) return this.noPreview(only.id);
     if (only) return this.live(a, entries, session, ctx, at);
 
-    const p = a.proposal ? this.proposal(a.proposal) : new Proposal(session, opening, from!, at, this.macros);
-    const back = p.mark();
+    const p = a.proposal ? this.proposal(a.proposal, a.proposalVersion).extend() : new Proposal(session, opening, from!, at, this.macros);
+    if (a.onlyPages) p.onlyPages = p.onlyPages ? p.onlyPages.filter((id) => a.onlyPages!.includes(id)) : a.onlyPages;
     const outcomes: Array<Record<string, unknown>> = [];
     for (const [i, step] of steps.entries()) {
       // A checked tool is given the revision as the steps before it left it.
       const now = step.kind === 'tool' ? this.toolStep(entries, step, p.revision) : step;
       const r = await this.stopping(ctx, () => runStep(proposalHost(ctx, p, now), now));
       if ('reply' in r) {
-        back();
         if (!r.live) return r.reply;
         if (mode === 'preview' || a.proposal) return this.noPreview(step.id, r.live.message);
         ctx.answers.stopped = null;
         return this.live(a, entries, session, ctx, at);
       }
       if (!r.step.ok) {
-        back();
         return this.failed(r.step, step.id, i, steps.length, session, a.proposal);
       }
       outcomes.push({ operation: step.id, ...r.step.content });
@@ -594,36 +749,29 @@ export class Gateway {
       };
     p.label = a.label ?? (p.label || labelForOps(p.operations, p.state));
 
-    const beyond = this.beyond(a.onlyPages, p.base, p.state, p.operations);
-    if (beyond) {
-      back();
-      return refused(beyond);
-    }
-    const report = this.report(session, p.base, p.state, p.operations, p.results);
     if (mode === 'preview') {
+      if (signal.aborted) return refused('The call was canceled.', { changed: false });
+      const impact = impactOf(session, p.base, p.state, p.operations, p.results);
+      const beyond = impact.beyond(p.onlyPages);
+      if (beyond) return refused(beyond, { changed: false });
+      const report = impact.report();
       if (opening !== this.studio.opening()) return refused(MOVED, { changed: false });
       this.proposals.set(p.id, p);
       return {
-        body: this.fit(
-          {
-            status: 'proposed',
-            proposal: p.id,
-            label: p.label,
-            fromRevision: p.baseRevision,
-            saved: false,
-            ...report,
-            results: outcomes,
-            next: 'Nothing is saved. studio_look with this proposal shows it; studio_finish applies or discards it.'
-          },
-          true,
-          session.revision
-        )
+        body: this.fit({
+          status: 'proposed',
+          ...this.proposalInfo(p),
+          label: p.label,
+          ...report,
+          results: outcomes,
+          next: 'Nothing is saved. studio_look with this proposal shows it; studio_finish applies or discards it.'
+        })
       };
     }
     const landed = await this.land(p, signal);
     // A proposal that could not land stays open for another look.
     if (a.proposal && !landed.isError) this.proposals.delete(p.id);
-    return landed.isError ? landed : { body: this.fit({ ...landed.body, ...report, results: outcomes }, true, session.revision) };
+    return landed.isError ? landed : { body: this.fit({ ...landed.body, results: outcomes }, true, session.revision) };
   }
 
   /** The changes as steps: raw operations that follow each other are sent together, as they may only make sense whole. */
@@ -637,10 +785,11 @@ export class Gateway {
       const { input } = changes[i];
       if (e.kind === 'operation') {
         const last = steps.at(-1);
-        if (last?.kind === 'operations') {
+        // A collection grant applies to precisely its own consecutive operations. Other steps keep their own checks.
+        if (last?.kind === 'operations' && last.collection === e.collection) {
           last.operations.push(toOperation(e, input));
           if (!last.id.split(', ').includes(e.id)) last.id += `, ${e.id}`;
-        } else steps.push({ kind: 'operations', id: e.id, operations: [toOperation(e, input)] });
+        } else steps.push({ kind: 'operations', id: e.id, operations: [toOperation(e, input)], collection: e.collection });
         continue;
       }
       const target = e.targeted ? selectionOf(input.target) : undefined;
@@ -679,7 +828,15 @@ export class Gateway {
   /** Put a proposal on the project as one step, or say what stands in its way. */
   private async land(p: Proposal, signal: AbortSignal): Promise<Reply> {
     if (p.opening !== this.studio.opening()) return refused('The project this proposal was made in is no longer open.');
+    let report: Record<string, unknown> = {};
     const r = await p.session.landProposal(p.base, p.state, p.label, {
+      review: (live, after) => {
+        const impact = impactOf(p.session, live, after, p.operations, p.results);
+        const beyond = impact.beyond(p.onlyPages);
+        if (beyond) return beyond;
+        report = impact.report();
+        return null;
+      },
       stillWanted: () => !signal.aborted && this.studio.opening() === p.opening,
       refusal: async (live) => refusedNow(p, live, await this.studio.developerMode())
     });
@@ -703,6 +860,7 @@ export class Gateway {
         status: 'applied',
         label: p.label,
         saved: true,
+        ...report,
         revision: r.revision,
         fromRevision: p.baseRevision,
         ...(r.merged ? { merged: 'Other work saved since then was kept.' } : {}),
@@ -716,7 +874,7 @@ export class Gateway {
     a: z.infer<typeof SURFACE.studio_edit.schema>,
     entries: Array<ToolEntry | OperationEntry>,
     session: ProjectSession,
-    ctx: CallContext,
+    ctx: CallContext & { stop(): void },
     at: number
   ): Promise<Reply> {
     if (at !== session.revision)
@@ -761,7 +919,7 @@ export class Gateway {
           revision: outcome.revision,
           fromRevision: at,
           undo: { steps: outcome.entryId ? 1 : 0, ...(outcome.entryId ? { historyEntry: outcome.entryId } : {}) },
-          ...this.report(session, outcome.base, outcome.state, outcome.operations, outcome.results),
+          ...impactOf(session, outcome.base, outcome.state, outcome.operations, outcome.results).report(),
           results: outcome.steps.map((s, i) => ({ operation: steps[i].id, ...s.content }))
         },
         true,
@@ -770,60 +928,11 @@ export class Gateway {
     };
   }
 
-  /** The editor's own operations on collections and entries, sent as the editor sends them. */
-  private async editorEdit(
-    a: z.infer<typeof SURFACE.studio_edit.schema>,
-    entries: Array<ToolEntry | OperationEntry>,
-    mode: 'apply' | 'preview',
-    session: ProjectSession,
-    opening: string,
-    ctx: CallContext
+  private async finish(
+    { proposal, proposalVersion, action, label }: z.infer<typeof SURFACE.studio_finish.schema>,
+    signal: AbortSignal
   ): Promise<Reply> {
-    const mixed = entries.find((e) => !(e.kind === 'operation' && e.author));
-    if (mixed) return refused(`${mixed.id} can’t go in the same call as collection and entry operations. Send them as two changes.`);
-    if (a.proposal || mode === 'preview')
-      return this.noPreview(entries[0].id, 'collections and entries are saved as the editor saves them');
-    if (a.onlyPages) return refused('onlyPages doesn’t apply to collection and entry operations, whose lists can be on any page.');
-    const base = session.state;
-    const from = a.revision ?? session.revision;
-    if (from !== session.revision)
-      return refused(`The project moved from revision ${from} to ${session.revision}. Read what you are changing again.`, {
-        revision: session.revision
-      });
-    const operations = entries.map((e, i) => toOperation(e as OperationEntry, a.changes[i].input));
-    const label = a.label ?? labelForOps(operations, base);
-    if (ctx.signal.aborted) return refused('The call was canceled.');
-    // The editor's own batches aren't asked about, the author being the one who sends them. An agent isn't the author.
-    const comments = commentHostsAfter(base, operations);
-    if (comments) {
-      const { text: question, choices, allow } = formRoutingQuestion([], { comments });
-      const answer = await ctx.answers.ask(question, [...choices]);
-      if (answer !== allow) return refused('The user kept it as it is, so nothing was changed.', { changed: false });
-    }
-    const r = await this.studio.request('project:apply', { operations, expectedRevision: from }, { label, opening });
-    if (!r.ok)
-      return refused(r.error?.message ?? 'The change was refused.', { code: r.error?.code, changed: false, revision: session.revision });
-    this.remember();
-    return {
-      body: this.fit(
-        {
-          status: 'applied',
-          label,
-          saved: true,
-          revision: r.revision,
-          fromRevision: from,
-          undo: { steps: 1 },
-          ...this.report(session, base, session.state, operations, r.results ?? []),
-          results: r.results ?? []
-        },
-        true,
-        r.revision
-      )
-    };
-  }
-
-  private async finish({ proposal, action, label }: z.infer<typeof SURFACE.studio_finish.schema>, signal: AbortSignal): Promise<Reply> {
-    const p = this.proposal(proposal);
+    const p = this.proposal(proposal, proposalVersion);
     if (action === 'discard') {
       this.proposals.delete(p.id);
       return { body: { status: 'discarded', proposal, saved: false, revision: p.session.revision } };
@@ -833,48 +942,11 @@ export class Gateway {
     if (landed.isError) return { ...landed, body: { ...landed.body, proposal } };
     this.proposals.delete(p.id);
     return {
-      body: this.fit({ ...landed.body, ...this.report(p.session, p.base, p.state, p.operations, p.results) }, true, p.session.revision)
+      body: this.fit(landed.body)
     };
   }
 
   // -- What a change did ----------------------------------------------------------------------------------------------
-
-  /** Why a change that must stay on `only` doesn't, or null. */
-  private beyond(only: string[] | undefined, before: ProjectState, after: ProjectState, operations: Proposal['operations']): string | null {
-    if (!only) return null;
-    const unknown = only.filter((id) => !Object.hasOwn(before.pages, id) && !Object.hasOwn(after.pages, id));
-    if (unknown.length) return `onlyPages names no page of this site: ${unknown.join(', ')}.`;
-    const touched = affectedPages(operations, before, after);
-    const shared = changedDocuments(before, after).filter((path) => !PAGE_DOC.test(path));
-    if (touched === 'all' || shared.length)
-      return `Nothing was changed: this reaches beyond the pages in onlyPages, through ${shared.map((path) => documentName(path, after)).join(', ') || 'something every page shares'}. Change the page’s own placement instead, or tell the user what else would change.`;
-    const others = [...touched].filter((id) => !only.includes(id));
-    return others.length
-      ? `Nothing was changed: this would also change ${others.map((id) => pageName(id, before, after)).join(', ')}.`
-      : null;
-  }
-
-  private report(
-    session: ProjectSession,
-    before: ProjectState,
-    after: ProjectState,
-    operations: Proposal['operations'],
-    results: unknown[]
-  ): Record<string, unknown> {
-    const touched = affectedPages(operations, before, after);
-    const introduced = introducedDiagnostics(session.documentDiagnostics(before), session.documentDiagnostics(after));
-    return {
-      changes: describeOps(operations, before, after, results).map((c) => c.label),
-      affected: {
-        pages: touched === 'all' ? `All ${Object.keys(after.pages).length} pages` : [...touched].map((id) => pageName(id, before, after)),
-        documents: changedDocuments(before, after).map((path) =>
-          documentName(path, Object.hasOwn(stateIndex(after), path) ? after : before)
-        )
-      },
-      checked: { structure: 'passed', newProblems: introduced.map(problem) },
-      notChecked: ['how it looks (studio_look)', 'the whole site before launch (check_launch)']
-    };
-  }
 
   // -- studio_look ----------------------------------------------------------------------------------------------------
 
@@ -883,108 +955,44 @@ export class Gateway {
     const { session, opening } = this.open(ctx);
     const p = a.proposal ? this.proposal(a.proposal) : new Proposal(session, opening, session.state, session.revision, this.macros);
     if (a.compare && !a.proposal) return refused('compare shows a proposal beside the page as it was. Give the proposal.');
-    let pageId = a.pageId;
+    if ([a.target, a.area, a.from !== undefined || a.height !== undefined].filter(Boolean).length > 1)
+      return refused('Choose one crop. Give target, area, or from and height.');
+    if (a.labels !== undefined && a.view !== 'wireframe') return refused('labels only applies to a wireframe.');
+    if (a.padding !== undefined && !a.target) return refused('padding needs a target.');
+    if (a.target?.pageId && a.target.owner) return refused('Give either target.pageId or target.owner.');
+    let pageId = a.pageId ?? a.target?.pageId ?? (a.target?.owner?.kind === 'page' ? a.target.owner.id : undefined);
     if (!pageId) {
       const editor = await this.studio.editor({ report: true });
       pageId = 'now' in editor ? editor.now.page?.id : undefined;
       if (!pageId) return refused('The editor shows no page now. Give a pageId from studio_context.');
     }
-    const page = Object.hasOwn(p.state.pages, pageId) ? p.state.pages[pageId] : undefined;
-    if (!page) return refused(`There is no page ${pageId}. studio_context lists the pages.`);
-    const widths = [...new Set(a.widths ?? [1280, 390])];
-    const images: NonNullable<Reply['images']> = [];
-    const views: Array<Record<string, unknown>> = [];
-    for (const width of widths) {
-      const view: Record<string, unknown> = { width };
-      const shot = await this.shoot(p.state, opening, pageId, width, signal);
-      if ('error' in shot) view.picture = { unavailable: shot.error };
-      else {
-        const shown = await pagePicture(shot.png, shot.height, a.from ?? 0, a.height ?? 1800);
-        view.picture = { pageHeight: shot.height, from: shown.from, to: shown.to };
-        images.push({ label: `${a.proposal ? 'Proposed' : 'Saved'}, ${page.title}, ${width} px wide`, image: shown.image });
-        if (a.compare) {
-          const was = Object.hasOwn(p.base.pages, pageId)
-            ? await this.shoot(p.base, opening, pageId, width, signal)
-            : { error: 'The page is new.' };
-          if ('error' in was) view.compared = { unavailable: was.error };
-          else if (was.png.equals(shot.png)) view.compared = 'identical';
-          else {
-            view.compared = { changed: true, heightBefore: was.height, heightNow: shot.height };
-            const old = await pagePicture(was.png, was.height, a.from ?? 0, a.height ?? 1800);
-            images.push({ label: `Before, ${page.title}, ${width} px wide`, image: old.image });
-          }
-        }
-      }
-      if (a.measure !== false && !signal.aborted) {
-        const viewport = width < 600 ? 'phone' : width < 1024 ? 'tablet' : width < 1600 ? 'desktop' : 'wide';
-        const host = proposalHost(ctx, p);
-        // At the very width pictured, not the one the tool keeps for that kind of screen.
-        const inspectLayout: typeof host.inspectLayout = (id, _preset, opts) => host.inspectLayout(id, width, opts);
-        const r = await runStep(
-          { ...host, inspectLayout },
-          {
-            kind: 'tool',
-            id: 'inspect_layout',
-            tool: 'inspect_layout',
-            input: { pageId, viewport }
-          }
-        );
-        view.measured = 'width' in r.content ? { ...r.content, width } : r.content;
-      }
-      views.push(view);
-    }
+    const page = previewPage(p.state, pageId);
+    if (!page) return refused(`There is no page for ${pageId}. Give a page ID, an entry ID with its own page, or a site route.`);
+    if (a.scheme === 'dark' && !hasDarkPalette(p.state.tokens)) return refused('This site has one palette. Omit scheme.');
+    const target = pictureTarget(p.state, page.id, a.target);
+    if (typeof target === 'string') return refused(target);
+    const { views, images, legend } = await renderViews(ctx, p, page, a, target);
+    if (opening !== this.studio.opening()) return refused(MOVED);
+    if (signal.aborted) return refused('The call was canceled.');
     return {
-      body: this.fit(
-        {
-          ...(a.proposal
-            ? { proposal: a.proposal, saved: false, ...(a.compare ? { comparedWithRevision: p.baseRevision } : {}) }
-            : { saved: true, revision: p.revision }),
-          page: { id: page.id, title: page.title, route: page.route },
-          views,
-          notChecked: ['other pages', 'hover, menus and motion', 'other browsers']
-        },
-        true,
-        p.revision
-      ),
+      body: this.fit({
+        ...(a.proposal
+          ? { ...this.proposalInfo(p), ...(a.compare ? { comparedWithRevision: p.baseRevision } : {}) }
+          : {
+              saved: true,
+              revision: p.revision,
+              ...(session.revision === p.revision ? {} : { stale: `The project is now at revision ${session.revision}.` })
+            }),
+        page,
+        view: a.view ?? 'page',
+        ...(legend.length ? { legend } : {}),
+        views,
+        notChecked: ['other pages', 'hover, menus and motion', 'other browsers']
+      }),
       images,
       ...(images.length ? {} : { isError: true })
     };
   }
-
-  private async shoot(
-    state: ProjectState,
-    opening: string,
-    pageId: string,
-    width: number,
-    signal: AbortSignal
-  ): Promise<{ png: Buffer; height: number } | { error: string }> {
-    const runtime = this.studio.runtime();
-    if (!this.studio.previewUrl())
-      return {
-        error:
-          runtime.state === 'error' || runtime.state === 'unavailable'
-            ? `The preview isn’t running: ${runtime.message}`
-            : 'The preview is still starting. Try again in a moment.'
-      };
-    return onProposalPage({ studio: this.studio }, state, opening, pageId, async (path) => {
-      const r = await this.studio.shoot(`${this.studio.previewUrl()}${path}`, width, signal);
-      return r.ok ? { png: r.png, height: r.height } : { error: r.detail };
-    });
-  }
-}
-
-const PAGE_DOC = /^siteorigin\/pages\/([^/]+)\.json$/;
-
-/** Comments that would come to load from an address of the author's own, or null: they run in every visitor's browser. */
-function commentHostsAfter(base: ProjectState, operations: Proposal['operations']) {
-  let after: ProjectState;
-  try {
-    after = applyOperations(base, operations).state;
-  } catch {
-    // One that can't be made is refused by the project itself, which says why.
-    return null;
-  }
-  return commentHostChange(base, after);
 }
 
 const issues = (e: z.ZodError) =>
@@ -1011,61 +1019,11 @@ const said = (answer: unknown): string => {
   return 'Studio refused it without saying why.';
 };
 
-const problem = (d: Diagnostic) => ({
-  severity: d.severity,
-  message: d.message,
-  ...(d.owner ? { owner: d.owner } : {}),
-  ...(d.nodeId ? { nodeId: d.nodeId } : {})
-});
-
-const stateIndex = (state: ProjectState) => Object.fromEntries(stateToDocs(state));
-
-function changedDocuments(before: ProjectState, after: ProjectState): string[] {
-  const [was, now] = [stateToDocs(before), stateToDocs(after)];
-  return [...new Set([...was.keys(), ...now.keys()])].filter((path) => was.get(path) !== now.get(path));
-}
-
-function affectedPages(operations: Proposal['operations'], before: ProjectState, after: ProjectState): Set<string> | 'all' {
-  const [was, now] = [pagesTouched(operations, before), pagesTouched(operations, after)];
-  if (was === 'all' || now === 'all') return 'all';
-  // And any page changed along with them (a page's other language, linked to it).
-  // The mark that its translation has something to check again is the author's note, not a change to the page.
-  const shown = (state: ProjectState, id: string) =>
-    Object.hasOwn(state.pages, id) ? JSON.stringify({ ...state.pages[id], translationReview: undefined }) : '';
-  const along = changedDocuments(before, after)
-    .flatMap((path) => PAGE_DOC.exec(path)?.[1] ?? [])
-    .filter((id) => shown(before, id) !== shown(after, id));
-  // Its other languages' heads name each page's versions: one hidden, moved or renamed to another language changes them too.
-  const named = (state: ProjectState, id: string) =>
-    Object.hasOwn(state.pages, id) ? JSON.stringify(pageAlternates(state, state.pages[id])) : '[]';
-  const linked = Object.keys(after.pages).filter((id) => named(before, id) !== named(after, id));
-  return new Set([...was, ...now, ...along, ...linked]);
-}
-
-const pageName = (id: string, before: ProjectState, after: ProjectState) => {
-  const page = Object.hasOwn(after.pages, id) ? after.pages[id] : Object.hasOwn(before.pages, id) ? before.pages[id] : undefined;
-  return page ? `${page.title} (${id})` : id;
-};
-
-/** The canvas as an agent reads it, with the selection in the form `target` takes. */
-function editorNow(now: Extract<Awaited<ReturnType<Studio['editor']>>, { now: unknown }>['now']): Record<string, unknown> {
-  const { selection, page, width, mode, scheme } = now;
-  const { owner, nodeId, partId, itemPath, instancePath } = selection ?? {};
-  return {
-    page: page ?? null,
-    selected: selection
-      ? {
-          target: {
-            ...(owner!.kind === 'page' ? { pageId: owner!.id } : { owner }),
-            // Inside a placed component, the placement is what a page edit names, with the part of it.
-            nodeId: instancePath?.[0] ?? nodeId,
-            ...(partId ? { partId } : {}),
-            ...(itemPath?.length ? { itemId: itemPath.at(-1) } : {})
-          }
-        }
-      : null,
-    width,
-    mode,
-    scheme
-  };
+/** The canvas as an agent reads it. */
+function editorNow(
+  now: Extract<Awaited<ReturnType<Studio['editor']>>, { now: unknown }>['now'],
+  selected: Awaited<ReturnType<typeof selectedNow>>
+): Record<string, unknown> {
+  const { page, width, mode, scheme, studio } = now;
+  return { page: page ?? null, selected, width, mode, scheme, ...(studio ? { studio } : {}) };
 }

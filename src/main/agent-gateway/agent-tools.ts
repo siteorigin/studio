@@ -3,8 +3,9 @@
  * connected agent under the same names, since their own descriptions and refusals name each other by them.
  */
 import { z } from 'zod';
+import { TARGET } from './surface';
 import { DESCRIPTIONS } from '@agent/tool-descriptions';
-import { TOOL_ARGS, type ToolName } from '@agent/tool-args';
+import { PREVIEW_LAYOUT_ARGS, TOOL_ARGS, type ToolName } from '@agent/tool-args';
 import type { SelectionTarget } from '@agent/selection';
 import type { Area, Effect, Entry } from './catalogue';
 
@@ -49,7 +50,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     effect: 'read',
     area: 'page',
     keywords: 'header footer node properties parts variants where value comes from',
-    related: ['set_text', 'style_element']
+    related: ['set_text', 'inspect_styles', 'style_element', 'find_references']
   },
   read_layout: {
     title: 'Read a collection’s layout',
@@ -65,8 +66,22 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     keywords: 'contact form section hero pricing features testimonials theme library',
     related: ['read_component', 'upsert_page_with_sections']
   },
-  read_component: { title: 'Read a component’s contract', effect: 'read', area: 'component', keywords: 'properties variants slots schema' },
-  search_assets: { title: 'Find a library file', effect: 'read', area: 'media', keywords: 'photos documents video fonts unused' },
+  read_component: {
+    title: 'Read a component’s contract',
+    effect: 'read',
+    area: 'component',
+    keywords: 'properties variants slots schema',
+    related: ['find_references']
+  },
+  search_assets: {
+    title: 'Find a library file',
+    summary:
+      'Find library files by name or description. Continue with offset from nextOffset. Use view_asset to see a library image by assetId.',
+    effect: 'read',
+    area: 'media',
+    keywords: 'photos documents video fonts unused',
+    related: ['view_asset', 'find_references', 'import_files', 'asset.update']
+  },
   search_site_content: {
     title: 'Search the site’s words',
     effect: 'read',
@@ -93,6 +108,8 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
   },
   inspect_layout: {
     title: 'Measure a page',
+    summary:
+      'Measure a page, collection index or entry (including drafts by entryId). Use a viewport preset or exact CSS pixel width. Pass refs for element boxes and spacing.',
     effect: 'read',
     area: 'check',
     keywords: 'overflow contrast tap target width responsive',
@@ -142,14 +159,6 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     keywords: 'api json feed airtable sanity'
   },
 
-  apply_operations: {
-    title: 'Apply raw edit operations',
-    effect: 'edit',
-    area: 'page',
-    keywords: 'batch atomic several',
-    summary:
-      'Apply several raw edit operations together, all or none. Every operation type is an entry of its own (such as node.setStyle): describe one for its fields. Sending them as separate changes of one studio_edit does the same.'
-  },
   replace_site_text: {
     title: 'Replace words across the site',
     effect: 'edit',
@@ -237,6 +246,8 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     area: 'design',
     targeted: true,
     keywords: 'phone tablet desktop responsive size spacing background border shadow hover hide grid columns',
+    summary:
+      'Style a placement or one of its parts locally. To stack cards inside a component, use its grid part from inspect_element with scope "phone" and columns 1. Use stack_grid to reorder children of a plain grid.',
     related: ['stack_grid', 'inspect_element', 'node.setStyle']
   },
   stack_selected_grid: {
@@ -257,6 +268,8 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     area: 'content',
     targeted: true,
     keywords: 'header footer copyright typo heading button label correct',
+    summary:
+      'Replace one text field. For a canvas selection, copy editor.selected.target from studio_context and use a key from editor.selected.text as field. Give the complete new text.',
     related: ['set_content', 'replace_site_text']
   },
   update_selected_props: {
@@ -344,6 +357,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
 
 /** The assistant's tools a connected agent isn't offered, and why. The coverage test holds the two lists to every tool. */
 export const TOOLS_LEFT_OUT: Partial<Record<ToolName, string>> = {
+  apply_operations: 'Send each operation as its own {operation, input} in one studio_edit. Studio checks and saves the batch together.',
   ask_siteorigin_help: 'read_help and search_help read the documentation itself, with no second model.',
   request_clarification: 'The agent asks its own user.',
   request_wider_scope: 'The agent is not held to a selection.',
@@ -369,7 +383,7 @@ export const TOOLS_LEFT_OUT: Partial<Record<ToolName, string>> = {
   inspect_variation: 'It reads a design a chat message names.',
   consult_frontier: 'It asks a second model.',
   write_component_code: 'It asks a second model; the agent writes the code itself with apply_source_patch.',
-  describe_image: 'It asks a second model; studio_look shows the agent the picture.',
+  describe_image: 'Use view_asset with the assetId from search_assets to inspect the picture directly.',
   edit_section: 'It works from the last page a small model read; set_content and edit_list do the same by ID.',
   rewrite_page_copy: 'It works from the last page a small model read; set_text does the same by ID.',
   add_section: 'It works from the last page a small model read; upsert_page_with_sections does the same.',
@@ -389,25 +403,6 @@ export const TOOLS_LEFT_OUT: Partial<Record<ToolName, string>> = {
   remove_definition_node: 'node.remove with owner kind "component" does this.'
 };
 
-/** The element a targeted tool works on, as an agent names it from what it read. */
-export const TARGET = z
-  .object({
-    pageId: z.string().optional().describe('The page the element is on. Leave out with owner.'),
-    owner: z
-      .object({ kind: z.enum(['page', 'shell', 'component', 'template', 'archive']), id: z.string() })
-      .optional()
-      .describe(
-        'Where the element is when it is not on a page: {kind:"shell", id:"header"} or "footer", {kind:"component", id}, or a collection’s layout.'
-      ),
-    nodeId: z.string().describe('The element’s ID, from read_page or inspect_element.'),
-    partId: z
-      .string()
-      .optional()
-      .describe('A part inside a placed component, such as its heading or its cards’ grid (inspect_element lists them).'),
-    itemId: z.string().optional().describe('One item of a repeated part.')
-  })
-  .strict();
-
 export function selectionOf(raw: unknown): SelectionTarget | string {
   const r = TARGET.safeParse(raw);
   if (!r.success) return `target: ${r.error.issues.map((i) => `${i.path.join('.') || 'it'}: ${i.message}`).join('; ')}`;
@@ -425,6 +420,8 @@ export function selectionOf(raw: unknown): SelectionTarget | string {
 const reworded = (text: string) =>
   text
     .replace(/\b[Tt]he selected element\b/g, (m) => (m[0] === 'T' ? 'The target element' : 'the target element'))
+    .replace('You cannot see image contents.', '')
+    .trim()
     .replace(/\bstyle_selected_element\b/g, 'style_element')
     .replace(/\bupdate_selected_props\b/g, 'set_content')
     .replace(/\bedit_selected_list\b/g, 'edit_list')
@@ -441,19 +438,10 @@ function split(text: string): { summary: string; detail?: string } {
 export function agentToolEntries(): ToolEntry[] {
   return (Object.entries(TOOLS) as Array<[ToolName, Row]>).map(([tool, row]) => {
     const said = row.summary ? { summary: row.summary, detail: reworded(DESCRIPTIONS[tool]) } : split(reworded(DESCRIPTIONS[tool]));
-    let schema = TOOL_ARGS[tool] as unknown as z.ZodObject;
+    let schema = (tool === 'inspect_layout' ? PREVIEW_LAYOUT_ARGS : TOOL_ARGS[tool]) as unknown as z.ZodObject;
     // The gateway binds each change to the project it was read from, so no call repeats the revision.
     if (schema instanceof z.ZodObject && 'expectedRevision' in schema.shape) schema = schema.omit({ expectedRevision: true });
-    if (schema instanceof z.ZodObject && 'scope' in schema.shape && (tool === 'apply_operations' || tool === 'apply_source_patch'))
-      schema = schema.omit({ scope: true });
-    // Every operation type has an entry of its own: their schemas together would be the largest thing an agent reads.
-    if (tool === 'apply_operations')
-      schema = z.object({
-        operations: z
-          .array(z.looseObject({ type: z.string() }))
-          .min(1)
-          .describe('Each as its own entry describes it, with its type.')
-      });
+    if (schema instanceof z.ZodObject && 'scope' in schema.shape && tool === 'apply_source_patch') schema = schema.omit({ scope: true });
     if (row.targeted) {
       // The target names the part and item, once.
       const twice = (['partId', 'itemId'] as const).filter((k) => k in schema.shape);

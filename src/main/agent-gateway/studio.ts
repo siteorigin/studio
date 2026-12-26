@@ -10,9 +10,11 @@ import type { IpcArgs, IpcChannel, IpcResult } from '@shared/ipc-contract';
 import type { PreviewControlResult, PreviewControlSettings } from '@shared/preview-control';
 import type { RuntimeState } from '@shared/api/project';
 import type { ComponentPackage } from '@shared/component-package';
-import type { ProjectState } from '@shared/types';
+import type { ProjectState, AssetRecord } from '@shared/types';
+import type { PaletteScheme } from '@shared/color-scheme';
+import type { ModelCopyResult } from '../project/media-client';
 import type { ProjectSession } from '../project/session';
-import type { ReviewShot } from '../review-shot';
+import type { ReviewShot, ShotOptions } from '../review-shot';
 import type { InspectTarget, LayoutRequest } from '../layout-inspection';
 import type { Question } from './signals';
 
@@ -36,11 +38,13 @@ export interface Studio {
   releasePage(key: string): Promise<unknown>;
   previewUrl(): string | null;
   inspectPage(request: LayoutRequest, signal: AbortSignal, target: InspectTarget): Promise<unknown>;
-  shoot(url: string, width: number, signal: AbortSignal): Promise<ReviewShot>;
+  imageCopy(dir: string, record: AssetRecord, signal: AbortSignal): Promise<ModelCopyResult>;
+  previewScheme(): PaletteScheme | undefined;
+  shoot(url: string, width: number, signal: AbortSignal, scheme?: PaletteScheme, frame?: ShotOptions['frame']): Promise<ReviewShot>;
   webPages(signal: AbortSignal): WebPageHost;
   inspectWebsite(url: string, signal: AbortSignal): Promise<WebsitePageResult>;
   /** Change what the editor shows as `settings` ask, and say what it shows: its page, selection and canvas. */
-  editor(settings: PreviewControlSettings): Promise<PreviewControlResult>;
+  editor(settings: PreviewControlSettings, signal?: AbortSignal): Promise<PreviewControlResult>;
   runtime(): RuntimeState;
   /** An agent's change is being made on the project itself, by run `id`, which `stop` calls off; null once it has ended. */
   hold(id: string | null, stop?: () => void): void;
