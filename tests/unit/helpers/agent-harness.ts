@@ -141,6 +141,11 @@ export async function setup(turns: Turn[], opts: SetupOptions = {}) {
   const initial = opts.managed ? managedStarter(opts.managed) : createStarterState('business', 'Test', false);
   opts.prepare?.(initial);
   const session = await ProjectSession.create(dir, initial);
+  return setupInSession(session, turns, opts);
+}
+
+/** Drive chat against the same open project as another client. The caller owns the session. */
+export function setupInSession(session: ProjectSession, turns: Turn[], opts: Omit<SetupOptions, 'prepare' | 'managed'> = {}) {
   const adapter = new FakeAdapter(turns, opts.capabilities);
   const events: AiEvent[] = [];
   let busy = false;
