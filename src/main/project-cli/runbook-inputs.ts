@@ -5,6 +5,7 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
+import { normalizeRoute, validateRoute } from '@shared/routes';
 import type { Reply } from '../agent-gateway/gateway';
 import { SURFACE } from '../agent-gateway/surface';
 import { prepareBatch } from './runbook-batch';
@@ -20,6 +21,8 @@ const step = z.union([
 export const guide = z.strictObject({
   status: z.literal('guide'),
   goal: short,
+  requires: z.strictObject({ blank: z.literal(true), theme: z.string().regex(/^[a-z0-9][\w.-]{0,79}$/i) }).optional(),
+  fields: z.record(name, short).optional(),
   focus: z
     .strictObject({
       componentId: name,
@@ -60,6 +63,24 @@ const page = z.object({
   sections: z.array(
     z.object({ id: key, componentId: key.optional(), definitionId: key.optional(), props: z.record(z.string(), z.unknown()).optional() })
   )
+});
+// A site starter may replace the home page, shared styles and navigation.
+// Count actual roots, including sections with no copy. A page with no
+// visible text can still contain a design the owner wants to keep.
+const emptyProject = z.object({
+  pages: z.tuple([z.object({ id: key, route: z.literal('/'), sections: z.literal(0), draft: z.literal(false).optional() })]),
+  morePages: z.literal(0).optional(),
+  theme: z.object({ id: key }),
+  homePageId: key,
+  revision: z.number(),
+  projectId: key
+});
+const emptyContext = z.object({
+  pages: z.tuple([z.object({ id: key, route: z.literal('/') })]),
+  morePages: z.literal(0).optional(),
+  collections: z.array(z.unknown()).length(0),
+  proposals: z.array(z.unknown()).length(0),
+  fileConflicts: z.array(z.unknown()).length(0).optional()
 });
 type Read = (tool: 'studio_context' | 'studio_read' | 'studio_describe' | 'studio_edit', args: Record<string, unknown>) => Promise<Reply>;
 type Prepare = z.infer<typeof prepare>;
@@ -130,7 +151,23 @@ export async function prepareGuide(
       local = false;
     }
   }
-  const { goal, focus, steps, verify } = found;
+  const { goal, focus, steps, verify, requires, fields: hints } = found;
+  const builds = steps.filter((s) => s.tool === 'studio_edit' && s.operation === 'upsert_page_with_sections');
+  if (builds.length > 1 && !requires)
+    return unavailable('Review multi-page edits with studio_describe before building on an existing site.');
+  if (requires) {
+    const empty = emptyContext.safeParse(start.body);
+    const message =
+      'Use a blank project with the ' + requires.theme + ' theme, one empty home page, no collections and no pending proposals.';
+    if (!empty.success || opts.page || focus) return unavailable(message);
+    const details = await read('studio_read', { operation: 'read_project', input: {} });
+    if (details.isError) return details;
+    const blank = emptyProject.safeParse(details.body);
+    if (!blank.success) return unavailable(message);
+    const info = blank.data;
+    if (info.projectId !== projectId || info.revision !== revision || info.pages[0].id !== empty.data.pages[0].id) return stale();
+    if (info.theme.id !== requires.theme || info.homePageId !== info.pages[0].id) return unavailable(message);
+  }
   const operations = steps.flatMap((s) => (s.tool === 'studio_look' ? [] : [s.operation]));
   if (operations.length) {
     const described = await read('studio_describe', { operations: [...new Set(operations)] });
@@ -151,7 +188,10 @@ export async function prepareGuide(
   const bindings = new Map(Object.entries(values));
   bindings.delete('page');
   bindings.delete('selection');
-  const missing = (fields: string[]): Reply => ({ body: { status: 'needs_input', goal, fields, verify } });
+  const missing = (fields: string[]): Reply => {
+    const notes = Object.entries(hints ?? {}).filter(([field]) => fields.includes(field));
+    return { body: { status: 'needs_input', goal, fields, ...(notes.length ? { hints: Object.fromEntries(notes) } : {}), verify } };
+  };
   let pageId: string | undefined;
   if (opts.page) {
     const matches = pages.filter((p) => p.id === opts.page || p.route === opts.page);
@@ -228,6 +268,18 @@ export async function prepareGuide(
   }) as Guide['steps'];
   if (fields.size) return missing([...fields]);
   const changes = bound.flatMap((s) => (s.tool === 'studio_edit' ? [{ operation: s.operation, input: s.input }] : []));
+  if (requires && builds.length) {
+    const routes = new Set<string>();
+    for (const change of changes) {
+      if (change.operation !== 'upsert_page_with_sections') continue;
+      const slug = change.input.slug;
+      if (typeof slug !== 'string' || !slug.trim()) return unavailable('Supply a page address for every page.');
+      const route = slug.trim().toLowerCase() === 'home' ? '/' : normalizeRoute(slug);
+      if (validateRoute(route) || routes.has(route)) return unavailable('Supply a different valid address for each page. Home uses /.');
+      routes.add(route);
+    }
+    if (!routes.has('/')) return unavailable('The site guide needs a home page.');
+  }
   const checks = bound.filter((s) => s.tool !== 'studio_edit');
   const batch = checks.find((s) => s.tool === 'studio_read' && s.operation === 'inspect_copy_batch');
   let summary;

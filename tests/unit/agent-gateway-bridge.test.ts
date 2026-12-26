@@ -11,6 +11,7 @@ import { PassThrough } from 'node:stream';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createStarterState } from '@catalogue/starters';
 import { GATEWAY_FILE, GATEWAY_PROTOCOL, type GatewayFile } from '../../src/main/agent-gateway/protocol';
 import { Gateway } from '../../src/main/agent-gateway/gateway';
 import { GatewayServer } from '../../src/main/agent-gateway/server';
@@ -397,9 +398,9 @@ describe('preparing guidance on the open project', () => {
     focus: { componentId: 'hero.split' },
     steps: [{ tool: 'studio_edit', operation: 'set_text', input: { target: '$target', field: 'heading', text: '$text' } }]
   };
-  async function prepare() {
+  async function prepare(state?: ReturnType<typeof createStarterState>) {
     const dir = folder();
-    const r = await rigged();
+    const r = state ? await rig({ state }) : await rigged();
     const { server } = serving(r, dir);
     await server.allow(true);
     vi.stubEnv('SITEORIGIN_RUNBOOK_URL', 'https://guides.example/v1/runbooks');
@@ -411,6 +412,94 @@ describe('preparing guidance on the open project', () => {
     const context = { projectId, revision, page: '/' };
     return { r, a, fetch, context };
   }
+
+  const starter = {
+    status: 'guide',
+    goal: 'Build a site on a blank project',
+    requires: { blank: true, theme: 'foundation' },
+    fields: { route: 'A new address.', title: 'The approved page title.' },
+    steps: ['/', '$route'].map((slug) => ({
+      tool: 'studio_edit',
+      operation: 'upsert_page_with_sections',
+      input: {
+        slug,
+        title: '$title',
+        sections: [{ componentId: 'intro.page', props: { heading: '$title', headingLevel: 'h1', lead: '' } }]
+      }
+    })),
+    verify: 'Check each page before saving.'
+  };
+  it('checks the theme, unique routes and open proposals before preparing a site', async () => {
+    const { r, a, fetch, context } = await prepare(createStarterState('blank', 'Coast', false));
+    const { projectId, revision } = context;
+    const before = r.session.state;
+    const title = 'Private heading';
+    const plan = async (route?: string, book: unknown = starter) => {
+      fetch.mockResolvedValueOnce(Response.json(book));
+      return (await a.call('studio_runbook', { task: starter.goal, prepare: { projectId, revision, values: { title, route } } })).body;
+    };
+    const missing = await plan();
+    expect(missing).toMatchObject({ status: 'needs_input', fields: ['route'] });
+    expect(missing.hints).toEqual({ route: starter.fields.route });
+    const address = '/second/';
+    // Missing a lead leaves sample copy. The real proposal will generate new
+    // IDs, so a problem on this disposable copy must use the route.
+    const sample = await plan(address, {
+      ...starter,
+      steps: starter.steps.map((step) => ({
+        ...step,
+        input: { ...step.input, sections: [{ componentId: 'intro.page', props: { heading: '$title', headingLevel: 'h1' } }] }
+      }))
+    });
+    expect(sample).toMatchObject({
+      status: 'review',
+      checked: { newProblems: expect.arrayContaining([expect.objectContaining({ route: address, severity: 'warning' })]) }
+    });
+    expect(JSON.stringify(sample.checked)).not.toContain('"nodeId"');
+    for (const book of [
+      { ...starter, requires: undefined },
+      { ...starter, requires: { ...starter.requires, theme: 'other' } }
+    ])
+      expect((await plan(address, book)).status).toBe('unavailable');
+    for (const route of ['/', 'home', ' HOME '])
+      expect(await plan(route)).toMatchObject({ status: 'unavailable', message: expect.stringMatching(/address/) });
+    const ready = await plan(address);
+    expect(ready, JSON.stringify(ready)).toMatchObject({ status: 'ready', saved: false, affected: { createdPages: [{ route: address }] } });
+    const reply = await a.call('studio_edit', ready.preview as Record<string, unknown>);
+    expect(reply.body.status).toBe('proposed');
+    expect((await plan(address)).status).toBe('unavailable');
+    for (const [, init] of fetch.mock.calls) expect(JSON.parse(String(init.body))).toEqual({ task: starter.goal, local: false });
+    expect(r.session.state).toEqual(before);
+    expect(r.session.revision).toBe(revision);
+    expect(r.asked).toEqual([]);
+  });
+
+  it.each(['business', 'blank'] as const)('refuses a starter over existing pages on the %s project', async (id) => {
+    const { r, a, fetch, context } = await prepare(createStarterState(id, 'Coast', false));
+    const { projectId } = context;
+    if (id === 'blank') {
+      const section = await a.call('studio_edit', {
+        projectId,
+        revision: context.revision,
+        changes: [
+          {
+            operation: 'upsert_page_with_sections',
+            input: { slug: '/', sections: [{ componentId: 'intro.page', props: { heading: 'Keep this page', headingLevel: 'h1' } }] }
+          }
+        ]
+      });
+      expect(section.body.status).toBe('applied');
+      expect((await a.call('studio_context')).body.pages).toHaveLength(1);
+    }
+    const { revision, state } = r.session;
+    expect(state.pages[state.site.homePageId].rootIds.length).toBeGreaterThan(0);
+    fetch.mockResolvedValueOnce(Response.json(starter));
+    const reply = await a.call('studio_runbook', { task: starter.goal, prepare: { projectId, revision } });
+    expect(reply.body).toMatchObject({ status: 'unavailable', message: expect.stringMatching(/blank project/) });
+    expect(r.session.revision).toBe(revision);
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.session.state).toEqual(state);
+  });
 
   it('checks a fresh target locally, keeps literal dollar values private and never consumes a proposal slot', async () => {
     const { r, a, fetch, context } = await prepare();

@@ -114,6 +114,10 @@ export function impactOf(
     }
     return name(path);
   }
+  function checkedProblem({ severity, message, owner }: Diagnostic) {
+    const page = owner?.kind === 'page' ? after.pages[owner.id] : undefined;
+    return { severity, message, ...(page ? { route: page.route } : {}) };
+  }
   function report(disposable = false) {
     const shell = touched === 'all' ? shellReach(operations, after) : undefined;
     const designs = touched === 'all' && !shell ? designReach(documents, after) : undefined;
@@ -149,7 +153,7 @@ export function impactOf(
           : {}),
         documents: documents.map(disposable ? checkedName : name)
       },
-      checked: { structure: 'passed', newProblems: introduced.map(problem) },
+      checked: { structure: 'passed', newProblems: introduced.map(disposable ? checkedProblem : problem) },
       notChecked: ['how it looks (studio_look)', 'the whole site before launch (check_launch)']
     };
   }
