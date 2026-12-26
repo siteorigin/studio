@@ -15,7 +15,10 @@ const schema = PREVIEW_LAYOUT_ARGS.pick({ pageId: true, viewport: true, scheme: 
   .extend({
     pageId: z.string().min(1).describe('Page ID, entry ID or route, including a paginated archive.'),
     openDisclosure: OPEN_DISCLOSURE,
-    group: z.enum(['headings', 'links', 'controls', 'landmarks', 'images']).optional(),
+    group: z
+      .enum(['headings', 'links', 'controls', 'landmarks', 'images'])
+      .optional()
+      .describe('Choose images for intrinsic sizes, object fit and the visible source rectangle of cover photos.'),
     offset: z.number().int().nonnegative().default(0),
     limit: z.number().int().min(1).max(30).default(20)
   })
@@ -56,9 +59,9 @@ export const outline = {
   id: 'inspect_outline',
   title: 'Read the rendered page in accessibility tree order',
   summary:
-    'Get headings, landmarks, links, buttons, form controls and images with accessible names at one width. Works on a proposal. No screenshots or clicks.',
+    'Get headings, landmarks, links, buttons, form controls and images with accessible names at one width. Choose images to measure photo crops. Works on a proposal.',
   detail:
-    'Names and roles come from Chromium. Counts cover the page, total covers the chosen group. Continue with nextOffset. Give studio_look the same page and width with an item’s area for a crop. A target is exact. A container is the surrounding element. Internal links show paths without queries, external links show origins. Check interactions separately.',
+    'Names and roles come from Chromium. Counts cover the page, total covers the chosen group. Continue with nextOffset. Give studio_look the same page and width with an item’s area for a crop. A target is exact. A container is the surrounding element. For loaded images with cover fit and percentage focus, picture.sourceCropPercent measures the rectangle from the top left of the decoded image before masks and ancestor clipping. Internal links show paths without queries, external links show origins. Check interactions separately.',
   area: 'check',
   keywords: [
     'accessibility',
@@ -69,6 +72,11 @@ export const outline = {
     'alternative',
     'alt',
     'image',
+    'crop',
+    'cropped',
+    'cropping',
+    'framing',
+    'intrinsic',
     'unlabeled',
     'names',
     'labels',

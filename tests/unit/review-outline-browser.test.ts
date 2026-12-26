@@ -36,7 +36,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('the visitor’s reading
         <button disabled></button>
         <details><summary onclick="document.body.innerHTML='Clicked'">More</summary><h2>Behind the disclosure</h2></details>
         <details><summary>Again</summary></details><details><summary>Again</summary></details>
-        <img alt="Clay" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">
+        <img alt="Clay" style="position:absolute;left:8px;top:450px;width:80px;height:40px;object-fit:cover;object-position:bottom" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">
         <iframe srcdoc="<h1>PRIVATE</h1>" title="Embedded"></iframe>
         </main><footer><h2>Visit</h2></footer><script>window.__siteoriginPreview={key:'preview',mounted:true}</script>`
         })
@@ -75,6 +75,26 @@ describe.skipIf(!existsSync(chromium.executablePath()))('the visitor’s reading
     expect(items.find((i) => i.name === 'More lessons')).toMatchObject({ role: 'button', expanded: false });
     expect(items).toContainEqual(expect.objectContaining({ role: 'button', name: '', disabled: true }));
     expect(items).toContainEqual(expect.objectContaining({ role: 'image', name: 'Clay' }));
+  });
+
+  it('offers image framing only when images are requested, without disclosing the file', async () => {
+    expect((await read()).items.find((item) => item.name === 'Clay')).not.toHaveProperty('picture');
+    const { items } = await read({ group: 'images' });
+    expect(items).toMatchObject([
+      {
+        name: 'Clay',
+        area: { x: 8, y: 450, width: 80, height: 40 },
+        picture: {
+          naturalWidth: 1,
+          naturalHeight: 1,
+          pixelRatio: 1,
+          fit: 'cover',
+          position: '50% 100%',
+          sourceCropPercent: { x: 0, y: 50, width: 100, height: 50 }
+        }
+      }
+    ]);
+    expect(JSON.stringify(items)).not.toContain('data:image');
   });
 
   it('keeps the addresses of same-name links distinct through pagination and responsive changes', async () => {

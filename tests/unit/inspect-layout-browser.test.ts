@@ -697,6 +697,33 @@ describe('text over a background image', () => {
 
 describe('layout inspection of chosen elements (#743)', () => {
   const at = (node: string, items = '') => ({ ctx: 'page:p', node, items });
+  it.skipIf(!browserInstalled)('measures the source crop of an image against its own content box at each width', async () => {
+    const body = `<style>
+      img { width:220px; height:120px; padding:8px; border:2px solid; box-sizing:border-box; object-fit:cover; object-position:20% 10%; transform:scaleX(0.5) }
+      @media (width < 768px) { img { width:100px; height:200px; box-sizing:content-box } }
+    </style><img ${so('heroPhoto')} alt="Clay" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="> `;
+    const read = async (width: number, css = '', computed = true) =>
+      (await inspect(body + `<style>img{${css}}</style>`, width, { targets: [at('heroPhoto')], computed })).targets![0].elements[0];
+    expect(await read(390, '', false)).not.toHaveProperty('picture');
+    const phone = await read(390);
+    expect(phone).toMatchObject({
+      picture: {
+        naturalWidth: 1,
+        naturalHeight: 1,
+        fit: 'cover',
+        position: '20% 10%',
+        sourceCropPercent: { x: 10, y: 0, width: 50, height: 100 }
+      }
+    });
+    expect(JSON.stringify(phone)).not.toContain('base64');
+    expect(await read(768)).toMatchObject({ picture: { sourceCropPercent: { x: 0, y: 5, width: 100, height: 50 } } });
+    expect(await read(768, 'object-fit:contain')).toMatchObject({ picture: { fit: 'contain' } });
+    expect(await read(768, 'object-fit:contain')).not.toHaveProperty('picture.sourceCropPercent');
+    expect(await read(768, 'object-position:30px 8px')).not.toHaveProperty('picture.sourceCropPercent');
+    expect(await read(768, 'height:20px')).not.toHaveProperty('picture.sourceCropPercent');
+    expect(await read(768, 'display:none')).not.toHaveProperty('picture');
+  });
+
   it.skipIf(!browserInstalled)('measures the resolved type, colors and grid at the requested width only on demand', async () => {
     const body = `<style>
       .plans { --local:private-copy; color:#135; display:grid; gap:12px; grid-template-columns:1fr 1fr; font:600 18px/24px serif; }

@@ -2,6 +2,7 @@
 // The bridge already knows which rendered box belongs to a placement, part or individual list item.
 import { descOf, findAll, PARENT, partDesc, rectOf } from './dom.js';
 import { findingDesc } from './readability.js';
+import { pictureOf } from './picture.js';
 
 const PAGE_SECTIONS = new Set(['MAIN', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER', 'NAV', 'ASIDE', 'FORM']);
 const MEDIA = new Set(['IMG', 'VIDEO', 'IFRAME', 'CANVAS', 'SVG', 'OBJECT', 'EMBED']);
@@ -30,9 +31,10 @@ function pageBox(r) {
 }
 
 /** Chromium identifies the node in the accessibility tree. Use its actual element, including a repeated item. */
-export function captureAddress(el) {
+export function captureAddress(el, picture = false) {
   if (!(el instanceof Element)) return null;
-  return { desc: findingDesc(el), box: pageBox(rectOf(el, 'painted')) };
+  const box = pageBox(rectOf(el, 'painted'));
+  return { desc: findingDesc(el), box, ...(picture && box ? { picture: pictureOf(el) } : {}) };
 }
 
 export function captureGeometry({ target, view, area, from, height, padding = 0 }) {

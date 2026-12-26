@@ -1,5 +1,6 @@
 /** Chromium's reading order and accessible names on the page used for visual review. No form values or child documents. */
 import { z } from 'zod';
+import { isFocusValue } from '@shared/focus';
 import { box, captureArea, descriptor } from './capture-area';
 import type { CdpPage } from './review-shot';
 
@@ -46,10 +47,24 @@ interface AXNode {
   properties?: Array<{ name: string; value: { value?: unknown } }>;
 }
 
-const address = z.object({ desc: descriptor.extend({ inside: z.boolean().optional() }).nullish(), box: box.nullish() });
+const percent = z.number().min(0).max(100);
+const picture = z.object({
+  naturalWidth: z.number().int().positive(),
+  naturalHeight: z.number().int().positive(),
+  pixelRatio: z.number().positive(),
+  fit: z.enum(['fill', 'contain', 'cover', 'none', 'scale-down']),
+  position: z.string().max(32).refine(isFocusValue).optional(),
+  sourceCropPercent: z.object({ x: percent, y: percent, width: percent, height: percent }).optional()
+});
+const address = z.object({
+  desc: descriptor.extend({ inside: z.boolean().optional() }).nullish(),
+  box: box.nullish(),
+  picture: picture.optional().catch(undefined)
+});
 
 const nodeActions = {
   address: 'function () { return window.__siteoriginPreview?.address?.(this) }',
+  picture: 'function () { return window.__siteoriginPreview?.address?.(this, true) }',
   open: `function () {
     const details = this.parentElement;
     if (this.localName !== 'summary' || !(details instanceof HTMLDetailsElement)) return false;
@@ -69,14 +84,18 @@ async function onNode(page: CdpPage, backendNodeId: number, action: keyof typeof
 }
 
 /** The AX tree gives us exact nodes, so two links with the same name never have to be matched by text. */
-async function locate(page: CdpPage, backendNodeId: number | undefined, width: number, height: number) {
+async function locate(page: CdpPage, backendNodeId: number | undefined, width: number, height: number, images: boolean) {
   if (!backendNodeId) return {};
   try {
-    const parsed = address.safeParse(await onNode(page, backendNodeId, 'address'));
+    const parsed = address.safeParse(await onNode(page, backendNodeId, images ? 'picture' : 'address'));
     if (parsed.success) {
-      const { desc, box } = parsed.data;
+      const { desc, box, picture } = parsed.data;
       const crop = box && captureArea({ area: box }, width, height, undefined);
-      return { ...(desc ? { desc } : {}), ...(crop && typeof crop !== 'string' ? { area: crop.bounds } : {}) };
+      return {
+        ...(desc ? { desc } : {}),
+        ...(crop && typeof crop !== 'string' ? { area: crop.bounds } : {}),
+        ...(images && picture ? { picture } : {})
+      };
     }
   } catch {
     // A node can go away after the tree was read. Its name is still evidence, its address is unknown.
@@ -168,7 +187,7 @@ export async function readOutline(page: CdpPage, url: string, width: number, hei
         ...(property('disabled') === true ? { disabled: true } : {}),
         ...(property('required') === true ? { required: true } : {}),
         ...(to ? { destination: to } : {}),
-        ...(await locate(page, node.backendDOMNodeId, width, height))
+        ...(await locate(page, node.backendDOMNodeId, width, height, request.group === 'images'))
       };
     })
   );

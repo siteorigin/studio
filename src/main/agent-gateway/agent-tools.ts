@@ -115,7 +115,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
   inspect_layout: {
     title: 'Measure a page',
     summary:
-      'Measure a page, collection index or entry (including drafts by entryId). Use a viewport preset or exact CSS pixel width. Pass refs for boxes and spacing. Add computed for rendered typography, colors and grid tracks.',
+      'Measure a page, collection index or entry (including drafts by entryId). Use a viewport preset or exact CSS pixel width. Pass refs for boxes and spacing. Add computed for typography, colors, grid tracks and image crops.',
     effect: 'read',
     area: 'check',
     keywords:
@@ -267,7 +267,8 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     effect: 'edit',
     area: 'design',
     targeted: true,
-    keywords: 'phone tablet desktop responsive size spacing background border shadow hover hide grid columns stack cards',
+    keywords:
+      'phone tablet desktop responsive size spacing background border shadow hover hide grid columns stack cards focal point objectPosition',
     summary:
       'Style a placement or one of its parts locally. To stack cards inside a component, use its grid part from inspect_element with scope "phone" and columns 1. Use stack_grid to reorder children of a plain grid.',
     related: ['stack_grid', 'inspect_element', 'node.setStyle']

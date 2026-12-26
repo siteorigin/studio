@@ -177,6 +177,8 @@ describe('finding an operation', () => {
     ['read the headings in order', 'inspect_outline'],
     ['check accessible names of links and buttons', 'inspect_outline'],
     ['find images missing an alternative', 'inspect_outline'],
+    ['how much of the photo is cropped', 'inspect_outline'],
+    ['adjust the focal point of the photo', 'style_element'],
     ['add alternative text for a photograph', 'set_text'],
     ['which grid tracks does the browser render', 'inspect_layout'],
     ['find the box that makes the page scroll sideways', 'inspect_layout'],

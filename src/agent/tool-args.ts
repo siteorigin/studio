@@ -276,7 +276,7 @@ export const TOOL_ARGS = {
       .max(MAX_LAYOUT_TARGETS)
       .optional()
       .describe('Findings’ refs or {owner,nodeId} elements. Omit for the whole page.'),
-    computed: z.boolean().optional().describe('With refs, include CSS values for the first three matches per target.'),
+    computed: z.boolean().optional().describe('With refs, include CSS and image framing for the first three matches per target.'),
     scheme: z
       .enum(['light', 'dark'])
       .optional()
