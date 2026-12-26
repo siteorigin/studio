@@ -94,7 +94,11 @@ export const SURFACE = {
         compare: z
           .union([z.boolean(), z.literal('summary')])
           .optional()
-          .describe('On a proposal, true shows images and "summary" gives a text diff. Reuse changedArea as area to zoom in.'),
+          .describe('true shows images, "summary" a text diff. Reuse changedArea as area. Defaults to comparing a proposal with its base.'),
+        baseline: z
+          .literal('rest')
+          .optional()
+          .describe('Compare within this version before styling control or, without control, opening a disclosure.'),
         view: z
           .enum(['page', 'annotated', 'wireframe'])
           .optional()

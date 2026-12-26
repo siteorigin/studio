@@ -485,6 +485,19 @@ try {
   assert.equal(opened.body.views[0].measured, undefined);
   assert.ok(opened.body.notChecked.includes('layout measurements'));
   save('menu.jpg', opened.images[0]);
+  const menuDelta = await ok('studio_look', {
+    pageId: home.id,
+    widths: [390],
+    height: 480,
+    openDisclosure: menu.name,
+    baseline: 'rest',
+    compare: 'summary'
+  });
+  assert.equal(menuDelta.body.baseline, 'rest');
+  assert.equal(menuDelta.images.length, 0);
+  const changedMenu = menuDelta.body.views[0].compared;
+  assert.ok(changedMenu.changedPixels > 0);
+  assert.ok(changedMenu.changedArea.height > menu.area.height);
   step('preview control styles in a disposable page without operating the phone menu');
   for (const state of ['hover', 'focus-visible']) {
     const control = { name: menu.name, state };
@@ -502,6 +515,25 @@ try {
     assert.equal(measured, undefined);
     assert.equal(shot.images.length, 1);
     save('menu-' + state + '.jpg', shot.images[0]);
+    if (state === 'focus-visible') {
+      const ring = await ok('studio_look', { pageId: home.id, widths: [390], control, baseline: 'rest', compare: true });
+      const { compared } = ring.body.views[0];
+      assert.equal(ring.images.length, 2, JSON.stringify(ring.body));
+      assert.ok(compared.changedPixels > 0);
+      assert.ok(compared.changedArea.width >= menu.area.width);
+      assert.ok(compared.changedArea.height >= menu.area.height);
+      const crop = await ok('studio_look', {
+        pageId: home.id,
+        widths: [390],
+        control,
+        area: compared.changedArea,
+        baseline: 'rest',
+        compare: 'summary'
+      });
+      assert.equal(crop.images.length, 0);
+      assert.deepEqual(crop.body.views[0].picture.bounds, compared.changedArea);
+      assert.equal(crop.body.views[0].compared.changedPixels, compared.changedPixels);
+    }
   }
   assert.deepEqual(
     (await controls()).find((item) => item.name === menu.name),

@@ -74,7 +74,7 @@ const LOOK: Entry = {
   id: 'studio_look',
   title: 'See a page',
   summary:
-    'Screenshot, wireframe or numbered map of a page, area, element or card at chosen widths. Compare visual changes in a proposal against its starting revision. Call studio_look directly.',
+    'Screenshot, wireframe or numbered map of a page, area, element or card at chosen widths. Compare a proposal with its starting revision or a hover, focus or disclosure preview with the same page at rest. Call studio_look directly.',
   effect: 'read',
   area: 'check',
   kind: 'gateway',
@@ -1080,7 +1080,10 @@ export class Gateway {
     const ctx = await this.ctx(signal);
     const { session, opening } = this.open(ctx);
     const p = a.proposal ? this.proposal(a.proposal) : new Proposal(session, opening, session.state, session.revision, this.macros);
-    if (a.compare && !a.proposal) return refused('compare shows a proposal beside the page as it was. Give the proposal.');
+    if (a.baseline && (!a.compare || !(a.control || a.openDisclosure)))
+      return refused('For baseline rest, give compare and either control or openDisclosure.');
+    if (a.compare && !a.proposal && !a.baseline)
+      return refused('Give a proposal to compare it with its starting revision. For a control or disclosure use baseline rest.');
     if (a.openDisclosure && a.measure)
       return refused('For an open disclosure omit measure. Use inspect_outline with openDisclosure for names and boxes.');
     if (a.control && a.measure) return refused('For a control style omit measure. Use inspect_outline with control for names and boxes.');
@@ -1106,7 +1109,7 @@ export class Gateway {
     return {
       body: this.fit({
         ...(a.proposal
-          ? { ...this.proposalInfo(p), ...(a.compare ? { comparedWithRevision: p.baseRevision } : {}) }
+          ? { ...this.proposalInfo(p), ...(a.compare && !a.baseline ? { comparedWithRevision: p.baseRevision } : {}) }
           : {
               saved: true,
               projectId: this.projectId,
@@ -1115,6 +1118,7 @@ export class Gateway {
             }),
         page,
         view: a.view ?? 'page',
+        ...(a.baseline ? { baseline: a.baseline } : {}),
         ...(a.openDisclosure ? { openDisclosure: a.openDisclosure } : {}),
         ...(a.control ? { control: a.control } : {}),
         ...(legend.length ? { legend } : {}),

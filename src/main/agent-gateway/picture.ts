@@ -11,10 +11,18 @@ import { draw, type Legend } from './drawing';
 export type Look = z.infer<typeof SURFACE.studio_look.schema>;
 const MAX_SIDE = 1568;
 
-export async function pagePicture(shot: ReviewShot, width: number, a: Look, state: ProjectState, pageId: string, legend: Legend) {
+export async function pagePicture(
+  shot: ReviewShot,
+  width: number,
+  a: Look,
+  state: ProjectState,
+  pageId: string,
+  legend: Legend,
+  anchor?: Box
+) {
   if (!shot.ok) return { unavailable: shot.detail } as const;
   const view = a.view ?? 'page';
-  const frame = captureArea({ ...a, compare: !!a.compare }, width, shot.height, shot.geometry, shot.control?.area);
+  const frame = captureArea({ ...a, compare: !!a.compare }, width, shot.height, shot.geometry, shot.control?.area ?? anchor);
   if (typeof frame === 'string') return { unavailable: frame } as const;
   const { bounds, clipped, geometry } = frame;
   const { x, y, width: w, height: h } = bounds;

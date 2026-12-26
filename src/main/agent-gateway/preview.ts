@@ -8,7 +8,7 @@ import { previewPage, type PreviewPage } from '@shared/inspect-target';
 import { scopeForWidth } from '@shared/responsive-scopes';
 import { VIEWPORT_PRESETS } from '@shared/styles';
 import type { ProjectState } from '@shared/types';
-import type { CaptureTarget } from '../capture-area';
+import type { Box, CaptureTarget } from '../capture-area';
 import type { Legend } from './drawing';
 import type { Reply } from './gateway';
 import { comparePictures, pagePicture, type Look } from './picture';
@@ -85,12 +85,22 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
   const widths = [...new Set(a.widths ?? [VIEWPORT_PRESETS.desktop, VIEWPORT_PRESETS.phone])];
   const legend: Legend = [];
   const kind = a.view ?? 'page';
-  const picture = async (url: string, width: number, state: ProjectState, desc?: CaptureTarget, labels = legend) => {
+  const picture = async (
+    url: string,
+    width: number,
+    state: ProjectState,
+    desc?: CaptureTarget,
+    labels = legend,
+    rest = false,
+    anchor?: Box
+  ) => {
     ctx.signal.throwIfAborted();
     const shot = await ctx.studio.shoot(url, width, ctx.signal, scheme, {
       target: desc,
-      openDisclosure: a.openDisclosure,
-      control: a.control,
+      // Compare one thing at a time. To compare a link inside an open
+      // menu, keep that same menu open in the resting picture.
+      openDisclosure: rest && !a.control ? undefined : a.openDisclosure,
+      control: rest ? undefined : a.control,
       view: kind,
       area: a.area,
       padding: a.padding,
@@ -99,7 +109,7 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
       compare: !!a.compare
     });
     ctx.signal.throwIfAborted();
-    return pagePicture(shot, width, a, state, pageId, labels);
+    return pagePicture(shot, width, a, state, pageId, labels, anchor);
   };
   const add = (label: string, width: number, shown: Awaited<ReturnType<typeof picture>>) => {
     if (!shown.comparison) return { unavailable: shown.unavailable };
@@ -107,7 +117,9 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
     images.push({ label: `${label}, ${target.title}, ${width} px wide${kind === 'page' ? '' : ', ' + kind}`, image: shown.image });
     return { ...shown.details, image: images.length };
   };
-  const original = a.compare ? pictureTarget(p.base, pageId, a.target) : undefined;
+  const rest = a.baseline === 'rest';
+  const base = rest ? p.state : p.base;
+  const original = a.compare ? pictureTarget(base, pageId, a.target) : undefined;
   const capture = async (page: Page, before?: Page) => {
     for (const width of widths) {
       ctx.signal.throwIfAborted();
@@ -128,14 +140,18 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
           view.compared = { unavailable: 'This item belonged to a different list.' };
         else {
           const proposedLabels = legend.length;
-          const was = await picture(before.url, width, p.base, original);
+          // Use the same below-fold band in the two images even if the
+          // control is only measurable in the styled picture.
+          const anchor = rest ? shown.details.control?.area : undefined;
+          const previous = (labels = legend) => picture(before.url, width, base, original, labels, rest, anchor);
+          const was = await previous();
           if (!was.comparison) view.compared = { unavailable: was.unavailable };
           else {
             comparison = await comparePictures(
               shown,
               was,
               () => picture(page.url, width, p.state, element, legend.slice(0, startLabels)),
-              () => picture(before.url, width, p.base, original, legend.slice(0, proposedLabels))
+              () => previous(legend.slice(0, proposedLabels))
             );
             if (comparison.shown) shown = comparison.shown;
             if (!comparison.difference) legend.length = proposedLabels;
@@ -151,7 +167,7 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
               ...comparison.difference,
               heightBefore: comparison.was.details.pageHeight,
               heightNow: comparison.shown.details.pageHeight,
-              before: add('Before', width, comparison.was)
+              before: add(rest ? 'At rest' : 'Before', width, comparison.was)
             }
           : 'identical';
       }
@@ -178,6 +194,7 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
   };
   await withPage(ctx, p.state, pageId, (page) => {
     if (!a.compare || 'error' in page) return capture(page);
+    if (rest) return capture(page, page);
     const saved = previewPage(p.base, pageId);
     if (
       !saved ||

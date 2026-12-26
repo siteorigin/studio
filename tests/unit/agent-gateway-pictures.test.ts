@@ -316,6 +316,68 @@ it('uses the same styled control for a proposal and its base, without reporting 
   expect(outline.mock.calls[0][3].control).toEqual(control);
 });
 
+it('compares a control to rest on the same page, keeping a surrounding menu open and the bands aligned', async () => {
+  const { r, look } = await camera();
+  const mount = vi.spyOn(r.studio, 'preparePage');
+  const control = { name: 'Classes', state: 'hover' };
+  const area = { x: 32, y: 2510, width: 104, height: 38 };
+  const dot = { x: 130, y: 400, width: 9, height: 8 };
+  const paper = sharp({ create: { width: 390, height: 3000, channels: 3, background: 'white' } });
+  const spot = await sharp({ create: { width: dot.width, height: dot.height, channels: 3, background: 'red' } })
+    .png()
+    .toBuffer();
+  const plain = await paper.clone().png().toBuffer();
+  const highlighted = await paper
+    .composite([{ input: spot, left: dot.x, top: dot.y }])
+    .png()
+    .toBuffer();
+  const shoot = vi.spyOn(r.studio, 'shoot').mockImplementation(async (_url, _width, _signal, _scheme, frame) => ({
+    ok: true,
+    copy: null,
+    height: 3000,
+    png: frame?.control ? highlighted : plain,
+    ...(frame?.control && { control: { role: 'link', area } })
+  }));
+  const { revision, projectId } = (await r.call('studio_context')).body;
+  const shot = await look({ baseline: 'rest', compare: true, control, openDisclosure: 'Menu' });
+  expect(shot.body).toMatchObject({ saved: true, revision, projectId, baseline: 'rest', control, openDisclosure: 'Menu' });
+  expect(shot.images).toHaveLength(2);
+  expect(shot.body.views).toMatchObject([
+    {
+      picture: { from: 1200, to: 3000, control: { area } },
+      compared: { before: { from: 1200, to: 3000 }, changedPixels: 72, changedArea: dot }
+    }
+  ]);
+  expect(shot.body.views).not.toHaveProperty('0.compared.before.control');
+  expect(shoot.mock.calls[0][0]).toBe(shoot.mock.calls[1][0]);
+  expect(shoot.mock.calls.map((args) => args[4]?.openDisclosure)).toEqual(['Menu', 'Menu']);
+  expect(shoot.mock.calls.map((args) => args[4]?.control)).toEqual([control, undefined]);
+  expect(mount).toHaveBeenCalledTimes(1);
+  expect(r.session.revision).toBe(revision);
+});
+
+it('reports a disclosure difference in a proposal against its own default state without reading the saved page', async () => {
+  const { r, look, propose } = await camera();
+  const draft = await propose();
+  const mount = vi.spyOn(r.studio, 'preparePage');
+  const shoot = vi.spyOn(r.studio, 'shoot').mockImplementation(async (_url, _width, _signal, _scheme, frame) => ({
+    ok: true,
+    copy: null,
+    height: 300,
+    png: await sharp({ create: { width: 390, height: 300, channels: 3, background: frame?.openDisclosure ? 'red' : 'white' } })
+      .png()
+      .toBuffer()
+  }));
+  const shot = await look({ ...draft, compare: 'summary', baseline: 'rest', openDisclosure: 'Menu' });
+  expect(shot.isError).toBeFalsy();
+  expect(shot.images ?? []).toHaveLength(0);
+  expect(shot.body).toMatchObject({ proposal: draft.proposal, saved: false, baseline: 'rest', openDisclosure: 'Menu' });
+  expect(shot.body).not.toHaveProperty('comparedWithRevision');
+  expect(shot.body.views).toMatchObject([{ compared: { changed: true, changedPixels: 390 * 300 } }]);
+  expect(shoot.mock.calls.map((args) => args[4]?.openDisclosure)).toEqual(['Menu', undefined]);
+  expect(mount).toHaveBeenCalledTimes(1);
+});
+
 it('refuses conflicting, invalid and stale crops before opening a mounted preview', async () => {
   const { r, look, target } = await camera();
   const mount = vi.spyOn(r.studio, 'preparePage');
@@ -323,6 +385,10 @@ it('refuses conflicting, invalid and stale crops before opening a mounted previe
   for (const input of [
     { openDisclosure: ' ' },
     { openDisclosure: 'Menu', measure: true },
+    { baseline: 'rest', compare: true },
+    { baseline: 'rest', openDisclosure: 'Menu', compare: false },
+    { baseline: 'rest', control: { name: 'Prices', state: 'hover' } },
+    { baseline: 'saved', control: { name: 'Prices', state: 'hover' }, compare: true },
     { control: { name: 'Classes', state: 'hover' }, measure: true },
     { control: { name: ' ', state: 'hover' } },
     { control: { name: 'Classes', state: 'click' } },
