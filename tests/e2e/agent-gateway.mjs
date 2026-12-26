@@ -9,7 +9,18 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { answerChoosers, chooseMenu, choosersShown, clickPreview, eventually, launch, openAppSettings, scratch, step } from './harness.mjs';
+import {
+  answerChoosers,
+  chooseMenu,
+  choosersShown,
+  clickPreview,
+  clickPreviewText,
+  eventually,
+  launch,
+  openAppSettings,
+  scratch,
+  step
+} from './harness.mjs';
 
 const { WORK, cleanup } = scratch('agent-gateway');
 const SHOTS = process.env.SHOTS;
@@ -42,14 +53,12 @@ const save = (name, image) => {
   writeFileSync(join(SHOTS, name), Buffer.from(image.data, 'base64'));
 };
 
-async function pickGroupedPrice(projectId, pageId, snapshot) {
-  step('select the middle of three identical prices and edit only the clicked item');
+async function pickListField(projectId, pageId, snapshot, { componentId, items, field, old, replacement, click = clickPreview }) {
   const context = async () => (await ok('studio_context')).body;
   const undo = async (revision) => ok('studio_act', { projectId, operation: 'undo', input: { revision } });
   const owner = { kind: 'page', id: pageId };
   const nodeId = 'n_grouped';
-  const items = ['Bench', 'Bookcase', 'Table'].map((name) => ({ name, category: 'Furniture', price: '£980' }));
-  const input = { owner, componentId: 'pricing.menu', newNodeId: nodeId, index: 0, props: { items } };
+  const input = { owner, componentId, newNodeId: nodeId, index: 0, props: { items } };
   const initial = await snapshot();
   await ok('studio_edit', { projectId, revision: (await context()).revision, changes: [{ operation: 'node.insert', input }] });
   const before = await snapshot();
@@ -59,19 +68,19 @@ async function pickGroupedPrice(projectId, pageId, snapshot) {
     operation: 'show_in_editor',
     input: { pageId, viewport: 'desktop', panel: 'inspector', target: { owner, nodeId } }
   });
-  const prices = win.frameLocator('.frame-box iframe').getByText('£980', { exact: true });
-  await eventually(async () => assert.equal(await prices.count(), 3), 30000);
+  const copies = win.frameLocator('.frame-box iframe').getByText(old, { exact: true });
+  await eventually(async () => assert.equal(await copies.count(), 3), 30000);
   const select = async (index) => {
     let current;
     for (let i = 0; i < 4; i++) {
-      await clickPreview(win, prices.nth(index));
+      await click(win, copies.nth(index));
       await win.waitForTimeout(300);
       current = await context();
       if (current.editor.selected?.item) break;
     }
     const { target, item } = current.editor.selected;
     assert.deepEqual(target, { owner, nodeId, itemId: rows[index].id });
-    assert.deepEqual(item, { prop: 'items', field: 'price', text: '£980' });
+    assert.deepEqual(item, { prop: 'items', field, text: old });
     return current;
   };
   await select(0);
@@ -80,11 +89,11 @@ async function pickGroupedPrice(projectId, pageId, snapshot) {
   const updated = await ok('studio_edit', {
     projectId,
     revision: selected.revision,
-    changes: [{ operation: 'edit_list', input: { target, action: 'update', prop: item.prop, fields: { [item.field]: '£1,040' } } }]
+    changes: [{ operation: 'edit_list', input: { target, action: 'update', prop: item.prop, fields: { [item.field]: replacement } } }]
   });
   assert.equal(updated.body.status, 'applied');
   const expected = structuredClone(before);
-  expected.pages[pageId].nodes[nodeId].props.items[1].price = '£1,040';
+  expected.pages[pageId].nodes[nodeId].props.items[1][field] = replacement;
   assert.deepEqual(await snapshot(), expected);
   await undo(updated.body.revision);
   assert.deepEqual(await snapshot(), before);
@@ -973,7 +982,26 @@ try {
   );
   assert.match(questions[0].detail, /An AI agent connected/);
   await componentRoundTrip(projectId, pricing.id, snapshot);
-  await pickGroupedPrice(projectId, pricing.id, snapshot);
+  step('select the middle of three identical prices and edit only the clicked item');
+  await pickListField(projectId, pricing.id, snapshot, {
+    componentId: 'pricing.menu',
+    items: ['Bench', 'Bookcase', 'Table'].map((name) => ({ name, category: 'Furniture', price: '£980' })),
+    field: 'price',
+    old: '£980',
+    replacement: '£1,040'
+  });
+  step('select either set of words on a contact card, including the label under a padded link');
+  for (const field of ['value', 'label']) {
+    const entry = { label: 'Groups', value: 'By appointment' };
+    await pickListField(projectId, pricing.id, snapshot, {
+      componentId: 'contact.details',
+      items: [{ ...entry }, { ...entry }, { ...entry }],
+      field,
+      old: entry[field],
+      replacement: field === 'value' ? 'Call for groups of six or more' : 'Larger parties',
+      click: clickPreviewText
+    });
+  }
 
   step('the app is closed and opened again under the agent');
   await app.close();
