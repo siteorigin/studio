@@ -105,6 +105,9 @@ const LOOK: Entry = {
     'section',
     'mode',
     'disclosure',
+    'hover',
+    'focus',
+    'keyboard',
     'menu',
     'faq'
   ],
@@ -1080,6 +1083,7 @@ export class Gateway {
     if (a.compare && !a.proposal) return refused('compare shows a proposal beside the page as it was. Give the proposal.');
     if (a.openDisclosure && a.measure)
       return refused('For an open disclosure omit measure. Use inspect_outline with openDisclosure for names and boxes.');
+    if (a.control && a.measure) return refused('For a control style omit measure. Use inspect_outline with control for names and boxes.');
     if ([a.target, a.area, a.from !== undefined || a.height !== undefined].filter(Boolean).length > 1)
       return refused('Choose one crop. Give target, area, or from and height.');
     if (a.labels !== undefined && a.view !== 'wireframe') return refused('labels only applies to a wireframe.');
@@ -1105,17 +1109,23 @@ export class Gateway {
           ? { ...this.proposalInfo(p), ...(a.compare ? { comparedWithRevision: p.baseRevision } : {}) }
           : {
               saved: true,
+              projectId: this.projectId,
               revision: p.revision,
               ...(session.revision === p.revision ? {} : { stale: `The project is now at revision ${session.revision}.` })
             }),
         page,
         view: a.view ?? 'page',
         ...(a.openDisclosure ? { openDisclosure: a.openDisclosure } : {}),
+        ...(a.control ? { control: a.control } : {}),
         ...(legend.length ? { legend } : {}),
         views,
         notChecked: [
           'other pages',
-          ...(a.openDisclosure ? ['layout measurements', 'other interactions and motion'] : ['hover, menus and motion']),
+          ...(a.control
+            ? ['layout measurements', 'actual pointer and keyboard events', 'motion']
+            : a.openDisclosure
+              ? ['layout measurements', 'other interactions and motion']
+              : ['hover, menus and motion']),
           'other browsers'
         ]
       }),

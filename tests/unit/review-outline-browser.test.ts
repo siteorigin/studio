@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { openDisclosure, readOutline, verifyDisclosure, type OutlineRequest } from '../../src/main/review-outline';
-import type { CdpPage } from '../../src/main/review-shot';
+import { openDisclosure, readOutline, styleControl, verifyDisclosure, type OutlineRequest } from '../../src/main/review-outline';
+import { reviewCdp } from './helpers/review-cdp';
 import { bridge } from './bridge-script';
 
 describe.skipIf(!existsSync(chromium.executablePath()))('the visitor’s reading order in Chromium', () => {
@@ -15,12 +15,12 @@ describe.skipIf(!existsSync(chromium.executablePath()))('the visitor’s reading
     await browser?.close();
   });
 
-  async function read(request: Partial<OutlineRequest> = {}, width = 390) {
+  async function read(request: Partial<OutlineRequest> = {}, width = 390, extra = '') {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     try {
       await page.route('**/*', (route) =>
         route.fulfill({
-          contentType: 'text/html',
+          contentType: 'text/html; charset=utf-8',
           body: `<!doctype html>
         <style>body{margin:0}h1{margin:0;height:80px} @media(max-width:767px){nav{display:none}}</style>
         <header><nav aria-label="Site"><a href="/desktop/">Wide navigation</a></nav></header>
@@ -38,17 +38,21 @@ describe.skipIf(!existsSync(chromium.executablePath()))('the visitor’s reading
         <details><summary>Again</summary></details><details><summary>Again</summary></details>
         <img alt="Clay" style="position:absolute;left:8px;top:450px;width:80px;height:40px;object-fit:cover;object-position:bottom" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">
         <iframe srcdoc="<h1>PRIVATE</h1>" title="Embedded"></iframe>
-        </main><footer><h2>Visit</h2></footer><script>window.__siteoriginPreview={key:'preview',mounted:true}</script>`
+        ${extra}</main><footer><h2>Visit</h2></footer><script>window.__siteoriginPreview={key:'preview',mounted:true}</script>`
         })
       );
       await page.goto(url);
       await page.addScriptTag({ content: bridge, type: 'module' });
-      const session = await page.context().newCDPSession(page);
-      if (request.openDisclosure) {
-        await openDisclosure(session as unknown as CdpPage, request.openDisclosure);
-        await verifyDisclosure(session as unknown as CdpPage, request.openDisclosure);
+      const session = reviewCdp(await page.context().newCDPSession(page));
+      if (request.control) {
+        const styled = await styleControl(session, request.control);
+        await styled.verify();
       }
-      return await readOutline(session as unknown as CdpPage, url, width, 900, { offset: 0, limit: 25, ...request });
+      if (request.openDisclosure) {
+        await openDisclosure(session, request.openDisclosure);
+        await verifyDisclosure(session, request.openDisclosure);
+      }
+      return await readOutline(session, url, width, 900, { offset: 0, limit: 25, ...request });
     } finally {
       await page.close();
     }
@@ -106,6 +110,27 @@ describe.skipIf(!existsSync(chromium.executablePath()))('the visitor’s reading
     const desktop = await read({ group: 'links' }, 1280);
     expect(desktop.total).toBe(5);
     expect(desktop.items[0].name).toBe('Wide navigation');
+  });
+
+  it('counts controls and links together before paging or filtering', async () => {
+    const extra = '<button>Book</button><a href="/dates/">Book</a>';
+    const controls = await read({ group: 'controls' }, 390, extra);
+    expect(controls.items.at(-1)).toMatchObject({ role: 'button', name: 'Book', occurrence: 3 });
+    const links = await read({ group: 'links', offset: 4 }, 390, extra);
+    expect(links.items).toMatchObject([{ role: 'link', name: 'Book', occurrence: 4 }]);
+  });
+
+  it('lets the agent reuse long outline names even when the visible prefixes collide', async () => {
+    const prefix = 'A'.repeat(178) + '🏺';
+    const extra = `<style>button:focus-visible + h2 {display:block} .hidden{display:none}</style>
+      <button>${prefix} left</button><h2 class="hidden">Left</h2>
+      <button>${prefix} right</button><h2 class="hidden">Right</h2>`;
+    const controls = await read({ group: 'controls' }, 390, extra);
+    const { name, occurrence } = controls.items.at(-1)!;
+    expect(name).toBe('A'.repeat(178) + '…');
+    expect(occurrence).toBe(2);
+    const styled = await read({ group: 'headings', control: { name, occurrence, state: 'focus-visible' } }, 390, extra);
+    expect(styled.items.map((i) => i.name)).toEqual(['Pottery', 'Right', 'Visit']);
   });
 
   it('opens one disclosure without clicking, rejects duplicate names and leaves buttons alone', async () => {

@@ -485,6 +485,24 @@ try {
   assert.equal(opened.body.views[0].measured, undefined);
   assert.ok(opened.body.notChecked.includes('layout measurements'));
   save('menu.jpg', opened.images[0]);
+  step('preview control styles in a disposable page without operating the phone menu');
+  for (const state of ['hover', 'focus-visible']) {
+    const control = { name: menu.name, state };
+    const input = { pageId: home.id, viewport: 390, group: 'controls', control };
+    const styled = await ok('studio_read', { operation: 'inspect_outline', input });
+    assert.deepEqual(styled.body.control, control);
+    assert.equal(styled.body.items.find((item) => item.name === menu.name)?.expanded, false);
+    const shot = await ok('studio_look', { pageId: home.id, widths: [390], control });
+    assert.equal(shot.body.projectId, projectId);
+    assert.equal(shot.body.revision, selection.revision);
+    assert.deepEqual(shot.body.control, control);
+    const [{ picture, measured }] = shot.body.views;
+    assert.equal(picture.control.role, 'disclosure');
+    assert.ok(picture.control.area.width > 0);
+    assert.equal(measured, undefined);
+    assert.equal(shot.images.length, 1);
+    save('menu-' + state + '.jpg', shot.images[0]);
+  }
   assert.deepEqual(
     (await controls()).find((item) => item.name === menu.name),
     menu

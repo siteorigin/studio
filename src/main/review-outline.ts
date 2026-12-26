@@ -1,7 +1,8 @@
 /** Chromium's reading order and accessible names on the page used for visual review. No form values or child documents. */
 import { z } from 'zod';
 import { isFocusValue } from '@shared/focus';
-import { box, captureArea, descriptor } from './capture-area';
+import { box, captureArea, descriptor, type ControlPreview } from './capture-area';
+import { forceControlStyle } from './review-control';
 import type { CdpPage } from './review-shot';
 
 const groups = {
@@ -32,6 +33,7 @@ export type OutlineGroup = keyof typeof groups;
 export interface OutlineRequest {
   group?: OutlineGroup;
   openDisclosure?: string;
+  control?: ControlPreview;
   offset: number;
   limit: number;
 }
@@ -63,6 +65,8 @@ const address = z.object({
 });
 
 const nodeActions = {
+  hover: 'function () { return this.isConnected && this.matches(":hover"); }',
+  'focus-visible': 'function () { return this.isConnected && this.matches(":focus:focus-visible"); }',
   address: 'function () { return window.__siteoriginPreview?.address?.(this) }',
   picture: 'function () { return window.__siteoriginPreview?.address?.(this, true) }',
   open: `function () {
@@ -141,8 +145,65 @@ async function readingOrder(page: CdpPage) {
 }
 
 const disclosure = 'DisclosureTriangle';
+
+/** Match the name the agent can actually copy. Long names can share the
+ * same prefix, so count duplicates after clipping to the reply budget. */
+function outlineName(node: AXNode) {
+  const name = node.name?.value?.trim() ?? '';
+  if (name.length <= 180) return name;
+  // Avoid splitting a UTF-16 pair at the ellipsis.
+  return name.slice(0, name.codePointAt(178)! > 0xffff ? 178 : 179) + '…';
+}
+
+function controlName(node: AXNode) {
+  const group = byRole.get(node.role!.value);
+  return group === 'links' || group === 'controls' ? outlineName(node) : undefined;
+}
+
+function controlNode(nodes: AXNode[], { name, occurrence }: ControlPreview) {
+  const matches = nodes.filter((node) => controlName(node) === name);
+  if (!matches.length) throw new Error('No link or control has that name at this width. Check inspect_outline.');
+  if (!occurrence && matches.length !== 1)
+    throw new Error('Several links or controls have this name. Give the occurrence from inspect_outline at this width.');
+  const found = matches[(occurrence ?? 1) - 1];
+  if (!found?.backendDOMNodeId) throw new Error('No such control occurrence. Check inspect_outline at this width.');
+  return found;
+}
+
+/** Apply CSS pseudo-classes to the exact accessible object. Check it
+ * again after layout and capture in case the page replaced it. */
+export async function styleControl(page: CdpPage, control: ControlPreview) {
+  const node = controlNode(await readingOrder(page), control);
+  if (control.state === 'focus-visible' && !node.properties?.some((p) => p.name === 'focusable' && p.value.value === true))
+    throw new Error('This control cannot receive focus at this width.');
+  const id = node.backendDOMNodeId!;
+  await forceControlStyle(page, id, control.state);
+  // A hover can itself change the label or reveal a second link. Bind
+  // once, then measure and verify the original DOM node by identity.
+  return {
+    measure: (width: number, height: number) => controlArea(page, node, width, height),
+    async verify() {
+      const current = (await readingOrder(page)).find((n) => n.backendDOMNodeId === id);
+      if (current?.role?.value !== node.role!.value || (await onNode(page, id, control.state)) !== true)
+        throw new Error('The control changed during the preview. Check inspect_outline and try again.');
+    }
+  };
+}
+
+async function controlArea(page: CdpPage, node: AXNode, width: number, height: number) {
+  const { model } = (await page.send('DOM.getBoxModel', { backendNodeId: node.backendDOMNodeId })) as { model: { border: number[] } };
+  const xs = model.border.filter((_, i) => i % 2 === 0);
+  const ys = model.border.filter((_, i) => i % 2 !== 0);
+  const x = Math.min(...xs),
+    y = Math.min(...ys);
+  const area = box.safeParse({ x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y });
+  const crop = area.success && captureArea({ area: area.data }, width, height, undefined);
+  if (!crop || typeof crop === 'string') throw new Error('The styled control has no visible box at this width.');
+  return { role: node.role!.value === disclosure ? 'disclosure' : node.role!.value, area: crop.bounds };
+}
+
 function namedDisclosure(nodes: AXNode[], name: string) {
-  const matches = nodes.filter((node) => node.role?.value === disclosure && node.name?.value?.trim() === name);
+  const matches = nodes.filter((node) => node.role?.value === disclosure && outlineName(node) === name);
   if (matches.length > 1) throw new Error('Several disclosures have that name. Choose a unique name from inspect_outline.');
   if (!matches.length) throw new Error('No native disclosure has that name at this width. Check inspect_outline with group controls.');
   return matches[0];
@@ -163,25 +224,31 @@ export async function verifyDisclosure(page: CdpPage, name: string) {
 
 export async function readOutline(page: CdpPage, url: string, width: number, height: number, request: OutlineRequest) {
   const counts = { headings: 0, links: 0, controls: 0, landmarks: 0, images: 0 };
-  const picked: AXNode[] = [];
+  const picked: Array<{ node: AXNode; occurrence?: number }> = [];
+  const seen = new Map<string, number>();
   let total = 0;
   for (const node of await readingOrder(page)) {
+    const name = controlName(node);
+    // Count before filtering or paging. A link and a button can share
+    // their name even when only one of them appears in this reply.
+    if (name) seen.set(name, (seen.get(name) ?? 0) + 1);
     const group = byRole.get(node.role!.value)!;
     counts[group]++;
     if (request.group && request.group !== group) continue;
-    if (total++ >= request.offset && picked.length < request.limit) picked.push(node);
+    if (total++ >= request.offset && picked.length < request.limit) picked.push({ node, occurrence: name ? seen.get(name) : undefined });
   }
   const items = await Promise.all(
-    picked.map(async (node) => {
+    picked.map(async ({ node, occurrence }) => {
       const property = (name: string) => node.properties?.find((p) => p.name === name)?.value.value;
       const role = node.role!.value;
-      const name = node.name?.value ?? '';
+      const name = outlineName(node);
       const level = property('level');
       const expanded = property('expanded');
       const to = role === 'link' ? destination(property('url'), url) : undefined;
       return {
         role: role === disclosure ? 'disclosure' : role,
-        name: name.length > 180 ? name.slice(0, 179) + '…' : name,
+        name,
+        ...(occurrence && (seen.get(name) ?? 0) > 1 ? { occurrence } : {}),
         ...(role === 'heading' && typeof level === 'number' ? { level } : {}),
         ...(typeof expanded === 'boolean' ? { expanded } : {}),
         ...(property('disabled') === true ? { disabled: true } : {}),

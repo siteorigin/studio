@@ -14,7 +14,7 @@ const MAX_SIDE = 1568;
 export async function pagePicture(shot: ReviewShot, width: number, a: Look, state: ProjectState, pageId: string, legend: Legend) {
   if (!shot.ok) return { unavailable: shot.detail } as const;
   const view = a.view ?? 'page';
-  const frame = captureArea({ ...a, compare: !!a.compare }, width, shot.height, shot.geometry);
+  const frame = captureArea({ ...a, compare: !!a.compare }, width, shot.height, shot.geometry, shot.control?.area);
   if (typeof frame === 'string') return { unavailable: frame } as const;
   const { bounds, clipped, geometry } = frame;
   const { x, y, width: w, height: h } = bounds;
@@ -45,12 +45,13 @@ export async function pagePicture(shot: ReviewShot, width: number, a: Look, stat
   };
   return {
     image: a.compare === 'summary' ? undefined : await encode(),
-    comparison: { png: comparison, bounds: region || wire ? bounds : { ...bounds, height: shot.height }, wire },
+    comparison: { png: comparison, bounds: region || wire ? bounds : { ...bounds, y: 0, height: shot.height }, wire },
     details: {
       pageHeight: shot.height,
       from: y,
       to: y + h,
       bounds,
+      ...(shot.control ? { control: shot.control } : {}),
       imageWidth,
       imageHeight,
       ...(clipped && (a.target || a.area) ? { clipped: true } : {}),

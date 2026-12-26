@@ -90,6 +90,7 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
     const shot = await ctx.studio.shoot(url, width, ctx.signal, scheme, {
       target: desc,
       openDisclosure: a.openDisclosure,
+      control: a.control,
       view: kind,
       area: a.area,
       padding: a.padding,
@@ -154,7 +155,7 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
             }
           : 'identical';
       }
-      if (a.measure !== false && !a.openDisclosure) {
+      if (a.measure !== false && !a.openDisclosure && !a.control) {
         ctx.signal.throwIfAborted();
         // Keep the actual width, even between presets. The temporary route and mount's copy aren't findings.
         const result = await measurePage(

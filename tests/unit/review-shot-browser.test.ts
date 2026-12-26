@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import sharp from 'sharp';
 import { chromium, type Browser, type BrowserContext, type CDPSession } from 'playwright';
+import { reviewCdp } from './helpers/review-cdp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { StaticPreviews } from '../../src/main/static-preview';
 import { shootReviewPage, type CdpPage, type ShotOptions } from '../../src/main/review-shot';
@@ -92,6 +93,41 @@ beforeAll(async () => {
       'Mounts',
       '',
       `<script>window.__siteoriginPreview={mounted:false};addEventListener('load',()=>setTimeout(()=>{document.body.innerHTML='<div style="height:6000px"></div><img src="/client/blue.png" width="40" height="40" loading="lazy">';window.__siteoriginPreview.mounted=true},700))</script>`
+    )
+  );
+  put(
+    'states/index.html',
+    page(
+      'Control styles',
+      `body{height:3200px}
+      section{position:absolute;top:2360px;width:240px;height:70px;background:#fff}
+      section a{display:block;width:90px;height:30px}
+      section:hover{background:#006622}
+      section:focus-within{background:#4433bb}
+      section a:hover{background:#ff8800}
+      section a:focus-visible{background:#cc2255}
+      body.touched section{background:#000}
+      button:hover + .answer{display:block}
+      .answer,.swap .active,.swap:hover .rest{display:none}
+      .swap:hover .active{display:inline}`,
+      `<a href="#first">Join</a><button disabled>Closed</button>
+      <section><a href="#second">Join</a></section>
+      <button>See dates</button><h2 class="answer">July classes</h2>
+      <button class="swap"><span class="rest">Before hover</span><span class="active">After hover</span></button>
+      <button>Replace me</button>
+      <details><summary>Next</summary><button>More dates</button></details>
+      <script>
+        window.__siteoriginPreview={mounted:true};
+        const changing=document.querySelector('.swap + button');
+        function replace(){
+          if(changing.matches(':hover'))changing.replaceWith(changing.cloneNode(true));
+          else requestAnimationFrame(replace);
+        }
+        requestAnimationFrame(replace);
+        for(const type of ['focus','click','pointerover','mouseenter'])document.addEventListener(type,e=>{
+          if(e.target.closest('section a')) document.body.classList.add('touched')
+        },true)
+      </script>`
     )
   );
   put(
@@ -258,20 +294,8 @@ async function session(setup?: (context: BrowserContext) => Promise<void>): Prom
   await setup?.(context);
   const p = await context.newPage();
   const s: CDPSession = await context.newCDPSession(p);
-  const listeners = new Set<(method: string, params: Record<string, unknown>) => void>();
-  const events = [
-    'Network.requestWillBeSent',
-    'Network.responseReceived',
-    'Network.loadingFinished',
-    'Network.loadingFailed',
-    'Page.loadEventFired'
-  ] as const;
-  for (const name of events) s.on(name, (params: unknown) => listeners.forEach((l) => l(name, params as Record<string, unknown>)));
   return {
-    cdp: {
-      send: (method, params) => s.send(method as 'Page.enable', params as never),
-      listen: (l) => (listeners.add(l), () => void listeners.delete(l))
-    },
+    cdp: reviewCdp(s),
     close: () => context.close()
   };
 }
@@ -306,6 +330,61 @@ describe.skipIf(!browserInstalled)('a review page pictured in Chromium', () => {
     const frame = { view: 'page' as const, openDisclosure: 'Menu' };
     expect(await shoot('menu/', 390, { frame })).toMatchObject({ ok: false, detail: expect.stringMatching(/only.*isolated/) });
     expect(await shoot('menu/', 390, { mounts: true, frame })).toMatchObject({ ok: false, detail: expect.stringMatching(/closed while/) });
+  });
+
+  it.each(['hover', 'focus-visible'] as const)('shows a control’s %s styles and its parent without operating the page', async (state) => {
+    const control = { name: 'Join', occurrence: 2, state };
+    const frame = { view: 'page' as const, control };
+    const shot = await shoot('states/', 390, { mounts: true, frame });
+    expect(shot).toMatchObject({ ok: true, control: { role: 'link', area: { x: 0, y: 2360, width: 90, height: 30 } } });
+    if (!shot.ok || !shot.clip) throw new Error('Expected a cropped picture');
+    const y = 2360 - shot.clip.y;
+    expect(y).toBeGreaterThan(0);
+    expect(y + 70).toBeLessThan(shot.clip.height);
+    expect(await pixel(shot.png, 78, y + 24)).toEqual(state === 'hover' ? [255, 136, 0] : [204, 34, 85]);
+    expect(await pixel(shot.png, 190, y + 45)).toEqual(state === 'hover' ? [0, 102, 34] : [68, 51, 187]);
+    const area = { x: 178, y: 2394, width: 22, height: 12 };
+    const plain = await shoot('states/', 390, { mounts: true, frame: { view: 'page', area } });
+    if (!plain.ok) throw new Error(plain.detail);
+    expect(await pixel(plain.png, 4, 4)).toEqual([255, 255, 255]);
+    const cropped = await shoot('states/', 390, { mounts: true, frame: { ...frame, area } });
+    if (!cropped.ok) throw new Error(cropped.detail);
+    expect(cropped.clip).toEqual(area);
+    expect(await pixel(cropped.png, 4, 4)).toEqual(state === 'hover' ? [0, 102, 34] : [68, 51, 187]);
+  });
+
+  it('rejects ambiguous, absent and disabled controls and restricts styling to isolated previews', async () => {
+    const request = (name: string, occurrence?: number, mounts = true) =>
+      shoot('states/', 390, { mounts, frame: { view: 'page', control: { name, occurrence, state: 'focus-visible' } } });
+    expect(await request('Join')).toMatchObject({ ok: false, detail: expect.stringMatching(/occurrence/) });
+    expect(await request('Join', 3)).toMatchObject({ ok: false, detail: expect.stringMatching(/occurrence/) });
+    expect(await request('Closed')).toMatchObject({ ok: false, detail: expect.stringMatching(/focus/) });
+    expect(await request('More dates')).toMatchObject({ ok: false, detail: expect.stringMatching(/inspect_outline/) });
+    expect(await request('Join', 2, false)).toMatchObject({ ok: false, detail: expect.stringMatching(/isolated/) });
+  });
+
+  it('reads newly revealed content and can style one control in an open disclosure', async () => {
+    const at = async (name: string, openDisclosure?: string) => {
+      const { cdp, close } = await session();
+      try {
+        const outline = { openDisclosure, offset: 0, limit: 30, control: { name, state: 'hover' as const } };
+        const result = await shootReviewPage(cdp, new URL('states/', server).href, 390, { mounts: true }, outline);
+        if (!result.ok) throw new Error(result.detail);
+        return result.outline.items;
+      } finally {
+        await close();
+      }
+    };
+    const items = await at('See dates');
+    expect(items).toContainEqual(expect.objectContaining({ role: 'heading', name: 'July classes' }));
+    expect(items.filter((i) => i.name === 'Join')).toMatchObject([{ occurrence: 1 }, { occurrence: 2 }]);
+    expect(await at('More dates', 'Next')).toContainEqual(expect.objectContaining({ role: 'button', name: 'More dates' }));
+  });
+
+  it('tracks the same control when CSS reveals a different name, and never follows a replacement', async () => {
+    const hover = (name: string) => shoot('states/', 390, { mounts: true, frame: { view: 'page', control: { name, state: 'hover' } } });
+    expect(await hover('Before hover')).toMatchObject({ ok: true, control: { role: 'button' } });
+    expect(await hover('Replace me')).toMatchObject({ ok: false });
   });
 
   it('pictures exactly the requested area beyond the full page height limit', async () => {

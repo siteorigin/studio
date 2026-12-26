@@ -267,7 +267,9 @@ it('finds the same camera for plain, annotated and layout views', async () => {
     'wireframe',
     'crop a rectangle',
     'numbered picture',
-    'screenshot of the open phone menu'
+    'screenshot of the open phone menu',
+    'preview hover on a link',
+    'show keyboard focus styles in a picture'
   ]) {
     const result = await r.call('studio_find', { query, limit: 3 });
     expect(
@@ -277,6 +279,43 @@ it('finds the same camera for plain, annotated and layout views', async () => {
   }
 });
 
+it('uses the same styled control for a proposal and its base, without reporting the resting layout as measured', async () => {
+  const { r, look, propose, home } = await camera();
+  const control = { name: 'Prices', state: 'hover', occurrence: 2 };
+  const { projectId, revision } = (await r.call('studio_context')).body;
+  const plain = await look();
+  expect(plain.body).toMatchObject({ projectId, revision });
+  const area = { x: 10, y: 2400, width: 100, height: 40 };
+  const image = async (background: string) => ({
+    ok: true as const,
+    copy: null,
+    height: 3000,
+    control: { role: 'link', area },
+    png: await sharp({ create: { width: 390, height: 3000, channels: 3, background } })
+      .png()
+      .toBuffer()
+  });
+  const base = await image('white');
+  const proposed = await image('red');
+  const shoot = vi.spyOn(r.studio, 'shoot').mockResolvedValueOnce(proposed).mockResolvedValueOnce(base);
+  const measure = vi.spyOn(r.studio, 'inspectPage');
+  const shot = await look({ ...(await propose()), control, measure: undefined });
+  expect(shot.body).toMatchObject({ saved: false, comparedWithRevision: revision, control });
+  expect(shot.body.notChecked).toContain('actual pointer and keyboard events');
+  expect(shot.body.views).toMatchObject([
+    {
+      picture: { control: { area }, from: 1200, to: 3000 },
+      compared: { changedPixels: 390 * 3000, changedArea: { x: 0, y: 0, width: 390, height: 3000 } }
+    }
+  ]);
+  expect(shoot).toHaveBeenCalledTimes(2);
+  for (const args of shoot.mock.calls) expect(args[4]?.control).toEqual(control);
+  expect(measure).not.toHaveBeenCalled();
+  const outline = vi.spyOn(r.studio, 'outline');
+  await r.call('studio_read', { operation: 'inspect_outline', input: { pageId: home.id, viewport: 390, control } });
+  expect(outline.mock.calls[0][3].control).toEqual(control);
+});
+
 it('refuses conflicting, invalid and stale crops before opening a mounted preview', async () => {
   const { r, look, target } = await camera();
   const mount = vi.spyOn(r.studio, 'preparePage');
@@ -284,6 +323,11 @@ it('refuses conflicting, invalid and stale crops before opening a mounted previe
   for (const input of [
     { openDisclosure: ' ' },
     { openDisclosure: 'Menu', measure: true },
+    { control: { name: 'Classes', state: 'hover' }, measure: true },
+    { control: { name: ' ', state: 'hover' } },
+    { control: { name: 'Classes', state: 'click' } },
+    { control: { name: 'Classes', state: 'hover', occurrence: 0 } },
+    { control: { name: 'Classes', state: 'focus-visible', selector: 'a' } },
     { area, target },
     { area, from: 0 },
     { target, height: 'full' },

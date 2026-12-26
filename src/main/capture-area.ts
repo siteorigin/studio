@@ -42,10 +42,17 @@ function crop(box: Box, width: number, height: number) {
 /** One element, or all the marked parts and text of one list item. */
 export type CaptureTarget = InspectionDesc | { list: string; members: (InspectionDesc & { bind?: string })[] };
 
+export interface ControlPreview {
+  name: string;
+  state: 'hover' | 'focus-visible';
+  occurrence?: number;
+}
+
 export interface CaptureRequest {
   view: 'page' | 'annotated' | 'wireframe';
   target?: CaptureTarget;
   openDisclosure?: string;
+  control?: ControlPreview;
   padding?: number;
   area?: Box;
   from?: number;
@@ -62,16 +69,21 @@ export function captureArea(
   r: Partial<Omit<CaptureRequest, 'target'>> & { target?: unknown },
   width: number,
   height: number,
-  raw: unknown
+  raw: unknown,
+  control?: Box
 ) {
   const measured = r.target || (r.view && r.view !== 'page') ? geometrySchema.safeParse(raw) : undefined;
   if (measured && !measured.success) return 'The preview could not identify its elements. Try a page screenshot or area instead.';
   const geometry = measured?.data;
   const matches = geometry?.matches ?? [];
   if (r.target && !matches.length) return 'The target has no visible box at this width. Check inspect_layout or try another width.';
+  // Default to a band that includes the styled control, including near
+  // the bottom of a long page. Explicit crops always win.
+  const band = r.height === 'full' ? height : (r.height ?? 1800);
+  const center = control && r.height === undefined ? Math.round(control.y + (control.height - band) / 2) : 0;
   const wanted = r.target
     ? union(matches, r.padding ?? 0)
-    : (r.area ?? { x: 0, y: r.from ?? 0, width, height: r.height === 'full' ? height : (r.height ?? 1800) });
+    : (r.area ?? { x: 0, y: r.from ?? Math.max(0, Math.min(height - band, center)), width, height: band });
   const bounds = crop(wanted, width, height);
   if (bounds.width <= 0 || bounds.height <= 0) return `The requested crop falls outside the ${width} × ${height} px page.`;
   const clipped = wanted.x < 0 || wanted.y < 0 || wanted.x + wanted.width > width || wanted.y + wanted.height > height;

@@ -23,7 +23,7 @@ import {
 import { integrationRequest, posthogScript } from '@shared/integrations';
 import { captureArea, comparesPage, type Box, type CaptureRequest } from './capture-area';
 import type { PaletteScheme } from '@shared/color-scheme';
-import { openDisclosure, readOutline, verifyDisclosure, type OutlineRequest, type PageOutline } from './review-outline';
+import { openDisclosure, readOutline, styleControl, verifyDisclosure, type OutlineRequest, type PageOutline } from './review-outline';
 
 /**
  * A DevTools Protocol session attached to one page. `sessionId`: a session the page's own session attached to (one of
@@ -37,7 +37,17 @@ export interface CdpPage {
 }
 
 export type ReviewFailure = { ok: false; reason: ReviewCaptureReason; detail: string };
-export type ReviewShot = { ok: true; png: Buffer; height: number; copy: ReviewCopy | null; geometry?: unknown; clip?: Box } | ReviewFailure;
+export type ReviewShot =
+  | {
+      ok: true;
+      png: Buffer;
+      height: number;
+      copy: ReviewCopy | null;
+      geometry?: unknown;
+      clip?: Box;
+      control?: { role: string; area: Box };
+    }
+  | ReviewFailure;
 export type ReviewOutline = { ok: true; outline: PageOutline } | ReviewFailure;
 
 export interface ShotOptions {
@@ -602,6 +612,9 @@ export async function shootReviewPage(
       if (!opts.mounts) throw new Stop('failed', 'Disclosures can only be opened on an isolated preview.');
       await race(openDisclosure(page, disclosure));
     }
+    const requestedControl = outline?.control ?? opts.frame?.control;
+    if (requestedControl && !opts.mounts) throw new Stop('failed', 'Control styles can only be shown on an isolated preview.');
+    const styled = requestedControl && (await race(styleControl(page, requestedControl)));
     await evaluate<boolean>(SETTLE(opts.fontMs ?? FONT_MS));
     await until(() => pending.size === 0 && Date.now() - lastActivity >= QUIET_MS);
     assetsOk();
@@ -616,6 +629,7 @@ export async function shootReviewPage(
     if (outline) {
       const result = await race(readOutline(page, url, width, height, outline));
       if (disclosure) await race(verifyDisclosure(page, disclosure));
+      if (styled) await race(styled.verify());
       await shown();
       assetsOk();
       return { ok: true, outline: result };
@@ -625,7 +639,8 @@ export async function shootReviewPage(
       frame && opts.mounts && (frame.target || frame.view !== 'page')
         ? await evaluate<unknown>(`window.__siteoriginPreview?.geometry?.(${JSON.stringify(frame)})`)
         : undefined;
-    const crop = frame ? captureArea(frame, width, height, geometry) : undefined;
+    const control = styled && (await race(styled.measure(width, height)));
+    const crop = frame ? captureArea(frame, width, height, geometry, control?.area) : undefined;
     if (typeof crop === 'string') throw new Stop('failed', crop);
     const clip = frame && crop && !comparesPage(frame) ? crop.bounds : { x: 0, y: 0, width, height };
     if (clip.height > MAX_SHOT_HEIGHT)
@@ -644,6 +659,7 @@ export async function shootReviewPage(
     )) as { data: string };
     const png = Buffer.from(shot.data, 'base64');
     if (disclosure) await race(verifyDisclosure(page, disclosure));
+    if (styled) await race(styled.verify());
     const size = pngSize(png);
     if (!size || size.width !== clip.width || size.height !== clip.height)
       throw new Stop(
@@ -680,6 +696,7 @@ export async function shootReviewPage(
       png,
       height,
       copy,
+      ...(control ? { control } : {}),
       ...(geometry !== undefined ? { geometry } : {}),
       ...(frame && !comparesPage(frame) ? { clip } : {})
     };

@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 
-const key = z.string().min(1).max(100).optional().describe('Recover a result by retrying the same call, connection and key.');
+const key = z.string().min(1).max(100).optional().describe('Retry the same call and key on this connection.');
 const projectId = z.string().min(1).describe('From studio_context. Changes on reopening.');
 const proposalVersion = z.number().int().positive().describe('The version of the proposal you reviewed.');
 const proposal = z.string().min(1).optional().describe('An open proposal ID.');
@@ -15,20 +15,29 @@ export const OPEN_DISCLOSURE = z
   .min(1)
   .max(180)
   .optional()
-  .describe('Open one disclosure by unique name from inspect_outline in this preview. Skips layout measurements.');
+  .describe('Unique disclosure name from inspect_outline. Preview only, skips measurements.');
+
+export const CONTROL_STYLE = z
+  .strictObject({
+    name: z.string().trim().min(1).max(180),
+    state: z.enum(['hover', 'focus-visible']),
+    occurrence: z.number().int().positive().optional()
+  })
+  .optional()
+  .describe('CSS preview only. Copy name and occurrence from inspect_outline at this width. Skips measurements.');
 
 /** The element a targeted tool works on, as an agent names it from what it read. */
 export const TARGET = z
   .object({
-    pageId: z.string().min(1).optional().describe('The page the element is on. Leave out with owner.'),
+    pageId: z.string().min(1).optional().describe('Omit with owner.'),
     owner: z
       .object({ kind: z.enum(['page', 'shell', 'component', 'template', 'archive']), id: z.string().min(1) })
       .strict()
       .optional()
-      .describe('Copy owner from the editor, picture or inspection, e.g. {kind:"shell",id:"footer"}.'),
-    nodeId: z.string().min(1).describe('The element’s ID, from read_page or inspect_element.'),
-    partId: z.string().min(1).optional().describe('Component part from inspect_element, e.g. its heading or grid.'),
-    itemId: z.string().min(1).optional().describe('One local list item, or one instance of a repeated part.')
+      .describe('From selection or inspection, e.g. {kind:"shell",id:"footer"}.'),
+    nodeId: z.string().min(1).describe('From read_page or inspect_element.'),
+    partId: z.string().min(1).optional().describe('Part from inspect_element, e.g. heading or grid.'),
+    itemId: z.string().min(1).optional().describe('Local list item or repeated part instance.')
   })
   .strict();
 
@@ -76,16 +85,12 @@ export const SURFACE = {
           .string()
           .min(1)
           .optional()
-          .describe(
-            'Page ID, entryId from list_collection_entries (including drafts with a page), or route like /news/. Defaults to the open page.'
-          ),
-        scheme: z
-          .enum(['light', 'dark'])
-          .optional()
-          .describe('Palette for the pictures and measurements. Defaults to the preview palette.'),
+          .describe('Page ID, entryId from list_collection_entries or route like /news/. Defaults to open page.'),
+        scheme: z.enum(['light', 'dark']).optional().describe('Palette for images and checks. Defaults to preview.'),
         widths: z.array(z.number().int().min(240).max(2560)).min(1).max(4).optional().describe('CSS pixels. Defaults to 1280 and 390.'),
         proposal,
         openDisclosure: OPEN_DISCLOSURE,
+        control: CONTROL_STYLE,
         compare: z
           .union([z.boolean(), z.literal('summary')])
           .optional()
@@ -107,7 +112,7 @@ export const SURFACE = {
           .strict()
           .optional()
           .describe('Rectangle in page CSS pixels from top left. Choose area, target or from/height.'),
-        from: z.number().int().min(0).optional().describe('How far down the page the picture starts, in CSS pixels.'),
+        from: z.number().int().min(0).optional().describe('Top offset in CSS pixels.'),
         height: z
           .union([z.number().int().min(100).max(6000), z.literal('full')])
           .optional()
@@ -127,7 +132,7 @@ export const SURFACE = {
           .array(z.object({ operation: z.string(), input: z.record(z.string(), z.unknown()) }).strict())
           .min(1)
           .max(60),
-        label: z.string().max(120).optional().describe('What the user reads in History, such as "Fix the heading’s typo".'),
+        label: z.string().max(120).optional().describe('History label, e.g. "Fix heading typo".'),
         mode: z
           .enum(['apply', 'preview', 'check'])
           .optional()
@@ -139,7 +144,7 @@ export const SURFACE = {
           .min(1)
           .max(3)
           .optional()
-          .describe('With explicit check or preview, measure these page IDs or routes after editing at phone, tablet and desktop widths.'),
+          .describe('With explicit check or preview, check these IDs or routes at phone, tablet and desktop widths.'),
         projectId: projectId.optional(),
         proposal,
         proposalVersion: proposalVersion.optional(),
