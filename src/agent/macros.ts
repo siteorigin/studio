@@ -120,6 +120,7 @@ const CANONICAL_DESCRIPTION = 'The original https:// address, when published els
 const SEARCH_HIDDEN_DESCRIPTION = "Out of the site's own search.";
 const NOFOLLOW_DESCRIPTION = "true asks search engines not to follow the page's links.";
 const SHOW_HEADER_DESCRIPTION = 'false hides the shared header on this page.';
+const NAV_LABEL_DESCRIPTION = 'Label when adding this page to a menu. Existing links keep their labels.';
 const SHOW_FOOTER_DESCRIPTION = 'false hides the shared footer on this page.';
 const STATIC_HTML_DESCRIPTION = 'Omit for automatic scripts. True prefers plain HTML over site-wide entrances. False always loads scripts.';
 
@@ -143,7 +144,7 @@ export const UPSERT_ARGS = z
   .object({
     slug: z.string().min(1).max(SLUG_CHARS).describe('Page path such as "services" or "/about/team/". "home" or "/" is the home page.'),
     title: z.string().min(1).max(80).optional().describe('Page title. Defaults to one made from the slug for a new page.'),
-    navLabel: z.string().max(40).optional(),
+    navLabel: z.string().max(40).optional().describe(NAV_LABEL_DESCRIPTION),
     description: z.string().max(320).optional().describe('Search engine description.'),
     seoTitle: z.string().max(TEXT_LIMITS.seoTitle).optional().describe(SEO_TITLE_DESCRIPTION),
     socialImage: z.string().max(200).optional().describe(SOCIAL_IMAGE_DESCRIPTION),
@@ -2547,7 +2548,7 @@ export function upsertToolSchema(
           : 'Page path such as "services". "home" is the home page.'
       },
       title: { type: 'string', maxLength: 80 },
-      navLabel: { type: 'string', maxLength: 40 },
+      navLabel: { type: 'string', maxLength: 40, description: NAV_LABEL_DESCRIPTION },
       description: { type: 'string', maxLength: 320, description: 'Search engine description.' },
       seoTitle: { type: 'string', maxLength: TEXT_LIMITS.seoTitle, description: SEO_TITLE_DESCRIPTION },
       socialImage: { type: 'string', maxLength: 200, description: SOCIAL_IMAGE_DESCRIPTION },

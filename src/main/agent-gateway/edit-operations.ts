@@ -93,7 +93,7 @@ type Offered = readonly [title: string, keywords?: string];
 /** What each operation is called, or `{ out }`: why an agent isn't offered it. */
 const OPERATIONS: Record<OperationType, Offered | { out: string }> = {
   'page.create': ['Create a page', 'blank empty draft unpublished'],
-  'page.update': ['Change a page’s title, menu label or settings', 'rename address route draft seo password header footer'],
+  'page.update': ['Change a page’s title, default menu label or settings', 'rename address route draft seo password header footer'],
   'page.duplicate': ['Duplicate a page', 'draft copy clone unpublished'],
   'page.reorder': ['Reorder pages'],
   'page.remove': ['Delete a page', 'links replacement'],
@@ -251,6 +251,7 @@ const placeholderPrices = 'Paths of placeholder prices supplied with this write,
 const FIELD_HELP: Partial<Record<OperationType, Record<string, string>>> = {
   'page.create': { pageId: 'Choose a fresh ID to use this page later in the batch. Otherwise Studio assigns one.' },
   'page.update': {
+    navLabel: 'Default label when adding this page to a menu. For an existing link use edit_list on the header or footer.',
     linksTo:
       'When making a draft, redirect links from published pages to this published page ID. Links on drafts and in synced entries stay as they are.',
     dropMenuItems: 'When making a draft, remove its header and footer menu items.'

@@ -309,9 +309,10 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     effect: 'edit',
     area: 'content',
     targeted: true,
-    keywords: 'header footer menu link card item feature add remove reorder swap pricing price package plan tier fee faq question answer',
+    keywords:
+      'header footer menu label navigation link card item feature add remove reorder swap pricing price package plan tier fee faq question answer',
     summary:
-      'To update, remove or move a list item, copy its ID from read_page or inspect_element into target.itemId. Use index only for a move or insert destination, starting at 0. For an update, send just the changed fields.',
+      'Copy the item ID from read_page or inspect_element into target.itemId. Send just the changed fields. For an existing menu label, update the link in the header or footer links list. Use index only for a move or insert destination, starting at 0.',
     related: ['inspect_element', 'set_text']
   },
   edit_selected_table: {

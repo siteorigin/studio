@@ -119,6 +119,12 @@ describe('contracts', () => {
     expect(entries.flatMap((e) => (e.related ?? []).filter((r) => !known.has(r)).map((r) => `${e.id} → ${r}`))).toEqual([]);
   });
 
+  it('distinguishes a new link’s default from the label visitors already see', () => {
+    const page = catalogue.describe('page.update')!;
+    expect(JSON.stringify(page.input)).toMatch(/navLabel[^}]*edit_list/);
+    expect(catalogue.get('edit_list')!.summary).toContain('menu label');
+  });
+
   it('never asks an agent for the revision the gateway binds itself', () => {
     for (const e of agentToolEntries().filter((t) => t.effect === 'edit'))
       expect(JSON.stringify(catalogue.describe(e.id)!.input), e.id).not.toContain('"expectedRevision"');
@@ -139,6 +145,8 @@ describe('finding an operation', () => {
     ['set the 404 message and the missing page heading', 'update_site_brand'],
     ['switch off section entrance animations across the site', 'update_site_brand'],
     ['change the menu label for /workshops/', 'page.update'],
+    ['change the navigation label of /about/ to “Our potters”', 'edit_list'],
+    ['set the menu label for /people/ to “Tutors”', 'edit_list'],
     ['rename the page /spring/', 'page.update'],
     ['duplicate this page as a draft', 'page.duplicate'],
     ['give me an empty draft page at /pilates/', 'page.create'],
