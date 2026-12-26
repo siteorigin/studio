@@ -571,6 +571,43 @@ function readmeAt(h: GitHost, ref: string) {
 }
 
 describe.skipIf(!HOST_AVAILABLE && !process.env.CI)('publishing to a Git repository from the editor (#2289)', { timeout: 60_000 }, () => {
+  it('holds an agent push to its checked snapshot, reviewed branch tip and own cancellation', async () => {
+    const h = await host();
+    const dir = await project();
+    const { c } = await open(dir, h.ca);
+    const connected = await c.gitRemoteConnect({ url: h.url, username: USER, token: TOKEN, branch: 'main' });
+    if (!connected.ok || !connected.remote) throw new Error('Not connected');
+    const { bindingId } = connected.remote;
+    const push = () =>
+      c.gitRemotePublish({
+        opening: c.snapshot()!.workspaceKey,
+        bindingId,
+        id: 'agent-push',
+        checked: c.snapshot()!.revision,
+        expectedTip: null
+      });
+    const exports = partOf<{ publicationSecrets: () => Promise<{ values: string[] }> }>(c, 'exports');
+    const stage = vi.spyOn(exports, 'publicationSecrets').mockImplementationOnce(async () => {
+      const result = await c.apply({ operations: [{ type: 'site.update', name: 'Newer work' }] });
+      expect(result.ok).toBe(true);
+      return { values: [] };
+    });
+    expect(await push()).toMatchObject({ ok: false, message: expect.stringMatching(/changed/) });
+    expect(stage).toHaveBeenCalled();
+    stage.mockRestore();
+    expect(await c.gitRemoteCheck(bindingId)).toMatchObject({ ok: true, relation: 'absent' });
+    const cancelled = push();
+    c.gitRemoteCancel('agent-push');
+    expect(await cancelled).toMatchObject({ ok: false, code: 'cancelled' });
+    const next = push();
+    c.gitRemoteCancel('another-agent');
+    const pushed = await next;
+    expect(pushed).toMatchObject({ ok: true, uploaded: true });
+    if (!pushed.ok) throw new Error(pushed.message);
+    expect(await push()).toMatchObject({ ok: false, code: 'conflict', actual: pushed.commit });
+    expect(h.git(['rev-parse', 'refs/heads/main']).trim()).toBe(pushed.commit);
+  });
+
   it('connects to a branch the author names, checks it, and publishes there, never sending the token back', async () => {
     const h = await host();
     const dir = await project();

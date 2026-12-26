@@ -1035,7 +1035,7 @@ export const IPC = {
   'project:gitRemoteCheck': ch('project.gitRemoteCheck', str, opt(shape({ background: opt(bool) }))),
   'project:gitRemotePublish': ch('project.gitRemotePublish', obj),
   'project:gitRemotePull': ch('project.gitRemotePull', obj),
-  'project:gitRemoteCancel': ch('project.gitRemoteCancel'),
+  'project:gitRemoteCancel': ch('project.gitRemoteCancel', opt(str)),
   'project:gitPublicationAuthor': ch('project.gitPublicationAuthor'),
   'project:gitSetPublicationAuthor': ch('project.gitSetPublicationAuthor', obj),
   'project:reviewEditions': ch('project.reviewEditions'),
