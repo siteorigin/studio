@@ -162,7 +162,7 @@ export async function inspect(deadline, readableBy = deadline + 1500, opts = {})
     ...(notes ? { rhythm: notes } : {}),
     runtimeErrors: errors.slice(-10),
     runtimeErrorCount: errors.length,
-    ...(found ? { targets: found.map((els) => targetReport(els, opts.markup === true, spacing)) } : {}),
+    ...(found ? { targets: found.map((els) => targetReport(els, opts, spacing)) } : {}),
     ...(preview ? { preview } : {}),
     ...(opts.gaps ? stackReport(readableBy + 500) : {})
   };
@@ -268,6 +268,38 @@ function withoutLayouts(targets) {
   }
 }
 
+// A fixed selection of resolved properties. Never copy the entire declaration, image URLs or custom
+// properties. A font stack or resolved grid can be long even on an otherwise small page.
+function computedStyles(s) {
+  const fields = [
+    'display',
+    'position',
+    'color',
+    'backgroundColor',
+    'opacity',
+    'fontFamily',
+    'fontSize',
+    'fontStyle',
+    'fontWeight',
+    'lineHeight',
+    'letterSpacing',
+    'textAlign',
+    'textTransform',
+    'borderRadius',
+    'overflowX',
+    'overflowY'
+  ];
+  if (/grid|flex/.test(s.display)) fields.push('rowGap', 'columnGap', 'alignItems', 'justifyContent');
+  if (s.display.includes('grid')) fields.push('gridTemplateColumns', 'gridTemplateRows');
+  if (s.display.includes('flex')) fields.push('flexDirection', 'flexWrap');
+  const result = {};
+  for (const field of fields) {
+    const value = s[field];
+    result[field] = value.length > 240 ? value.slice(0, 239) + '…' : value;
+  }
+  return result;
+}
+
 /**
  * What a narrowed inspection says about one element asked for: each place it rendered, with the box it fills (in
  * CSS pixels from the top left of the page, null when it lays out no box), the size of its content (scrollWidth and
@@ -277,7 +309,7 @@ function withoutLayouts(targets) {
  */
 const SCROLL_WIDTH = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollWidth').get;
 const SCROLL_HEIGHT = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight').get;
-function targetReport(els, markup, spacing) {
+function targetReport(els, { markup, computed }, spacing) {
   let omittedLayouts = 0;
   const layoutOf = (el, i) => {
     if (i >= MAX_TARGET_LAYOUTS || Date.now() > spacing.deadline) {
@@ -312,13 +344,15 @@ function targetReport(els, markup, spacing) {
             height: Math.round(r.height)
           }
         : null;
-      const contents = getComputedStyle(el).display === 'contents';
+      const style = getComputedStyle(el);
+      const contents = style.display === 'contents';
       const visible = shows(el, r);
       // Through the prototype: a form's control named "scrollWidth" would hide the form's own.
       return {
         box,
         scrollWidth: contents ? (box ? box.width : 0) : SCROLL_WIDTH.call(el),
         scrollHeight: contents ? (box ? box.height : 0) : SCROLL_HEIGHT.call(el),
+        ...(computed && i < MAX_TARGET_LAYOUTS ? { computed: computedStyles(style) } : {}),
         // A question about the page's content takes no spacing.
         ...(markup ? { markup: tagCounts(el) } : box ? layoutOf(el, i) : {}),
         visible

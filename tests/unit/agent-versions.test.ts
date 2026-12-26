@@ -1994,7 +1994,7 @@ describe('read-only questions (#203)', () => {
           expect(profiles, label).toEqual(['schema', 'component']);
         }
       } else {
-        expect(props('inspect_layout'), label).toEqual(['pageId', 'refs', 'scheme', 'viewport']);
+        expect(props('inspect_layout'), label).toEqual(['computed', 'pageId', 'refs', 'scheme', 'viewport']);
         expect([...profiles].sort(), label).toEqual(['component', 'preview', 'project', 'schema']);
       }
     }
