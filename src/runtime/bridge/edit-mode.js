@@ -404,13 +404,14 @@ export function installEditMode() {
         return;
       }
       // A component's tabs choose their panel from the keyboard in Preview only. In Edit a click on one selects it, and the
-      // arrows, Home and End would otherwise change what the canvas shows behind the author's back.
+      // arrows, Home and End would otherwise change what the canvas shows behind the author's back. So with the thumbnails
+      // of a product's photos (generator/commerce/ShopGallery.svelte).
       const plain = !(e.metaKey || e.ctrlKey || e.altKey || e.shiftKey);
       if (
         plain &&
         ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) &&
         e.target instanceof Element &&
-        e.target.closest('[role="tab"]')
+        e.target.closest('[role="tab"], .shop-gallery__thumbnail')
       ) {
         e.stopPropagation();
         return;
