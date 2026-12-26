@@ -41,6 +41,8 @@ export type Kind =
   | 'tool'
   /** One raw edit operation (shared/ops.ts). */
   | 'operation'
+  /** A batch of proposed edits assembled from model suggestions. Always reviewed before saving. */
+  | 'draft'
   /** A read of the saved or proposed documents. */
   | 'query'
   /** One of the editor's own requests (shared/ipc-contract.ts). */
@@ -63,6 +65,8 @@ export interface Entry {
   anywhere?: true;
   /** Needs Developer mode. */
   code?: true;
+  /** Uses the active Studio One model. */
+  local?: true;
   /** Can't be worked out on a copy: it applies at once, and is still one Undo. */
   liveOnly?: true;
   /** Words people use for it that its title and summary don't. */
@@ -126,14 +130,23 @@ export class Catalogue {
   describe(id: string): Described | undefined {
     const e = this.entries.get(id);
     if (!e) return undefined;
-    const needs = [...(e.anywhere ? [] : ['an open project']), ...(e.code ? ['Developer mode (Settings, General)'] : [])];
+    const needs = [
+      ...(e.anywhere ? [] : ['an open project']),
+      ...(e.code ? ['Developer mode (Settings, General)'] : []),
+      ...(e.local ? ['Studio One active on this computer (can.localAssistant)'] : [])
+    ];
     return {
       id: e.id,
       title: e.title,
       description: e.detail ? `${e.summary}\n\n${e.detail}` : e.summary,
       effect: e.effect,
       area: e.area,
-      how: e.effect === 'act' && !e.anywhere ? 'studio_act with {projectId, operation, input}' : HOW[e.effect],
+      how:
+        e.kind === 'draft'
+          ? 'studio_edit with {projectId, revision, mode:"preview", changes: [{operation, input}]}'
+          : e.effect === 'act' && !e.anywhere
+            ? 'studio_act with {projectId, operation, input}'
+            : HOW[e.effect],
       input: jsonSchema(e.schema),
       ...(e.effect === 'edit' ? { previewable: !e.liveOnly } : {}),
       ...(needs.length ? { needs } : {}),

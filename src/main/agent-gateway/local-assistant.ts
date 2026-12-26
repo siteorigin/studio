@@ -1,5 +1,6 @@
 /** Optional, one-turn help from the model already running in Studio. No provider selection or tool loop. */
 import { z } from 'zod';
+import { draftText, rewritePrompt } from '@agent/copy-draft';
 import type { AgentModelAdapter } from '@agent/types';
 import { collectionLanguage, pageLanguage, siteLanguage } from '@shared/languages';
 import { siteDescriptionIn, siteNameIn } from '@shared/site-text';
@@ -11,6 +12,11 @@ import { textAt } from './targets';
 import type { CallContext } from './work';
 
 const operation = 'ask_local_assistant';
+export const localModel = z
+  .string()
+  .min(1)
+  .optional()
+  .describe('Require this model ID from studio_context can.localAssistant. Omit to accept the active Studio One model.');
 const schema = z
   .object({
     question: z.string().trim().min(1).max(3000).describe('One question or writing request. Include the facts the answer needs.'),
@@ -21,11 +27,7 @@ const schema = z
       .max(200)
       .optional()
       .describe('With target. Draft a replacement for this set_text field, such as heading or plans.price. Omit for advice.'),
-    model: z
-      .string()
-      .min(1)
-      .optional()
-      .describe('Require this model ID from studio_context can.localAssistant. Omit to accept the active Studio One model.')
+    model: localModel
   })
   .strict();
 
@@ -46,7 +48,7 @@ export function localStatus(studio: Studio) {
   const current = active(studio);
   return 'error' in current
     ? { ready: false, reason: current.error }
-    : { ready: true, model: current.model, label: current.label, operation };
+    : { ready: true, model: current.model, label: current.label, operation, batch: 'draft_site_copy' };
 }
 
 const advice = [
@@ -54,11 +56,6 @@ const advice = [
   'Use the facts provided. When writing for visitors, say what the business does and for whom or where. For example, a bakery on Station Road that opens at six could say “Our Station Road bakery opens at 6 am”.',
   'Give a short answer to the question. Say what the author can check. You have read only this text and made no changes.'
 ].join('\n');
-const draft =
-  'You write website copy. Use the details given to say what the business does and for whom or where. ' +
-  'Reply with one JSON object containing only the new text, like {"text":"Our Station Road bakery opens at 6 am"}.';
-const wording = z.object({ text: z.string().trim().min(1).max(2000) }).strict();
-
 function background(state: ProjectState, owner?: OwnerRef) {
   const page = owner?.kind === 'page' ? state.pages[owner.id] : undefined;
   const collection = owner?.kind === 'template' || owner?.kind === 'archive' ? state.collections[owner.id] : undefined;
@@ -119,6 +116,34 @@ async function run(
   return { reply };
 }
 
+// Pin one already loaded model for the entire request. A reload or a question in the editor
+// between items stops the batch. Neither a model nor an agent can select a network fallback.
+export function localSession(ctx: CallContext, expected?: string) {
+  const { studio, signal } = ctx;
+  signal.throwIfAborted();
+  if (studio.opening() !== ctx.opening) return 'The project changed. Read studio_context again.';
+  const current = active(studio);
+  if ('error' in current) return current.error;
+  const { adapter, model } = current;
+  if (expected && model !== expected) return 'A different Studio One model is active. Check can.localAssistant in studio_context.';
+  const check = () => {
+    signal.throwIfAborted();
+    if (studio.opening() !== ctx.opening) throw new Error('The project changed. Read studio_context again.');
+    const now = active(studio);
+    if ('error' in now || now.adapter !== adapter || now.model !== model)
+      throw new Error('The local assistant changed while answering. Check studio_context again.');
+  };
+  return {
+    model,
+    async answer(system: string, prompt: string) {
+      check();
+      const answer = await run(adapter, model, system, prompt, signal);
+      check();
+      return answer;
+    }
+  };
+}
+
 async function ask(state: ProjectState, input: z.infer<typeof schema>, ctx: CallContext) {
   const { question, field } = input;
   const target = input.target && selectionOf(input.target);
@@ -136,45 +161,31 @@ async function ask(state: ProjectState, input: z.infer<typeof schema>, ctx: Call
     if (JSON.stringify(text).length > 3000)
       return 'Too much text for one local request. Choose one field or include a short passage in the question.';
   }
-  // On a small model, supplying neighbouring copy during a rewrite can cause it to rewrite that instead.
-  const prompt =
+  const { system, prompt } =
     field && text
-      ? `Here is the current ${field}: ${JSON.stringify(text[field])}\nRewrite it as requested: ${question}`
-      : JSON.stringify({ facts: { ...background(state, target?.owner), text }, question });
-  const { studio, signal } = ctx;
-  signal.throwIfAborted();
-  if (studio.opening() !== ctx.opening) return 'The project changed. Read studio_context again.';
-  const current = active(studio);
-  if ('error' in current) return current.error;
-  const { adapter, model } = current;
-  if (input.model && model !== input.model) return 'A different Studio One model is active. Check can.localAssistant in studio_context.';
-  const answer = await run(adapter, model, field ? draft : advice, prompt, signal);
+      ? rewritePrompt(field, text[field], question)
+      : { system: advice, prompt: JSON.stringify({ facts: { ...background(state, target?.owner), text }, question }) };
+  const device = localSession(ctx, input.model);
+  if (typeof device === 'string') return device;
+  const answer = await device.answer(system, prompt);
   if ('error' in answer) return answer.error;
-  const { reply } = answer;
-  const now = active(studio);
-  if ('error' in now || now.adapter !== adapter) return 'The local assistant changed while answering. Check studio_context again.';
-  const result = { model, changed: false };
-  if (!field) return { ...result, kind: 'advice', answer: reply };
+  const result = { model: device.model, changed: false };
+  if (!field) return { ...result, kind: 'advice', answer: answer.reply };
   // Only accept words. Neither the operation, its address nor the field is ever chosen by the model.
-  const invalid = 'Studio One did not return a single text field. Try a more specific request or write the text directly.';
-  try {
-    const parsed = wording.safeParse(JSON.parse(reply));
-    if (!parsed.success) return invalid;
-    if (parsed.data.text === text?.[field]?.trim())
-      return {
-        ...result,
-        kind: 'unchanged',
-        next: 'Studio One returned the current words. Give a more specific instruction or write the text directly.'
-      };
+  const words = draftText(answer.reply);
+  if (!words) return 'Studio One did not return a single text field. Try a more specific request or write the text directly.';
+  if (words === text?.[field]?.trim())
     return {
       ...result,
-      kind: 'draft',
-      suggestion: { operation: 'set_text', input: { target, field, text: parsed.data.text } },
-      next: 'Check the facts and preview the suggestion with studio_edit before applying it.'
+      kind: 'unchanged',
+      next: 'Studio One returned the current words. Give a more specific instruction or write the text directly.'
     };
-  } catch {
-    return invalid;
-  }
+  return {
+    ...result,
+    kind: 'draft',
+    suggestion: { operation: 'set_text', input: { target, field, text: words } },
+    next: 'Check the facts and preview the suggestion with studio_edit before applying it.'
+  };
 }
 
 export const localAdvice = {
@@ -185,6 +196,7 @@ export const localAdvice = {
   detail:
     'Read can.localAssistant in studio_context for availability and model ID. Advice includes site and page context. With field, only the current words and your request are sent. Check a draft for accuracy and length before passing its suggestion in studio_edit changes. An unchanged reply has no suggestion. The model has no tools or pictures.',
   area: 'content',
+  local: true,
   keywords: [
     'assistant',
     'local',
@@ -199,7 +211,7 @@ export const localAdvice = {
     'translation',
     'proofread'
   ],
-  related: ['set_text', 'inspect_element', 'show_in_editor'],
+  related: ['draft_site_copy', 'set_text', 'inspect_element', 'show_in_editor'],
   schema,
   read: ask
 } as const;

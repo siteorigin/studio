@@ -190,6 +190,29 @@ The ordinary editing loop works without a second model. If `studio_context` repo
 
 This read runs on the device without tools, account routing or downloads. It leaves the project and the author's conversations alone. The calling agent receives the answer and may use an online provider.
 
+### Delegate repeated writing
+
+When `can.localAssistant.ready` is true, send `draft_site_copy` as the only change to `studio_edit`. Studio finds the source for each item, asks the active local model for words only and prepares the checked changes together. This operation always previews. Give it the current revision or extend a proposal. An example for articles in a collection called `notes` follows.
+
+```json
+{
+  "projectId": "from studio_context",
+  "revision": 7,
+  "mode": "preview",
+  "changes": [
+    {
+      "operation": "draft_site_copy",
+      "input": { "task": "excerpts", "collectionId": "notes", "limit": 6 }
+    }
+  ]
+}
+```
+
+- Use `search_descriptions` for pages and articles or `excerpts` for articles. Give `pages` a list of up to twelve IDs or routes, or browse in site order. The batch leaves drafts, protected pages and synced collections out. It keeps existing descriptions and excerpts unless you request `replaceExisting`.
+- Use `rewrite` with an `instruction` and up to twelve `fields`, each a `target` and `field` from `set_text`. For a whole list, use `rewrite_list` with one repeated part as the `target`, its `field` and an `instruction`. For example, use the question part of an FAQ, omit `itemId` and set `field` to `items.question`. Each request sees only its own words and the instruction.
+- Read `review.drafts` and `review.skipped`. A source quote is a passage with words in common. A verbatim match says the same words occur in the source. Check the meaning, prices, names and language yourself. If all items are skipped, the reply says `unchanged`. For more results, pass `review.nextOffset` as `offset` with the same task on the proposal.
+- Correct individual items by extending the proposal with `studio_edit`. Apply or discard the reviewed version with `studio_finish`. Studio writes the approved changes as one Undo step. Cancellation, a model change or a project change during drafting stops the batch.
+
 ### Check a release
 
 Use `check_launch` on the saved project. By default it samples up to six public pages, entries and archives in total at phone and desktop widths. To select up to twelve, give `pages` a list of IDs or public addresses. Read `notChecked`, including any missing measurements. An export supplies the speed measurements. Publishing or pushing to Git requires the reviewed revision as `checked` and the author's confirmation in Studio.

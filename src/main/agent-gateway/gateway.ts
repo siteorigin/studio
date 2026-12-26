@@ -29,6 +29,7 @@ import { previewPage } from '@shared/inspect-target';
 import { QUERIES, type Query } from './queries';
 import { selectedNow } from './targets';
 import { localStatus } from './local-assistant';
+import { copyDrafts, prepareCopy } from './copy-drafts';
 import { Answers, Declined, NeedsLive, type Question } from './signals';
 import type { Studio } from './studio';
 import { SURFACE, type SurfaceTool } from './surface';
@@ -63,7 +64,7 @@ const refused = (message: string, more: Record<string, unknown> = {}): Reply => 
 });
 
 export const makeCatalogue = () =>
-  new Catalogue([...GATEWAY_ENTRIES, ...QUERIES, ...agentToolEntries(), ...operationEntries(), ...REQUESTS]);
+  new Catalogue([...GATEWAY_ENTRIES, ...QUERIES, copyDrafts, ...agentToolEntries(), ...operationEntries(), ...REQUESTS]);
 
 /** studio_look is a tool of its own, and still what someone after a screenshot is looking for. */
 const LOOK: Entry = {
@@ -706,8 +707,8 @@ export class Gateway {
     const { signal } = call;
     const ctx = { ...(await this.ctx(signal)), stop: () => call.abort() };
     const { session, opening } = this.open(ctx);
-    const entries = a.changes.map((c) => this.entry(c.operation, 'edit', ctx.code) as ToolEntry | OperationEntry);
-    const mode = a.mode ?? (a.proposal ? 'preview' : 'apply');
+    const drafting = a.changes.some((c) => c.operation === copyDrafts.id);
+    const mode = a.mode ?? (a.proposal || drafting ? 'preview' : 'apply');
     if (session.readOnly) return refused(session.readOnly.reason);
 
     if ((!a.proposal || a.projectId !== undefined) && a.projectId !== this.projectId) return refused(WRONG_PROJECT, { changed: false });
@@ -717,16 +718,6 @@ export class Gateway {
       return refused('Give projectId and revision from studio_context for a new change, or proposal and proposalVersion to extend one.', {
         changed: false
       });
-    for (const [i, e] of entries.entries()) {
-      const invalid = this.invalidInput(e, a.changes[i].input);
-      if (invalid)
-        return refused(invalid, {
-          failedStep: i + 1,
-          changed: false,
-          code: 'INVALID_ARGUMENT',
-          next: `studio_describe ${e.id} gives its input.`
-        });
-    }
     const at = a.revision ?? session.revision;
     const from = a.proposal ? null : at === session.revision ? session.state : this.seen.get(at);
     if (from === undefined)
@@ -740,6 +731,39 @@ export class Gateway {
     if (!a.proposal && mode === 'preview' && this.proposals.size >= MAX_PROPOSALS)
       return refused(`${MAX_PROPOSALS} proposals are open. Apply or discard some first: ${[...this.proposals.keys()].join(', ')}.`);
 
+    let review: Record<string, unknown> | undefined;
+    if (drafting) {
+      if (mode !== 'preview' || a.changes.length !== 1)
+        return refused('Use draft_site_copy alone in preview mode. Review the draft before applying it with studio_finish.');
+      const input = copyDrafts.schema.safeParse(a.changes[0].input);
+      if (!input.success) return refused(`The input doesn’t fit draft_site_copy: ${issues(input.error)}`);
+      const base = a.proposal ? this.proposal(a.proposal, a.proposalVersion) : undefined;
+      const revision = base?.baseRevision ?? at;
+      if (revision !== session.revision)
+        return refused('The project changed. Start a new draft at the current revision from studio_context.');
+      const prepared = await prepareCopy(
+        base?.state ?? session.state,
+        input.data,
+        ctx,
+        () => session.revision === revision && this.studio.opening() === opening
+      );
+      if (typeof prepared === 'string') return refused(prepared, { changed: false });
+      if (!prepared.changes.length)
+        return { body: { status: 'unchanged', saved: false, revision, review: prepared.review, ...(base ? this.proposalInfo(base) : {}) } };
+      review = prepared.review;
+      a = { ...a, changes: prepared.changes };
+    }
+    const entries = a.changes.map((c) => this.entry(c.operation, 'edit', ctx.code) as ToolEntry | OperationEntry);
+    for (const [i, e] of entries.entries()) {
+      const invalid = this.invalidInput(e, a.changes[i].input);
+      if (invalid)
+        return refused(invalid, {
+          failedStep: i + 1,
+          changed: false,
+          code: 'INVALID_ARGUMENT',
+          next: `studio_describe ${e.id} gives its input.`
+        });
+    }
     const steps = this.steps(a.changes, entries, 0);
     if (typeof steps === 'string') return refused(steps);
 
@@ -786,8 +810,10 @@ export class Gateway {
           ...this.proposalInfo(p),
           label: p.label,
           ...report,
-          results: outcomes,
-          next: 'Nothing is saved. studio_look with this proposal shows it; studio_finish applies or discards it.'
+          ...(review ? { review } : { results: outcomes }),
+          next: review
+            ? 'Check the draft wording and facts. Correct the proposal with studio_edit, or use studio_finish to apply or discard it.'
+            : 'Nothing is saved. studio_look with this proposal shows it; studio_finish applies or discards it.'
         })
       };
     }

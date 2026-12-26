@@ -53,7 +53,15 @@ Before you publish, ask the agent to check the site and list what it couldn't ch
 
 If Studio One is running on your computer, your agent can ask it for advice or a draft. For example, select a heading and say “Ask Studio One for a short heading inviting beginners to pottery classes in Muizenberg. Show me the draft on a phone before saving.”
 
-For a draft, Studio One reads just the field and the request. For advice, it can also use the site name, description, language, page title and the selected text. Check the wording and details before accepting a suggestion.
+For one field, Studio One reads just that field and the request. For advice, it can also use the site name, description, language, page title and the selected text.
+
+Your agent can also give Studio One a whole batch of writing. Try one of these requests.
+
+- “Draft missing search descriptions for these pages. Show me each one beside the words it came from.”
+- “Write short excerpts for my published articles. Keep the ones I’ve already written.”
+- “Change all the questions in this FAQ to use ‘we’ instead of ‘I’. Leave the answers alone.”
+
+Studio gathers the relevant text for each item and prepares a preview. Ask your agent which items it skipped and check names, dates, prices and wording before saving. You can correct a suggestion and keep the rest of the batch together.
 
 Studio One answers on this computer. Asking it leaves your project and chats alone. Your agent receives the answer and may share it with its own provider. If Studio One is unavailable, the agent can still work on the site.
 
