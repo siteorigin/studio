@@ -4,7 +4,7 @@
 // it, decide) with the project untouched until applied; the author editing the same thing meanwhile; shared content; a
 // check before launch; and the app closed and opened again under a connected agent.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -51,6 +51,59 @@ async function developerMode(on) {
   await eventually(async () => assert.equal((await ok('studio_context')).body.can.developerMode, on));
   await win.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
+}
+
+/** A launch check and the exported website should agree on what a visitor can read. */
+async function publication(projectId) {
+  step('measure the second archive page and export two articles while a draft stays private');
+  const collectionId = 'news';
+  const stories = ['Workshop', 'Courtyard', 'Unannounced'];
+  await ok('studio_edit', {
+    projectId,
+    revision: (await ok('studio_context')).body.revision,
+    changes: [
+      { operation: 'update_site_brand', input: { baseUrl: 'https://coast.example' } },
+      { operation: 'collection.update', input: { collectionId, pageSize: 1, rss: true } },
+      ...stories.map((title, i) => ({
+        operation: 'entry.create',
+        input: {
+          collectionId,
+          title,
+          entryId: 'en_' + title.toLowerCase(),
+          slug: title.toLowerCase(),
+          publishedAt: '2025-03-0' + (3 - i),
+          draft: i === 2,
+          body: 'Visiting the ' + title
+        }
+      }))
+    ]
+  });
+  const pages = ['/news/', '/news/page/2/', 'en_workshop', 'en_courtyard'];
+  const check = (await ok('studio_read', { operation: 'check_launch', input: { pages } })).body;
+  assert.deepEqual(check.entries, { published: 2, drafts: ['Unannounced'] });
+  assert.equal(check.archives, 2);
+  assert.deepEqual(
+    check.layout.map((v) => [v.pageId, v.report?.documentWidth]),
+    pages.flatMap((id) => [
+      [id, 390],
+      [id, 1280]
+    ])
+  );
+  const path = join(WORK, 'publication');
+  const site = (await ok('studio_act', { projectId, operation: 'export_website', input: { path, format: 'folder' } })).body;
+  const html = (file) => readFileSync(join(path, file), 'utf8');
+  assert.match(html('news/index.html'), /Workshop/);
+  assert.match(html('news/page/2/index.html'), /Courtyard/);
+  assert.match(html('news/workshop/index.html'), /Visiting the Workshop/);
+  assert.match(html('news/courtyard/index.html'), /Visiting the Courtyard/);
+  assert.equal(html('rss/news.xml').match(/<item>/g)?.length, 2);
+  for (const file of readdirSync(path, { recursive: true })) {
+    assert.doesNotMatch(file, /unannounced/i);
+    if (/\.(html|xml|txt|json|js)$/.test(file)) assert.doesNotMatch(html(file), /unannounced|__siteoriginPreview|data-so-node=/i, file);
+  }
+  const response = await fetch(new URL('/news/page/2/', site.previewUrl));
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /Courtyard/);
 }
 
 async function componentRoundTrip(projectId, pageId, snapshot) {
@@ -578,6 +631,7 @@ try {
   const dest = join(WORK, 'site.zip');
   const zip = (await ok('studio_act', { projectId, operation: 'export_website', input: { path: dest, format: 'zip' } })).body;
   assert.ok(existsSync(dest), JSON.stringify(zip));
+  await publication(projectId);
 
   step('Studio asks the author itself before anything is deleted for good');
   await ok('studio_act', { projectId, operation: 'save_version', input: { name: 'Before launch' } });
