@@ -28,6 +28,7 @@ import { confirmAssetRemovals } from '@agent/asset-removal';
 import { confirmControlClearing } from '@agent/control-clearing';
 import { altUnchecked } from '@shared/asset-alt';
 import { inspectProposal } from './preview';
+import type { CopySource } from './copy-drafts';
 import { targetHost } from './targets';
 import { TYPED_YES } from '@shared/api';
 import type { EditOperation, ToolError } from '@shared/ops';
@@ -162,6 +163,8 @@ export class Proposal {
   readonly baseRevision: number;
   version = 1;
   onlyPages?: string[];
+  /** Documents the approved descriptions and excerpts depend on, across all batches. */
+  copySources: readonly CopySource[] = [];
   state: ProjectState;
   /** Counts on from the project's own, so a read of the proposal and one of the project are never taken for each other. */
   revision: number;

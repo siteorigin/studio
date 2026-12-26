@@ -29,7 +29,7 @@ import { previewPage } from '@shared/inspect-target';
 import { QUERIES, type Query } from './queries';
 import { selectedNow } from './targets';
 import { localStatus } from './local-assistant';
-import { copyDrafts, prepareCopy } from './copy-drafts';
+import { changedCopySource, copyDrafts, prepareCopy } from './copy-drafts';
 import { CopyReviews, reviseDrafts } from './copy-review';
 import { Answers, Declined, NeedsLive, type Question } from './signals';
 import type { Studio } from './studio';
@@ -899,6 +899,8 @@ export class Gateway {
     let report: Record<string, unknown> = {};
     const r = await p.session.landProposal(p.base, p.state, p.label, {
       review: (live, after) => {
+        const stale = live !== p.base && changedCopySource(p.copySources, p.state, after);
+        if (stale) return stale;
         const impact = impactOf(p.session, live, after, p.operations, p.results);
         const beyond = impact.beyond(p.onlyPages);
         if (beyond) return beyond;

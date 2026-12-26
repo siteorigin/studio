@@ -122,7 +122,11 @@ export const copyDrafts = {
 
 type Request = z.infer<typeof schema>;
 type Rewrite = Extract<Request, { task: 'rewrite' | 'rewrite_list' }>;
-type Change = { operation: 'page.update' | 'entry.update' | 'set_text'; input: Record<string, unknown> };
+export interface CopySource {
+  id: string;
+  task: 'search_descriptions' | 'excerpts';
+}
+type Change = { operation: 'page.update' | 'entry.update' | 'set_text'; input: Record<string, unknown>; document?: CopySource };
 interface Item {
   source: string;
   address: { itemId?: string } | { route: string; pageId: string } | { route: string; collectionId: string; entryId: string };
@@ -184,13 +188,12 @@ async function rewrites(state: ProjectState, input: Rewrite): Promise<Plan | str
   return { items, nextOffset: plan.nextOffset };
 }
 
-function documents(state: ProjectState, input: Exclude<Request, Rewrite>): Plan | string {
+function documents(site: ProjectState, input: Exclude<Request, Rewrite>): Plan | string {
   const items: Item[] = [];
   const seen = new Set<string>();
   const { pages, collectionId } = input;
   if (pages && (collectionId || input.offset !== undefined || input.limit !== undefined))
     return 'Choose pages or a window of the site or collection.';
-  const site = publishedState(state);
   if (passwordProtected(site.site)) return 'This site is password protected. Choose specific text fields to rewrite.';
   if (collectionId && !Object.hasOwn(site.collections, collectionId)) return 'Unknown collection. Check studio_context.';
   const excerpts = input.task === 'excerpts';
@@ -208,6 +211,7 @@ function documents(state: ProjectState, input: Exclude<Request, Rewrite>): Plan 
     const { id, route, title } = at;
     if (seen.has(id)) return 'Give each document only once.';
     seen.add(id);
+    const document = { id, task: input.task };
     const words = (language: string, body: string) => {
       if (!body.trim()) return '';
       // Page titles can be navigation labels. Prefer the visitor's actual opening for a search description.
@@ -224,7 +228,7 @@ function documents(state: ProjectState, input: Exclude<Request, Rewrite>): Plan 
         skip,
         before: page.seo?.description,
         source: skip ? '' : words(language, pageText(site, page)),
-        change: (description) => ({ operation: 'page.update', input: { pageId: id, description } })
+        change: (description) => ({ operation: 'page.update', input: { pageId: id, description }, document })
       });
     } else {
       const { collectionId } = at;
@@ -244,7 +248,8 @@ function documents(state: ProjectState, input: Exclude<Request, Rewrite>): Plan 
         source: skip ? '' : words(language, (!excerpts && entry.excerpt?.trim()) || entryText(site, collection, entry)),
         change: (text) => ({
           operation: 'entry.update',
-          input: { collectionId, entryId: id, [excerpts ? 'excerpt' : 'description']: text }
+          input: { collectionId, entryId: id, [excerpts ? 'excerpt' : 'description']: text },
+          document
         })
       });
     }
@@ -252,12 +257,34 @@ function documents(state: ProjectState, input: Exclude<Request, Rewrite>): Plan 
   return { items, nextOffset };
 }
 
+/** A merge can keep both an author's new heading and a description of the old one.
+ * Check the same visitor text and language as the preview, including inherited and collection content. */
+export function changedCopySource(sources: readonly CopySource[], preview: ProjectState, merged: ProjectState) {
+  if (!sources.length || preview === merged) return null;
+  const before = publishedState(preview);
+  const after = publishedState(merged);
+  for (const { id, task } of sources) {
+    const read = (site: ProjectState) => {
+      const plan = documents(site, { task, pages: [id], replaceExisting: true });
+      if (typeof plan === 'string') return null;
+      const item = plan.items[0];
+      return item && !item.skip && 'language' in item.prompt ? { text: item.source, language: item.prompt.language } : null;
+    };
+    const expected = read(before);
+    const actual = read(after);
+    if (!expected || !actual || actual.text !== expected.text || actual.language !== expected.language) {
+      return `The source for ${id} changed since the copy preview. Nothing was applied. Read the document again and draft from the current revision.`;
+    }
+  }
+  return null;
+}
+
 /** Build the edits in memory. The model never chooses where they go or what happens to them. */
 export async function prepareCopy(state: ProjectState, input: Request, ctx: CallContext, current: () => boolean) {
   const device = localSession(ctx, input.model);
   if (typeof device === 'string') return device;
   const rewriting = input.task === 'rewrite' || input.task === 'rewrite_list';
-  const plan = rewriting ? await rewrites(state, input) : documents(state, input);
+  const plan = rewriting ? await rewrites(state, input) : documents(publishedState(state), input);
   if (typeof plan === 'string') return plan;
   const { task, instruction } = input;
   const limit = input.maxCharacters ?? (task === 'search_descriptions' ? 160 : task === 'excerpts' ? 220 : 300);

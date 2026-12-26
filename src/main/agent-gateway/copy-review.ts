@@ -49,10 +49,15 @@ interface Batch {
 export class CopyReviews {
   private batches = new WeakMap<Proposal, Batch>();
 
+  private track(p: Proposal, batch: Batch) {
+    this.batches.set(p, batch);
+    p.copySources = [...batch.before.copySources, ...[...batch.changes.values()].flatMap((c) => c.document ?? [])];
+  }
+
   remember(p: Proposal, prepared: Prepared) {
     const { review, limit } = prepared;
     const changes = new Map(review.drafts.map(({ item }, i) => [item, prepared.changes[i]]));
-    this.batches.set(p, { before: p.extend(), changes, limit, nextOffset: review.nextOffset });
+    this.track(p, { before: p.extend(), changes, limit, nextOffset: review.nextOffset });
   }
 
   revise(current: Proposal, input: z.infer<typeof schema>) {
@@ -84,7 +89,7 @@ export class CopyReviews {
     p.version = current.version + 1;
     p.onlyPages = current.onlyPages;
     p.label = current.label;
-    if (changes.size) this.batches.set(p, { ...batch, changes });
+    if (changes.size) this.track(p, { ...batch, changes });
     const review = { requests: 0, corrected, removed, remaining: [...changes.keys()], nextOffset: batch.nextOffset };
     return { p, changes: [...changes.values()], review };
   }
