@@ -349,7 +349,13 @@ describe('the first encounter', () => {
 
   it('finds the direct visual tool by outcome even with other suggested operations', async () => {
     const r = await rig();
-    for (const query of ['take a picture of this page', 'dark mode screenshot', 'show me a wire frame of the mobile layout']) {
+    for (const query of [
+      'take a picture of this page',
+      'dark mode screenshot',
+      'show me a wire frame of the mobile layout',
+      'outline the edges of every section',
+      'inspect the second price card in dark mode'
+    ]) {
       const { body } = await r.call('studio_find', { query, limit: 3 });
       expect(body.found, query).toContainEqual(expect.objectContaining({ id: 'studio_look', direct: true }));
     }

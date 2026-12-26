@@ -30,7 +30,7 @@ export const reviseDrafts = {
   kind: 'revision',
   effect: 'edit',
   area: 'content',
-  keywords: ['review', 'batch', 'copy', 'remove', 'reject', 'skip', 'revise', 'omit', 'suggestions'],
+  keywords: ['review', 'batch', 'copy', 'remove', 'reject', 'skip', 'revise', 'omit', 'suggestions', 'suggested', 'excerpt'],
   related: ['draft_site_copy', 'set_text'],
   schema
 } as const;
