@@ -95,15 +95,21 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'List a collection’s entries',
     effect: 'read',
     area: 'content',
-    keywords: 'posts drafts',
+    keywords: 'posts drafts unpublished',
     related: ['read_collection_entry']
   },
-  read_collection_entry: { title: 'Read a post or entry', effect: 'read', area: 'content', related: ['upsert_collection_entry'] },
+  read_collection_entry: {
+    title: 'Read a post or entry',
+    effect: 'read',
+    area: 'content',
+    keywords: 'full text body',
+    related: ['upsert_collection_entry']
+  },
   read_site_authors: {
     title: 'Read the authors',
     effect: 'read',
     area: 'content',
-    keywords: 'byline bio people',
+    keywords: 'byline bio people credit',
     related: ['update_site_authors']
   },
   inspect_layout: {
@@ -156,7 +162,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Find unmatched products',
     effect: 'read',
     area: 'shop',
-    keywords: 'shopify broken missing'
+    keywords: 'shopify broken missing lost connection'
   },
   inspect_source_sample: {
     title: 'Read an external source’s sample',

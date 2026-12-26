@@ -30,7 +30,7 @@ const SAME: readonly (readonly string[])[] = [
   ['move', 'reorder', 'order', 'sort', 'rearrange', 'shift'],
   ['use', 'uses', 'used', 'using', 'usage'],
   ['customize', 'customise', 'customization', 'customisation'],
-  ['mention', 'mentions', 'mentioned', 'occurrence', 'occurrences', 'appears', 'contains'],
+  ['mention', 'mentions', 'mentioned', 'occurrence', 'occurrences', 'appears', 'contains', 'say', 'says'],
   ['across', 'everywhere', 'throughout', 'sitewide', 'globally'],
   ['duplicate', 'clone', 'copies'],
   ['publish', 'deploy', 'live', 'launch', 'release', 'golive', 'ship'],
@@ -43,8 +43,9 @@ const SAME: readonly (readonly string[])[] = [
   ['visual', 'visually'],
   ['version', 'versions', 'snapshot', 'backup', 'checkpoint', 'restore'],
   ['compare', 'comparison', 'difference', 'differences', 'diff', 'different'],
-  ['undo', 'revert', 'rollback', 'back'],
-  ['post', 'posts', 'entry', 'entries', 'article', 'articles', 'blog', 'news'],
+  ['undo', 'revert', 'rollback', 'back', 'reverse'],
+  ['post', 'posts', 'entry', 'entries', 'article', 'articles', 'blog', 'news', 'journal'],
+  ['author', 'authors', 'writer', 'writers'],
   ['collection', 'collections', 'database', 'cms'],
   ['component', 'components', 'widget', 'widgets', 'module'],
   ['search', 'find', 'lookup', 'where', 'locate'],
@@ -53,7 +54,7 @@ const SAME: readonly (readonly string[])[] = [
   ['code', 'source', 'svelte', 'javascript', 'script'],
   ['endpoint', 'endpoints', 'api', 'backend', 'server'],
   ['export', 'download', 'save-as', 'zip'],
-  ['import', 'upload', 'bring', 'wordpress'],
+  ['import', 'upload', 'bring', 'importing'],
   ['theme', 'themes', 'template', 'templates'],
   ['redirect', 'redirects', 'moved', '301'],
   ['available', 'availability', 'options'],
@@ -79,6 +80,11 @@ const STOP = new Set(
 const PHRASES: readonly (readonly [RegExp, string])[] = [
   [/\bone (?:[a-z-]+ ){0,3}per row\b|\bone (?:in|to) a row\b|\b(?:one|single)[- ]column\b/g, ' stack grid '],
   [/\b(?:take|grab|capture) (?:a |an )?(?:picture|image|shot)\b|\bscreen[- ]shot\b/g, ' screenshot '],
+  [/\b(?:picture|image|shot) of (?:the |my |our |this )?(?=(?:home ?page|page|website|site|screen|section|layout)\b)/g, ' screenshot '],
+  [/\bif (?:i|we) (?:change|edit|update|remove|delete)\b/g, ' impact '],
+  [/\bword press\b/g, ' wordpress '],
+  [/\bhome page\b/g, ' homepage '],
+  [/\bhow (?:big|wide|tall|high|far apart)\b/g, ' measure '],
   [/\bpage snapshot\b/g, ' page screenshot '],
   [/\b(?:what|which) (\w+) can (?:i|we) add\b/g, ' available $1 '],
   [/\blook for\b/g, ' search '],
@@ -176,8 +182,14 @@ export class Discovery {
     const literal = new Set(rawWords(query));
     const words = new Set([...literal].flatMap(folded));
     if (!words.size) return exact ? [] : wanted.slice(start, end).map((i) => found(i.entry));
-    // A request to change a thing should find the edit ahead of reads that also mention it.
-    const changing = ['change', 'create', 'remove', 'move', 'duplicate'].includes([...words][0]);
+    // Prefer edits for requests to change something and reads for questions about the current site.
+    const first = [...words][0];
+    const changing = ['change', 'create', 'remove', 'move', 'duplicate', 'undo'].includes(first);
+    const inspecting =
+      !changing &&
+      (/^(?:is|are|what|when|where|which|who|why|how (?:many|much))\b/.test(exact) ||
+        ['read', 'view', 'measure', 'check'].includes(first) ||
+        literal.has('screenshot'));
     const scored = wanted.map((i) => {
       if (i.entry.id.toLowerCase() === exact) return { entry: i.entry, score: Infinity };
       let score = 0;
@@ -194,6 +206,7 @@ export class Discovery {
       // The checked tools do whole jobs: a raw operation of the same words comes after them.
       if (i.entry.kind === 'operation') score *= 0.65;
       if (changing && i.entry.effect === 'read') score *= 0.6;
+      if (inspecting && i.entry.effect !== 'read') score *= 0.6;
       // Naming an object alone is weak evidence that the author wants to remove it.
       if (i.id.has('remove') && !words.has('remove')) score *= 0.25;
       return { entry: i.entry, score };

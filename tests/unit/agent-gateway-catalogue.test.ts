@@ -127,6 +127,17 @@ describe('finding an operation', () => {
   const top = (query: string, n = 3) => discovery.search(query, { limit: n }).map((f) => f.id);
 
   it.each([
+    ['where is this huge font size coming from', 'inspect_styles'],
+    ['if I change this footer which other pages get it', 'find_references'],
+    ['which pages still say Riverside Bakery', 'search_site_content'],
+    ['show the unpublished articles in the journal', 'list_collection_entries'],
+    ['let me see the full text of the latest article', 'read_collection_entry'],
+    ['who can I pick to credit as the writer', 'read_site_authors'],
+    ['check a WordPress export before importing anything', 'review_content_import'],
+    ['I moved the photo to a different folder. Reconnect it', 'relink_asset'],
+    ['which components have I saved for reuse', 'list_saved_components'],
+    ['reverse the last change I made', 'undo'],
+    ['which products in the store have lost their connection', 'inspect_unresolved_shopify_bindings'],
     ['stack the cards on phones', 'style_element'],
     ['which style wins on mobile', 'inspect_styles'],
     ['show generated CSS', 'read_generated_css'],
@@ -187,6 +198,16 @@ describe('finding an operation', () => {
     ['hide on mobile', 'style_element']
   ])('%s → %s', (query, id) => {
     expect(top(query)).toContain(id);
+  });
+
+  it.each([
+    ['what is on my homepage', 'read_page'],
+    ['view component source', 'read_source'],
+    ['what did the last agent change', 'list_history'],
+    ['how big is the gap between the title and button', 'inspect_layout'],
+    ['is this site ready to go public', 'check_launch']
+  ])('suggests a read first for “%s”', (query, id) => {
+    expect(top(query, 1)).toEqual([id]);
   });
 
   it('puts an exact ID first, filters, and finds nothing for nonsense', () => {

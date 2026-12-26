@@ -56,6 +56,8 @@ const styles = query({
     'where',
     'override',
     'cascade',
+    'font',
+    'size',
     'mobile',
     'phone',
     'breakpoint',
@@ -190,7 +192,22 @@ const references = query({
   detail:
     'For components, usedOn follows nested designs, imports and shared headers and footers. Token results group saved links by owner and list literal CSS references separately. Theme defaults and runtime code can have further effects.',
   area: 'component',
-  keywords: ['uses', 'references', 'instances', 'shared', 'affected', 'everywhere', 'pages', 'impact', 'asset', 'image', 'token', 'preset'],
+  keywords: [
+    'uses',
+    'references',
+    'instances',
+    'shared',
+    'affected',
+    'everywhere',
+    'pages',
+    'impact',
+    'asset',
+    'image',
+    'token',
+    'preset',
+    'header',
+    'footer'
+  ],
   related: ['read_component', 'inspect_element', 'inspect_styles', 'search_assets'],
   schema: z.union([
     z

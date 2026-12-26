@@ -351,6 +351,7 @@ describe('the first encounter', () => {
     const r = await rig();
     for (const query of [
       'take a picture of this page',
+      'can you give me a picture of our home page at 375px',
       'dark mode screenshot',
       'show me a wire frame of the mobile layout',
       'outline the edges of every section',
