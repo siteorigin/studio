@@ -98,7 +98,7 @@ const DEFER_PAINT = `if (window === window.top) {
 }`;
 
 /**
- * Run in the page once it has loaded: freezes motion, loads lazy images now, walks down the page a screen at a time
+ * Run in the page once it has loaded: freezes motion, walks down the page a screen at a time
  * so anything waiting to come into view asks for what it needs, comes back to the top, and waits for the fonts. Every
  * image is decoded as it is drawn (#5825): Chromium may draw a frame without an image it decodes on the side (a lazy
  * one is marked so) until its decode lands, and the picture is a frame drawn once, of the whole page.
@@ -108,13 +108,15 @@ const SETTLE = (fontMs: number, deferred: boolean) => `(async () => {
   const style = document.createElement('style');
   style.textContent = ${JSON.stringify(STILL_CSS)};
   document.head.append(style);
+  // Keep loading="lazy". Changing it to eager disables sizes="auto"
+  // for the image and its picture sources. Chromium can then swap a
+  // correctly sized photo for a full-width source during the capture.
   for (const img of document.images) img.decoding = 'sync';
-  for (const img of document.querySelectorAll('img[loading="lazy"]')) img.loading = 'eager';
   if (${deferred}) {
     // Prime the chosen sources. CHECK below still verifies the final
     // images and fonts, including any that change as we scroll.
     await Promise.race([
-      Promise.allSettled([document.fonts.ready, ...Array.from(document.images, i => i.decode())]),
+      Promise.allSettled([document.fonts.ready, ...Array.from(document.images, i => i.loading !== 'lazy' || i.complete ? i.decode() : null)]),
       new Promise(r => setTimeout(r, ${fontMs}))
     ]);
     await frame();

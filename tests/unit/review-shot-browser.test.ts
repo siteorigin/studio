@@ -45,6 +45,23 @@ beforeAll(async () => {
   };
   copyFileSync(FONT, (mkdirSync(join(root, 'fonts'), { recursive: true }), join(root, 'fonts/mono.woff2')));
   put('blue.png', await png(40, 40, { r: 0, g: 0, b: 255 }));
+  put('oversized.png', await png(1280, 1280, { r: 255, g: 0, b: 0 }));
+  put(
+    'auto-sizes/index.html',
+    page(
+      'Portraits',
+      'img{display:block;width:40px;height:40px}',
+      `<script>window.__siteoriginPreview={mounted:true}</script>
+       <img width="40" height="40" loading="lazy" src="/client/blue.png"
+          sizes="auto, 100vw" srcset="/client/blue.png 40w, /client/oversized.png 1280w">
+       <div style="height:5000px"></div>
+       <picture>
+         <source type="image/png" sizes="auto, 100vw" srcset="/client/blue.png 40w, /client/oversized.png 1280w">
+         <img width="40" height="40" loading="lazy" sizes="auto, 100vw"
+            srcset="/client/blue.png 40w, /client/oversized.png 1280w" src="/client/blue.png">
+       </picture>`
+    )
+  );
   put('corrupt.png', Buffer.from('not a picture at all'));
   put('index.html', page('Home', '', tall(2600)));
   put('very-tall/index.html', page('Long page', '', tall(22000)));
@@ -582,6 +599,24 @@ describe.skipIf(!browserInstalled)('a review page pictured in Chromium', () => {
     const shot = await shoot('lazy/', 800);
     expect(shot.ok).toBe(true);
     if (shot.ok) expect(await pixel(shot.png, 20, 3020)).toEqual([0, 0, 255]);
+  });
+
+  it('uses the rendered width for lazy auto-sized images and picture sources in both kinds of preview', async () => {
+    for (const mounts of [false, true]) {
+      const fetched: string[] = [];
+      const shot = await shoot(
+        'auto-sizes/',
+        1280,
+        mounts ? { mounts, frame: { view: 'page', preferPageRaster: true } } : {},
+        async (context) => {
+          context.on('request', (request) => fetched.push(new URL(request.url()).pathname));
+        }
+      );
+      if (!shot.ok) throw new Error(shot.detail);
+      expect(await pixel(shot.png, 20, 20)).toEqual([0, 0, 255]);
+      expect(await pixel(shot.png, 20, 5060)).toEqual([0, 0, 255]);
+      expect(fetched).not.toContain('/client/oversized.png');
+    }
   });
 
   it('pictures a photo whose entrance it walked past before the photo arrived, every round (#5825)', async () => {
