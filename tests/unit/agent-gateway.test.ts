@@ -523,6 +523,31 @@ describe('shared content', () => {
     expect(body).toMatchObject({ status: 'proposed', affected: { pages: 'All 3 pages', documents: ['site settings, header and footer'] } });
   });
 
+  it('distinguishes the only stored SEO fields from the pages that can repeat them', async () => {
+    const r = await rig();
+    const pageId = pageAt(r.session.state, '/about/').id;
+    const change = { operation: 'update_page_seo', input: { pageId, description: 'Visit us on Friday.' } };
+    const first = await r.call('studio_edit', { changes: [change], mode: 'preview' });
+    const evidence = { pageId, route: '/about/', fields: ['description'] };
+    expect(first.body).toMatchObject({ status: 'proposed', affected: { pages: 'All 3 pages', onlyPageSeo: evidence } });
+    const applied = await r.call('studio_finish', {
+      proposal: first.body.proposal,
+      proposalVersion: first.body.proposalVersion,
+      action: 'apply'
+    });
+    expect(applied.body).toMatchObject({ status: 'applied', affected: { onlyPageSeo: evidence } });
+    const next = { ...change, input: { pageId, description: 'Open every Friday.', seoTitle: 'Book a visit' } };
+    const alone = await r.call('studio_edit', { changes: [next], mode: 'preview' });
+    expect(alone.body).toMatchObject({ affected: { onlyPageSeo: { ...evidence, fields: ['description', 'title'] } } });
+    for (const extra of [{ operation: 'page.update', input: { pageId, title: 'Visits' } }, footer(r)]) {
+      const batch = await r.call('studio_edit', { changes: [next, extra], mode: 'preview' });
+      expect(batch.body.status).toBe('proposed');
+      expect(batch.body.affected).not.toHaveProperty('onlyPageSeo');
+    }
+    const restricted = await r.call('studio_edit', { changes: [next], onlyPages: [pageId] });
+    expect(restricted.isError).toBe(true);
+  });
+
   it('names only pages that show the footer and rechecks its reach when applied', async () => {
     const r = await rig();
     const pageId = pageAt(r.session.state, '/about/').id;

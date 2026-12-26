@@ -5,12 +5,26 @@ import { pageAlternates } from '@generator/route-languages';
 import { introducedDiagnostics, type Diagnostic } from '@pipeline/validate';
 import { isShellPart, pagesShowing, shellCollections } from '@shared/page-shell';
 import type { EditOperation } from '@shared/ops';
-import type { ProjectState } from '@shared/types';
+import type { PageSeo, ProjectState } from '@shared/types';
 import { componentDocPath, stateToDocs } from '../project/documents';
 import type { ProjectSession } from '../project/session';
 import { documentName } from '../project/session-proposals';
 
 const PAGE_DOC = /^siteorigin\/pages\/([^/]+)\.json$/;
+
+// A description may be visible on many pages even when only one stored
+// field changed. Prove the latter from the complete document comparison,
+// independently of which operation (or sequence of operations) produced it.
+function onlySeoChange(before: ProjectState, after: ProjectState, documents: string[]) {
+  const pageId = documents.length === 1 && PAGE_DOC.exec(documents[0])?.[1];
+  if (!pageId || !Object.hasOwn(before.pages, pageId) || !Object.hasOwn(after.pages, pageId)) return;
+  const previous = before.pages[pageId];
+  const page = after.pages[pageId];
+  if (JSON.stringify({ ...previous, seo: undefined }) !== JSON.stringify({ ...page, seo: undefined })) return;
+  const keys = Object.keys({ ...previous.seo, ...page.seo }) as (keyof PageSeo)[];
+  const fields = keys.filter((k) => JSON.stringify(previous.seo[k]) !== JSON.stringify(page.seo[k])).sort();
+  if (fields.length) return { pageId, route: page.route, fields };
+}
 
 const problem = (d: Diagnostic) => ({
   severity: d.severity,
@@ -92,6 +106,7 @@ export function impactOf(
   function report() {
     const shell = touched === 'all' ? shellReach(operations, after) : undefined;
     const designs = touched === 'all' && !shell ? designReach(documents, after) : undefined;
+    const onlyPageSeo = onlySeoChange(before, after, documents);
     const ids = touched === 'all' ? (shell ? [...shell.pages] : (designs?.pages ?? after.site.pageOrder)) : [...touched];
     const pageIds = ids.slice(0, 60);
     const all = touched === 'all' && ids.length === Object.keys(after.pages).length;
@@ -104,8 +119,13 @@ export function impactOf(
         ...(ids.length > pageIds.length ? { morePages: ids.length - pageIds.length } : {}),
         ...(shell?.collections.length ? { collections: shell.collections } : {}),
         ...(designs?.collectionIds.length ? { collectionIds: designs.collectionIds } : {}),
+        ...(onlyPageSeo ? { onlyPageSeo } : {}),
         ...(touched === 'all' && !shell && !designs
-          ? { scope: 'A shared change can reach these pages. Check the relevant placements before applying it.' }
+          ? {
+              scope: onlyPageSeo
+                ? 'Only page metadata changed. Page lists can display its description or sharing image.'
+                : 'A shared change can reach these pages. Check the relevant placements before applying it.'
+            }
           : {}),
         documents: documents.map(name)
       },
