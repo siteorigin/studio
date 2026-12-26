@@ -11,7 +11,18 @@ import type { Call } from './mcp-connection';
 
 const short = z.string().trim().min(1).max(500);
 const request = z.strictObject({
-  task: short.describe('A generic task with no site text, private details or secrets.'),
+  task: z
+    .union([
+      short,
+      z
+        .array(short)
+        .min(2)
+        .max(4)
+        .refine((tasks) => tasks.join('').length <= 500)
+    ])
+    .describe(
+      'One generic task, or 2 to 4 edits on the same target. Up to 500 characters total. Keep site text, private details and secrets out.'
+    ),
   prepare: prepare.optional().describe('Fill in steps using this project locally. Returns a request for studio_edit, never saves.'),
   local: z
     .boolean()
@@ -44,7 +55,7 @@ export function runbookService(env: NodeJS.ProcessEnv) {
     const parsed = request.safeParse(args);
     if (!parsed.success)
       return {
-        body: { status: 'invalid', message: 'Supply a short task and check any prepare and local arguments.' },
+        body: { status: 'invalid', message: 'Supply one to four tasks within 500 characters and check any prepare and local arguments.' },
         isError: true
       };
     const unavailable = { body: { status: 'unavailable', next: 'Continue with studio_find and studio_describe.' } };

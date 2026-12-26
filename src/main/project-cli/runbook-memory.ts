@@ -17,7 +17,7 @@ export const guidedEdit = edit.extend({
 type Options = z.infer<typeof prepare>;
 type Guide = z.infer<typeof guide>;
 type Entry = {
-  task: string;
+  task: string | string[];
   context: Options;
   guide: Guide;
   local: boolean;
@@ -41,9 +41,9 @@ export class RunbookMemory {
     this.entries.delete(id);
   }
 
-  resume(id: string, task: string, context: Options, local: boolean) {
+  resume(id: string, task: Entry['task'], context: Options, local: boolean) {
     const entry = this.entries.get(id)?.plan;
-    if (!entry || task !== entry.task || local !== entry.local) return;
+    if (!entry || !isDeepStrictEqual(task, entry.task) || local !== entry.local) return;
     const { projectId, revision, page, reviewShared } = entry.context;
     if (context.projectId !== projectId || context.revision !== revision || context.page !== page || context.reviewShared !== reviewShared)
       return;

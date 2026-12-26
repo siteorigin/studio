@@ -137,6 +137,8 @@ The additional `studio_runbook` tool sends the supplied `task` (up to 500 charac
 
 Treat a guide as a suggestion. Check the goal, look up operation contracts locally and replace each `$value` with a value the user supplied or an ID from a fresh read. On `unavailable` or a scope mismatch, continue with `studio_find`.
 
+To request several changes to the same target, `task` can be an array such as `["Change a pricing plan’s price", "Change a pricing plan’s badge"]`. Keep two to four tasks within 500 characters in total. Check the combined goal and every field. If using a prepared ID, repeat the tasks in the same order. A service may decline a group. In that case look up the individual changes and review the whole batch before saving.
+
 To have the bridge prepare the steps, add `prepare` with `projectId`, `revision`, an optional `page` ID or route, and any `values` keyed without the dollar sign. These fields stay on this computer. The bridge looks up the current operations, resolves a unique placement on the chosen page and checks supported edits on a disposable copy. A page limits the proposed edits to that page. Use `values.node` for a particular section and `values.item` for one list item by ID or exact label. If a field is missing, `needs_input` names it. Run a local copy draft separately when requested.
 
 If a guide requires a blank project, omit `page`. Studio checks the theme, the empty home page, collections and pending proposals. Supply a distinct address for each new page. Use any `hints` with `needs_input` to understand which local values the guide needs. The author provides the content and contact details. Look up imported images with `search_assets`.

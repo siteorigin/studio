@@ -606,6 +606,42 @@ describe('preparing guidance on the open project', () => {
     for (const [, init] of fetch.mock.calls) expect(JSON.parse(String(init.body))).toEqual({ task, local: false });
   });
 
+  it('prepares a group of edits on one target, keeping the task order, local inputs and request budget separate', async () => {
+    const { a, fetch, context, r } = await prepare();
+    const tasks = ['Change the hero intro', 'Set the hero button label'];
+    const before = r.session.state;
+    for (const bad of [[], [task], [task, '   '], [task, 2], Array(5).fill(task), ['a'.repeat(250), 'b'.repeat(251)]]) {
+      expect((await a.call('studio_runbook', { task: bad })).body.status).toBe('invalid');
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    fetch.mockResolvedValueOnce(
+      Response.json({
+        status: 'guide',
+        goal: tasks.join('. '),
+        focus: { componentId: 'hero.split' },
+        verify: 'Check both changes.',
+        fields: { lead: tasks[0], primaryLabel: tasks[1] },
+        steps: [
+          {
+            tool: 'studio_edit',
+            operation: 'set_content',
+            input: { target: '$target', props: { lead: '$lead', primaryLabel: '$primaryLabel' } }
+          }
+        ]
+      })
+    );
+    const first = await a.call('studio_runbook', { task: tasks, prepare: { ...context, reuse: true } });
+    expect(first.body).toMatchObject({ status: 'needs_input', fields: ['lead', 'primaryLabel'] });
+    const values = { lead: 'Private introduction', primaryLabel: 'Visit us' };
+    const request = { ...context, reuse: first.body.prepared, values };
+    expect((await a.call('studio_runbook', { task: [...tasks].reverse(), prepare: request })).body.status).toBe('unavailable');
+    const plan = await a.call('studio_runbook', { task: tasks, prepare: request });
+    expect(plan.body).toMatchObject({ status: 'ready', saved: false, changes: [{ operation: 'set_content', input: { props: values } }] });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ task: tasks, local: false });
+    expect(r.session.state).toBe(before);
+  });
+
   it('prepares once, corrects a field locally and accepts only the exact single-use preview', async () => {
     const { r, a, fetch, context } = await prepare();
     const before = r.session.state;
