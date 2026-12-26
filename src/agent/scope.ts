@@ -1590,6 +1590,34 @@ const EXTERNAL_URL = /\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>()]+/giu;
 const ADDRESS = /(?<![\p{L}\p{N}\p{M}_/.=?&#-])\/[\p{L}\p{N}\p{M}_%/-]*/gu;
 /** Words between a creating verb and “page” that place something on a page rather than make one. */
 const ON_A_PAGE = /\b(?:to|on|onto|in|into|inside|within|at|from|for)\b/iu;
+/** What follows “page” when the thing made is part of one: “add a page title”. */
+const PART_OF_PAGE =
+  /^\s+(?:titles?|descriptions?|headings?|headers?|footers?|breaks?|numbers?|links?|buttons?|menus?|sections?|backgrounds?|images?|layouts?|address|urls?|names?)\b/iu;
+
+/** What follows “page” when it is the thing made: nothing, or words saying what it is for. “Add a page banner” makes a banner. */
+const WHOLE_PAGE =
+  /^\s*(?:$|[,:"“”'’()]|(?:for|with|about|called|named|titled|to|that|where|which|and|in|at|on|using|like|so|please|under|inside|too|as well|\p{L}+ing)\b)/iu;
+
+/** Whether a request asks for a page that is not there yet: “Create a Visit page with opening hours”, “add a new page”. */
+export function asksForNewPage(text: string): boolean {
+  // Each instruction on its own: “Add a hero and keep the rest of the page unchanged” makes no page.
+  const clauses = text.split(
+    /[.;!?\n]|(?:,\s*(?:and\s+|then\s+)?|\b(?:and|then|but)\s+)(?=(?:(?:then|also|please)\s+)?(?:create|add|make|build|set|start|draft|keep|leave|change|move|remove|delete|update|put|link|write|use|do|don['’]t|hide|show|edit|fix|rename)\b)/iu
+  );
+  for (const clause of clauses)
+    for (const m of clause.matchAll(
+      /(?<!\b(?:not|never|don['’]t|without)\s+(?:\w+\s+)?)\b(?:create|add|make|build|set\s+up|start|draft)\s+(?:me\s+|us\s+)?(?:an?|another|one)\b([^.;!?\n]{0,60}?)(?<![-\w])page(?![-\w])/giu
+    ))
+      if (
+        !ON_A_PAGE.test(m[1]) &&
+        !/\b(?:the|this|that|its|our|my)\s+$|\b(?:of|with)\s+(?:the|this|our|my)\b/iu.test(m[1]) &&
+        WHOLE_PAGE.test(clause.slice(m.index + m[0].length)) &&
+        !PART_OF_PAGE.test(clause.slice(m.index + m[0].length))
+      )
+        return true;
+  return false;
+}
+
 /**
  * A request that reaches beyond any one existing page (#2905): it makes a page (“Create an Appeal page”, “a new page”,
  * “its own page”), changes the navigation, the shared header or footer or the whole site, or names several pages.

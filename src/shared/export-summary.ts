@@ -391,7 +391,7 @@ const SAMPLE_NOUNS: Record<SampleContactKind, [one: string, many: string]> = {
 /**
  * What of the starter's the website still includes ("Your website still includes a sample street address."): never that
  * visitors can't reach the business, as other ways to get in touch may well work. Details of several kinds are not each
- * named, so the sentence stays one line and Before you publish leaves both exports in reach (#2194).
+ * named, so the sentence stays one line and Website checks leaves both exports in reach (#2194).
  */
 export function sampleContactsLead(samples: readonly Pick<SampleDetail, 'kind'>[]): string {
   const [first] = samples;
@@ -408,7 +408,7 @@ export function sampleContactsLine(samples: readonly SampleDetail[]): string {
   const values = samples.map((s) => s.value);
   // A single detail is always named, however long it is.
   const short = values.length === 1 || (values.length <= 3 && values.reduce((n, v) => n + v.length, 0) <= MAX_SAMPLE_CHARS);
-  const named = `${short ? joinAnd(values) : 'They'} came with the starter.`;
+  const named = `${short ? joinAnd(values) : 'They'} came with your theme.`;
   const address = samples.some((s) => s.kind === 'address');
   if (address && samples.length === 1) return `${named} Replace it with your own, or remove it if customers don’t visit you.`;
   // Only of the sample details themselves: the business's own may well work beside them.
@@ -500,26 +500,8 @@ export function healthNotes({
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-/**
- * The forms visitors can't send, by kind when there are one or two kinds ("3 signup and 3 contact forms", "a signup
- * form"), else counted ("7 forms").
- */
-function formsSaid(forms: number, kinds: PublishChecks['formKinds']): string {
-  if (!kinds?.length || kinds.length > 2 || kinds.reduce((n, k) => n + k.count, 0) !== forms) return count(forms, 'form');
-  if (kinds.length === 1) return kinds[0].count === 1 ? `a ${kinds[0].subject}` : count(kinds[0].count, kinds[0].subject);
-  // Two kinds of form share the noun: "3 signup and 3 contact forms".
-  const bare = kinds.map((k) => k.subject.match(/^(.+) form$/)?.[1]);
-  if (bare.every(Boolean)) return `${kinds[0].count} ${bare[0]} and ${kinds[1].count} ${bare[1]} form${kinds[1].count === 1 ? '' : 's'}`;
-  return joinAnd(kinds.map((k) => (k.count === 1 ? `a ${k.subject}` : count(k.count, k.subject))));
-}
-
 /** A search and AI audit that failed, said as Project health says it. */
 export const SEO_UNCHECKED = 'Search and AI readiness couldn’t be checked.';
-
-/** "105 sample items to replace or keep.": the sample content the website still shows, as Project health counts it. */
-export function sampleItemsText(n: number): string {
-  return n ? `${count(n, 'sample item')} to replace or keep.` : '';
-}
 
 /** "1 problem and 3 warnings": the project's own, as the status bar and Project health count them; empty with neither. */
 export function dueText({ problems, warnings }: Pick<HealthNotes, 'problems' | 'warnings'>): string {
@@ -808,12 +790,10 @@ export function editableExtrasText(state: ProjectState, assetUsage: Readonly<Rec
   return `Also includes ${list}.`;
 }
 
-/** What the Publish dialog lists to check before publishing, counted by kind, for its one folded line. */
+/** What the Publish dialog lists to check before publishing, counted by kind, for the badges on its row. */
 export interface PublishChecks {
   /** Forms on the website visitors cannot send. */
   forms: number;
-  /** The same forms by kind ("signup form"), when the summary may name them (#5946). */
-  formKinds?: Array<{ subject: string; count: number }>;
   /** The starter's sample contact details still on the website, not kept on purpose. */
   sampleContacts: readonly Pick<SampleDetail, 'kind'>[];
   /** A Site search visitors can't use. */
@@ -845,81 +825,29 @@ export interface PublishChecks {
   seo: number;
   other: number;
   samples: number;
-  /** The search and AI audit failed, so its findings are not counted for want of an answer, not for want of any. */
-  seoUnchecked?: boolean;
-  /** Something already said above stops the website or an export, so what is optional is never said to be all that remains (#6842). */
-  blocked?: boolean;
 }
 
 /**
- * Review what visitors would encounter first. Sample copy and pictures belong in that review even when
- * there are no warnings. They never contribute to the warning mark or block publication.
- * `kinds` counts kinds of finding, `text` gives the complete summary in reading order.
+ * The counts on the checks' row (#7064). `review` counts each finding the fold lists ahead of Optional once, however many
+ * items it holds: the sample contact details are one, and so are the project's problems and warnings, which share a line.
+ * `optional` sums the items under Optional. Sample content is reviewed too, but alone it is no warning, so `advisory`
+ * leaves it out. A failed search and AI check is in neither count.
  */
-export function publishChecksText(c: PublishChecks): {
-  kinds: number;
-  lead: string;
-  /** The lead's sentences, one for each kind of thing visitors would meet, for a reader that sets each on its line. */
-  leads: string[];
-  optional: string;
-  also: string[];
-  unchecked: string;
-  text: string;
-  advisory: boolean;
-} {
-  const due = [c.problems ? count(c.problems, 'problem') : '', c.warnings ? count(c.warnings, 'warning') : ''].filter(Boolean);
-  const reach = [
-    c.forms ? `visitors can’t send ${formsSaid(c.forms, c.formKinds)}` : '',
-    // Said as the export's result says it, its full stop left to `sentence` below.
-    c.sampleContacts.length ? sampleContactsLead(c.sampleContacts).slice(0, -1) : '',
-    c.search ? 'site search doesn’t work yet' : '',
-    c.shop ? 'the shop has no store connected' : '',
-    c.localUrls
-      ? `${c.localUrls === 1 ? '1 code component setting uses a local address' : `${c.localUrls} code component settings use local addresses`} visitors can’t reach`
-      : '',
-    c.apiActions
-      ? `${c.apiActions === 1 ? '1 button calls' : `${c.apiActions} buttons call`} the site’s API, which needs a site with its server`
-      : '',
-    c.paymentLinks ? `${c.paymentLinks === 1 ? '1 payment link has' : `${c.paymentLinks} payment links have`} no real checkout yet` : '',
-    c.protectedPages ? `${count(c.protectedPages, 'note')} about password protected pages` : ''
-  ].filter(Boolean);
-  // In the order the fold lists them under Optional (#5946).
-  const rest = [
-    c.publicUrl ? 'no usable Public URL' : '',
-    c.notices ? count(c.notices, 'expired header notice') : '',
-    c.sourceSyncs ? count(c.sourceSyncs, 'failed source sync') : '',
-    c.tasks ? count(c.tasks, 'open task') : '',
-    c.openNotes ? count(c.openNotes, 'open pinned note') : '',
-    c.seo ? `${c.seo} search and sharing suggestion${c.seo === 1 ? '' : 's'}` : '',
-    c.other ? count(c.other, 'note') : ''
-  ].filter(Boolean);
-  const sample = c.samples ? count(c.samples, 'sample item') : '';
-  const sentence = (t: string) => `${t[0].toUpperCase()}${t.slice(1)}.`;
-  // What visitors would meet leads, a sentence for each kind, then the project's own problems and warnings, said as
-  // where they are listed (#5946): the dialog lists the first itself, and Project health the second.
-  const heads = [...reach, ...(due.length ? [`${joinAnd(due)} in Project health`] : []), ...(sample ? [`Review ${sample}`] : [])];
-  // What is optional, in the order the fold lists it, every kind counted while the line stays short.
-  const optionalList = rest.length > 4 ? `${rest.slice(0, 3).join(', ')} and ${rest.length - 3} more kinds of check` : joinAnd(rest);
-  // A search and AI audit that failed leads only when nothing else does: the line then says so rather than giving the
-  // all-clear. Behind anything else it is still said, as `unchecked`, a sentence of its own after the lead: it was not a
-  // choice, so it is never folded into the optional count.
-  const lead = heads.length
-    ? heads.map(sentence).join(' ')
-    : rest.length
-      ? `${c.blocked ? 'Optional' : 'Only optional checks remain'}: ${optionalList}.`
-      : c.seoUnchecked
-        ? SEO_UNCHECKED
-        : '';
-  const unchecked = (heads.length || rest.length) && c.seoUnchecked ? SEO_UNCHECKED : '';
-  const optional = heads.length && rest.length ? `Optional: ${optionalList}.` : '';
+export function publishChecksSummary(c: PublishChecks): { review: number; optional: number; advisory: boolean } {
+  const warned = [
+    c.forms,
+    c.sampleContacts.length,
+    c.search,
+    c.shop,
+    c.localUrls,
+    c.apiActions,
+    c.paymentLinks,
+    c.protectedPages,
+    c.problems + c.warnings
+  ].filter(Boolean).length;
   return {
-    kinds: due.length + reach.length + (sample ? 1 : 0) + rest.length + (c.seoUnchecked ? 1 : 0),
-    lead,
-    leads: heads.length ? heads.map(sentence) : lead ? [lead] : [],
-    optional,
-    also: rest,
-    unchecked,
-    text: [lead, unchecked, optional].filter(Boolean).join(' '),
-    advisory: due.length + reach.length > 0
+    review: warned + (c.samples ? 1 : 0),
+    optional: (c.publicUrl ? 1 : 0) + c.notices + c.sourceSyncs + c.tasks + (c.openNotes ?? 0) + c.seo + c.other,
+    advisory: warned > 0
   };
 }

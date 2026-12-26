@@ -212,7 +212,10 @@ await pause(500);
 await openHealth();
 const sampleRow = win.locator('.modal .health-row[data-item^="contact:"]');
 for (let kept = 0; (await sampleRow.count()) && kept < 4; kept++) {
-  await sampleRow.first().getByRole('button', { name: 'Keep it' }).click();
+  await sampleRow
+    .first()
+    .getByRole('button', { name: /^Keep / })
+    .click();
   await pause(250);
 }
 const keepAllSamples = win.locator('.modal [data-group="samples"] .health-group-head button', { hasText: 'Keep all' });

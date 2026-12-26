@@ -100,7 +100,7 @@ await shot('reopened', list, { themes: LIGHT, text: '1 of 5' });
 await win.locator('.gs-step', { hasText: 'Add your contact details' }).click();
 await pause(900);
 await shot('contact-step', '.modal [data-item^="contact:"]');
-const keepIt = win.locator('.modal [data-item^="contact:"]').getByRole('button', { name: 'Keep it' });
+const keepIt = win.locator('.modal [data-item^="contact:"]').getByRole('button', { name: /^Keep / });
 while (await keepIt.count()) {
   await keepIt.first().click();
   await pause(300);

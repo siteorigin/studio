@@ -116,7 +116,7 @@ for (const fact of [
   /Pictures\s+3 found, 1 missing/,
   /Into\s+Posts, a new collection at \/blog\//,
   // The export gives no archive links. The three category and tag redirects below are kept but unverified.
-  /Old addresses\s+3 keep working, 1 opens the starter’s page, 3 unverified/,
+  /Old addresses\s+3 keep working, 1 opens the theme’s page, 3 unverified/,
   /To check\s+1 page choice, and 3 posts, listed below/,
   /Pages\s+1 published/,
   /Reader comments\s+4 approved comments on 1 post and 1 page not imported\. Comments still waiting for approval are not imported or counted\./
@@ -132,7 +132,7 @@ assert.doesNotMatch(summary, /only posts are imported/, summary);
 // The page asks where it goes, beside the starter's page or in its place, and says where the old links lead (#5953).
 assert.match(
   await modal.getByTestId('post-import-starter-pages').innerText(),
-  /“About us” and the starter’s “[^”]+” both have \/about\/[^]*Keep both pages[^]*The old site’s links to \/about\/ still open the starter’s page\./
+  /“About us” and the theme’s “[^”]+” both have \/about\/[^]*Keep both pages[^]*The old site’s links to \/about\/ still open the theme’s page\./
 );
 assert.equal(await modal.getByTestId('post-import-row').count(), 3);
 const winterRow = await modal.getByTestId('post-import-row').first().innerText();
@@ -158,7 +158,7 @@ assert.equal(await modal.getByRole('button', { name: 'Open About us', exact: tru
 assert.equal(await modal.getByRole('button', { name: 'Open Summer plans' }).count(), 1, 'the draft that lost its picture is offered');
 assert.match(
   await modal.getByTestId('post-import-addresses-done').innerText(),
-  /^3 keep working, 1 opens the starter’s page, 3 unverified, .*Added 7 redirects for those that moved and those unverified\.$/
+  /^3 keep working, 1 opens the theme’s page, 3 unverified, .*Added 7 redirects for those that moved and those unverified\.$/
 );
 assert.equal(await modal.getByRole('button', { name: 'Review redirects' }).count(), 1);
 // The conversations left on the old site, each with where it is there, in Copy list too (#6284).

@@ -76,6 +76,7 @@ const MACRO_TOOLS: ToolName[] = [
   'manage_redirects',
   'upsert_managed_component',
   'upsert_collection_entry',
+  'edit_entry_text',
   'reorder_collection_entries',
   'update_collection_term',
   'define_collection',

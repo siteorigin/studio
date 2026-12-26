@@ -12,7 +12,7 @@ import { rebuildRefusal } from '@engine/theme-rebuild';
 import { turnModelTexts } from '@shared/turn-model';
 import type { GraphNode, ProjectState } from '@shared/types';
 import { modelInfo } from './models';
-import { type Authority, liveEntry, liveLayout, requestAuthority, selectionGroupProblem } from './scope';
+import { type Authority, asksForNewPage, liveEntry, liveLayout, requestAuthority, selectionGroupProblem } from './scope';
 import { seoArchive } from './seo-view-context';
 import { teacherFor } from './teacher';
 import { designReferenceScale } from './theme-design-reference';
@@ -347,6 +347,8 @@ async function prepareLocalScope(attempt: RunAttempt) {
     ) &&
     /\b(?:palette|brand|accent)\b/i.test(words) &&
     /\bcolou?rs?\b|#[\da-f]{6}\b/i.test(words);
+  // Whether the author has already let this run reach the whole site.
+  let allowed = false;
   if (palette && (authority.kind === 'page' || authority.kind === 'site')) {
     if (authority.kind === 'page') {
       await askUser(attempt, 'Changing the theme palette affects the whole site. Allow this change beyond the current page?', [], true);
@@ -355,11 +357,22 @@ async function prepareLocalScope(attempt: RunAttempt) {
         await finish(attempt, 'no-changes', 'The palette is unchanged. Changing it requires access to the whole site.');
         return false;
       }
+      allowed = true;
     }
     attempt.requested.add('brand');
     attempt.localBrandColor = preservedPaletteBrand(words);
     // The narrow form has no request_tools menu. Keep preview checks available.
     if (attempt.localBrandColor) attempt.requested.add('checks');
+  }
+  // No tool of a page's own makes another page: without this the model looks for one until it is stopped.
+  if (authority.kind === 'page' && !allowed && !contentModeOn(session.state) && asksForNewPage(words)) {
+    const here = Object.hasOwn(session.state.pages, authority.pageId) ? session.state.pages[authority.pageId].title : '';
+    await askUser(attempt, `Creating a page needs access beyond ${here ? `the “${here}” page` : 'this page'}. Allow it?`, [], true);
+    if (attempt.work.aborted) return true;
+    if (attempt.authority.kind !== 'site') {
+      await finish(attempt, 'no-changes', 'No page was created. Add one yourself in Pages, or choose Whole site and ask again.');
+      return false;
+    }
   }
   if (
     authority.kind === 'selection' &&

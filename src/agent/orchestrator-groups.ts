@@ -215,6 +215,8 @@ function firstSections(attempt: RunAttempt) {
 export function wordsOpen(attempt: RunAttempt, g: ToolGroup): boolean {
   const { teacher, groupAsked } = attempt;
   if (g === 'page_manage' && attempt.removalTarget) return true;
+  // Its own list tool, or a small model restyles and blanks the items it was asked to take out.
+  if (g === 'selection_fields' && groupAsked[g] && attempt.ad.onDevice && !teacher) return true;
   // Keep the local editing menu small until there is a change to check.
   // Then offer requested checks without spending a turn on request_tools.
   if (g === 'checks' && attempt.mutated && attempt.ad.onDevice && !teacher) return groupAsked.checks;
@@ -234,7 +236,7 @@ export function branchOpen(attempt: RunAttempt, g: ToolGroup): boolean {
 
 /**
  * The group a whole-site request's editor view is directly about, open from its first step whatever its words
- * (#5496): the SEO view's search settings, the open post's entries and the open collection layout's layouts. Read
+ * (#5496): the search settings of the SEO view and of a collection's index, the open post's entries and the open collection layout's layouts. Read
  * against the run's reach now, so a run the author lets reach the whole site part way through opens it then.
  */
 export function viewOpen(attempt: RunAttempt, g: ToolGroup): boolean {
@@ -243,7 +245,7 @@ export function viewOpen(attempt: RunAttempt, g: ToolGroup): boolean {
   if (attempt.authority.kind !== 'site') return false;
   switch (g) {
     case 'seo':
-      return !!userMsg.context?.seo;
+      return !!userMsg.context?.seo || !!userMsg.context?.listing;
     case 'collection_entries':
       return !!userMsg.context?.post;
     case 'collection_layouts':

@@ -1677,7 +1677,7 @@ const starterDetails = (state: ProjectState): SampleDetail[] => {
     out.push({
       kind: c.kind,
       value,
-      label: c.kind === 'email' ? 'Starter email address' : 'Starter phone number',
+      label: c.kind === 'email' ? 'Theme email address' : 'Theme phone number',
       key,
       starter: true
     });

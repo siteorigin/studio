@@ -206,7 +206,9 @@ function readRequest(attempt: RunAttempt) {
     section_details: false,
     page_options: false,
     ask_author: false,
-    selection_fields: false,
+    // Taking an item out of a list, or moving one, needs the list's own tool: with only styles offered, a small model
+    // restyles or blanks the items instead.
+    selection_fields: /\b(?:remove|delete|drop|take out|reorder|rearrange)\b/i.test(attempt.gateText),
     structure:
       /\b(?:move|reorder|delete|remove|duplicate|wrap|unwrap|insert)\b[^.!?]*\b(?:sections?|elements?|containers?|layers?)\b/i.test(
         attempt.gateText

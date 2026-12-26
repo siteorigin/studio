@@ -77,6 +77,7 @@ import {
   UPSERT_ENTRY_BRIEF,
   UPSERT_ENTRY_DESCRIPTION
 } from './collection-tools';
+import { EDIT_ENTRY_TEXT_BRIEF, EDIT_ENTRY_TEXT_DESCRIPTION } from './entry-text';
 import { MANAGED_COMPONENT_BRIEF, MANAGED_COMPONENT_DESCRIPTION } from './managed-component';
 import { SELECTION_BRIEFS, SELECTION_DESCRIPTIONS } from './selection';
 import { DEFINITION_BRIEFS, DEFINITION_DESCRIPTIONS } from './definition';
@@ -194,6 +195,7 @@ export const DESCRIPTIONS: Record<ToolName, string> = {
   list_collection_entries: LIST_ENTRIES_DESCRIPTION,
   read_collection_entry: READ_ENTRY_DESCRIPTION,
   upsert_collection_entry: UPSERT_ENTRY_DESCRIPTION,
+  edit_entry_text: EDIT_ENTRY_TEXT_DESCRIPTION,
   reorder_collection_entries: REORDER_ENTRIES_DESCRIPTION,
   update_collection_term: UPDATE_TERM_DESCRIPTION,
   define_collection: DEFINE_COLLECTION_DESCRIPTION,
@@ -320,6 +322,7 @@ export const BRIEFS: Partial<Record<ToolName, string>> = {
   list_collection_entries: LIST_ENTRIES_BRIEF,
   read_collection_entry: READ_ENTRY_BRIEF,
   upsert_collection_entry: UPSERT_ENTRY_BRIEF,
+  edit_entry_text: EDIT_ENTRY_TEXT_BRIEF,
   reorder_collection_entries: REORDER_ENTRIES_BRIEF,
   update_collection_term: UPDATE_TERM_BRIEF,
   define_collection: DEFINE_COLLECTION_BRIEF,

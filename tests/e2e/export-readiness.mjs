@@ -149,9 +149,9 @@ await kept.locator('.export-note-line', { hasText: 'No public site URL is set' }
 const inView = await kept.locator('.export-note-line:visible').allInnerTexts();
 assert.deepEqual(
   inView.map(
-    (line) => line.match(/^It has the starter’s sample contact details|^The contact form on Lookbook|^No public site URL is set/)?.[0]
+    (line) => line.match(/^It has the theme’s sample contact details|^The contact form on Lookbook|^No public site URL is set/)?.[0]
   ),
-  ['It has the starter’s sample contact details', 'The contact form on Lookbook', 'No public site URL is set'],
+  ['It has the theme’s sample contact details', 'The contact form on Lookbook', 'No public site URL is set'],
   `what leads to a fix, and not the notes with nothing to fix: ${inView.join(' | ')}`
 );
 await kept.locator('.export-note-line', { hasText: 'No public site URL is set' }).getByRole('button', { name: 'Go to Public URL' }).click();

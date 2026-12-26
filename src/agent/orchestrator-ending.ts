@@ -1,4 +1,5 @@
 /** How an attempt ends: kept, undone, handed to a stronger model or stopped at a limit, and the result its turn is given. */
+import { manualRoute } from './device-recovery';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { emptyShopifyChoices } from '@engine/shopify-bindings';
@@ -773,8 +774,7 @@ export async function stopAtLimit(attempt: RunAttempt, what: string, error: stri
     let summary = `Stopped after ${what} without making any changes.`;
     if (attempt.stepped || attempt.restored) summary = `Stopped after ${what}.`;
     else if (attempt.ad.onDevice && error === 'repeated project read')
-      summary =
-        'The assistant kept checking the same content without making any changes. Select the text or item in Layers and ask for one change.';
+      summary = `The assistant kept checking the same content without making any changes. ${manualRoute(attempt.ctx) ?? 'Select the text or item in Layers and ask for one change.'}`;
     else if (error === 'invalid clarification')
       summary =
         'The assistant couldn’t ask for clarification. Nothing changed. Select the item you want to edit and describe one change at a time.';

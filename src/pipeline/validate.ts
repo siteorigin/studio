@@ -1,6 +1,6 @@
 import type { ExportNote } from '@shared/api';
 import { SCREEN_SIZES, type ScreenSize } from '@shared/responsive-scopes';
-import { sizesText } from '@shared/layers';
+import { neverOnPage, sizesText } from '@shared/layers';
 import { clickActionConflict, clickActionProblem, workingClickAction } from '@shared/button-actions';
 import { runsOnNode } from '@shared/deploy-target';
 import { collectionProtected, pageProtected, protectedDocuments, routeProtectionApplies } from '@shared/route-protection';
@@ -1680,6 +1680,9 @@ function treeDiagnostics(state: ProjectState, { owner, tree, label }: CheckedTre
     const def = n.kind === 'instance' ? state.components[n.definitionId] : undefined;
     if (inTheme || n.kind !== 'instance' || !def || !isFormDefinition(def) || def.kind !== 'code') continue;
     const props = Object.fromEntries(Object.entries(def.properties).map(([k, sch]) => [k, k in n.props ? n.props[k] : sch.default]));
+    // No visitor meets a form hidden at every size, so it asks nothing of the author until it shows. In a design, a
+    // placement can show what the design hides.
+    if (owner.kind !== 'component' && neverOnPage(state, tree, n.id)) continue;
     const unconnected = formConnectionDiagnostic(state, owner, label, n);
     if (unconnected) out.push(unconnected);
     const siteKey = turnstileKeyDiagnostic(state, owner, label, n);
@@ -2646,6 +2649,7 @@ function websiteFormFindings(
   const site: FormSite = pagesForms ? { ...live.site, pagesForms: true } : live.site;
   return websiteTrees(live).flatMap(({ owner, tree, label }) =>
     Object.values(tree?.nodes ?? {}).flatMap((n) => {
+      if (n.kind === 'instance' && neverOnPage(live, tree, n.id)) return [];
       const subject = formNoun(n.kind === 'instance' ? live.components[n.definitionId] : undefined);
       return [formConnectionDiagnostic(live, owner, label, n, site, newsletters), turnstileKeyDiagnostic(live, owner, label, n)]
         .filter((d) => !!d)

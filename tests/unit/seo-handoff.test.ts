@@ -1,6 +1,7 @@
 // Fix with AI (#599) and Write or Improve with AI (#3109): a Search & AI readiness finding, a Project health warning, or
 // a page's or entry's search title or description, open the AI chat with the request in the message box and the scope it needs: the page it is about, or the
 // whole site. Nothing is sent, and a message already being written is never replaced.
+import type { EditOperation } from '@shared/ops';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ElementRef, ProjectState } from '@shared/types';
 import type { ChatEditScope, ChatMode, ProjectSnapshot } from '@shared/api';
@@ -274,6 +275,7 @@ describe('the request for a finding', () => {
       mode: 'edit',
       scope: 'site',
       hostOnly: true,
+      archive: { collectionId: 'posts' },
       text: `Write a meta description of 50 to 160 characters for the “${name}” index`
     });
     // The index showing the site's description, as the starter's Home does, asks for one of its own (#4212); a post
@@ -343,6 +345,7 @@ describe('the request for a finding', () => {
       mode: 'edit',
       scope: 'site',
       hostOnly: true,
+      archive: { collectionId: 'posts', term: { taxonomy: 'tags', id: 'spring' } },
       text: `Give the archive page of the “Spring” tag of “${name}” at /blog/tag/spring/ a search title of its own that no other page shares, keeping its name and address`
     });
     expect(same[1].explanation).toContain('choose the archive at /blog/tag/spring/ in its list');
@@ -616,6 +619,45 @@ describe('opening the chat with the request', () => {
     expect([s.pageId, s.selection, s.modal, s.chatMode, s.aiOpen, s.rightTab]).toEqual([home, headerRef, null, 'edit', true, 'inspect']);
     expect(s.chatContextEnabled).toEqual({ page: true, scope: 'site' });
     expect(s.chatDrafts).toEqual({ c_1: toSite.text });
+  });
+
+  it('shows the index a request is about, so the request is sent with it', async () => {
+    const state = applyOperations(base, [
+      { type: 'collection.create', collectionId: 'posts' },
+      { type: 'entry.create', collectionId: 'posts', entryId: 'en_spring', title: 'Spring', publishedAt: '2027-03-02', draft: false }
+    ]).state;
+    store.setState({ snapshot: { state, revision: 1, workspaceKey: 'opening#1' } as unknown as ProjectSnapshot });
+    const request = archiveHandoff(state, 'posts', undefined)!;
+    expect(await actions.openSeoChat(request)).toBe(true);
+    const s = store.getState() as EditorState & { leftTab: string; workspace: string; seoSubject: unknown };
+    expect([s.leftTab, s.seoSubject]).toEqual(['seo', { kind: 'archive', collectionId: 'posts' }]);
+    expect(s.workspace).toBe('seo');
+    expect(s.chatDrafts).toEqual({ c_1: request.mode === 'edit' && request.text });
+    expect(s.chatContextEnabled.scope).toBe('site');
+  });
+
+  it('shows the archive of a term, and says so when it is gone', async () => {
+    const state = applyOperations(base, [
+      { type: 'collection.create', collectionId: 'posts' },
+      { type: 'collection.createTerm', collectionId: 'posts', taxonomyId: 'categories', label: 'Kiln', termId: 'kiln' },
+      {
+        type: 'entry.create',
+        collectionId: 'posts',
+        entryId: 'en_spring',
+        title: 'Spring',
+        publishedAt: '2027-03-02',
+        draft: false,
+        terms: { categories: ['kiln'] }
+      }
+    ] as EditOperation[]).state;
+    store.setState({ snapshot: { state, revision: 1, workspaceKey: 'opening#1' } as unknown as ProjectSnapshot });
+    const request = archiveHandoff(state, 'posts', { taxonomy: 'categories', id: 'kiln' })!;
+    expect(await actions.openSeoChat(request)).toBe(true);
+    const s = store.getState() as EditorState & { seoSubject: unknown };
+    expect(s.seoSubject).toEqual({ kind: 'archive', collectionId: 'posts', term: { taxonomy: 'categories', id: 'kiln' } });
+    store.setState({ snapshot: { state: base, revision: 2, workspaceKey: 'opening#1' } as unknown as ProjectSnapshot, chatDrafts: {} });
+    expect(await actions.openSeoChat(request)).toBe(false);
+    expect(store.getState().chatDrafts).toEqual({});
   });
 
   it('leaves a component edited everywhere for its page, so the request is not about the component', async () => {

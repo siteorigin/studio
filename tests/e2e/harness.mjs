@@ -298,7 +298,7 @@ export async function chooseExistingSite(list, name) {
 
 /** Open the advisory checks in Publish or Export files. */
 export async function openPublishChecks(dialog) {
-  const toggle = dialog.getByTestId('publish-checks').getByRole('button', { name: /^(Before you publish|Worth checking on your website)/ });
+  const toggle = dialog.getByTestId('publish-checks').getByRole('button', { name: /^Website checks/ });
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
 }

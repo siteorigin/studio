@@ -112,16 +112,6 @@ await shot('rest', '.modal [data-testid="export-pages"]');
 // contact details are listed in it outright.
 await openPublishChecks(modal);
 await shot('checks-open', '.modal #publish-checks-body [data-testid="export-sample-email"]', BOTH, { reveal: true });
-// One of them opened to show where it appears.
-await modal
-  .getByTestId('export-sample-email')
-  .getByRole('button', { name: /places? on/ })
-  .click();
-await shot('samples-where', '.modal [data-testid="export-sample-email"] li', LIGHT);
-await modal
-  .getByTestId('export-sample-email')
-  .getByRole('button', { name: /places? on/ })
-  .click();
 await win.locator('.modal-body').evaluate((el) => (el.scrollTop = 0));
 await modal.getByRole('radio', { name: 'ZIP file', exact: true }).click();
 await shot('format-zip', '.modal [role="radio"][aria-checked="true"]:has-text("ZIP file")', LIGHT);
@@ -403,8 +393,11 @@ await pause(300);
 // ---- Every sample detail kept on purpose: the review settles to one line ----
 await openDialog();
 await openPublishChecks(modal);
-for (let left = await modal.getByRole('button', { name: 'Keep it' }).count(); left > 0; left--) {
-  await modal.getByRole('button', { name: 'Keep it' }).first().click();
+for (let left = await modal.getByRole('button', { name: /^Keep / }).count(); left > 0; left--) {
+  await modal
+    .getByRole('button', { name: /^Keep / })
+    .first()
+    .click();
   await pause(200);
 }
 await modal.getByTestId('export-samples-kept').waitFor();

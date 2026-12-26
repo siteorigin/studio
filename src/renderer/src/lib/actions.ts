@@ -2643,6 +2643,9 @@ export async function openSeoChat(h: SeoHandoff, saved = false): Promise<boolean
   }
   const now = getState();
   const st = now.snapshot!.state;
+  const archive = h.mode === 'edit' && h.scope === 'site' && h.archive ? { kind: 'archive' as const, ...h.archive } : null;
+  // Removed while the conversation opened.
+  if (archive && !seoDocument(st, archive)) return (toast('That archive is no longer on the site.', 'info'), false);
   if (h.mode === 'edit' && h.scope === 'entry') {
     // Removed while the conversation opened.
     if (!postAt(st, h)) return (toast('That entry is no longer on the site.', 'info'), false);
@@ -2662,6 +2665,8 @@ export async function openSeoChat(h: SeoHandoff, saved = false): Promise<boolean
     // SEO view about the post or document it shows (#700): the page goes back on screen.
     selectPage(keepPagesValid(st, now.definitionMode?.returnPageId ?? now.pageId, null).pageId ?? st.site.homePageId, null);
   }
+  // An index or a term's archive is no page of the canvas: the SEO view shows it, and the request is sent with it.
+  if (archive && seoViewOffered(getState())) setState({ leftTab: 'seo', seoSubject: archive });
   const after = getState();
   // An entry is the one thing its request is about: no reach to choose.
   const scope = h.mode === 'edit' && h.scope !== 'entry' ? { chatContextEnabled: { page: true, scope: h.scope } } : {};

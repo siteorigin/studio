@@ -60,8 +60,9 @@ function collectionPageGlance(state: ProjectState, collectionId: string) {
     collectionId,
     name: settings.name,
     route: settings.route,
+    ...(typeof settings.description === 'string' && settings.description ? { searchDescription: settings.description } : {}),
     custom: !!settings.archiveTemplate,
-    note: 'The author is previewing this collection’s index in Pages. It lists published entries. The index settings control this listing and the entry layout controls individual entries. Do not create a duplicate page.'
+    note: 'The author is previewing this collection’s index in Pages. It lists published entries. update_archive_seo writes its search title and description. The index settings control this listing and the entry layout controls individual entries. Do not create a duplicate page.'
   };
 }
 

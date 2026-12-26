@@ -86,10 +86,11 @@ import {
   type RichText
 } from '@shared/richtext';
 import { sha256Hex } from '@shared/sha256';
+import { textLength } from '@shared/entry-fields';
 import { libraryAlt } from '@shared/asset-alt';
 import { MAX_CAPTION, MAX_ENTRY_BLOCKS, MAX_ENTRY_CHARS, normalizeLink, normalizeRichText } from '@engine/values';
 import { MAX_AUDIO_URL } from '@shared/audio';
-import { fieldError, type FieldIssue } from './macros';
+import { fieldError, type EntryTextRead, type FieldIssue, type MacroMemory } from './macros';
 import type { JsonSchema } from './propschema';
 import type { ToolHost, ToolOutcome } from './tools';
 import { applyFailure, toolError } from './result';
@@ -239,7 +240,10 @@ export const UPSERT_ENTRY_ARGS = z
     title: z.string().min(1).max(200).optional().describe('Required for a new entry.'),
     publishedAt: z.string().max(10).optional().describe('YYYY-MM-DD.'),
     updatedAt: z.string().max(10).optional().describe('When it was last revised, YYYY-MM-DD. "" removes it.'),
-    draft: z.boolean().optional().describe('false publishes it: at once, or at publishAt when that is still ahead.'),
+    draft: z
+      .boolean()
+      .optional()
+      .describe('false takes it out of drafts: it goes on the website with the next publish, or the first after publishAt.'),
     publishAt: z
       .string()
       .max(40)
@@ -691,7 +695,7 @@ export function textPart(text: string, offset: number, room: number): { start: n
 }
 
 /** JSON with object keys in order, so a block stored with its keys in another order hashes the same. */
-const sortedJson = (v: unknown): string =>
+export const sortedJson = (v: unknown): string =>
   JSON.stringify(v, (_k, x) =>
     x && typeof x === 'object' && !Array.isArray(x)
       ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
@@ -780,6 +784,29 @@ function entrySeo(entry: EntryDoc): Record<string, unknown> {
   });
 }
 
+/** What has been read of an entry's text with this part of it. Only a block read to its end can be changed by number. */
+function textRead(
+  macros: MacroMemory,
+  collectionId: string,
+  entryId: string,
+  body: RichText,
+  part: { start: number; end: number; blocks: BlockRow[] }
+): EntryTextRead {
+  const whole = sortedJson(body);
+  const before = [macros.entryReadNew, macros.entryRead].find(
+    (r) => r?.collectionId === collectionId && r.entryId === entryId && r.body === whole
+  );
+  const blocks = before ? [...before.blocks] : [];
+  let partial = before?.partial;
+  for (const { block, start, end } of part.blocks) {
+    const begun = part.start <= start || (partial?.block === block && partial.to >= part.start);
+    if (!begun) continue;
+    if (part.end >= end) blocks[block] = sortedJson(body[block]);
+    else partial = { block, to: part.end };
+  }
+  return { collectionId, entryId, body: whole, blocks, ...(partial ? { partial } : {}) };
+}
+
 export function runReadEntry(args: ReadEntryArgs, host: ToolHost): ToolOutcome {
   const outside = outsidePost(host, args.collectionId, args.entryId);
   if (outside) return fieldError([outside], 'Nothing was read.');
@@ -859,6 +886,7 @@ export function runReadEntry(args: ReadEntryArgs, host: ToolHost): ToolOutcome {
   }
   const body = Array.isArray(entry.body) ? entry.body : [];
   const part = bodyPart(body, state.pages, collection.settings.id, entry.id, args.offset ?? 0);
+  if (host.macros) host.macros.entryReadNew = textRead(host.macros, collection.settings.id, entry.id, body, part);
   return {
     ok: true,
     content: {
@@ -876,6 +904,8 @@ export function runReadEntry(args: ReadEntryArgs, host: ToolHost): ToolOutcome {
             ...(entryByline(state, entry) ? { byline: entryByline(state, entry) } : {}),
             ...(Array.isArray(entry.authors) && entry.authors.length ? { authors: creditsRead(entry.authors) } : {}),
             draft: entry.draft !== false,
+            // Out of drafts is not live: only the author's next publish puts it, or a change to it, on the website.
+            ...websiteNote(entry),
             // When it goes on the website (#5504), and whether it is still waiting for that.
             ...(entry.publishAt ? { publishAt: entry.publishAt, ...(isScheduledEntry(entry) ? { scheduled: true } : {}) } : {}),
             ...(entry.excerpt ? { excerpt: entry.excerpt } : {}),
@@ -921,7 +951,7 @@ export function runReadEntry(args: ReadEntryArgs, host: ToolHost): ToolOutcome {
  * retyped with other quotes, text around it or a block marker is still caught. A read escapes the brackets of literal
  * text, so its own words never match.
  */
-function pictureIn(text: string): string | null {
+export function pictureIn(text: string): string | null {
   const open = text.indexOf('![');
   const m = open < 0 ? null : /\]\(\s*<?\s*asset:([^\s)"'>]*)/.exec(text.slice(open + 2));
   return m ? m[1] : null;
@@ -939,7 +969,7 @@ const NEW_PICTURE = /^!\[((?:\\.|[^\\[\]\r\n])*)\]\(asset:([^\s()"'<>]+)(?: "((?
  * place adds that image (#1960). Any other picture line is refused: one altered would otherwise lose its change (a
  * picture's words are the author's to change), or be written as text in the picture's place.
  */
-function bodyValue(lines: string[], current: RichText, state: ProjectState, issues: FieldIssue[]): Array<string | RichBlock> {
+export function bodyValue(lines: string[], current: RichText, state: ProjectState, issues: FieldIssue[]): Array<string | RichBlock> {
   const pictures = current.filter(isImageBlock);
   // Each picture as a read wrote it: the same image placed twice, with its own caption, is told apart by its line.
   const read = pictures.map(pictureLine);
@@ -1006,7 +1036,7 @@ function bodyValue(lines: string[], current: RichText, state: ProjectState, issu
  * store it. Null, with the problem said, when the Markdown is not one prose block, or when storing it would also change
  * a neighbour (a list sent between two lists joins them into one).
  */
-function blockEditValue(
+export function blockEditValue(
   edit: NonNullable<UpsertEntryArgs['blockEdit']>,
   body: RichText,
   state: ProjectState,
@@ -1418,6 +1448,22 @@ function pictureNow(
   return b && isImageBlock(b) ? { block, hash: entryBlockHash(collectionId, entryId, block, b), text: pictureLine(b) } : undefined;
 }
 
+/** Where an entry out of drafts stands: nothing here puts it on the website, and one with a time to go waits for it. */
+const websiteNote = (entry: EntryDoc | undefined) =>
+  !entry || entry.draft !== false
+    ? {}
+    : {
+        website: isScheduledEntry(entry)
+          ? 'Scheduled: this version goes on the website with the first publish after its publishAt.'
+          : 'This version goes on the website with the next publish.'
+      };
+
+/** The length of an entry's text as it is stored now, counted as the writer counts it. */
+function savedWords(state: ProjectState, collectionId: string, entryId: string): number {
+  const { words, characters } = textLength(state.collections?.[collectionId]?.entries?.[entryId]?.body);
+  return words + characters;
+}
+
 export async function runUpsertEntry(args: UpsertEntryArgs, host: ToolHost, callId: string): Promise<ToolOutcome> {
   // A run limited to one entry changes it and never deletes it, nor says what else there is to delete.
   const pinned = args.action === 'delete' ? (host.entryLimit?.() ?? null) : null;
@@ -1721,7 +1767,13 @@ export async function runUpsertEntry(args: UpsertEntryArgs, host: ToolHost, call
         : {}),
       // The picture as it is now, read back as stored: the others keep the number and hash they were read with.
       ...(bodyPicture ? { block: pictureNow(host, collection.settings.id, entry!.id, bodyPicture.block) } : {}),
-      ...(!entry ? { draft: fields.draft === false ? false : true } : {})
+      ...(!entry ? { draft: fields.draft === false ? false : true } : {}),
+      // Said of every entry out of drafts, so no reply calls a change to it published.
+      ...websiteNote(host.state().collections[collection.settings.id]?.entries[written.entryId ?? entry?.id ?? '']),
+      // Read back as saved: a reply that gives the text's length gives this one.
+      ...(fields.body !== undefined
+        ? { savedWords: savedWords(host.state(), collection.settings.id, written.entryId ?? entry?.id ?? '') }
+        : {})
     }
   };
 }

@@ -1,3 +1,4 @@
+import type { ChatContext } from '@shared/api';
 import type { ToolErrorCode } from '@shared/ops';
 import { safeJson } from './sse';
 
@@ -40,6 +41,18 @@ export function replacementDraft(name: string, args: string): string | undefined
   )
     return;
   return text.trim() || undefined;
+}
+
+/**
+ * What the author can do by hand when a request ends with nothing changed, for what the editor had open when it was
+ * sent: Layers and Inspector hold a page's own elements, and nothing of an entry, a listing or a search setting.
+ */
+export function manualRoute(ctx: Pick<ChatContext, 'post' | 'seo' | 'listing' | 'template'> | null | undefined): string | null {
+  if (ctx?.post) return 'Ask for one paragraph or one detail at a time, or edit the entry yourself in Content.';
+  if (ctx?.seo) return 'Ask for one search title or description at a time, or type it yourself in the SEO view.';
+  if (ctx?.listing) return 'Ask for one change to this index at a time, or set its title and description yourself in the SEO view.';
+  if (ctx?.template) return 'Select one part of the layout and ask for one change, or change it yourself in Inspector.';
+  return null;
 }
 
 /** Give a next action that fits the refused step. Never echo provider or tool arguments. */

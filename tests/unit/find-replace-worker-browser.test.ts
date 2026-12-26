@@ -261,7 +261,11 @@ describe.skipIf(!browserInstalled)('Find and replace searching in the project wo
     await open(site(), undefined, 'hello@example.com', undefined, 'contacts');
     await page.keyboard.press('Escape');
     await expect.poll(modal).toEqual({ kind: 'health', section: 'contacts' });
+    // With details still to review, the Publish dialog opens at them (#7065); with none, at the tab alone.
     await open(site(), undefined, 'hello@example.com', undefined, 'files');
+    await page.keyboard.press('Escape');
+    await expect.poll(modal).toEqual({ kind: 'export', tab: 'files', focus: 'samples' });
+    await open(createStarterState('blank', 'Studio', false), undefined, 'hello@example.com', undefined, 'files');
     await page.keyboard.press('Escape');
     await expect.poll(modal).toEqual({ kind: 'export', tab: 'files' });
     await open(site());

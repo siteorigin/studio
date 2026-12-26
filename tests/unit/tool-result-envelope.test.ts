@@ -238,7 +238,7 @@ function project(): { state: ProjectState; note: string; design: string } {
 }
 
 /** Where a tool is offered: the whole site, a question, a selection on Home, a component's design edited everywhere, or the blog's entry layout. */
-type Where = 'stack' | 'site' | 'ask' | 'hero' | 'grid' | 'table' | 'design' | 'layout';
+type Where = 'stack' | 'site' | 'ask' | 'hero' | 'grid' | 'table' | 'design' | 'layout' | 'entry';
 
 /** The project's IDs a case's calls name: a design branch's conversation too, once `prepare` has made one. */
 type CaseIds = { note: string; design: string; variation?: string };
@@ -658,6 +658,12 @@ const CASES = {
     ok: () => ({ collectionId: 'posts', entryId: 'en_spring', excerpt: 'Twenty makers open their doors.' }),
     fail: () => ({ collectionId: 'posts', entryId: 'en_spring', publishedAt: 'April 1st' }),
     code: 'VALIDATION_FAILED'
+  },
+  edit_entry_text: {
+    where: 'entry',
+    ok: () => ({ action: 'add', text: 'Twenty makers open their doors.' }),
+    fail: () => ({ action: 'replace', block: 90, text: 'No such paragraph.' }),
+    code: 'INVALID_ARGUMENT'
   },
   reorder_collection_entries: {
     where: 'site',
@@ -1756,7 +1762,7 @@ function hostFor(session: ProjectSession, where: Where, design: string): ToolHos
     definitionTarget: () => (where === 'design' ? { definitionId: design } : null),
     selectionLimited: () => !!sel,
     pageLimit: () => null,
-    entryLimit: () => null,
+    entryLimit: () => (where === 'entry' ? { collectionId: 'posts', entryId: 'en_spring', label: 'the open post' } : null),
     layoutLimit: () => (where === 'layout' ? { owner: { kind: 'template', id: 'posts' }, label: 'the Posts layout' } : null),
     siteWide: () => where === 'site'
   };

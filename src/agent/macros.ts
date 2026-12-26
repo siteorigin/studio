@@ -199,6 +199,18 @@ export interface PendingLink {
   query?: string;
 }
 
+/** An entry's text as the model has read it, a part at a time. */
+export interface EntryTextRead {
+  collectionId: string;
+  entryId: string;
+  /** The whole text then, so a change made since by anyone is told apart. */
+  body: string;
+  /** Each block read to its end, by number. */
+  blocks: Array<string | undefined>;
+  /** The block the last part stopped inside, and how far it got. */
+  partial?: { block: number; to: number };
+}
+
 /** What the macro tools remember during one run. */
 export interface MacroMemory {
   /** Per request, protect a button's words when an unsupported text edit targeted its destination. */
@@ -214,6 +226,10 @@ export interface MacroMemory {
   componentDrafts?: Map<string, { args: Record<string, unknown>; target: string | null }>;
   /** IDs created by the local editor during this request, to distinguish a revision from a second creation. */
   createdComponents?: Set<string>;
+  /** What the model has read of an entry's text: a block number names one of these blocks (edit_entry_text). */
+  entryRead?: EntryTextRead;
+  /** A read made by the reply being run: its numbers count from the next reply, once the model has seen them. */
+  entryReadNew?: EntryTextRead;
   /** Finished calls by call ID: a replayed call returns its first result and changes nothing. */
   replay: Map<string, { args: string; result: ToolResult }>;
   /**

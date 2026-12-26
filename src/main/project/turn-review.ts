@@ -11,6 +11,7 @@ import { codeImports } from '@engine/code-imports';
 import { publicUrl } from '@shared/public-url';
 import { isParkedRedirect } from '@shared/redirects';
 import { BRIEF_FILE } from '@shared/brief';
+import { textChange } from '@shared/entry-changes';
 import { HANDOVER_FILE } from '@shared/handover-note';
 import { isNotFoundTextKey } from '@shared/visitor-text';
 import { TASKS_FILE } from '@shared/tasks';
@@ -434,6 +435,10 @@ export function docChanges(
       'Component code'
     );
   const collection = collectionPathOf(path);
+  if (collection?.entryId && a && b) {
+    const changed = entryChanges(a, b, state.collections?.[collection.collectionId]?.settings.fields);
+    if (changed.length) return changed;
+  }
   if (collection)
     return existence(
       words((b ?? a)?.title) ?? words((b ?? a)?.name) ?? collection.entryId ?? collection.collectionId,
@@ -442,6 +447,42 @@ export function docChanges(
   const source = sourcePathOf(path);
   if (source !== null) return existence(words((b ?? a)?.name) ?? source, 'External source');
   return existence(path, 'File');
+}
+
+const ENTRY_FIELDS: Array<[string, (e: Obj) => unknown]> = [
+  ['Title', (e) => e.title],
+  ['Address', (e) => e.slug],
+  ['Date', (e) => e.publishedAt],
+  ['Last revised', (e) => e.updatedAt],
+  ['Draft', (e) => e.draft !== false],
+  ['Goes on the website', (e) => e.publishAt],
+  ['Excerpt', (e) => e.excerpt],
+  ['Search title', (e) => (isObj(e.seo) ? e.seo.title : undefined)],
+  ['Search description', (e) => (isObj(e.seo) ? e.seo.description : undefined)]
+];
+
+/**
+ * What changed in one entry, field by field, a custom field by the name its collection gives it. Its text is said by its
+ * length and how many parts of it changed: what a rewrite took out shows there, whatever the reply says.
+ */
+function entryChanges(a: Obj, b: Obj, fields: Record<string, { label?: string } | undefined> | undefined): StepChange[] {
+  const owner = words(b.title) ?? words(a.title) ?? 'An entry';
+  const out = ENTRY_FIELDS.map(([name, read]) => valueChange(owner, name, read(a), read(b))).filter((c): c is StepChange => !!c);
+  const text = textChange(a.body, b.body);
+  if (text) out.push({ owner, property: 'Text', change: 'changed', detail: text });
+  const picture = (e: Obj) => [e.featuredImage, e.featuredImageAlt, e.featuredImageDecorative];
+  if (!same(picture(a), picture(b))) out.push({ owner, property: 'Featured image', change: 'changed' });
+  if (!same(a.authors, b.authors)) out.push({ owner, property: 'Byline', change: 'changed' });
+  if (!same(a.terms, b.terms)) out.push({ owner, property: 'Categories and other terms', change: 'changed' });
+  const seo = (e: Obj) => (isObj(e.seo) ? { ...e.seo, title: undefined, description: undefined } : {});
+  if (!same(seo(a), seo(b))) out.push({ owner, property: 'Sharing and search', change: 'changed' });
+  const [p, q] = [a, b].map((e) => (isObj(e.values) ? e.values : {}));
+  for (const key of new Set([...Object.keys(p), ...Object.keys(q)])) {
+    const label = fields && Object.hasOwn(fields, key) ? fields[key]?.label : undefined;
+    const change = valueChange(owner, label || key, p[key], q[key]);
+    if (change) out.push(change);
+  }
+  return out;
 }
 
 /**

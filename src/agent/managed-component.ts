@@ -1662,6 +1662,7 @@ const KEPT_PROPERTY_KEYS = [
   'plainAs',
   'codeForm',
   'copyEditable',
+  'placeholderFrom',
   'sampleDefault',
   'published',
   'maxTopLevel',

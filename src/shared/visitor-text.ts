@@ -186,6 +186,8 @@ export const VISITOR_TEXT_KEYS = [
   'shopLess',
   'shopMore',
   'shopImage',
+  'shopZoomIn',
+  'shopZoomFit',
   'shopApply',
   'shopSortFeatured',
   'shopSortBest',
@@ -917,6 +919,8 @@ export const VISITOR_TEXT_GROUPS: Array<{ label: string; fields: VisitorTextFiel
       { key: 'shopLess', label: 'Decrease quantity', hint: 'The button that lowers the quantity.' },
       { key: 'shopMore', label: 'Increase quantity', hint: 'The button that raises the quantity.' },
       { key: 'shopImage', label: 'Product image', hint: 'The name of each thumbnail in a product gallery.', fills: ['index', 'count'] },
+      { key: 'shopZoomIn', label: 'Zoom in', hint: 'The button that enlarges a product photo opened full size.' },
+      { key: 'shopZoomFit', label: 'Fit to screen', hint: 'The button that shows the whole of an enlarged product photo again.' },
       { key: 'shopApply', label: 'Apply', hint: 'The button that applies a price range.' },
       { key: 'shopSortFeatured', label: 'Featured', hint: 'Sorting by the collection’s own order.' },
       { key: 'shopSortBest', label: 'Best selling', hint: 'Sorting by sales.' },
@@ -1150,6 +1154,8 @@ const EN: VisitorText = {
   shopLess: 'Decrease quantity',
   shopMore: 'Increase quantity',
   shopImage: 'Show image {index} of {count}',
+  shopZoomIn: 'Zoom in',
+  shopZoomFit: 'Fit to screen',
   shopApply: 'Apply',
   shopSortFeatured: 'Featured',
   shopSortBest: 'Best selling',
@@ -1404,6 +1410,8 @@ const AR: VisitorText = {
   shopLess: 'تقليل الكمية',
   shopMore: 'زيادة الكمية',
   shopImage: 'عرض الصورة {index} من {count}',
+  shopZoomIn: 'تكبير',
+  shopZoomFit: 'ملاءمة الشاشة',
   shopApply: 'تطبيق',
   shopSortFeatured: 'مميز',
   shopSortBest: 'الأكثر مبيعًا',
@@ -1656,6 +1664,8 @@ const HE: VisitorText = {
   shopLess: 'הפחתת הכמות',
   shopMore: 'הגדלת הכמות',
   shopImage: 'הצגת תמונה {index} מתוך {count}',
+  shopZoomIn: 'הגדלה',
+  shopZoomFit: 'התאמה למסך',
   shopApply: 'החלה',
   shopSortFeatured: 'מומלצים',
   shopSortBest: 'הנמכרים ביותר',
@@ -1866,3 +1876,19 @@ export const siteVisitorText = (site: Pick<SiteDoc, 'language' | 'visitorText'>)
 /** Whether a value names a piece of visitor text. */
 export const isVisitorTextKey = (key: unknown): key is VisitorTextKey =>
   typeof key === 'string' && (VISITOR_TEXT_KEYS as readonly string[]).includes(key);
+
+/**
+ * Why a property's `placeholderFrom` (StringProp) cannot stand, or null when it can or there is none. `field` is for a
+ * list's or an object's field, or a collection's, which have none.
+ */
+export function placeholderFromProblem(
+  schema: { type?: unknown; format?: unknown; placeholderFrom?: unknown },
+  field = false
+): string | null {
+  if (schema.placeholderFrom === undefined) return null;
+  if (field || schema.type !== 'string' || schema.format !== undefined)
+    return "only a component's own text property can have placeholderFrom, and never a date";
+  return isVisitorTextKey(schema.placeholderFrom)
+    ? null
+    : `placeholderFrom must name a piece of visitor text, such as "formSubmit", not ${JSON.stringify(schema.placeholderFrom)?.slice(0, 40)}`;
+}

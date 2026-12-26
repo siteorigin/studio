@@ -1225,8 +1225,8 @@ function entryFinding(live: ProjectState, collection: Collection, entry: EntryDo
     code: 'SAMPLE_STARTER_ENTRY',
     message: `${collection.settings.name}: ${quoted(entry.title)} ${
       untouched
-        ? `is still a sample ${inSentence(noun)} from the starter`
-        : `still has the starter’s sample content in ${listed(fields.map((f) => f.label))}`
+        ? `is still a sample ${inSentence(noun)} from the theme`
+        : `still has the theme’s sample content in ${listed(fields.map((f) => f.label))}`
     }${unseen ? ', and the website includes its files though it has no page of its own' : ''}. ${
       untouched ? 'Write your own, delete it or move it to drafts' : 'Replace that with your own'
     }, or keep it as it is.`,

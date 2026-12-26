@@ -387,6 +387,16 @@ describe('loading a theme pack release', () => {
     expect(pack.components.find((c) => c.componentId === 'hero.centered')!.properties.posts).toEqual(list);
   });
 
+  it('loads the visitor text a property names for its empty box (#7058)', async () => {
+    const root = tmp();
+    const dir = await release(root, sampled());
+    editSampled(dir, (props) => (props.searchLabel.placeholderFrom = 'formSubmit'));
+    const { pack } = await loadPackDir(dir, user(root));
+    expect(pack.components.find((c) => c.componentId === 'hero.centered')!.properties.searchLabel).toMatchObject({
+      placeholderFrom: 'formSubmit'
+    });
+  });
+
   const refusals: Array<[string, (dir: string) => void | Promise<void>, RegExp]> = [
     ['a manifest that is not JSON', (d) => writeFileSync(join(d, 'pack.json'), '{ "id": '), /pack\.json is not valid JSON/],
     [
@@ -1246,6 +1256,30 @@ describe('loading a theme pack release', () => {
       'clipped pictures declared by a managed design (#3809)',
       (d) => edit(d, (m) => (m.components.find((c) => c.componentId === 'features.bento')!.clippedPictures = ['cardImage'])),
       /only a code component declares clippedPictures/
+    ],
+    [
+      'a placeholder from visitor text the app does not have (#7058)',
+      (d) => editSampled(d, (props) => (props.searchLabel.placeholderFrom = 'formSubmitted')),
+      /the property "searchLabel" is marked wrongly: placeholderFrom must name a piece of visitor text, such as "formSubmit", not "formSubmitted"/
+    ],
+    [
+      'a placeholder from visitor text on a property that is not text (#7058)',
+      (d) => editSampled(d, (props) => (props.sampleIntro.placeholderFrom = 'formSubmit')),
+      /the property "sampleIntro" is marked wrongly: only a component's own text property can have placeholderFrom/
+    ],
+    [
+      'a placeholder from visitor text on a date (#7058)',
+      (d) => editSampled(d, (props) => Object.assign(props.searchLabel, { format: 'date', default: '', placeholderFrom: 'formSubmit' })),
+      /the property "searchLabel" is marked wrongly: only a component's own text property can have placeholderFrom, and never a date/
+    ],
+    [
+      'a placeholder from visitor text on a list’s field (#7058)',
+      (d) =>
+        editSampled(
+          d,
+          (props) => ((props.samplePlans.fields as Record<string, Record<string, unknown>>).name.placeholderFrom = 'formSubmit')
+        ),
+      /the field "name" of "samplePlans" is marked wrongly: only a component's own text property can have placeholderFrom/
     ],
     [
       'a sample-content mark not true (issue #1639)',

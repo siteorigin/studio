@@ -60,7 +60,7 @@ describe('review before publishing (#3763)', () => {
     };
     expect(said(createStarterState('blank', 'Test Studio', false))).toBe('Your home page is still empty.');
     expect(said(createStarterState('business', 'Test Studio', true))).toBe(
-      'The website would still include some of the starter’s placeholders.'
+      'The website would still include some of the theme’s placeholders.'
     );
     expect(visitorsWouldSee([], 0)).toBe('');
   });

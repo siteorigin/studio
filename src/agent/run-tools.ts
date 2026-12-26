@@ -15,6 +15,8 @@ import { BRAND_FOCUSED_DESCRIPTION, brandToolSchema } from './brand';
 import { archiveSeoToolSchema, pageSeoToolSchema, SITE_SEO_FOCUSED_DESCRIPTION, siteSeoToolSchema } from './seo-tools';
 import { hasSources } from './source-tools';
 import { collectionToolSchemas, UPSERT_PINNED_ENTRY_BRIEF, UPSERT_PINNED_ENTRY_DESCRIPTION } from './collection-tools';
+import { FIELDS_ONLY_ENTRY_BRIEF, withoutEntryText } from './entry-text';
+import { collectionHasBody } from '@shared/collections';
 import { runsOnNode } from '@shared/deploy-target';
 import {
   partOperations,
@@ -671,15 +673,27 @@ function runTools(opts: {
   // ask for more. Nothing names another entry, nor creates one.
   if (opts.entry) {
     const pinned = collectionToolSchemas(state, opts.entry);
+    const held = Object.hasOwn(state.collections ?? {}, opts.entry.collectionId) ? state.collections[opts.entry.collectionId] : undefined;
+    const writesText = capabilities.prompt === 'minimal' && collectionHasBody(held?.settings);
     return {
       tools: [
         { name: 'read_collection_entry', ...describe('read_collection_entry'), parameters: pinned.read },
-        {
-          name: 'upsert_collection_entry',
-          description: UPSERT_PINNED_ENTRY_DESCRIPTION,
-          brief: UPSERT_PINNED_ENTRY_BRIEF,
-          parameters: pinned.upsert
-        },
+        // A small model changes the text with a tool of its own, one paragraph at a time and no hash to copy: the whole
+        // body and the block locator, sent to it without their descriptions, led it to replace an article with a paragraph.
+        ...(writesText ? [plainTool('edit_entry_text')] : []),
+        writesText
+          ? {
+              name: 'upsert_collection_entry',
+              description: FIELDS_ONLY_ENTRY_BRIEF,
+              brief: FIELDS_ONLY_ENTRY_BRIEF,
+              parameters: withoutEntryText(pinned.upsert)
+            }
+          : {
+              name: 'upsert_collection_entry',
+              description: UPSERT_PINNED_ENTRY_DESCRIPTION,
+              brief: UPSERT_PINNED_ENTRY_BRIEF,
+              parameters: pinned.upsert
+            },
         // The entry's pictures are library images, named by assetId (#1960).
         plainTool('search_assets'),
         // The site's authors its byline may credit, by authorId (#4332).
@@ -837,7 +851,7 @@ function runTools(opts: {
     // Words in the selection are replaced with the rest of the site's matches left alone, which it may not change.
     return {
       tools: focused
-        ? [...micro, ...mine(true), ...reads, ...assets, ...content]
+        ? [...micro, ...mine(true), ...reads, ...assets, ...content, ...(opts.collectionSchemaRequest ? lists : [])]
         : [...micro, ...mine(false), ...general, ...content, ...lists],
       mode: 'selection',
       focused

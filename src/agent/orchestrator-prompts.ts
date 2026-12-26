@@ -1405,6 +1405,11 @@ function minimalSplit(
           'Use rewrite_page_copy once. Preserve any exact words the author supplies. When drafting, write for the visitor using just the facts the author gave. The old text identifies fields to replace.'
         ]
       : []),
+    ...(offered('edit_entry_text')
+      ? [
+          'Read the entry, then change its article text with edit_entry_text. For one paragraph use replace with its block number (block 0 is the opening) and only its new words. Use write only for an empty text or a rewrite of all of it. Give savedWords from the result as the length, never your own count.'
+        ]
+      : []),
     ...(!ask && projectHasLocks(state)
       ? ['Content marked locked: true, and everything in it, cannot be changed: leave it, and say the author can unlock it in the editor.']
       : []),
