@@ -290,6 +290,28 @@ try {
   assert.deepEqual(text, { heading: before.props.heading });
   const [field] = Object.keys(text);
   assert.deepEqual(target.owner, { kind: 'page', id: home.id });
+  step('inspect the open phone menu without leaving the page changed');
+  const controls = async (openDisclosure) =>
+    (
+      await ok('studio_read', {
+        operation: 'inspect_outline',
+        input: { pageId: home.id, viewport: 'phone', group: 'controls', openDisclosure }
+      })
+    ).body.items;
+  const menu = (await controls()).find((item) => item.role === 'disclosure' && item.name === 'Menu');
+  assert.equal(menu?.expanded, false);
+  assert.equal((await controls(menu.name)).find((item) => item.name === menu.name)?.expanded, true);
+  const opened = await ok('studio_look', { pageId: home.id, widths: [390], height: 480, openDisclosure: menu.name });
+  assert.equal(opened.images.length, 1);
+  assert.equal(opened.body.views[0].measured, undefined);
+  assert.ok(opened.body.notChecked.includes('layout measurements'));
+  save('menu.jpg', opened.images[0]);
+  assert.deepEqual(
+    (await controls()).find((item) => item.name === menu.name),
+    menu
+  );
+  assert.equal((await ok('studio_context')).body.revision, selection.revision);
+
   const typo = await ok('studio_find', { query: 'fix a typo in the selected heading', effect: 'edit' });
   assert.ok(typo.body.found.slice(0, 3).some((e) => e.id === 'set_text'));
   console.log('Selected heading', JSON.stringify(target));

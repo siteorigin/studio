@@ -82,7 +82,13 @@ it('rejects unavailable outlines, widths and unrecognised input without pretendi
 
 it('finds the same camera for plain, annotated and layout views', async () => {
   const { r } = await camera();
-  for (const query of ['take a screenshot of one card', 'wireframe', 'crop a rectangle', 'numbered picture']) {
+  for (const query of [
+    'take a screenshot of one card',
+    'wireframe',
+    'crop a rectangle',
+    'numbered picture',
+    'screenshot of the open phone menu'
+  ]) {
     const result = await r.call('studio_find', { query, limit: 3 });
     expect(
       (result.body.found as { id: string }[]).map((entry) => entry.id),
@@ -96,6 +102,8 @@ it('refuses conflicting, invalid and stale crops before opening a mounted previe
   const mount = vi.spyOn(r.studio, 'preparePage');
   const area = { x: 0, y: 1, width: 4, height: 2 };
   for (const input of [
+    { openDisclosure: ' ' },
+    { openDisclosure: 'Menu', measure: true },
     { area, target },
     { area, from: 0 },
     { target, height: 'full' },

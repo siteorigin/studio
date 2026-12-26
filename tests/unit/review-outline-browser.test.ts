@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { readOutline, type OutlineRequest } from '../../src/main/review-outline';
+import { openDisclosure, readOutline, verifyDisclosure, type OutlineRequest } from '../../src/main/review-outline';
 import type { CdpPage } from '../../src/main/review-shot';
 import { bridge } from './bridge-script';
 
@@ -34,7 +34,8 @@ describe.skipIf(!existsSync(chromium.executablePath()))('the visitor’s reading
         <label>First name <input name="first" value="PRIVATE" required></label>
         <input aria-label="Password" type="password" value="PRIVATE">
         <button disabled></button>
-        <details><summary>More</summary><h2>Behind the disclosure</h2></details>
+        <details><summary onclick="document.body.innerHTML='Clicked'">More</summary><h2>Behind the disclosure</h2></details>
+        <details><summary>Again</summary></details><details><summary>Again</summary></details>
         <img alt="Clay" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">
         <iframe srcdoc="<h1>PRIVATE</h1>" title="Embedded"></iframe>
         </main><footer><h2>Visit</h2></footer><script>window.__siteoriginPreview={key:'preview',mounted:true}</script>`
@@ -43,6 +44,10 @@ describe.skipIf(!existsSync(chromium.executablePath()))('the visitor’s reading
       await page.goto(url);
       await page.addScriptTag({ content: bridge, type: 'module' });
       const session = await page.context().newCDPSession(page);
+      if (request.openDisclosure) {
+        await openDisclosure(session as unknown as CdpPage, request.openDisclosure);
+        await verifyDisclosure(session as unknown as CdpPage, request.openDisclosure);
+      }
       return await readOutline(session as unknown as CdpPage, url, width, 900, { offset: 0, limit: 25, ...request });
     } finally {
       await page.close();
@@ -81,5 +86,16 @@ describe.skipIf(!existsSync(chromium.executablePath()))('the visitor’s reading
     const desktop = await read({ group: 'links' }, 1280);
     expect(desktop.total).toBe(5);
     expect(desktop.items[0].name).toBe('Wide navigation');
+  });
+
+  it('opens one disclosure without clicking, rejects duplicate names and leaves buttons alone', async () => {
+    const { items } = await read({ openDisclosure: 'More' });
+    expect(items.find((i) => i.role === 'disclosure' && i.name === 'More')?.expanded).toBe(true);
+    expect(items.find((i) => i.name === 'Behind the disclosure')?.level).toBe(2);
+    expect(items.filter((i) => i.name === 'Again').map((i) => i.expanded)).toEqual([false, false]);
+    await expect(read({ openDisclosure: 'Again' })).rejects.toThrow('Several disclosures');
+    await expect(read({ openDisclosure: 'More lessons' })).rejects.toThrow('No native disclosure');
+    const fresh = await read();
+    expect(fresh.items.find((i) => i.name === 'More')?.expanded).toBe(false);
   });
 });

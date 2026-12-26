@@ -23,7 +23,7 @@ import {
 import { integrationRequest, posthogScript } from '@shared/integrations';
 import { captureArea, comparesPage, type Box, type CaptureRequest } from './capture-area';
 import type { PaletteScheme } from '@shared/color-scheme';
-import { readOutline, type OutlineRequest, type PageOutline } from './review-outline';
+import { openDisclosure, readOutline, verifyDisclosure, type OutlineRequest, type PageOutline } from './review-outline';
 
 /**
  * A DevTools Protocol session attached to one page. `sessionId`: a session the page's own session attached to (one of
@@ -597,6 +597,11 @@ export async function shootReviewPage(
       const why = await evaluate<string | null>(MOUNTED);
       if (why !== null) throw new Stop('failed', `The page could not be shown: ${why}`);
     }
+    const disclosure = outline?.openDisclosure ?? opts.frame?.openDisclosure;
+    if (disclosure) {
+      if (!opts.mounts) throw new Stop('failed', 'Disclosures can only be opened on an isolated preview.');
+      await race(openDisclosure(page, disclosure));
+    }
     await evaluate<boolean>(SETTLE(opts.fontMs ?? FONT_MS));
     await until(() => pending.size === 0 && Date.now() - lastActivity >= QUIET_MS);
     assetsOk();
@@ -610,6 +615,7 @@ export async function shootReviewPage(
     if (height < 1) throw new Stop('failed', 'The page shows nothing to capture.');
     if (outline) {
       const result = await race(readOutline(page, url, width, height, outline));
+      if (disclosure) await race(verifyDisclosure(page, disclosure));
       await shown();
       assetsOk();
       return { ok: true, outline: result };
@@ -637,6 +643,7 @@ export async function shootReviewPage(
       })
     )) as { data: string };
     const png = Buffer.from(shot.data, 'base64');
+    if (disclosure) await race(verifyDisclosure(page, disclosure));
     const size = pngSize(png);
     if (!size || size.width !== clip.width || size.height !== clip.height)
       throw new Stop(

@@ -1,7 +1,11 @@
 /** The drawing and crop must describe the same page the author sees, including after a scroll. */
 import { existsSync } from 'node:fs';
 import { chromium, type Browser, type Page } from 'playwright';
+import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createStarterState } from '@catalogue/starters';
+import { draw } from '../../src/main/agent-gateway/drawing';
+import type { Block } from '../../src/main/capture-area';
 import { bridge } from './bridge-script';
 
 describe.skipIf(!existsSync(chromium.executablePath()))('boxes on an isolated preview', () => {
@@ -50,5 +54,41 @@ describe.skipIf(!existsSync(chromium.executablePath()))('boxes on an isolated pr
     expect(wrapper.matches).toEqual(title.matches);
     expect(wrapper.blocks).toEqual([]);
     for (const name of ['hidden', 'transparent', 'removed']) expect((await inspect(name, 'page')).matches).toEqual([]);
+  });
+
+  it('draws a floating menu over the headline beneath it, including when the header itself is outside the crop', async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    try {
+      await page.setContent(`<style>
+        body,h1 { margin:0 }
+        header { height:50px; position:relative; z-index:50 }
+        nav { display:none; position:absolute; top:50px; background:white; width:390px; height:150px }
+        details[open] + nav { display:block }
+        h1 { font:32px/40px monospace }
+      </style><header><details><summary>Menu</summary></details><nav><a href="/">Home</a></nav></header>
+      <main><h1 data-so-node="under" data-so-ctx="page:p">Under this menu</h1></main>
+      <script>window.__siteoriginPreview={key:'preview',mounted:true}</script>`);
+      await page.addScriptTag({ content: bridge, type: 'module' });
+      const state = createStarterState('business', 'Coast', false);
+      const sample = async (y: number) => {
+        const area = { x: 0, y, width: 390, height: 200 };
+        const blocks = await page.evaluate<Block[]>(
+          `window.__siteoriginPreview.geometry({view:'wireframe',area:${JSON.stringify(area)}}).blocks`
+        );
+        const image = draw(state, 'p', blocks, area, 390, 200, [], false).wireframe();
+        const rgb = await sharp(image)
+          .removeAlpha()
+          .extract({ left: 160, top: 70 - y, width: 1, height: 1 })
+          .raw()
+          .toBuffer();
+        return [...rgb];
+      };
+      expect(await sample(0)).toEqual([48, 71, 100]);
+      await page.locator('summary').click();
+      expect(await sample(0)).toEqual([242, 246, 252]);
+      expect(await sample(50)).toEqual([242, 246, 252]);
+    } finally {
+      await page.close();
+    }
   });
 });

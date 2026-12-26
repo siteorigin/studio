@@ -94,6 +94,16 @@ beforeAll(async () => {
       `<script>window.__siteoriginPreview={mounted:false};addEventListener('load',()=>setTimeout(()=>{document.body.innerHTML='<div style="height:6000px"></div><img src="/client/blue.png" width="40" height="40" loading="lazy">';window.__siteoriginPreview.mounted=true},700))</script>`
     )
   );
+  put(
+    'menu/index.html',
+    page(
+      'Menu',
+      '',
+      `
+    <details ontoggle="if(this.open) this.open=false"><summary>Menu</summary>Home</details>
+    <script>window.__siteoriginPreview={mounted:true}</script>`
+    )
+  );
   put('mount-fails/index.html', page('Fails', '', `<script>window.__siteoriginPreview={mounted:false,error:'It threw.'}</script>`));
   // A font file the server delivers whole that is no font: no request fails, the face does.
   put(
@@ -290,6 +300,12 @@ describe.skipIf(!browserInstalled)('a review page pictured in Chromium', () => {
       if (!shot.ok) return;
       expect(await pixel(shot.png, 10, 10)).toEqual(scheme === 'dark' ? [18, 52, 86] : [255, 255, 255]);
     }
+  });
+
+  it('does not report a closed menu as open or operate it outside an isolated preview', async () => {
+    const frame = { view: 'page' as const, openDisclosure: 'Menu' };
+    expect(await shoot('menu/', 390, { frame })).toMatchObject({ ok: false, detail: expect.stringMatching(/only.*isolated/) });
+    expect(await shoot('menu/', 390, { mounts: true, frame })).toMatchObject({ ok: false, detail: expect.stringMatching(/closed while/) });
   });
 
   it('pictures exactly the requested area beyond the full page height limit', async () => {

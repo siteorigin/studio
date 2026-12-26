@@ -39,8 +39,11 @@ Ask for a screenshot of the whole page, one section or a single item. A wirefram
 - “Show me just the second price card on a phone with a little space around it.”
 - “Show the same section as a wireframe at 767 and 768 pixels wide.”
 - “List the headings and links in reading order. Flag any buttons without an accessible name.”
+- “Show the phone menu open and tell me which pages I can reach from it.”
 - “Select the price in Studio so I can finish editing it myself.”
 - “Select the heading and open Studio’s assistant so I can work on the wording there.”
+
+Your agent can open a menu or FAQ built with the browser’s disclosure control in a temporary preview. It can show you what appears inside. Test the links and buttons yourself before publishing.
 
 When your agent opens Studio’s assistant, you choose what to ask. Opening the panel leaves your draft in place and sends no message.
 

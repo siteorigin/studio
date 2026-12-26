@@ -96,7 +96,10 @@ const LOOK: Entry = {
     'changed',
     'before',
     'after',
-    'numbered'
+    'numbered',
+    'disclosure',
+    'menu',
+    'faq'
   ],
   schema: SURFACE.studio_look.schema
 };
@@ -966,6 +969,8 @@ export class Gateway {
     const { session, opening } = this.open(ctx);
     const p = a.proposal ? this.proposal(a.proposal) : new Proposal(session, opening, session.state, session.revision, this.macros);
     if (a.compare && !a.proposal) return refused('compare shows a proposal beside the page as it was. Give the proposal.');
+    if (a.openDisclosure && a.measure)
+      return refused('For an open disclosure omit measure. Use inspect_outline with openDisclosure for names and boxes.');
     if ([a.target, a.area, a.from !== undefined || a.height !== undefined].filter(Boolean).length > 1)
       return refused('Choose one crop. Give target, area, or from and height.');
     if (a.labels !== undefined && a.view !== 'wireframe') return refused('labels only applies to a wireframe.');
@@ -996,9 +1001,14 @@ export class Gateway {
             }),
         page,
         view: a.view ?? 'page',
+        ...(a.openDisclosure ? { openDisclosure: a.openDisclosure } : {}),
         ...(legend.length ? { legend } : {}),
         views,
-        notChecked: ['other pages', 'hover, menus and motion', 'other browsers']
+        notChecked: [
+          'other pages',
+          ...(a.openDisclosure ? ['layout measurements', 'other interactions and motion'] : ['hover, menus and motion']),
+          'other browsers'
+        ]
       }),
       images,
       ...(images.length ? {} : { isError: true })
