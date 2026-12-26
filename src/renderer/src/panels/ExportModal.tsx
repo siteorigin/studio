@@ -138,7 +138,7 @@ import {
   nothingToFix,
   pagesSummaryText,
   publishedOnlyDraftsText,
-  publishChecksText,
+  publishChecksSummary,
   SEO_UNCHECKED,
   siteOwnRoutes,
   storePagesOf,
@@ -828,15 +828,6 @@ const formRouteName = (n: ExportNote) =>
 /** Several of one kind of form ("3 signup forms"), a named one's name after it ("contact forms “Enquiry”"). */
 const pluralForm = (subject: string) => subject.replace(/\bform\b/, 'forms');
 
-/** The forms visitors can't send, by kind, for the summary to name them; none when one isn't said in parts. */
-function formKindsOf(notes: ExportNote[]): Array<{ subject: string; count: number }> | undefined {
-  if (!notes.every((n) => n.subject && n.cause && !n.subject.includes('“'))) return undefined;
-  // Forms, not findings: a form with two findings is counted once.
-  const kinds = new Map<string, Set<string>>();
-  for (const n of notes) kinds.set(n.subject!, (kinds.get(n.subject!) ?? new Set()).add(formKeyOf(n)));
-  return [...kinds].map(([subject, forms]) => ({ subject, count: forms.size }));
-}
-
 interface FormFinding {
   key: string;
   /** What is wrong and what to do, said once; none for a note not said in parts. */
@@ -1320,11 +1311,12 @@ function healthNotesOf(
   state: ProjectState,
   diagnostics: readonly Diagnostic[],
   unpublished: boolean,
-  seo: SeoReportShown | null
+  seo: SeoReportShown | null,
+  /** The dialog lists the Public URL itself, so the audit's finding about it is not counted again (#7064). */ urlListed = false
 ): HealthNotes {
   const audit = seo?.report.audit;
   return healthNotes({
-    seo: audit?.ok ? audit.findings : [],
+    seo: audit?.ok ? audit.findings.filter((f) => !(urlListed && f.site === 'baseUrl')) : [],
     // A report that came back failed is not a clean one: said as unchecked, never counted as nothing found.
     seoUnchecked: !!audit && !audit.ok,
     diagnostics: applyHealthRules(diagnostics, healthRulesOf(state.manifest)),
@@ -1613,6 +1605,11 @@ export function ExportModal() {
   // What the website files will leave out with no usable Public URL (#4214), said before they are exported: the same
   // words as the note after the export, leading to the Public URL field. Not while the holding page is all there is.
   const publicUrlBefore = useMemo(() => (state && !readiness?.held ? publicUrlNote(state, true) : null), [state, readiness?.held]);
+  // The dialog as it was asked for.
+  const asked = useStore.getState().modal;
+  // The tab it opens on (#2497): the one asked for, else Publish to web, for a static site and a full site alike (#2525).
+  // It stays for this opening.
+  const [tab, setTab] = useState<PublishTab>(() => (asked?.kind === 'export' && asked.tab ? asked.tab : 'publish'));
   // What else Project health lists, counted once each beside the forms named here: what keeps the website from being
   // found or shared (as its Search & AI readiness says it), its suggestions, and the project's other notes.
   const diagnostics = useStore((s) => s.snapshot?.diagnostics);
@@ -1638,10 +1635,11 @@ export function ExportModal() {
               sectionLinkStops ?? []
             ),
             unpublished,
-            seoReport
+            seoReport,
+            tab === 'files' && !!publicUrlBefore
           )
         : null,
-    [state, diagnostics, unpublished, seoReport, sectionLinkStops]
+    [state, diagnostics, unpublished, seoReport, sectionLinkStops, tab, publicUrlBefore]
   );
   // What the website card says it publishes: pages named when the list is short and counted when it is long, and a
   // connected store's pages after them (#3605), counted when a static website's build makes them.
@@ -1932,15 +1930,11 @@ export function ExportModal() {
       ...(closeButtonRef.current && !closeButtonRef.current.disabled ? [closeButtonRef.current] : [])
     ].find((b) => b.offsetParent !== null);
   // The dialog opens on its first control in the body, which can be a recent export below everything the body says.
-  const asked = useStore.getState().modal;
   // Opened by Publish changes at what stopped it, or at what its publish came to (#2650): focus goes there once it shows.
   const focusAsked = useRef<PublishFocus | null>(asked?.kind === 'export' ? (asked.focus ?? null) : null);
-  // The tab it opens on (#2497): the one asked for, else Publish to web, for a static site and a full site alike (#2525).
-  // It stays for this opening.
   // Handed over from another dialog (Settings › Hosting, #5249): focus goes back to what opened that one.
   // What opened Publish, read before the dialog takes focus: Client review, handed over to from here, returns there too.
   const [opener] = useState(() => (asked?.kind === 'export' && asked.opener ? asked.opener : dialogOpener()));
-  const [tab, setTab] = useState<PublishTab>(() => (asked?.kind === 'export' && asked.tab ? asked.tab : 'publish'));
   // A forked conversation's design on the canvas (#5406): what is published or exported is that branch, said first.
   const branch = useCanvasBranch();
   // Main names a conversation whose lineage isn't known here yet: it may be a branch, and is said to be unknown.
@@ -2071,7 +2065,18 @@ export function ExportModal() {
     if (document.activeElement === document.body) firstControl()?.focus();
     // The count line goes too once Project health has nothing left, which can change without the project (a missing
     // file restored on disk).
-  }, [availability, longLinks, state, openNoteCount, health?.problems, health?.warnings, health?.seo, health?.other, health?.samples]);
+  }, [
+    availability,
+    longLinks,
+    state,
+    openNoteCount,
+    health?.problems,
+    health?.warnings,
+    health?.seo,
+    health?.other,
+    health?.samples,
+    health?.seoUnchecked
+  ]);
   const resultRef = useRef<HTMLDivElement>(null);
   const buttons = useRef<Record<ExportKind, HTMLButtonElement | null>>({ static: null, source: null });
   // Where focus goes once the job ends: the result when there is one to read, else back on the button used.
@@ -2474,9 +2479,8 @@ export function ExportModal() {
     sitePasswordStops ||
     pagePasswordMissing ||
     (tab === 'publish' && pickPending);
-  const checks = publishChecksText({
+  const checks = publishChecksSummary({
     forms: new Set(visitorForms.map(formKeyOf)).size,
-    formKinds: formKindsOf(visitorForms),
     sampleContacts: samplesToReview,
     search: !!searchNote,
     shop: shopNotes.length > 0,
@@ -2493,10 +2497,10 @@ export function ExportModal() {
     warnings: health?.warnings ?? 0,
     seo: health?.seo ?? 0,
     other: health?.other ?? 0,
-    samples: health?.samples ?? 0,
-    seoUnchecked: !!health?.seoUnchecked,
-    blocked: stopped
+    samples: health?.samples ?? 0
   });
+  const searchUnchecked = !!health?.seoUnchecked;
+  const anyChecks = checks.review > 0 || checks.optional > 0 || searchUnchecked;
   // Password protected, published to Vercel or Netlify (#2620): the author confirms the host's own protection is on, for
   // this project's opening, target and way of publishing. Kept through an attempt that put nothing live; asked again
   // once one did, or once any of those changed.
@@ -3642,12 +3646,8 @@ export function ExportModal() {
         onPublish={(resume) => publishLatest.current({}, resume)}
         onChangeAddress={() => setChangeAddress((n) => n + 1)}
       />
-      {!locked && (checks.kinds > 0 || samplesKept.length > 0 || (plan && pagesText?.long && !held && tab === 'publish')) ? (
-        <section
-          className={`publish-checks${checks.advisory ? ' is-advisory' : checks.lead !== SEO_UNCHECKED ? ' is-quiet' : ''}`}
-          data-testid="publish-checks"
-          aria-labelledby="publish-checks-title"
-        >
+      {!locked && (anyChecks || samplesKept.length > 0 || (plan && pagesText?.long && !held && tab === 'publish')) ? (
+        <section className="publish-checks" data-testid="publish-checks" aria-labelledby="publish-checks-title">
           <button
             type="button"
             className="publish-checks-toggle"
@@ -3658,55 +3658,30 @@ export function ExportModal() {
             disabled={locked}
             onClick={() => setChecksOpen(!checksShown)}
           >
-            {/* A whole-row fold led by the house mark, as every fold in the dialog is; the title and the overview under it
-                stay the same open or closed (#5946), and an advisory keeps its amber mark beside it. */}
+            {/* A whole-row fold led by the house mark, as every fold in the dialog is: its title, then what is inside only
+                counted (#7064), the same open or closed, so the list never repeats the row. */}
             <DisclosureMark />
-            {checks.advisory && <TriangleAlert className="publish-checks-mark" aria-hidden />}
-            <span className="publish-checks-text">
-              <strong id="publish-checks-title">Website checks</strong>
-              <span id="publish-checks-line">
-                <span className="publish-checks-lead">
-                  {(checks.leads.length
-                    ? checks.leads
-                    : [
-                        state && !seoReport
-                          ? 'Search and AI readiness is still being checked.'
-                          : `Nothing ${stopped ? 'else' : 'left'} to check.${samplesKept.length ? ' Sample contact details are kept as you chose.' : ''}`
-                      ]
-                  ).map((line, i) => (
-                    <span key={i}>{line} </span>
-                  ))}
+            <strong id="publish-checks-title">Website checks</strong>
+            <Facts id="publish-checks-line" className="publish-checks-counts">
+              {checks.review > 0 && (
+                <span className={`badge${checks.advisory ? ' amber' : ''}`} data-testid="publish-checks-review">
+                  {checks.review} to review
                 </span>
-                {/* A failed search and AI check behind another finding is still said, in the lead's ink, before the
-                    quieter line: it was not a choice, so it is never folded into what is optional. */}
-                {checks.unchecked && (
-                  <>
-                    {' '}
-                    <span className="publish-checks-unchecked" data-testid="publish-checks-unchecked">
-                      {checks.unchecked}
-                    </span>
-                  </>
-                )}
-                {/* Behind what visitors would meet, a quieter line of its own: that none of it stops the website going
-                    out, then what is optional, named, so a long count of suggestions never reads as work standing
-                    between the author and Publish. */}
-                {((checks.advisory && !stopped) || checks.optional) && (
-                  <>
-                    {' '}
-                    <span className="publish-checks-also is-own-line" data-testid="publish-checks-optional">
-                      {[
-                        checks.advisory &&
-                          !stopped &&
-                          (tab === 'files' ? 'These checks don’t prevent exporting.' : 'These checks don’t prevent publishing.'),
-                        checks.optional
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                    </span>
-                  </>
-                )}
-              </span>
-            </span>
+              )}
+              {/* Not a choice, so never folded into what is optional. */}
+              {searchUnchecked && (
+                <span className="badge" data-testid="publish-checks-unchecked">
+                  Search check failed
+                </span>
+              )}
+              {checks.optional > 0 && (
+                <span className="badge" data-testid="publish-checks-optional">
+                  {checks.optional} optional
+                </span>
+              )}
+              {/* No all-clear while something said above stops the website (#6842). */}
+              {!anyChecks && (state && !seoReport ? 'Checking…' : stopped ? 'Nothing else to check' : 'Nothing to check')}
+            </Facts>
           </button>
           <div className="publish-checks-body" id="publish-checks-body" hidden={!checksShown}>
             {/* What visitors would meet first, each kind under its own heading, then the project's own warnings, then

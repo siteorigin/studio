@@ -45,8 +45,7 @@
     .export-intro {
       display: none;
     }
-    /* What follows the exports sits closer, so Website checks' summary, a line for what visitors would meet and
-       one for what is optional (#5946), still leaves both cards in reach once the body scrolls to its end (#2194).
+    /* What follows the exports sits closer, so both cards stay in reach once the body scrolls to its end (#2194).
        Scoped to the dialog so they outrank the rules below. */
     .export-dialog .export-files-panel {
       gap: 10px;
@@ -1700,7 +1699,7 @@
   }
 
   /* Website checks: one row that says what there is to check, opening to each check with its way to fix it. It
-     informs and never stops a publish, so it is calm: a neutral card, amber only in its glyph when visitors are
+     informs and never stops a publish, so it is calm: a neutral card, amber only in its count when visitors are
      affected. */
   .publish-checks {
     display: flex;
@@ -1711,8 +1710,9 @@
   }
   .publish-checks-toggle {
     display: flex;
-    align-items: flex-start;
-    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
     width: 100%;
     min-height: 44px;
     padding-block: 10px;
@@ -1725,58 +1725,25 @@
     text-align: start;
   }
   .publish-checks-toggle[aria-expanded='true'] {
-    min-height: 0;
     border-radius: var(--r-md) var(--r-md) 0 0;
   }
   .publish-checks-toggle:hover:not(:disabled) {
     background: var(--hover);
   }
-  .publish-checks-toggle > .disclosure-mark {
-    margin-top: 2px;
-  }
-  .publish-checks-mark {
-    width: 14px;
-    height: 14px;
-    flex: none;
-    margin-block: 2px 0;
-    margin-inline: 0 -2px;
-    color: var(--amber);
-  }
-  .publish-checks-text {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    flex: 1;
+  .publish-checks-toggle > strong {
+    flex: 1 1 140px;
     min-width: 0;
-    line-height: 1.4;
-  }
-  .publish-checks-text strong {
     font-size: 13px;
     font-weight: 600;
+    line-height: 1.4;
   }
-  /* One line under the title: what visitors would meet, then that it is optional, run on as one sentence (#2866). */
-  #publish-checks-line {
-    display: block;
-    text-wrap: pretty;
-  }
-  #publish-checks-line[hidden] {
-    display: none;
-  }
-  /* What matters most, in full ink; the rest counted on a quieter line. */
-  .publish-checks-lead,
-  .publish-checks-unchecked {
-    font-size: 12.5px;
-    color: var(--text);
-    text-wrap: pretty;
-  }
-  .publish-checks-also {
+  /* The counts at the row's end, or in words that there are none: under the title when there is no room beside it. */
+  .publish-checks-counts {
+    justify-content: flex-end;
+    column-gap: 6px;
+    margin-inline-start: auto;
     font-size: 12px;
     color: var(--text-2);
-  }
-  /* Optional suggestions follow the visitor review on their own line. */
-  .publish-checks-also.is-own-line {
-    display: block;
-    text-wrap: pretty;
   }
   .publish-checks-toggle:disabled {
     cursor: default;
@@ -1994,10 +1961,6 @@
     flex-wrap: wrap;
     gap: 6px;
   }
-  /* With nothing visitors would meet, the summary says only what is optional, in the quieter ink throughout. */
-  .publish-checks.is-quiet .publish-checks-lead {
-    color: var(--text-2);
-  }
   /* What the author may look at: apart from what visitors would meet, under its own quiet heading. */
   .publish-checks-optional {
     display: flex;
@@ -2079,14 +2042,6 @@
   .publish-checks-body .export-samples-kept > span {
     min-width: 0;
     overflow-wrap: anywhere;
-  }
-  /* What visitors would meet, a line for each kind, so no sentence breaks across another's line. */
-  .publish-checks-lead {
-    display: block;
-  }
-  .publish-checks-lead > span {
-    display: block;
-    text-wrap: pretty;
   }
   /* A section heading leads straight into its rows as closely as into a lede. */
   .export-review.is-flat .export-section-head:has(+ .export-review-list) > .export-section-title:last-child {

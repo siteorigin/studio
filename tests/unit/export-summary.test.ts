@@ -32,7 +32,7 @@ import {
   healthNotesText,
   nothingToFix,
   pagesSummaryText,
-  publishChecksText,
+  publishChecksSummary,
   publishedEntriesSentence,
   publishedOnlyDraftsText,
   sampleContactsLead,
@@ -953,7 +953,7 @@ describe('the rest of Project health, as one counted line (#1288)', () => {
   });
 });
 
-describe('Website checks, folded to one line (#4050)', () => {
+describe('the counts on Website checks’ row (#7064)', () => {
   const none = {
     forms: 0,
     sampleContacts: [],
@@ -969,162 +969,50 @@ describe('Website checks, folded to one line (#4050)', () => {
     samples: 0
   };
 
-  it('leads with what visitors would meet, then the project’s own warnings, said as where they are listed (#5946)', () => {
-    // The issue's case: a blank page and two empty sections beside four search suggestions and four other notes.
-    const checks = publishChecksText({ ...none, warnings: 3, seo: 4, other: 4 });
-    expect(checks.lead).toBe('3 warnings in Project health.');
-    expect(checks.also).toEqual(['4 search and sharing suggestions', '4 notes']);
-    expect(checks.optional).toBe('Optional: 4 search and sharing suggestions and 4 notes.');
-    expect(checks.advisory).toBe(true);
-    expect(checks.kinds).toBe(3);
-    // Six image fields still empty on the Business starter: warnings, not notes.
-    expect(publishChecksText({ ...none, warnings: 6 }).lead).toBe('6 warnings in Project health.');
-    // A problem of the project's own leads, in the status bar's words, and alone still carries a warning's weight.
-    expect(publishChecksText({ ...none, problems: 1, warnings: 3, seo: 2 }).lead).toBe('1 problem and 3 warnings in Project health.');
-    expect(publishChecksText({ ...none, problems: 1 })).toMatchObject({ lead: '1 problem in Project health.', advisory: true, kinds: 1 });
-    // A missing Public URL is named among what is optional, never as what keeps visitors away (#4214).
-    expect(publishChecksText({ ...none, publicUrl: true })).toMatchObject({
-      lead: 'Only optional checks remain: no usable Public URL.',
-      advisory: false,
-      kinds: 1
+  it('counts each finding once, however many items it holds, and sums what is optional', () => {
+    // The issue's case: a new site.
+    expect(publishChecksSummary({ ...none, sampleContacts: [email, phone, address], samples: 104, seo: 3, other: 3 })).toEqual({
+      review: 2,
+      optional: 6,
+      advisory: true
     });
-    // What keeps visitors away keeps its weight too.
-    expect(publishChecksText({ ...none, localUrls: 1 }).advisory).toBe(true);
-    // Beside the project's own warnings, what visitors would meet comes first, each a sentence on its own line.
-    const both = publishChecksText({ ...none, warnings: 3, forms: 1 });
-    expect(both.lead).toBe('Visitors can’t send 1 form. 3 warnings in Project health.');
-    expect(both.leads).toEqual(['Visitors can’t send 1 form.', '3 warnings in Project health.']);
+    // The project's problems and warnings share one line in the list.
+    expect(publishChecksSummary({ ...none, problems: 1, warnings: 3 })).toEqual({ review: 1, optional: 0, advisory: true });
+    expect(publishChecksSummary({ ...none, forms: 3, warnings: 3, seo: 1 })).toEqual({ review: 2, optional: 1, advisory: true });
+    expect(publishChecksSummary(none)).toEqual({ review: 0, optional: 0, advisory: false });
   });
 
-  it('names the forms visitors can’t send by kind, when there are one or two kinds (#5946)', () => {
-    const kinds = (formKinds: Array<{ subject: string; count: number }>) =>
-      publishChecksText({ ...none, forms: formKinds.reduce((n, k) => n + k.count, 0), formKinds }).lead;
-    expect(kinds([{ subject: 'signup form', count: 1 }])).toBe('Visitors can’t send a signup form.');
-    expect(kinds([{ subject: 'signup form', count: 3 }])).toBe('Visitors can’t send 3 signup forms.');
-    expect(
-      kinds([
-        { subject: 'signup form', count: 3 },
-        { subject: 'contact form', count: 3 }
-      ])
-    ).toBe('Visitors can’t send 3 signup and 3 contact forms.');
-    // Three kinds are counted together.
-    expect(
-      kinds([
-        { subject: 'signup form', count: 1 },
-        { subject: 'contact form', count: 1 },
-        { subject: 'form', count: 1 }
-      ])
-    ).toBe('Visitors can’t send 3 forms.');
+  it('counts every kind of finding that keeps visitors away as one warning', () => {
+    const kinds = [
+      { forms: 2 },
+      { sampleContacts: [address, email] },
+      { search: true },
+      { shop: true },
+      { localUrls: 2 },
+      { apiActions: 2 },
+      { paymentLinks: 2 },
+      { protectedPages: 2 },
+      { problems: 2 },
+      { warnings: 2 }
+    ];
+    for (const kind of kinds)
+      expect(publishChecksSummary({ ...none, ...kind }), JSON.stringify(kind)).toEqual({ review: 1, optional: 0, advisory: true });
+    // All of them: problems and warnings together are one.
+    expect(publishChecksSummary(Object.assign({}, none, ...kinds)).review).toBe(9);
   });
 
-  it('counts open pinned notes among the rest, apart from Project health’s notes (#4037)', () => {
-    expect(publishChecksText({ ...none, openNotes: 1 })).toMatchObject({
-      lead: 'Only optional checks remain: 1 open pinned note.',
-      advisory: false,
-      kinds: 1
-    });
-    expect(publishChecksText({ ...none, warnings: 1, tasks: 2, openNotes: 3, other: 1 })).toMatchObject({
-      lead: '1 warning in Project health.',
-      also: ['2 open tasks', '3 open pinned notes', '1 note']
-    });
+  it('counts every kind of optional item, and none as a warning', () => {
+    const kinds = [{ publicUrl: true }, { notices: 1 }, { sourceSyncs: 1 }, { tasks: 1 }, { openNotes: 1 }, { seo: 1 }, { other: 1 }];
+    for (const kind of kinds)
+      expect(publishChecksSummary({ ...none, ...kind }), JSON.stringify(kind)).toEqual({ review: 0, optional: 1, advisory: false });
+    expect(publishChecksSummary({ ...none, tasks: 2, openNotes: 3, other: 4 }).optional).toBe(9);
   });
 
-  it('asks the author to review starter text and pictures ahead of optional checks without inflating the warning count', () => {
-    const bakery = publishChecksText({ ...none, forms: 1, samples: 99, seo: 1 });
-    expect(bakery.lead).toBe('Visitors can’t send 1 form. Review 99 sample items.');
-    expect(bakery.leads).toEqual(['Visitors can’t send 1 form.', 'Review 99 sample items.']);
-    expect(bakery.also).toEqual(['1 search and sharing suggestion']);
-    expect(bakery.optional).toBe('Optional: 1 search and sharing suggestion.');
-    expect(bakery.text).toBe('Visitors can’t send 1 form. Review 99 sample items. Optional: 1 search and sharing suggestion.');
-    expect(bakery.advisory).toBe(true);
-    expect(bakery.kinds).toBe(3);
-    expect(publishChecksText({ ...none, warnings: 3, samples: 99 })).toMatchObject({
-      lead: '3 warnings in Project health. Review 99 sample items.',
-      leads: ['3 warnings in Project health.', 'Review 99 sample items.'],
-      optional: ''
-    });
-    expect(publishChecksText({ ...none, sampleContacts: [email, phone, address], samples: 104 })).toMatchObject({
-      lead: 'Your website still includes sample contact details. Review 104 sample items.',
-      leads: ['Your website still includes sample contact details.', 'Review 104 sample items.']
-    });
-    expect(publishChecksText({ ...none, sampleContacts: [address] }).lead).toBe('Your website still includes a sample street address.');
-    const samples = publishChecksText({ ...none, samples: 99, seo: 4, other: 2 });
-    expect(samples.lead).toBe('Review 99 sample items.');
-    expect(samples.optional).toBe('Optional: 4 search and sharing suggestions and 2 notes.');
-    expect(samples.also).toEqual(['4 search and sharing suggestions', '2 notes']);
-    expect(samples.advisory).toBe(false);
-    expect(samples.kinds).toBe(3);
-    expect(publishChecksText({ ...none, samples: 1 })).toEqual({
-      lead: 'Review 1 sample item.',
-      leads: ['Review 1 sample item.'],
-      optional: '',
-      also: [],
-      unchecked: '',
-      advisory: false,
-      text: 'Review 1 sample item.',
-      kinds: 1
-    });
-    expect(publishChecksText({ ...none, publicUrl: true, notices: 1, tasks: 1, seo: 2, other: 3, samples: 5 }).text).toBe(
-      'Review 5 sample items. Optional: no usable Public URL, 1 expired header notice, 1 open task and 2 more kinds of check.'
-    );
+  it('asks to review sample content without calling it a warning', () => {
+    expect(publishChecksSummary({ ...none, samples: 99 })).toEqual({ review: 1, optional: 0, advisory: false });
   });
 
-  it('never says only optional checks remain while something stops the website or an export (#6842)', () => {
-    const optional = publishChecksText({ ...none, blocked: true, tasks: 2, other: 1 });
-    expect(optional).toMatchObject({ lead: 'Optional: 2 open tasks and 1 note.', optional: '', kinds: 2, advisory: false });
-    expect(optional.text).toBe('Optional: 2 open tasks and 1 note.');
-    // What visitors would meet, and a failed search and AI check, read as they do without it.
-    for (const c of [{ ...none, warnings: 3, seo: 1 }, { ...none, forms: 1 }, { ...none, seoUnchecked: true }, none])
-      expect(publishChecksText({ ...c, blocked: true })).toEqual(publishChecksText(c));
-  });
-
-  it('says only optional checks remain when nothing else is named, calmly', () => {
-    const quiet = publishChecksText({ ...none, seo: 4, other: 7 });
-    expect(quiet.lead).toBe('Only optional checks remain: 4 search and sharing suggestions and 7 notes.');
-    expect(quiet.also).toEqual(['4 search and sharing suggestions', '7 notes']);
-    expect(quiet.advisory).toBe(false);
-    expect(publishChecksText({ ...none, other: 2 })).toMatchObject({
-      lead: 'Only optional checks remain: 2 notes.',
-      kinds: 1,
-      advisory: false
-    });
-    expect(publishChecksText(none)).toEqual({
-      kinds: 0,
-      lead: '',
-      leads: [],
-      optional: '',
-      also: [],
-      unchecked: '',
-      text: '',
-      advisory: false
-    });
-  });
-
-  it('never gives the all-clear over a search and AI check that failed', () => {
-    // Otherwise clean: the failure is the line, and it blocks nothing.
-    expect(publishChecksText({ ...none, seoUnchecked: true })).toMatchObject({
-      lead: 'Search and AI readiness couldn’t be checked.',
-      kinds: 1,
-      advisory: false
-    });
-    // Behind something else, the lead stays theirs and the failure is still said.
-    const behind = publishChecksText({ ...none, warnings: 1, seoUnchecked: true });
-    expect(behind.lead).toBe('1 warning in Project health.');
-    expect(behind.unchecked).toBe('Search and AI readiness couldn’t be checked.');
-    expect(behind.text).toBe('1 warning in Project health. Search and AI readiness couldn’t be checked.');
-    // Mixed with the starter's contact details and the sample count, it stays a sentence of its own, never dropped for
-    // the quieter optional line nor folded into it.
-    const mixed = publishChecksText({ ...none, sampleContacts: [email, phone], samples: 40, seoUnchecked: true });
-    expect(mixed).toMatchObject({
-      lead: 'Your website still includes sample contact details. Review 40 sample items.',
-      unchecked: 'Search and AI readiness couldn’t be checked.',
-      optional: ''
-    });
-    expect(mixed.text).toBe(
-      'Your website still includes sample contact details. Review 40 sample items. Search and AI readiness couldn’t be checked.'
-    );
-    // Alone, the failure is the lead and is not said twice.
-    expect(publishChecksText({ ...none, seoUnchecked: true }).unchecked).toBe('');
+  it('never gives the all-clear in an export’s result over a search and AI check that failed', () => {
     // Project health's counts carry it, and lead to Search & AI.
     const notes = healthNotes({ seo: [], diagnostics: [], shown: [], seoUnchecked: true });
     expect(notes).toMatchObject({ seo: 0, atSeo: true, seoUnchecked: true });

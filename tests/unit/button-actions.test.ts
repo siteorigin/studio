@@ -17,7 +17,7 @@ import { staticHtmlReason, staticHtmlVerdict } from '@generator/static-pages';
 import { unlinkedButtons } from '@generator/checks';
 import { buttonActionSvelte, BUTTON_ACTION_FILE, LIVE_ACTIONS_ATTR } from '@generator/button-action';
 import { apiActionRoute, apiActionRoutes, clickActionConflict, clickActionProblem, workingClickAction } from '@shared/button-actions';
-import { publishChecksText } from '@shared/export-summary';
+import { publishChecksSummary } from '@shared/export-summary';
 import { FOUNDATION_AUTHOR as FOUNDATION } from './fixtures/packs';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the renderer's readiness is loaded untyped, as other node tests load it, so its DOM types stay out of this project. */
@@ -292,7 +292,7 @@ describe('a static site’s API buttons', () => {
       kind: 'review'
     });
     expect(
-      publishChecksText({
+      publishChecksSummary({
         forms: 0,
         sampleContacts: [],
         search: false,
@@ -305,8 +305,8 @@ describe('a static site’s API buttons', () => {
         seo: 0,
         other: 0,
         samples: 0
-      }).lead
-    ).toBe('1 button calls the site’s API, which needs a site with its server.');
+      })
+    ).toEqual({ review: 1, optional: 0, advisory: true });
   });
 
   it('says nothing for a site with its server, a copy button, or a draft page', () => {
