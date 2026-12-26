@@ -54,7 +54,9 @@ export const prepare = z.strictObject({
   values: z
     .record(name, z.unknown())
     .optional()
-    .describe('Local values keyed without $. Use node for a section ID, item for a list item ID or exact label.')
+    .describe(
+      'Local values keyed without $. Use node for a section ID, item for a list item ID or exact label, contains for a literal phrase in a verbatim copy batch.'
+    )
 });
 
 const project = z.object({
@@ -332,7 +334,8 @@ export async function prepareGuide(
     if (current.can.localAssistant.model) changes[0].input.model = current.can.localAssistant.model;
     return {
       body: {
-        status: summary?.nextOffset !== undefined ? 'review' : 'ready',
+        status: summary?.nextOffset !== undefined || summary?.shortenedItems?.length ? 'review' : 'ready',
+        saved: false,
         goal,
         verify,
         preview: opts.render ? { ...preview, render: opts.render } : preview,
@@ -361,6 +364,7 @@ export async function prepareGuide(
         checked.newProblems.length ||
         (rendered && (!rendered.complete || rendered.review)) ||
         summary?.omitted?.length ||
+        summary?.shortenedItems?.length ||
         summary?.nextOffset !== undefined ||
         (pageId && (affected.createdPages?.length || affected.pageIds.some((id) => id !== pageId)))
           ? 'review'

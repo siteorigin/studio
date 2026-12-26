@@ -309,7 +309,7 @@ const copyBatch = query({
   summary:
     'Identify eligible fields and skip reasons before a rewrite, search description or excerpt batch. No model or edits. Request sources to write directly, then supply answers for a studio_edit preview.',
   detail:
-    'Item and sentence numbers start at one and apply to that request, offset and revision only. If nextOffset is present inspect another window. Review all changes and check the revision before using them.',
+    'Item and sentence numbers start at one and apply to that request, offset and revision only. If nextOffset is present inspect another window. For shortenedSource, narrow verbatim sentences with contains or read the document. A skipped item does not prove a fact is absent. Review all changes and check the revision before using them.',
   area: 'content',
   keywords: [
     'eligibility',

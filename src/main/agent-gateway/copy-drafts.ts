@@ -72,6 +72,15 @@ const schema = z.discriminatedUnion('task', [
         .describe(
           'Choose an exact sentence from the page or article body by number. An instruction asks for a specific fact and triggers a second local check on each selection. Check relevance before saving.'
         ),
+      contains: z
+        .string()
+        .trim()
+        .min(1)
+        .max(160)
+        .optional()
+        .describe(
+          'With verbatim true, scan up to 60,000 characters for sentences containing this literal phrase, ignoring case. Without a filter, scan the first 3,000. At most 18 sentences and 3,000 characters are offered. Check shortenedSource for omissions.'
+        ),
       instruction: instruction.optional(),
       ...common
     })
@@ -334,21 +343,25 @@ export function changedCopySource(sources: readonly CopySource[], preview: Proje
 /** Inspect and draft from the very same snapshot, skip rules and complete sentences. */
 async function copyPlan(state: ProjectState, input: Request) {
   const rewriting = input.task === 'rewrite' || input.task === 'rewrite_list';
+  const contains = rewriting ? undefined : input.contains;
+  if (!rewriting && contains && !input.verbatim) return 'Use contains with verbatim true to filter complete sentences.';
   const plan = rewriting ? await rewrites(state, input) : documents(publishedState(state), input);
   if (typeof plan === 'string') return plan;
   const { task } = input;
   const limit = input.maxCharacters ?? (task === 'search_descriptions' ? 160 : task === 'excerpts' ? 220 : 300);
   const rows = plan.items.map((item, index) => {
-    const where = { item: index + 1, ...item.address };
     let skip = item.skip;
     if (!skip && !rewriting && !input.replaceExisting && item.before?.trim()) skip = 'already written';
     if (!skip && !item.source.trim()) skip = 'no source text';
     if (!skip && rewriting && item.source.length > maxDraftSource) skip = 'choose a shorter field';
-    const source = clipText(item.source, maxDraftSource);
-    const choices =
+    const window =
       !skip && 'quoteTitle' in item.prompt && item.prompt.quoteTitle !== undefined
-        ? sourceSentences(item.source, limit, item.before)
+        ? sourceSentences(item.source, limit, item.before, contains)
         : undefined;
+    const choices = window?.sentences;
+    const source = choices ? choices.join('\n') : clipText(item.source, maxDraftSource);
+    const shortened = !skip && (window ? window.shortened : source.length < item.source.length);
+    const where = { item: index + 1, ...item.address, ...(shortened ? { shortenedSource: true as const } : {}) };
     if (choices && !choices.length) skip = 'no suitable sentence';
     return { item, where, source, skip, choices };
   });
@@ -390,7 +403,6 @@ export async function inspectCopyBatch(state: ProjectState, { request, sources, 
     }
     items.push({
       ...where,
-      ...(source.length < item.source.length ? { shortenedSource: true } : {}),
       ...(sources ? (choices ? { sentences: choices } : { source }) : {})
     });
     if (!replacements) continue;
@@ -505,7 +517,7 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
     const evidence = rewriting
       ? { before: clipText(source, reviewCharacters), ...(source.length > reviewCharacters ? { shortenedBefore: true } : {}) }
       : sourceEvidence(source, text);
-    drafts.push({ ...where, text, ...evidence, ...(item.source.length > source.length ? { shortenedSource: true as const } : {}) });
+    drafts.push({ ...where, text, ...evidence });
     changes.push(item.change(text));
   }
   if (!current()) return 'The project changed during drafting. Read studio_context again.';

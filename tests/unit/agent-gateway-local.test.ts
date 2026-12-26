@@ -567,6 +567,72 @@ it('lets the model select an exact sentence from the article without supplying a
   expect(r.session.state).toEqual(expected);
 });
 
+it('flags incomplete sentence lists and can narrow a long source locally before asking about a fact', async () => {
+  const { r, inputs, attach } = await connected(async function* () {
+    yield done('YES');
+  });
+  attach();
+  const collectionId = 'guides';
+  const statement = 'Collect preorders at the Café gate from 9 am.';
+  const paragraphs = Array.from({ length: 19 }, (_, i) => 'Follow route number ' + (i + 1) + '.');
+  const entries = [paragraphs.join(' '), paragraphs.join(' ').repeat(9), 'Directions for guests.'];
+  const made = await r.call('studio_edit', {
+    changes: [
+      { operation: 'collection.create', input: { collectionId, name: 'Guides', kind: 'editorial' } },
+      ...entries.map((text, i) => ({
+        operation: 'entry.create',
+        input: {
+          collectionId,
+          draft: false,
+          entryId: 'en_walk' + i,
+          slug: 'walk' + i,
+          title: 'Walk ' + i,
+          body: text + (i === 2 ? '' : '\n\n' + statement)
+        }
+      }))
+    ]
+  });
+  expect(made.body.status).toBe('applied');
+  const before = r.session.state;
+  const request = { task: 'excerpts', pages: ['en_walk0', 'en_walk1', 'en_walk2'], verbatim: true };
+  const inspect = (extra: Record<string, unknown> = {}) =>
+    r.call('studio_read', { operation: 'inspect_copy_batch', input: { request: { ...request, ...extra }, sources: true } });
+  const first = await inspect();
+  expect(first.body.items).toMatchObject([
+    { item: 1, shortenedSource: true, sentences: paragraphs.slice(0, 18) },
+    { item: 2, shortenedSource: true },
+    { item: 3, sentences: [entries[2]] }
+  ]);
+  expect(JSON.stringify(first.body)).not.toContain('Café gate');
+  const contains = 'CAFE\u0301 GATE';
+  expect((await inspect({ contains, verbatim: false })).isError).toBe(true);
+  expect((await inspect({ contains: ' ' })).isError).toBe(true);
+  const narrowed = await inspect({ contains });
+  expect(narrowed.body).toMatchObject({
+    items: [
+      { item: 1, sentences: [statement] },
+      { item: 2, sentences: [statement] }
+    ],
+    skipped: [{ item: 3, reason: 'no suitable sentence' }]
+  });
+  expect(JSON.stringify(narrowed.body)).not.toContain('shortenedSource');
+  expect(inputs).toHaveLength(0);
+  const proposed = await r.call('studio_edit', {
+    changes: batch({ ...request, pages: ['en_walk1'], contains, instruction: 'Where do I collect a preorder?' })
+  });
+  expect(proposed.body).toMatchObject({
+    status: 'proposed',
+    review: { checks: 1, requests: 1, drafts: [{ text: statement, verbatim: true }] }
+  });
+  expect(JSON.stringify(inputs)).not.toContain('Follow route');
+  expect(JSON.stringify(inputs)).toContain(statement);
+  expect(r.session.state).toBe(before);
+  await r.call('studio_finish', { proposal: proposed.body.proposal, proposalVersion: 1, action: 'apply' });
+  const expected = structuredClone(before);
+  expected.collections.guides.entries.en_walk1.excerpt = statement;
+  expect(r.session.state).toEqual(expected);
+});
+
 it('requires an explicit confirmation only when selecting a specific fact, and saves nothing on an ambiguous check', async () => {
   const replies = ['yes, but not for that event', '{"pick":1}'];
   const { r, attach, inputs } = await connected(async function* () {

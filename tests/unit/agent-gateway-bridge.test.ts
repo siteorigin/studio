@@ -834,6 +834,60 @@ describe('preparing guidance on the open project', () => {
     expect(r.asked).toEqual([]);
   });
 
+  it('limits sentence choices to the caller’s local phrase and never lets the service choose the filter', async () => {
+    const { r, a, fetch } = await prepare();
+    const target = { collectionId: 'trips', entryId: 'en_hill' };
+    const sentence = 'Meet the guide by the stone bridge.';
+    const made = await r.call('studio_edit', {
+      changes: [
+        { operation: 'collection.create', input: { collectionId: target.collectionId, name: 'Trips', kind: 'editorial' } },
+        {
+          operation: 'entry.create',
+          input: { ...target, slug: 'hill', title: 'Hill walk', draft: false, body: 'Bring some water. '.repeat(190) + sentence }
+        }
+      ]
+    });
+    expect(made.body.status).toBe('applied');
+    const before = r.session.state;
+    const { projectId, revision } = (await a.call('studio_context')).body;
+    const reply = (contains?: string) =>
+      Response.json({
+        status: 'guide',
+        goal: 'Choose a sentence',
+        verify: 'Check the right subject.',
+        steps: [
+          {
+            tool: 'studio_read',
+            operation: 'inspect_copy_batch',
+            input: { request: { task: 'excerpts', collectionId: target.collectionId, verbatim: true, contains } }
+          }
+        ]
+      });
+    fetch.mockImplementation(async () => reply());
+    const ask = (replacements?: unknown[]) =>
+      a.call('studio_runbook', { task, prepare: { projectId, revision, values: { contains: 'stone bridge', replacements } } });
+    const original = await a.call('studio_runbook', { task, prepare: { projectId, revision } });
+    expect(original.body).toMatchObject({ status: 'needs_input', batch: { shortenedItems: [1] } });
+    expect(JSON.stringify(original.body)).not.toContain(sentence);
+    const incomplete = await a.call('studio_runbook', {
+      task,
+      prepare: { projectId, revision, values: { replacements: [{ item: 1, sentence: 1 }] } }
+    });
+    expect(incomplete.body).toMatchObject({ status: 'review', saved: false, batch: { shortenedItems: [1] } });
+    expect((await ask()).body).toMatchObject({
+      status: 'needs_input',
+      batch: { eligible: 1, items: [{ item: 1, sentences: [sentence] }] }
+    });
+    expect((await ask([{ item: 1, sentence: 1 }])).body).toMatchObject({
+      status: 'ready',
+      preview: { changes: [{ operation: 'entry.update', input: { ...target, excerpt: sentence } }] }
+    });
+    fetch.mockImplementationOnce(async () => reply('water'));
+    expect((await ask()).body.status).toBe('unavailable');
+    for (const [, init] of fetch.mock.calls) expect(JSON.parse(String(init.body))).toEqual({ task, local: false });
+    expect(r.session.state).toBe(before);
+  });
+
   it('advises on local suitability, pins the active model and changes to direct input if it disappears during lookup', async () => {
     const { r, a, fetch, context } = await prepare();
     const device = new DeviceModels();
@@ -865,6 +919,7 @@ describe('preparing guidance on the open project', () => {
     const checked = await plan(true);
     expect(checked.body).toMatchObject({
       status: 'ready',
+      saved: false,
       helper: { mode: 'local' },
       batch: { eligible: 1 },
       preview: {

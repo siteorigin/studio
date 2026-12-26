@@ -157,6 +157,8 @@ When `preview.changes` is a short reference, inspect the full `changes` alongsid
 
 Use `studio_read` with operation `inspect_copy_batch` and put a `draft_site_copy` input under `request`. The result gives eligible item numbers, skip reasons and any next offset. It works without a local model and leaves the site and proposals alone. Use `sources: true` for the text or, with `verbatim: true`, complete candidate sentences.
 
+Verbatim selection normally checks the first 3,000 characters. To find a phrase later in an article, include `contains` in the request, or `prepare.values.contains` for a runbook. Studio looks for the literal phrase locally, ignoring case, in the first 60,000 characters. Both paths offer up to 18 complete statements and 3,000 characters per item. If `shortenedSource` is true, narrow the phrase or read the original. A missing answer can mean the search stopped early. Keep the same filter when supplying sentence numbers.
+
 To write directly, repeat the inspection with `replacements` containing one `{ item, text }` per eligible item, or `{ item, sentence }` for verbatim choices. Both numbers start at one and refer only to this request, window and revision. Review the returned changes, then pass them to `studio_edit` in preview mode. If the revision changed, start again. For a prepared runbook put the answers under `prepare.values.replacements` and continue a longer batch with `prepare.values.offset`.
 
 If no answer fits a field, supply `{ item, skip: true }` for it. Studio leaves it alone and includes its number in `omitted`. Check that list before calling the job complete.

@@ -29,26 +29,38 @@ export function searchOpening(text: string) {
   return opening;
 }
 
-/** Offer complete statements only. A question above the answer can be the closest match to the request. */
-export function sourceSentences(source: string, limit: number, before?: string) {
+/** A literal filter can scan further without sending more text to either model.
+ * Questions often look like the best match. Offer complete statements only. */
+export function sourceSentences(source: string, limit: number, before?: string, contains?: string) {
+  const needle = contains?.normalize().toLowerCase();
+  const scan = needle ? 60_000 : maxDraftSource;
   const choices = new Set<string>();
+  let length = 0;
+  let shortened = source.length > scan;
   for (const { segment, index } of new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(source)) {
     // Find boundaries before clipping. A decimal point at the cut could look like the end of a sentence.
-    if (index + segment.trimEnd().length > maxDraftSource) break;
+    if (index + segment.trimEnd().length > scan) break;
     const line = segment.trim();
     if (
-      line.length >= 10 &&
-      line.length <= limit &&
-      line !== before?.trim() &&
-      singleLine(line) &&
-      /[\p{L}\p{N}]/u.test(line) &&
-      /\p{Sentence_Terminal}[\p{Pe}\p{Pf}"']*$/u.test(line) &&
-      !/[?？؟]/u.test(line)
+      line.length < 10 ||
+      line.length > limit ||
+      line === before?.trim() ||
+      choices.has(line) ||
+      (needle && !line.normalize().toLowerCase().includes(needle)) ||
+      !singleLine(line) ||
+      !/[\p{L}\p{N}]/u.test(line) ||
+      !/\p{Sentence_Terminal}[\p{Pe}\p{Pf}"']*$/u.test(line) ||
+      /[?？؟]/u.test(line)
     )
-      choices.add(line);
-    if (choices.size === 18) break;
+      continue;
+    length += line.length + (choices.size ? 1 : 0);
+    if (choices.size === 18 || length > maxDraftSource) {
+      shortened = true;
+      break;
+    }
+    choices.add(line);
   }
-  return [...choices];
+  return { sentences: [...choices], shortened };
 }
 
 /** Give the editor a real "none" option when the caller asks about a particular fact. */

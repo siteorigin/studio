@@ -193,6 +193,23 @@ async function publication(projectId) {
   const read = async (proposal) => (await ok('studio_read', { operation: 'read_collection_entry', input: article, proposal })).body;
   const original = await read();
   assert.equal(original.blocks.length, 3);
+  step('find a single eligible sentence locally and preview its use as an excerpt without a model');
+  const request = { task: 'excerpts', pages: [article.entryId], verbatim: true, contains: 'GARDEN' };
+  const inspect = async (input) => (await ok('studio_read', { operation: 'inspect_copy_batch', input: { request, ...input } })).body;
+  const matches = await inspect({ sources: true });
+  assert.deepEqual(
+    matches.items.map((item) => item.sentences),
+    [['Enter through the garden.']]
+  );
+  const excerpt = await inspect({ replacements: [{ item: 1, sentence: 1 }] });
+  const draft = (await ok('studio_edit', { projectId, revision: matches.revision, changes: excerpt.changes, mode: 'preview' })).body;
+  assert.equal(draft.status, 'proposed');
+  assert.equal((await read(draft.proposal)).excerpt, 'Enter through the garden.');
+  assert.equal((await read()).excerpt, original.excerpt);
+  assert.equal(
+    (await ok('studio_finish', { proposal: draft.proposal, proposalVersion: draft.proposalVersion, action: 'discard' })).body.status,
+    'discarded'
+  );
   const revised = (
     await ok('studio_edit', {
       projectId,

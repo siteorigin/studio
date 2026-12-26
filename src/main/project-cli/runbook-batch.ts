@@ -28,11 +28,16 @@ export async function prepareBatch(
   const refuse = (message: string) => ({ reply: { body: { status: 'unavailable', message } } });
   const check = request.safeParse(input);
   if (!check.success || (draft && !isDeepStrictEqual(draft, check.data.request))) return refuse('Check the batch with inspect_copy_batch.');
-  const { offset, replacements } = values;
+  const { offset, replacements, contains } = values;
+  if (
+    'contains' in check.data.request ||
+    (contains !== undefined && (typeof contains !== 'string' || check.data.request.verbatim !== true))
+  )
+    return refuse('Only the caller may narrow a verbatim request with prepare.values.contains.');
   if (offset !== undefined && (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0))
     return refuse('Supply an offset from the previous batch.');
   if (draft && replacements !== undefined) return refuse('Set local to false to use your own answers.');
-  const target = { ...check.data.request, ...(offset === undefined ? {} : { offset }) };
+  const target = { ...check.data.request, ...(offset === undefined ? {} : { offset }), ...(contains === undefined ? {} : { contains }) };
   const answer = await inspect({
     request: target,
     sources: !draft && replacements === undefined,
@@ -43,9 +48,11 @@ export async function prepareBatch(
   if (!parsed.success || parsed.data.projectId !== projectId || parsed.data.revision !== revision)
     return refuse('Check the project and revision, then inspect a smaller batch.');
   const { changes, items, skipped, omitted, nextOffset, maxCharacters } = parsed.data;
+  const shortened = items.filter((item) => item.shortenedSource === true).map((item) => item.item);
   const summary = {
     eligible: items.length,
     skipped,
+    ...(shortened.length ? { shortenedItems: shortened } : {}),
     ...(omitted?.length ? { omitted } : {}),
     ...(nextOffset !== undefined ? { nextOffset } : {}),
     maxCharacters

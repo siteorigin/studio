@@ -15,13 +15,26 @@ it('offers complete source sentences without clipping them or copying a nearby q
     sentence,
     'A cut off line of text'
   ].join('\n');
-  expect(sourceSentences(source, 60)).toEqual([price, 'Please arrive at 9 am.', sentence]);
-  expect(sourceSentences(source, 60, price)).toEqual(['Please arrive at 9 am.', sentence]);
-  expect(sourceSentences('A completely different sentence.', 12)).toEqual([]);
+  expect(sourceSentences(source, 60)).toEqual({ sentences: [price, 'Please arrive at 9 am.', sentence], shortened: false });
+  expect(sourceSentences(source, 60, price)).toEqual({ sentences: ['Please arrive at 9 am.', sentence], shortened: false });
+  expect(sourceSentences('A completely different sentence.', 12)).toEqual({ sentences: [], shortened: false });
   const cut = 'Prices from R119.';
   const crossing = 'x'.repeat(2999 - cut.length) + '\n' + cut + '95 per person.';
   expect(crossing.slice(0, 3000).endsWith(cut)).toBe(true);
-  expect(sourceSentences(crossing, 60)).toEqual([]);
+  expect(sourceSentences(crossing, 60)).toEqual({ sentences: [], shortened: true });
+});
+
+it('keeps local phrase matches literal, ordered and within both the scan and prompt budgets', () => {
+  const lines = Array.from({ length: 18 }, (_, i) => 'Look for sign [' + i + '] on the footpath.');
+  const list = (s: string, word = 'SIGN [') => sourceSentences(s, 320, undefined, word);
+  expect(list(lines.join('\n') + '\n' + lines[0])).toEqual({ sentences: lines, shortened: false });
+  expect(list(lines.join('\n') + '\nLook for sign [20].')).toEqual({ sentences: lines, shortened: true });
+  expect(list(lines.join('\n'), 'sign [0]')).toEqual({ sentences: [lines[0]], shortened: false });
+  const long = lines.map((s) => 'x'.repeat(250) + ' ' + s);
+  const limited = list(long.join('\n'));
+  expect(limited.sentences).toEqual(long.slice(0, 10));
+  expect(limited.shortened).toBe(true);
+  expect(list('x'.repeat(60_000) + '\n' + lines[0])).toEqual({ sentences: [], shortened: true });
 });
 
 it('copies only the numbered sentence and accepts an explicit abstention', () => {
