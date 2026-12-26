@@ -43,6 +43,8 @@ export type Kind =
   | 'operation'
   /** A batch of proposed edits assembled from model suggestions. Always reviewed before saving. */
   | 'draft'
+  /** Corrections to the latest batch of drafts in an existing proposal. */
+  | 'revision'
   /** A read of the saved or proposed documents. */
   | 'query'
   /** One of the editor's own requests (shared/ipc-contract.ts). */
@@ -142,11 +144,13 @@ export class Catalogue {
       effect: e.effect,
       area: e.area,
       how:
-        e.kind === 'draft'
-          ? 'studio_edit with {projectId, revision, mode:"preview", changes: [{operation, input}]}'
-          : e.effect === 'act' && !e.anywhere
-            ? 'studio_act with {projectId, operation, input}'
-            : HOW[e.effect],
+        e.kind === 'revision'
+          ? 'studio_edit with {proposal, proposalVersion, changes: [{operation, input}]}'
+          : e.kind === 'draft'
+            ? 'studio_edit with {projectId, revision, mode:"preview", changes: [{operation, input}]}'
+            : e.effect === 'act' && !e.anywhere
+              ? 'studio_act with {projectId, operation, input}'
+              : HOW[e.effect],
       input: jsonSchema(e.schema),
       ...(e.effect === 'edit' ? { previewable: !e.liveOnly } : {}),
       ...(needs.length ? { needs } : {}),

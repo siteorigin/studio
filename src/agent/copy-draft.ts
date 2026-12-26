@@ -95,6 +95,10 @@ export function draftText(reply: string) {
   return undefined;
 }
 
+export function singleLine(text: string) {
+  return !/[\r\n\u2028\u2029]|<\/?[a-z][^>]*>/i.test(text);
+}
+
 const figures = (text: string): string[] => text.match(/(?:\p{Sc}|\b[A-Z]{1,3})?\p{Nd}+(?:[.,:]\p{Nd}+)*(?:%|\p{Sc})?/gu) ?? [];
 const ranges = (text: string): string[] => text.match(/\p{Nd}+(?:[.,]\p{Nd}+)*\s*(?:[–—-]|to)\s*(?:\p{Sc}|[A-Z]{1,3})?\p{Nd}+/gu) ?? [];
 

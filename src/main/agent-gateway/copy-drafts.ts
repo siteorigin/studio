@@ -1,7 +1,7 @@
 /** An agent names the work once. Studio finds each source and owns every address and operation.
  * Only short pieces of text come back from the writer. The normal edit pipeline previews them together. */
 import { z } from 'zod';
-import { draftText, rewritePrompt, sameFigures, searchOpening, sourceEvidence, summaryPrompt } from '@agent/copy-draft';
+import { draftText, rewritePrompt, sameFigures, searchOpening, singleLine, sourceEvidence, summaryPrompt } from '@agent/copy-draft';
 import { publishedState } from '@engine/published-state';
 import { getTree } from '@engine/tree';
 import { entryText, pageText } from '@generator/search';
@@ -20,8 +20,8 @@ import { TARGET } from './surface';
 import { textAt } from './targets';
 import type { CallContext } from './work';
 
-const max = 12;
-const size = z.number().int().min(1).max(max);
+export const maxCopyItems = 12;
+const size = z.number().int().min(1).max(maxCopyItems);
 const instruction = z.string().trim().min(1).max(500);
 const field = z.string().trim().min(1).max(200);
 const pagination = {
@@ -45,7 +45,7 @@ const schema = z.discriminatedUnion('task', [
       pages: z
         .array(z.string().trim().min(1))
         .min(1)
-        .max(max)
+        .max(maxCopyItems)
         .optional()
         .describe('Published page or entry IDs or routes. Excerpts take entries. Omit to work in site order.'),
       collectionId: z.string().min(1).optional().describe('Limit to entries in one collection. Use instead of pages.'),
@@ -61,7 +61,7 @@ const schema = z.discriminatedUnion('task', [
       fields: z
         .array(z.object({ target: TARGET, field }).strict())
         .min(1)
-        .max(max)
+        .max(maxCopyItems)
         .describe('The exact set_text targets and plain text fields, one per item.'),
       instruction,
       ...common
@@ -110,7 +110,7 @@ export const copyDrafts = {
     'descriptions',
     'excerpts'
   ],
-  related: ['ask_local_assistant', 'audit_seo', 'update_page_seo', 'upsert_collection_entry', 'set_text'],
+  related: ['revise_copy_drafts', 'ask_local_assistant', 'audit_seo', 'update_page_seo', 'upsert_collection_entry', 'set_text'],
   schema
 } as const;
 
@@ -288,7 +288,7 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
     const result = await device.answer(system, prompt);
     if ('error' in result) return result.error;
     const text = draftText(result.reply);
-    if (!text || /[\r\n]|<\/?[a-z][^>]*>/i.test(text)) {
+    if (!text || !singleLine(text)) {
       skip('expected one plain text answer');
       continue;
     }
@@ -324,5 +324,5 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
     skipped,
     ...(plan.nextOffset !== undefined ? { nextOffset: plan.nextOffset } : {})
   };
-  return { changes, review };
+  return { changes, review, limit };
 }
