@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GATEWAY_FILE, GATEWAY_PROTOCOL, type GatewayFile } from '../../src/main/agent-gateway/protocol';
 import { Gateway } from '../../src/main/agent-gateway/gateway';
 import { GatewayServer } from '../../src/main/agent-gateway/server';
+import { DeviceModels } from '../../src/main/on-device';
 import { runMcp } from '../../src/main/project-cli/mcp';
 import { closeRigs, rig, type Answering, type Rig } from './helpers/agent-gateway';
 
@@ -538,6 +539,7 @@ describe('preparing guidance on the open project', () => {
     const first = await lookup();
     expect(first.body, JSON.stringify(first.body)).toMatchObject({
       status: 'needs_input',
+      helper: { mode: 'direct', reason: expect.stringContaining('unavailable') },
       fields: ['replacements'],
       batch: {
         eligible: 1,
@@ -564,6 +566,60 @@ describe('preparing guidance on the open project', () => {
     expect((await a.call('studio_context')).body.proposals).toEqual([]);
     expect(r.session.state).toBe(state);
     expect(r.asked).toEqual([]);
+  });
+
+  it('advises on local suitability, pins the active model and changes to direct input if it disappears during lookup', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const device = new DeviceModels();
+    let generations = 0;
+    r.studio.localAssistant = () => device;
+    const detach = device.attach({
+      target: 'local-2b',
+      windowTokens: 16384,
+      async *generate() {
+        generations++;
+        yield { type: 'done', text: '', stopReason: 'end', toolCalls: [] };
+      }
+    });
+    const current = (await a.call('studio_context')).body.can as { localAssistant: { model: string } };
+    expect(current.localAssistant.model).toBeTruthy();
+    const request = { task: 'rewrite', instruction: 'Shorten the heading.', fields: [{ target: '$heading', field: 'heading' }] };
+    const reply = (local: boolean) =>
+      Response.json({
+        ...guide,
+        steps: [
+          { tool: 'studio_read', operation: 'inspect_copy_batch', input: { request } },
+          ...(local ? [{ tool: 'studio_edit', operation: 'draft_site_copy', input: request }] : [])
+        ]
+      });
+    fetch.mockImplementation(async (_url, init) => reply(JSON.parse(String(init.body)).local));
+    const plan = (local: boolean) => a.call('studio_runbook', { task, local, prepare: context });
+    expect((await a.call('studio_runbook', { task, local: true })).body.helper).toMatchObject({ mode: 'conditional' });
+    expect((await plan(false)).body).toMatchObject({ status: 'needs_input', helper: { mode: 'direct' } });
+    const checked = await plan(true);
+    expect(checked.body).toMatchObject({
+      status: 'ready',
+      helper: { mode: 'local' },
+      batch: { eligible: 1 },
+      preview: {
+        changes: [{ operation: 'draft_site_copy', input: { model: current.localAssistant.model } }]
+      }
+    });
+    fetch.mockImplementationOnce(async () => {
+      detach();
+      return reply(true);
+    });
+    const direct = await plan(true);
+    expect(direct.body).toMatchObject({
+      status: 'needs_input',
+      fields: ['replacements'],
+      helper: { mode: 'direct', reason: expect.stringContaining('unavailable') }
+    });
+    expect(fetch.mock.calls.slice(-2).map(([, init]) => JSON.parse(String(init.body)).local)).toEqual([true, false]);
+    const stale = await a.call('studio_edit', checked.body.preview as Record<string, unknown>);
+    expect(stale).toMatchObject({ isError: true, body: { changed: false, next: expect.stringContaining('inspect_copy_batch') } });
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(generations).toBe(0);
   });
 
   it('holds the requested page limit until the agent explicitly asks to review wider effects', async () => {

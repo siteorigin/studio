@@ -48,7 +48,7 @@ export const prepare = z.strictObject({
 const project = z.object({
   projectId: key,
   revision: z.number(),
-  can: z.object({ edit: z.boolean(), localAssistant: z.object({ ready: z.boolean() }) }),
+  can: z.object({ edit: z.boolean(), localAssistant: z.object({ ready: z.boolean(), model: key.optional() }) }),
   pages: z.array(z.object({ id: key, route: key })),
   editor: z.object({ selected: z.object({ target: SURFACE.studio_look.schema.shape.target }).nullish() }).optional()
 });
@@ -113,14 +113,24 @@ export async function prepareGuide(
   const ctx = project.safeParse(start.body);
   if (!ctx.success || ctx.data.projectId !== projectId || ctx.data.revision !== revision) return stale();
   const { can, pages, editor } = ctx.data;
-  const local = allowLocal && can.localAssistant.ready;
-  const found = await lookup(local);
-  if (!found) return unavailable('No guide. Continue with studio_find.');
-  const { goal, focus, steps, verify } = found;
   const fresh = async () => {
     const latest = project.safeParse((await read('studio_context', {})).body);
     return latest.success && latest.data.projectId === projectId && latest.data.revision === revision ? latest.data : undefined;
   };
+  let local = allowLocal && can.localAssistant.ready && values.replacements === undefined;
+  let found = await lookup(local);
+  if (!found) return unavailable('No guide. Continue with studio_find.');
+  if (local && found.steps.some((s) => s.tool === 'studio_edit' && s.operation === 'draft_site_copy')) {
+    const current = await fresh();
+    if (!current) return stale();
+    if (!current.can.localAssistant.ready || current.can.localAssistant.model !== can.localAssistant.model) {
+      const direct = await lookup(false);
+      if (!direct || direct.goal !== found.goal) return unavailable('Studio One changed. Continue with local false.');
+      found = direct;
+      local = false;
+    }
+  }
+  const { goal, focus, steps, verify } = found;
   const operations = steps.flatMap((s) => (s.tool === 'studio_look' ? [] : [s.operation]));
   if (operations.length) {
     const described = await read('studio_describe', { operations: [...new Set(operations)] });
@@ -244,7 +254,10 @@ export async function prepareGuide(
       return unavailable('Use studio_describe to plan this operation locally.');
     const current = await fresh();
     if (!current) return stale();
-    if (!current.can.edit || !current.can.localAssistant.ready) return unavailable('Editing or local drafting is no longer available.');
+    if (!current.can.edit) return unavailable('Editing is disabled for this project.');
+    if (!current.can.localAssistant.ready || current.can.localAssistant.model !== can.localAssistant.model)
+      return unavailable('Studio One changed. Repeat with local false.');
+    if (current.can.localAssistant.model) changes[0].input.model = current.can.localAssistant.model;
     return {
       body: {
         status: summary?.nextOffset !== undefined ? 'review' : 'ready',

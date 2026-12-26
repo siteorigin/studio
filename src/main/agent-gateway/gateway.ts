@@ -775,7 +775,11 @@ export class Gateway {
           ctx,
           () => session.revision === revision && this.studio.opening() === opening
         );
-        if (typeof prepared === 'string') return refused(prepared, { changed: false });
+        if (typeof prepared === 'string')
+          return refused(prepared, {
+            changed: false,
+            next: 'To continue without a local model, use inspect_copy_batch with sources true, then provide your own answers.'
+          });
         if (!prepared.changes.length)
           return {
             body: { status: 'unchanged', saved: false, revision, review: prepared.review, ...(base ? this.proposalInfo(base) : {}) }

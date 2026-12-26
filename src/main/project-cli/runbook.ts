@@ -12,7 +12,12 @@ const short = z.string().trim().min(1).max(500);
 const request = z.strictObject({
   task: short.describe('A generic task with no site text, private details or secrets.'),
   prepare: prepare.optional().describe('Fill in steps using this project locally. Returns a request for studio_edit, never saves.'),
-  local: z.boolean().optional().describe('True only if studio_context says can.localAssistant.ready and local help is wanted.')
+  local: z
+    .boolean()
+    .optional()
+    .describe(
+      'Allow Studio One for suitable batches. Defaults to false. With prepare, Studio checks availability and offers a direct path if unavailable.'
+    )
 });
 const title = 'Find a Studio runbook';
 export const runbookTool = {
@@ -42,6 +47,9 @@ export function runbookService(env: NodeJS.ProcessEnv) {
       };
     const unavailable = { body: { status: 'unavailable', next: 'Continue with studio_find and studio_describe.' } };
     const { task, local = false, prepare: context } = parsed.data;
+    // Only a live preparation checks the device. A plain lookup also works
+    // when the app is closed, so its local steps are always conditional.
+    let helper: { mode: 'local' | 'direct' | 'conditional'; reason: string } | undefined;
     const lookup = async (ready: boolean) => {
       if (call.cancelled) return;
       const controller = new AbortController();
@@ -76,6 +84,24 @@ export function runbookService(env: NodeJS.ProcessEnv) {
         }
         const body = guide.safeParse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, size))));
         if (!body.success || JSON.stringify(body.data).includes(token)) return;
+        const operations = body.data.steps.flatMap((s) => (s.tool === 'studio_look' ? [] : [s.operation]));
+        const drafting = operations.includes('draft_site_copy') || operations.includes('ask_local_assistant');
+        if (drafting && !ready) return;
+        if (drafting) {
+          helper = context
+            ? { mode: 'local', reason: 'Review the batch. If Studio One stops, repeat with local false.' }
+            : { mode: 'conditional', reason: 'Check can.localAssistant.ready first. If false, repeat with local false.' };
+        } else if (operations.includes('inspect_copy_batch')) {
+          helper = {
+            mode: 'direct',
+            reason:
+              local && !ready && context?.values?.replacements === undefined
+                ? 'Studio One is unavailable. Supply the answers directly.'
+                : 'Use your own answers. Skip Studio One.'
+          };
+        } else if (local) {
+          helper = { mode: 'direct', reason: 'This task needs no local model.' };
+        }
         return body.data;
       } catch {
         // Never return service errors, addresses, credentials or request data.
@@ -85,8 +111,8 @@ export function runbookService(env: NodeJS.ProcessEnv) {
         controller.abort();
       }
     };
-    if (context) return prepareGuide(context, local, lookup, read);
-    const body = await lookup(local);
-    return body ? { body } : unavailable;
+    const result: Reply = context ? await prepareGuide(context, local, lookup, read) : { body: (await lookup(local)) ?? unavailable.body };
+    if (helper && !result.isError && result.body.status !== 'unavailable') result.body.helper = helper;
+    return result;
   };
 }
