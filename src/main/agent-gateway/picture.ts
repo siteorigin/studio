@@ -1,4 +1,5 @@
 /** Crop and compare in page CSS pixels. Resize only the result that goes to the client. */
+import { isDeepStrictEqual } from 'node:util';
 import sharp from 'sharp';
 import type { z } from 'zod';
 import type { ProjectState } from '@shared/types';
@@ -67,10 +68,47 @@ export async function pagePicture(shot: ReviewShot, width: number, a: Look, stat
 }
 
 type Comparison = { png: Buffer; bounds: Box; wire: boolean };
+type Picture = Awaited<ReturnType<typeof pagePicture>>;
+type Frame = Extract<Picture, { comparison: Comparison }>;
+
+/** A fresh Chromium page can occasionally rasterise the same scaled photograph a few shades differently.
+ * Check each snapshot independently. Require three identical frames out of at most five, accepting at
+ * most two paint variants of the same layout. Never select a picture based on the size of the edit. */
+async function confirm(first: Frame, repeat: () => Promise<Picture>) {
+  const variants = [{ frame: first, count: 1 }];
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const next = await repeat();
+    if (!next.comparison || !isDeepStrictEqual(first.details, next.details)) return;
+    const match = variants.find(({ frame }) => frame.comparison.png.equals(next.comparison.png));
+    if (match) {
+      if (++match.count === 3) return match.frame;
+    } else {
+      if (variants.length === 2) return;
+      variants.push({ frame: next, count: 1 });
+    }
+  }
+}
+
+export async function comparePictures(shown: Frame, was: Frame, proposed: () => Promise<Picture>, saved: () => Promise<Picture>) {
+  let verify = false;
+  const difference = await pixelDifference(was.comparison, shown.comparison, () => (verify = true));
+  if (!verify) return { shown, was, difference };
+  const after = await confirm(shown, proposed);
+  const before = after && (await confirm(was, saved));
+  if (!before || !after) return { unavailable: 'The page did not produce stable pictures for comparison.' };
+  return { shown: after, was: before, difference: await pixelDifference(before.comparison, after.comparison) };
+}
+
+function closeShades(a: number, b: number) {
+  for (let offset = 0; offset < 32; offset += 8) {
+    if (Math.abs(((a >>> offset) & 255) - ((b >>> offset) & 255)) > 8) return false;
+  }
+  return true;
+}
 
 /** The smallest rectangle around changed pixels can be passed straight back as area. Count added or
  * removed rows in a page whose height changed. Plain and annotated views always compare the original pixels. */
-export async function comparePictures(before: Comparison, after: Comparison) {
+async function pixelDifference(before: Comparison, after: Comparison, confirmFaint?: () => void) {
   const a = before.bounds;
   const b = after.bounds;
   if (a.x !== b.x || a.y !== b.y || a.width !== b.width) return { changed: true, movedOrResized: true, changedArea: union([a, b], 0) };
@@ -86,6 +124,7 @@ export async function comparePictures(before: Comparison, after: Comparison) {
   };
   const [old, now] = await Promise.all([pixels(before.png), pixels(after.png)]);
   let changedPixels = w * (bottom - h);
+  let faint = 0;
   let left = changedPixels ? 0 : w;
   let right = changedPixels ? w : 0;
   let top = h;
@@ -94,6 +133,7 @@ export async function comparePictures(before: Comparison, after: Comparison) {
     const start = y * w;
     for (let x = 0; x < w; x++) {
       if (old[start + x] === now[start + x]) continue;
+      if (confirmFaint && closeShades(old[start + x], now[start + x])) faint++;
       changedPixels++;
       left = Math.min(left, x);
       right = Math.max(right, x + 1);
@@ -101,6 +141,8 @@ export async function comparePictures(before: Comparison, after: Comparison) {
       end = Math.max(end, y + 1);
     }
   }
+  // A broad, predominantly faint change warrants another look. Every changed pixel still counts.
+  if (faint >= 256 && faint * 2 >= changedPixels) confirmFaint?.();
   return changedPixels
     ? { changed: true, changedPixels, changedArea: { x: a.x + left, y: a.y + top, width: right - left, height: end - top } }
     : null;

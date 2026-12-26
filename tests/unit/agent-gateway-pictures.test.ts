@@ -589,3 +589,56 @@ it('refuses a live layout report if an edit happened while measuring it', async 
   expect(measured.isError).toBe(true);
   expect(measured.body).not.toHaveProperty('report');
 });
+
+async function paint(shade: number, mark = false) {
+  const rgb = Buffer.alloc(390 * 100 * 3, shade);
+  if (mark) rgb.fill(0, 30, 36);
+  return sharp(rgb, { raw: { width: 390, height: 100, channels: 3 } })
+    .png()
+    .toBuffer();
+}
+
+it('confirms a noisy photograph independently on both sides and returns the exact frames it compared', async () => {
+  const { r, propose, look } = await camera();
+  const [saved, edited, noisy] = await Promise.all([paint(255), paint(255, true), paint(247, true)]);
+  const shots = [noisy, saved, edited, noisy, edited, edited, saved, saved];
+  r.studio.shoot = async () => ({ ok: true, height: 100, copy: null, png: shots.shift()! });
+  const draft = await propose();
+  const result = await look(draft);
+  expect(result.body.views).toMatchObject([
+    {
+      picture: { image: 1 },
+      compared: { changed: true, changedPixels: 2, changedArea: { x: 10, y: 0, width: 2, height: 1 }, before: { image: 2 } }
+    }
+  ]);
+  expect(shots).toHaveLength(0);
+  expect(result.images).toHaveLength(2);
+  for (const [index, png] of [edited, saved].entries()) {
+    const jpeg = await sharp(png).resize(390, 100, { fit: 'fill' }).jpeg({ quality: 82 }).toBuffer();
+    expect(result.images![index].image.data).toBe(jpeg.toString('base64'));
+  }
+  shots.push(saved, noisy, saved, saved, edited, edited, edited);
+  const reversed = await look({ ...draft, compare: 'summary' });
+  expect(reversed.body.views).toMatchObject([{ compared: { changedPixels: 2, changedArea: { x: 10, y: 0, width: 2, height: 1 } } }]);
+  expect(reversed.images).toHaveLength(0);
+  expect(shots).toHaveLength(0);
+});
+
+it('preserves a repeatable one-shade change and reports an unstable picture instead of guessing', async () => {
+  const { r, propose, look } = await camera();
+  const [white, grey] = await Promise.all([paint(255), paint(254)]);
+  const shots = [grey, white, grey, grey, white, white];
+  r.studio.shoot = async () => ({ ok: true, height: 100, copy: null, png: shots.shift()! });
+  const draft = { ...(await propose()), compare: 'summary' };
+  const subtle = await look(draft);
+  expect(subtle.body.views).toMatchObject([{ compared: { changed: true, changedPixels: 39000 } }]);
+  expect(shots).toHaveLength(0);
+  shots.push(grey, white, white, white, white, white, white);
+  expect((await look(draft)).body.views).toMatchObject([{ compared: 'identical' }]);
+  expect(shots).toHaveLength(0);
+  shots.push(grey, white, white, grey, await paint(253));
+  const varying = await look(draft);
+  expect(varying.isError).toBe(true);
+  expect(varying.body.views).toMatchObject([{ compared: { unavailable: expect.stringMatching(/stable/i) } }]);
+  expect(shots).toHaveLength(0);
+});

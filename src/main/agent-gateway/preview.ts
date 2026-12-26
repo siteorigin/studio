@@ -136,7 +136,7 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
   const widths = [...new Set(a.widths ?? [VIEWPORT_PRESETS.desktop, VIEWPORT_PRESETS.phone])];
   const legend: Legend = [];
   const kind = a.view ?? 'page';
-  const picture = async (url: string, width: number, state: ProjectState, desc?: CaptureTarget) => {
+  const picture = async (url: string, width: number, state: ProjectState, desc?: CaptureTarget, labels = legend) => {
     ctx.signal.throwIfAborted();
     const shot = await ctx.studio.shoot(url, width, ctx.signal, scheme, {
       target: desc,
@@ -149,7 +149,7 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
       compare: !!a.compare
     });
     ctx.signal.throwIfAborted();
-    return pagePicture(shot, width, a, state, pageId, legend);
+    return pagePicture(shot, width, a, state, pageId, labels);
   };
   const add = (label: string, width: number, shown: Awaited<ReturnType<typeof picture>>) => {
     if (!shown.comparison) return { unavailable: shown.unavailable };
@@ -168,8 +168,9 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
         view.picture = { unavailable: page.error };
         continue;
       }
-      const shown = await picture(page.url, width, p.state, element);
-      view.picture = add(a.proposal ? 'Proposed' : 'Saved', width, shown);
+      const startLabels = legend.length;
+      let shown = await picture(page.url, width, p.state, element);
+      let comparison: Awaited<ReturnType<typeof comparePictures>> | undefined;
       if (shown.comparison && before) {
         if ('error' in before) view.compared = { unavailable: before.error };
         else if (typeof original === 'string') view.compared = { unavailable: original };
@@ -180,20 +181,29 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
           const was = await picture(before.url, width, p.base, original);
           if (!was.comparison) view.compared = { unavailable: was.unavailable };
           else {
-            const difference = await comparePictures(was.comparison, shown.comparison);
-            compared++;
-            if (!difference) {
-              legend.length = proposedLabels;
-              view.compared = 'identical';
-            } else
-              view.compared = {
-                ...difference,
-                heightBefore: was.details.pageHeight,
-                heightNow: shown.details.pageHeight,
-                before: add('Before', width, was)
-              };
+            comparison = await comparePictures(
+              shown,
+              was,
+              () => picture(page.url, width, p.state, element, legend.slice(0, startLabels)),
+              () => picture(before.url, width, p.base, original, legend.slice(0, proposedLabels))
+            );
+            if (comparison.shown) shown = comparison.shown;
+            if (!comparison.difference) legend.length = proposedLabels;
           }
         }
+      }
+      view.picture = add(a.proposal ? 'Proposed' : 'Saved', width, shown);
+      if (comparison?.unavailable) view.compared = { unavailable: comparison.unavailable };
+      else if (comparison?.shown) {
+        compared++;
+        view.compared = comparison.difference
+          ? {
+              ...comparison.difference,
+              heightBefore: comparison.was.details.pageHeight,
+              heightNow: comparison.shown.details.pageHeight,
+              before: add('Before', width, comparison.was)
+            }
+          : 'identical';
       }
       if (a.measure !== false && !a.openDisclosure) {
         ctx.signal.throwIfAborted();
