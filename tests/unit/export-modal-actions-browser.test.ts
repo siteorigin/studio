@@ -1948,7 +1948,10 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     await samples.getByTestId('export-sample-phone').getByRole('button', { name: 'Keep +1 555 0134', exact: true }).click();
     await expect.poll(() => samples.getByRole('button', { name: /^Keep / }).count()).toBe(1);
     expect(await checks.getByTestId('publish-checks-review').innerText()).toBe('1 to review');
-    await samples.getByTestId('export-sample-address').getByRole('button', { name: /^Keep / }).click();
+    await samples
+      .getByTestId('export-sample-address')
+      .getByRole('button', { name: /^Keep / })
+      .click();
     await expect.poll(() => checks.getByTestId('publish-checks-review').count()).toBe(0);
     // Search and sharing are counted, and fixed in Project health.
     const health = page.getByTestId('export-health-summary');
