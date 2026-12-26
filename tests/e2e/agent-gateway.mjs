@@ -100,7 +100,16 @@ async function localDraft(projectId, target) {
     assert.equal(batch.review.drafts[0].pageId, target.owner.id);
     assert.equal(batch.review.drafts[0].text, text);
     assert.ok(batch.review.drafts[0].sourceQuote.includes('The author’s words'));
-    await ok('studio_finish', { proposal: batch.proposal, proposalVersion: batch.proposalVersion, action: 'discard' });
+    const replacement = 'Dorset garden studios made to measure.';
+    const { body: correction } = await ok('studio_edit', {
+      proposal: batch.proposal,
+      proposalVersion: batch.proposalVersion,
+      changes: [{ operation: 'revise_copy_drafts', input: { items: [{ item: 1, text: replacement }] } }]
+    });
+    assert.equal(correction.proposalVersion, 2);
+    assert.deepEqual(correction.review.corrected, [{ item: 1, text: replacement }]);
+    assert.equal(correction.review.requests, 0);
+    await ok('studio_finish', { proposal: batch.proposal, proposalVersion: correction.proposalVersion, action: 'discard' });
   } finally {
     await app.evaluate(() => globalThis.releaseTestStudent());
   }

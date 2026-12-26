@@ -30,6 +30,7 @@ import { QUERIES, type Query } from './queries';
 import { selectedNow } from './targets';
 import { localStatus } from './local-assistant';
 import { copyDrafts, prepareCopy } from './copy-drafts';
+import { CopyReviews, reviseDrafts } from './copy-review';
 import { Answers, Declined, NeedsLive, type Question } from './signals';
 import type { Studio } from './studio';
 import { SURFACE, type SurfaceTool } from './surface';
@@ -64,7 +65,7 @@ const refused = (message: string, more: Record<string, unknown> = {}): Reply => 
 });
 
 export const makeCatalogue = () =>
-  new Catalogue([...GATEWAY_ENTRIES, ...QUERIES, copyDrafts, ...agentToolEntries(), ...operationEntries(), ...REQUESTS]);
+  new Catalogue([...GATEWAY_ENTRIES, ...QUERIES, copyDrafts, reviseDrafts, ...agentToolEntries(), ...operationEntries(), ...REQUESTS]);
 
 /** studio_look is a tool of its own, and still what someone after a screenshot is looking for. */
 const LOOK: Entry = {
@@ -117,6 +118,7 @@ export class Gateway {
   readonly catalogue = makeCatalogue();
   private readonly discovery = new Discovery([...this.catalogue.all(), LOOK]);
   private readonly proposals = new Map<string, Proposal>();
+  private readonly copyReviews = new CopyReviews();
   private readonly seen = new Map<number, ProjectState>();
   private seenIn: string | null = null;
   /** Revisions and document IDs can recur in a different project or after restarting Studio. */
@@ -707,7 +709,7 @@ export class Gateway {
     const { signal } = call;
     const ctx = { ...(await this.ctx(signal)), stop: () => call.abort() };
     const { session, opening } = this.open(ctx);
-    const drafting = a.changes.some((c) => c.operation === copyDrafts.id);
+    const drafting = a.changes.some((c) => c.operation === copyDrafts.id || c.operation === reviseDrafts.id);
     const mode = a.mode ?? (a.proposal || drafting ? 'preview' : 'apply');
     if (session.readOnly) return refused(session.readOnly.reason);
 
@@ -731,27 +733,42 @@ export class Gateway {
     if (!a.proposal && mode === 'preview' && this.proposals.size >= MAX_PROPOSALS)
       return refused(`${MAX_PROPOSALS} proposals are open. Apply or discard some first: ${[...this.proposals.keys()].join(', ')}.`);
 
+    const base = a.proposal ? this.proposal(a.proposal, a.proposalVersion) : undefined;
+    let p = base ? base.extend() : new Proposal(session, opening, from!, at, this.macros);
     let review: Record<string, unknown> | undefined;
     if (drafting) {
       if (mode !== 'preview' || a.changes.length !== 1)
-        return refused('Use draft_site_copy alone in preview mode. Review the draft before applying it with studio_finish.');
-      const input = copyDrafts.schema.safeParse(a.changes[0].input);
-      if (!input.success) return refused(`The input doesn’t fit draft_site_copy: ${issues(input.error)}`);
-      const base = a.proposal ? this.proposal(a.proposal, a.proposalVersion) : undefined;
-      const revision = base?.baseRevision ?? at;
-      if (revision !== session.revision)
+        return refused('Send one copy draft or correction alone in preview mode. Review before applying it with studio_finish.');
+      if (p.baseRevision !== session.revision)
         return refused('The project changed. Start a new draft at the current revision from studio_context.');
-      const prepared = await prepareCopy(
-        base?.state ?? session.state,
-        input.data,
-        ctx,
-        () => session.revision === revision && this.studio.opening() === opening
-      );
-      if (typeof prepared === 'string') return refused(prepared, { changed: false });
-      if (!prepared.changes.length)
-        return { body: { status: 'unchanged', saved: false, revision, review: prepared.review, ...(base ? this.proposalInfo(base) : {}) } };
-      review = prepared.review;
-      a = { ...a, changes: prepared.changes };
+      if (a.changes[0].operation === reviseDrafts.id) {
+        if (!base) return refused('Give the proposal and proposalVersion from the copy draft.');
+        const input = reviseDrafts.schema.safeParse(a.changes[0].input);
+        if (!input.success) return refused(`The input doesn’t fit revise_copy_drafts: ${issues(input.error)}`);
+        const revised = this.copyReviews.revise(base, input.data);
+        if (typeof revised === 'string') return refused(revised, { changed: false });
+        p = revised.p;
+        review = revised.review;
+        a = { ...a, changes: revised.changes };
+      } else {
+        const input = copyDrafts.schema.safeParse(a.changes[0].input);
+        if (!input.success) return refused(`The input doesn’t fit draft_site_copy: ${issues(input.error)}`);
+        const revision = p.baseRevision;
+        const prepared = await prepareCopy(
+          p.state,
+          input.data,
+          ctx,
+          () => session.revision === revision && this.studio.opening() === opening
+        );
+        if (typeof prepared === 'string') return refused(prepared, { changed: false });
+        if (!prepared.changes.length)
+          return {
+            body: { status: 'unchanged', saved: false, revision, review: prepared.review, ...(base ? this.proposalInfo(base) : {}) }
+          };
+        this.copyReviews.remember(p, prepared);
+        review = prepared.review;
+        a = { ...a, changes: prepared.changes };
+      }
     }
     const entries = a.changes.map((c) => this.entry(c.operation, 'edit', ctx.code) as ToolEntry | OperationEntry);
     for (const [i, e] of entries.entries()) {
@@ -772,7 +789,6 @@ export class Gateway {
     if (only && (mode === 'preview' || a.proposal)) return this.noPreview(only.id);
     if (only) return this.live(a, entries, session, ctx, at);
 
-    const p = a.proposal ? this.proposal(a.proposal, a.proposalVersion).extend() : new Proposal(session, opening, from!, at, this.macros);
     if (a.onlyPages) p.onlyPages = p.onlyPages ? p.onlyPages.filter((id) => a.onlyPages!.includes(id)) : a.onlyPages;
     const outcomes: Array<Record<string, unknown>> = [];
     for (const [i, step] of steps.entries()) {
@@ -812,7 +828,7 @@ export class Gateway {
           ...report,
           ...(review ? { review } : { results: outcomes }),
           next: review
-            ? 'Check the draft wording and facts. Correct the proposal with studio_edit, or use studio_finish to apply or discard it.'
+            ? 'Check wording and facts. Use revise_copy_drafts on this version for exceptions, or studio_finish to apply or discard.'
             : 'Nothing is saved. studio_look with this proposal shows it; studio_finish applies or discards it.'
         })
       };

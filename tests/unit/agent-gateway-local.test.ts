@@ -542,3 +542,112 @@ it('keeps a draft outside the allowed pages out of a proposal and respects autho
   expect((await r.call('studio_context')).body.proposals).toEqual([]);
   expect(r.session.state).toBe(state);
 });
+
+const correct = (...items: Array<{ item: number; text: string | null }>) => [{ operation: 'revise_copy_drafts', input: { items } }];
+
+it('corrects and omits only the chosen draft numbers without a model or a second copy of the accepted words', async () => {
+  const suggested = ['One pot at a time.', 'Classes on Saturdays.', 'Visit the shop.'];
+  const { r, attach, inputs } = await connected(async function* () {
+    yield done(JSON.stringify({ text: suggested[inputs.length - 1] }));
+  });
+  const release = attach();
+  const state = r.session.state;
+  const pages = state.site.pageOrder;
+  const changes = batch({ task: 'search_descriptions', replaceExisting: true, pages, maxCharacters: 48 });
+  const { body: first } = await r.call('studio_edit', { changes });
+  expect(first.status).toBe('proposed');
+  const { proposal, proposalVersion } = first;
+  release();
+  const two = { item: 2, text: 'Saturday morning pottery classes.' };
+  const omit = { item: 1, text: null };
+  expect((await r.call('studio_edit', { changes: correct(two) })).isError).toBe(true);
+  for (const invalid of [
+    correct(omit, omit),
+    correct(omit, { item: 4, text: 'No such draft' }),
+    correct({ ...two, text: 'X'.repeat(49) }),
+    correct({ ...two, text: '<a href="example">Book</a>' }),
+    correct(...[1, 2, 3].map((item) => ({ item, text: null }))),
+    [...correct(omit), ...changes]
+  ])
+    expect((await r.call('studio_edit', { proposal, proposalVersion, changes: invalid })).isError).toBe(true);
+  expect((await r.call('studio_edit', { proposal, proposalVersion, mode: 'apply', changes: correct(omit) })).isError).toBe(true);
+  const request = { proposal, proposalVersion, changes: correct(omit, two), key: 'one-correction' };
+  const { body: second } = await r.call('studio_edit', request);
+  expect(second, JSON.stringify(second)).toMatchObject({
+    proposal,
+    proposalVersion: 2,
+    status: 'proposed',
+    saved: false,
+    review: { requests: 0, removed: [1], corrected: [two], remaining: [2, 3] }
+  });
+  expect(JSON.stringify(second)).not.toContain(suggested[2]);
+  expect((await r.call('studio_edit', request)).body).toMatchObject({ repeated: true, proposalVersion: 2 });
+  expect((await r.call('studio_edit', { proposal, proposalVersion: 2, changes: correct(omit) })).isError).toBe(true);
+  expect((await r.call('studio_edit', { proposal, proposalVersion, changes: correct(two) })).isError).toBe(true);
+  const last = 'A visit to the pottery studio.';
+  const { body: third } = await r.call('studio_edit', { proposal, proposalVersion: 2, changes: correct({ item: 3, text: last }) });
+  expect(third.proposalVersion).toBe(3);
+  expect((await r.call('studio_finish', { proposal, proposalVersion: 2, action: 'apply' })).isError).toBe(true);
+  expect(r.session.state).toBe(state);
+  expect((await r.call('studio_finish', { proposal, proposalVersion: 3, action: 'apply' })).body.status).toBe('applied');
+  const expected = structuredClone(state);
+  for (const [i, text] of [
+    [1, two.text],
+    [2, last]
+  ] as const) {
+    const page = expected.pages[pages[i]];
+    page.seo = { ...page.seo, description: text };
+  }
+  expect(r.session.state).toEqual(expected);
+  expect(inputs).toHaveLength(3);
+  await r.call('studio_act', { operation: 'undo', input: { revision: r.session.revision } });
+  expect(r.session.state).toEqual(state);
+});
+
+it('removing the last draft restores an earlier proposal exactly and forgets the old item numbers', async () => {
+  const { r, attach, target } = await connected();
+  attach();
+  const original = r.session.state;
+  const field = 'heading';
+  const text = 'Throw your first pot by the sea';
+  const change = { operation: 'set_text', input: { target, field, text } };
+  const {
+    body: { proposal }
+  } = await r.call('studio_edit', { changes: [change], mode: 'preview', onlyPages: [target.owner.id] });
+  const changes = batch({ task: 'rewrite', fields: [{ target, field }], instruction: question });
+  const accepted = await r.call('studio_edit', { proposal, proposalVersion: 1, changes });
+  expect(accepted.body).toMatchObject({ proposalVersion: 2, review: { drafts: [{ item: 1, before: text }] } });
+  const replacement = 'Small group pottery classes';
+  const corrected = await r.call('studio_edit', { proposal, proposalVersion: 2, changes: correct({ item: 1, text: replacement }) });
+  expect(corrected.body).toMatchObject({ proposalVersion: 3, onlyPages: [target.owner.id] });
+  const page = await r.call('studio_read', { operation: 'read_page', proposal, input: { pageId: target.owner.id } });
+  expect(JSON.stringify(page.body)).toContain(replacement);
+  const removed = await r.call('studio_edit', { proposal, proposalVersion: 3, changes: correct({ item: 1, text: null }) });
+  expect(removed.body).toMatchObject({ proposalVersion: 4, onlyPages: [target.owner.id], review: { remaining: [] } });
+  const old = await r.call('studio_edit', { proposal, proposalVersion: 4, changes: correct({ item: 1, text: replacement }) });
+  expect(old.isError).toBe(true);
+  await r.call('studio_finish', { proposal, proposalVersion: 4, action: 'apply' });
+  const expected = structuredClone(original);
+  const hero = expected.pages[target.owner.id].nodes[target.nodeId];
+  if (hero.kind !== 'instance') throw new Error('Expected a hero');
+  hero.props.heading = text;
+  expect(r.session.state).toEqual(expected);
+});
+
+it('never reuses item numbers after a normal edit or after a change to the saved site', async () => {
+  const { r, attach, target } = await connected();
+  attach();
+  const fields = [{ target, field: 'heading' }];
+  const changes = batch({ task: 'rewrite', fields, instruction: question });
+  const ordinary = [{ operation: 'set_text', input: { target, field: 'heading', text: 'New words' } }];
+  const {
+    body: { proposal }
+  } = await r.call('studio_edit', { changes });
+  const after = await r.call('studio_edit', { proposal, proposalVersion: 1, changes: ordinary });
+  expect(after.body.proposalVersion).toBe(2);
+  const fix = correct({ item: 1, text: 'Late words' });
+  expect((await r.call('studio_edit', { proposal, proposalVersion: 2, changes: fix })).isError).toBe(true);
+  const other = await r.call('studio_edit', { changes });
+  await r.call('studio_edit', { changes: ordinary });
+  expect((await r.call('studio_edit', { proposal: other.body.proposal, proposalVersion: 1, changes: fix })).isError).toBe(true);
+});

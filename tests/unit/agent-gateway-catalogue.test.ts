@@ -146,6 +146,7 @@ describe('finding an operation', () => {
     ['bulk write search descriptions with the local model', 'draft_site_copy'],
     ['draft blog post excerpts', 'draft_site_copy'],
     ['rewrite my FAQ questions in a batch', 'draft_site_copy'],
+    ['correct or omit one of the draft suggestions', 'revise_copy_drafts'],
     ['which pages mention pottery', 'search_site_content'],
     ['list all the pages of this website', 'read_project'],
     ['swap two cards', 'edit_list'],
