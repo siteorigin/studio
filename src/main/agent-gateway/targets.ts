@@ -69,6 +69,13 @@ export async function targetHost(host: ToolHost, target: SelectionTarget, tool: 
   };
 }
 
+/** The same editable fields for an on-device draft and for the author’s selection. */
+export async function textAt(state: ProjectState, target: SelectionTarget) {
+  const found = await resolve(state, target);
+  if (typeof found === 'string') return found;
+  return selectedText(state, found.target) ?? 'The target is no longer available. Read the page again.';
+}
+
 /** Small enough to include at startup. Only offer complete values that set_text can round-trip. */
 export async function selectedNow(state: ProjectState, ref?: ElementRef | null) {
   const selected = selectionTarget(ref);
@@ -77,10 +84,10 @@ export async function selectedNow(state: ProjectState, ref?: ElementRef | null) 
   const placement = { owner, nodeId };
   if (nested || ref?.slot !== undefined)
     return { placement, ...(nested ? { nested: true } : { slot: ref?.slot }), next: 'Inspect the placement before choosing what to edit.' };
-  const found = await resolve(state, selected);
-  if (typeof found === 'string') return { placement, unavailable: found };
+  const text = await textAt(state, selected);
+  if (typeof text === 'string') return { placement, unavailable: text };
   const target = { ...placement, ...(partId ? { partId } : {}), ...(itemId ? { itemId } : {}) };
-  const fields = Object.entries(selectedText(state, found.target) ?? {});
+  const fields = Object.entries(text);
   const complete = fields.slice(0, 8).filter(([, value]) => value.length <= 300);
   return {
     target,

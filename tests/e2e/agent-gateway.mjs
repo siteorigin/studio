@@ -19,7 +19,7 @@ let win;
 let client;
 
 const start = async () => {
-  ({ app, win } = await launch(WORK));
+  ({ app, win } = await launch(WORK, { SITEORIGIN_TEST_DEVICE: '1' }));
 };
 const send = async (name, args = {}) => {
   const r = await client.callTool({ name, arguments: args }, undefined, { timeout: 300_000 });
@@ -41,6 +41,53 @@ const save = (name, image) => {
   mkdirSync(SHOTS, { recursive: true });
   writeFileSync(join(SHOTS, name), Buffer.from(image.data, 'base64'));
 };
+
+/** One generation on the local adapter. The requesting client must still propose, inspect and decide. */
+async function localDraft(projectId, target) {
+  const operation = 'ask_local_assistant';
+  const text = 'Garden studios in Dorset';
+  const before = (await ok('studio_context')).body;
+  assert.equal(before.can.localAssistant.ready, false);
+  const input = { target, field: 'heading', question: 'Give this garden studio a heading that mentions Dorset.' };
+  assert.equal((await call('studio_read', { operation, input })).isError, true);
+  await app.evaluate((_electron, text) => {
+    const models = globalThis[Symbol.for('siteorigin.test.device')];
+    globalThis.releaseTestStudent = models.attach({
+      target: 'local-2b',
+      windowTokens: 16384,
+      async *generate(body) {
+        globalThis.draftPrompt = body;
+        yield { type: 'done', text: JSON.stringify({ text }), stopReason: 'end', toolCalls: [] };
+      }
+    });
+  }, text);
+  try {
+    const { localAssistant } = (await ok('studio_context')).body.can;
+    assert.equal(localAssistant.ready, true);
+    assert.equal(localAssistant.operation, operation);
+    const { body } = await ok('studio_read', { operation, input: { ...input, model: localAssistant.model } });
+    assert.equal(body.kind, 'draft');
+    assert.equal(body.changed, false);
+    assert.equal(body.revision, before.revision);
+    assert.deepEqual(body.suggestion, { operation: 'set_text', input: { target, field: input.field, text } });
+    const prompt = await app.evaluate(() => globalThis.draftPrompt);
+    assert.deepEqual(prompt.tools, []);
+    assert.match(prompt.messages.at(-1).content, /The author’s words/);
+    const { proposal, proposalVersion } = (
+      await ok('studio_edit', { projectId, revision: before.revision, mode: 'preview', changes: [body.suggestion] })
+    ).body;
+    assert.ok(proposal);
+    const page = await ok('studio_read', { operation: 'read_page', input: { pageId: target.owner.id }, proposal });
+    assert.ok(JSON.stringify(page.body).includes(text));
+    await ok('studio_finish', { proposal, proposalVersion, action: 'discard' });
+  } finally {
+    await app.evaluate(() => globalThis.releaseTestStudent());
+  }
+  const after = (await ok('studio_context')).body;
+  assert.equal(after.can.localAssistant.ready, false);
+  assert.equal(after.revision, before.revision);
+  assert.deepEqual(after.editor.selected, before.editor.selected);
+}
 
 /** The author changes this preference in the editor. The agent has no way to enable it. */
 async function developerMode(on) {
@@ -621,6 +668,11 @@ try {
   });
   assert.deepEqual(await messages(), chatBefore);
   assert.equal(inChat.body.revision, handoff.body.revision);
+  step('consult Studio One for one draft and preview it without touching the conversation or site');
+  const beforeDraft = await snapshot();
+  await localDraft(projectId, target);
+  assert.deepEqual(await snapshot(), beforeDraft);
+  assert.deepEqual(await messages(), chatBefore);
   step('see a library image by ID without its file path or metadata');
   const path = join(WORK, 'courtyard.png');
   await sharp({ create: { width: 1600, height: 800, channels: 4, background: { r: 15, g: 104, b: 115, alpha: 0.5 } } })

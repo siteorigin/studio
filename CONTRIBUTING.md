@@ -175,6 +175,16 @@ To revise the proposal, give `studio_edit` the `proposal` and `proposalVersion` 
 
 To hand a saved selection back, call `show_in_editor` through `studio_act` with its `target`. The default opens the Inspector. Set `panel: "assistant"` to open chat with the element selected. The author keeps their existing draft and choice of Ask or Edit. No message is sent. Check `shows.panel` and `shows.selected` for the result.
 
+### Ask for local help
+
+The ordinary editing loop works without a second model. If `studio_context` reports `can.localAssistant.ready`, an agent can ask the active Studio One model for advice or a single draft. Use `studio_read` with `operation: "ask_local_assistant"`. Pass the reported `model` in the input to require that model. A `proposal` on the read selects its version of the text.
+
+- For advice, supply a `question` and optionally a `target`. The model gets the site name, description, language, page title where available and editable text at that target.
+- To draft, include the `target` and a `field` from `editor.selected.text` or `inspect_element`. Only that field's words and your question go into the request. Include any facts the new words need. The model can suggest text alone. Studio fixes the operation, target and field.
+- For `kind: "draft"`, check the wording, facts and length before passing `changes: [reply.suggestion]` to `studio_edit` with `mode: "preview"`. A reply with `kind: "unchanged"` offers no edit. For an unavailable model, continue the task directly.
+
+This read runs on the device without tools, account routing or downloads. It leaves the project and the author's conversations alone. The calling agent receives the answer and may use an online provider.
+
 ### Check a release
 
 Use `check_launch` on the saved project. By default it samples up to six public pages, entries and archives in total at phone and desktop widths. To select up to twelve, give `pages` a list of IDs or public addresses. Read `notChecked`, including any missing measurements. An export supplies the speed measurements. Publishing or pushing to Git requires the reviewed revision as `checked` and the author's confirmation in Studio.

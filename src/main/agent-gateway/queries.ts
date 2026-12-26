@@ -23,18 +23,21 @@ import { placementLayers } from '@shared/variants';
 import { selectionOf } from './agent-tools';
 import type { Entry } from './catalogue';
 import { itemProblem } from './targets';
+import type { CallContext } from './work';
+import { localAdvice } from './local-assistant';
 
 type Result = Record<string, unknown> | string;
+type Read<T> = (state: ProjectState, args: T, context: CallContext) => Result | Promise<Result>;
 
 export interface Query extends Entry {
   kind: 'query';
   effect: 'read';
-  read(state: ProjectState, args: unknown): Result;
+  read: Read<unknown>;
 }
 
 const query = <S extends z.ZodType>(
-  e: Omit<Query, 'kind' | 'effect' | 'schema' | 'read'> & { schema: S; read(state: ProjectState, args: z.infer<S>): Result }
-): Query => ({ ...e, kind: 'query', effect: 'read', read: (state, args) => e.read(state, args as z.infer<S>) });
+  e: Omit<Query, 'kind' | 'effect' | 'schema' | 'read'> & { schema: S; read: Read<z.infer<S>> }
+): Query => ({ ...e, kind: 'query', effect: 'read', read: (state, args, context) => e.read(state, args as z.infer<S>, context) });
 
 const styles = query({
   id: 'inspect_styles',
@@ -258,4 +261,4 @@ const references = query({
   }
 });
 
-export const QUERIES = [styles, references];
+export const QUERIES = [styles, references, query(localAdvice)];

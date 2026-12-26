@@ -28,6 +28,7 @@ import { renderViews, pictureTarget } from './preview';
 import { previewPage } from '@shared/inspect-target';
 import { QUERIES, type Query } from './queries';
 import { selectedNow } from './targets';
+import { localStatus } from './local-assistant';
 import { Answers, Declined, NeedsLive, type Question } from './signals';
 import type { Studio } from './studio';
 import { SURFACE, type SurfaceTool } from './surface';
@@ -409,6 +410,7 @@ export class Gateway {
           ...(session.readOnly ? { readOnly: session.readOnly.reason } : {}),
           ...(session.activeRun ? { busy: 'Studio’s own assistant is changing the project now.' } : {}),
           contentModeOnly: contentModeOn(state),
+          localAssistant: localStatus(this.studio),
           developerMode
         },
         pages: pages.items,
@@ -507,7 +509,11 @@ export class Gateway {
       return refused(`${operation} measures the saved project. Use studio_look or inspect_layout to check the proposal on its page.`);
     const p = proposal ? this.proposal(proposal) : new Proposal(session, opening, session.state, session.revision, this.macros);
     if (e.kind === 'query') {
-      const result = (e as Query).read(p.state, args.data);
+      const result = await (e as Query).read(p.state, args.data, ctx);
+      signal.throwIfAborted();
+      if (this.studio.opening() !== opening) return refused(MOVED);
+      if (proposal) this.proposal(proposal, p.version);
+      else if (session.revision !== p.revision) return refused('The project changed while reading. Check the target and try again.');
       const where = proposal ? this.proposalInfo(p) : { projectId: this.projectId, revision: p.revision };
       return typeof result === 'string' ? refused(result, where) : { body: this.fit({ ...result, ...where }, true, undefined, operation) };
     }

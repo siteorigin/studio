@@ -50,6 +50,7 @@ export async function rig(opts: { answers?: Answering; patience?: number; askFor
     session: () => (settings.opening ? session : null),
     opening: () => settings.opening,
     developerMode: async () => settings.developerMode,
+    localAssistant: () => ({ error: 'Studio One is not running.' }),
     runHost: () => ({
       session: session as never,
       compileAll: async () => [],
