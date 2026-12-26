@@ -271,6 +271,17 @@ describe('finding an operation', () => {
     expect(top(query, 1)).toEqual([id]);
   });
 
+  it.each([
+    ['customise the colour', 'customize the color'],
+    ['summarise articles locally', 'summarize articles locally'],
+    ['customisation of the main colour', 'customization of the main color'],
+    ['theme catalogue', 'theme catalog'],
+    ['image licences', 'image licenses']
+  ])('keeps the ranking for “%s”', (a, b) => {
+    expect(top(a)).not.toEqual([]);
+    expect(top(a)).toEqual(top(b));
+  });
+
   it('puts an exact ID first, filters, and finds nothing for nonsense', () => {
     for (const { id } of entries) expect(top(id, 1), id).toEqual([id]);
     const reads = discovery.search('page', { effect: 'read', limit: 40 });

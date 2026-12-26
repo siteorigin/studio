@@ -35,7 +35,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Read the site',
     effect: 'read',
     area: 'project',
-    keywords: 'overview structure summary list pages website tokens catalogue icons',
+    keywords: 'overview structure summary list pages website tokens catalog icons',
     related: ['read_page', 'search_components']
   },
   read_page: {
@@ -433,8 +433,8 @@ export const TOOLS_LEFT_OUT: Partial<Record<ToolName, string>> = {
   edit_definition_node:
     'It follows a component open in the chat; upsert_managed_component and node operations with owner kind "component" do the same.',
   bind_definition_field: 'node.setBinding does this.',
-  manage_component_prop: 'component.setPropSchema and its neighbours do this.',
-  manage_component_state: 'component.setState and its neighbours do this.',
+  manage_component_prop: 'component.setPropSchema and its neighbors do this.',
+  manage_component_state: 'component.setState and its neighbors do this.',
   set_component_placement: 'component.setInsertAs does this.',
   style_definition_element: 'node.setStyle with owner kind "component" does this.',
   add_definition_variant: 'component.setVariant does this.',

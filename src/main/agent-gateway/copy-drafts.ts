@@ -140,7 +140,6 @@ export const copyDrafts = {
     'assistant',
     'seo',
     'summarize',
-    'summarise',
     'summaries',
     'metadata',
     'blog',

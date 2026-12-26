@@ -200,7 +200,7 @@ export const REQUESTS: RequestEntry[] = [
   request({
     id: 'list_available_themes',
     title: 'List themes to install',
-    summary: 'The themes SiteOrigin’s catalogue offers to download, with the release each would install.',
+    summary: 'The themes SiteOrigin’s catalog offers to download, with the release each would install.',
     effect: 'read',
     area: 'project',
     anywhere: true,
@@ -213,7 +213,7 @@ export const REQUESTS: RequestEntry[] = [
   request({
     id: 'install_theme',
     title: 'Install a theme',
-    summary: 'Download a theme from SiteOrigin’s signed catalogue to this computer, by the release list_available_themes gave.',
+    summary: 'Download a theme from SiteOrigin’s signed catalog to this computer, by the release list_available_themes gave.',
     effect: 'act',
     area: 'project',
     anywhere: true,
@@ -538,7 +538,7 @@ export const REQUESTS: RequestEntry[] = [
   request({
     id: 'search_stock_photos',
     title: 'Search free photos',
-    summary: 'Search Openverse for royalty-free photos, with their credits and licences. The words go to Openverse.',
+    summary: 'Search Openverse for royalty-free photos, with their credits and licenses. The words go to Openverse.',
     effect: 'read',
     area: 'media',
     channels: ['project:searchStockPhotos'],
@@ -1392,7 +1392,7 @@ const CANCEL = 'It calls off work the editor began under its own ID. An agent’
 const LIVE = 'Who joins the user’s live session, and what they see of it, is the user’s own to run.';
 const DRAFT = 'It keeps what the user is typing in the editor.';
 const APP = 'It is the user’s own setting of the app or of this computer.';
-const EDIT = 'The catalogue’s tools and operations make this change through the same checks, and report it.';
+const EDIT = 'The catalog’s tools and operations make this change through the same checks, and report it.';
 const GATEWAY = 'The gateway answers this itself (studio_context, list_history, list_versions, check_launch).';
 const TEST = 'It exists for the end-to-end tests alone.';
 const NICHE = 'It asks for choices best made looking at the editor’s own dialog. Ask the user to do it there.';
@@ -1410,7 +1410,7 @@ export const CHANNELS_LEFT_OUT: Readonly<Record<string, string>> = {
   'dialogs:chooseTableFile': CHOOSER,
   'dialogs:chooseFigmaFile': CHOOSER,
   'dialogs:chooseTokenFile': CHOOSER,
-  'packs:*': 'Themes from files and in development are managed in Settings, Themes; install_theme installs from the catalogue.',
+  'packs:*': 'Themes from files and in development are managed in Settings, Themes; install_theme installs from the catalog.',
   'app:*': APP,
   'menu:popup': UI,
   'preview:setReducedMotion': UI,

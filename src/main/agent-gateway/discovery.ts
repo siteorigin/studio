@@ -13,7 +13,7 @@ const SAME: readonly (readonly string[])[] = [
   ['stack', 'stacked', 'collapse', 'single-column', 'one-column'],
   ['grid', 'columns', 'column', 'card', 'cards', 'tiles'],
   ['style', 'styles', 'styling', 'css', 'look', 'appearance', 'restyle'],
-  ['color', 'colors', 'colour', 'colours', 'palette', 'recolor'],
+  ['color', 'colors', 'palette', 'recolor'],
   ['font', 'fonts', 'typeface', 'typography'],
   ['width', 'wide', 'wider', 'widths'],
   ['space', 'spacing', 'padding', 'margin', 'gap', 'gaps'],
@@ -32,7 +32,7 @@ const SAME: readonly (readonly string[])[] = [
   ['change', 'edit', 'update', 'modify', 'set', 'fix', 'correct', 'adjust', 'tweak', 'rewrite'],
   ['move', 'reorder', 'order', 'sort', 'rearrange', 'shift'],
   ['use', 'uses', 'used', 'using', 'usage'],
-  ['customize', 'customise', 'customization', 'customisation'],
+  ['customize', 'customization'],
   ['mention', 'mentions', 'mentioned', 'occurrence', 'occurrences', 'appears', 'contains', 'say', 'says'],
   ['across', 'everywhere', 'throughout', 'sitewide', 'globally'],
   ['duplicate', 'clone', 'copies'],
@@ -81,6 +81,11 @@ const STOP = new Set(
 );
 
 const PHRASES: readonly (readonly [RegExp, string])[] = [
+  // Keep the same ranking, including literal keyword matches, in both spellings.
+  [/\b(re)?colour(s|ed|ing)?\b/g, '$1color$2'],
+  [/\b(custom|summar)is(e|es|ed|ing|ation)\b/g, '$1iz$2'],
+  [/\bcatalogue(s?)\b/g, 'catalog$1'],
+  [/\blicence(s?)\b/g, 'license$1'],
   [/\bone (?:[a-z-]+ ){0,3}per row\b|\bone (?:in|to) a row\b|\b(?:one|single)[- ]column\b/g, ' stack grid '],
   [/\b(?:take|grab|capture) (?:a |an )?(?:picture|image|shot)\b|\bscreen[- ]shot\b/g, ' screenshot '],
   [/\b(?:picture|image|shot) of (?:the |my |our |this )?(?=(?:home ?page|page|website|site|screen|section|layout)\b)/g, ' screenshot '],
@@ -108,7 +113,7 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   [/\b(?:breadcrumb |trail of (?:links to )?)parent pages\b/g, ' breadcrumbs '],
   [/\b(?:draft copy of|copy of (?:the |a |this )?page)\b/g, ' duplicate draft page '],
   [/\b(?:opening|banner) (?:photo|image|button)\b/g, ' hero $& '],
-  [/\b(?:main|primary) colou?r\b/g, ' brand palette '],
+  [/\b(?:main|primary) color\b/g, ' brand palette '],
   [/\bcall (?:the |this )?page\b|\bpage (?:itself )?should be titled\b/g, ' rename page '],
   [/\brestore point\b/g, ' checkpoint '],
   [/^how (?:do|can|would) (?:i|we)\b/g, ' documentation '],
