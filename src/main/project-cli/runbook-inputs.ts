@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { Reply } from '../agent-gateway/gateway';
 import { SURFACE } from '../agent-gateway/surface';
+import { prepareBatch } from './runbook-batch';
 
 const key = z.string().min(1);
 const name = z.string().regex(/^[A-Za-z][\w.]{0,79}$/);
@@ -78,6 +79,7 @@ const automatic = new Set([
   'update_site_seo',
   'update_site_brand',
   'page.update',
+  'entry.update',
   'page.create',
   'page.duplicate',
   'redirect.add',
@@ -217,6 +219,19 @@ export async function prepareGuide(
   if (fields.size) return missing([...fields]);
   const changes = bound.flatMap((s) => (s.tool === 'studio_edit' ? [{ operation: s.operation, input: s.input }] : []));
   const checks = bound.filter((s) => s.tool !== 'studio_edit');
+  const batch = checks.find((s) => s.tool === 'studio_read' && s.operation === 'inspect_copy_batch');
+  let summary;
+  if (batch) {
+    if (checks.length !== 1 || changes.length > 1 || (changes.length && (!local || changes[0].operation !== 'draft_site_copy')))
+      return unavailable('Inspect one copy batch at a time.');
+    const prepared = await prepareBatch({ projectId, revision, values, goal, verify }, batch.input, changes[0]?.input, (input) =>
+      read('studio_read', { operation: 'inspect_copy_batch', input })
+    );
+    if (prepared.reply) return prepared.reply;
+    if (prepared.changes) changes.push(...prepared.changes);
+    if (prepared.draft) changes[0].input = prepared.draft;
+    summary = prepared.summary;
+  }
   if (!changes.length) {
     if (!(await fresh())) return stale();
     return { body: { status: 'ready', goal, steps: checks, verify, projectId, revision } };
@@ -232,10 +247,11 @@ export async function prepareGuide(
     if (!current.can.edit || !current.can.localAssistant.ready) return unavailable('Editing or local drafting is no longer available.');
     return {
       body: {
-        status: 'ready',
+        status: summary?.nextOffset !== undefined ? 'review' : 'ready',
         goal,
         verify,
         preview,
+        ...(summary ? { batch: summary } : {}),
         next: 'No draft generated. Review the instruction, then send preview to studio_edit to draft locally.'
       }
     };
@@ -249,7 +265,9 @@ export async function prepareGuide(
   return {
     body: {
       status:
-        checked.newProblems.length || (pageId && (affected.createdPages?.length || affected.pageIds.some((id) => id !== pageId)))
+        checked.newProblems.length ||
+        summary?.nextOffset !== undefined ||
+        (pageId && (affected.createdPages?.length || affected.pageIds.some((id) => id !== pageId)))
           ? 'review'
           : 'ready',
       goal,
@@ -257,6 +275,7 @@ export async function prepareGuide(
       preview,
       checked,
       affected,
+      ...(summary ? { batch: summary } : {}),
       saved: false,
       next: 'Checked on a disposable copy. Review the changes and scope before sending preview to studio_edit.'
     }

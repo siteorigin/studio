@@ -1,0 +1,58 @@
+/** Copy planning uses the editor's own eligible fields. The service supplies a
+ * generic request. Only the caller can supply answers, on this revision. */
+import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
+import type { Reply } from '../agent-gateway/gateway';
+
+const request = z.strictObject({ request: z.record(z.string(), z.json()), sources: z.boolean().optional() });
+const change = z.object({ operation: z.enum(['set_text', 'entry.update', 'page.update']), input: z.record(z.string(), z.json()) });
+const result = z.object({
+  projectId: z.string(),
+  revision: z.number(),
+  task: z.string(),
+  items: z.array(z.looseObject({ item: z.number() })),
+  skipped: z.array(z.unknown()),
+  maxCharacters: z.number(),
+  nextOffset: z.number().optional(),
+  changes: z.array(change).optional()
+});
+
+export async function prepareBatch(
+  context: { projectId: string; revision: number; values: Record<string, unknown>; goal: string; verify: string },
+  input: Record<string, unknown>,
+  draft: Record<string, unknown> | undefined,
+  inspect: (input: Record<string, unknown>) => Promise<Reply>
+) {
+  const { values, projectId, revision, goal, verify } = context;
+  const refuse = (message: string) => ({ reply: { body: { status: 'unavailable', message } } });
+  const check = request.safeParse(input);
+  if (!check.success || (draft && !isDeepStrictEqual(draft, check.data.request))) return refuse('Check the batch with inspect_copy_batch.');
+  const { offset, replacements } = values;
+  if (offset !== undefined && (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0))
+    return refuse('Supply an offset from the previous batch.');
+  if (draft && replacements !== undefined) return refuse('Set local to false to use your own answers.');
+  const target = { ...check.data.request, ...(offset === undefined ? {} : { offset }) };
+  const answer = await inspect({
+    request: target,
+    sources: !draft && replacements === undefined,
+    ...(replacements === undefined ? {} : { replacements })
+  });
+  if (answer.isError) return { reply: answer };
+  const parsed = result.safeParse(answer.body);
+  if (!parsed.success || parsed.data.projectId !== projectId || parsed.data.revision !== revision)
+    return refuse('Check the project and revision, then inspect a smaller batch.');
+  const { changes, items, skipped, nextOffset, maxCharacters } = parsed.data;
+  const summary = { eligible: items.length, skipped, ...(nextOffset !== undefined ? { nextOffset } : {}), maxCharacters };
+  if (!items.length || changes?.length === 0)
+    return { reply: { body: { status: 'unchanged', saved: false, projectId, revision, goal, verify, batch: summary } } };
+  if (draft) return { draft: target, summary };
+  if (changes) return { changes, summary };
+  const next = items.some((item) => item.sentences !== undefined)
+    ? 'In prepare.values.replacements give one {item, sentence} per eligible item. Sentence numbers start at 1.'
+    : 'In prepare.values.replacements give one {item, text} per eligible item.';
+  return {
+    reply: {
+      body: { status: 'needs_input', projectId, revision, goal, fields: ['replacements'], batch: { ...summary, items }, next, verify }
+    }
+  };
+}

@@ -526,6 +526,46 @@ describe('preparing guidance on the open project', () => {
     expect((await a.call('studio_context')).body.proposals).toEqual([]);
   });
 
+  it('checks a whole batch locally when no model is installed, keeping source and replacements off the wire', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const state = r.session.state;
+    const request = { task: 'rewrite', instruction: 'Use the supplied wording.', fields: [{ target: '$heading', field: 'heading' }] };
+    const response = (extra: Record<string, unknown> = {}) =>
+      Response.json({ ...guide, steps: [{ tool: 'studio_read', operation: 'inspect_copy_batch', input: { request, ...extra } }] });
+    fetch.mockImplementation(async () => response());
+    const lookup = async (replacements?: unknown[]) =>
+      a.call('studio_runbook', { task, local: true, prepare: { ...context, values: { replacements } } });
+    const first = await lookup();
+    expect(first.body, JSON.stringify(first.body)).toMatchObject({
+      status: 'needs_input',
+      fields: ['replacements'],
+      batch: {
+        eligible: 1,
+        items: [{ item: 1, source: expect.any(String) }],
+        skipped: []
+      }
+    });
+    const text = 'Ceramics lessons near the harbour';
+    const checked = await lookup([{ item: 1, text }]);
+    expect(checked.body).toMatchObject({
+      status: 'ready',
+      saved: false,
+      batch: { eligible: 1 },
+      preview: {
+        mode: 'preview',
+        onlyPages: [state.site.homePageId],
+        changes: [{ operation: 'set_text', input: { text, field: 'heading' } }]
+      }
+    });
+    expect((await lookup([{ item: 2, text }])).isError).toBe(true);
+    fetch.mockImplementationOnce(async () => response({ replacements: [{ item: 1, text: 'Remote answer' }] }));
+    expect((await lookup()).body.status).toBe('unavailable');
+    for (const [, init] of fetch.mock.calls) expect(JSON.parse(String(init.body))).toEqual({ task, local: false });
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.session.state).toBe(state);
+    expect(r.asked).toEqual([]);
+  });
+
   it('holds the requested page limit until the agent explicitly asks to review wider effects', async () => {
     const { r, a, fetch, context } = await prepare();
     fetch.mockImplementation(async () =>

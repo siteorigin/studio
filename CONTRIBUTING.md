@@ -141,6 +141,14 @@ To have the bridge prepare the steps, add `prepare` with `projectId`, `revision`
 
 Check the returned scope and any `review` findings. No proposal has been opened. For a page change with potentially wider reach, such as a description shown in page lists, `prepare.reviewShared: true` explicitly lifts the page limit for review. Keep that limit when asked to preserve other pages. When the request fits, send the returned `preview` object to `studio_edit` and review the result before saving.
 
+### Check copy before spending a model call
+
+Use `studio_read` with operation `inspect_copy_batch` and put a `draft_site_copy` input under `request`. The result gives eligible item numbers, skip reasons and any next offset. It works without a local model and leaves the site and proposals alone. Use `sources: true` for the text or, with `verbatim: true`, complete candidate sentences.
+
+To write directly, repeat the inspection with `replacements` containing one `{ item, text }` per eligible item, or `{ item, sentence }` for verbatim choices. Both numbers start at one and refer only to this request, window and revision. Review the returned changes, then pass them to `studio_edit` in preview mode. If the revision changed, start again. For a prepared runbook put the answers under `prepare.values.replacements` and continue a longer batch with `prepare.values.offset`.
+
+With local drafting enabled, review the batch size before sending the request to `draft_site_copy`. The same eligibility rules apply. Check each answer against its source before saving. A correct quotation may still answer the wrong question.
+
 ### Start with the selection
 
 Read `structuredContent` or parse the first text block as JSON. Keep the `projectId` and `revision` from `studio_context` or a saved page read for each new edit. The ID belongs to one opening on that connection. Opening the same folder again gives a fresh ID. Pass it to project actions too. Operations that work without an open project, such as `create_project`, need neither field.
