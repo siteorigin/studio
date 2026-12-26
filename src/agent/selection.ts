@@ -70,6 +70,8 @@ import {
 import { hoverPresetTarget } from '@engine/hover-presets';
 import { isVariableStyleKey, offeredVariables, partVariable, variableStep } from '@shared/part-variables';
 import { isDraftPage } from '@engine/published-state';
+import { linkableIndexes } from '@shared/archives';
+import { everySizeEdits } from '@shared/layers';
 import { photoVariants } from '@generator/photo-tone';
 import type { PartVariable } from '@shared/types';
 import { codeTakesOverrides, getTree, propLinkPairs, subtreeIds } from '@engine/tree';
@@ -144,10 +146,11 @@ const SIMPLE_STYLES = [
   'gap',
   'radius',
   'maxWidth',
-  'opacity'
+  'opacity',
+  'hidden'
 ] as const;
 const SIMPLE_STYLE_HELP =
-  'Change appearance, such as color or font size. Use a CSS color name or a length including its unit. For other styles or a specific screen size, request advanced_styles.';
+  'Change appearance, such as color or font size. Use a CSS color name or a length including its unit. To hide the selection set hidden to true, which leaves no gap. For other styles or a specific screen size, request advanced_styles.';
 
 export const SELECTION_ARGS = {
   set_selected_style: z
@@ -1063,6 +1066,7 @@ export function selectionTools(
   if (quick && fields?.size) {
     const buttons = buttonFields(r, reach).filter((b) => fields.has(b.text));
     const pages = Object.values(state.pages).filter((page) => !isDraftPage(state, page));
+    const indexes = linkableIndexes(state);
     if (buttons.length && pages.length)
       tools.push({
         name: 'set_selected_button',
@@ -1073,7 +1077,7 @@ export function selectionTools(
           properties: {
             field: { type: 'string', enum: buttons.map((b) => b.text) },
             label: { type: 'string', minLength: 1 },
-            page: { type: 'string', ...(pages.length <= 24 ? { enum: pages.map((p) => p.route) } : {}) }
+            page: { type: 'string', ...(pages.length + indexes.length <= 24 ? { enum: [...pages, ...indexes].map((p) => p.route) } : {}) }
           },
           required: ['field', 'label', 'page'],
           additionalProperties: false
@@ -1516,18 +1520,20 @@ export async function runSelectionTool(
     const pages = Object.values(state.pages).filter(
       (p) => !isDraftPage(state, p) && (p.route === page || p.title === page || p.id === page)
     );
-    if (pages.length !== 1)
+    // A collection's index is no page of the project's, and its link follows the collection if its address changes.
+    const indexes = pages.length ? [] : linkableIndexes(state).filter((c) => c.route === page || c.id === page || c.name === page);
+    if (pages.length + indexes.length !== 1)
       return fieldError([{ field: 'page', message: 'Choose the route of one existing page that visitors can open.' }], note);
+    const to = pages[0] ?? { ...indexes[0], title: indexes[0].name };
     const result = await runSelectionTool(
       'update_selected_props',
       {
-        props: { [field]: label, [button.link]: { type: 'page', target: pages[0].id } }
+        props: { [field]: label, [button.link]: { type: pages.length ? 'page' : 'collection', target: to.id } }
       },
       host,
       callId
     );
-    if (result.ok && result.mutated)
-      Object.assign(result.content, { field, link: button.link, page: pages[0].route, pageTitle: pages[0].title });
+    if (result.ok && result.mutated) Object.assign(result.content, { field, link: button.link, page: to.route, pageTitle: to.title });
     return result;
   }
 
@@ -1535,11 +1541,70 @@ export async function runSelectionTool(
     const { property, value, partId, child: layer, scope = 'base' } = args as z.infer<typeof SELECTION_ARGS.set_selected_style>;
     if (r.node.kind !== 'element' && (layer !== undefined || scope !== 'base' || property === 'order' || property === 'gridTemplate'))
       return fieldError([{ field: 'property', message: 'For responsive or layout styles here, request advanced_styles.' }], note);
-    const styled = (property === 'opacity' || property === 'order') && Number.isFinite(Number(value)) ? Number(value) : value;
+    if (property === 'hidden' && value !== 'true' && value !== 'false')
+      return fieldError([{ field: 'value', message: 'hidden is true or false' }], note);
+    const inside = layer === undefined || partId !== undefined ? undefined : namedLayers(r).get(layer);
+    // The selection, or a layer named in it, as a whole.
+    const whole =
+      layer !== undefined
+        ? inside
+          ? r.tree.nodes[inside]
+          : undefined
+        : (!partId || partId === 'root') && !selectedPartReach(r, target)
+          ? r.node
+          : undefined;
+    if (whole && property === 'hidden') {
+      if (owner.kind === 'shell' && value === 'true')
+        return fieldError(
+          [
+            {
+              field: 'property',
+              message: 'the header and footer are shared by every page, and nothing in them can be hidden here. Tell the author'
+            }
+          ],
+          note
+        );
+      const def = whole.kind === 'instance' ? state.components[whole.definitionId] : undefined;
+      if (def && !codeTakesOverrides(def))
+        return fieldError(
+          [{ field: 'property', message: `“${def.name}” is made of code that takes no styles, so it cannot be hidden here` }],
+          note
+        );
+    }
+    if (whole?.kind === 'instance' && property === 'opacity' && value.trim() !== '' && Number(value) === 0)
+      return fieldError([{ field: 'value', message: 'opacity 0 leaves an empty space on the page. To hide it, set hidden to true' }], note);
+    // As the editor's own Hide does it: at every size, whatever a size says of its own.
+    if (whole && property === 'hidden' && scope === 'base') {
+      const edits = everySizeEdits(state, whole, value === 'true');
+      const result = await applySelected(
+        edits.map((e) => ({
+          type: 'node.setStyle',
+          owner,
+          nodeId: whole.id,
+          ...(e.partId ? { partId: e.partId } : {}),
+          scope: e.scope,
+          property: 'hidden',
+          value: e.value
+        })),
+        host,
+        value === 'true' ? 'Hide selection' : 'Show selection',
+        callId
+      );
+      if (result.ok && result.mutated)
+        Object.assign(result.content, {
+          note: value === 'true' ? 'Hidden at every size and still in Layers, where the author can show it again.' : 'Shown at every size.'
+        });
+      return result;
+    }
+    const styled =
+      property === 'hidden'
+        ? value === 'true'
+        : (property === 'opacity' || property === 'order') && Number.isFinite(Number(value))
+          ? Number(value)
+          : value;
     if (layer !== undefined) {
-      const child = namedLayers(r).get(layer);
-      if (!child || partId !== undefined)
-        return fieldError([{ field: 'child', message: 'Choose one named layer in this selection, without partId.' }], note);
+      const child = inside;
+      if (!child) return fieldError([{ field: 'child', message: 'Choose one named layer in this selection, without partId.' }], note);
       return applySelected([{ type: 'node.setStyle', owner, nodeId: child, scope, property, value: styled }], host, 'Style layer', callId);
     }
     if (partId && selectedPartReach(r, target) && partId !== target.partId)
@@ -1873,6 +1938,12 @@ export async function runSelectionTool(
     else if (a.state !== undefined && s.value !== null && !isStateStyleProp(s.property, a.state))
       issues.push({ field: `styles[${i}].property`, message: stateStyleError(s.property, a.state)! });
   });
+  // A placed section at no opacity is gone from sight and keeps its space, its links and its form.
+  if (r.node.kind === 'instance' && (!partId || partId === 'root') && a.itemId === undefined && !a.state)
+    a.styles.forEach((s, i) => {
+      if (s.property === 'opacity' && s.value !== null && s.value !== '' && Number(s.value) === 0)
+        issues.push({ field: `styles[${i}]`, message: 'opacity 0 leaves an empty space on the page. To hide it, set hidden to true' });
+    });
   if (issues.length) return fieldError(issues, note);
   const ops: EditOperation[] = a.styles.map((s) => ({
     type: 'node.setStyle',

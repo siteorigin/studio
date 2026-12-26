@@ -11,6 +11,7 @@ import {
   useState,
   type ReactNode
 } from 'react';
+import { brandFades, ownBrandColors } from '../lib/own-brand';
 import { useDocumentSnapshot } from '../lib/document-snapshot';
 import { Check, ChevronLeft, ChevronRight, CircleAlert, Ellipsis, Eye, Globe, Link2, Plus, RotateCcw, TriangleAlert } from 'lucide-react';
 import type { FontDisplay, GraphNode, ProjectState, TextStyleValue, TokenDef } from '@shared/types';
@@ -86,14 +87,26 @@ import {
   undoAvailable,
   useStore
 } from '../store';
-import { afterEditsSettle } from '../lib/pending';
+import { afterEditsSettle, appliesLanded, savesInFlight } from '../lib/pending';
 import { styleName } from '../lib/edit-label';
 import { settleEdits } from '../lib/leave';
 import { ColorPick, OPEN_PICK_EVENT, opacityWords } from '../components/ColorPick';
 import { ColorTextInput } from '../components/ColorTextInput';
 import { OPEN_SECTION_EVENT } from '../lib/open-section';
 import { markLocated } from '../lib/field-reveal';
-import { Disclosure, DisclosureMark, DraftInput, Facts, Field, InfoTip, Segmented, Spinner, openSection, useMenu } from '../components/ui';
+import {
+  Disclosure,
+  DisclosureMark,
+  DraftInput,
+  Facts,
+  Field,
+  InfoTip,
+  Segmented,
+  Spinner,
+  SwitchRow,
+  openSection,
+  useMenu
+} from '../components/ui';
 import { onEditorEscape, Tooltip } from '../components/Tooltip';
 import { isRemoteShell } from '../lib/remote-session';
 import { projectDisplayName } from '@shared/project-name';
@@ -1078,6 +1091,9 @@ function StyleVariations({
   );
   const schemesNow = useRef(schemes);
   schemesNow.current = schemes;
+  const [keepsBrand, setKeepsBrand] = useState(true);
+  const keepsNow = useRef(keepsBrand);
+  keepsNow.current = keepsBrand;
   // One for the theme shown: its tiles' looks, worked out against the project as it is when each is pointed at.
   const pointer = useMemo(() => {
     const context = (): VariationContext => {
@@ -1086,6 +1102,7 @@ function StyleVariations({
         state: s.snapshot?.state ?? null,
         pack: theme,
         schemes: schemesNow.current,
+        keepsBrand: keepsNow.current,
         quiet: !!(s.snapshot?.aiBusy || s.snapshot?.readOnly)
       };
     };
@@ -1162,11 +1179,18 @@ function StyleVariations({
     return own.find(matches)?.id ?? null;
   }, [own, state, recordedScheme, startsFrom, inUse, theme]);
   const lookInUse = schemeInUse ?? inUse;
+  // Brand colors the author chose, over the look the site starts from: every variation sets its own, so using one would
+  // put them away without a word.
+  const ownBrand = useMemo(() => ownBrandColors(state, theme), [state, theme]);
   const showOwn = !guest;
   if (!variations.length && !showOwn) return null;
   // The look the site started from, since changed, is put back rather than newly used, and is said so.
   const apply = async (id: string, name: string, restore: boolean) => {
     const scheme = schemes.get(id);
+    // A brand color still being saved is the one to keep.
+    if (keepsBrand && savesInFlight()) await appliesLanded();
+    const now = getState().snapshot?.state;
+    const kept = keepsBrand && !restore && !scheme && now ? ownBrandColors(now, theme) : [];
     const r = await pointer.choose(id, () =>
       scheme
         ? commitOps(
@@ -1174,14 +1198,21 @@ function StyleVariations({
             restore ? `Restore the ${name} colors` : `Use the ${name} colors`
           )
         : commitOps(
-            [{ type: 'theme.applyVariation', variationId: id || null }],
+            [
+              { type: 'theme.applyVariation', variationId: id || null },
+              // In the same step, so one Undo takes back both.
+              ...kept.map(([tokenId, value]) => ({ type: 'token.set' as const, tokenId, value }))
+            ],
             restore ? `Restore the ${name} style` : `Use the ${name} style`
           )
     );
     if (r?.ok) {
-      const done = restore ? `${name} restored.` : `${name} applied.`;
+      const done = restore ? `${name} restored.` : kept.length ? `${name} applied with your brand color kept.` : `${name} applied.`;
       say(`${done} You can undo this.`);
-      toast(done, 'info', undoAction(r));
+      const after = getState().snapshot?.state;
+      const faint =
+        kept.length && after && brandFades(after) ? ' It is hard to see on the new background, so check links and buttons.' : '';
+      toast(`${done}${faint}`, 'info', undoAction(r));
     }
   };
   // Each look is sampled as it would paint the site: its heading font, on its own background in its own text color,
@@ -1304,6 +1335,18 @@ function StyleVariations({
           );
         })}
       </div>
+      {ownBrand.length > 0 && variations.length > 0 && !disabled && (
+        <SwitchRow
+          checked={keepsBrand}
+          label="Keep my brand color"
+          hint={
+            keepsBrand
+              ? 'A variation changes the other colors, fonts and spacing, and leaves the brand color you chose.'
+              : 'A variation replaces the brand color you chose with its own.'
+          }
+          onChange={setKeepsBrand}
+        />
+      )}
       {held && <p className="ss-hint ss-variation-held">{held}</p>}
       {menu.node}
       {dialog && (

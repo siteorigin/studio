@@ -13,6 +13,7 @@ import { DisclosureMark, DraftInput, Modal, Tabs } from '../components/ui';
 import { contentMode } from '../lib/content-mode';
 import { isImeComposing } from '../lib/ime';
 import { trackApply } from '../lib/pending';
+import { termAlsoEntry, termSingular } from '../lib/term-entry';
 import { postAt, type PostRef } from '../lib/posts';
 import { entriesCount, entryNounLower, inSentence, pluralNoun, termNoun, termsEmptyNote } from '@shared/content';
 
@@ -98,6 +99,9 @@ export function PostTermFields({
 }) {
   const revision = useStore((s) => s.snapshot?.revision ?? 0);
   const protectedDesign = useStore((s) => contentMode(s.snapshot));
+  // A person can be a term, an entry of another collection and a byline, which nothing keeps in step.
+  const collections = useStore((s) => s.snapshot?.state.collections);
+  const alsoEntries = useMemo(() => termAlsoEntry(collections, collection, entry), [collections, collection, entry]);
   const chain = useRef<Promise<unknown>>(Promise.resolve());
   /**
    * What this writer last filed the post under in each grouping, and the revision that change made: the next change
@@ -243,20 +247,14 @@ export function PostTermFields({
           onAdd={canAddTerms && !protectedDesign ? (label) => add(t.id, label) : undefined}
         />
       ))}
+      {alsoEntries.map((e) => (
+        <p key={`${e.noun}/${e.collection}/${e.title}`} className="post-group-hint" data-testid="term-also-entry">
+          “{e.title}” is also an entry in {e.collection}. Choosing the {e.noun} files this {entryNounLower(collection)} under that name. It
+          doesn’t link to the entry or change the byline.
+        </p>
+      ))}
     </>
   );
-}
-
-/**
- * What one term of a grouping is called in a sentence: "category" and "tag", or the grouping's own name made singular
- * ("Course types" → "course type"), else "category" or "tag" by what it is.
- */
-function termSingular(taxonomy: { id: string; label: string }): string {
-  const own = inSentence(taxonomy.label.trim());
-  if (!own || /^(categories|tags)$/i.test(own)) return termNoun(taxonomy.id);
-  if (/[^aeiou]ies$/i.test(own)) return `${own.slice(0, -3)}y`;
-  if (/[^s]s$/i.test(own) && !/(ss|us|is)$/i.test(own)) return own.slice(0, -1);
-  return termNoun(taxonomy.id);
 }
 
 /** Past this many terms the chooser lists the first of them, with the rest a click away (what is typed finds any). */

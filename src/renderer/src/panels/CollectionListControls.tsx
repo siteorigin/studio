@@ -9,6 +9,7 @@
  * editor knows the choices: a choice's options, a grouping's terms, a reference's entries, Yes or No, and a date or
  * "today", the date the list is shown on (#2266). Each field offers only the tests that mean something for its kind.
  */
+import { fieldsForCollection, startConnection } from '../lib/list-connection';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ArrowUp, Library, Plus, Trash2 } from 'lucide-react';
 import type {
@@ -1156,48 +1157,6 @@ function ListBrowsing({
 }
 
 /**
- * A first connection for a list: the first collection (by name) whose entry fields can fill every field an item needs,
- * each item field filled by the entry field of the same kind it best fits. Null when no collection can.
- */
-function startConnection(state: ProjectState, owner: OwnerRef, node: InstanceNode, prop: string, schema: ListProp): ListConnection | null {
-  for (const c of Object.values(state.collections ?? {}).sort((a, b) => a.settings.name.localeCompare(b.settings.name))) {
-    const start = connectionFor(c, schema);
-    if (start && !connectionProblem(state, owner, node, prop, start)) return start;
-  }
-  return null;
-}
-
-function connectionFor(first: ProjectState['collections'][string], schema: ListProp): ListConnection | null {
-  const fields = rowFieldSchemas(first);
-  const pick = (target: ListProp['fields'][string], name: string): string | undefined => {
-    // A field an item needs comes from one every entry has.
-    const fits = Object.entries(fields).filter(
-      ([, s]) => !fieldFitProblem(s, target) && !(target.required && (!requiredKindFits(s.type, target.type) || requiredGap(s, target)))
-    );
-    // A field named like the item field first ("role" from field.role), then a title or picture for a name or a portrait:
-    // a record's card picture, which falls back to its own picture field, else the featured image.
-    return (
-      fits.find(([f]) => f === `field.${name}` || f === name)?.[0] ??
-      (target.type === 'image'
-        ? (fits.find(([f]) => f === 'cardImage') ?? fits.find(([f]) => f === 'featuredImage'))?.[0]
-        : target.type === 'link'
-          ? fits.find(([f]) => f === 'entryLink')?.[0]
-          : target.required || name === schema.titleField
-            ? fits.find(([f]) => f === 'title')?.[0]
-            : undefined) ??
-      // A field an item needs takes any that fits, of its own kind first.
-      (target.required ? (fits.find(([, s]) => s.type === target.type) ?? fits[0])?.[0] : undefined)
-    );
-  };
-  const map: Record<string, string> = {};
-  for (const [name, target] of Object.entries(schema.fields)) {
-    const source = pick(target, name);
-    if (source) map[name] = source;
-  }
-  return { query: { collectionId: first.settings.id }, fields: map };
-}
-
-/**
  * What an item field left unfilled shows: its default words, or nothing. Words that are only sample copy never show:
  * the item's title field shows the entry's title instead, any other nothing (see connectedItems).
  */
@@ -1306,16 +1265,10 @@ export function ListSourceSwitch({
   const section: ElementRef = { owner, instancePath: [], nodeId: node.id };
   // A menu whose entries all show at its top level shows no more of them than it takes there (#1931).
   const shown = listCap(schema, connection);
-  /**
-   * The map as another collection takes it: one without entry pages is not newly given Link to its page (#3165), except
-   * in an item field that must be filled.
-   */
   const keptFields = (next: string): Record<string, string> => {
-    const to = Object.hasOwn(state.collections ?? {}, next) ? state.collections[next] : undefined;
-    if (next === query.collectionId || !to || hasDetailPages(to.settings)) return connection.fields;
-    return Object.fromEntries(
-      Object.entries(connection.fields).filter(([name, f]) => f !== ENTRY_LINK_FIELD || schema.fields[name]?.required)
-    );
+    // "This collection" is the layout's own: the same one named outright is no move.
+    const to = queryCollectionOf(state, owner, { collectionId: next });
+    return !to || to.settings.id === collectionId ? connection.fields : fieldsForCollection(to, schema, connection.fields, collection);
   };
   /**
    * What an item field can read: the fields offered, and the one it reads already when the collection still has it,

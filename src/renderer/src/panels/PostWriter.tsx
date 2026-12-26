@@ -3265,7 +3265,17 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
   };
   // The fields the layout leaves off the page while they are empty, and where each is written instead.
   const liveMissing = surface === 'live' ? liveHiddenFields(collection, entry) : [];
-  const detailsMissing = liveMissing.filter((f) => f === 'excerpt' || f === 'featuredImage');
+  // In Write there is no page to notice them on, so an article with its text begun and neither one yet is told once.
+  const writeMissing =
+    surface === 'write' &&
+    !structured &&
+    Array.isArray(entry.body) &&
+    entry.body.length > 0 &&
+    !entry.excerpt?.trim() &&
+    !entry.featuredImage
+      ? liveHiddenFields(collection, entry)
+      : [];
+  const detailsMissing = [...liveMissing, ...writeMissing].filter((f) => f === 'excerpt' || f === 'featuredImage');
   /**
    * Show Details on the live note: the dock shown on the Inspector, the group holding the first missing field opened, and
    * that field in view and focused (the excerpt's text box, else the featured image's button).
@@ -4472,6 +4482,19 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
         <div className="post-problem scope-note danger" role="alert" data-problem="unreadable">
           <TriangleAlert aria-hidden="true" />
           <p>{unreadable}</p>
+        </div>
+      )}
+      {writeMissing.length > 0 && detailsAsk.length > 0 && !readOnly && (
+        <div className="post-live-note scope-note" role="note" data-testid="post-details-note">
+          <ImagePlus aria-hidden="true" />
+          <p>
+            No {detailsAsk.map((f) => LIVE_FIELD_NAMES[f]).join(' or ')} yet, so the page leaves {detailsAsk.length > 1 ? 'them' : 'it'}{' '}
+            out. Add {detailsAsk.length > 1 ? 'them' : 'it'} in{' '}
+            <button type="button" className="link" onClick={showMissingDetails}>
+              {noun} details
+            </button>
+            .
+          </p>
         </div>
       )}
       <div className="post-scroll" hidden={surface === 'live'}>

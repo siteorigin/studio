@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 
 import { bridge } from './state.js';
-import { send } from './dom.js';
+import { PARENT, send } from './dom.js';
 
 // The editor never sends a message from the site on the author's behalf. In Preview a form that posts runs its own
 // checks and shows its own sending, sent and error states, but what it sends (with fetch or XMLHttpRequest) is
@@ -92,9 +92,31 @@ function formIdOf(form) {
   return `${loadId}-${n}-${hash(`${targetOf(formAttr(form, 'action') || location.href)}|${isNetlify(form)}|${hidden}`)}`;
 }
 
+/** What only waits to be opened: a closed dialog or panel, another tab's, or one a component's state hides (hidden-reveal.js). */
+const WAITING =
+  '[hidden], dialog:not([open]), [popover], [role="dialog"], [role="tabpanel"], [aria-hidden="true"], .so-state-off, .so-choice-off';
+
+/**
+ * Whether the site's styles hide the form, or something around it, at this size, so no visitor can send it. One that
+ * only waits to be opened counts as there, unless what holds that is hidden itself.
+ */
+function hiddenByStyle(form) {
+  if (Element.prototype.getClientRects.call(form).length) return false;
+  for (let el = form; el; el = PARENT.call(el))
+    if (getComputedStyle(el).display === 'none' && !Element.prototype.matches.call(el, WAITING)) return true;
+  return false;
+}
+
+/** A form shown or hidden takes or gives up its box, however the page did it. */
+let formBoxes = null;
+
 /** The forms on the page that post, as the editor shows them. */
 function pageForms() {
-  return formsOnPage()
+  const all = formsOnPage();
+  if (all.length) formBoxes ??= new ResizeObserver(scheduleForms);
+  for (const form of all) formBoxes.observe(form);
+  return all
+    .filter((form) => !hiddenByStyle(form))
     .slice(0, 20)
     .map((form) => {
       const by = formAttr(form, 'aria-labelledby');
@@ -131,8 +153,24 @@ export function installForms() {
     subtree: true,
     characterData: true,
     attributes: true,
-    attributeFilter: ['action', 'method', 'data-netlify', 'value', 'aria-labelledby', 'aria-label', 'href']
+    attributeFilter: [
+      'action',
+      'method',
+      'data-netlify',
+      'value',
+      'aria-labelledby',
+      'aria-label',
+      'href',
+      'class',
+      'style',
+      'hidden',
+      'open'
+    ]
   });
+
+  // A size can hide a form, and a stylesheet does once it has loaded.
+  window.addEventListener('resize', scheduleForms);
+  document.addEventListener('load', (e) => e.target instanceof HTMLLinkElement && scheduleForms(), true);
 
   // Loaded after the site's own scripts, so every send the page makes comes through here.
   const nativeFetch = window.fetch;

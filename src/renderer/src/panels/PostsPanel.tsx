@@ -2415,6 +2415,9 @@ export function PostsPanel() {
   // never changes, so a row is drawn again only when what it shows changes.
   rowHandlers.current = {
     click: (e, r) => {
+      // The second press of a double click: the first may have opened this list under the pointer (Get started), and
+      // the row it lands on was never chosen.
+      if (e.detail > 1) return;
       if (!readOnly && (e.shiftKey || pickKey(e))) {
         e.currentTarget.focus({ preventScroll: true });
         return pick(r.id, e.shiftKey ? 'range' : 'toggle');

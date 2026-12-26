@@ -3,9 +3,11 @@
  * edit_section. Also check unexpected link destinations, moves, number-only
  * replacements and quoted paragraphs that would be split into a heading and body. */
 import { applyOperations } from '@pipeline/apply';
+import { linkableIndexes } from '@shared/archives';
 import { maskCode } from '@shared/chat-mentions';
 import { describeLink } from '@shared/find-content';
 import { named } from './completeness';
+import { entryTextLosses, LOSS_AUTHOR, lossRefusal, type TextLoss } from './entry-text';
 import { mentionedItems } from './local-items';
 import { quotedLabels, quotedPassages } from './quoted-text';
 import { similarHeadingElsewhere } from './local-buttons';
@@ -39,13 +41,21 @@ function excerpt(fields: Record<string, unknown>) {
   return parts.length ? ' “' + parts.join(', ') + '”' : '';
 }
 
-function pageTarget(state: ProjectState, value: unknown) {
-  if (!value || typeof value !== 'object' || !('type' in value) || value.type !== 'page' || !('target' in value)) return;
+type Destination = Pick<PageDoc, 'id' | 'title' | 'route'>;
+
+/** The page a link opens, or the collection index. */
+function linkTarget(state: ProjectState, value: unknown): Destination | undefined {
+  if (!value || typeof value !== 'object' || !('type' in value) || !('target' in value)) return;
   const id = value.target;
-  if (typeof id === 'string' && Object.hasOwn(state.pages, id)) return state.pages[id];
+  if (typeof id !== 'string') return;
+  if (value.type === 'page') return Object.hasOwn(state.pages, id) ? state.pages[id] : undefined;
+  if (value.type !== 'collection' || ('term' in value && value.term)) return;
+  const index = linkableIndexes(state).find((c) => c.id === id);
+  // Not by its bare ID, which can be a word of the request or part of one ("news", in "newsletter").
+  return index && { id: `collection:${index.id}`, title: index.name, route: index.route };
 }
 
-function mentioned(text: string, page: PageDoc) {
+function mentioned(text: string, page: Destination) {
   return text.includes(page.id) || (page.route !== '/' && text.includes(page.route)) || named(text, page);
 }
 
@@ -231,13 +241,13 @@ export function localReviewDetails(before: ProjectState, operations: EditOperati
     (review.replacements ??= []).push(label + ' would change from “' + clean(previous) + '” to “' + value + '”.');
   }
   function checkLink(label: string, previous: unknown, proposed: unknown) {
-    const from = pageTarget(before, previous);
-    const to = pageTarget(after, proposed);
-    if (!from || from.id === to?.id) return;
+    const from = linkTarget(before, previous);
+    const to = linkTarget(after, proposed);
+    if (!from || (from.id === to?.id && from.route === to.route)) return;
     // A buried link edit can be unrelated to any page in the request. Check
     // a new page against the author's words even if the old one wasn't named.
     if (to ? mentioned(request, to) : !mentioned(request, from)) return;
-    const target = (page: PageDoc) => clean(page.title) + ' (' + clean(page.route) + ')';
+    const target = (page: Destination) => clean(page.title) + ' (' + clean(page.route) + ')';
     const destination = to ? target(to) : clean(describeLink(after, proposed));
     links.push(label + ' would change from ' + target(from) + ' to ' + destination + '.');
   }
@@ -491,11 +501,31 @@ function proposedCopy(before: ProjectState, operations: EditOperation[]) {
   return replacedSpan ? fields : undefined;
 }
 
+/** An entry's lost paragraphs as the question lists them: the first few in their own words, then how many more. */
+function lostText(l: TextLoss): string[] {
+  const shown = l.removed.slice(0, 5).map((text) => '“' + clean(l.title) + '”: “' + clean(text) + '”');
+  const more = l.removed.length - shown.length;
+  if (more > 0) shown.push('“' + clean(l.title) + '”: ' + more + ' more ' + (more === 1 ? 'part' : 'parts') + ' of the text');
+  if (l.replaced) shown.push('“' + clean(l.title) + '” would go from ' + l.wordsBefore + ' to ' + l.wordsAfter + ' words');
+  return shown;
+}
+
+/** Whether this step's own menu has the tool for one paragraph: only a run about one entry is given it. */
+export const offersTextTool = (attempt: RunAttempt) => attempt.current.tools.some((t) => t.name === 'edit_entry_text');
+
 export async function approveLocalChanges(attempt: RunAttempt, operations: EditOperation[], revision: number) {
   if (!attempt.ad.onDevice && !isLocalStudent(attempt.teacher)) return null;
   const { session, run } = attempt;
   const stale = () => refused(attempt, 'STALE_REVISION', 'The site changed. Read it again. Nothing was changed.', true);
   if (session.revision !== revision) return stale();
+  // The words an entry would lose. The first write that drops paragraphs while changing others is sent back, since a
+  // small model often sends the one paragraph it changed as the whole text; the next is the author's to allow.
+  const losses = entryTextLosses(session.state, operations);
+  const unsaid = losses.find((l) => l.replaced && !attempt.textLossTold.has(`${l.collectionId}/${l.entryId}`));
+  if (unsaid) {
+    attempt.textLossTold.set(`${unsaid.collectionId}/${unsaid.entryId}`, { was: unsaid.was, words: unsaid.wordsAfter });
+    return refused(attempt, 'INVALID_ARGUMENT', lossRefusal(unsaid, { textTool: offersTextTool(attempt), asks: true }), true, LOSS_AUTHOR);
+  }
   let review;
   try {
     const request = maskCode(attempt.userMsg.text);
@@ -518,6 +548,7 @@ export async function approveLocalChanges(attempt: RunAttempt, operations: EditO
         true
       );
     review = localReviewDetails(session.state, operations, request);
+    for (const l of losses) review.removals.push(...lostText(l));
     if (
       attempt.toolCaps.sectionEdits &&
       !attempt.selected &&

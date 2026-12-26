@@ -6,7 +6,7 @@
 // what the page can call does so in its install function, and the calls below run them in the order the bridge
 // has always run them: listeners for the same event run in the order they were added.
 import { inkBounds } from './ink-bounds.js';
-import { bridge, measuring, parentWin, sessionId } from './bridge/state.js';
+import { bridge, liveWriting, measuring, parentWin, sessionId } from './bridge/state.js';
 import { installNavigation, reloadMissingPage, shownPath, shownAddress } from './bridge/navigation.js';
 import { layersPassStyle, MOVE_HIDDEN, send } from './bridge/dom.js';
 import { installGhost } from './bridge/ghost.js';
@@ -177,6 +177,10 @@ style.textContent =
   // section too. Preview leaves the container as visitors get it: with nothing in it, often no height at all.
   ' html[data-so-editing] [data-so-empty-layout] { cursor: default; outline: 1px dashed color-mix(in srgb, currentColor 55%, transparent); outline-offset: -1px; column-rule: 1px dashed color-mix(in srgb, currentColor 50%, transparent); column-rule-break: none; }' +
   ' html[data-so-editing] [data-so-empty-layout]::before { content: attr(data-so-empty-layout) / ""; display: block; grid-column: 1 / -1; flex: 1 1 auto; align-self: stretch; box-sizing: border-box; min-block-size: 72px; min-inline-size: 0; padding: 6px 10px; color: color-mix(in srgb, currentColor 80%, transparent); font: 600 12px/1.35 system-ui, -apple-system, sans-serif; letter-spacing: normal; text-align: start; text-transform: none; }' +
+  // An entry written on its own page is seen as visitors get it: its layout's empty containers are not the writer's to fill.
+  (liveWriting
+    ? ' html[data-so-editing] [data-so-empty-layout]:not(#so-editor) { outline: none; column-rule: none; } html[data-so-editing] [data-so-empty-layout]:not(#so-editor)::before { content: none; display: none; }'
+    : '') +
   // A move dropped on the canvas, before its save reaches the page (move-preview.js): what it hides takes no room, and an
   // empty container a copy is shown in has no empty frame around it.
   ` [${MOVE_HIDDEN}]:not(#so-editor) { display: none !important; }` +

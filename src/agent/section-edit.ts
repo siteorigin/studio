@@ -8,6 +8,7 @@ import { pageIds, planSectionPick } from '@generator/checks';
 import type { ComponentDefinition, InstanceNode, ProjectState } from '@shared/types';
 import { propLinkPairs } from '@engine/tree';
 import { isDraftPage } from '@engine/published-state';
+import { linkableIndexes } from '@shared/archives';
 import { contentModeOn } from '@pipeline/content-mode';
 import { sameValue } from '@engine/restore';
 import { libraryImage } from './asset-tools';
@@ -148,11 +149,17 @@ function namedSections(items: readonly CanonicalItem[], revision: number, reques
  * the observed page. The anchor and the link save and undo as one edit. */
 function resolvePageLink(state: ProjectState, read: SectionRead, text: string) {
   const section = read.namedSections?.find((s) => text === s.route + '#' + s.nodeId);
+  // An index can stand at a draft page's address, where visitors find the index.
   const page = Object.values(state.pages).find((p) =>
-    section ? p.id === section.pageId && p.route === section.route : p.id === text || p.route === text
+    section ? p.id === section.pageId && p.route === section.route : (p.id === text || p.route === text) && !isDraftPage(state, p)
   );
-  if (!page || isDraftPage(state, page)) return;
-  if (!section) return { id: page.id, route: page.route, anchor: undefined, operations: [] };
+  if (!page) {
+    const index = linkableIndexes(state).find((c) => c.route === text || c.id === text);
+    return index && { type: 'collection' as const, id: index.id, title: index.name, route: index.route, anchor: undefined, operations: [] };
+  }
+  if (isDraftPage(state, page)) return;
+  const to = { type: 'page' as const, id: page.id, title: page.title };
+  if (!section) return { ...to, route: page.route, anchor: undefined, operations: [] };
   const node = page.nodes[section.nodeId];
   if (
     !page.rootIds.includes(section.nodeId) ||
@@ -164,7 +171,7 @@ function resolvePageLink(state: ProjectState, read: SectionRead, text: string) {
     return;
   const pick = planSectionPick(state, page.id, node.id);
   if (!pick || (!pick.operations.length && !pageIds(state, page.id).has(pick.anchor))) return;
-  return { id: page.id, route: page.route + '#' + pick.anchor, ...pick };
+  return { ...to, route: page.route + '#' + pick.anchor, ...pick };
 }
 
 const SECTION_LINK_HELP =
@@ -494,7 +501,7 @@ function wrongContainer(read: SectionRead, field: string) {
  * check the component's schema, the matched item ID and the stored value. */
 function linkFields(props: Record<string, unknown>) {
   const links = new Set<string>();
-  const isLink = (value: unknown) => record(value) && value.type === 'page' && typeof value.target === 'string' && simpleLink(value);
+  const isLink = (value: unknown) => record(value) && ownPage(value) && typeof value.target === 'string' && simpleLink(value);
   for (const [key, value] of Object.entries(props)) {
     if (isLink(value)) links.add(key);
     if (!Array.isArray(value)) continue;
@@ -511,7 +518,7 @@ function linkFields(props: Record<string, unknown>) {
 function sharedDestinations(state: ProjectState, read: SectionRead) {
   const pages = Object.values(state.pages).filter((page) => !isDraftPage(state, page));
   if (!pages.length || pages.length > 24) return;
-  const routes = pages.map((page) => page.route);
+  const routes = [...pages, ...linkableIndexes(state)].map((page) => page.route);
   for (const section of read.namedSections ?? []) {
     if (pages.some((page) => page.id === section.pageId && page.route === section.route)) routes.push(section.route + '#' + section.nodeId);
   }
@@ -863,7 +870,7 @@ async function setSharedLink(
     original = row[cell] ?? schema.fields[cell].default;
     shown = list[item - 1][cell];
   } else return invalid('Choose a page link. Only menu links take an item number.');
-  if (!record(original) || original.type !== 'page' || !sameValue(original, shown) || !simpleLink(original))
+  if (!record(original) || !ownPage(original) || !sameValue(original, shown) || !simpleLink(original))
     return invalid('Choose a complete page link without custom settings.');
   const target = resolvePageLink(state, read, text);
   if (!target) {
@@ -892,7 +899,7 @@ async function setSharedLink(
       const label = value.trim().normalize('NFC');
       return (
         read.quotedLabels?.has(label) &&
-        label !== state.pages[target.id].title.trim().normalize('NFC') &&
+        label !== target.title.trim().normalize('NFC') &&
         label !== target.route &&
         !read.namedSections?.some((s) => s.heading === label)
       );
@@ -917,7 +924,7 @@ async function setSharedLink(
   }
   // A bare route opens the top of the page, even if the button
   // already points to it. Do not invent an anchor from a section ID.
-  if (!target.anchor && read.quotedTarget) {
+  if (!target.anchor && target.type === 'page' && read.quotedTarget) {
     const page = state.pages[target.id];
     const heading = read.quotedTarget;
     if (
@@ -943,9 +950,9 @@ async function setSharedLink(
     }
   }
   const context = { shared: part, nodeId, field, ...(item ? { item } : {}) };
-  if (!target.anchor && original.target === target.id)
+  if (!target.anchor && original.type === target.type && original.target === target.id)
     return { ok: true, content: { ...context, ...unchangedLink(target.id, target.route) } };
-  const value = { ...original, target: target.id, ...(target.anchor ? { anchor: target.anchor } : {}) };
+  const value = { ...original, type: target.type, target: target.id, ...(target.anchor ? { anchor: target.anchor } : {}) };
   const result = await applySelected(
     [...target.operations, { type: 'instance.setProp', owner: { kind: 'shell', id: part }, nodeId, prop, ...slot, value }],
     host,
@@ -954,6 +961,9 @@ async function setSharedLink(
   );
   return result.ok ? { ...result, content: { ...result.content, ...context, target: target.id, destination: target.route } } : result;
 }
+
+/** A link to a page or a collection's index of the site's own. */
+const ownPage = (link: Record<string, unknown>) => link.type === 'page' || link.type === 'collection';
 
 function simpleLink(original: Record<string, unknown>) {
   return Object.keys(original).every((k) => ['type', 'target', 'newTab', 'rel', 'count'].includes(k));
@@ -1003,12 +1013,13 @@ export function missingButtonLabel(before: ProjectState, after: ProjectState, pa
         (old.props[text] ?? label.default) === '' &&
         (node.props[text] ?? label.default) === '' &&
         record(to) &&
-        to.type === 'page' &&
         typeof to.target === 'string' &&
-        Object.hasOwn(after.pages, to.target) &&
+        (to.type === 'page'
+          ? Object.hasOwn(after.pages, to.target)
+          : to.type === 'collection' && Object.hasOwn(after.collections, to.target)) &&
         emptyDestination(def, old, text) === link
       )
-        missing.push({ nodeId, field: text, text: copy.label, target: to.target });
+        missing.push({ nodeId, field: text, text: copy.label, target: to.target, ...(to.type === 'collection' ? { index: true } : {}) });
     }
   }
   if (missing.length === 1) return missing[0];
@@ -1454,16 +1465,16 @@ async function oneSectionEdit(
             ? SECTION_LINK_HELP
             : 'Use a non-draft page ID or exact route in text. Check read_project. Keep the button label.'
         );
-      if ((original.type !== 'page' && original.type !== 'none') || !simpleLink(original))
+      if ((!ownPage(original) && original.type !== 'none') || !simpleLink(original))
         return rejectField('This link has its own destination settings. Leave it in place and ask the author to review the link.');
       receipt = { target: target.id, destination: target.route };
-      if (!target.anchor && original.type === 'page' && original.target === target.id)
+      if (!target.anchor && original.type === target.type && original.target === target.id)
         return { ok: true, content: { nodeId, field, ...unchangedLink(target.id, target.route) } };
       prepare = target.operations;
       op = {
         type: 'instance.setProp',
         ...base,
-        value: { ...original, type: 'page', target: target.id, ...(target.anchor ? { anchor: target.anchor } : {}) }
+        value: { ...original, type: target.type, target: target.id, ...(target.anchor ? { anchor: target.anchor } : {}) }
       };
     }
   } else if (schema.type === 'richtext' && action === 'set' && text !== undefined && part === undefined && item === undefined) {

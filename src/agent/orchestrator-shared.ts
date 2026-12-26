@@ -121,7 +121,8 @@ export const IMPLICIT_TARGET = new Set([
   'edit_section',
   'rewrite_page_copy',
   'add_section',
-  'move_section'
+  'move_section',
+  'edit_entry_text'
 ]);
 
 export const ALL_OR_NOTHING = new Set([
@@ -139,6 +140,7 @@ export const ALL_OR_NOTHING = new Set([
   'rewrite_page_copy',
   'add_section',
   'move_section',
+  'edit_entry_text',
   'upsert_page_with_sections'
 ]);
 

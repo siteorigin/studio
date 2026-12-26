@@ -342,6 +342,16 @@ const LABELS: { [K in ToolName]: (args: Args, ctx: LabelContext) => string } = {
   upsert_managed_component: (a) => `${a.definitionId ? 'Rebuilding' : 'Building'} the ${text(a.name, 60) || 'new'} component`,
   list_collection_entries: (a, { state }) => `Listing the ${collectionName(state, a.collectionId) ?? 'collection'} entries`,
   read_collection_entry: (a, { state }) => `Reading ${quoted(entryTitle(state, a.collectionId, a.entryId), 'an entry')}`,
+  edit_entry_text: (a) =>
+    a.action === 'write'
+      ? 'Writing the text'
+      : a.action === 'add'
+        ? 'Adding to the text'
+        : a.action === 'remove'
+          ? 'Taking out part of the text'
+          : a.block === 0
+            ? 'Changing the opening paragraph'
+            : 'Changing one part of the text',
   upsert_collection_entry: (a, { state }) => {
     const collection = collectionName(state, a.collectionId);
     if (a.action === 'delete')

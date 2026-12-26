@@ -178,11 +178,11 @@ describe.skipIf(!browserInstalled)('sample content in Project health (#1640)', {
     expect(contacts.map((d) => d.code)).toEqual(['SAMPLE_CONTACT', 'SAMPLE_CONTACT', 'SAMPLE_CONTACT']);
     // The starter's contact details are review before publishing, not warnings; its sample content is counted under its own heading.
     expect(await review().count()).toBe(contacts.length);
-    expect(await panel().locator('h3').textContent()).toBe(`Sample content ${found.length}`);
+    expect(await panel().locator('h3').textContent()).toBe(`Sample content ${found.length} items`);
     // So many places are folded to their names and counts, which add up to every item, and draw none of their items
     // until opened (#5315).
     const counts = await panel().locator('.sample-area-toggle .health-count').allTextContents();
-    expect(counts.reduce((n, c) => n + Number(c), 0)).toBe(found.length);
+    expect(counts.reduce((n, c) => n + Number.parseInt(c), 0)).toBe(found.length);
     expect(await items().count()).toBe(0);
     expect(await page.getByRole('button', { name: 'Keep as is' }).count()).toBe(0);
     expect(await toggle('Home page').getAttribute('aria-expanded')).toBe('false');
@@ -207,7 +207,7 @@ describe.skipIf(!browserInstalled)('sample content in Project health (#1640)', {
     ).toBe(1);
     expect(await actions(row('Site description')).allTextContents()).toEqual(['Go to Default search description', ' ', 'Keep']);
     const homeCount = () => toggle('Home page').locator('.health-count').textContent();
-    const before = Number(await homeCount());
+    const before = Number.parseInt((await homeCount())!);
     await row(heading).getByRole('button', { name: 'Keep as is' }).click();
     expect(await page.evaluate('window.__saved')).toEqual([[{ keptSampleContent: [keptSampleKey(kept)] }, 'w1']]);
     expect(await page.evaluate('window.__kept()')).toEqual([keptSampleKey(kept)]);
@@ -219,7 +219,7 @@ describe.skipIf(!browserInstalled)('sample content in Project health (#1640)', {
     // Main sends the project again without it: its row goes, the others stay.
     await page.evaluate(`window.__send(${json(found.filter((d) => d !== kept))})`);
     // (The place lists its first items, so the next one takes the kept one's place in the list.)
-    await expect.poll(homeCount).toBe(String(before - 1));
+    await expect.poll(homeCount).toBe(`${before - 1} items`);
     expect(await row(heading).count()).toBe(0);
     // Undo takes back exactly what that keep kept.
     await page.locator('.health-receipt').getByRole('button', { name: 'Undo' }).click();
@@ -235,7 +235,7 @@ describe.skipIf(!browserInstalled)('sample content in Project health (#1640)', {
     await open(false, { project: journal, diagnostics: samples });
     const area = panel().locator('[data-area="collection:journal"]');
     expect(await area.locator('.sample-area-name').textContent()).toBe('Journal');
-    expect(await area.locator('.health-count').textContent()).toBe('3');
+    expect(await area.locator('.health-count').textContent()).toBe('3 items');
     await area.locator('.sample-area-toggle').click();
     const title = 'Three questions to ask before you plan a kitchen';
     const entry = area.locator('.health-row').filter({ hasText: title });
@@ -964,7 +964,7 @@ describe.skipIf(!browserInstalled)('sample content in Project health (#1640)', {
     await open(false, { diagnostics: [...found, ...images, ...extra] });
     // Every finding is still counted.
     expect(await page.locator('[data-group="warnings"] h3 .health-count').textContent()).toBe('62');
-    expect(await panel().locator('h3').textContent()).toBe('Sample content 95');
+    expect(await panel().locator('h3').textContent()).toBe('Sample content 95 items');
     // Only the first rows are drawn, and no folded place's items: the dialog stays a few hundred elements, not thousands.
     expect(await warnings().count()).toBe(20);
     expect(await items().count()).toBe(0);
@@ -983,7 +983,7 @@ describe.skipIf(!browserInstalled)('sample content in Project health (#1640)', {
     expect(await more.count()).toBe(0);
     await expect.poll(() => page.evaluate(`document.activeElement?.getAttribute('data-item')`)).toBe('finding:w:60');
     // A place opened lists its first items, and its others on request.
-    const home = Number(await toggle('Home page').locator('.health-count').textContent());
+    const home = Number.parseInt((await toggle('Home page').locator('.health-count').textContent())!);
     expect(home).toBeGreaterThan(20);
     await toggle('Home page').click();
     await expect.poll(() => items().count()).toBe(20);

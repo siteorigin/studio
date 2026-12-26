@@ -219,3 +219,43 @@ export function repeatedProjectReads(items: readonly CanonicalItem[]): number {
   }
   return count;
 }
+
+const styleWrites = new Set(['set_selected_style', 'style_selected_element', 'set_selected_colors']);
+
+/**
+ * A small model restyling the same thing over and over, each change landing, so no receipt tells it to stop: the same
+ * changes three replies running, the same properties of the same parts four running whatever their values, or five
+ * replies that only went back to what was styled already. Several different things to style are none of these.
+ */
+export function repeatedStyleWrites(items: readonly CanonicalItem[]): boolean {
+  // Each reply that did nothing but style, newest first: what it sent, and what it changed.
+  const turns: Array<{ calls: string; targets: string[] }> = [];
+  for (let i = items.length - 1; i > 0; i--) {
+    const done = new Set<string>();
+    for (let item = items[i]; item?.kind === 'tool_result' && !item.isError; item = items[--i]) done.add(item.callId);
+    const turn = items[i];
+    if (!done.size || turn?.kind !== 'assistant' || turn.toolCalls.length !== done.size) break;
+    if (!turn.toolCalls.every((c) => done.has(c.id) && styleWrites.has(c.name))) break;
+    try {
+      const calls = turn.toolCalls.map((c) => canonicalJson([c.name, JSON.parse(c.arguments)])).sort();
+      const targets = turn.toolCalls.flatMap((c) => {
+        const { value: _value, styles, background: _background, color: _color, ...rest } = JSON.parse(c.arguments);
+        const properties: unknown[] = Array.isArray(styles) && styles.length ? styles.map((s) => s?.property) : [null];
+        return properties.map((p) => canonicalJson([c.name, rest, p]));
+      });
+      turns.push({ calls: calls.join(), targets: [...new Set(targets)].sort() });
+    } catch {
+      break;
+    }
+  }
+  const alike = (n: number, key: (t: (typeof turns)[number]) => string) =>
+    turns.length >= n && turns.slice(0, n).every((t) => key(t) === key(turns[0]));
+  if (alike(3, (t) => t.calls) || alike(4, (t) => t.targets.join())) return true;
+  const styled = new Set<string>();
+  let again = 0;
+  for (const { targets } of turns.reverse()) {
+    if (targets.every((t) => styled.has(t))) again++;
+    for (const t of targets) styled.add(t);
+  }
+  return again >= 5;
+}
