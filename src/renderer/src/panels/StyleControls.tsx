@@ -77,6 +77,7 @@ import {
   isStylePropRef,
   menuTokens,
   pairSidesOverridden,
+  allSizesReach,
   partStrength,
   SPACING_PAIRS,
   RADIUS_CORNERS,
@@ -141,7 +142,6 @@ import { usePanelHidden } from '../lib/hideable';
 import { carriedStyleToken } from '../lib/component-contract';
 import {
   cornerOverruled,
-  allSizesReach,
   containerUnder,
   readStyleNumber,
   refinementShown,
@@ -154,7 +154,7 @@ import {
 } from '../lib/style-source';
 import { STATE_LABEL, StatePicker, stateWhen } from './StatePicker';
 import { provenanceItems, type ComputedValues, type ProvenanceLayerInfo } from './StyleProvenance';
-import { quietTrace, rivalShown, styleProvenance, type ProvenanceEntry } from '../lib/style-provenance';
+import { quietTrace, rivalShown, styleProvenance, type ProvenanceEntry } from '@shared/style-provenance';
 import { readComputedReading, readComputedStyle } from '../lib/computed-style';
 import { useCanvasScheme } from '../lib/appearance';
 import {
