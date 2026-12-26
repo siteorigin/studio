@@ -153,7 +153,9 @@ Use `studio_read` with operation `inspect_copy_batch` and put a `draft_site_copy
 
 To write directly, repeat the inspection with `replacements` containing one `{ item, text }` per eligible item, or `{ item, sentence }` for verbatim choices. Both numbers start at one and refer only to this request, window and revision. Review the returned changes, then pass them to `studio_edit` in preview mode. If the revision changed, start again. For a prepared runbook put the answers under `prepare.values.replacements` and continue a longer batch with `prepare.values.offset`.
 
-With local drafting enabled, review the batch size before sending the request to `draft_site_copy`. The same eligibility rules apply. Check each answer against its source before saving. A correct quotation may still answer the wrong question.
+If no answer fits a field, supply `{ item, skip: true }` for it. Studio leaves it alone and includes its number in `omitted`. Check that list before calling the job complete.
+
+With local drafting enabled, review the batch size before sending the request to `draft_site_copy`. The same eligibility rules apply. Check each answer against its source before saving. A correct quotation may still answer the wrong question. A correction to a verbatim draft must be an exact sentence offered for that item. Use `inspect_copy_batch` with the same request and `sources: true` to see the choices. You can fill a skipped item when its review says `canRevise`.
 
 ### Start with the selection
 

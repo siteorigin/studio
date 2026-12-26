@@ -358,14 +358,15 @@ export const batchSchema = z.strictObject({
     .array(
       z.union([
         z.strictObject({ item: size, text: z.string().trim().min(1).max(320) }),
-        z.strictObject({ item: size, sentence: z.number().int().positive() })
+        z.strictObject({ item: size, sentence: z.number().int().positive() }),
+        z.strictObject({ item: size, skip: z.literal(true) })
       ])
     )
     .min(1)
     .max(maxCopyItems)
     .optional()
     .describe(
-      'Supply one answer per eligible item in this window. For verbatim tasks choose a sentence number starting at 1. Returns changes for studio_edit.'
+      'Supply one answer per eligible item in this window. For verbatim tasks choose a sentence number starting at 1. Use {item, skip:true} to leave a field untouched. Returns changes for studio_edit.'
     )
 });
 
@@ -377,6 +378,7 @@ export async function inspectCopyBatch(state: ProjectState, { request, sources, 
   const items = [];
   const changes = [];
   const skipped = [];
+  const omitted: number[] = [];
   for (const { item, where, source, skip, choices } of plan.rows) {
     if (skip) {
       skipped.push({ ...where, reason: skip });
@@ -390,6 +392,10 @@ export async function inspectCopyBatch(state: ProjectState, { request, sources, 
     if (!replacements) continue;
     const answer = replacements.find((r) => r.item === where.item);
     if (!answer) return `Give an answer for item ${where.item}.`;
+    if ('skip' in answer) {
+      omitted.push(where.item);
+      continue;
+    }
     const text = 'sentence' in answer ? choices?.[answer.sentence - 1] : choices ? undefined : answer.text;
     if (!text || !singleLine(text) || text.length > plan.limit)
       return choices
@@ -405,6 +411,7 @@ export async function inspectCopyBatch(state: ProjectState, { request, sources, 
     items,
     skipped,
     maxCharacters: plan.limit,
+    ...(omitted.length ? { omitted } : {}),
     ...(plan.nextOffset === undefined ? {} : { nextOffset: plan.nextOffset }),
     ...(replacements ? { changes } : {})
   };
@@ -424,6 +431,7 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
   // Keep the address, never the rejected answer. A partial batch can then be finished by
   // number without another read of the whole placement or another call to the model.
   const gaps = new Map<number, Change>();
+  const sentences = new Map<number, string[]>();
   const used = new Set<string>();
   let requests = 0;
   for (const { item, where, source, skip: reason, choices } of plan.rows) {
@@ -432,12 +440,14 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
     const skip = (reason: string, retry = false) => {
       const editable = retry && rewriting && item.source.length <= reviewCharacters && singleLine(item.source);
       if (editable) gaps.set(where.item, item.change(item.source));
+      if (retry && choices?.length) gaps.set(where.item, item.change(choices[0]));
       skipped.push({ ...where, reason, ...(editable ? { before: item.source } : {}) });
     };
     if (reason) {
       skip(reason);
       continue;
     }
+    if (choices) sentences.set(where.item, choices);
     let request;
     if ('field' in item.prompt) request = rewritePrompt(item.prompt.field, source, item.prompt.instruction);
     else if (choices && item.prompt.quoteTitle !== undefined) {
@@ -488,5 +498,5 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
       : {}),
     ...(plan.nextOffset !== undefined ? { nextOffset: plan.nextOffset } : {})
   };
-  return { changes, review, limit, gaps };
+  return { changes, review, limit, gaps, sentences };
 }

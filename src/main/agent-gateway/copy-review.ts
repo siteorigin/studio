@@ -15,7 +15,7 @@ const schema = z
               .int()
               .min(1)
               .max(maxCopyItems)
-              .describe('A number in the latest review.drafts or a skipped rewrite marked canRevise.'),
+              .describe('A number in the latest review.drafts or a skipped item marked canRevise.'),
             text: z.string().trim().min(1).max(320).nullable().describe('Replacement text, or null to leave the original field untouched.')
           })
           .strict()
@@ -31,7 +31,7 @@ export const reviseDrafts = {
   summary:
     'Use the latest draft_site_copy item numbers to correct suggestions or leave them out of the preview. No model call. Send this change alone on the current proposal and proposalVersion.',
   detail:
-    'Send only the exceptions. You can supply text for a skipped rewrite marked canRevise. Others keep their proposed wording. The numbers last until you extend the proposal with another operation. Use studio_finish with the updated version to apply or discard.',
+    'Send only the exceptions. You can supply text for a skipped item marked canRevise. For verbatim requests use an exact sentence from that item in inspect_copy_batch. Others keep their proposed wording. The numbers last until you extend the proposal with another operation. Use studio_finish with the updated version to apply or discard.',
   kind: 'revision',
   effect: 'edit',
   area: 'content',
@@ -46,6 +46,7 @@ interface Batch {
   before: Proposal;
   changes: Map<number, Change>;
   gaps: Map<number, Change>;
+  sentences: Map<number, string[]>;
   limit: number;
   nextOffset?: number;
 }
@@ -63,7 +64,14 @@ export class CopyReviews {
   remember(p: Proposal, prepared: Prepared) {
     const { review, limit } = prepared;
     const changes = new Map(review.drafts.map(({ item }, i) => [item, prepared.changes[i]]));
-    this.track(p, { before: p.extend(), changes, gaps: prepared.gaps, limit, nextOffset: review.nextOffset });
+    this.track(p, {
+      before: p.extend(),
+      changes,
+      gaps: prepared.gaps,
+      sentences: prepared.sentences,
+      limit,
+      nextOffset: review.nextOffset
+    });
   }
 
   revise(current: Proposal, input: z.infer<typeof schema>) {
@@ -90,6 +98,10 @@ export class CopyReviews {
       }
       if (text.length > batch.limit || !singleLine(text))
         return 'Give item ' + item + ' one line of plain text within the original limit of ' + batch.limit + ' characters.';
+      if (change.document?.verbatim && !batch.sentences.get(item)?.includes(text))
+        return (
+          'Choose an exact sentence for item ' + item + ' from its own source. Use inspect_copy_batch with sources to see the choices.'
+        );
       const field = change.operation === 'set_text' ? 'text' : Object.hasOwn(change.input, 'excerpt') ? 'excerpt' : 'description';
       gaps.delete(item);
       changes.set(item, { ...change, input: { ...change.input, [field]: text } });

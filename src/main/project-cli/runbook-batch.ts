@@ -12,6 +12,7 @@ const result = z.object({
   task: z.string(),
   items: z.array(z.looseObject({ item: z.number() })),
   skipped: z.array(z.unknown()),
+  omitted: z.array(z.number()).optional(),
   maxCharacters: z.number(),
   nextOffset: z.number().optional(),
   changes: z.array(change).optional()
@@ -41,8 +42,14 @@ export async function prepareBatch(
   const parsed = result.safeParse(answer.body);
   if (!parsed.success || parsed.data.projectId !== projectId || parsed.data.revision !== revision)
     return refuse('Check the project and revision, then inspect a smaller batch.');
-  const { changes, items, skipped, nextOffset, maxCharacters } = parsed.data;
-  const summary = { eligible: items.length, skipped, ...(nextOffset !== undefined ? { nextOffset } : {}), maxCharacters };
+  const { changes, items, skipped, omitted, nextOffset, maxCharacters } = parsed.data;
+  const summary = {
+    eligible: items.length,
+    skipped,
+    ...(omitted?.length ? { omitted } : {}),
+    ...(nextOffset !== undefined ? { nextOffset } : {}),
+    maxCharacters
+  };
   if (!items.length || changes?.length === 0)
     return { reply: { body: { status: 'unchanged', saved: false, projectId, revision, goal, verify, batch: summary } } };
   if (draft) return { draft: target, summary };
@@ -52,7 +59,16 @@ export async function prepareBatch(
     : 'In prepare.values.replacements give one {item, text} per eligible item.';
   return {
     reply: {
-      body: { status: 'needs_input', projectId, revision, goal, fields: ['replacements'], batch: { ...summary, items }, next, verify }
+      body: {
+        status: 'needs_input',
+        projectId,
+        revision,
+        goal,
+        fields: ['replacements'],
+        batch: { ...summary, items },
+        next: next + ' Use {item, skip:true} to leave one unchanged.',
+        verify
+      }
     }
   };
 }

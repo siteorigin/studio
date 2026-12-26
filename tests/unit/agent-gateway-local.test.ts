@@ -538,7 +538,7 @@ it('lets the model select an exact sentence from the article without supplying a
       requests: 4,
       drafts: [{ item: 1, entryId: 'en_first', text: sentence, verbatim: true }],
       skipped: [
-        { item: 2, reason: 'no matching sentence' },
+        { item: 2, reason: 'no matching sentence', canRevise: true },
         { item: 3, reason: 'invalid sentence number' },
         { item: 4, reason: 'invalid sentence number' },
         { item: 5, reason: 'no suitable sentence' }
@@ -549,10 +549,59 @@ it('lets the model select an exact sentence from the article without supplying a
   expect(JSON.stringify(inputs)).not.toContain('old excerpt');
   expect(JSON.stringify(inputs[0])).toContain('When is collection?');
   expect(r.session.state).toBe(initial);
+  const invented = await r.call('studio_edit', {
+    proposal: preview.body.proposal,
+    proposalVersion: 1,
+    changes: correct({ item: 1, text: 'Collection is on Monday.' })
+  });
+  expect(invented).toMatchObject({ isError: true, body: { message: expect.stringMatching(/exact sentence/) } });
+  expect(inputs).toHaveLength(4);
   const applied = await r.call('studio_finish', { proposal: preview.body.proposal, proposalVersion: 1, action: 'apply' });
   expect(applied.body.status).toBe('applied');
   const expected = structuredClone(initial);
   expected.collections.notes.entries.en_first.excerpt = sentence;
+  expect(r.session.state).toEqual(expected);
+});
+
+it('corrects a skipped verbatim choice only from its own article, without sending either article back to the model', async () => {
+  const replies = ['{"pick":1}', '{"pick":0}'];
+  const { r, attach, inputs } = await connected(async function* () {
+    yield done(replies.shift()!);
+  });
+  attach();
+  const collectionId = 'notes';
+  const texts = ['Monday classes are in the barn.', 'Tuesday classes are by the mill.'];
+  const ids = ['en_monday', 'en_tuesday'];
+  const setup = await r.call('studio_edit', {
+    changes: [
+      { operation: 'collection.create', input: { collectionId, name: 'Notes', kind: 'editorial' } },
+      ...ids.map((entryId, i) => ({
+        operation: 'entry.create',
+        input: {
+          collectionId,
+          entryId,
+          slug: 'day-' + i,
+          title: 'Lesson ' + i,
+          draft: false,
+          body: [{ type: 'p', spans: [{ text: texts[i] }] }]
+        }
+      }))
+    ]
+  });
+  expect(setup.body.status, JSON.stringify(setup.body)).toBe('applied');
+  const initial = r.session.state;
+  const { body } = await r.call('studio_edit', {
+    changes: batch({ task: 'excerpts', pages: ids, verbatim: true, instruction: 'Choose a location.' })
+  });
+  expect(body).toMatchObject({ status: 'proposed', review: { requests: 2, skipped: [{ item: 2, canRevise: true }] } });
+  const fix = (text: string) => r.call('studio_edit', { proposal: body.proposal, proposalVersion: 1, changes: correct({ item: 2, text }) });
+  expect(await fix(texts[0])).toMatchObject({ isError: true, body: { message: expect.stringMatching(/exact sentence/) } });
+  expect((await fix(texts[1])).body).toMatchObject({ status: 'proposed', proposalVersion: 2, review: { requests: 0, remaining: [1, 2] } });
+  expect(r.session.state).toBe(initial);
+  expect(inputs).toHaveLength(2);
+  expect((await r.call('studio_finish', { proposal: body.proposal, proposalVersion: 2, action: 'apply' })).body.status).toBe('applied');
+  const expected = structuredClone(initial);
+  for (const [i, id] of ids.entries()) expected.collections.notes.entries[id].excerpt = texts[i];
   expect(r.session.state).toEqual(expected);
 });
 
@@ -599,6 +648,9 @@ it('inspects the same eligible excerpts without a model and accepts only numbere
   expect(JSON.stringify(sources.body)).not.toContain('en_draft');
   const [{ item, sentences }] = sources.body.items as Array<{ item: number; sentences: string[] }>;
   expect(sentences).toEqual([opening, second]);
+  const declined = await inspect({ replacements: [{ item, skip: true }] });
+  expect(declined.body).toMatchObject({ changes: [], omitted: [item] });
+  expect((await inspect({ replacements: [{ item, skip: true, sentence: 1 }] })).isError).toBe(true);
   for (const replacements of [
     [{ item, sentence: 3 }],
     [{ item, text: second }],

@@ -340,6 +340,7 @@ export async function prepareGuide(
     body: {
       status:
         checked.newProblems.length ||
+        summary?.omitted?.length ||
         summary?.nextOffset !== undefined ||
         (pageId && (affected.createdPages?.length || affected.pageIds.some((id) => id !== pageId)))
           ? 'review'
