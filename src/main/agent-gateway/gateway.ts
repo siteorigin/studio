@@ -1041,7 +1041,7 @@ export class Gateway {
     if (a.scheme === 'dark' && !hasDarkPalette(p.state.tokens)) return refused('This site has one palette. Omit scheme.');
     const target = pictureTarget(p.state, page.id, a.target);
     if (typeof target === 'string') return refused(target);
-    const { views, images, legend } = await renderViews(ctx, p, page, a, target);
+    const { views, images, legend, ok } = await renderViews(ctx, p, page, a, target);
     if (opening !== this.studio.opening()) return refused(MOVED);
     if (signal.aborted) return refused('The call was canceled.');
     return {
@@ -1065,7 +1065,7 @@ export class Gateway {
         ]
       }),
       images,
-      ...(images.length ? {} : { isError: true })
+      ...(ok ? {} : { isError: true })
     };
   }
 }

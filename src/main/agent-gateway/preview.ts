@@ -86,6 +86,7 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
   // Pin the preference for both snapshots and every width, even if the author switches palettes during the call.
   const scheme = a.scheme ?? (hasDarkPalette(p.state.tokens) ? (ctx.studio.previewScheme() ?? 'light') : undefined);
   const images: NonNullable<Reply['images']> = [];
+  let compared = 0;
   const views: Array<Record<string, unknown>> = [];
   const widths = [...new Set(a.widths ?? [VIEWPORT_PRESETS.desktop, VIEWPORT_PRESETS.phone])];
   const legend: Legend = [];
@@ -100,13 +101,14 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
       padding: a.padding,
       from: a.from,
       height: a.height,
-      compare: a.compare
+      compare: !!a.compare
     });
     ctx.signal.throwIfAborted();
     return pagePicture(shot, width, a, state, pageId, legend);
   };
   const add = (label: string, width: number, shown: Awaited<ReturnType<typeof picture>>) => {
-    if (!shown.image) return { unavailable: shown.unavailable };
+    if (!shown.comparison) return { unavailable: shown.unavailable };
+    if (!shown.image) return shown.details;
     images.push({ label: `${label}, ${target.title}, ${width} px wide${kind === 'page' ? '' : ', ' + kind}`, image: shown.image });
     return { ...shown.details, image: images.length };
   };
@@ -123,15 +125,16 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
       }
       const shown = await picture(page.url, width, p.state, element);
       view.picture = add(a.proposal ? 'Proposed' : 'Saved', width, shown);
-      if (shown.image && before) {
+      if (shown.comparison && before) {
         if ('error' in before) view.compared = { unavailable: before.error };
         else if (typeof original === 'string') view.compared = { unavailable: original };
         else {
           const proposedLabels = legend.length;
           const was = await picture(before.url, width, p.base, original);
-          if (!was.image) view.compared = { unavailable: was.unavailable };
+          if (!was.comparison) view.compared = { unavailable: was.unavailable };
           else {
             const difference = await comparePictures(was.comparison, shown.comparison);
+            compared++;
             if (!difference) {
               legend.length = proposedLabels;
               view.compared = 'identical';
@@ -177,5 +180,5 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
       return capture(page, { error: 'The page is new.' });
     return withPage(ctx, p.base, pageId, (before) => capture(page, before));
   });
-  return { images, views, legend };
+  return { images, views, legend, ok: a.compare === 'summary' ? compared === widths.length : images.length > 0 };
 }

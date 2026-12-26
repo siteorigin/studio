@@ -309,6 +309,12 @@ it('compares native pixels below the fold, a single exact crop, and a layout ind
   expect(whole.body.views).toMatchObject([
     { picture: { to: 1800, compares: 'whole page' }, compared: { changedArea: area, changedPixels: 162 } }
   ]);
+  const summary = await look({ ...proposed, compare: 'summary' });
+  expect(summary.isError).toBeFalsy();
+  expect(summary.images).toHaveLength(0);
+  expect(summary.body.views).toMatchObject([{ picture: { compares: 'whole page' }, compared: { changedArea: area, changedPixels: 162 } }]);
+  expect(summary.body).not.toHaveProperty('views.0.picture.image');
+  expect(summary.body).not.toHaveProperty('views.0.compared.before.image');
   const detail = await look({ ...proposed, area });
   expect(detail.images).toHaveLength(2);
   expect(detail.body.views).toMatchObject([
@@ -318,7 +324,23 @@ it('compares native pixels below the fold, a single exact crop, and a layout ind
     const reply = await look({ ...proposed, ...input });
     expect(reply.body.views).toMatchObject([{ compared: 'identical' }]);
     expect(reply.images).toHaveLength(1);
+    const justNumbers = await look({ ...proposed, ...input, compare: 'summary' });
+    expect(justNumbers.isError).toBeFalsy();
+    expect(justNumbers.images).toHaveLength(0);
+    expect(justNumbers.body.views).toMatchObject([{ compared: 'identical' }]);
   }
+});
+
+it('requires a proposal and both pictures to report a successful comparison without images', async () => {
+  const { r, look, propose } = await camera();
+  expect((await look({ compare: 'summary' })).isError).toBe(true);
+  const draft = await propose();
+  const shoot = r.studio.shoot;
+  let n = 0;
+  r.studio.shoot = async (...args) => (++n === 1 ? shoot(...args) : { ok: false, reason: 'failed', detail: 'Could not load' });
+  const result = await look({ ...draft, compare: 'summary' });
+  expect(result.isError).toBe(true);
+  expect(result.body.views).toMatchObject([{ compared: { unavailable: 'Could not load' } }]);
 });
 
 it('does not call a moved target identical, even if the same pixels follow it', async () => {

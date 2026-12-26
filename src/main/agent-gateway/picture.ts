@@ -13,7 +13,7 @@ const MAX_SIDE = 1568;
 export async function pagePicture(shot: ReviewShot, width: number, a: Look, state: ProjectState, pageId: string, legend: Legend) {
   if (!shot.ok) return { unavailable: shot.detail } as const;
   const view = a.view ?? 'page';
-  const frame = captureArea(a, width, shot.height, shot.geometry);
+  const frame = captureArea({ ...a, compare: !!a.compare }, width, shot.height, shot.geometry);
   if (typeof frame === 'string') return { unavailable: frame } as const;
   const { bounds, clipped, geometry } = frame;
   const { x, y, width: w, height: h } = bounds;
@@ -34,13 +34,16 @@ export async function pagePicture(shot: ReviewShot, width: number, a: Look, stat
     : a.compare && region && !shot.clip
       ? await extract().png().toBuffer()
       : shot.png;
-  const canvas = wire || (a.compare && region) ? sharp(comparison) : extract();
-  canvas.resize(imageWidth, imageHeight, { fit: 'fill' });
-  if (drawing?.numbers.length) canvas.composite([{ input: drawing.overlay }]);
-  const data = await (wire ? canvas.png() : canvas.jpeg({ quality: 82 })).toBuffer();
-  const mediaType = wire ? ('image/png' as const) : ('image/jpeg' as const);
+  const encode = async () => {
+    const canvas = wire || (a.compare && region) ? sharp(comparison) : extract();
+    canvas.resize(imageWidth, imageHeight, { fit: 'fill' });
+    if (drawing?.numbers.length) canvas.composite([{ input: drawing.overlay }]);
+    const data = await (wire ? canvas.png() : canvas.jpeg({ quality: 82 })).toBuffer();
+    const mediaType = wire ? ('image/png' as const) : ('image/jpeg' as const);
+    return { mediaType, data: data.toString('base64'), width: imageWidth, height: imageHeight, bytes: data.length };
+  };
   return {
-    image: { mediaType, data: data.toString('base64'), width: imageWidth, height: imageHeight, bytes: data.length },
+    image: a.compare === 'summary' ? undefined : await encode(),
     comparison: { png: comparison, bounds: region || wire ? bounds : { ...bounds, height: shot.height }, wire },
     details: {
       pageHeight: shot.height,
