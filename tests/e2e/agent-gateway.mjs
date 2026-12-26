@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { chooseMenu, eventually, launch, scratch, step } from './harness.mjs';
+import { answerChoosers, chooseMenu, choosersShown, eventually, launch, scratch, step } from './harness.mjs';
 
 const { WORK, cleanup } = scratch('agent-gateway');
 const SHOTS = process.env.SHOTS;
@@ -182,6 +182,28 @@ try {
   let zip = (await ok('studio_act', { operation: 'export_website', input: { path: dest, format: 'zip' } })).body;
   while (zip.status === 'running') zip = (await ok('studio_read', { operation: 'check_job', input: { job: zip.job } })).body;
   assert.ok(existsSync(dest), JSON.stringify(zip));
+
+  step('Studio asks the author itself before anything is deleted for good');
+  await ok('studio_act', { operation: 'save_version', input: { name: 'Before launch' } });
+  const versions = () => win.evaluate(async () => (await window.builder.project.snapshot()).versions.list);
+  const [version] = await versions();
+  const remove = async () => {
+    let r = await call('studio_act', { operation: 'delete_version', input: { id: version.id } });
+    while (r.body.status === 'running') r = await call('studio_read', { operation: 'check_job', input: { job: r.body.job } });
+    return r;
+  };
+  assert.match((await remove()).body.message, /chose not to go ahead/, 'closing the question is a no');
+  assert.ok((await versions()).some((v) => v.id === version.id));
+  await answerChoosers(app, [{ dialog: 'message', button: 'Delete' }]);
+  const removed = await remove();
+  assert.equal(removed.body.status, 'done', JSON.stringify(removed.body));
+  assert.ok(!(await versions()).some((v) => v.id === version.id));
+  const questions = (await choosersShown(app)).filter((q) => q.message === 'Delete the saved version “Before launch”?');
+  assert.deepEqual(
+    questions.map((q) => q.outcome),
+    ['unanswered', 'chosen']
+  );
+  assert.match(questions[0].detail, /An AI agent connected/);
 
   step('the app is closed and opened again under the agent');
   await app.close();

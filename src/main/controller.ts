@@ -1810,7 +1810,11 @@ export class Controller {
     return this.library.exportComponent(definitionId, dest, fresh);
   }
 
-  importComponent(path?: string, update = false, trust?: (pkg: ComponentPackage) => string | null): Promise<ComponentImportResult> {
+  importComponent(
+    path?: string,
+    update = false,
+    trust?: (pkg: ComponentPackage) => Promise<string | null>
+  ): Promise<ComponentImportResult> {
     return this.library.importComponent(path, update, trust);
   }
 

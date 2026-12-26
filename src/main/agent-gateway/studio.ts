@@ -14,6 +14,7 @@ import type { ProjectState } from '@shared/types';
 import type { ProjectSession } from '../project/session';
 import type { ReviewShot } from '../review-shot';
 import type { InspectTarget, LayoutRequest } from '../layout-inspection';
+import type { Question } from './signals';
 
 /** One of the editor's own requests, made for an agent: checked and answered as the editor's is. */
 export type Request = <C extends IpcChannel>(channel: C, ...args: IpcArgs<C>) => Promise<IpcResult<C>>;
@@ -43,6 +44,11 @@ export interface Studio {
   runtime(): RuntimeState;
   /** An agent's change is being made on the project itself, by run `id`, which `stop` calls off; null once it has ended. */
   hold(id: string | null, stop?: () => void): void;
+  /**
+   * Put a question to the author in Studio's own window: their choice, or null when they closed it or `signal` did. Fails
+   * when there is no window to ask in.
+   */
+  askAuthor(q: Question, signal: AbortSignal): Promise<string | null>;
   request: Request;
   files: ExportFiles;
 }
@@ -53,5 +59,5 @@ export interface ExportFiles {
   exportProject(path: string, format: 'folder' | 'zip', opts: { publishedOnly: boolean }): Promise<unknown>;
   exportComponent(definitionId: string, path: string): Promise<unknown>;
   /** `trust` hears what the file holds before anything of it is used, and says why it is refused, or null. */
-  importComponent(path: string, trust: (pkg: ComponentPackage) => string | null): Promise<unknown>;
+  importComponent(path: string, trust: (pkg: ComponentPackage) => Promise<string | null>): Promise<unknown>;
 }

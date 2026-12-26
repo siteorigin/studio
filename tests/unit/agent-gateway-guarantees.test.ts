@@ -47,7 +47,6 @@ const propose = async (r: Rig, change: unknown) => {
   return body.proposal as string;
 };
 const finish = (r: Rig, proposal: string) => r.call('studio_finish', { proposal, action: 'apply' });
-const decision = (body: Record<string, unknown>) => (body.decision as { id: string }).id;
 
 describe('what the author set since a proposal began', () => {
   it('holds a lock put around what it changes, or that it was moved into', async () => {
@@ -256,23 +255,25 @@ describe('what is the author’s alone', () => {
     let pkg = { definitions: [{ name: 'Ticker', kind: 'code', source: 'one' }] };
     const used: unknown[] = [];
     r.studio.files.importComponent = async (_path, trust) => {
-      const why = trust(pkg as never);
+      const why = await trust(pkg as never);
       if (why) return { ok: false, message: why };
       used.push(pkg);
       return { ok: true };
     };
     const path = join(r.session.dir, 'ticker.json');
-    const bring = (answers?: Record<string, string>) => r.call('studio_act', { operation: 'import_component', input: { path }, answers });
+    const bring = () => r.call('studio_act', { operation: 'import_component', input: { path } });
     expect((await bring()).body.message).toMatch(/Developer mode is off/);
+    expect(r.asked).toEqual([]);
     r.settings.developerMode = true;
-    const asked = await bring();
-    expect(asked.body).toMatchObject({ status: 'needs_decision', decision: { detail: expect.stringContaining('Ticker') } });
-    const answers = { [decision(asked.body)]: 'Import code' };
-    pkg = { definitions: [{ ...pkg.definitions[0], source: 'two' }] };
-    expect((await bring(answers)).body.status).toBe('needs_decision');
+    expect((await bring()).body.message).toMatch(/chose not to go ahead/);
+    expect(r.asked).toEqual([expect.objectContaining({ detail: expect.stringContaining('Ticker') })]);
     expect(used).toEqual([]);
-    pkg = { definitions: [{ ...pkg.definitions[0], source: 'one' }] };
-    expect((await bring(answers)).body.status).toBe('done');
+    r.author.answer = () => 'Import code';
+    expect((await bring()).body.status).toBe('done');
+    // A yes is for that call alone.
+    pkg = { definitions: [{ ...pkg.definitions[0], source: 'two' }] };
+    await bring();
+    expect(r.asked).toHaveLength(3);
     expect((await r.call('studio_act', { operation: 'import_component', input: { path: 'ticker.json' } })).body.message).toMatch(
       /absolute path/
     );
@@ -297,32 +298,70 @@ describe('what is the author’s alone', () => {
         }
       }
     ];
-    const asked = await r.call('studio_edit', { changes });
-    expect(asked.body, JSON.stringify(asked.body)).toMatchObject({
-      status: 'needs_decision',
-      decision: { question: expect.stringContaining('talk.example.com') }
-    });
+    expect((await r.call('studio_edit', { changes })).body.message).toMatch(/chose not to go ahead/);
+    expect(r.asked).toEqual([expect.objectContaining({ question: expect.stringContaining('talk.example.com') })]);
     expect(r.requests.filter((q) => q.channel === 'project:apply')).toEqual([]);
-    const [, allow] = (asked.body.decision as { choices: string[] }).choices;
-    expect((await r.call('studio_edit', { changes, answers: { [decision(asked.body)]: allow } })).body.status).toBe('applied');
+    r.author.answer = (q) => q.choices[1];
+    expect((await r.call('studio_edit', { changes })).body.status).toBe('applied');
   });
 
-  it('takes an answer for the call it was given to, in the project it was asked in', async () => {
-    const r = await rig({ answers: { 'project:applyPackageChange': () => ({ ok: true }) } });
+  it('takes the author’s answer from Studio alone, never from the agent', async () => {
+    const r = await rig({
+      answers: {
+        'project:reviewPackageChange': () => ({ ok: true, review: { token: 'one', title: 'Add “zod” 4.1.0', diff: [] } }),
+        'project:applyPackageChange': () => ({ ok: true })
+      }
+    });
     r.settings.developerMode = true;
-    const apply = (token: string, answers?: Record<string, string>) =>
-      r.call('studio_act', { operation: 'apply_package_change', input: { token }, answers });
-    const answers = { [decision((await apply('one')).body)]: 'Change packages' };
-    expect((await apply('two', answers)).body.status).toBe('needs_decision');
-    r.settings.opening = 'opening-2';
-    expect((await apply('one', answers)).body.status).toBe('needs_decision');
-    r.settings.opening = 'opening-1';
-    expect((await apply('one', answers)).body.status).toBe('done');
+    const applied = () => r.requests.filter((q) => q.channel === 'project:applyPackageChange').length;
+    const apply = (more = {}) => r.call('studio_act', { operation: 'apply_package_change', input: { token: 'one' }, ...more });
+    // One nobody worked out has nothing to show the author.
+    expect((await apply()).body.message).toMatch(/review_package_change first/);
+    await r.call('studio_read', { operation: 'review_package_change', input: { add: 'zod@4.1.0' } });
+    expect((await apply({ answers: { any: 'Change packages' } })).isError).toBe(true);
+    expect((await apply()).body).toMatchObject({ status: 'refused', message: expect.stringMatching(/chose not to go ahead/) });
+    expect(applied()).toBe(0);
+    r.author.answer = () => 'Change packages';
+    expect((await apply()).body.status).toBe('done');
+    expect(r.asked.at(-1)!.question).toBe('Add “zod” 4.1.0?');
     // And once: the same thing again is asked again.
-    const again = await apply('one', answers);
-    expect(again.body.status).toBe('needs_decision');
-    expect((await apply('one', { [decision(again.body)]: 'Change packages' })).body.status).toBe('done');
-    expect(r.requests).toHaveLength(2);
+    await apply();
+    expect(r.asked).toHaveLength(3);
+  });
+
+  it('holds an answer to the project it was asked in, and to a call still wanted', async () => {
+    const r = await rig({
+      answers: {
+        'projects:open': () => ({ ok: false, needsTrust: { dir: '/x', projectId: 'p' } }),
+        'projects:trustAndOpen': () => ({ ok: true })
+      }
+    });
+    const open = (signal?: AbortSignal) => r.call('studio_act', { operation: 'open_project', input: { path: '/x' } }, signal);
+    r.author.answer = () => ((r.settings.opening = 'opening-2'), 'Trust and open');
+    expect((await open()).isError).toBe(true);
+    const stop = new AbortController();
+    r.author.answer = () => (stop.abort(), 'Trust and open');
+    expect((await open(stop.signal)).body.message).toMatch(/canceled/);
+    expect(r.requests.map((q) => q.channel)).toEqual(['projects:open', 'projects:open']);
+  });
+
+  it('says at once that it waits for the author, and gives up when they never answer', async () => {
+    const r = await rig({ askFor: 400, patience: 60, answers: { 'project:deleteVersion': () => ({ ok: true }) } });
+    await r.session.saveVersion('Before launch');
+    const [{ id }] = r.session.versionsInfo().list;
+    let closed = false;
+    r.author.answer = (_q, signal) => new Promise((d) => signal.addEventListener('abort', () => ((closed = true), d(null))));
+    const { body } = await r.call('studio_act', { operation: 'delete_version', input: { id } });
+    expect(body).toMatchObject({ status: 'running', waitingFor: 'the user' });
+    expect(r.asked[0].question).toBe('Delete the saved version “Before launch”?');
+    let end = await r.call('studio_read', { operation: 'check_job', input: { job: body.job } });
+    expect(end.body.waitingFor).toBe('the user');
+    while (end.body.status === 'running') end = await r.call('studio_read', { operation: 'check_job', input: { job: body.job } });
+    expect(end.body.message).toMatch(/didn’t answer/);
+    expect(closed).toBe(true);
+    // Nothing is left waiting behind it.
+    r.author.answer = () => 'Delete';
+    expect((await r.call('studio_act', { operation: 'delete_version', input: { id } })).body.status).toBe('done');
   });
 });
 
@@ -374,9 +413,9 @@ it('calls off a publish with the call, for as long as the host allows', async ()
     }
   });
   const args = { operation: 'publish_website', input: { mode: 'static', checked: 0 } };
-  const asked = await r.call('studio_act', args);
+  r.author.answer = () => 'Publish';
   const stop = new AbortController();
-  const publishing = r.call('studio_act', { ...args, answers: { [decision(asked.body)]: 'Publish' } }, stop.signal);
+  const publishing = r.call('studio_act', args, stop.signal);
   await vi.waitFor(() => expect(sent).toBeDefined());
   stop.abort();
   expect((await publishing).isError).toBe(true);
@@ -402,9 +441,10 @@ describe('a change held on the project', () => {
   const asked = async (r: Rig) => {
     r.settings.developerMode = true;
     const changes = [{ operation: 'site.update', input: { headCode: '<meta name="trial" content="1">' } }];
-    const { body } = await r.call('studio_edit', { changes });
-    expect(body.status, JSON.stringify(body)).toBe('needs_decision');
-    return { changes, answers: { [decision(body)]: (body.decision as { choices: string[] }).choices[1] } };
+    expect((await r.call('studio_edit', { changes })).body.message).toMatch(/chose not to go ahead/);
+    expect(r.asked).toHaveLength(1);
+    r.author.answer = (q) => q.choices[1];
+    return { changes };
   };
   const free = async (r: Rig) => {
     expect(r.session.activeRun).toBeNull();

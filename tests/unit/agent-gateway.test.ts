@@ -408,24 +408,13 @@ describe('acting beyond an edit', () => {
       }
     });
     const args = { operation: 'publish_website', input: { mode: 'static', checked: 0 } };
-    const asked = await r.call('studio_act', args);
-    expect(asked.body).toMatchObject({
-      status: 'needs_decision',
-      changed: false,
-      decision: { question: expect.stringMatching(/coast-site at netlify/), choices: ['Publish', 'Cancel'] }
-    });
+    expect((await r.call('studio_act', args)).body.message).toMatch(/chose not to go ahead/);
+    expect(r.asked).toEqual([
+      expect.objectContaining({ question: expect.stringMatching(/coast-site at netlify/), choices: ['Publish', 'Cancel'] })
+    ]);
     expect(published).toEqual([]);
-    const id = (asked.body.decision as { id: string }).id;
-    expect((await r.call('studio_act', { ...args, answers: { [id]: 'Cancel' } })).body.message).toMatch(/not to go ahead/);
-    expect(published).toEqual([]);
-    // Agreeing to one revision is no agreement to another.
-    expect((await r.call('studio_act', { ...args, input: { mode: 'static', checked: 1 }, answers: { [id]: 'Publish' } })).body.status).toBe(
-      'needs_decision'
-    );
-    expect((await r.call('studio_act', { ...args, answers: { [id]: 'Publish' } })).body).toMatchObject({
-      status: 'done',
-      url: 'https://coast.example'
-    });
+    r.author.answer = () => 'Publish';
+    expect((await r.call('studio_act', args)).body).toMatchObject({ status: 'done', url: 'https://coast.example' });
     expect(published).toEqual([expect.objectContaining({ bindingId: 'b1', checked: 0 })]);
   });
 
@@ -437,7 +426,10 @@ describe('acting beyond an edit', () => {
       }
     });
     r.settings.opening = null;
-    expect((await r.call('studio_act', { operation: 'open_project', input: { path: '/x' } })).body.status).toBe('needs_decision');
+    expect((await r.call('studio_act', { operation: 'open_project', input: { path: '/x' } })).body.message).toMatch(
+      /chose not to go ahead/
+    );
+    expect(r.asked[0].question).toContain('/x');
     expect(r.requests.map((q) => q.channel)).toEqual(['projects:open']);
   });
 

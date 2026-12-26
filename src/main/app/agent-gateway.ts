@@ -4,7 +4,7 @@
  */
 import { existsSync, promises as fs } from 'node:fs';
 import { join } from 'node:path';
-import { app } from 'electron';
+import { app, dialog } from 'electron';
 import type { AgentAccess } from '@shared/api';
 import { compileProject } from '../compile';
 import { errorText } from '../main-errors';
@@ -15,9 +15,10 @@ import type { Studio } from '../agent-gateway/studio';
 import { compileCacheFor, compileWorkers, liveRunHost, webPageParser } from './assistant';
 import { inspectionScheme, layoutInspector, reviewShooter, websiteInspector } from './inspection';
 import { handle } from './ipc/handle';
-import { here } from './launch';
+import { automated, here } from './launch';
 import { controlPreview } from './preview-requests';
 import { controller } from './services';
+import { win } from './state';
 
 /** The run an agent's change holds the project with, while it is made on the project itself. */
 let held: string | null = null;
@@ -33,6 +34,17 @@ export function stopAgentRun(runId: string): boolean {
   stopHeld?.();
   return true;
 }
+
+/** A question's first line, which an agent's own words can't break into more. */
+const oneLine = (s: string) => {
+  const flat = s.replace(/\s+/g, ' ').trim();
+  return flat.length > 300 ? `${flat.slice(0, 299)}…` : flat;
+};
+/** As much of the detail as a message box holds, saying how much is left out. */
+const inBrief = (s: string) => {
+  const lines = s.split('\n').flatMap((l) => l.match(/.{1,400}/g) ?? ['']);
+  return lines.length > 24 ? `${lines.slice(0, 24).join('\n')}\n… and ${lines.length - 24} more lines, not shown here.` : lines.join('\n');
+};
 
 const nothingThere = (path: string) => {
   if (existsSync(path)) throw new Error(`There is already something at ${path}. Choose a path that isn’t used yet.`);
@@ -61,6 +73,27 @@ const studio: Studio = {
     stopHeld = stop;
     controller.broadcast();
     if (id === null) controller.aiEnded();
+  },
+  async askAuthor({ question, choices, detail }, signal) {
+    if (!win || win.isDestroyed()) throw new Error('Studio has no window open to ask the user in. Ask them to open it.');
+    const buttons = choices.includes('Cancel') ? choices : [...choices, 'Cancel'];
+    const no = buttons.indexOf('Cancel');
+    // The author is likely in the agent's own window: Studio asks for attention, and never takes focus.
+    if (!automated && !win.isFocused()) {
+      app.dock?.bounce('critical');
+      if (process.platform !== 'darwin') win.flashFrame(true);
+    }
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'question',
+      message: oneLine(question),
+      detail: [detail && inBrief(detail), 'An AI agent connected to SiteOrigin Studio asked for this.'].filter(Boolean).join('\n\n'),
+      buttons,
+      cancelId: no,
+      defaultId: no,
+      noLink: true,
+      signal
+    });
+    return response === no ? null : buttons[response];
   },
   request: handle.invoke,
   files: {
