@@ -627,11 +627,9 @@ export async function placeNew(tmp: string, dest: string): Promise<void> {
     await fs.link(tmp, dest);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw e;
-    // A drive with no second names for a file (FAT, exFAT, some shares): copied, which is refused over a file as well.
-    await fs.copyFile(tmp, dest, constants.COPYFILE_EXCL).catch(async (failed: NodeJS.ErrnoException) => {
-      if (failed.code !== 'EEXIST') await fs.rm(dest, { force: true }).catch(() => undefined);
-      throw failed;
-    });
+    // FAT, exFAT and some shares have no hard links. A failed exclusive copy doesn't establish ownership
+    // of anything at dest. Another writer may already have placed a file there, even after an I/O error.
+    await fs.copyFile(tmp, dest, constants.COPYFILE_EXCL);
   }
   await fs.rm(tmp, { force: true });
 }
