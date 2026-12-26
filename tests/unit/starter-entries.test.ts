@@ -51,7 +51,7 @@ describe('the starter’s entries with a page of their own', () => {
     const kitchen = found.find((d) => d.sample!.words === KITCHEN)!;
     expect(kitchen).toMatchObject({ severity: 'warning', owner: { kind: 'entry', id: post(s, KITCHEN).id }, sample: { what: 'Post' } });
     expect(kitchen.message).toBe(
-      `Journal: “${KITCHEN}” is still a sample post from the starter. Write your own, delete it or move it to drafts, or keep it as it is.`
+      `Journal: “${KITCHEN}” is still a sample post from the theme. Write your own, delete it or move it to drafts, or keep it as it is.`
     );
     expect(samplePlace(kitchen)).toEqual({ kind: 'entry', collectionId: 'journal', entryId: kitchen.owner!.id });
     expect(destinationForDiagnostic(s, kitchen)).toEqual({
@@ -248,7 +248,7 @@ describe('the starter’s entries with no page of their own', () => {
     expect(named(s).sort()).toEqual(['Harbour Trust', 'Saltmarsh Press']);
     const found = entries(s).find((d) => d.sample!.words === 'Saltmarsh Press')!;
     expect(found.message).toBe(
-      'Selected work: “Saltmarsh Press” is still a sample project from the starter, and the website includes its files though it has no page of its own. Write your own, delete it or move it to drafts, or keep it as it is.'
+      'Selected work: “Saltmarsh Press” is still a sample project from the theme, and the website includes its files though it has no page of its own. Write your own, delete it or move it to drafts, or keep it as it is.'
     );
     const draft = run(s, { type: 'entry.update', collectionId: 'projects', entryId: 'en_saltmarsh1', draft: true });
     expect(publishedGalleryFiles(draft).size).toBe(2);
@@ -353,7 +353,7 @@ describe('an entry written over in part (#6931)', () => {
     const [found, ...more] = offered(write(s, OURS));
     expect(more).toEqual([]);
     expect(found.message).toBe(
-      'Offers: “Tune-ups” still has the starter’s sample content in Scope, What you receive, Example: its picture, Example: whose it is, Questions, Timescale and Year. Replace that with your own, or keep it as it is.'
+      'Offers: “Tune-ups” still has the theme’s sample content in Scope, What you receive, Example: its picture, Example: whose it is, Questions, Timescale and Year. Replace that with your own, or keep it as it is.'
     );
     expect(found.sample).toMatchObject({ what: 'Offer', words: 'Tune-ups' });
   });
@@ -647,7 +647,7 @@ describe('an entry written over in part (#6931)', () => {
     const renamed = run(shown, { ...at, title: 'Ours' });
     expect(entries(renamed).find((d) => d.sample!.words === 'Ours')).toMatchObject({
       message:
-        'Selected work: “Ours” still has the starter’s sample content in Works, and the website includes its files though it has no page of its own. Replace that with your own, or keep it as it is.',
+        'Selected work: “Ours” still has the theme’s sample content in Works, and the website includes its files though it has no page of its own. Replace that with your own, or keep it as it is.',
       sample: { fields: [{ label: 'Works', at: { value: 'works', row: { id: 'i_1', cell: 'picture' }, control: 'replace' } }] }
     });
     const ours = [{ id: 'i_1', picture: { assetId: 'a_two', alt: 'Mine' }, caption: 'Two posters for a printer by the sea wall' }];

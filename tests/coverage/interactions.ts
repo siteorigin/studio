@@ -4273,7 +4273,7 @@ export const INTERACTIONS: Interaction[] = [
       {
         test: 'tests/e2e/starter-content.mjs',
         kind: 'e2e',
-        step: 'Replace everywhere changes the email in all five places, and the number as written and as dialled'
+        step: 'Replace… changes the email in all five places, and the number as written and as dialled'
       },
       { test: 'tests/e2e/starter-content.mjs', kind: 'e2e', step: 'the exported Contact page sends enquiries to the new details' },
       {
@@ -5555,11 +5555,11 @@ export const INTERACTIONS: Interaction[] = [
   {
     id: 'export.samples',
     area: 'export',
-    intent: 'Make sure no sample text or contact details from the starter go live',
+    intent: 'Make sure no sample text or contact details from the theme go live',
     start: 'Business site with the starter’s contact details, the Export dialog open',
-    routes: ['dialog:Export › Show where', 'dialog:Export › Keep it', 'dialog:Export › Replace everywhere'],
+    routes: ['dialog:Export › Replace…', 'dialog:Export › Keep', 'dialog:Export › Add your own in Site settings'],
     outcome:
-      'The export dialog reviews the sample details without stopping the export; Show where opens each field; a kept detail is set aside and can be reviewed again; the exported Blank site has no editing directions or sample details',
+      'The export dialog reviews the sample details without stopping the export; Replace… lists every place in Find and Replace, each opening its field; a kept detail is set aside and can be reviewed again; the exported Blank site has no editing directions or sample details',
     scenario: 'Business and Blank starters · none',
     proof: [
       {
@@ -5570,7 +5570,7 @@ export const INTERACTIONS: Interaction[] = [
       {
         test: 'tests/e2e/starter-content.mjs',
         kind: 'e2e',
-        step: 'Its places list each page and part, then the fields there, and Open goes to that field in the inspector'
+        step: 'Replace… lists every place in Find and Replace, page by page, and Open goes to that field in the inspector (#7065)'
       },
       { test: 'tests/e2e/starter-content.mjs', kind: 'e2e', step: 'a kept detail can be put back under review, and kept again' },
       { test: 'tests/e2e/starter-content.mjs', kind: 'e2e', step: 'the exported Blank website has no editing directions or sample details' }

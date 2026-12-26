@@ -63,8 +63,8 @@ export function visitorsWouldSee(review: readonly Diagnostic[], samples: number)
   const emptyHome = review.some((d) => d.code === 'PAGE_EMPTY');
   const placeholders = samples > 0 || review.some((d) => d.code !== 'PAGE_EMPTY');
   if (placeholders && emptyHome)
-    return 'Your home page is still empty, and the website would still include some of the starter’s placeholders.';
-  if (placeholders) return 'The website would still include some of the starter’s placeholders.';
+    return 'Your home page is still empty, and the website would still include some of the theme’s placeholders.';
+  if (placeholders) return 'The website would still include some of the theme’s placeholders.';
   return emptyHome ? 'Your home page is still empty.' : '';
 }
 

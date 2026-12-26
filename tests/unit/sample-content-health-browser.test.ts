@@ -45,6 +45,7 @@ const ENTRY = [
   'window.__opened = () => ((s) => [s.post, s.postReveal?.text?.words, s.sampleReview?.at?.area])(useStore.getState());',
   'window.__where = () => [useStore.getState().modal, useStore.getState().leftTab];',
   'window.__review = () => useStore.getState().sampleReview;',
+  'window.__resume = () => useStore.getState().healthResume;',
   // Project health closed and opened again at its sample content.
   "window.__reopen = () => { visit++; flushSync(() => useStore.setState({ modal: { kind: 'health', section: 'samples' } })); };"
 ].join('\n');
@@ -256,7 +257,7 @@ describe.skipIf(!browserInstalled)('sample content in Project health (#1640)', {
     const samples = validateState(project).filter((d) => d.code === 'SAMPLE_STARTER_ENTRY');
     await open(false, { project, diagnostics: [...contacts, ...samples] });
     const item = row('Our first job');
-    expect(await item.locator('.sample-fields').textContent()).toBe('. Still from the starter: Excerpt, Featured image and Text');
+    expect(await item.locator('.sample-fields').textContent()).toBe('. Still from the theme: Excerpt, Featured image and Text');
     expect(await item.locator('.sample-fields button').allTextContents()).toEqual(['Excerpt', 'Featured image', 'Text']);
     if (process.env.SHOT) await panel().screenshot({ path: process.env.SHOT });
     await item.getByRole('button', { name: 'Keep as is, Post “Our first job”' }).click();
@@ -325,12 +326,12 @@ describe.skipIf(!browserInstalled)('sample content in Project health (#1640)', {
       await toggle('Home page').click();
       const home = place(`page:${project.site.homePageId}`);
       expect(await home.locator('.sample-retire-note').textContent()).toBe(
-        'Every section on this page and its search settings are still as the starter made them, so the whole page is sample content. '
+        'Every section on this page and its search settings are still as the theme made them, so the whole page is sample content. '
       );
       expect(await home.locator('.sample-retire-act').count()).toBe(0);
       await toggle('Contact page').click();
       expect(await place(`page:${contact}`).locator('.sample-retire-note').textContent()).toBe(
-        'Every section on this page and its search settings are still as the starter made them, so the whole page is sample content. Taking a page out of the menu leaves it on the website.'
+        'Every section on this page and its search settings are still as the theme made them, so the whole page is sample content. Taking a page out of the menu leaves it on the website.'
       );
       // Up and Down go from the place to its actions and on to its items.
       await toggle('Contact page').focus();
@@ -579,19 +580,38 @@ describe.skipIf(!browserInstalled)('sample content in Project health (#1640)', {
     await expect.poll(() => receipt().textContent()).toMatch(/^Kept “Two hours in your home.*” and 3 other details as they are\./);
   });
 
-  it('offers Site details for each contact detail the publisher has none of, and not once it has its own (#4114)', async () => {
+  it('offers each contact detail’s choices on its row, and the first the publisher has none of over them all (#4114, #7065)', async () => {
     await open();
     const buttons = async () => Promise.all((await review().all()).map((r) => actions(r).allTextContents()));
-    const choices = ['Go to Site details', 'Replace everywhere…', 'Keep it'];
+    const choices = ['Replace…', 'Keep'];
+    const own = page.locator('[data-group="review"]').getByRole('button', { name: 'Add your own in Site settings' });
     expect(await buttons()).toEqual([choices, choices, choices]);
-    // The publisher gives an email of its own while the pages still show the sample: that row is as before.
+    // Named with the detail, since every row's choices read alike.
+    expect(await review().first().getByRole('button', { name: 'Replace hello@example.com…', exact: true }).count()).toBe(1);
+    expect(await review().first().getByRole('button', { name: 'Keep hello@example.com', exact: true }).count()).toBe(1);
+    expect(await page.evaluate('document.querySelector(\'[data-group="review"]\').textContent')).toContain('came with your theme');
+    // One way for the group, at the first empty field: the email's while the publisher has none.
+    expect(await own.count()).toBe(1);
+    // The publisher gives an email of its own while the pages still show the sample: the telephone is the first empty now.
     await page.evaluate(
       `window.__project = { ...window.__project, site: { ...window.__project.site, identity: { email: 'studio@example.org' } } }`
     );
     await page.evaluate(`window.__send(${json(found)})`);
-    await expect.poll(buttons).toEqual([['Replace everywhere…', 'Keep it'], choices, choices]);
-    await review().nth(1).getByRole('button', { name: 'Go to Site details' }).click();
+    await expect.poll(buttons).toEqual([choices, choices, choices]);
+    // The fields it can land on, as Site settings draws them once it shows.
+    await page.evaluate(
+      `document.body.insertAdjacentHTML('beforeend', '<div class="site-settings-view">' + ['email', 'telephone', 'address'].map((f) => '<input id="site-identity-' + f + '">').join('') + '</div>')`
+    );
+    await own.click();
     expect(await page.evaluate('window.__where()')).toEqual([null, 'site']);
+    await expect.poll(() => page.evaluate('document.activeElement?.id')).toBe('site-identity-telephone');
+    // Its row is where the author was: reopened, the dialog can carry on there.
+    await page.evaluate('window.__reopen()');
+    expect(await page.evaluate('window.__resume()')).toMatchObject({
+      group: 'review',
+      index: 1,
+      text: expect.stringContaining('+1 555 0134')
+    });
   });
 
   it('opens a large file’s asset from its warning (#2173)', async () => {
@@ -937,6 +957,13 @@ describe.skipIf(!browserInstalled)('sample content in Project health (#1640)', {
 
   it('offers no keeping in a project open read-only', async () => {
     await open(true);
+    // A contact detail is only found on the pages there: neither replaced nor kept (#7065).
+    expect(await Promise.all((await review().all()).map((r) => actions(r).allTextContents()))).toEqual([
+      ['Find on pages…'],
+      ['Find on pages…'],
+      ['Find on pages…']
+    ]);
+    expect(await review().first().getByRole('button', { name: 'Find on pages…, hello@example.com', exact: true }).count()).toBe(1);
     await toggle('Home page').click();
     await expect.poll(() => items().count()).toBeGreaterThan(0);
     expect(await panel().locator('.sample-keep').count()).toBe(0);
@@ -952,7 +979,7 @@ describe.skipIf(!browserInstalled)('sample content in Project health (#1640)', {
         .filter({ has: page.locator('.sample-area-toggle', { hasText: 'Home page' }) })
         .locator('.sample-retire-note')
         .textContent()
-    ).toBe('Every section on this page and its search settings are still as the starter made them, so the whole page is sample content. ');
+    ).toBe('Every section on this page and its search settings are still as the theme made them, so the whole page is sample content. ');
   });
 
   it('keeps what a large site’s findings draw bounded, the rest a Show more away (#5315)', async () => {

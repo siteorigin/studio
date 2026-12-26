@@ -356,68 +356,6 @@
   .export-review-actions .btn-ghost {
     margin-inline-end: -6px;
   }
-  /* A sample detail's row carries up to four actions: beside them, the detail and where it is would wrap to three lines
-     in Publish's width. The detail and its place take the full line, its actions follow under it, apart by 6px. */
-  .export-samples-list .export-review-row {
-    flex-direction: column;
-    gap: 6px;
-  }
-  .export-samples-list .export-review-what {
-    padding-top: 0;
-  }
-  .export-samples-list .export-review-actions {
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .export-samples-list .export-review-actions .btn-ghost {
-    margin-inline-end: 0;
-  }
-  /* Quieter than the export itself: an outline without the lift, still a full 26px target. */
-  .export-review-actions .btn:not(.btn-ghost) {
-    background: transparent;
-    border-color: var(--border-control);
-    box-shadow: none;
-  }
-  .export-review-actions .btn:not(.btn-ghost):hover:not(:disabled) {
-    background: var(--hover);
-    border-color: var(--border-control);
-  }
-  /* Under the row, its mark on the row's text edge; the places it opens hang from the mark's centre. */
-  .export-where-toggle {
-    display: flex;
-    align-items: center;
-    width: fit-content;
-    min-height: 24px;
-    margin-top: 4px;
-    color: var(--text-2);
-  }
-  .export-where-toggle[aria-expanded='true'] {
-    color: var(--text);
-  }
-  .export-samples-places {
-    list-style: none;
-    margin-block: 4px 0;
-    margin-inline: 6px 0;
-    padding-block: 0;
-    padding-inline: 12px 0;
-    display: flex;
-    flex-direction: column;
-    border-inline-start: 2px solid var(--border);
-    font-size: 12.5px;
-  }
-  .export-samples-places[hidden] {
-    display: none;
-  }
-  .export-samples-places li {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    overflow-wrap: anywhere;
-    color: var(--text-2);
-  }
-  .export-samples-places li {
-    min-height: 26px;
-  }
   .export-samples-kept {
     display: flex;
     align-items: flex-start;
@@ -466,23 +404,6 @@
     align-items: center;
     gap: 1px;
     min-height: 24px;
-    color: var(--text);
-  }
-  .export-health-go svg {
-    color: var(--text-2);
-  }
-  /* The project's own problems and warnings lead the line with a warning's mark, as the folded card does (#4050). */
-  .export-health > span:has(> .export-health-mark) {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-  }
-  .export-health-mark {
-    flex: none;
-    width: 14px;
-    height: 14px;
-    margin-top: 2px;
-    color: var(--amber);
   }
   .export-samples-kept > svg {
     width: 14px;
@@ -1642,8 +1563,7 @@
   }
 
   /* An export note's way to fix what it names, and what it says once that was fixed after the export (issue 17). */
-  /* The way out to the fix, drawn as the dialog's other ways out are (Review in Project health): full ink, underlined,
-     with a trailing chevron, never a second accent beside the export's own action. */
+  /* The way out to the fix, drawn as the dialog's other ways out are: the app's link, with a trailing chevron. */
   .export-note-go {
     display: inline;
     min-height: 0;
@@ -1651,14 +1571,12 @@
     text-indent: 0;
     font: inherit;
     font-weight: 500;
-    color: var(--text);
   }
   .export-note-go svg {
     width: 13px;
     height: 13px;
     margin-inline-start: 1px;
     vertical-align: -2px;
-    color: var(--text-2);
   }
   .export-note-go:disabled,
   .export-note-go:disabled svg {
@@ -1889,26 +1807,41 @@
     box-shadow: none;
     overflow: visible;
   }
-  .export-review.is-flat .export-review-head {
+  /* Every section's one heading line (#7065): its title and count, and its way on at the row's end, under it when the
+     dialog is narrow. */
+  .export-section-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 12px;
+    padding-bottom: 6px;
+  }
+  .export-section-title:has(+ .export-review-lede) {
+    padding-bottom: 2px;
+  }
+  .export-section-title > .link-btn {
+    flex: none;
+    min-height: 24px;
+    font-size: 12.5px;
+  }
+  .export-section-title > .export-review-head {
+    flex: 1 1 auto;
+    min-width: 0;
     align-items: center;
     gap: 6px;
     margin: 0;
-    padding: 0 0 6px;
+    padding: 0;
     background: none;
     font-size: 12.5px;
     font-weight: 600;
     color: var(--text);
   }
-  .export-review.is-flat .export-review-head > svg {
+  .export-section-title > .export-review-head > svg {
     width: 13px;
     height: 13px;
     margin-top: 0;
   }
-  /* A note that is the author's call, as the summary counts it: its heading without the warning's mark. */
-  .export-review.is-flat.is-quiet .export-review-head > svg {
-    display: none;
-  }
-  .export-review.is-flat .export-review-head > .grow {
+  .export-section-title > .export-review-head > .grow {
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -2019,16 +1952,13 @@
     color: var(--text-2);
   }
   .export-review.is-flat .export-samples-list {
-    margin-top: 0;
+    margin-top: 6px;
     padding: 0;
     border-inline-start: 0;
   }
   .export-review.is-flat .export-samples-list > li {
     padding: 8px 0;
     border-top: 1px solid var(--border);
-  }
-  .export-review.is-flat .export-samples-list > li:first-child {
-    border-top: 0;
   }
   .export-review.is-flat .export-samples-list > li:last-child {
     padding-bottom: 0;
@@ -2041,92 +1971,28 @@
     gap: 6px 12px;
   }
   .export-review.is-flat .export-samples-list .export-review-what {
+    display: flex;
     flex: 1 1 180px;
     margin: 0;
     padding: 0;
     color: var(--text);
   }
   .export-sample-kind {
-    display: inline-block;
-    min-width: 60px;
+    flex: none;
+    width: 60px;
     color: var(--text-2);
+  }
+  .export-sample-value {
+    min-width: 0;
+  }
+  .export-sample-value > .export-review-where {
+    display: inline-block;
+    margin-inline-start: 4px;
   }
   .export-review.is-flat .export-samples-list .export-review-actions {
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  /* Where a sample detail is: its pages and parts to choose from, as Find and replace counts them, then the chosen
-     one's fields, each opening in the inspector. */
-  .export-samples-places {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin-block: 6px 0;
-    margin-inline: 6px 0;
-    padding-inline: 12px 0;
-    border-inline-start: 2px solid var(--border);
-    font-size: 12.5px;
-  }
-  .export-samples-places[hidden] {
-    display: none;
-  }
-  .export-samples-places ul {
-    display: flex;
-    flex-direction: column;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .export-samples-places li {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 26px;
-    overflow-wrap: anywhere;
-    color: var(--text-2);
-  }
-  .export-place-picker {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .export-place-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
     max-width: 100%;
-    height: 26px;
-    padding-inline: 8px 9px;
-    border: 1px solid var(--border-control);
-    border-radius: var(--r-sm);
-    background: transparent;
-    color: var(--text-2);
-    font: inherit;
-    font-size: 12px;
-    font-weight: 500;
-  }
-  .export-place-chip:hover:not(:disabled) {
-    color: var(--text);
-    background: var(--hover);
-  }
-  /* The chosen one: not by colour alone, an accent rule along its foot as well as its fill. */
-  .export-place-chip[aria-pressed='true'] {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-    box-shadow: inset 0 -2px 0 var(--accent);
-    color: var(--text);
-  }
-  .export-place-name {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .export-place-count {
-    flex: none;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    color: var(--text);
+    flex-wrap: wrap;
+    gap: 6px;
   }
   /* With nothing visitors would meet, the summary says only what is optional, in the quieter ink throughout. */
   .publish-checks.is-quiet .publish-checks-lead {
@@ -2137,13 +2003,6 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-  }
-  /* Its heading as strong as the sections' above it, so what it holds reads as under it. */
-  .publish-checks .publish-checks-optional h3 {
-    margin: 0;
-    font-size: 12.5px;
-    font-weight: 600;
-    color: var(--text);
   }
   /* A note under it is quieter than it: a lighter heading, its words in the quieter ink. */
   .export-review.is-flat.is-quiet .export-review-head {
@@ -2206,10 +2065,6 @@
     gap: 6px;
     padding-inline: 0;
   }
-  .publish-checks-body .export-health > span:has(> .export-health-mark) {
-    gap: 6px;
-  }
-  .publish-checks-body .export-health-mark,
   .publish-checks-body .export-samples-kept > svg {
     width: 13px;
     height: 13px;
@@ -2234,10 +2089,10 @@
     text-wrap: pretty;
   }
   /* A section heading leads straight into its rows as closely as into a lede. */
-  .export-review.is-flat .export-review-head:has(+ .export-review-list) {
+  .export-review.is-flat .export-section-head:has(+ .export-review-list) > .export-section-title:last-child {
     padding-bottom: 2px;
   }
-  .export-review.is-flat .export-review-head + .export-review-list > li:first-child {
+  .export-review.is-flat .export-section-head + .export-review-list > li:first-child {
     padding-top: 0;
   }
   /* Under Optional, the counted lines are as quiet as the notes above them. */

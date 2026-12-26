@@ -1361,7 +1361,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     const counted = page.getByTestId('export-health-due');
     expect(await counted.count()).toBe(0);
     await send([...found, { ...found[0], owner: { kind: 'page', id: 'pg_draft' } }]);
-    await expect.poll(() => counted.innerText()).toMatch(/^1 warning in Project health\.\s*Review warnings$/);
+    await expect.poll(() => counted.innerText()).toMatch(/^Warnings\s*,\s*1\s*Review warnings\s*1 warning in Project health\.$/);
     // Asked for from the toolbar with the fold put away, the fold opens at its action.
     const toggle = page.getByTestId('publish-checks').locator('.publish-checks-toggle');
     await toggle.click();
@@ -1524,7 +1524,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     expect(await page.locator('#publish-checks-line').innerText()).toMatch(/\b2 failed source syncs\b/);
     await openChecks(page);
     const box = page.getByTestId('export-source-sync-review');
-    expect(await box.locator('.export-review-head').innerText()).toBe('Sources’ last syncs failed');
+    expect(await box.locator('.export-review-head').innerText()).toMatch(/^Sources’ last syncs failed\s*,\s*2$/);
     expect(await box.getByTestId('export-source-sync-note').locator('.export-review-what').allInnerTexts()).toEqual([
       expect.stringMatching(
         /^Catalog: the last sync from Stock API failed on .+\. The source could not be reached, or did not send its records\. Exported project files keep the entries from an earlier sync\. The website shows the holding page alone while it is on\.$/
@@ -1907,7 +1907,9 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     expect(await page.evaluate<number>(`document.querySelector('.modal-body').scrollTop`)).toBe(0);
     expect(await inReach()).toEqual([true, true]);
     const box = page.getByTestId('export-visitor-review');
-    expect(await page.locator('.export-review:not([data-testid="export-public-url-review"])').count()).toBe(1);
+    // Its contact details, then its sample content where it has some; the rest is under Optional.
+    expect(await box.locator('.export-review').first().getAttribute('data-testid')).toBe('export-sample-contacts');
+    expect(await page.locator('.publish-checks-optional .export-review:not([data-testid="export-public-url-review"])').count()).toBe(0);
     expect(await page.locator('.modal').innerText()).not.toMatch(/won’t stop the export/);
     // The sample details are one line with one action, Website checks folded (#2736); their own choices wait
     // behind it.
@@ -1919,42 +1921,213 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     expect(await review.getAttribute('aria-expanded')).toBe('false');
     expect(await review.locator(':scope > .disclosure-mark').count()).toBe(1);
     const samples = box.getByTestId('export-sample-contacts');
-    expect(await samples.getByRole('button', { name: 'Keep it' }).count()).toBe(0);
+    expect(await samples.getByRole('button', { name: /^Keep / }).count()).toBe(0);
     await review.click();
-    expect(await samples.locator('.export-review-head').innerText()).toMatch(/^Sample contact details/);
-    expect(await samples.locator('.export-samples-list').innerText()).toContain('hello@example.com');
-    expect(await samples.getByRole('button', { name: 'Keep it' }).count()).toBeGreaterThan(1);
-    expect(await samples.getByRole('button', { name: 'Replace everywhere…' }).count()).toBe(
-      await samples.getByRole('button', { name: 'Keep it' }).count()
+    expect(await samples.locator('.export-review-head').innerText()).toMatch(/^Sample contact details\s*,\s*3$/);
+    expect(await samples.locator('.export-review-lede').innerText()).toBe(
+      'These came with your theme, so visitors who use them reach no one.'
     );
+    expect(await samples.locator('.export-samples-list').innerText()).toContain('hello@example.com');
+    expect(await samples.getByRole('button', { name: /^Keep / }).count()).toBe(3);
+    expect(await samples.getByRole('button', { name: /^Replace .+…$/ }).count()).toBe(3);
     // The lead names only what is still under review (#6858).
-    await samples.getByTestId('export-sample-email').getByRole('button', { name: 'Keep it' }).click();
-    await samples.getByTestId('export-sample-phone').getByRole('button', { name: 'Keep it' }).click();
+    await samples.getByTestId('export-sample-email').getByRole('button', { name: 'Keep hello@example.com', exact: true }).click();
+    await samples.getByTestId('export-sample-phone').getByRole('button', { name: 'Keep +1 555 0134', exact: true }).click();
     await expect
       .poll(() => checks.locator('#publish-checks-line .publish-checks-lead').innerText())
       .toBe('Your website still includes a sample street address.');
     // Search and sharing are counted, and fixed in Project health.
     const health = page.getByTestId('export-health-summary');
-    expect(await health.innerText()).toMatch(/^\d+ search and sharing suggestions?( and \d+ more notes?)?\.\s*Review in Project health$/);
+    expect(await health.innerText()).toMatch(/^\d+ search and sharing suggestions?( and \d+ more notes?)?\.$/);
     expect(await page.getByRole('button', { name: /^Go to (Published by|sharing image)/ }).count()).toBe(0);
-    await health.getByRole('button', { name: 'Review in Project health' }).click();
+    await page.getByTestId('publish-checks-optional-list').getByRole('button', { name: 'Review in Project health' }).click();
     await expect.poll(() => page.evaluate(`window.__modal`)).toEqual({ kind: 'health', section: 'seo' });
   });
 
-  it('offers Site details for each sample contact detail the publisher has none of (#4114)', async () => {
+  it('gives each sample contact detail one row, and the first the publisher has none of one way over them all (#4114, #7065)', async () => {
     const state = createStarterState('business', 'Test Studio', false);
+    await open(1480, 920, { quiet: true, state });
+    await openChecks(page);
+    // Asked of the page shown: each opening is a page of its own.
+    const samples = () => page.getByTestId('export-sample-contacts');
+    const row = (kind: string) => page.getByTestId(`export-sample-${kind}`);
+    const choices = (kind: string) => row(kind).locator('.export-review-actions button').allInnerTexts();
+    const own = () => samples().getByRole('button', { name: 'Add your own in Site settings' });
+    for (const kind of ['email', 'phone', 'address']) expect(await choices(kind)).toEqual(['Replace…', 'Keep']);
+    expect((await row('email').locator('.export-review-what').innerText()).replace(/\s+/g, ' ')).toBe('Email hello@example.com 5 places');
+    // One line each at the dialog's width: the detail, where it is and its choices share it.
+    const lines = () =>
+      page.evaluate<number[]>(
+        `[...document.querySelectorAll('.export-samples-list > li .export-review-row')].map((r) => { const [what, act] = [...r.children].map((c) => c.getBoundingClientRect()); return Math.abs(what.top + what.height / 2 - act.top - act.height / 2) < 4 && what.height < 24 ? 1 : 2; })`
+      );
+    expect(await lines()).toEqual([1, 1, 1]);
+    expect(await own().count()).toBe(1);
+    // Nothing folds under a row: Find and Replace lists every place.
+    expect(await samples().locator('[aria-expanded]').count()).toBe(0);
+    await row('phone').getByRole('button', { name: 'Replace +1 555 0134…', exact: true }).click();
+    await expect
+      .poll(() => page.evaluate('window.__modal'))
+      .toEqual({ kind: 'find', query: '+1 555 0134', sample: 'phone', replace: true, back: 'files' });
+
+    // A publisher with an email of its own: the telephone is the first empty field, and its input takes focus.
     state.site.identity = { email: 'studio@example.org' };
     await open(1480, 920, { quiet: true, state });
     await openChecks(page);
-    const choices = (kind: string) => page.getByTestId(`export-sample-${kind}`).locator('.export-review-actions button').allInnerTexts();
-    // The publisher's own email leaves its row as before; the empty telephone and address lead to Site details too,
-    // after Replace everywhere… (#5946).
-    expect(await choices('email')).toEqual(['Replace everywhere…', 'Keep it']);
-    expect(await choices('phone')).toEqual(['Replace everywhere…', 'Go to Site details', 'Keep it']);
-    expect(await choices('address')).toEqual(['Replace everywhere…', 'Go to Site details', 'Keep it']);
-    await page.getByTestId('export-sample-phone').getByRole('button', { name: 'Go to Site details' }).click();
+    await page.evaluate(
+      `document.body.insertAdjacentHTML('beforeend', '<div class="site-settings-view">' + ['email', 'telephone', 'address'].map((f) => '<input id="site-identity-' + f + '">').join('') + '</div>')`
+    );
+    await own().click();
     await expect.poll(() => page.evaluate('[window.__modal, window.__store.getState().leftTab]')).toEqual([null, 'site']);
     expect(await page.evaluate('window.__store.getState().siteSettingsGroup')).toBe('details');
+    await expect.poll(() => page.evaluate('document.activeElement?.id')).toBe('site-identity-telephone');
+
+    // Every field filled: no way there is offered, though the pages still show the samples.
+    state.site.identity = { email: 'studio@example.org', telephone: '+27 21 555 0199', address: '4 Bree Street, Cape Town' };
+    await open(1480, 920, { quiet: true, state });
+    await openChecks(page);
+    expect(await row('email').count()).toBe(1);
+    expect(await own().count()).toBe(0);
+  });
+
+  it('counts only the places on pages of a detail Published by holds too, and changes it there (#7065)', async () => {
+    const state = createStarterState('business', 'Test Studio', false);
+    state.site.identity = { email: 'hello@example.com' };
+    await open(1480, 920, { quiet: true, state });
+    await openChecks(page);
+    const email = page.getByTestId('export-sample-email');
+    expect(await email.locator('.export-review-actions button').allInnerTexts()).toEqual([
+      'Replace on pages…',
+      'Go to Published by',
+      'Keep'
+    ]);
+    expect((await email.locator('.export-review-what').innerText()).replace(/\s+/g, ' ')).toBe('Email hello@example.com 5 places');
+    await email.getByRole('button', { name: 'Replace on pages…, hello@example.com', exact: true }).click();
+    await expect
+      .poll(() => page.evaluate('window.__modal'))
+      .toEqual({ kind: 'find', query: 'hello@example.com', sample: 'email', replace: true, back: 'files' });
+
+    // Held by Published by alone: nothing on pages to replace, and its own button goes there.
+    const only = JSON.parse(JSON.stringify(state).replaceAll('hello@example.com', 'studio@example.org')) as ProjectState;
+    only.site.identity = { email: 'hello@example.com' };
+    await open(1480, 920, { quiet: true, state: only });
+    await openChecks(page);
+    const held = page.getByTestId('export-sample-email');
+    expect(await held.locator('.export-review-actions button').allInnerTexts()).toEqual(['Go to Published by', 'Keep']);
+    expect((await held.locator('.export-review-what').innerText()).replace(/\s+/g, ' ').trim()).toBe('Email hello@example.com');
+    await held.getByRole('button', { name: 'Go to Published by, hello@example.com', exact: true }).click();
+    await expect.poll(() => page.evaluate('[window.__modal, window.__store.getState().leftTab]')).toEqual([null, 'site']);
+  });
+
+  it('keeps all three choices of a detail inside the list at the narrowest width (#7065)', async () => {
+    const state = createStarterState('business', 'Test Studio', false);
+    state.site.identity = { email: 'hello@example.com' };
+    await open(320, 800, { quiet: true, state });
+    await openChecks(page);
+    const over = await page.evaluate<number>(
+      `(() => { const li = document.querySelector('[data-testid="export-sample-email"]'); return Math.max(...[...li.querySelectorAll('button')].map((b) => b.getBoundingClientRect().right)) - li.getBoundingClientRect().right; })()`
+    );
+    expect(over).toBeLessThanOrEqual(0.5);
+  });
+
+  type Edges = Record<'top' | 'bottom' | 'left' | 'right', number>;
+  it('wraps a sample detail’s choices under it, and breaks a long one, in a narrow window (#7065)', async () => {
+    const state = createStarterState('business', 'Test Studio', false);
+    const long = `${'reservations'.repeat(6)}@example.org`;
+    state.manifest.starterKit = { ...state.manifest.starterKit, contacts: [{ kind: 'email', value: long }] } as never;
+    const home = state.pages[state.site.homePageId];
+    const linked = Object.values(state.pages)
+      .flatMap((p) => Object.values(p.nodes))
+      .find((n) => JSON.stringify(n).includes('hello@example.com'))!;
+    expect(home).toBeTruthy();
+    Object.assign(linked, JSON.parse(JSON.stringify(linked).replaceAll('hello@example.com', long)));
+    await open(420, 800, { quiet: true, state });
+    await openChecks(page);
+    const row = page.locator('.export-samples-list > li').filter({ hasText: long });
+    await row.scrollIntoViewIfNeeded();
+    const box = await row.evaluate((li) => {
+      const at = (q: string) => {
+        const { top, bottom, left, right } = (li as unknown as { querySelector(q: string): { getBoundingClientRect(): Edges } })
+          .querySelector(q)
+          .getBoundingClientRect();
+        return { top, bottom, left, right };
+      };
+      const own = (li as unknown as { getBoundingClientRect(): Edges }).getBoundingClientRect();
+      return { what: at('.export-sample-value'), act: at('.export-review-actions'), right: own.right };
+    });
+    expect(box.act.top).toBeGreaterThanOrEqual(box.what.bottom);
+    // The words themselves break, not only the box they are in.
+    expect(
+      await row
+        .locator('.export-sample-value strong')
+        .evaluate((el) => (el as unknown as { getClientRects(): { length: number } }).getClientRects().length)
+    ).toBeGreaterThan(1);
+    expect(box.what.right).toBeLessThanOrEqual(box.right + 0.5);
+    expect(box.act.right).toBeLessThanOrEqual(box.right + 0.5);
+  });
+
+  it('gives each section of the opened list one heading line, counted, with its way on (#7065)', async () => {
+    const state = withPublicUrl(createStarterState('business', 'Test Studio', false));
+    await open(1480, 920, { quiet: true, state });
+    const found = [
+      {
+        severity: 'warning',
+        code: 'SAMPLE_STARTER_COPY',
+        message: 'Home: sample copy.',
+        owner: { kind: 'page', id: 'pg_home' },
+        nodeId: 'n_a'
+      },
+      {
+        severity: 'warning',
+        code: 'SAMPLE_STARTER_COPY',
+        message: 'Home: sample copy.',
+        owner: { kind: 'page', id: 'pg_home' },
+        nodeId: 'n_b'
+      },
+      { severity: 'info', code: 'IMAGE_ALT', message: 'An image has no description.' }
+    ];
+    await page.evaluate(
+      `window.__store.setState((s) => ({ modal: { kind: 'export', tab: 'publish' }, snapshot: { ...s.snapshot, diagnostics: ${JSON.stringify(found)} } }))`
+    );
+    await openChecks(page);
+    const heads = () =>
+      page.evaluate<Array<{ title: string; mark: boolean; link: string | null; line: string | null }>>(
+        `[...document.querySelectorAll('.publish-checks-body .export-section-head')].filter((h) => h.querySelector('h3')).map((h) => { const link = h.querySelector('.export-section-title > .link-btn'); return { title: h.querySelector('h3').textContent, mark: !!h.querySelector('h3 > svg'), link: link?.textContent ?? null, line: h.querySelector('.export-review-lede')?.textContent ?? null }; })`
+      );
+    await expect.poll(heads).toEqual([
+      {
+        title: 'Sample contact details, 3',
+        mark: true,
+        link: 'Add your own in Site settings',
+        line: 'These came with your theme, so visitors who use them reach no one.'
+      },
+      { title: 'Sample content, 2', mark: true, link: 'Review', line: 'Text and pictures from your theme, still on your pages.' },
+      { title: expect.stringMatching(/^Optional, \d+$/), mark: false, link: 'Review in Project health', line: expect.stringMatching(/\.$/) }
+    ]);
+    // Optional counts what its line does.
+    const [, , optional] = await heads();
+    const said = (optional.line!.match(/\d+/g) ?? []).reduce((n, d) => n + Number(d), 0);
+    expect(optional.title).toBe(`Optional, ${said}`);
+    // The way on sits on its title's line, at the list's far edge.
+    expect(
+      await page.evaluate(
+        `[...document.querySelectorAll('.publish-checks-body .export-section-title')].filter((t) => t.querySelector('.link-btn')).map((t) => { const [h, a, own] = [t.querySelector('h3'), t.querySelector('.link-btn'), t].map((e) => e.getBoundingClientRect()); return Math.abs(h.top + h.height / 2 - a.top - a.height / 2) < 4 && Math.abs(own.right - a.right) < 1; })`
+      )
+    ).toEqual([true, true, true]);
+    // And the files' own note beside them: a Public URL not set counts as one more.
+    const noUrl = createStarterState('business', 'Test Studio', false);
+    await open(1480, 920, { quiet: true, state: noUrl });
+    await openChecks(page);
+    const bare = Number((await heads()).find((h) => h.title.startsWith('Optional'))!.title.match(/\d+/)![0]);
+    await open(1480, 920, { quiet: true, state: withPublicUrl(noUrl) });
+    await openChecks(page);
+    const set = Number((await heads()).find((h) => h.title.startsWith('Optional'))?.title.match(/\d+/)?.[0] ?? 0);
+    expect(bare).toBe(set + 1);
+    // Its links are the app's own link, in the accent's ink.
+    expect(
+      await page.evaluate(
+        `(() => { const a = document.createElement('span'); a.style.color = 'var(--accent-text)'; document.querySelector('.modal').append(a); const want = getComputedStyle(a).color; a.remove(); return [...document.querySelectorAll('.export-section-title > .link-btn')].every((l) => getComputedStyle(l).color === want); })()`
+      )
+    ).toBe(true);
   });
 
   it('leads Website checks with Project health’s warnings, as warnings, and opens Project health at them (#4050)', async () => {
@@ -1996,11 +2169,13 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     await openChecks(page);
     const due = page.getByTestId('export-health-due');
     const health = page.getByTestId('export-health-summary');
-    expect(await due.innerText()).toMatch(/^3 warnings in Project health\.\s*Review warnings$/);
-    expect(await due.locator('.export-health-mark.lucide-triangle-alert').count()).toBe(1);
-    expect(await ink('.export-health-mark')).toBe(await amber());
-    expect(await health.innerText()).toMatch(/^1 note\.\s*Review in Project health$/);
-    expect(await health.locator('.export-health-mark').count()).toBe(0);
+    expect(await due.innerText()).toMatch(/^Warnings\s*,\s*3\s*Review warnings\s*3 warnings in Project health\.$/);
+    expect(await due.locator('.export-review-head > .lucide-triangle-alert').count()).toBe(1);
+    expect(await ink('[data-testid="export-health-due"] .export-review-head > svg')).toBe(await amber());
+    expect(await health.innerText()).toBe('1 note.');
+    const optional = checks.getByTestId('publish-checks-optional-list');
+    expect(await optional.locator('#publish-checks-optional-title').innerText()).toMatch(/^Optional\s*,\s*1$/);
+    expect(await optional.locator('.lucide-triangle-alert').count()).toBe(0);
     await due.getByRole('button', { name: 'Review warnings' }).click();
     await expect.poll(() => page.evaluate(`window.__modal`)).toEqual({ kind: 'health', section: 'warnings' });
     // Sample copy stays in the visitor review, including when it's the only finding.
@@ -2009,24 +2184,28 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     expect(await mark.count()).toBe(0);
     expect(await checks.getByTestId('publish-checks-optional-list').count()).toBe(0);
     const samples = checks.locator('.export-visitors').getByTestId('export-sample-summary');
-    expect(await samples.innerText()).toMatch(/^1 sample item to replace or keep\.\s*Review sample content$/);
+    expect(await samples.innerText()).toMatch(
+      /^Sample content\s*,\s*1\s*Review\s*Text and pictures from your theme, still on your pages\.$/
+    );
     await samples.getByRole('button', { name: 'Review sample content' }).click();
     await expect.poll(() => page.evaluate('window.__modal')).toEqual({ kind: 'health', section: 'samples' });
     // Notes alone carry no mark, and open Project health at its summary, as before.
     await send(diagnostics.slice(3, 4));
     await expect.poll(() => due.count()).toBe(0);
-    await expect.poll(() => health.innerText()).toMatch(/^1 note\.\s*Review in Project health$/);
-    expect(await health.locator('.export-health-mark').count()).toBe(0);
+    await expect.poll(() => health.innerText()).toBe('1 note.');
+    expect(await page.getByTestId('publish-checks-optional-list').locator('.lucide-triangle-alert').count()).toBe(0);
     expect(await checks.getAttribute('class')).not.toContain('is-advisory');
     expect(await mark.count()).toBe(0);
-    await health.getByRole('button', { name: 'Review in Project health' }).click();
+    await page.getByTestId('publish-checks-optional-list').getByRole('button', { name: 'Review in Project health' }).click();
     await expect.poll(() => page.evaluate(`window.__modal`)).toEqual({ kind: 'health' });
     // A problem of the project's own (a link to a removed section) leads, in the status bar's words, and opens Project
     // health at its summary; after an export the result calls them problems and warnings, as the status bar and Project
     // health do.
     await send([...diagnostics, { severity: 'error', code: 'LINK_SECTION_MISSING', message: 'Home: a link goes to a removed section.' }]);
     await expect.poll(() => lead.innerText()).toBe('1 problem and 3 warnings in Project health.\nReview 1 sample item.');
-    expect(await due.innerText()).toMatch(/^1 problem and 3 warnings in Project health\.\s*Review problems$/);
+    expect(await due.innerText()).toMatch(
+      /^Problems and warnings\s*,\s*4\s*Review problems\s*1 problem and 3 warnings in Project health\.$/
+    );
     await due.getByRole('button', { name: 'Review problems' }).click();
     await expect.poll(() => page.evaluate(`window.__modal`)).toEqual({ kind: 'health' });
     await send([...diagnostics, { severity: 'error', code: 'LINK_SECTION_MISSING', message: 'Home: a link goes to a removed section.' }]);
@@ -2056,14 +2235,14 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     await openChecks(page);
     const health = page.getByTestId('export-health-summary');
     const due = page.getByTestId('export-health-due');
-    await expect.poll(() => health.innerText()).toMatch(/^1 note\.\s*Review in Project health$/);
-    expect(await health.locator('.export-health-mark').count()).toBe(0);
+    await expect.poll(() => health.innerText()).toBe('1 note.');
+    expect(await page.getByTestId('publish-checks-optional-list').locator('.lucide-triangle-alert').count()).toBe(0);
     expect(await due.count()).toBe(0);
     // Once the website has gone out, it is a warning again, as in the status bar: on the warnings' own line, with
     // their mark, and no longer counted as a note (#5946).
     await page.evaluate(`window.__store.setState((s) => ({ snapshot: { ...s.snapshot, unexported: null } }))`);
-    await expect.poll(() => due.innerText()).toMatch(/^1 warning in Project health\.\s*Review warnings$/);
-    expect(await due.locator('.export-health-mark').count()).toBe(1);
+    await expect.poll(() => due.innerText()).toMatch(/^Warnings\s*,\s*1\s*Review warnings\s*1 warning in Project health\.$/);
+    expect(await due.locator('.export-review-head > .lucide-triangle-alert').count()).toBe(1);
     expect(await health.count()).toBe(0);
     expect(errors).toEqual([]);
   });
@@ -2421,10 +2600,22 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
   it('moves focus to Stop keeping them once the last sample detail is kept (#1288)', async () => {
     await open(1100, 700);
     await openChecks(page);
-    for (let left = await page.getByRole('button', { name: 'Keep it' }).count(); left > 0; left--) {
-      await page.getByRole('button', { name: 'Keep it' }).first().focus();
-      await page.keyboard.press('Enter');
-      await expect.poll(() => page.getByRole('button', { name: 'Keep it' }).count()).toBe(left - 1);
+    const keeps = page.locator('.export-review-keep');
+    const onRow = () =>
+      page.evaluate<string | null>(`document.activeElement?.closest('.export-samples-list > li')?.getAttribute('data-testid') ?? null`);
+    await keeps.first().focus();
+    for (let left = await keeps.count(); left > 0; left--) {
+      // Held down, it keeps the one it was pressed on: focus moves to the next row, whose choices ignore the held key.
+      await page.keyboard.down('Enter');
+      await expect.poll(() => keeps.count()).toBe(left - 1);
+      if (left > 1) {
+        await expect.poll(onRow).toBe(await page.locator('.export-samples-list > li').first().getAttribute('data-testid'));
+        await page.keyboard.down('Enter');
+        expect(await keeps.count()).toBe(left - 1);
+        expect(await page.evaluate('window.__modal?.kind ?? null')).not.toBe('find');
+      }
+      await page.keyboard.up('Enter');
+      if (left > 1) await keeps.first().focus();
     }
     expect(await page.getByTestId('export-visitor-review').count()).toBe(0);
     await expect.poll(() => page.evaluate<string>(`document.activeElement?.textContent?.trim() ?? ''`)).toBe('Stop keeping them');

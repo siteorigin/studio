@@ -1063,12 +1063,11 @@ export function CommandMenu() {
         ? [
             {
               id: 'ai:personalize',
-              keywords: 'rewrite starter sample words business brief draft local model',
+              keywords: 'rewrite theme starter sample words business brief draft local model',
               group: 'AI',
               icon: <Sparkles />,
               label: personalizeNeeds?.label ?? 'Personalize with AI…',
-              action:
-                personalizeNeeds?.action ?? 'Answer a few questions and have the AI model on this computer rewrite the starter’s words',
+              action: personalizeNeeds?.action ?? 'Answer a few questions and have the AI model on this computer rewrite the theme’s words',
               run: () =>
                 personalizeNeeds ? setState({ modal: { kind: 'settings', tab: 'downloads' } }) : (claimDialogFocus(), reopenPersonalize())
             }

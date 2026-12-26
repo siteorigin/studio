@@ -144,15 +144,6 @@ try {
     at: '.modal [data-testid="export-sample-contacts"]'
   });
   await shot('large-web-end', '.modal #publish-checks-body', LIGHT, { bottom: true });
-  // The sample email opened to show where it appears.
-  const email = dialog.getByTestId('export-sample-email');
-  await email
-    .getByRole('button', { name: /Where it appears|places/ })
-    .first()
-    .click();
-  await shot('large-email-places', '.modal [data-testid="export-sample-email"]', BOTH, {
-    at: '.modal [data-testid="export-sample-email"]'
-  });
   await closeDialog();
 
   // ---- Large case, Export files ----

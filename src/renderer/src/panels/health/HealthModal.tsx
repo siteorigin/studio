@@ -75,7 +75,7 @@ import { diagnosticAltField } from '../../lib/alt-targets';
 import { AltRowWriter, type RowAltWriter } from '../../components/AltRowWriter';
 import { Thumb } from '../../components/AssetPicture';
 import { altName } from '../../lib/alt-text-list';
-import { GO_TO_SITE_DETAILS, openEditorDestination, openPublisherField } from '../../lib/open-destination';
+import { ADD_IN_SITE_SETTINGS, openEditorDestination, openPublisherField } from '../../lib/open-destination';
 import { healthDiagnostics, splitWarnings, sampleGroups, sampleKeyOf, sampleWhere, visitorsWouldSee } from '../../lib/sample-review';
 import { diagnosticHandoff } from '@shared/seoHandoff';
 import { cloudCopiesHeading } from '../../lib/cloud-copies';
@@ -262,9 +262,9 @@ function showHeadings(of: string | { kind: 'template' | 'archive'; id: string },
 }
 
 /**
- * A sample contact detail's choices in Project health, as the Export dialog offers them: enter it in Site details while
- * the publisher has none, replace it everywhere it is on a page (Find and Replace), change it where Site settings names
- * the publisher, or keep it on purpose, which this project remembers and the Export dialog respects.
+ * A sample contact detail's choices in Project health, as the Export dialog offers them: replace it everywhere it is on
+ * a page (Find and Replace), change it where Site settings names the publisher, or keep it on purpose, which this
+ * project remembers and the Export dialog respects. Entering the site's own is offered once, over them all (addOwnDetails).
  */
 function SampleActions({
   sampleKey,
@@ -283,40 +283,61 @@ function SampleActions({
   const g = sampleGroups(state).find((x) => x.key === sampleKey);
   if (!g) return null;
   const identity = reachable({ kind: 'site', field: 'identity' } as const, role, state);
-  // Keeping one detail hands focus to the next one's first choice: a key still held from Keep it never makes that choice.
+  // Keeping one detail hands focus to the next one's first choice: a key still held from Keep never makes that choice.
   return (
     <>
-      {/* First: entering the detail in Site details also gives it to search engines (#4114). */}
-      {g.unset && identity && (
-        <button className="btn btn-sm" onClick={() => openPublisherField(g.unset!)} {...ignoreHeldKey}>
-          {GO_TO_SITE_DETAILS}
-        </button>
-      )}
       {g.matches.length > 0 && (
         <button
           className="btn btn-sm"
+          aria-label={readOnly ? `Find on pages…, ${g.value}` : g.identity ? `Replace on pages…, ${g.value}` : `Replace ${g.value}…`}
           onClick={() =>
             setState({ modal: { kind: 'find', query: g.value, sample: g.key, back: 'contacts', ...(readOnly ? {} : { replace: true }) } })
           }
           {...ignoreHeldKey}
         >
           {/* A project that can't be edited now (locked, or a guest's) finds it on the pages: Find and replace replaces nothing. */}
-          {readOnly ? 'Find on pages…' : g.identity ? 'Replace on pages…' : 'Replace everywhere…'}
+          {readOnly ? 'Find on pages…' : g.identity ? 'Replace on pages…' : 'Replace…'}
         </button>
       )}
       {g.identity && identity && (
-        <button className="btn btn-sm" onClick={() => openEditorDestination(identity)} {...ignoreHeldKey}>
+        <button
+          className="btn btn-sm"
+          aria-label={`${destinationLabel(identity)}, ${g.value}`}
+          onClick={() => openEditorDestination(identity)}
+          {...ignoreHeldKey}
+        >
           {destinationLabel(identity)}
         </button>
       )}
       {/* A read-only project keeps nothing: the group's note says when it can. */}
       {!role && !readOnly && (
-        <button className="btn btn-sm btn-ghost" onClick={() => (keepSamples([g.value], true), onKept(g.value))} {...ignoreHeldKey}>
-          Keep it
+        <button
+          className="btn btn-sm"
+          aria-label={`Keep ${g.value}`}
+          onClick={() => (keepSamples([g.value], true), onKept(g.value))}
+          {...ignoreHeldKey}
+        >
+          Keep
         </button>
       )}
     </>
   );
+}
+
+/**
+ * The way to the publisher's first contact field still empty (#7065), over a group listing the sample details that
+ * would follow it: entering one in Site settings also gives it to search engines (#4114). None where every detail
+ * listed has a value of its own there, or this window can't open Site settings.
+ */
+function addOwnDetails(list: readonly Diagnostic[], state: ProjectState, role: GuestRole | null) {
+  const listed = new Set(list.map(sampleKeyOf).filter(Boolean));
+  if (!listed.size || !reachable({ kind: 'site', field: 'identity' } as const, role, state)) return undefined;
+  const g = sampleGroups(state).find((x) => x.unset && listed.has(x.key));
+  return g ? (
+    <button type="button" className="link-btn" data-own-detail={g.key} onClick={() => openPublisherField(g.unset!)}>
+      {ADD_IN_SITE_SETTINGS}
+    </button>
+  ) : undefined;
 }
 
 /** Up to this many theme components the update can't bring onto the release installed are named in their row. */
@@ -650,7 +671,7 @@ export function HealthModal() {
     []
   );
   // Where the author was in the list (#6777): the row last pressed or focused, so leaving the dialog from it (Show on
-  // page, Go to Site details) lets reopening it carry on there. Closing it on purpose forgets the place.
+  // page, Add your own in Site settings) lets reopening it carry on there. Closing it on purpose forgets the place.
   const closedHere = useRef(false);
   const lastAt = useRef<{ group: string; index: number; text: string; words: string; place?: string; via?: string } | null>(null);
   const resume = useStore((s) => (s.healthResume && s.healthResume.workspaceKey === s.snapshot?.workspaceKey ? s.healthResume : null));
@@ -668,7 +689,11 @@ export function HealthModal() {
       const t = e.target instanceof Element ? e.target : null;
       // A row's own actions, and the ways to each page a repeated finding is on (`.health-places`, Search & AI's pages).
       const action = t?.closest('.health-row button:not(.health-rule-menu):not(.link-btn)');
-      const row = action?.closest<HTMLElement>('.health-row');
+      // The way to add a contact detail of the site's own, over its group, is about that detail's row.
+      const own = t?.closest<HTMLElement>('[data-own-detail]');
+      const row = own
+        ? own.closest('[data-group]')?.querySelector<HTMLElement>(`[data-item="${CSS.escape(`contact:${own.dataset.ownDetail}`)}"]`)
+        : action?.closest<HTMLElement>('.health-row');
       const group = row?.closest<HTMLElement>('[data-group]');
       lastAt.current =
         row && group?.dataset.group
@@ -1355,7 +1380,7 @@ export function HealthModal() {
         : `You went to fix this: ${resume!.words}`
     : firstCheck && firstWords
       ? firstCheck.key === 'review' && sampleContacts
-        ? `${firstWords} came with the starter and is still on the website, so visitors who use it reach no one.`
+        ? `${firstWords} came with your theme and is still on the website, so visitors who use it reach no one.`
         : firstWords
       : firstCheck && settledPhase && !problems && !warned && visitorsSee
         ? visitorsSee
@@ -2234,6 +2259,7 @@ export function HealthModal() {
               tone="warn"
               anchor="warnings"
               focusOnOpen={toWarnings}
+              action={addOwnDetails(warnings, st, role)}
               note={
                 // An image without alt text is one warning here; every image's words, right or not, are in one list (#4143).
                 warnings.some((d) => d.code === 'ALT_MISSING') ? (
@@ -2297,16 +2323,17 @@ export function HealthModal() {
               count={reviewItems.length}
               tone="quiet"
               anchor="review"
+              action={addOwnDetails(reviewItems, st, role)}
               // Why each starter contact detail is listed is said once, for all of them.
               note={
                 reviewItems.some((d) => sampleKeyOf(d))
                   ? reviewItems.length === 1
-                    ? `This contact detail came with the starter and is still on the website, so visitors who use it reach no one. ${
+                    ? `This contact detail came with your theme and is still on the website, so visitors who use it reach no one. ${
                         readOnly
                           ? 'It can be replaced or kept once the project is editable.'
                           : 'Replace it with your own, or keep it if it is meant to be there.'
                       }`
-                    : `These contact details came with the starter and are still on the website, so visitors who use them reach no one. ${
+                    : `These contact details came with your theme and are still on the website, so visitors who use them reach no one. ${
                         readOnly
                           ? 'They can be replaced or kept once the project is editable.'
                           : 'Replace each with your own, or keep it if it is meant to be there.'

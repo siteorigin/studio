@@ -966,7 +966,7 @@ describe.skipIf(!browserInstalled)('Get started beside the Pages list (#1316)', 
         await page.locator('.modal').waitFor();
         expect(await at(page)).toEqual(['contact:email', 'review', 'BUTTON']);
         // Each kept on purpose: focus goes on to the next, and the step is ticked with the last.
-        const keep = page.locator('.modal [data-item^="contact:"]').getByRole('button', { name: 'Keep it' });
+        const keep = page.locator('.modal [data-item^="contact:"]').getByRole('button', { name: /^Keep / });
         for (let left = 3; left > 0; left--) {
           expect(await keep.count()).toBe(left);
           // Every one is needed: the step is still to do while any is left.

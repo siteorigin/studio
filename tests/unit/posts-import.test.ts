@@ -5770,7 +5770,7 @@ describe('importing a WordPress export’s pages (#1847)', () => {
       ['Menu', false, '/menu/', null, null, true]
     ]);
     expect(plan.pages[0].notes).toContain(
-      'It takes the place of the starter’s page “About” at /about/, whose sections it replaces. Every link to that page leads here.'
+      'It takes the place of the theme’s page “About” at /about/, whose sections it replaces. Every link to that page leads here.'
     );
     expect(postImportPreview('r', plan)).toMatchObject({
       pageAddresses: { kept: 2, pending: 0, lost: 1 },

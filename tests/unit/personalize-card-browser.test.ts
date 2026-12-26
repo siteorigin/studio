@@ -1286,7 +1286,7 @@ describe.skipIf(!browserInstalled)('Personalize with AI’s card (#4996)', { tim
         expect(await reopenable()).toBe(true);
         await reopen();
         await expect.poll(() => brief().count()).toBe(1);
-        await expect.poll(() => line('Only your home page’s opening still has the starter’s words.')).toBe(1);
+        await expect.poll(() => line('Only your home page’s opening still has the theme’s words.')).toBe(1);
         // Contact details are set by a whole-site draft alone: not asked for here.
         expect(await page.getByText('Contact details (optional)').count()).toBe(0);
         expect(await page.getByRole('button', { name: 'Personalize my site' }).count()).toBe(0);

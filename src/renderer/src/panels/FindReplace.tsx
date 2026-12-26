@@ -59,6 +59,7 @@ import {
   type ContentMatch
 } from '@shared/find-content';
 import { pageShowing, pagesShowing, shellCollections, shellReachWords } from '@shared/page-shell';
+import { unkeptSamples } from '../lib/sample-review';
 import { SAMPLE_CONTACT_VALUES, type SampleContactKind } from '@shared/sample-contact';
 import { refKey, type ElementRef } from '@shared/types';
 import { Tooltip } from '../components/Tooltip';
@@ -714,9 +715,9 @@ function sampleNote(key: string): string {
   // One the kit linked to itself is found only in the links that still send to it (#6416).
   if (rest.length)
     return kind === 'email'
-      ? 'Every email link on the published website that still sends to the starter’s address.'
-      : 'Every phone link on the published website that still dials the starter’s number.';
-  return `Every place the published website shows the starter’s sample ${
+      ? 'Every email link on the published website that still sends to the theme’s address.'
+      : 'Every phone link on the published website that still dials the theme’s number.';
+  return `Every place the published website shows the theme’s sample ${
     kind === 'email' ? 'email address' : kind === 'phone' ? 'phone number, as written and as its links dial it' : 'street address'
   }.`;
 }
@@ -1125,7 +1126,11 @@ export function FindReplaceModal({
   const close = () => {
     if (busy) return;
     handOffUndo();
-    setState({ modal: back === 'contacts' ? { kind: 'health', section: 'contacts' } : back ? { kind: 'export', tab: back } : null });
+    if (back === 'contacts') return setState({ modal: { kind: 'health', section: 'contacts' } });
+    // The Publish dialog opens at the details still to review, unfolded, as this was opened from them (#7065).
+    const s = getState();
+    const left = !!s.snapshot && unkeptSamples(s.snapshot.state, s.keptSamples).length > 0;
+    setState({ modal: back ? { kind: 'export', tab: back, ...(left ? { focus: 'samples' as const } : {}) } : null });
   };
   /** Whether Open can show this match: anywhere on the host's own project, and where a guest's editor goes. */
   const opens = (m: ContentMatch) => !role || !state || guestOpens(state, m.field, role);

@@ -2375,11 +2375,11 @@ export interface BlankName {
 
 /**
  * The blank site as a website's folder starts from it (#5311): the theme's styles and its shared header and footer,
- * for the website's own pages, with no starter pages or sample pictures beside them.
+ * for the website's own pages, with no sample pages or pictures beside them.
  */
 export const THEME_SHELL: BlankName = {
   name: 'Theme styles only',
-  about: 'The theme’s styles and its shared header and footer, with no starter pages or sample pictures. Your website’s pages fill it.'
+  about: 'The theme’s styles and its shared header and footer, with no sample pages or pictures. Your website’s pages fill it.'
 };
 
 /**
