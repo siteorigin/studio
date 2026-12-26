@@ -1,5 +1,6 @@
 /** A layout drawing from the painted boxes. Only numbers and our own shapes go into the SVG. */
-import { resolveLayoutTargets, targetRef, type LayoutTarget } from '@agent/layout-targets';
+import { resolveLayoutTargets, targetRef } from '@agent/layout-targets';
+import type { LayoutTarget } from '@agent/layout-args';
 import { codeTextField, parseCodeText } from '@shared/code-text';
 import { descOf, inspectionRef, refLabel } from '@shared/model';
 import type { InspectionDesc } from '@shared/inspection';

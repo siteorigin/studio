@@ -1,0 +1,39 @@
+/** Shared inspection contracts for chat, the Studio gateway and the plain Node bridge.
+ * Keep this file independent of the renderer and the implementation of the tools. */
+import { z } from 'zod';
+
+/** How many elements one call measures at most. */
+const MAX_LAYOUT_TARGETS = 10;
+
+/** A finding's ref as the model sends it back; what it adds to explain a finding (match, definition) is not needed. */
+const LAYOUT_TARGET = z.object({
+  // The same shape as every other owner, so a grammar can share it; only a page's own, an entry's layout (on an entry's
+  // page), an index layout (on its index) or its header or footer resolves.
+  owner: z.object({ kind: z.enum(['page', 'shell', 'component', 'template', 'archive']), id: z.string() }),
+  nodeId: z.string(),
+  partId: z.string().optional(),
+  itemId: z.string().optional()
+});
+export type LayoutTarget = z.infer<typeof LAYOUT_TARGET>;
+
+export const LAYOUT_ARGS = z.object({
+  pageId: z.string(),
+  viewport: z.enum(['phone', 'tablet', 'desktop', 'wide']),
+  refs: z
+    .array(LAYOUT_TARGET)
+    .min(1)
+    .max(MAX_LAYOUT_TARGETS)
+    .optional()
+    .describe('Findings’ refs or {owner,nodeId} elements. Omit for the whole page.'),
+  computed: z.boolean().optional().describe('With refs, include CSS and image framing for the first three matches per target.'),
+  scheme: z
+    .enum(['light', 'dark'])
+    .optional()
+    .describe('Palette for contrast checks. Defaults to the preview’s. The result names the scheme measured.')
+});
+
+/** A host that can mount an isolated snapshot can inspect drafts by ID and compare exact widths across a breakpoint.
+ * The chat model's own schema stays at the four editor presets. */
+export const PREVIEW_LAYOUT_ARGS = LAYOUT_ARGS.extend({
+  viewport: LAYOUT_ARGS.shape.viewport.or(z.number().int().min(240).max(2560))
+});

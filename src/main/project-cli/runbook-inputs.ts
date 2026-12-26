@@ -5,8 +5,10 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
+import { PREVIEW_LAYOUT_ARGS } from '@agent/layout-args';
 import { normalizeRoute, validateRoute } from '@shared/routes';
 import type { Reply } from '../agent-gateway/gateway';
+import { OUTLINE_ARGS, outlineProblem } from '../agent-gateway/outline-args';
 import { lookProblem, SURFACE } from '../agent-gateway/surface';
 import { prepareBatch } from './runbook-batch';
 
@@ -15,7 +17,16 @@ const name = z.string().regex(/^[A-Za-z][\w.]{0,79}$/);
 const input = z.record(z.string(), z.json());
 const short = z.string().trim().min(1).max(500);
 const step = z.union([
-  z.strictObject({ tool: z.literal('studio_look'), input }),
+  z.strictObject({
+    tool: z.literal('studio_look'),
+    input: input.refine((v) => !Object.hasOwn(v, 'proposal') || v.proposal === '$proposal')
+  }),
+  z.strictObject({
+    tool: z.literal('studio_read'),
+    operation: z.enum(['inspect_outline', 'inspect_layout']),
+    proposal: z.literal('$proposal'),
+    input
+  }),
   z.strictObject({ tool: z.enum(['studio_read', 'studio_edit']), operation: name, input })
 ]);
 export const guide = z.strictObject({
@@ -64,6 +75,7 @@ const project = z.object({
   revision: z.number(),
   can: z.object({ edit: z.boolean(), localAssistant: z.object({ ready: z.boolean(), model: key.optional() }) }),
   pages: z.array(z.object({ id: key, route: key })),
+  proposals: z.array(z.object({ id: key, proposalVersion: z.number().int().positive() })),
   editor: z.object({ selected: z.object({ target: SURFACE.studio_look.schema.shape.target }).nullish() }).optional()
 });
 const contracts = z.object({ operations: z.array(z.object({ id: key, effect: key, previewable: z.boolean().optional() })) });
@@ -316,7 +328,25 @@ export async function prepareGuide(
     return bindings.get(slot);
   }) as Guide['steps'];
   if (fields.size) return missing([...fields]);
+  let proposal: z.infer<typeof project>['proposals'][number] | undefined;
   for (const step of bound) {
+    const id = step.tool === 'studio_look' ? step.input.proposal : 'proposal' in step ? step.proposal : undefined;
+    if (id !== undefined) {
+      // The service can only request a slot. The client chooses an open
+      // draft here and sees its version again before following the steps.
+      proposal = ctx.data.proposals.find((p) => p.id === id);
+      if (!proposal || id !== values.proposal) return unavailable('Choose an open proposal from studio_context as values.proposal.');
+    }
+    if (step.tool === 'studio_read') {
+      if (step.operation === 'inspect_outline') {
+        const args = OUTLINE_ARGS.safeParse(step.input);
+        if (!args.success) return unavailable('Check the inspect_outline inputs and supplied values for this step.');
+        const problem = outlineProblem(args.data, id !== undefined);
+        if (problem) return unavailable('Check inspect_outline. ' + problem);
+      }
+      if (step.operation === 'inspect_layout' && !PREVIEW_LAYOUT_ARGS.strict().safeParse(step.input).success)
+        return unavailable('Check the inspect_layout inputs and supplied values for this step.');
+    }
     if (step.tool !== 'studio_look') continue;
     const parsed = SURFACE.studio_look.schema.safeParse(step.input);
     if (!parsed.success) return unavailable('Check the studio_look inputs and supplied values for this step.');
@@ -325,6 +355,9 @@ export async function prepareGuide(
     step.input = parsed.data;
   }
   const changes = bound.flatMap((s) => (s.tool === 'studio_edit' ? [{ operation: s.operation, input: s.input }] : []));
+  if (values.proposal !== undefined && !proposal)
+    return unavailable('This guide does not inspect the selected proposal. Use studio_read or studio_look with its ID.');
+  if (proposal && changes.length) return unavailable('Review a proposal separately from preparing edits.');
   if (requires && builds.length) {
     const routes = new Set<string>();
     for (const change of changes) {
@@ -353,8 +386,21 @@ export async function prepareGuide(
     summary = prepared.summary;
   }
   if (!changes.length) {
-    if (!(await fresh())) return stale();
-    return { body: { status: 'ready', goal, steps: checks, verify, projectId, revision } };
+    const current = await fresh();
+    if (!current) return stale();
+    if (proposal && !current.proposals.some((p) => p.id === proposal.id && p.proposalVersion === proposal.proposalVersion))
+      return unavailable('The proposal changed. Read studio_context again.');
+    return {
+      body: {
+        status: 'ready',
+        goal,
+        steps: checks,
+        verify,
+        projectId,
+        revision,
+        ...(proposal ? { proposal: proposal.id, proposalVersion: proposal.proposalVersion } : {})
+      }
+    };
   }
   if (!can.edit) return unavailable('Editing is disabled for this project.');
   if (!local && !exact && changes.some((s) => s.operation === 'draft_site_copy')) return unavailable('Continue without local drafting.');

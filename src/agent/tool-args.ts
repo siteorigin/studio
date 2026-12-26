@@ -56,7 +56,7 @@ import { UPDATE_BRIEF_ARGS } from './brief-tools';
 import { UPDATE_TASKS_ARGS } from './task-tools';
 import { READ_AUTHORS_ARGS, UPDATE_AUTHORS_ARGS } from './author-tools';
 import { NOTE_TOOL_ARGS } from './note-tools';
-import { LAYOUT_TARGET, MAX_LAYOUT_TARGETS } from './layout-targets';
+import { LAYOUT_ARGS } from './layout-args';
 import { MAX_REVIEW_WIDTH, MIN_REVIEW_WIDTH } from '@shared/review-edition';
 import { DEFAULT_FILE_PAGE, MAX_FILE_PAGE } from './attached-files';
 import { FETCH_WEB_PAGE_ARGS } from './web-page-tool';
@@ -267,21 +267,7 @@ export const TOOL_ARGS = {
       .optional()
       .describe('With properties: renamed ones; placements keep their values.')
   }),
-  inspect_layout: z.object({
-    pageId: z.string(),
-    viewport: z.enum(['phone', 'tablet', 'desktop', 'wide']),
-    refs: z
-      .array(LAYOUT_TARGET)
-      .min(1)
-      .max(MAX_LAYOUT_TARGETS)
-      .optional()
-      .describe('Findings’ refs or {owner,nodeId} elements. Omit for the whole page.'),
-    computed: z.boolean().optional().describe('With refs, include CSS and image framing for the first three matches per target.'),
-    scheme: z
-      .enum(['light', 'dark'])
-      .optional()
-      .describe('Palette for contrast checks. Defaults to the preview’s. The result names the scheme measured.')
-  }),
+  inspect_layout: LAYOUT_ARGS,
   inspect_component: z.object({
     definitionId: z.string().optional().describe('A component of the project.'),
     componentId: z.string().optional().describe('Or a theme catalog component, whether or not the project has it yet.'),
@@ -635,12 +621,6 @@ export const TOOL_ARGS = {
 } as const;
 
 export type ToolName = keyof typeof TOOL_ARGS;
-
-/** A host that can mount an isolated snapshot can inspect drafts by ID and compare exact widths across a breakpoint.
- * The chat model's own schema stays at the four editor presets. */
-export const PREVIEW_LAYOUT_ARGS = TOOL_ARGS.inspect_layout.extend({
-  viewport: TOOL_ARGS.inspect_layout.shape.viewport.or(z.number().int().min(240).max(2560))
-});
 
 /** How many tasks a small window's read of the list takes at a time. */
 export const TASK_READ_LIMIT = z.number().int().min(1).max(50).optional();

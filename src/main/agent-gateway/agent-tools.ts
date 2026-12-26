@@ -5,7 +5,8 @@
 import { z } from 'zod';
 import { TARGET } from './surface';
 import { DESCRIPTIONS } from '@agent/tool-descriptions';
-import { PREVIEW_LAYOUT_ARGS, TOOL_ARGS, type ToolName } from '@agent/tool-args';
+import { PREVIEW_LAYOUT_ARGS } from '@agent/layout-args';
+import { TOOL_ARGS, type ToolName } from '@agent/tool-args';
 import type { SelectionTarget } from '@agent/selection';
 import type { Area, Effect, Entry } from './catalogue';
 

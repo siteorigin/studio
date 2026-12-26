@@ -19,7 +19,8 @@ import type { ComponentPreviewResult } from '@shared/component-preview';
 import { resolveLayoutTargets, targetRef } from './layout-targets';
 import { MAX_RESULT_CHARS, toolError, type ResultOutcome, type ToolOutcome } from './result';
 import { scopeForWidth } from '@shared/responsive-scopes';
-import type { PREVIEW_LAYOUT_ARGS, TOOL_ARGS } from './tool-args';
+import type { PREVIEW_LAYOUT_ARGS } from './layout-args';
+import type { TOOL_ARGS } from './tool-args';
 import type { ToolHost } from './tool-host';
 
 /** The widths inspect_layout measures at, by preset: the toolbar's own (#4730). */

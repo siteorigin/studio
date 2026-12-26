@@ -450,6 +450,88 @@ describe('preparing guidance on the open project', () => {
     return { r, a, fetch, context };
   }
 
+  it('prepares outline and layout comparisons only for an open proposal named locally', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const before = r.session.state;
+    const home = before.pages[before.site.homePageId];
+    const { body: page } = await a.call('studio_read', { operation: 'read_page', input: { pageId: home.id } });
+    const node = (page.sections as Array<{ componentId: string; id: string }>).find((s) => s.componentId === 'hero.split')!;
+    const { body: draft } = await a.call('studio_edit', {
+      projectId: context.projectId,
+      revision: context.revision,
+      mode: 'preview',
+      changes: [
+        {
+          operation: 'set_text',
+          input: { target: { pageId: home.id, nodeId: node.id }, field: 'heading', text: 'Pottery classes in Leith' }
+        }
+      ]
+    });
+    expect(draft.status).toBe('proposed');
+    const { proposal, proposalVersion } = draft;
+    const outline = vi.spyOn(r.studio, 'outline');
+    const inspect = vi.spyOn(r.studio, 'inspectPage');
+    const check = async (steps: unknown[], values: Record<string, unknown> = { proposal }) => {
+      fetch.mockResolvedValueOnce(Response.json({ status: 'guide', goal: 'Read a proposal', verify: 'Compare the links.', steps }));
+      return (await a.call('studio_runbook', { task: 'Read a proposal', prepare: { ...context, values } })).body;
+    };
+    const view = { pageId: '$page', viewport: 390 };
+    const row = { tool: 'studio_read', operation: 'inspect_outline', proposal: '$proposal', input: { ...view, compare: 'saved' } };
+    const layout = { tool: 'studio_read', operation: 'inspect_layout', proposal: '$proposal', input: view };
+    const photo = { tool: 'studio_look', input: { pageId: '$page', proposal: '$proposal', widths: [390], compare: 'summary' } };
+    expect(await check([row], {})).toMatchObject({ status: 'needs_input', fields: ['proposal'] });
+    const ready = await check([row, layout, photo]);
+    expect(ready).toMatchObject({
+      status: 'ready',
+      proposal,
+      proposalVersion,
+      steps: [
+        { ...row, proposal, input: { ...row.input, pageId: home.id } },
+        { ...layout, proposal, input: { ...view, pageId: home.id } },
+        { ...photo, input: { ...photo.input, proposal, pageId: home.id } }
+      ]
+    });
+    for (const bad of [
+      { ...row, proposal },
+      { ...row, proposal: undefined },
+      { ...row, proposal: undefined, input: view },
+      { ...row, input: { ...view, compare: 'rest' } },
+      { ...row, input: { ...view, compare: { viewport: 17 } } },
+      { ...row, input: { ...view, group: 'keys' } },
+      { ...layout, input: { ...view, activate: true } },
+      { ...layout, operation: 'view_asset' },
+      { ...photo, input: { ...photo.input, proposal } }
+    ]) {
+      const result = await check([bad]);
+      expect(result.status, JSON.stringify(bad)).toBe('unavailable');
+      expect(result).not.toHaveProperty('steps');
+    }
+    fetch.mockImplementationOnce(async () => {
+      const edited = await a.call('studio_edit', {
+        proposal,
+        proposalVersion,
+        mode: 'preview',
+        changes: [
+          {
+            operation: 'set_text',
+            input: { target: { pageId: home.id, nodeId: node.id }, field: 'heading', text: 'Glazing classes in Leith' }
+          }
+        ]
+      });
+      expect(edited.body.proposalVersion).toBe(2);
+      return Response.json({ status: 'guide', goal: 'Check the headings', verify: 'Read the new heading.', steps: [row] });
+    });
+    const changed = await a.call('studio_runbook', { task: 'Check the headings', prepare: { ...context, values: { proposal } } });
+    expect(changed.body).toMatchObject({ status: 'unavailable', message: expect.stringMatching(/proposal changed/) });
+    const discarded = await a.call('studio_finish', { proposal, proposalVersion: 2, action: 'discard' });
+    expect(discarded.body.status).toBe('discarded');
+    for (const step of [row, layout, photo]) expect(await check([step])).toMatchObject({ status: 'unavailable' });
+    expect(outline).not.toHaveBeenCalled();
+    expect(inspect).not.toHaveBeenCalled();
+    expect(r.session.state).toBe(before);
+    expect(JSON.stringify(fetch.mock.calls)).not.toContain(String(proposal));
+  });
+
   it('checks prepared picture requests against the same contract as the camera without opening any page', async () => {
     const { r, a, fetch, context } = await prepare();
     const shoot = vi.spyOn(r.studio, 'shoot');

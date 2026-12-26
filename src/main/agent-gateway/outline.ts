@@ -1,7 +1,6 @@
 /** The useful parts of a page for a reader with no image input, on the same snapshot and at the same width as a picture. */
 import { z } from 'zod';
 import { resolveLayoutTargets } from '@agent/layout-targets';
-import { PREVIEW_LAYOUT_ARGS } from '@agent/tool-args';
 import { hasDarkPalette } from '@shared/color-scheme';
 import { previewPage } from '@shared/inspect-target';
 import { VIEWPORT_PRESETS } from '@shared/styles';
@@ -10,28 +9,8 @@ import { diffSequence } from '@shared/editorial/diff';
 import { renderedTarget } from './drawing';
 import { shortOutlineName, type PageOutline } from '../review-outline';
 import { originalPage, withPage } from './preview';
-import { CONTROL_STYLE, OPEN_DISCLOSURE } from './surface';
+import { OUTLINE_ARGS, outlineProblem, type OutlineView } from './outline-args';
 import type { QueryContext } from './queries';
-
-const view = z.strictObject({ viewport: PREVIEW_LAYOUT_ARGS.shape.viewport, openDisclosure: OPEN_DISCLOSURE, control: CONTROL_STYLE });
-
-const schema = z.strictObject({
-  scheme: PREVIEW_LAYOUT_ARGS.shape.scheme,
-  pageId: z.string().min(1).describe('Page ID, entry ID or route, including a paginated archive.'),
-  ...view.shape,
-  compare: z
-    .union([z.enum(['rest', 'saved']), view])
-    .optional()
-    .describe(
-      'Return reading order differences only. Compare against rest, the proposal’s starting revision (saved), or an explicit baseline view of this snapshot.'
-    ),
-  group: z
-    .enum(['headings', 'links', 'controls', 'landmarks', 'images'])
-    .optional()
-    .describe('Choose images for intrinsic sizes, object fit and the visible source rectangle of cover photos.'),
-  offset: z.number().int().nonnegative().default(0),
-  limit: z.number().int().min(1).max(30).default(20)
-});
 
 // No DOM lookups per item in a comparison. Two complete, bounded
 // sequences of exposed facts go through the same diff as an editorial review.
@@ -73,21 +52,20 @@ function difference(before: PageOutline, after: PageOutline, offset: number, lim
   return { added, removed: changes.length - added, changes: page, ...(next < changes.length ? { nextOffset: next } : {}) };
 }
 
-function at({ viewport, openDisclosure, control }: z.infer<typeof view>) {
+function at({ viewport, openDisclosure, control }: OutlineView) {
   return { width: typeof viewport === 'number' ? viewport : VIEWPORT_PRESETS[viewport], openDisclosure, control };
 }
 
-async function read(state: ProjectState, input: z.infer<typeof schema>, ctx: QueryContext) {
+async function read(state: ProjectState, input: z.infer<typeof OUTLINE_ARGS>, ctx: QueryContext) {
   const page = previewPage(state, input.pageId);
   if (!page) return 'Unknown page, entry or archive. Use a page ID, an entry ID or a public route.';
   if (input.scheme === 'dark' && !hasDarkPalette(state.tokens)) return 'This site has one palette. Omit scheme.';
   const scheme = input.scheme ?? (hasDarkPalette(state.tokens) ? (ctx.studio.previewScheme() ?? 'light') : undefined);
   const { group, offset, limit, compare } = input;
   const current = at(input);
-  if (compare === 'rest' && !current.control && !current.openDisclosure)
-    return 'Give control or openDisclosure to compare against the page at rest.';
+  const problem = outlineProblem(input, !!ctx.proposalBase);
+  if (problem) return problem;
   const base = compare === 'saved' ? ctx.proposalBase : undefined;
-  if (compare === 'saved' && !base) return 'Give a proposal to compare it with its starting revision.';
   if (base && !originalPage(base.state, page)) return 'This page did not exist in the starting revision.';
   const inspect = (url: string, { width, openDisclosure, control }: ReturnType<typeof at>) =>
     ctx.studio.outline(
@@ -178,6 +156,6 @@ export const outline = {
     'focus'
   ],
   related: ['inspect_layout', 'studio_look', 'inspect_element'],
-  schema,
+  schema: OUTLINE_ARGS,
   read
 } as const;

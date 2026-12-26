@@ -104,7 +104,8 @@ import {
   type UPDATE_THEME_COMPONENT_ARGS,
   type UPDATE_THEME_RELEASE_ARGS
 } from './theme-update';
-import { PREVIEW_LAYOUT_ARGS, TOOL_ARGS, decodeToolArgs, type ToolName } from './tool-args';
+import { PREVIEW_LAYOUT_ARGS } from './layout-args';
+import { TOOL_ARGS, decodeToolArgs, type ToolName } from './tool-args';
 import type { ToolHost } from './tool-host';
 import { readProject, readPage, inspectElement } from './project-reads';
 import { searchAssets, importRemoteImage } from './asset-tools';
