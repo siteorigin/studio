@@ -5,7 +5,7 @@ import type { z } from 'zod';
 import type { ProjectState } from '@shared/types';
 import type { ReviewShot } from '../review-shot';
 import type { SURFACE } from './surface';
-import { captureArea, union, type Box } from '../capture-area';
+import { captureArea, MAX_DIFF_PIXELS, union, type Box } from '../capture-area';
 import { draw, type Legend } from './drawing';
 
 export type Look = z.infer<typeof SURFACE.studio_look.schema>;
@@ -126,7 +126,7 @@ async function pixelDifference(before: Comparison, after: Comparison, confirmFai
   const w = a.width;
   const h = Math.min(a.height, b.height);
   const bottom = Math.max(a.height, b.height);
-  if (before.wire || bottom * w > 6_000_000) return { changed: true };
+  if (before.wire || bottom * w > MAX_DIFF_PIXELS) return { changed: true };
   const pixels = async (png: Buffer) => {
     const buf = await sharp(png).ensureAlpha().raw().toBuffer();
     return new Uint32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
@@ -134,6 +134,11 @@ async function pixelDifference(before: Comparison, after: Comparison, confirmFai
   const [old, now] = await Promise.all([pixels(before.png), pixels(after.png)]);
   let changedPixels = w * (bottom - h);
   let faint = 0;
+  // A large, intentional change in one photo can outnumber a paint
+  // variation in another. Check for faint clusters independently in
+  // 32px tiles. No pixels are discounted from the final comparison.
+  const across = Math.ceil(w / 32);
+  const tiles = confirmFaint ? new Uint16Array(2 * across * Math.ceil(h / 32)) : undefined;
   let left = changedPixels ? 0 : w;
   let right = changedPixels ? w : 0;
   let top = h;
@@ -142,7 +147,14 @@ async function pixelDifference(before: Comparison, after: Comparison, confirmFai
     const start = y * w;
     for (let x = 0; x < w; x++) {
       if (old[start + x] === now[start + x]) continue;
-      if (confirmFaint && closeShades(old[start + x], now[start + x])) faint++;
+      if (tiles) {
+        const tile = 2 * ((y >> 5) * across + (x >> 5));
+        tiles[tile]++;
+        if (closeShades(old[start + x], now[start + x])) {
+          tiles[tile + 1]++;
+          faint++;
+        }
+      }
       changedPixels++;
       left = Math.min(left, x);
       right = Math.max(right, x + 1);
@@ -150,8 +162,11 @@ async function pixelDifference(before: Comparison, after: Comparison, confirmFai
       end = Math.max(end, y + 1);
     }
   }
-  // A broad, predominantly faint change warrants another look. Every changed pixel still counts.
-  if (faint >= 256 && faint * 2 >= changedPixels) confirmFaint?.();
+  if (tiles && faint >= 256) {
+    let clustered = 0;
+    for (let i = 0; i < tiles.length; i += 2) if (tiles[i + 1] * 2 >= tiles[i]) clustered += tiles[i + 1];
+    if (faint * 2 >= changedPixels || clustered >= 256) confirmFaint?.();
+  }
   return changedPixels
     ? { changed: true, changedPixels, changedArea: { x: a.x + left, y: a.y + top, width: right - left, height: end - top } }
     : null;

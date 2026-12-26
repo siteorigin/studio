@@ -21,7 +21,7 @@ import {
   type ReviewCopy
 } from '@shared/review-edition';
 import { integrationRequest, posthogScript } from '@shared/integrations';
-import { captureArea, comparesPage, type Box, type CaptureRequest } from './capture-area';
+import { captureArea, needsPageRaster, type Box, type CaptureRequest } from './capture-area';
 import type { PaletteScheme } from '@shared/color-scheme';
 import { openDisclosure, readOutline, styleControl, verifyDisclosure, type OutlineRequest, type PageOutline } from './review-outline';
 
@@ -642,7 +642,9 @@ export async function shootReviewPage(
     const control = styled && (await race(styled.measure(width, height)));
     const crop = frame ? captureArea(frame, width, height, geometry, control?.area) : undefined;
     if (typeof crop === 'string') throw new Stop('failed', crop);
-    const clip = frame && crop && !comparesPage(frame) ? crop.bounds : { x: 0, y: 0, width, height };
+    const cropped =
+      frame && (!needsPageRaster(frame, width * height) || (frame.area && height > MAX_SHOT_HEIGHT)) ? crop?.bounds : undefined;
+    const clip = cropped ?? { x: 0, y: 0, width, height };
     if (clip.height > MAX_SHOT_HEIGHT)
       throw new Stop(
         'too-tall',
@@ -698,7 +700,7 @@ export async function shootReviewPage(
       copy,
       ...(control ? { control } : {}),
       ...(geometry !== undefined ? { geometry } : {}),
-      ...(frame && !comparesPage(frame) ? { clip } : {})
+      ...(cropped ? { clip: cropped } : {})
     };
   } catch (e) {
     if (e instanceof Stop) return { ok: false, reason: e.reason, detail: e.message };

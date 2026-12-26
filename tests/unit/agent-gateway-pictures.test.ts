@@ -759,6 +759,25 @@ it('confirms a noisy photograph independently on both sides and returns the exac
   expect(shots).toHaveLength(0);
 });
 
+it('checks a faint region even when a separate photograph has changed more pixels', async () => {
+  const { r, look } = await camera();
+  const saved = await paint(255);
+  const hover = async (shade: number) => {
+    const rgb = Buffer.alloc(390 * 100 * 3, 255);
+    rgb.fill(0, 0, 390 * 60 * 3);
+    rgb.fill(shade, 390 * 75 * 3);
+    return sharp(rgb, { raw: { width: 390, height: 100, channels: 3 } })
+      .png()
+      .toBuffer();
+  };
+  const [noisy, real] = await Promise.all([hover(251), hover(255)]);
+  const shots = [noisy, saved, real, real, real, saved, saved];
+  r.studio.shoot = async () => ({ ok: true, height: 100, copy: null, png: shots.shift()! });
+  const result = await look({ baseline: 'rest', control: { name: 'Classes', state: 'hover' }, compare: 'summary' });
+  expect(result.body.views).toMatchObject([{ compared: { changedPixels: 390 * 60, changedArea: { x: 0, y: 0, width: 390, height: 60 } } }]);
+  expect(shots).toHaveLength(0);
+});
+
 it('preserves a repeatable one-shade change and reports an unstable picture instead of guessing', async () => {
   const { r, propose, look } = await camera();
   const [white, grey] = await Promise.all([paint(255), paint(254)]);

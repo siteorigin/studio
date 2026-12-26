@@ -60,9 +60,15 @@ export interface CaptureRequest {
   compare?: boolean;
 }
 
-/** An explicit crop is also the comparison area. Without one, compare the entire page, even beyond the picture. */
-export function comparesPage(r: Partial<CaptureRequest>) {
-  return r.compare && r.view !== 'wireframe' && !r.target && !r.area && r.from === undefined && r.height === undefined;
+/** Maximum area for locating differences at native resolution. */
+export const MAX_DIFF_PIXELS = 6_000_000;
+
+/** With a returned changedArea, render the same raster before cropping.
+ * Asking Chromium to clip at a fractional photo edge can round differently.
+ * On larger pages keep the small direct capture available. */
+export function needsPageRaster(r: Partial<CaptureRequest>, pixels: number) {
+  if (!r.compare || r.view === 'wireframe') return false;
+  return r.area ? pixels <= MAX_DIFF_PIXELS : !r.target && r.from === undefined && r.height === undefined;
 }
 
 export function captureArea(

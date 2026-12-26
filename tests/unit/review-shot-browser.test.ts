@@ -387,6 +387,21 @@ describe.skipIf(!browserInstalled)('a review page pictured in Chromium', () => {
     expect(await hover('Replace me')).toMatchObject({ ok: false });
   });
 
+  it('compares a returned pixel rectangle on the same raster as the full page and keeps tall-page crops bounded', async () => {
+    const area = { x: 53, y: 1086, width: 319, height: 486 };
+    const frame = { view: 'page' as const, compare: true };
+    const page = await shoot('', 390, { frame });
+    const crop = await shoot('', 390, { frame: { ...frame, area } });
+    if (!page.ok || !crop.ok) throw new Error('Both comparison captures should succeed.');
+    expect(crop.clip).toBeUndefined();
+    expect(crop.png.equals(page.png)).toBe(true);
+    for (const width of [240, 1280]) {
+      const small = { ...area, width: 180 };
+      const tall = await shoot('very-tall/', width, { frame: { ...frame, area: small } });
+      expect(tall).toMatchObject({ ok: true, height: 22000, clip: small });
+    }
+  });
+
   it('pictures exactly the requested area beyond the full page height limit', async () => {
     const area = { x: 20, y: 21940, width: 233, height: 60 };
     const shot = await shoot('very-tall/', 390, { frame: { view: 'page', area } });
