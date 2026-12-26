@@ -75,6 +75,12 @@ const page = z.object({
     z.object({ id: key, componentId: key.optional(), definitionId: key.optional(), props: z.record(z.string(), z.unknown()).optional() })
   )
 });
+const placement = z.object({
+  projectId: key,
+  revision: z.number(),
+  owner: z.object({ kind: z.literal('page'), id: key }),
+  node: z.object({ id: key, definitionId: key, props: z.record(z.string(), z.unknown()) })
+});
 // A site starter may replace the home page, shared styles and navigation.
 // Count actual roots, including sections with no copy. A page with no
 // visible text can still contain a design the owner wants to keep.
@@ -231,12 +237,11 @@ export async function prepareGuide(
         return stale();
       const { equals: match } = focus;
       if (match && !Object.hasOwn(values, match.value)) return missing([match.value]);
-      const sections = current.data.sections.filter(
-        (s) =>
-          s.componentId === focus.componentId &&
-          (!Object.hasOwn(values, 'node') || s.id === values.node) &&
-          (!match || (typeof values[match.value] === 'string' && s.props?.[match.field] === values[match.value]))
+      const candidates = current.data.sections.filter(
+        (s) => s.componentId === focus.componentId && (!Object.hasOwn(values, 'node') || s.id === values.node)
       );
+      const sections =
+        match && candidates.length > 1 ? candidates.filter((s) => s.props?.[match.field] === values[match.value]) : candidates;
       if (sections.length !== 1) return unavailable('Choose a single matching section with read_page and supply its ID as values.node.');
       const section = sections[0];
       const nodeId = section.id;
@@ -247,15 +252,36 @@ export async function prepareGuide(
         .set('target', { pageId, nodeId })
         .set('ref', { owner, nodeId })
         .set('heading', { owner, nodeId, partId: 'heading' });
-      if (focus.item) {
-        const { list, field } = focus.item;
-        const entries = z.array(z.record(z.string(), z.unknown())).safeParse(section.props?.[list]);
-        if (!entries.success) return unavailable('Inspect the list source with inspect_element.');
-        if (!Object.hasOwn(values, 'item')) return missing(['item']);
-        const selected = entries.data.filter((e) => e.id === values.item || e[field] === values.item);
-        if (selected.length !== 1 || typeof selected[0].id !== 'string')
-          return unavailable('Supply one matching list item ID from inspect_element.');
-        bindings.set('item', selected[0].id);
+      if (focus.item && !Object.hasOwn(values, 'item')) return missing(['item']);
+      // read_page shortens strings and shows only the first list rows. A label
+      // that appears unique there can occur again later in the same list.
+      if (focus.item || match) {
+        const full = await read('studio_read', { operation: 'inspect_element', input: { owner, nodeId } });
+        if (full.isError) return full;
+        const inspected = placement.safeParse(full.body);
+        if (!inspected.success) return unavailable('Read the full section with inspect_element.');
+        const { data } = inspected;
+        if (
+          data.projectId !== projectId ||
+          data.revision !== revision ||
+          data.owner.id !== id ||
+          data.node.id !== nodeId ||
+          data.node.definitionId !== section.definitionId
+        )
+          return stale();
+        if (match && (typeof values[match.value] !== 'string' || data.node.props[match.field] !== values[match.value]))
+          return unavailable('The expected text does not match this section. Read its current value with inspect_element.');
+        if (focus.item) {
+          const { list, field } = focus.item;
+          const entries = z.array(z.record(z.string(), z.unknown())).safeParse(data.node.props[list]);
+          if (!entries.success) return unavailable('Inspect the list source with inspect_element.');
+          const selected = entries.data.filter(
+            (e) => e.id === values.item || (typeof values.item === 'string' && values.item.trim() && e[field] === values.item)
+          );
+          if (selected.length !== 1 || typeof selected[0].id !== 'string')
+            return unavailable('Supply one matching list item ID from inspect_element.');
+          bindings.set('item', selected[0].id);
+        }
       }
     }
   } else if (focus) return missing(['page']);

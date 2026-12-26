@@ -745,6 +745,95 @@ describe('preparing guidance on the open project', () => {
     expect(r.session.state).toBe(state);
   });
 
+  it('compares a requested exact value with the whole heading rather than the preview in read_page', async () => {
+    const { r, a, fetch } = await prepare();
+    const current = 'The park by the harbour. '.repeat(12).trim();
+    const pageId = r.session.state.site.homePageId;
+    const nodeId = r.session.state.pages[pageId].rootIds[0];
+    const edit = await r.call('studio_edit', {
+      changes: [{ operation: 'set_text', input: { target: { pageId, nodeId }, field: 'heading', text: current } }]
+    });
+    expect(edit.body.status).toBe('applied');
+    const summary = (await a.call('studio_read', { operation: 'read_page', input: { pageId } })).body;
+    const clipped = (summary.sections as { props: { heading: string } }[])[0].props.heading;
+    expect(clipped.length).toBeLessThan(current.length);
+    const { projectId, revision } = (await a.call('studio_context')).body;
+    fetch.mockImplementation(async () =>
+      Response.json({
+        ...guide,
+        focus: { componentId: 'hero.split', equals: { field: 'heading', value: 'current' } },
+        steps: [{ tool: 'studio_edit', operation: 'set_text', input: { target: '$heading', field: 'heading', text: '$text' } }]
+      })
+    );
+    const ask = async (value: string) =>
+      (
+        await a.call('studio_runbook', {
+          task,
+          prepare: { projectId, revision, page: '/', values: { current: value, text: 'Harbour park' } }
+        })
+      ).body;
+    expect((await ask(clipped)).status).toBe('unavailable');
+    expect((await ask(current)).status).toBe('ready');
+    expect(r.session.revision).toBe(revision);
+  });
+
+  it('checks the full list when a label repeats beyond the page summary or the requested item is later', async () => {
+    const { r, a, fetch } = await prepare();
+    const items = Array.from({ length: 16 }, (_, i) => ({
+      question: i === 13 ? 'Where is room 1?' : 'Where is room ' + i + '?',
+      answer: 'Floor ' + (i + 1)
+    }));
+    const built = await r.call('studio_edit', {
+      changes: [
+        {
+          operation: 'upsert_page_with_sections',
+          input: { slug: 'rooms', title: 'Rooms', sections: [{ componentId: 'faq.list', props: { heading: 'Rooms', items } }] }
+        }
+      ]
+    });
+    expect(built.body.status, JSON.stringify(built.body)).toBe('applied');
+    const before = r.session.state;
+    const { projectId, revision } = (await a.call('studio_context')).body;
+    const page = Object.values(before.pages).find((p) => p.route === '/rooms/')!;
+    const node = page.nodes[page.rootIds[0]];
+    if (node.kind !== 'instance') throw new Error('Expected an FAQ');
+    const saved = node.props.items as { id: string; question: string }[];
+    const row = await a.call('studio_read', { operation: 'read_page', input: { pageId: page.id } });
+    expect(JSON.stringify(row.body)).not.toContain('Where is room 15?');
+    fetch.mockImplementation(async () =>
+      Response.json({
+        ...guide,
+        focus: { componentId: 'faq.list', item: { list: 'items', field: 'question' } },
+        steps: [
+          {
+            tool: 'studio_edit',
+            operation: 'edit_list',
+            input: {
+              target: { pageId: '$page', nodeId: '$node', itemId: '$item' },
+              prop: 'items',
+              action: 'update',
+              fields: { answer: '$text' }
+            }
+          }
+        ]
+      })
+    );
+    const ask = async (item: string) =>
+      (
+        await a.call('studio_runbook', {
+          task,
+          prepare: { projectId, revision, page: page.id, values: { item, text: 'On the next floor.' } }
+        })
+      ).body;
+    expect(await ask(saved[1].question)).toMatchObject({ status: 'unavailable', message: expect.stringContaining('item ID') });
+    for (const item of [saved[15].question, saved[15].id, saved[13].id]) {
+      const target = item === saved[13].id ? saved[13] : saved[15];
+      expect(await ask(item)).toMatchObject({ status: 'ready', preview: { changes: [{ input: { target: { itemId: target.id } } }] } });
+    }
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.session.state).toBe(before);
+  });
+
   it('keeps a selection on its page and rechecks it if the author clicks elsewhere without editing', async () => {
     const { r, a, fetch, context } = await prepare();
     const { state } = r.session;
