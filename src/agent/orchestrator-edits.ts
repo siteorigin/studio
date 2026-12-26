@@ -24,7 +24,8 @@ import type { RunAttempt } from './orchestrator-attempt';
 import { measureLive } from './orchestrator-checks';
 import { readRevision, refused, restoredNothingMore } from './orchestrator-project';
 import { READ_ONLY_REFUSAL, batchChecks } from './orchestrator-prompts';
-import { approveRouting } from './orchestrator-questions';
+import { approveRouting, askUser } from './orchestrator-questions';
+import { groupedChoices } from './item-choice';
 import { NO_SPAN } from './orchestrator-shared';
 
 /** The author asked for a picture to be decorative, in their request or an answer to the run's question. */
@@ -75,6 +76,74 @@ async function keepDrafts(attempt: RunAttempt, operations: EditOperation[], res:
       );
     }
   }
+}
+
+/** The owner clicked a grouped heading such as a day on a schedule.
+ * No row is selected. Only a choice of an exact before and after allows a
+ * write, through the same checks as any other edit. */
+export async function chooseGroupedText(attempt: RunAttempt) {
+  const { run, session, authority, msg } = attempt;
+  if (
+    attempt.ask ||
+    attempt.teacher ||
+    attempt.rebuild ||
+    attempt.delegation ||
+    attempt.ctl.carried ||
+    run.learn ||
+    run.target === 'draft' ||
+    msg.questions?.length ||
+    turnSteers(msg).length
+  )
+    return;
+  const request = attempt.userMsg.text;
+  const offer = groupedChoices(session.state, authority, request);
+  if (!offer) return;
+  const { value, choices, field } = offer;
+  const revision = session.revision;
+  // Keep long lists navigable and accept an item only on the page where
+  // the owner saw its original text. A typed ordinal grants nothing.
+  const size = 6;
+  let offset = 0;
+  let choice;
+  while (!choice) {
+    const page = choices.slice(offset, offset + size);
+    const more = offset + size < choices.length;
+    const navigation = [...(more ? ['Next items'] : []), ...(offset ? ['Previous items'] : []), 'Keep the original'];
+    const answer = await askUser(
+      attempt,
+      'Which item should have its ' + field + ' changed to “' + value + '”? Only that item will change.',
+      [...page.map((c) => c.label), ...navigation],
+      false,
+      undefined,
+      'running',
+      undefined,
+      {},
+      [...page.map((c) => 'From “' + c.previous + '” to “' + value + '”'), ...navigation.map(() => null)]
+    );
+    if (attempt.signal.aborted || attempt.keepAsked) throw new Error('Canceled');
+    if (revision !== session.revision || turnSteers(msg).length)
+      return { status: 'no-changes' as const, summary: 'The request or site changed. Select the item again. Nothing changed.' };
+    if (more && answer === 'Next items') offset += size;
+    else if (offset && answer === 'Previous items') offset -= size;
+    else {
+      choice = page.find((c) => c.label === answer);
+      if (!choice) return { status: 'no-changes' as const, summary: 'No item changed.' };
+    }
+  }
+  attempt.callRevision = revision;
+  const result = await applyChange(attempt, [choice.operation], revision, 'Change one ' + field, 'chosen-item', {
+    itemChoice: { request, choice }
+  });
+  attempt.callRevision = null;
+  if (attempt.signal.aborted || attempt.keepAsked) throw new Error('Canceled');
+  if (!result.ok)
+    return { status: 'failed' as const, summary: result.error?.author ?? 'Studio could not save that change. Select the item again.' };
+  attempt.executedOps.push(choice.operation);
+  attempt.opResults.push(result.results?.[0] ?? {});
+  return {
+    status: 'completed' as const,
+    summary: 'Changed the ' + field + ' on item ' + choice.position + ' from “' + choice.previous + '” to “' + value + '”.'
+  };
 }
 
 /** Apply a batch of the model's to the project, once everything that holds the run back has passed it. */

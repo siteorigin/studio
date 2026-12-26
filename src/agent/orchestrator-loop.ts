@@ -3,8 +3,9 @@ import { newId } from '@shared/ids';
 import { answerQuestion, judgeEdit } from './orchestrator-answers';
 import type { RunAttempt } from './orchestrator-attempt';
 import { runCalls } from './orchestrator-calls';
+import { chooseGroupedText } from './orchestrator-edits';
 import { hearSteers, readSteerBranches } from './orchestrator-context';
-import { type Round, concludeAfterSteers, ended, leave, nextStep, revertAndFinish, stopAsAsked } from './orchestrator-ending';
+import { type Round, concludeAfterSteers, ended, endUnusedRun, leave, nextStep, revertAndFinish, stopAsAsked } from './orchestrator-ending';
 import { routeFirstStep } from './orchestrator-groups';
 import { openAttempt } from './orchestrator-opening';
 import { type StepReply, judgeFailure, streamStep, takeReply } from './orchestrator-stream';
@@ -51,6 +52,13 @@ async function runStep(attempt: RunAttempt): Promise<Round> {
   if (signal.aborted) throw new Error('Canceled');
   if (attempt.keepAsked) return ended(stopAsAsked(attempt));
   hearSteers(attempt);
+  if (attempt.turns === 1 && attempt.authority.kind === 'selection' && attempt.authority.part?.partId) {
+    const chosen = await chooseGroupedText(attempt);
+    if (chosen)
+      return chosen.status === 'completed'
+        ? concludeReply(attempt, chosen.summary)
+        : ended(endUnusedRun(attempt, chosen.status, chosen.summary));
+  }
 
   const fitted = fitStep(attempt);
   if (!fitted) return nextStep(attempt);

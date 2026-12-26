@@ -669,6 +669,108 @@ describe('SiteOrigin Studio’s own model loader', () => {
     return { session, id, send };
   }
 
+  it('asks which entry a shared day means, cancels cleanly and edits just the chosen value without inference', async () => {
+    const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
+    const owner = { kind: 'page' as const, id };
+    const nodeId = 'n_schedule';
+    const items = [
+      { day: 'Tuesday', time: '10 am', title: 'Briefing' },
+      { day: 'Friday', time: '2 pm', title: 'Studio visit' },
+      { day: 'Friday', time: '4 pm', title: 'Q and A' }
+    ];
+    const add = await session.apply(
+      {
+        operations: [{ type: 'node.insert', componentId: 'content.schedule', owner, parentId: null, newNodeId: nodeId, props: { items } }]
+      },
+      { source: 'user', label: 'Insert schedule' }
+    );
+    expect(add.ok).toBe(true);
+    const before = structuredClone(session.state);
+    const node = before.pages[id].nodes[nodeId] as InstanceNode;
+    const def = before.components[node.definitionId];
+    const context = {
+      scope: 'selection' as const,
+      selectionLabel: 'Day headings',
+      selection: { owner, nodeId: def.parts.day.nodeId, instancePath: [nodeId], partId: 'day' }
+    };
+    const edit = 'Set this day to “Thursday”.';
+    for (const choice of ['Keep the original', 'Item 2', 'Item 99, Elsewhere']) {
+      const denied = await send(edit, context, [], 'no-changes', undefined, () => choice);
+      await denied.close();
+      expect(denied.message?.questions).toHaveLength(1);
+      expect(denied.bodies).toEqual([]);
+      expect(denied.message?.result?.canUndo).toBe(false);
+      expect(session.state).toEqual(before);
+    }
+    const done = await send(edit, context, [], 'completed', undefined, (choices) => choices[1]);
+    try {
+      expect(done.bodies).toEqual([]);
+      expect(done.message?.questions).toEqual([
+        expect.objectContaining({
+          own: true,
+          choices: ['Item 1, Briefing', 'Item 2, Studio visit', 'Item 3, Q and A', 'Keep the original'],
+          choiceDescriptions: ['From “Tuesday” to “Thursday”', 'From “Friday” to “Thursday”', 'From “Friday” to “Thursday”', null]
+        })
+      ]);
+      expect(done.message?.result?.canUndo).toBe(true);
+      const after = structuredClone(before);
+      ((after.pages[id].nodes[nodeId] as InstanceNode).props.items as Array<{ day: string }>)[1].day = 'Thursday';
+      expect(session.state).toEqual(after);
+      await done.undo();
+      expect(session.state).toEqual(before);
+    } finally {
+      await done.close();
+    }
+  });
+
+  it('shows the previous values across a long list of choices without treating a hidden name as consent', async () => {
+    const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
+    const owner = { kind: 'page' as const, id },
+      nodeId = 'n_classes';
+    const items = Array.from({ length: 13 }, (_, i) => ({ title: 'Class ' + (i + 1), day: 'Tuesday' }));
+    const created = await session.apply(
+      {
+        operations: [{ type: 'node.insert', componentId: 'content.schedule', owner, parentId: null, newNodeId: nodeId, props: { items } }]
+      },
+      { source: 'user', label: 'Schedule' }
+    );
+    expect(created.ok).toBe(true);
+    const before = structuredClone(session.state);
+    const node = before.pages[id].nodes[nodeId] as InstanceNode;
+    const def = before.components[node.definitionId];
+    const selected = {
+      scope: 'selection' as const,
+      selectionLabel: 'Day headings',
+      selection: { owner, nodeId: def.parts.day.nodeId, instancePath: [nodeId], partId: 'day' }
+    };
+    const request = 'Please change the selected day to “Friday”.';
+    const word = 'Item 13, Class 13';
+    const denied = await send(request, selected, [], 'no-changes', undefined, () => word);
+    await denied.close();
+    expect(denied.bodies).toHaveLength(0);
+    expect(session.state).toEqual(before);
+    const sequence = ['Next items', 'Previous items', 'Next items', 'Next items', word];
+    const offered: string[][] = [];
+    const done = await send(request, selected, [], 'completed', undefined, (choices) => {
+      offered.push(choices);
+      return sequence.shift() ?? 'Keep the original';
+    });
+    try {
+      expect(offered).toHaveLength(5);
+      expect(offered[0]).not.toContain(word);
+      expect(offered[2]).toEqual(offered[0]);
+      expect(offered[4]).toEqual([word, 'Previous items', 'Keep the original']);
+      expect(done.bodies).toHaveLength(0);
+      const after = structuredClone(before);
+      ((after.pages[id].nodes[nodeId] as InstanceNode).props.items as { day: string }[])[12].day = 'Friday';
+      expect(session.state).toEqual(after);
+      await done.undo();
+      expect(session.state).toEqual(before);
+    } finally {
+      await done.close();
+    }
+  });
+
   it('keeps an exact price selection out of requests for another row, field or set of items', async () => {
     const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
     const owner = { kind: 'page' as const, id };

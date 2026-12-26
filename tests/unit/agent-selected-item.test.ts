@@ -2,7 +2,8 @@ import { afterEach, expect, it } from 'vitest';
 import type { ElementRef, InstanceNode } from '@shared/types';
 import type { EditOperation } from '@shared/ops';
 import { placementItems } from '@shared/item-styles';
-import { authorityFor, checkAuthority, pickedItemText } from '@agent/scope';
+import { authorityFor, checkAuthority, pickedItemText, readCodePart } from '@agent/scope';
+import { groupedChoices } from '@agent/item-choice';
 import { selectedText, selectionTarget, selectionTools } from '@agent/selection';
 import { codePartTexts } from '../../src/main/codecheck';
 import { localReviewDetails } from '@agent/local-review';
@@ -284,4 +285,69 @@ it('distinguishes other rows, protected fields and unsaved drafts from live repl
   const labelTarget = { ...target, texts: { ...target.texts, paths: ['items.name'] } };
   expect(selectedItemReply(state, labelTarget, 'Set the price for the chair to “£80”.')?.summary).toContain('identifying this item');
   expect(selectedItemReply(state, labelTarget, 'Set the name for the chair to “Folding chair”.')).toBeUndefined();
+});
+
+it('binds the owner’s grouped choice to the original request, source, position, row, value and label', async () => {
+  const r = await rig();
+  const owner = { kind: 'page' as const, id: r.session.state.site.homePageId };
+  const nodeId = 'n_schedule';
+  const items = ['Planning', 'Design', 'Materials'].map((title) => ({ title, day: 'Saturday' }));
+  const input = { owner, newNodeId: nodeId, componentId: 'content.schedule', props: { items } };
+  expect((await r.call('studio_edit', { changes: [{ operation: 'node.insert', input }] })).body.status).toBe('applied');
+  const state = structuredClone(r.session.state);
+  const node = state.pages[owner.id].nodes[nodeId] as InstanceNode;
+  const def = state.components[node.definitionId];
+  const selection: ElementRef = { owner, nodeId: def.parts.day.nodeId, instancePath: [nodeId], partId: 'day' };
+  const limit = authorityFor(selection, 'Day headings', null, state);
+  if (limit.kind !== 'selection' || !limit.part) throw Error('Expected the Day headings selection');
+  limit.part.texts = await readCodePart(def.source!, 'day', codePartTexts);
+  const request = 'Set this day to “Wednesday”.';
+  const rows = node.props.items as { id: string; title: string; day: string }[];
+  const choices = groupedChoices(state, limit, request)!.choices;
+  expect(choices).toHaveLength(3);
+  const choice = choices[1];
+  const op = choice.operation;
+  const grants = { itemChoice: { request, choice } };
+  const check = (...edits: EditOperation[]) => checkAuthority(state, edits, limit, grants);
+  expect(checkAuthority(state, [op], limit)).toBeTruthy();
+  expect(check(op)).toBeNull();
+  expect(check({ ...op, itemId: rows[0].id })).toBeTruthy();
+  expect(check({ ...op, field: 'title' })).toBeTruthy();
+  expect(check({ ...op, value: 'Thursday' })).toBeTruthy();
+  expect(check({ ...op, owner: { ...owner, id: 'elsewhere' } })).toBeTruthy();
+  expect(check({ ...op, itemId: undefined, value: [] })).toBeTruthy();
+  expect(check(op, choices[2].operation)).toBeTruthy();
+  expect(checkAuthority(state, [op], limit, { itemChoice: { request: 'Set this day to “Friday”.', choice } })).toBeTruthy();
+  for (const text of [
+    'Do not set this day to “Wednesday”.',
+    'Set this day to “Wednesday” or “Thursday”.',
+    'Set this day to “Wednesday” and delete the other entries.',
+    'Preview “Wednesday”.',
+    'Change the first day to “Wednesday”.',
+    'Set this title to “Wednesday”.',
+    'Set this day to “<b>Wednesday</b>”.',
+    'Set this day to “Wednesday”?'
+  ]) {
+    expect(groupedChoices(state, limit, text), text).toBeUndefined();
+  }
+  for (const part of [{ itemId: rows[0].id }, { nested: true }, { regionNodeId: 'other' }, { partId: 'unknown' }]) {
+    expect(groupedChoices(state, { ...limit, part: { ...limit.part, ...part } }, request)).toBeUndefined();
+  }
+  node.listSources = { items: { collectionId: 'news' } } as never;
+  expect(check(op)).toBeTruthy();
+  delete node.listSources;
+  node.props.items = [rows[1], rows[0], rows[2]];
+  expect(check(op)).toBeTruthy();
+  node.props.items = [rows[0], rows[1], rows[1]];
+  expect(check(op)).toBeTruthy();
+  node.props.items = rows;
+  rows[1].title = 'Something else';
+  expect(check(op)).toBeTruthy();
+  rows[1].title = 'Design';
+  rows[1].day = 'Monday';
+  expect(check(op)).toBeTruthy();
+  rows[1].day = 'Saturday';
+  expect(check(op)).toBeNull();
+  def.source += '\n';
+  expect(check(op)).toBeTruthy();
 });

@@ -34,6 +34,7 @@ import {
 import { dependentsOf } from '@engine/definitions';
 import { anchorFollowers, named, type AnchorFollowers } from '@engine/anchor-links';
 import { selectedListText } from '@shared/list-text';
+import { groupedChoices, type ItemChoice } from './item-choice';
 import { treeFor } from '@shared/model';
 import { normalizeRoute } from '@shared/routes';
 import { maskMentions } from '@shared/chat-mentions';
@@ -972,6 +973,9 @@ const PAGE_SETTINGS = new Set([
 
 /** What a page's run may also do, granted by the tool call that sends the batch: never by the model. */
 export interface AuthorityGrants {
+  /** An app question about a grouped heading. The choice is a single
+   * complete edit. Neither the selection nor any later call is widened. */
+  itemChoice?: { request: string; choice: ItemChoice };
   /** The menu links to the page that the page tool compiled, because the call asked for them (addToHeaderNav,
    *  addToFooterNav). Only these exact insertions reach the shared header and footer. */
   navigation?: EditOperation[];
@@ -1182,6 +1186,23 @@ export function authorityCheck(
   authority: Authority,
   grants: AuthorityGrants = {}
 ): string | null | ((draft: ProjectState, op: EditOperation) => string | null) {
+  if (grants.itemChoice) {
+    const { request, choice } = grants.itemChoice;
+    const offered = groupedChoices(state, authority, request);
+    if (
+      ops.length === 1 &&
+      sameOp(ops[0], choice.operation) &&
+      offered?.choices.some(
+        (c) =>
+          c.position === choice.position &&
+          c.label === choice.label &&
+          c.previous === choice.previous &&
+          sameOp(c.operation, choice.operation)
+      )
+    )
+      return null;
+    return 'The chosen item no longer matches this change. Select the item again.';
+  }
   if (authority.kind === 'site') return null;
   // The author's own private notes and to-do list are no part of the website, so no scope limits them (#2272).
   if (privateGrantCovers(ops, grants)) return null;
