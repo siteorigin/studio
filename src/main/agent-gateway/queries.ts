@@ -32,7 +32,10 @@ import { generatedCss } from './generated-css';
 import { outline } from './outline';
 
 type Result = Record<string, unknown> | string;
-type QueryContext = CallContext & { copyChoices?: (items: number[]) => Result };
+export type QueryContext = CallContext & {
+  proposalBase?: { state: ProjectState; revision: number };
+  copyChoices?: (items: number[]) => Result;
+};
 type Read<T> = (state: ProjectState, args: T, context: QueryContext) => Result | Promise<Result>;
 
 export interface Query extends Entry {

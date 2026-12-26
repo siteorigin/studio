@@ -498,6 +498,23 @@ try {
   const changedMenu = menuDelta.body.views[0].compared;
   assert.ok(changedMenu.changedPixels > 0);
   assert.ok(changedMenu.changedArea.height > menu.area.height);
+  const openedLinks = { pageId: home.id, viewport: 390, openDisclosure: menu.name, group: 'links' };
+  const compareLinks = async (compare) =>
+    (await ok('studio_read', { operation: 'inspect_outline', input: { ...openedLinks, compare } })).body;
+  const revealed = await compareLinks('rest');
+  assert.equal(revealed.before.width, 390);
+  assert.equal(revealed.before.openDisclosure, undefined);
+  assert.ok(revealed.added > 0);
+  assert.equal(revealed.total, revealed.before.total + revealed.added - revealed.removed);
+  const added = revealed.changes.find((c) => c.op === 'added');
+  const located = await ok('studio_read', { operation: 'inspect_outline', input: { ...openedLinks, offset: added.offset, limit: 1 } });
+  assert.equal(located.body.items[0].name, added.name);
+  assert.equal(located.body.items[0].destination, added.destination);
+  const wide = await compareLinks({ viewport: 'desktop' });
+  assert.equal(wide.before.width, 1280);
+  assert.ok(wide.before.total > 0);
+  assert.equal(wide.total, revealed.total);
+  assert.equal(wide.items, undefined);
   step('preview control styles in a disposable page without operating the phone menu');
   for (const state of ['hover', 'focus-visible']) {
     const control = { name: menu.name, state };
@@ -553,6 +570,7 @@ try {
   });
   console.log(`${Date.now() - t0} ms`, JSON.stringify(edit.body));
   assert.equal(edit.body.status, 'applied');
+  assert.equal(edit.body.projectId, projectId);
   assert.equal(heroOf(await read()).props.heading, 'Calm rooms by the sea');
   await ok('studio_act', { projectId, operation: 'undo', input: { revision: edit.body.revision } });
   assert.equal(heroOf(await read()).props.heading, before.props.heading);
@@ -634,7 +652,20 @@ try {
   console.log(JSON.stringify(proposed.body));
   const { proposal, proposalVersion } = proposed.body;
   assert.equal(proposed.body.saved, false);
+  assert.equal(proposed.body.projectId, projectId);
   assert.deepEqual(proposed.body.affected.pages, [`Pricing (${pricing.id})`]);
+  const order = await ok('studio_read', {
+    operation: 'inspect_outline',
+    proposal,
+    input: { pageId: pricing.id, viewport: 390, compare: 'saved' }
+  });
+  assert.equal(order.body.comparedWithRevision, inspected.revision);
+  assert.equal(order.body.projectId, projectId);
+  assert.equal(order.body.proposalVersion, proposalVersion);
+  assert.ok(order.body.total > 0);
+  assert.equal(order.body.before.total, order.body.total);
+  assert.deepEqual(order.body.changes, []);
+  assert.equal(order.body.added + order.body.removed, 0);
   const proposedStyle = await trace(proposal);
   assert.equal(proposedStyle.proposalVersion, proposalVersion);
   assert.deepEqual(proposedStyle.styles.columns.winning, [{ source: 'placement', property: 'columns', scope: 'phone', value: 1 }]);

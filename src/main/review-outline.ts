@@ -32,6 +32,8 @@ const groups = {
 export type OutlineGroup = keyof typeof groups;
 export interface OutlineRequest {
   group?: OutlineGroup;
+  /** For internal comparisons only. Keep full names until after matching and skip geometry. */
+  orderOnly?: boolean;
   openDisclosure?: string;
   control?: ControlPreview;
   offset: number;
@@ -148,11 +150,14 @@ const disclosure = 'DisclosureTriangle';
 
 /** Match the name the agent can actually copy. Long names can share the
  * same prefix, so count duplicates after clipping to the reply budget. */
-function outlineName(node: AXNode) {
-  const name = node.name?.value?.trim() ?? '';
+export function shortOutlineName(name: string) {
   if (name.length <= 180) return name;
   // Avoid splitting a UTF-16 pair at the ellipsis.
   return name.slice(0, name.codePointAt(178)! > 0xffff ? 178 : 179) + '…';
+}
+
+function outlineName(node: AXNode) {
+  return shortOutlineName(node.name?.value?.trim() ?? '');
 }
 
 function controlName(node: AXNode) {
@@ -247,14 +252,14 @@ export async function readOutline(page: CdpPage, url: string, width: number, hei
       const to = role === 'link' ? destination(property('url'), url) : undefined;
       return {
         role: role === disclosure ? 'disclosure' : role,
-        name,
+        name: request.orderOnly ? (node.name?.value?.trim() ?? '') : name,
         ...(occurrence && (seen.get(name) ?? 0) > 1 ? { occurrence } : {}),
         ...(role === 'heading' && typeof level === 'number' ? { level } : {}),
         ...(typeof expanded === 'boolean' ? { expanded } : {}),
         ...(property('disabled') === true ? { disabled: true } : {}),
         ...(property('required') === true ? { required: true } : {}),
         ...(to ? { destination: to } : {}),
-        ...(await locate(page, node.backendDOMNodeId, width, height, request.group === 'images'))
+        ...(request.orderOnly ? {} : await locate(page, node.backendDOMNodeId, width, height, request.group === 'images'))
       };
     })
   );

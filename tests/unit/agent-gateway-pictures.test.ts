@@ -796,3 +796,118 @@ it('preserves a repeatable one-shade change and reports an unstable picture inst
   expect(varying.body.views).toMatchObject([{ compared: { unavailable: expect.stringMatching(/stable/i) } }]);
   expect(shots).toHaveLength(0);
 });
+
+it('reports only the reading order change and preserves duplicate occurrences on each side', async () => {
+  const { r, home } = await camera();
+  const release = vi.spyOn(r.studio, 'releasePage');
+  const link = { role: 'link', name: 'Book', destination: '/visit/' };
+  const compare = { viewport: 'desktop' };
+  const input = { pageId: home.id, viewport: 390, group: 'links', openDisclosure: 'Menu', compare };
+  r.studio.outline = async (_url, width, _signal, request) => {
+    expect(request).toMatchObject({ offset: 0, orderOnly: true, group: 'links' });
+    const small = width === 390;
+    expect(request.openDisclosure).toBe(small ? 'Menu' : undefined);
+    const items = small
+      ? [
+          { ...link, destination: '/classes/', occurrence: 1 },
+          { ...link, occurrence: 2 }
+        ]
+      : [link];
+    return {
+      ok: true,
+      outline: { items, total: items.length, counts: { headings: 4, links: items.length, controls: 1, landmarks: 3, images: 2 } }
+    };
+  };
+  const result = await r.call('studio_read', { operation: 'inspect_outline', input });
+  expect(result.body).toMatchObject({
+    width: 390,
+    total: 2,
+    group: 'links',
+    openDisclosure: 'Menu',
+    added: 1,
+    removed: 0,
+    before: { width: 1280, total: 1 },
+    changes: [{ op: 'added', offset: 0, name: 'Book', occurrence: 1, destination: '/classes/' }]
+  });
+  expect(result.body).not.toHaveProperty('items');
+  expect(result.body).not.toHaveProperty('nextOffset');
+  expect(release).toHaveBeenCalledOnce();
+});
+
+it('uses the exact base of the proposal and pages differences even when two long names start alike', async () => {
+  const { r, home, propose } = await camera();
+  const { proposal } = await propose();
+  const base = r.session.revision;
+  const start = '🌕'.repeat(90);
+  const same = { role: 'heading', level: 1, name: 'Shop' };
+  let reads = 0;
+  r.studio.outline = async () => {
+    const items = [same, { ...same, name: start + (reads++ % 2 ? 'Original' : 'Changed') }];
+    return { ok: true, outline: { items, total: 2, counts: { headings: 2, controls: 0, links: 0, landmarks: 0, images: 0 } } };
+  };
+  const input = { pageId: home.id, viewport: 767, compare: 'saved', limit: 1 };
+  const first = await r.call('studio_read', { operation: 'inspect_outline', proposal, input });
+  expect(first.body).toMatchObject({
+    proposal,
+    proposalVersion: 1,
+    saved: false,
+    comparedWithRevision: base,
+    before: { width: 767 },
+    width: 767,
+    added: 1,
+    removed: 1,
+    nextOffset: 1
+  });
+  const next = await r.call('studio_read', { operation: 'inspect_outline', proposal, input: { ...input, offset: first.body.nextOffset } });
+  expect(next.body).not.toHaveProperty('nextOffset');
+  const changes = [...(first.body.changes as object[]), ...(next.body.changes as object[])];
+  expect(changes).toEqual(
+    expect.arrayContaining(['removed', 'added'].map((op) => ({ op, offset: 1, ...same, name: '🌕'.repeat(89) + '…', clipped: true })))
+  );
+  expect(JSON.stringify(changes)).not.toMatch(/Original|Changed/);
+  expect(reads).toBe(4);
+});
+
+it('compares an open control with the same disclosure at rest and refuses missing evidence', async () => {
+  const { r, home } = await camera();
+  const control = { name: 'Visit', state: 'focus-visible' };
+  const input = { pageId: home.id, viewport: 'phone', openDisclosure: 'Menu', control, compare: 'rest' };
+  const inspect = (extra = {}) => r.call('studio_read', { operation: 'inspect_outline', input: { ...input, ...extra } });
+  const calls: unknown[] = [];
+  let unavailable = false;
+  let total = 0;
+  r.studio.outline = async (_url, _width, _signal, request) => {
+    calls.push(request.control);
+    expect(request.openDisclosure).toBe('Menu');
+    if (!request.control && unavailable) return { ok: false, reason: 'failed', detail: 'Missing original' };
+    return { ok: true, outline: { items: [], total, counts: { headings: 0, controls: 0, links: 0, landmarks: 0, images: 0 } } };
+  };
+  for (const extra of [
+    { compare: 'saved' },
+    { compare: { viewport: 23 } },
+    { compare: { viewport: 390, click: true } },
+    { control: undefined, openDisclosure: undefined }
+  ]) {
+    expect((await inspect(extra)).isError).toBe(true);
+  }
+  expect(calls).toHaveLength(0);
+  expect((await inspect()).body).toMatchObject({
+    before: { width: 390, openDisclosure: 'Menu', total: 0 },
+    control,
+    changes: [],
+    added: 0,
+    removed: 0
+  });
+  expect(calls).toEqual([control, undefined]);
+  unavailable = true;
+  const failed = await inspect();
+  expect(failed.isError).toBe(true);
+  expect(failed.body.message).toMatch(/Missing original/);
+  expect(failed.body).not.toHaveProperty('changes');
+  unavailable = false;
+  total = 4000;
+  const partial = await inspect();
+  expect(partial.isError).toBe(true);
+  expect(partial.body.message).toMatch(/group/);
+  expect(partial.body).not.toHaveProperty('changes');
+});

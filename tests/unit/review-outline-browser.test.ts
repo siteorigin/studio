@@ -58,6 +58,13 @@ describe.skipIf(!existsSync(chromium.executablePath()))('the visitor’s reading
     }
   }
 
+  it('compares the full name internally without collecting boxes, targets or form values', async () => {
+    const long = 'Book '.repeat(60) + 'an afternoon';
+    const { items } = await read({ orderOnly: true }, 390, '<h2>' + long + '</h2>');
+    expect(items).toContainEqual({ role: 'heading', name: long, level: 2 });
+    expect(JSON.stringify(items)).not.toMatch(/PRIVATE|"area"|"desc"|"picture"/);
+  });
+
   it('reads actual names including ARIA labels and omits form values, hidden content and embedded documents', async () => {
     const { items, counts } = await read();
     expect(JSON.stringify(items)).not.toMatch(/PRIVATE|Never rendered|Decorative|Behind the disclosure|Wide navigation/);

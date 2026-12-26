@@ -547,7 +547,13 @@ export class Gateway {
       const result = await (e as Query).read(
         p.state,
         args.data,
-        proposal ? { ...ctx, copyChoices: (items) => this.copyReviews.choices(p, items) } : ctx
+        proposal
+          ? {
+              ...ctx,
+              proposalBase: { state: p.base, revision: p.baseRevision },
+              copyChoices: (items) => this.copyReviews.choices(p, items)
+            }
+          : ctx
       );
       const where = source();
       return typeof result === 'string' ? refused(result, where) : { body: this.fit({ ...result, ...where }, true, undefined, operation) };

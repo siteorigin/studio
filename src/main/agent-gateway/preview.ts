@@ -75,6 +75,16 @@ export function inspectProposal(ctx: CallContext, p: Proposal, pageId: string, w
   return withPage(ctx, p.state, pageId, async (page) => ('error' in page ? page : page.inspect(width, options)));
 }
 
+/** A reused address is not evidence of an earlier version of this page. */
+export function originalPage(state: ProjectState, target: PreviewPage) {
+  const saved = previewPage(state, target.id);
+  return saved &&
+    saved.kind === target.kind &&
+    (target.kind === 'page' || (saved.kind !== 'page' && saved.collectionId === target.collectionId))
+    ? saved
+    : undefined;
+}
+
 export async function renderViews(ctx: CallContext, p: Proposal, target: PreviewPage, a: Look, element?: CaptureTarget) {
   const pageId = target.id;
   // Pin the preference for both snapshots and every width, even if the author switches palettes during the call.
@@ -195,13 +205,7 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
   await withPage(ctx, p.state, pageId, (page) => {
     if (!a.compare || 'error' in page) return capture(page);
     if (rest) return capture(page, page);
-    const saved = previewPage(p.base, pageId);
-    if (
-      !saved ||
-      saved.kind !== target.kind ||
-      (target.kind !== 'page' && (saved.kind === 'page' || saved.collectionId !== target.collectionId))
-    )
-      return capture(page, { error: 'The page is new.' });
+    if (!originalPage(p.base, target)) return capture(page, { error: 'The page is new.' });
     return withPage(ctx, p.base, pageId, (before) => capture(page, before));
   });
   return { images, views, legend, ok: a.compare === 'summary' ? compared === widths.length : images.length > 0 };
