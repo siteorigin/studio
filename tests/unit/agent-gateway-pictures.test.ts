@@ -263,3 +263,54 @@ it('keeps every image and issue counts when four full inspection reports would c
   );
   expect(JSON.stringify(reply.body).length).toBeLessThan(24000);
 });
+
+it.each(['extend', 'discard'])('drops in-flight pictures and layout reports when the agent chooses to %s the proposal', async (action) => {
+  const { r, home, target, propose, look } = await camera();
+  const { proposal } = await propose();
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => (release = resolve));
+  const prepare = r.studio.preparePage;
+  const mounted = vi.spyOn(r.studio, 'preparePage').mockImplementation(async (...args) => {
+    await wait;
+    return prepare(...args);
+  });
+  const freed = vi.spyOn(r.studio, 'releasePage');
+  const shot = look({ proposal });
+  const report = r.call('studio_read', { operation: 'inspect_layout', input: { pageId: home.id, viewport: 'phone' }, proposal });
+  try {
+    await expect.poll(() => mounted.mock.calls.length).toBe(2);
+    const draft = { proposal, proposalVersion: 1 };
+    if (action === 'extend') {
+      const changes = [{ operation: 'set_text', input: { target, field: 'heading', text: 'The new showroom in Bath' } }];
+      expect((await r.call('studio_edit', { ...draft, changes })).body.proposalVersion).toBe(2);
+    } else {
+      expect((await r.call('studio_finish', { ...draft, action })).body.status).toBe('discarded');
+    }
+  } finally {
+    release();
+  }
+  for (const late of await Promise.all([shot, report])) {
+    expect.soft(late.isError).toBe(true);
+    expect.soft(late.body.message).toMatch(action === 'extend' ? /Inspect version 2/ : /discarded/);
+    expect.soft(late.images).toBeUndefined();
+    expect.soft(late.body).not.toHaveProperty('report');
+  }
+  expect(freed).toHaveBeenCalledTimes(2);
+});
+
+it('refuses a live layout report if an edit happened while measuring it', async () => {
+  const { r, home, target } = await camera();
+  const runHost = r.studio.runHost;
+  r.studio.runHost = (...args) => ({
+    ...runHost(...args),
+    inspectLayout: async () => {
+      const changes = [{ operation: 'set_text', input: { target, field: 'heading', text: 'A different title' } }];
+      expect((await r.call('studio_edit', { changes })).body.status).toBe('applied');
+      return { issues: [] };
+    }
+  });
+  const measured = await r.call('studio_read', { operation: 'inspect_layout', input: { pageId: home.id, viewport: 'phone' } });
+  expect(measured.body.message).toMatch(/project changed/i);
+  expect(measured.isError).toBe(true);
+  expect(measured.body).not.toHaveProperty('report');
+});

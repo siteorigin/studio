@@ -518,21 +518,23 @@ export class Gateway {
     if (proposal && (operation === 'audit_performance' || operation === 'inspect_component'))
       return refused(`${operation} measures the saved project. Use studio_look or inspect_layout to check the proposal on its page.`);
     const p = proposal ? this.proposal(proposal) : new Proposal(session, opening, session.state, session.revision, this.macros);
+    const source = () => {
+      signal.throwIfAborted();
+      if (this.studio.opening() !== opening) throw new Error(MOVED);
+      if (proposal) return this.proposalInfo(p);
+      if (session.revision !== p.revision) throw new Error('The project changed while reading. Check the target and try again.');
+      return { projectId: this.projectId, revision: p.revision };
+    };
     if (e.kind === 'query') {
       const result = await (e as Query).read(p.state, args.data, ctx);
-      signal.throwIfAborted();
-      if (this.studio.opening() !== opening) return refused(MOVED);
-      if (proposal) this.proposal(proposal, p.version);
-      else if (session.revision !== p.revision) return refused('The project changed while reading. Check the target and try again.');
-      const where = proposal ? this.proposalInfo(p) : { projectId: this.projectId, revision: p.revision };
+      const where = source();
       return typeof result === 'string' ? refused(result, where) : { body: this.fit({ ...result, ...where }, true, undefined, operation) };
     }
     const r = await this.stopping(ctx, () => runStep(proposalHost(ctx, p), { kind: 'tool', id: e.id, tool: (e as ToolEntry).tool, input }));
     if ('reply' in r) return r.reply;
-    if (opening !== this.studio.opening()) return refused(MOVED);
+    const where = source();
     if (operation === 'audit_performance' && r.step.content.status === 'not_measured')
       r.step.content.note = 'No website export has measured this site yet. With the user’s permission, use export_website and audit again.';
-    const where = proposal ? this.proposalInfo(p) : { projectId: this.projectId, revision: p.revision };
     return {
       body: this.fit({ ...r.step.content, ...where }, r.step.ok, undefined, operation),
       ...(r.step.image ? { images: [{ label: operation, image: r.step.image }] } : {}),
@@ -683,6 +685,8 @@ export class Gateway {
   }
 
   private proposalInfo(p: Proposal) {
+    // A picture, measurement or local answer can finish after the agent changes or discards the draft.
+    this.proposal(p.id, p.version);
     return {
       proposal: p.id,
       proposalVersion: p.version,
