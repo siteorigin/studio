@@ -53,6 +53,20 @@ it('does the same on a drive with no second names for a file', async () => {
   expect(readFileSync(dest, 'utf8')).toBe('ours');
 });
 
+it('leaves the destination alone when a failed copy cannot tell who created it', async () => {
+  const out = temp();
+  const [tmp, dest] = [join(out, 'pending'), join(out, 'site.zip')];
+  writeFileSync(tmp, 'ours');
+  vi.spyOn(fs, 'link').mockRejectedValue(Object.assign(new Error('no links'), { code: 'ENOTSUP' }));
+  vi.spyOn(fs, 'copyFile').mockImplementation(async () => {
+    writeFileSync(dest, 'a file that arrived during the copy');
+    throw Object.assign(new Error('drive unavailable'), { code: 'EIO' });
+  });
+  await expect(placeNew(tmp, dest)).rejects.toMatchObject({ code: 'EIO' });
+  expect(readFileSync(dest, 'utf8')).toBe('a file that arrived during the copy');
+  expect(readFileSync(tmp, 'utf8')).toBe('ours');
+});
+
 it('holds for the project and for a component, and says why', async () => {
   env.userData = temp();
   const [dir, out] = [join(temp(), 'site'), temp()];
