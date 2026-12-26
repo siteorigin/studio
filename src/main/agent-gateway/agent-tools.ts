@@ -103,7 +103,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     effect: 'read',
     area: 'content',
     keywords: 'full text body',
-    related: ['upsert_collection_entry']
+    related: ['edit_entry_text', 'upsert_collection_entry']
   },
   read_site_authors: {
     title: 'Read the authors',
@@ -228,7 +228,17 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     effect: 'edit',
     area: 'content',
     keywords: 'add create new draft unpublished publish blog markdown excerpt summary title retitle',
-    summary: 'Create or update one article or collection entry. Send just the fields to change, including title, excerpt or body.'
+    summary: 'Create or update one article or collection entry. Send just the fields to change, including title, excerpt or body.',
+    related: ['read_collection_entry', 'edit_entry_text']
+  },
+  edit_entry_text: {
+    title: 'Edit an article paragraph',
+    effect: 'edit',
+    area: 'content',
+    keywords: 'post entry text body paragraphs blocks insert append remove replace',
+    summary:
+      'Read the block with read_collection_entry first. Give the same collectionId and entryId to replace, insert or remove a paragraph. Use write only for the whole article.',
+    related: ['read_collection_entry', 'upsert_collection_entry']
   },
   reorder_collection_entries: { title: 'Reorder entries', effect: 'edit', area: 'content' },
   update_collection_term: { title: 'Change a category or tag', effect: 'edit', area: 'content', keywords: 'taxonomy term' },
@@ -464,10 +474,17 @@ function split(text: string): { summary: string; detail?: string } {
   return cut > 0 && cut < text.length ? { summary: text.slice(0, cut), detail: text.slice(cut).trim() } : { summary: text };
 }
 
+// The editor pins this tool to an open article. A connected agent names the
+// same keys it used to read the entry, independent of the author's selection.
+export const entryTextInput = TOOL_ARGS.edit_entry_text.extend(
+  TOOL_ARGS.read_collection_entry.pick({ collectionId: true, entryId: true }).shape
+);
+
 export function agentToolEntries(): ToolEntry[] {
   return (Object.entries(TOOLS) as Array<[ToolName, Row]>).map(([tool, row]) => {
     const said = row.summary ? { summary: row.summary, detail: reworded(DESCRIPTIONS[tool]) } : split(reworded(DESCRIPTIONS[tool]));
     let schema = (tool === 'inspect_layout' ? PREVIEW_LAYOUT_ARGS : TOOL_ARGS[tool]) as unknown as z.ZodObject;
+    if (tool === 'edit_entry_text') schema = entryTextInput;
     // The gateway binds each change to the project it was read from, so no call repeats the revision.
     if (schema instanceof z.ZodObject && 'expectedRevision' in schema.shape) schema = schema.omit({ expectedRevision: true });
     if (schema instanceof z.ZodObject && 'scope' in schema.shape && tool === 'apply_source_patch') schema = schema.omit({ scope: true });

@@ -152,6 +152,8 @@ describe('finding an operation', () => {
     ['add a trail of parent pages above the introduction', 'set_content'],
     ['change the suggested alt text in the image library', 'asset.update'],
     ['retitle a piece in my collection', 'upsert_collection_entry'],
+    ['replace just one article paragraph', 'edit_entry_text'],
+    ['insert a paragraph into a post', 'edit_entry_text'],
     ['give the article a short teaser', 'upsert_collection_entry'],
     ['add “Spring menu” to the tags available in “news”', 'collection.createTerm'],
     ['set the 404 message and the missing page heading', 'update_site_brand'],

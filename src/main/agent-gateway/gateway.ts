@@ -20,7 +20,7 @@ import type { ProjectSession } from '../project/session';
 import { AREAS, Catalogue, type Area, type Entry } from './catalogue';
 import { impactOf } from './impact';
 import { Discovery } from './discovery';
-import { agentToolEntries, selectionOf, toolInput, TOOLS_LEFT_OUT, type ToolEntry } from './agent-tools';
+import { agentToolEntries, entryTextInput, selectionOf, toolInput, TOOLS_LEFT_OUT, type ToolEntry } from './agent-tools';
 import { AUTHOR_ONLY, operationEntries, OPERATIONS_LEFT_OUT, toOperation, type OperationEntry } from './edit-operations';
 import { REQUESTS, type RequestEntry } from './studio-requests';
 import { GATEWAY_ENTRIES, type GatewayEntry } from './own-operations';
@@ -540,13 +540,20 @@ export class Gateway {
       const where = source();
       return typeof result === 'string' ? refused(result, where) : { body: this.fit({ ...result, ...where }, true, undefined, operation) };
     }
-    const r = await this.stopping(ctx, () => runStep(proposalHost(ctx, p), { kind: 'tool', id: e.id, tool: (e as ToolEntry).tool, input }));
+    const host = proposalHost(ctx, p);
+    // A partial, cancelled or superseded response must not grant access to
+    // blocks the caller never saw. Accumulate only completed reads.
+    const reading = operation === 'read_collection_entry' ? { ...newMacroMemory(), entryRead: this.macros.entryRead } : undefined;
+    if (reading) host.macros = reading;
+    const r = await this.stopping(ctx, () => runStep(host, { kind: 'tool', id: e.id, tool: (e as ToolEntry).tool, input }));
     if ('reply' in r) return r.reply;
     const where = source();
     if (operation === 'audit_performance' && r.step.content.status === 'not_measured')
       r.step.content.note = 'No website export has measured this site yet. With the user’s permission, use export_website and audit again.';
+    const body = this.fit({ ...r.step.content, ...where }, r.step.ok, undefined, operation);
+    if (reading?.entryReadNew && r.step.ok && !body.leftOut) this.macros.entryRead = reading.entryReadNew;
     return {
-      body: this.fit({ ...r.step.content, ...where }, r.step.ok, undefined, operation),
+      body,
       ...(r.step.image ? { images: [{ label: operation, image: r.step.image }] } : {}),
       ...(r.step.ok ? {} : { isError: true })
     };
@@ -872,6 +879,9 @@ export class Gateway {
     revision: number
   ): Step[] | string {
     const steps: Step[] = [];
+    // Edits can advance block positions for later steps in this batch only.
+    // A discarded proposal or failed preview cannot move a saved read.
+    const article = { ...newMacroMemory(), entryRead: this.macros.entryRead };
     for (const [i, e] of entries.entries()) {
       const { input } = changes[i];
       if (e.kind === 'operation') {
@@ -881,6 +891,14 @@ export class Gateway {
           last.operations.push(toOperation(e, input));
           if (!last.id.split(', ').includes(e.id)) last.id += `, ${e.id}`;
         } else steps.push({ kind: 'operations', id: e.id, operations: [toOperation(e, input)], collection: e.collection });
+        continue;
+      }
+      if (e.tool === 'edit_entry_text') {
+        const { collectionId, entryId, ...args } = entryTextInput.parse(input);
+        if (args.action === 'write' && args.block !== undefined)
+          return 'Use replace for one block. Omit block only to write the whole article.';
+        if (args.action === 'remove' && args.text !== undefined) return 'Use replace for new words. Omit text to remove one block.';
+        steps.push({ kind: 'tool', id: e.id, tool: e.tool, input: args, article: { collectionId, entryId, macros: article } });
         continue;
       }
       const target = e.targeted ? selectionOf(input.target) : undefined;

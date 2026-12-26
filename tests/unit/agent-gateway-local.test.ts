@@ -594,8 +594,8 @@ it('requires an explicit confirmation only when selecting a specific fact, and s
     saved: false,
     review: { requests: 1, checks: 1, drafts: [], skipped: [{ reason: 'unconfirmed sentence' }] }
   });
-  expect(fact.body.review.skipped[0]).not.toHaveProperty('canRevise');
-  expect(fact.body.review.next).toMatch(/inspect_copy_batch/);
+  expect(fact.body).toHaveProperty('review.next', expect.stringMatching(/inspect_copy_batch/));
+  expect(fact.body).not.toHaveProperty('review.skipped.0.canRevise');
   expect((await r.call('studio_context')).body.proposals).toEqual([]);
   const general = await r.call('studio_edit', { changes: batch(request) });
   expect(general.body).toMatchObject({ status: 'proposed', review: { requests: 1, drafts: [{ text }] } });
@@ -641,9 +641,10 @@ it('keeps sentence numbers tied to the original proposal when checking and repla
     status: 'proposed',
     review: { requests: 4, checks: 2, drafts: [{ item: 1, text: sentences[0][0] }], skipped: [{ item: 2, canRevise: true }] }
   });
-  expect(draft.review.next).toContain('inspect_copy_choices');
+  expect(draft).toHaveProperty('review.next', expect.stringContaining('inspect_copy_choices'));
   detach();
   const { proposal, proposalVersion } = draft;
+  if (typeof proposal !== 'string') throw new Error('Missing proposal');
   const choices = (items: number[], ref?: string) =>
     r.call('studio_read', { operation: 'inspect_copy_choices', proposal: ref, input: { items } });
   expect((await choices([1])).isError).toBe(true);

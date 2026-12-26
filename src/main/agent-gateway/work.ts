@@ -41,7 +41,14 @@ import type { Studio } from './studio';
 
 /** One step of a change, ready to run: a checked tool's call, or raw operations sent together. */
 export type Step =
-  | { kind: 'tool'; id: string; tool: string; input: Record<string, unknown>; target?: SelectionTarget }
+  | {
+      kind: 'tool';
+      id: string;
+      tool: string;
+      input: Record<string, unknown>;
+      target?: SelectionTarget;
+      article?: { collectionId: string; entryId: string; macros: MacroMemory };
+    }
   | { kind: 'operations'; id: string; operations: EditOperation[]; collection?: boolean };
 
 export interface StepResult {
@@ -328,7 +335,15 @@ export async function runStep(host: ToolHost, step: Step): Promise<StepResult> {
   }
   const at = step.target ? await targetHost(host, step.target, step.tool) : host;
   if (typeof at === 'string') return { ok: false, content: { error: { code: 'INVALID_ARGUMENT', message: at } } };
-  const r = await executeTool(step.tool, JSON.stringify(step.input), at, randomUUID());
+  const article = step.article;
+  const bound = article
+    ? {
+        ...at,
+        macros: article.macros,
+        entryLimit: () => ({ collectionId: article.collectionId, entryId: article.entryId, label: article.entryId })
+      }
+    : at;
+  const r = await executeTool(step.tool, JSON.stringify(step.input), bound, randomUUID());
   const { ok: _ok, revision: _revision, ...content } = r.content;
   return { ok: r.ok, content, ...(r.image ? { image: r.image } : {}) };
 }
