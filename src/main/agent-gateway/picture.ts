@@ -61,7 +61,14 @@ export async function pagePicture(
       : await encode(wire || (a.compare && region) ? sharp(comparison) : extract(), imageWidth, imageHeight, wire, drawing);
   return {
     image,
-    comparison: { png: comparison, bounds: comparedBounds, wire },
+    comparison: {
+      png: comparison,
+      bounds: comparedBounds,
+      wire,
+      // Only a whole-page comparison with rest can describe changes outside
+      // the styled box. A crop could miss a shadow or a photo elsewhere.
+      control: a.baseline === 'rest' && !region && !wire ? shot.control?.area : undefined
+    },
     details: {
       pageHeight: shot.height,
       from: y,
@@ -85,7 +92,7 @@ export async function pagePicture(
   };
 }
 
-type Comparison = { png: Buffer; bounds: Box; wire: boolean };
+type Comparison = { png: Buffer; bounds: Box; wire: boolean; control?: Box };
 type Picture = Awaited<ReturnType<typeof pagePicture>>;
 type Frame = Extract<Picture, { comparison: Comparison }>;
 
@@ -171,6 +178,10 @@ async function pixelDifference(before: Comparison, after: Comparison, confirmFai
   };
   const [old, now] = await Promise.all([pixels(before.png), pixels(after.png)]);
   let changedPixels = w * (bottom - h);
+  // The measured box is in whole page pixels, clipped to the styled page.
+  // Its last rows may have been added. Removed rows are outside that box.
+  const control = after.control;
+  let inside = control ? control.width * Math.min(control.height, Math.max(0, control.y + control.height - h)) : 0;
   let faint = 0;
   // A large, intentional change in one photo can outnumber a paint
   // variation in another. Check for faint clusters independently in
@@ -183,6 +194,7 @@ async function pixelDifference(before: Comparison, after: Comparison, confirmFai
   let end = changedPixels ? bottom : 0;
   for (let y = 0; y < h; y++) {
     const start = y * w;
+    const row = control && y >= control.y && y < control.y + control.height ? control : undefined;
     for (let x = 0; x < w; x++) {
       if (old[start + x] === now[start + x]) continue;
       if (tiles) {
@@ -194,6 +206,7 @@ async function pixelDifference(before: Comparison, after: Comparison, confirmFai
         }
       }
       changedPixels++;
+      if (row && x >= row.x && x < row.x + row.width) inside++;
       left = Math.min(left, x);
       right = Math.max(right, x + 1);
       top = Math.min(top, y);
@@ -206,6 +219,11 @@ async function pixelDifference(before: Comparison, after: Comparison, confirmFai
     if (faint * 2 >= changedPixels || clustered >= 256) confirmFaint?.();
   }
   return changedPixels
-    ? { changed: true, changedPixels, changedArea: { x: a.x + left, y: a.y + top, width: right - left, height: end - top } }
+    ? {
+        changed: true,
+        changedPixels,
+        ...(control && { outsideControlPixels: changedPixels - inside }),
+        changedArea: { x: a.x + left, y: a.y + top, width: right - left, height: end - top }
+      }
     : null;
 }

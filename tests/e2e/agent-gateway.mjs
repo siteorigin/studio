@@ -537,6 +537,19 @@ try {
       const { compared } = ring.body.views[0];
       assert.equal(ring.images.length, 2, JSON.stringify(ring.body));
       assert.ok(compared.changedPixels > 0);
+      assert.ok(compared.outsideControlPixels > 0);
+      const inside = await ok('studio_look', {
+        pageId: home.id,
+        widths: [390],
+        control,
+        baseline: 'rest',
+        compare: 'summary',
+        area: 'control',
+        padding: 0
+      });
+      const exact = inside.body.views[0].compared;
+      assert.equal(exact.outsideControlPixels, undefined);
+      assert.equal(compared.outsideControlPixels, compared.changedPixels - (exact === 'identical' ? 0 : exact.changedPixels));
       assert.ok(compared.changedArea.width >= menu.area.width);
       assert.ok(compared.changedArea.height >= menu.area.height);
       // A focus ring on this control leaves the rest of the page alone.
@@ -576,6 +589,7 @@ try {
       assert.equal(auto.images.length, 2);
       assert.deepEqual(focus.compared.changedArea, compared.changedArea);
       assert.equal(focus.compared.changedPixels, compared.changedPixels);
+      assert.equal(focus.compared.outsideControlPixels, compared.outsideControlPixels);
       assert.equal(focus.picture.comparedBounds.width, 390);
       assert.equal(focus.picture.comparedBounds.height, picture.pageHeight);
       assert.ok(focus.picture.bounds.width <= compared.changedArea.width + 48);

@@ -362,7 +362,7 @@ it('compares a control to rest on the same page, keeping a surrounding menu open
   expect(shot.body.views).toMatchObject([
     {
       picture: { from: 1200, to: 3000, control: { area } },
-      compared: { before: { from: 1200, to: 3000 }, changedPixels: 72, changedArea: dot }
+      compared: { before: { from: 1200, to: 3000 }, changedPixels: 72, outsideControlPixels: 72, changedArea: dot }
     }
   ]);
   expect(shot.body.views).not.toHaveProperty('0.compared.before.control');
@@ -389,11 +389,62 @@ it('uses a verified control pair from one document even when the whole backgroun
   });
   const shot = await look({ baseline: 'rest', compare: 'summary', control, openDisclosure: 'Menu' });
   expect(shot.body.views).toMatchObject([
-    { picture: { control: { area } }, compared: { changedPixels: 39000, changedArea: { x: 0, y: 0, width: 390, height: 100 } } }
+    {
+      picture: { control: { area } },
+      compared: { changedPixels: 39000, outsideControlPixels: 37100, changedArea: { x: 0, y: 0, width: 390, height: 100 } }
+    }
   ]);
   expect(shoot).toHaveBeenCalledTimes(1);
   expect(shoot.mock.calls[0][4]).toMatchObject({ control, openDisclosure: 'Menu', withRest: true });
   expect(shot.images).toHaveLength(0);
+});
+
+it('counts pixel changes either side of a control edge in the same pass, only on whole resting comparisons', async () => {
+  const { r, look, propose } = await camera();
+  const control = { name: 'Classes', state: 'hover' };
+  const input = { control, baseline: 'rest', compare: 'changes' };
+  const plain = await paint(255);
+  const mark = await paint(255, true); // x = 10 and 11 in the first row
+  const area = { x: 10, y: 0, width: 1, height: 1 };
+  const shoot = vi.spyOn(r.studio, 'shoot').mockImplementation(async (_url, _width, _signal, _scheme, request) => ({
+    ok: true,
+    height: 100,
+    png: mark,
+    copy: null,
+    control: { role: 'link', area: { ...area } },
+    ...(request?.withRest && { atRest: { ok: true as const, copy: null, height: 100, png: plain } })
+  }));
+  const out = await look(input);
+  expect(out.body.views).toMatchObject([{ compared: { changedPixels: 2, outsideControlPixels: 1 } }]);
+  expect(shoot).toHaveBeenCalledTimes(1);
+  area.width = 2;
+  const inside = await look(input);
+  expect(inside.body.views).toMatchObject([{ compared: { changedPixels: 2, outsideControlPixels: 0 } }]);
+  const crop = await look({ ...input, area: 'control' });
+  expect(crop.body.views).toMatchObject([{ compared: { changedPixels: 2 } }]);
+  expect(crop.body.views).not.toHaveProperty('0.compared.outsideControlPixels');
+  const proposal = await propose();
+  shoot.mockResolvedValueOnce({ ok: true, height: 100, png: plain, copy: null, control: { role: 'link', area } });
+  const baseline = await look({ ...proposal, control });
+  expect(baseline.body.views).toMatchObject([{ compared: { changedPixels: 2 } }]);
+  expect(baseline.body.views).not.toHaveProperty('0.compared.outsideControlPixels');
+});
+
+it('counts added rows against the styled box and removed rows outside it', async () => {
+  const { r, look } = await camera();
+  const input = { baseline: 'rest', compare: 'summary', control: { name: 'Visit', state: 'hover' } };
+  const white = (height: number) =>
+    sharp({ create: { width: 390, height, channels: 3, background: 'white' } })
+      .png()
+      .toBuffer();
+  const short = { height: 80, png: await white(80) };
+  const tall = { height: 100, png: await white(100) };
+  const control = (y: number) => ({ role: 'link', area: { x: 22, y, width: 50, height: 20 } });
+  vi.spyOn(r.studio, 'shoot')
+    .mockResolvedValueOnce({ ...tall, ok: true, copy: null, control: control(70), atRest: { ...short, ok: true, copy: null } })
+    .mockResolvedValueOnce({ ...short, ok: true, copy: null, control: control(60), atRest: { ...tall, ok: true, copy: null } });
+  expect((await look(input)).body.views).toMatchObject([{ compared: { changedPixels: 7800, outsideControlPixels: 7300 } }]);
+  expect((await look(input)).body.views).toMatchObject([{ compared: { changedPixels: 7800, outsideControlPixels: 7800 } }]);
 });
 
 it('crops a named control and the resting page to the same box, with room for the focus ring', async () => {

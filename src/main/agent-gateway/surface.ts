@@ -89,7 +89,10 @@ export const SURFACE = {
           .union([z.boolean(), z.enum(['summary', 'changes'])])
           .optional()
           .describe('true for images, "summary" for text, "changes" for close-ups of differences only (page view).'),
-        baseline: z.literal('rest').optional().describe('Compare before styling control or, if absent, opening disclosure.'),
+        baseline: z
+          .literal('rest')
+          .optional()
+          .describe('Compare before styling a control or opening a disclosure. Whole-page control counts include outsideControlPixels.'),
         view: z.enum(['page', 'annotated', 'wireframe']).optional().describe('Default page. Numbers refer to legend targets.'),
         labels: z.boolean().optional().describe('false hides wireframe numbers.'),
         target: TARGET.optional().describe('Crop element, part or row (itemId without partId).'),
