@@ -348,6 +348,24 @@ describe('a list property added to a placed component', () => {
     expect((placement(cleared, node.id).props.fields as ListItem[])[phone]).toMatchObject({ label: 'Company', name: 'company' });
   });
 
+  it('leaves omitted optional fields unset when writing one field or patching one row', () => {
+    const initial = fresh();
+    const owner = pageOwner(initial);
+    const inserted = applyOperations(initial, [{ type: 'node.insert', owner, componentId: 'pricing.plans' }]);
+    const nodeId = inserted.results[0].nodeId as string;
+    const plans = (s: ProjectState) => placement(s, nodeId).props.plans as ListItem[];
+    const before = plans(inserted.state);
+    expect(before[1]).not.toHaveProperty('pricePrefix');
+    const target = { type: 'instance.setProp' as const, owner, nodeId, prop: 'plans', itemId: before[1].id };
+    for (const change of [{ field: 'price', value: '$790' }, { value: { price: '$790' } }]) {
+      const { state } = applyOperations(inserted.state, [{ ...target, ...change }]);
+      expect(plans(state)).toEqual(before.map((row, i) => (i === 1 ? { ...row, price: '$790' } : row)));
+      expect(errors(state)).toEqual([]);
+    }
+    const { state } = applyOperations(inserted.state, [{ ...target, value: { pricePrefix: 'From' } }]);
+    expect(plans(state)[1]).toEqual({ ...before[1], pricePrefix: 'From' });
+  });
+
   it('refuses an item edit whose value is not the item’s fields', () => {
     const { s, nodeIds } = withLinks();
     const first = items(s, nodeIds[0])![0].id as string;
