@@ -107,6 +107,18 @@ describe('a layout check of a page', () => {
     expect(report).toEqual({ viewportWidth: 390, issues: [], scheme: 'dark' });
   });
 
+  it('checks an isolated load against its own address even when another mount has the same sections', async () => {
+    const pageUrl = () => 'http://127.0.0.1:5173/__component/k1/';
+    const wrong = { path: '/__component/k2/', issues: [], sections };
+    const { d, loads } = deps([wrong, wrong], { pageUrl });
+    const request = { requestId: 'r1', pageId: home, width: 390 };
+    expect(await inspectLayoutPage(request, d)).toEqual({ error: NOT_CAUGHT_UP });
+    expect(loads).toHaveLength(2);
+    const next = deps([wrong, { ...wrong, path: '/__component/k1/' }], { pageUrl });
+    expect(await inspectLayoutPage(request, next.d)).toEqual({ issues: [], path: state.pages[home].route });
+    expect(next.loads).toHaveLength(2);
+  });
+
   it('does not report an empty draft as clean when both loads actually showed a collection index', async () => {
     const s = structuredClone(state);
     s.pages.pg_draft = { ...s.pages[home], id: 'pg_draft', draft: true, route: '/studies/', rootIds: [], nodes: {} };

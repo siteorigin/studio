@@ -28,7 +28,7 @@ export const libraryAttachment = (state: ProjectState, assetId: unknown): AssetR
   libraryRecord(state, assetId, ['image', 'document', 'font']);
 
 /** What search_assets lists: whatever a message can attach, and the library's videos (#1899), which play in a video property. */
-const librarySearchable = (state: ProjectState, assetId: unknown): AssetRecord | null =>
+export const librarySearchable = (state: ProjectState, assetId: unknown): AssetRecord | null =>
   libraryRecord(state, assetId, ['image', 'document', 'font', 'video', 'audio']);
 
 /** An image in the project's library, or null for an unknown ID, a font or a document. */
@@ -148,7 +148,8 @@ type AssetSummary = ReturnType<typeof assetSummary> & { uses: number };
  * are shortened first, then left out, and only then are assets left off the end (`omitted` says how many).
  */
 function fitAssets(list: AssetSummary[]): { assets: AssetSummary[]; omitted: number } {
-  const room = MAX_RESULT_CHARS - 1000;
+  // Leave room for all five kinds of file guidance, the counts and a continuation.
+  const room = MAX_RESULT_CHARS - 1600;
   const fits = (l: unknown[]) => JSON.stringify(l).length <= room;
   if (fits(list)) return { assets: list, omitted: 0 };
   const cut = (t: string | undefined) => (t && t.length > 80 ? `${t.slice(0, 80)}…` : t);
@@ -201,31 +202,37 @@ export function searchAssets(a: z.infer<(typeof TOOL_ARGS)['search_assets']>, st
     );
   // Font files go after the images and documents, so a library of many faces never crowds them out of a search.
   matched.sort((x, y) => Number(x.kind === 'font') - Number(y.kind === 'font'));
-  const list = matched.slice(0, a.limit ?? 20);
-  const beyond = matched.length - list.length;
+  const start = a.offset ?? 0;
+  const list = matched.slice(start, start + (a.limit ?? 20));
   const { assets, omitted } = fitAssets(list);
-  const documents = list.some((x) => x.kind === 'document')
+  const documents = assets.some((x) => x.kind === 'document')
     ? ' A document is a file visitors download: link a button, a menu item or another link field to it with { type: "document", target: assetId } (written as text: "document:<assetId>"; "document:<assetId>?open", or open: true, opens it in the browser instead of downloading it). Text links cannot go to a document.'
     : '';
-  const videos = list.some((x) => x.kind === 'video')
+  const videos = assets.some((x) => x.kind === 'video')
     ? ' A video is an MP4 or WebM file the site plays: set a video property (the url of a Video section or a Compact video) to its assetId. It is never an image or an attachment.'
     : '';
-  const recordings = list.some((x) => x.kind === 'audio')
+  const recordings = assets.some((x) => x.kind === 'audio')
     ? ' A recording (kind audio) plays in an audio property, such as an Audio player section’s: set it to { "assetId": assetId, "url": "" }. Nothing else can show it.'
     : '';
-  const icons = list.some((x) => x.kind === 'image' && x.iconValue)
+  const icons = assets.some((x) => x.kind === 'image' && x.iconValue)
     ? ' An SVG with an iconValue can be an icon too: set an icon property, an icon field or a button\'s icon to that iconValue exactly ("asset:<assetId>"). It is drawn in the color of the text around it.'
     : '';
-  const fonts = list.some((x) => x.kind === 'font')
+  const fonts = assets.some((x) => x.kind === 'font')
     ? ' A font is a file of a family (weight and style): use it by its family name in a font token or style (update_site_brand, or token.set on font.body / font.display), never by assetId.'
     : '';
-  const left = omitted ? ` ${omitted} more matched but did not fit: search with narrower words, or a lower limit.` : '';
-  const past = beyond ? ` ${beyond} more matched beyond the limit: raise it (up to 50) or search with narrower words.` : '';
+  // Continue after the last record that actually fit, including when a page of long names had to be shortened.
+  const next = start + assets.length;
+  const more = next < matched.length && assets.length > 0;
+  const beyond = Math.max(0, matched.length - start - list.length);
+  const left = omitted ? ` ${omitted} more matched but did not fit.` : assets !== list ? SHORTENED_ASSETS : '';
+  const past = beyond ? ` ${beyond} more matched beyond the limit.` : '';
+  const follow = more ? ` Continue with offset ${next}.` : omitted ? ' Try a narrower search.' : '';
   return {
     ok: true,
     content: {
       assets,
-      note: `Image contents are not available; rely on names and descriptions. A description is a private note: never use it as alt text.${documents}${videos}${recordings}${icons}${fonts}${assets !== list && !omitted ? SHORTENED_ASSETS : ''}${left}${past}`
+      ...(more ? { nextOffset: next } : {}),
+      note: `A description is a private note: never use it as alt text.${documents}${videos}${recordings}${icons}${fonts}${left}${past}${follow}`
     }
   };
 }

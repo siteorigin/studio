@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import type { ElementRef, ProjectState } from '@shared/types';
 import { SHELL_PARTS, partsShown } from '@shared/page-shell';
-import { collectionIndexAt, publishedEntryAt } from '@shared/inspect-target';
+import { collectionIndexAt, previewedEntry, publishedEntryAt } from '@shared/inspect-target';
 import { hasArchiveLayout } from '@shared/archives';
 import { placementItems, repeatedPartList } from '@shared/item-styles';
 import { findParent } from '@engine/tree';
@@ -82,7 +82,7 @@ export function resolveLayoutTargets(
 ): { ok: true; targets: ElementRef[] } | { ok: false; message: string } {
   const page = own(state.pages, pageId);
   // A published collection entry's page (by its address) shows its collection's entry layout, and every shared part.
-  const entry = page ? null : publishedEntryAt(state, pageId);
+  const entry = page ? null : pageId.startsWith('en_') ? previewedEntry(state, pageId) : publishedEntryAt(state, pageId);
   // So does a collection's index (#2850), with its index layout when it has one of its own.
   const index = page || entry ? null : collectionIndexAt(state, pageId);
   const parts = entry || index ? SHELL_PARTS : partsShown(page);

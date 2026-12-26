@@ -81,6 +81,8 @@ export interface ToolHost extends DescribeToolHost, VariationToolHost, CodeWrite
    * `focus`: list only the findings on these elements (validate_project narrowed to them).
    */
   inspectLayout(pageId: string, width: number, opts?: InspectLayoutOptions): Promise<unknown>;
+  /** This host can render isolated previews, including draft entries by ID and widths between presets. */
+  isolatedLayouts?: boolean;
   /** Show and measure a component in isolated previews, step by step (see inspect_component). */
   inspectComponent?(steps: ComponentPreviewStep[], scheme?: PaletteScheme): Promise<ComponentPreviewResult[]>;
   /** A design edit stays on that component until the author widens its scope. */

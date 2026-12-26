@@ -80,6 +80,24 @@ export interface CodePartTexts {
   parts?: string[];
 }
 
+/** Resolve a code part from the component's source, never from field names supplied by an agent. */
+export async function readCodePart(
+  source: string,
+  partId: string,
+  read: (source: string) => Promise<Record<string, Omit<CodePartTexts, 'sourceHash'>> | null>
+): Promise<CodePartTexts> {
+  const all = await read(source).catch(() => null);
+  const part = all && Object.hasOwn(all, partId) ? all[partId] : null;
+  return {
+    sourceHash: sourceHash(source),
+    paths: part?.paths ?? [],
+    imageAlts: part?.imageAlts ?? [],
+    keep: part?.keep ?? [],
+    perItem: part?.perItem ?? [],
+    parts: part?.parts ?? []
+  };
+}
+
 /** Whether SiteOrigin Studio's `has()` says a value is there (runtime util.js): text with more than spaces, a non-empty list, a set link or picture. */
 function hasValue(value: unknown): boolean {
   if (typeof value === 'string') return value.trim().length > 0;

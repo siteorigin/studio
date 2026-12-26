@@ -337,13 +337,15 @@ export function generateSavedEntryPreview(state: ProjectState, collectionId: str
 }
 
 /**
- * The files of a saved version's view of a collection's index (its first page), as generateSavedEntryPreview's are for
- * an entry: made as the site makes it from `state` alone, listing the version's published entries as the website would.
+ * An isolated view of a collection's index (its first page by default), or a specific archive route for a
+ * proposal, made from `state` alone and listing the version's published entries as the website would.
  * A collection the version has no index for is refused. `state` is never changed.
  */
-export function generateSavedIndexPreview(state: ProjectState, collectionId: string): PagePreview {
+export function generateSavedIndexPreview(state: ProjectState, collectionId: string, route?: string): PagePreview {
   return inGenerationRun(() => {
-    const index = archivePages(state).find((a) => a.collectionId === collectionId && isIndexArchive(a) && a.page === 1);
+    const index = archivePages(state).find(
+      (a) => a.collectionId === collectionId && (route ? a.route === route : isIndexArchive(a) && a.page === 1)
+    );
     if (!index) return { error: 'That collection isn’t in this saved version, or has no index there.' };
     const { settings } = state.collections[collectionId];
     const language = collectionLanguage(state, settings);

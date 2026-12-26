@@ -560,6 +560,7 @@ describe('library images in the chat (#12)', () => {
     expect(unused.every((a) => a.uses === 0)).toBe(true);
     // The unused ones past the limit are counted, not silently dropped.
     expect(toolResult(env.adapter.requests[2], 's2').note).toMatch(/\d+ more matched beyond the limit/);
+    expect(toolResult(env.adapter.requests[2], 's2').nextOffset).toBe(1);
   });
 
   it('lists as many whole assets as fit one result, and says how many more matched (#1924)', async () => {
@@ -591,6 +592,7 @@ describe('library images in the chat (#12)', () => {
     expect(found.assets.length).toBeLessThan(50);
     for (const a of found.assets) expect(Object.keys(a).sort()).toEqual(['assetId', 'format', 'kind', 'name', 'originalName', 'uses']);
     expect(found.note).toContain(`${50 - found.assets.length} more matched but did not fit`);
+    expect(found.nextOffset).toBe(found.assets.length);
   });
 
   it('attaches a downloadable document to a message by name, format and ID, and names it again later (#1924)', async () => {
