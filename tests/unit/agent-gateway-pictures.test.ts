@@ -67,6 +67,90 @@ it('checks all three widths on one isolated proposal and reports unavailable wid
 const count = { checked: 10, failed: 0, unverified: 0 };
 const checks = { contrast: count, overlaps: count, clippedText: count, tapTargets: count };
 
+it('renders a disposable edit and a real preview without saving, and refuses to render and apply in one step', async () => {
+  const { r, home, target } = await camera();
+  const before = r.session.state;
+  const changes = [{ operation: 'set_text', input: { target, text: 'The new showroom', field: 'heading' } }];
+  const request = { changes, render: [home.route] };
+  const mount = vi.spyOn(r.studio, 'preparePage');
+  const release = vi.spyOn(r.studio, 'releasePage');
+  r.studio.inspectPage = async (_req, _signal, view) => {
+    expect(JSON.stringify(view.state()?.pages[home.id])).toContain('The new showroom');
+    return { issues: [], checks };
+  };
+  for (const mode of ['apply', undefined]) {
+    expect((await r.call('studio_edit', { ...request, mode })).isError).toBe(true);
+  }
+  for (const render of [[], ['/', '/', '/', '/'], ['']]) {
+    expect((await r.call('studio_edit', { changes, mode: 'check', render })).isError).toBe(true);
+  }
+  expect(mount).not.toHaveBeenCalled();
+  for (const mode of ['check', 'preview']) {
+    const { body } = await r.call('studio_edit', { ...request, mode });
+    expect(body).toMatchObject({
+      saved: false,
+      status: mode === 'check' ? 'checked' : 'proposed',
+      rendered: { complete: true, review: false, pages: [{ page: home.route, widths: [390, 834, 1280], findings: 0 }] }
+    });
+    expect((await r.call('studio_context', {})).body.proposals).toHaveLength(mode === 'check' ? 0 : 1);
+    expect(r.session.state).toBe(before);
+  }
+  expect(mount).toHaveBeenCalledTimes(2);
+  expect(release).toHaveBeenCalledTimes(2);
+});
+
+it('distinguishes a failed render, incomplete measurements and findings, without giving out temporary element IDs', async () => {
+  const { r, target } = await camera();
+  const changes = [{ operation: 'set_text', input: { target, text: 'The new showroom', field: 'heading' } }];
+  r.studio.inspectPage = async ({ width }) => {
+    if (width === 834) throw new Error('No tablet preview');
+    return width === 390
+      ? { issues: [{ kind: 'text-overflow', ref: target, message: 'Long label' }], checks }
+      : { issues: [], checks: { ...checks, contrast: { ...count, incomplete: true, unverified: 3 } } };
+  };
+  const { body } = await r.call('studio_edit', { mode: 'check', changes, render: ['/', '/unknown-page/'] });
+  expect(body).toMatchObject({
+    status: 'checked',
+    rendered: {
+      complete: false,
+      review: true,
+      pages: [
+        {
+          page: '/',
+          findings: 1,
+          examples: [{ kind: 'text-overflow', viewports: ['phone'] }],
+          unlistedContrast: 3,
+          incomplete: [
+            { width: 834, error: 'No tablet preview' },
+            { width: 1280, incompleteChecks: ['contrast'] }
+          ]
+        },
+        { page: '/unknown-page/', error: expect.stringContaining('Unknown') }
+      ]
+    }
+  });
+  expect(JSON.stringify(body.rendered)).not.toContain(target.nodeId);
+});
+
+it('refuses a disposable report if the project changes while a page is rendering', async () => {
+  const { r, target, home } = await camera();
+  const changes = [{ operation: 'set_text', input: { target, text: 'A new heading', field: 'heading' } }];
+  const release = vi.spyOn(r.studio, 'releasePage');
+  r.studio.inspectPage = async ({ width }) => {
+    if (width === 390)
+      await r.session.apply(
+        { operations: [{ type: 'page.update', pageId: home.id, title: 'By hand' }] },
+        { label: 'By hand', source: 'user', codeAllowed: true }
+      );
+    return { issues: [], checks };
+  };
+  const reply = await r.call('studio_edit', { mode: 'check', changes, render: ['/'] });
+  expect(reply).toMatchObject({ isError: true, body: { changed: false, message: expect.stringContaining('changed') } });
+  expect(release).toHaveBeenCalledOnce();
+  expect(r.session.state.pages[home.id].title).toBe('By hand');
+  expect((await r.call('studio_context', {})).body.proposals).toEqual([]);
+});
+
 it('reports partial checks even if every width loaded without a finding', async () => {
   const { r, home } = await camera();
   r.studio.inspectPage = async ({ width }) => ({

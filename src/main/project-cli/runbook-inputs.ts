@@ -37,6 +37,9 @@ export const guide = z.strictObject({
 export const prepare = z.strictObject({
   projectId: key,
   revision: z.number().int().nonnegative(),
+  render: SURFACE.studio_edit.schema.shape.render.describe(
+    'Measure up to three page IDs or routes locally during the dry run. For a local copy draft, measurements wait for your preview.'
+  ),
   reuse: z
     .union([z.literal(true), z.uuid()])
     .optional()
@@ -129,6 +132,13 @@ const evidence = z.object({
   status: z.literal('checked'),
   saved: z.literal(false),
   checked: z.object({ structure: z.literal('passed'), newProblems: z.array(z.unknown()) }),
+  rendered: z
+    .looseObject({
+      complete: z.boolean(),
+      review: z.boolean(),
+      pages: z.array(z.looseObject({ page: key }))
+    })
+    .optional(),
   affected: z.looseObject({ pageIds: z.array(key), createdPages: z.array(z.unknown()).optional() })
 });
 
@@ -325,22 +335,31 @@ export async function prepareGuide(
         status: summary?.nextOffset !== undefined ? 'review' : 'ready',
         goal,
         verify,
-        preview,
+        preview: opts.render ? { ...preview, render: opts.render } : preview,
         ...(summary ? { batch: summary } : {}),
         next: 'No draft generated. Review the instruction, then send preview to studio_edit to draft locally.'
       }
     };
   }
-  const result = await read('studio_edit', { ...preview, mode: 'check' });
-  if (result.isError || result.body.status === 'unchanged') return result;
+  const result = await read('studio_edit', { ...preview, mode: 'check', ...(opts.render ? { render: opts.render } : {}) });
+  if (result.isError || result.body.status === 'unchanged' || result.body.status === 'running') return result;
   const parsed = evidence.safeParse(result.body);
   if (!parsed.success || parsed.data.projectId !== projectId || parsed.data.revision !== revision)
     return unavailable('Could not verify the edit. Read studio_context again.');
-  const { checked, affected } = parsed.data;
+  const { checked, affected, rendered } = parsed.data;
+  if (
+    opts.render &&
+    !isDeepStrictEqual(
+      rendered?.pages.map((p) => p.page),
+      [...new Set(opts.render)]
+    )
+  )
+    return unavailable('Could not verify the requested pages. Check them with check_responsive on a preview.');
   return {
     body: {
       status:
         checked.newProblems.length ||
+        (rendered && (!rendered.complete || rendered.review)) ||
         summary?.omitted?.length ||
         summary?.nextOffset !== undefined ||
         (pageId && (affected.createdPages?.length || affected.pageIds.some((id) => id !== pageId)))
@@ -351,9 +370,12 @@ export async function prepareGuide(
       preview,
       checked,
       affected,
+      ...(rendered ? { rendered } : {}),
       ...(summary ? { batch: summary } : {}),
       saved: false,
-      next: 'Checked on a disposable copy. Review the changes and scope before sending preview to studio_edit.'
+      next: rendered?.review
+        ? 'Check the render findings or missing measurements. Use check_responsive on a preview for full details.'
+        : 'Checked on a disposable copy. Review the changes and scope before sending preview to studio_edit.'
     }
   };
 }

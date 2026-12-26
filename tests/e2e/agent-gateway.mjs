@@ -468,13 +468,20 @@ try {
     ).body;
   const original = await trace();
   assert.deepEqual(original.styles.columns.winning, [{ source: 'placement', property: 'columns', scope: 'phone', value: 2 }]);
-  const proposed = await ok('studio_edit', {
+  const layoutEdit = {
     projectId,
     revision: inspected.revision,
     changes: [change],
-    mode: 'preview',
+    render: [pricing.id],
     onlyPages: [pricing.id]
-  });
+  };
+  const dryRun = await ok('studio_edit', { ...layoutEdit, mode: 'check' });
+  assert.equal(dryRun.body.status, 'checked');
+  assert.equal(dryRun.body.saved, false);
+  assert.equal(dryRun.body.proposal, undefined);
+  assert.deepEqual(await trace(), original);
+  const proposed = await ok('studio_edit', { ...layoutEdit, mode: 'preview' });
+  assert.deepEqual(proposed.body.rendered, dryRun.body.rendered);
   console.log(JSON.stringify(proposed.body));
   const { proposal, proposalVersion } = proposed.body;
   assert.equal(proposed.body.saved, false);
@@ -486,6 +493,9 @@ try {
   const responsive = await ok('studio_read', { operation: 'check_responsive', proposal, input: { pageId: pricing.id } });
   assert.equal(responsive.body.proposalVersion, proposalVersion);
   assert.equal(responsive.body.complete, true, JSON.stringify(responsive.body));
+  assert.equal(dryRun.body.rendered.complete, true);
+  assert.deepEqual(dryRun.body.rendered.pages[0].widths, [390, 834, 1280]);
+  assert.equal(dryRun.body.rendered.pages[0].findings, responsive.body.total);
   assert.ok(
     responsive.body.widths.every((row) => row.checks?.contrast.checked > 0),
     JSON.stringify(responsive.body)

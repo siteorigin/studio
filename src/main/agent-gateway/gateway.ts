@@ -27,6 +27,7 @@ import { GATEWAY_ENTRIES, type GatewayEntry } from './own-operations';
 import { renderViews, pictureTarget } from './preview';
 import { previewPage } from '@shared/inspect-target';
 import { QUERIES, type Query } from './queries';
+import { renderEdit } from './responsive-report';
 import { selectedNow } from './targets';
 import { localStatus } from './local-assistant';
 import { changedCopySource, copyDrafts, prepareCopy } from './copy-drafts';
@@ -725,6 +726,8 @@ export class Gateway {
     const { session, opening } = this.open(ctx);
     const drafting = a.changes.some((c) => c.operation === copyDrafts.id || c.operation === reviseDrafts.id);
     const checking = a.mode === 'check';
+    if (a.render && !checking && a.mode !== 'preview')
+      return refused('Set mode to check or preview to render without saving.', { changed: false });
     // A check takes the isolated preview path, including every refusal to run
     // a live operation. Nothing is retained and the author is never prompted.
     const mode = checking ? 'preview' : (a.mode ?? (a.proposal || drafting ? 'preview' : 'apply'));
@@ -849,8 +852,11 @@ export class Gateway {
       const impact = impactOf(session, p.base, p.state, p.operations, p.results);
       const beyond = impact.beyond(p.onlyPages);
       if (beyond) return refused(beyond, { changed: false });
-      const report = impact.report(checking);
       if (opening !== this.studio.opening()) return refused(MOVED, { changed: false });
+      const rendered = a.render ? await renderEdit(p.state, a.render, ctx) : undefined;
+      if (rendered && (opening !== this.studio.opening() || (checking && session.revision !== at)))
+        return refused('The project changed during the check. Read studio_context again.', { changed: false });
+      const report = { ...impact.report(checking), ...(rendered ? { rendered } : {}) };
       if (checking) return { body: this.fit({ status: 'checked', projectId: this.projectId, revision: at, saved: false, ...report }) };
       this.proposals.set(p.id, p);
       return {

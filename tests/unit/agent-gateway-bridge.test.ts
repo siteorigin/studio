@@ -580,6 +580,32 @@ describe('preparing guidance on the open project', () => {
     expect(after.sections).toContainEqual(expect.objectContaining({ id: node.id, props: expect.objectContaining({ heading: text }) }));
   });
 
+  it('only renders routes requested by the client, checks them locally and flags an incomplete simulation', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const before = r.session.state;
+    const mount = vi.spyOn(r.studio, 'preparePage');
+    const count = { checked: 4, failed: 0, unverified: 0 };
+    const checks = { contrast: count, overlaps: count, clippedText: count, tapTargets: count };
+    const run = () =>
+      a.call('studio_runbook', {
+        task,
+        prepare: { ...context, values: { text: 'A local heading' }, render: ['/'], reuse: true }
+      });
+    r.studio.inspectPage = async () => ({ checks, issues: [] });
+    const good = await run();
+    expect(good.body).toMatchObject({ status: 'ready', saved: false, rendered: { complete: true, review: false } });
+    expect(good.body.preview).not.toHaveProperty('render');
+    r.studio.inspectPage = async () => ({ checks, issues: [{ kind: 'contrast-unverified', message: 'Picture' }] });
+    expect((await run()).body).toMatchObject({ status: 'review', rendered: { complete: true, review: true } });
+    r.studio.inspectPage = async () => ({ error: 'Preview unavailable' });
+    const partial = await run();
+    expect(partial.body).toMatchObject({ status: 'review', rendered: { complete: false, review: true } });
+    expect(mount).toHaveBeenCalledTimes(3);
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.session.state).toBe(before);
+    for (const [, init] of fetch.mock.calls) expect(JSON.parse(String(init.body))).toEqual({ task, local: false });
+  });
+
   it('prepares once, corrects a field locally and accepts only the exact single-use preview', async () => {
     const { r, a, fetch, context } = await prepare();
     const before = r.session.state;

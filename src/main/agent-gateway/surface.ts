@@ -143,6 +143,14 @@ export const SURFACE = {
           .describe(
             'Defaults to apply, or preview with a proposal. Use check at the current revision to test a batch without saving or keeping a proposal. draft_site_copy always needs preview.'
           ),
+        render: z
+          .array(z.string().trim().min(1).max(500))
+          .min(1)
+          .max(3)
+          .optional()
+          .describe(
+            'With explicit check or preview, measure these page IDs or routes after the edit on phone, tablet and desktop. Review rendered before continuing.'
+          ),
         projectId: projectId.optional(),
         proposal,
         proposalVersion: proposalVersion.optional(),
