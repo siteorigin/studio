@@ -586,7 +586,11 @@ export function runInspectUnresolvedShopify(a: z.infer<typeof INSPECT_UNRESOLVED
         ? connection
           ? "Choose each again from the connected store: read it with list_shopify_catalogue, then, where they are offered, bind_shopify_product or bind_shopify_collection with its target (a question changes nothing: tell the author). One with a place and no target (in a collection layout, or a component's starting value) is chosen again by the author in Site settings > Shopify."
           : 'No store is connected, so none of them can show anything: connect one first.'
-        : "Every product and collection the site's components show is from the connected store."
+        : !uses.length
+          ? (connection ? '' : 'No store is connected. ') + 'No site components reference products or collections.'
+          : connection
+            ? "Every product and collection the site's components show is from the connected store."
+            : 'No store is connected. The current layout leaves the existing store references unused.'
     }
   };
 }
