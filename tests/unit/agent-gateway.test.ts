@@ -1198,3 +1198,22 @@ describe('disposable edit checks', () => {
     expect(r.requests.filter((q) => q.channel === 'project:apply')).toEqual([]);
   });
 });
+
+it('identifies the project opening on proposed content, pictures and completed edits', async () => {
+  const r = await rig();
+  const { projectId } = (await r.call('studio_context')).body;
+  const { home } = hero(r);
+  const changes = [setHeading(r, 'A morning of wheel throwing')];
+  const apply = (mode: string) => r.call('studio_edit', { mode, changes });
+  const first = await apply('preview');
+  const { proposal, proposalVersion } = first.body;
+  const page = await r.call('studio_read', { operation: 'read_page', proposal, input: { pageId: home.id } });
+  const picture = await r.call('studio_look', { proposal, widths: [390], pageId: home.id, measure: false });
+  const discard = await r.call('studio_finish', { proposal, proposalVersion, action: 'discard' });
+  const next = await apply('preview');
+  const land = await r.call('studio_finish', { proposal: next.body.proposal, proposalVersion: next.body.proposalVersion, action: 'apply' });
+  const same = await apply('apply');
+  expect([first, page, picture, discard, next, land, same].map((x) => x.body.projectId)).toEqual(Array(7).fill(projectId));
+  expect(same.body.status).toBe('unchanged');
+  expect(heading(r)).toBe('A morning of wheel throwing');
+});

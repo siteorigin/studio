@@ -720,6 +720,7 @@ export class Gateway {
     // A picture, measurement or local answer can finish after the agent changes or discards the draft.
     this.proposal(p.id, p.version);
     return {
+      projectId: this.projectId,
       proposal: p.id,
       proposalVersion: p.version,
       fromRevision: p.baseRevision,
@@ -735,6 +736,7 @@ export class Gateway {
     const { signal } = call;
     const ctx = { ...(await this.ctx(signal)), stop: () => call.abort() };
     const { session, opening } = this.open(ctx);
+    const projectId = this.projectId;
     const drafting = a.changes.some((c) => c.operation === copyDrafts.id || c.operation === reviseDrafts.id);
     const checking = a.mode === 'check';
     if (a.render && !checking && a.mode !== 'preview')
@@ -807,7 +809,14 @@ export class Gateway {
           });
         if (!prepared.changes.length)
           return {
-            body: { status: 'unchanged', saved: false, revision, review: prepared.review, ...(base ? this.proposalInfo(base) : {}) }
+            body: {
+              status: 'unchanged',
+              projectId,
+              saved: false,
+              revision,
+              review: prepared.review,
+              ...(base ? this.proposalInfo(base) : {})
+            }
           };
         this.copyReviews.remember(p, prepared);
         review = prepared.review;
@@ -854,7 +863,13 @@ export class Gateway {
       return refused('The project changed during the check. Read studio_context again.', { changed: false });
     if (!p.changed && !p.operations.length)
       return {
-        body: { status: 'unchanged', message: 'The project already is as this asks.', revision: session.revision, results: outcomes }
+        body: {
+          status: 'unchanged',
+          projectId,
+          message: 'The project already is as this asks.',
+          revision: session.revision,
+          results: outcomes
+        }
       };
     p.label = a.label ?? (p.label || labelForOps(p.operations, p.state));
 
@@ -868,7 +883,7 @@ export class Gateway {
       if (rendered && (opening !== this.studio.opening() || (checking && session.revision !== at)))
         return refused('The project changed during the check. Read studio_context again.', { changed: false });
       const report = { ...impact.report(checking), ...(rendered ? { rendered } : {}) };
-      if (checking) return { body: this.fit({ status: 'checked', projectId: this.projectId, revision: at, saved: false, ...report }) };
+      if (checking) return { body: this.fit({ status: 'checked', projectId, revision: at, saved: false, ...report }) };
       this.proposals.set(p.id, p);
       return {
         body: this.fit({
@@ -954,6 +969,9 @@ export class Gateway {
   /** Put a proposal on the project as one step, or say what stands in its way. */
   private async land(p: Proposal, signal: AbortSignal): Promise<Reply> {
     if (p.opening !== this.studio.opening()) return refused('The project this proposal was made in is no longer open.');
+    // An author can reopen the project as a save completes. The receipt
+    // belongs to the opening that performed the save.
+    const projectId = this.projectId;
     let report: Record<string, unknown> = {};
     const r = await p.session.landProposal(p.base, p.state, p.label, {
       review: (live, after) => {
@@ -982,10 +1000,12 @@ export class Gateway {
         isError: true
       };
     this.remember();
-    if (r.unchanged) return { body: { status: 'unchanged', message: 'The project already is as this asks.', revision: r.revision } };
+    if (r.unchanged)
+      return { body: { status: 'unchanged', projectId, message: 'The project already is as this asks.', revision: r.revision } };
     return {
       body: {
         status: 'applied',
+        projectId,
         label: p.label,
         saved: true,
         ...report,
@@ -1016,6 +1036,7 @@ export class Gateway {
     const steps = this.steps(a.changes, entries, session.revision);
     if (typeof steps === 'string') return refused(steps);
     const label = a.label ?? this.catalogue.get(a.changes[0].operation)!.title;
+    const projectId = this.projectId;
     let r: Awaited<ReturnType<typeof runLive>>;
     try {
       r = await runLive(ctx, session, steps, label, at, (step, revision) =>
@@ -1042,6 +1063,7 @@ export class Gateway {
       body: this.fit(
         {
           status: 'applied',
+          projectId,
           label,
           saved: true,
           revision: outcome.revision,
@@ -1063,7 +1085,7 @@ export class Gateway {
     const p = this.proposal(proposal, proposalVersion);
     if (action === 'discard') {
       this.proposals.delete(p.id);
-      return { body: { status: 'discarded', proposal, saved: false, revision: p.session.revision } };
+      return { body: { status: 'discarded', projectId: this.projectId, proposal, saved: false, revision: p.session.revision } };
     }
     if (label) p.label = label;
     const landed = await this.land(p, signal);
