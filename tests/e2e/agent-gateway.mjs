@@ -626,7 +626,7 @@ try {
   const overview = (await ok('studio_read', { operation: 'read_project' })).body;
   const [shared] = overview.shell.footer;
   assert.ok(shared.props.tagline !== undefined);
-  const footer = await ok('studio_edit', {
+  const footerEdit = {
     projectId,
     revision: (await ok('studio_context')).body.revision,
     changes: [
@@ -640,7 +640,12 @@ try {
       }
     ],
     mode: 'preview'
-  });
+  };
+  const bounded = await call('studio_edit', { ...footerEdit, onlyPages: [target.owner.id] });
+  assert.equal(bounded.isError, true);
+  assert.match(bounded.body.message, /header and footer/);
+  assert.equal((await ok('studio_context')).body.revision, footerEdit.revision);
+  const footer = await ok('studio_edit', footerEdit);
   assert.equal(footer.body.affected.pages, 'All 4 pages');
   await ok('studio_finish', { proposal: footer.body.proposal, proposalVersion: footer.body.proposalVersion, action: 'discard' });
 
