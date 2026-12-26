@@ -4,13 +4,15 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { resolveLayoutTargets } from '@agent/layout-targets';
 import { measurePage } from '@agent/inspection-tools';
 import type { InspectLayoutOptions } from '@shared/api';
+import { codeTextField, codeTextValue } from '@shared/code-text';
 import { hasDarkPalette } from '@shared/color-scheme';
 import { previewPage, type PreviewPage } from '@shared/inspect-target';
-import type { InspectionDesc } from '@shared/inspection';
-import { descOf } from '@shared/model';
+import { placementItems, repeatedPartList } from '@shared/item-styles';
+import { descOf, resolveRef } from '@shared/model';
 import { scopeForWidth } from '@shared/responsive-scopes';
 import { VIEWPORT_PRESETS } from '@shared/styles';
 import type { ProjectState } from '@shared/types';
+import type { CaptureTarget } from '../capture-area';
 import type { Legend } from './drawing';
 import type { Reply } from './gateway';
 import { comparePictures, pagePicture, type Look } from './picture';
@@ -76,16 +78,55 @@ export function inspectProposal(ctx: CallContext, p: Proposal, pageId: string, w
   return withPage(ctx, p.state, pageId, async (page) => ('error' in page ? page : page.inspect(width, options)));
 }
 
-export function pictureTarget(state: ProjectState, pageId: string, target: Look['target']): InspectionDesc | string | undefined {
+export function pictureTarget(state: ProjectState, pageId: string, target: Look['target']): CaptureTarget | string | undefined {
   if (!target) return;
-  const resolved = resolveLayoutTargets(state, pageId, [
-    { ...target, owner: target.owner ?? { kind: 'page', id: target.pageId ?? pageId } }
-  ]);
+  const owner = target.owner ?? { kind: 'page' as const, id: target.pageId ?? pageId };
+  const { nodeId, itemId, partId } = target;
+  const resolved = resolveLayoutTargets(state, pageId, [{ owner, nodeId, partId, itemId: partId ? itemId : undefined }]);
   if (!resolved.ok) return resolved.message.replace('refs[0]', 'target');
-  return descOf(state, resolved.targets[0]);
+  const placement = resolved.targets[0];
+  const desc = descOf(state, placement);
+  if (!itemId || partId) return desc;
+
+  // An edit_list target names a row even when its component exposes only
+  // text markers (a timetable), or several independent parts (a gallery).
+  // Never infer the rendered order from the list index.
+  const { node } = resolveRef(state, placement);
+  const unavailable = 'Choose one local list item with inspect_element, or give the repeated partId and itemId.';
+  if (node?.kind !== 'instance') return unavailable;
+  const def = state.components[node.definitionId];
+  if (!def) return unavailable;
+  const lists = Object.keys(def.properties).filter((key) => {
+    const prop = def.properties[key];
+    return (
+      prop.type === 'list' &&
+      !prop.feed &&
+      !Object.hasOwn(node.listSources ?? {}, key) &&
+      placementItems(def, node, key).some((i) => i.id === itemId)
+    );
+  });
+  if (lists.length !== 1) return unavailable;
+  const list = lists[0];
+  const prop = def.properties[list];
+  if (prop.type !== 'list') return unavailable;
+  const parts = Object.keys(def.parts).filter((key) => repeatedPartList(def, key) === list);
+  const found = resolveLayoutTargets(
+    state,
+    pageId,
+    parts.map((partId) => ({ owner, nodeId, partId, itemId }))
+  );
+  if (!found.ok) return unavailable;
+  const members = found.targets.map((t) => descOf(state, t));
+  if (def.kind === 'code')
+    for (const field of Object.keys(prop.fields)) {
+      if ('problem' in codeTextField(def.properties, { prop: list, field })) continue;
+      members.push({ ...desc, bind: codeTextValue(list + '.' + field, itemId) });
+    }
+  if (!members.length) return 'This component has no marked parts or text for that item. Choose an area or the section.';
+  return { list, members };
 }
 
-export async function renderViews(ctx: CallContext, p: Proposal, target: PreviewPage, a: Look, element?: InspectionDesc) {
+export async function renderViews(ctx: CallContext, p: Proposal, target: PreviewPage, a: Look, element?: CaptureTarget) {
   const pageId = target.id;
   // Pin the preference for both snapshots and every width, even if the author switches palettes during the call.
   const scheme = a.scheme ?? (hasDarkPalette(p.state.tokens) ? (ctx.studio.previewScheme() ?? 'light') : undefined);
@@ -95,7 +136,7 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
   const widths = [...new Set(a.widths ?? [VIEWPORT_PRESETS.desktop, VIEWPORT_PRESETS.phone])];
   const legend: Legend = [];
   const kind = a.view ?? 'page';
-  const picture = async (url: string, width: number, state: ProjectState, desc?: InspectionDesc) => {
+  const picture = async (url: string, width: number, state: ProjectState, desc?: CaptureTarget) => {
     ctx.signal.throwIfAborted();
     const shot = await ctx.studio.shoot(url, width, ctx.signal, scheme, {
       target: desc,
@@ -132,6 +173,8 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
       if (shown.comparison && before) {
         if ('error' in before) view.compared = { unavailable: before.error };
         else if (typeof original === 'string') view.compared = { unavailable: original };
+        else if (original && 'list' in original && element && 'list' in element && original.list !== element.list)
+          view.compared = { unavailable: 'This item belonged to a different list.' };
         else {
           const proposedLabels = legend.length;
           const was = await picture(before.url, width, p.base, original);

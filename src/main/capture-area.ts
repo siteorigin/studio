@@ -36,9 +36,12 @@ function crop(box: Box, width: number, height: number) {
   return { x, y, width: right - x, height: bottom - y };
 }
 
+/** One element, or all the marked parts and text of one list item. */
+export type CaptureTarget = InspectionDesc | { list: string; members: (InspectionDesc & { bind?: string })[] };
+
 export interface CaptureRequest {
   view: 'page' | 'annotated' | 'wireframe';
-  target?: InspectionDesc;
+  target?: CaptureTarget;
   openDisclosure?: string;
   padding?: number;
   area?: Box;

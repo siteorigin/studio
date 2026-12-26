@@ -606,6 +606,16 @@ try {
   assert.equal(matches, 1);
   assert.equal(crop.body.views[0].compared.changed, true);
   for (const key of ['x', 'y', 'width', 'height']) assert.ok(Math.abs(cards[1][key] - bounds[key]) <= 2, JSON.stringify({ bounds, cards }));
+  step('reuse an edit_list target to capture all marked parts of one item');
+  const item = await ok('studio_look', {
+    ...photo,
+    target: { pageId: pricing.id, nodeId: placement.nodeId, itemId: secondPlan },
+    compare: true
+  });
+  assert.ok(item.body.views[0].picture.matches > 1);
+  assert.deepEqual(item.body.views[0].picture.bounds, bounds);
+  assert.equal(item.images[0].data, crop.images[0].data);
+  assert.deepEqual(item.body.views[0].compared.changedArea, crop.body.views[0].compared.changedArea);
   const byArea = await ok('studio_look', { ...photo, area: bounds });
   assert.equal(byArea.images[0].data, crop.images[0].data, 'a rectangle and its named card give the same pixels');
   const gridShot = await ok('studio_look', { ...photo, target: { ...placement, partId: card }, padding: 30 });

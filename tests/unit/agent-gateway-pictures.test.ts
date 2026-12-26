@@ -355,6 +355,54 @@ it('unites fractional matches, ignores unknown markup, and maps a real marker to
   expect(clean.images![0].image.data).not.toBe(result.images![0].image.data);
 });
 
+it('crops a list item by its edit target when only its text carries the item ID', async () => {
+  const {
+    r,
+    target: { owner },
+    look
+  } = await camera();
+  const nodeId = 'n_schedule';
+  const made = await r.call('studio_edit', {
+    changes: [{ operation: 'node.insert', input: { owner, componentId: 'content.schedule', newNodeId: nodeId } }]
+  });
+  expect(made.body).toMatchObject({ status: 'applied' });
+  const state = r.session.state;
+  const schedule = state.pages[owner.id].nodes[nodeId];
+  if (schedule.kind !== 'instance') throw new Error('Expected a schedule');
+  const prop = state.components[schedule.definitionId].properties.items;
+  if (prop.type !== 'list') throw new Error('Expected sessions');
+  const list = (schedule.props.items ?? prop.default) as { id: string }[];
+  const target = { pageId: owner.id, nodeId, itemId: list[1].id };
+  const original = r.studio.shoot;
+  const shoot = vi.spyOn(r.studio, 'shoot').mockImplementation(async (...args) => ({
+    ...(await original(...args)),
+    geometry: {
+      matches: [
+        { x: 40, y: 130, width: 50, height: 26 },
+        { x: 132, y: 130, width: 112, height: 52 }
+      ],
+      blocks: []
+    }
+  }));
+  for (const attempted of [
+    { ...target, itemId: 'missing' },
+    { ...target, partId: 'time' }
+  ])
+    expect((await look({ target: attempted })).isError).toBe(true);
+  expect(shoot).not.toHaveBeenCalled();
+  const result = await look({ target, padding: 5 });
+  expect(result.body.views).toMatchObject([{ picture: { matches: 2, bounds: { x: 35, y: 125, width: 214, height: 62 } } }]);
+  const frame = shoot.mock.calls[0][4]?.target;
+  expect(frame).toMatchObject({
+    list: 'items',
+    members: expect.arrayContaining([
+      { ctx: 'page:' + owner.id, node: nodeId, items: '', bind: 'items.title#' + target.itemId },
+      { ctx: 'page:' + owner.id, node: nodeId, items: '', bind: 'items.time#' + target.itemId }
+    ])
+  });
+  expect(JSON.stringify(frame)).not.toContain(list[0].id);
+});
+
 it('never substitutes a page for a hidden element or invalid preview geometry', async () => {
   const { r, look, target } = await camera();
   const shoot = r.studio.shoot;

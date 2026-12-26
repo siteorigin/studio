@@ -95,7 +95,7 @@ export const SURFACE = {
           .optional()
           .describe('Default page. Numbers in annotated and wireframe match legend targets.'),
         labels: z.boolean().optional().describe('Set false for a wireframe without numbers.'),
-        target: TARGET.optional().describe('Crop to this element, part or item. All visible matches if repeated.'),
+        target: TARGET.optional().describe('Crop an element or part. With itemId alone, crop the marked parts and text of one row.'),
         padding: z.number().int().min(0).max(300).optional().describe('Space around target in CSS pixels.'),
         area: z
           .object({

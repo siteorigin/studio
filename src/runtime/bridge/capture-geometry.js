@@ -41,10 +41,17 @@ export function captureGeometry({ target, view, area, from, height, padding = 0 
   const matches = [];
   const blocks = [];
   if (target) {
-    for (const el of findAll(target)) {
-      const box = pageBox(rectOf(el, 'painted'));
-      if (box) matches.push(box);
-      if (matches.length > MAX_BLOCKS) return { error: 'Too many matches. Name one item with itemId.' };
+    // A price can carry both a part marker and a text marker. Count the
+    // actual element once and never widen a missing item to its placement.
+    const seen = new Set();
+    for (const desc of target.members ?? [target]) {
+      for (const el of findAll(desc)) {
+        if (seen.has(el)) continue;
+        seen.add(el);
+        const box = pageBox(rectOf(el, 'painted'));
+        if (box) matches.push(box);
+        if (matches.length > MAX_BLOCKS) return { error: 'Too many matches. Name one item with itemId.' };
+      }
     }
   }
   if (view === 'page' || (target && !matches.length)) return { matches, blocks };

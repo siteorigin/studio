@@ -56,6 +56,37 @@ describe.skipIf(!existsSync(chromium.executablePath()))('boxes on an isolated pr
     for (const name of ['hidden', 'transparent', 'removed']) expect((await inspect(name, 'page')).matches).toEqual([]);
   });
 
+  it('unites only the named item’s painted markers, including text without a repeated part', async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    try {
+      await page.setContent(`<style>body {margin:0}p {margin:0;height:30px}</style>
+        <section data-so-code data-so-ctx="page:p" data-so-node="times">
+          <p data-so-text="items.title#other">Other</p>
+          <p data-so-text="items.title#book">Reading</p>
+          <p data-so-text="items.time#book">Noon</p>
+          <p style="visibility:hidden" data-so-text="items.place#book">Closed</p>
+          <aside data-so-code data-so-ctx="page:p" data-so-node="another"><p data-so-text="items.title#book">Elsewhere</p></aside>
+        </section><script>window.__siteoriginPreview={key:'preview',mounted:true}</script>`);
+      await page.addScriptTag({ content: bridge, type: 'module' });
+      const members = ['title', 'time', 'place', 'title'].map((field) => ({
+        ctx: 'page:p',
+        node: 'times',
+        items: '',
+        bind: 'items.' + field + '#book'
+      }));
+      const request = { view: 'page', target: { list: 'items', members } };
+      expect(await page.evaluate(`window.__siteoriginPreview.geometry(${JSON.stringify(request)})`)).toEqual({
+        matches: [
+          { x: 0, y: 30, width: 390, height: 30 },
+          { x: 0, y: 60, width: 390, height: 30 }
+        ],
+        blocks: []
+      });
+    } finally {
+      await page.close();
+    }
+  });
+
   it('draws a floating menu over the headline beneath it, including when the header itself is outside the crop', async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
     try {
