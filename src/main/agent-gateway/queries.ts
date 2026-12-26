@@ -25,6 +25,7 @@ import type { Entry } from './catalogue';
 import { itemProblem } from './targets';
 import type { CallContext } from './work';
 import { localAdvice } from './local-assistant';
+import { generatedCss } from './generated-css';
 
 type Result = Record<string, unknown> | string;
 type Read<T> = (state: ProjectState, args: T, context: CallContext) => Result | Promise<Result>;
@@ -264,4 +265,4 @@ const references = query({
   }
 });
 
-export const QUERIES = [styles, references, query(localAdvice)];
+export const QUERIES = [styles, references, query(localAdvice), query(generatedCss)];
