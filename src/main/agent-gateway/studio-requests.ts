@@ -492,6 +492,7 @@ export const REQUESTS: RequestEntry[] = [
     area: 'app',
     code: true,
     channels: ['project:previewLog'],
+    keywords: 'development blank error failed',
     schema: z.object({ after: z.number().int().min(0).default(0) }).strict(),
     run: (c, i) => c.request('project:previewLog', c.opening, i.after)
   }),
@@ -636,6 +637,7 @@ export const REQUESTS: RequestEntry[] = [
     effect: 'act',
     area: 'media',
     channels: ['project:locateAsset'],
+    keywords: 'reconnect moved folder photo',
     schema: z.object({ assetId: z.string(), path }).strict(),
     run: (c, i) => c.request('project:locateAsset', i.assetId, i.path)
   }),
@@ -649,7 +651,7 @@ export const REQUESTS: RequestEntry[] = [
     effect: 'read',
     area: 'content',
     channels: ['project:reviewContentImport'],
-    keywords: 'import wordpress migrate markdown csv html old site',
+    keywords: 'import wordpress export wxr migrate markdown csv html old site',
     related: ['commit_content_import'],
     schema: z
       .object({
@@ -706,6 +708,7 @@ export const REQUESTS: RequestEntry[] = [
     effect: 'read',
     area: 'component',
     channels: ['project:savedComponents'],
+    keywords: 'saved reuse reusable',
     related: ['insert_saved_component'],
     schema: none,
     run: (c) => c.request('project:savedComponents', c.opening)
