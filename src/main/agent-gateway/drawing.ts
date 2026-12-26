@@ -1,9 +1,12 @@
 /** A layout drawing from the painted boxes. Only numbers and our own shapes go into the SVG. */
 import { resolveLayoutTargets, targetRef, type LayoutTarget } from '@agent/layout-targets';
-import { inspectionRef, refLabel } from '@shared/model';
+import { codeTextField, parseCodeText } from '@shared/code-text';
+import { descOf, inspectionRef, refLabel } from '@shared/model';
 import type { InspectionDesc } from '@shared/inspection';
 import type { ProjectState } from '@shared/types';
 import type { Box, Block } from '../capture-area';
+import type { Look } from './picture';
+import { localPictureItem, pictureOwner } from './picture-target';
 
 export type Legend = Array<{ number: number; label: string; target: LayoutTarget }>;
 
@@ -23,6 +26,8 @@ function shape({ kind, box }: Block): string {
   const rect = (fill: string, stroke: string, radius = r) =>
     `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${radius}" fill="${fill}" stroke="${stroke}"/>`;
   switch (kind) {
+    case 'marker':
+      return '';
     case 'section':
       return rect('#f2f6fc', '#acc1dc', 2);
     case 'group':
@@ -40,6 +45,25 @@ function shape({ kind, box }: Block): string {
   }
 }
 
+/** Prefer a visible, styleable part to a second badge on the same row. Only turn a
+ * text binding into a row address if the same crop would find that exact marker. */
+function labelTarget(state: ProjectState, pageId: string, block: Block) {
+  const rendered = block.desc && renderedTarget(state, block.desc);
+  if (!rendered || rendered.match) return;
+  const { target } = rendered;
+  const found = resolveLayoutTargets(state, pageId, [target]);
+  if (!found.ok) return;
+  const ref = found.targets[0];
+  if (block.kind !== 'marker') return { target, label: refLabel(state, ref) };
+  const path = parseCodeText(block.desc.bind);
+  if (!path?.itemId || target.partId) return;
+  const item = localPictureItem(state, ref, path.itemId);
+  if (item?.def.kind !== 'code' || item.list !== path.prop || 'problem' in codeTextField(item.def.properties, path)) return;
+  const { ctx, node, items } = descOf(state, ref);
+  if (ctx !== block.desc.ctx || node !== block.desc.node || items !== block.desc.items) return;
+  return { target: { ...target, itemId: path.itemId }, label: refLabel(state, ref) + ' item' };
+}
+
 /** One number for the same address in all widths and both revisions. Never guess a target for unmarked content. */
 export function draw(
   state: ProjectState,
@@ -49,7 +73,8 @@ export function draw(
   width: number,
   height: number,
   legend: Legend,
-  labels: boolean
+  labels: boolean,
+  focus?: Look['target']
 ) {
   const { x, y } = bounds;
   const svg = (shapes: string) =>
@@ -66,12 +91,24 @@ export function draw(
   const side = 20 * scale;
   const gap = 2 * scale;
   const seen = new Set<string>();
-  for (const b of visible) {
-    if (!labels) break;
-    if (!b.desc) continue;
-    const foundTarget = renderedTarget(state, b.desc);
-    if (!foundTarget || foundTarget.match) continue;
-    const { target } = foundTarget;
+  const owner = focus?.itemId ? pictureOwner(pageId, focus) : undefined;
+  const anchors = labels ? visible.filter((b) => b.desc).sort((a, b) => Number(a.kind === 'marker') - Number(b.kind === 'marker')) : [];
+  for (const b of anchors) {
+    const found = labelTarget(state, pageId, b);
+    if (!found) continue;
+    const { target, label } = found;
+    // Padding gives the agent context. Keep section labels and neighbouring items
+    // off the words of the row it asked to inspect.
+    if (
+      owner &&
+      focus &&
+      (target.owner.kind !== owner.kind ||
+        target.owner.id !== owner.id ||
+        target.nodeId !== focus.nodeId ||
+        target.itemId !== focus.itemId ||
+        (focus.partId && target.partId !== focus.partId))
+    )
+      continue;
     const key = JSON.stringify(target);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -80,8 +117,6 @@ export function draw(
       omitted++;
       continue;
     }
-    const found = resolveLayoutTargets(state, pageId, [target]);
-    if (!found.ok) continue;
     const left = Math.max(x, b.box.x);
     const top = Math.max(y, b.box.y);
     const right = Math.min(x + bounds.width, b.box.x + b.box.width);
@@ -99,7 +134,9 @@ export function draw(
       [right - side, top],
       [left + side + gap, top],
       [left, bottom - side],
-      [right - side, bottom - side]
+      [right - side, bottom - side],
+      [(left + right - side) / 2, top],
+      [(left + right - side) / 2, bottom - side]
     ];
     const small = bottom - top < side * 3;
     const candidates = (small ? [...outside, ...inside] : [...inside, ...outside])
@@ -119,7 +156,8 @@ export function draw(
     }
     badges.push(badge);
     const number = known?.number ?? legend.length + 1;
-    if (!known) legend.push({ number, label: refLabel(state, found.targets[0]).slice(0, 70), target });
+    if (target.partId && target.itemId) seen.add(JSON.stringify({ owner: target.owner, nodeId: target.nodeId, itemId: target.itemId }));
+    if (!known) legend.push({ number, label: label.slice(0, 70), target });
     numbers.push(number);
     marks.push(
       `<g transform="translate(${badge.x} ${badge.y}) scale(${scale})"><rect x="0.75" y="0.75" width="18.5" height="18.5" rx="6" stroke="#fff" stroke-width="1.5" fill="#3d36bd"/><text x="10" y="14" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="bold" fill="white">${number}</text></g>`

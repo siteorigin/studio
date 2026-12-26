@@ -23,7 +23,7 @@ export async function pagePicture(shot: ReviewShot, width: number, a: Look, stat
   const imageHeight = Math.max(1, Math.round(h * scale));
   const drawing =
     geometry && view !== 'page'
-      ? draw(state, pageId, geometry.blocks, bounds, imageWidth, imageHeight, legend, a.labels !== false)
+      ? draw(state, pageId, geometry.blocks, bounds, imageWidth, imageHeight, legend, a.labels !== false, a.target)
       : undefined;
   // An uncropped comparison checks the entire page, including content below the picture. A requested region
   // compares the original pixels inside it and its position. Numbers are a reading aid and never count as edits.

@@ -637,6 +637,9 @@ try {
   assert.deepEqual(item.body.views[0].picture.bounds, bounds);
   assert.equal(item.images[0].data, crop.images[0].data);
   assert.deepEqual(item.body.views[0].compared.changedArea, crop.body.views[0].compared.changedArea);
+  const focused = await ok('studio_look', { ...photo, target: label.target, view: 'annotated', padding: 90 });
+  assert.deepEqual(focused.body.legend, [{ ...label, number: 1 }]);
+  assert.deepEqual(focused.body.views[0].picture.numbers, [1]);
   const byArea = await ok('studio_look', { ...photo, area: bounds });
   assert.equal(byArea.images[0].data, crop.images[0].data, 'a rectangle and its named card give the same pixels');
   const gridShot = await ok('studio_look', { ...photo, target: { ...placement, partId: card }, padding: 30 });

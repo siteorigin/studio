@@ -1,6 +1,6 @@
 // Read the same settled page the hidden window is about to photograph. No text or markup leaves the page here.
 // The bridge already knows which rendered box belongs to a placement, part or individual list item.
-import { descOf, findAll, PARENT, partDesc, rectOf } from './dom.js';
+import { descOf, findAll, PARENT, partDesc, partOwner, rectOf, TEXT_ATTR } from './dom.js';
 import { findingDesc } from './readability.js';
 import { pictureOf } from './picture.js';
 
@@ -78,6 +78,14 @@ export function captureGeometry({ target, view, area, from, height, padding = 0 
     const box = pageBox(rectOf(el, 'painted'));
     if (!inView(box)) continue;
     const desc = Element.prototype.hasAttribute.call(el, 'data-so-node') ? descOf(el) : partDesc(el);
+    // A menu or schedule may expose its rows only through text bindings. Keep the
+    // marker separate from the painted shapes so it never counts as a layout change.
+    const bind = Element.prototype.getAttribute.call(el, TEXT_ATTR);
+    if (!desc?.partItem && bind?.includes('#') && bind.length <= 2048) {
+      const owner = partOwner(el);
+      if (owner) blocks.push({ layer, kind: 'marker', box, desc: { ...descOf(owner), bind } });
+      if (blocks.length >= MAX_BLOCKS) return finish(true);
+    }
     const tag = String(el.tagName).toUpperCase();
     const media = MEDIA.has(tag) || style.backgroundImage.includes('url(');
     const control =

@@ -24,7 +24,8 @@ import { agentToolEntries, entryTextInput, selectionOf, toolInput, TOOLS_LEFT_OU
 import { AUTHOR_ONLY, operationEntries, OPERATIONS_LEFT_OUT, toOperation, type OperationEntry } from './edit-operations';
 import { REQUESTS, type RequestEntry } from './studio-requests';
 import { GATEWAY_ENTRIES, type GatewayEntry } from './own-operations';
-import { renderViews, pictureTarget } from './preview';
+import { pictureTarget } from './picture-target';
+import { renderViews } from './preview';
 import { previewPage } from '@shared/inspect-target';
 import { QUERIES, type Query } from './queries';
 import { renderEdit } from './responsive-report';

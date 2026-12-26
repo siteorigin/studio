@@ -373,6 +373,12 @@ it('crops a list item by its edit target when only its text carries the item ID'
   if (prop.type !== 'list') throw new Error('Expected sessions');
   const list = (schedule.props.items ?? prop.default) as { id: string }[];
   const target = { pageId: owner.id, nodeId, itemId: list[1].id };
+  const desc = { ctx: 'page:' + owner.id, node: nodeId, items: '' };
+  const marker = (bind: string, x: number) => ({
+    kind: 'marker' as const,
+    box: { x, y: 130, width: 50, height: 26 },
+    desc: { ...desc, bind }
+  });
   const original = r.studio.shoot;
   const shoot = vi.spyOn(r.studio, 'shoot').mockImplementation(async (...args) => ({
     ...(await original(...args)),
@@ -381,7 +387,14 @@ it('crops a list item by its edit target when only its text carries the item ID'
         { x: 40, y: 130, width: 50, height: 26 },
         { x: 132, y: 130, width: 112, height: 52 }
       ],
-      blocks: []
+      blocks: [
+        { kind: 'group', box: { x: 30, y: 125, width: 284, height: 70 }, desc },
+        marker('items.title#missing', 40),
+        marker('items.unknown#' + list[0].id, 72),
+        marker('other.title#' + list[0].id, 100),
+        marker('items.time#' + target.itemId, 40),
+        marker('items.title#' + target.itemId, 132)
+      ]
     }
   }));
   for (const attempted of [
@@ -401,6 +414,18 @@ it('crops a list item by its edit target when only its text carries the item ID'
     ])
   });
   expect(JSON.stringify(frame)).not.toContain(list[0].id);
+  const row = { owner, nodeId, itemId: target.itemId };
+  const whole = await look({ view: 'wireframe' });
+  expect(whole.body.legend).toEqual([
+    { number: 1, label: expect.any(String), target: { owner, nodeId } },
+    { number: 2, label: expect.any(String), target: row }
+  ]);
+  for (const view of ['wireframe', 'annotated']) {
+    const annotated = await look({ view, target: row, widths: [390, 1280] });
+    expect(annotated.body.legend).toEqual([{ number: 1, label: expect.any(String), target: row }]);
+    expect(annotated.body.views).toMatchObject([390, 1280].map((width) => ({ width, picture: { numbers: [1] } })));
+    expect((await look({ view, target: row, labels: false })).body.legend).toBeUndefined();
+  }
 });
 
 it('never substitutes a page for a hidden element or invalid preview geometry', async () => {

@@ -6,11 +6,14 @@ const coordinate = z.number().finite().min(-1e7).max(1e7);
 export const box = z.object({ x: coordinate, y: coordinate, width: coordinate.positive(), height: coordinate.positive() });
 const id = z.string().max(2048);
 export const descriptor = z.object({ ctx: id, node: id, items: id, part: id.optional(), partItem: id.optional() });
-const block = z.object({
-  kind: z.enum(['section', 'group', 'media', 'control', 'heading', 'text']),
-  box,
-  desc: descriptor.optional()
-});
+const block = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.enum(['section', 'group', 'media', 'control', 'heading', 'text']),
+    box,
+    desc: descriptor.optional()
+  }),
+  z.object({ kind: z.literal('marker'), box, desc: descriptor.extend({ bind: id }) })
+]);
 const geometrySchema = z.object({
   matches: z.array(box).max(4000),
   blocks: z.array(block).max(4000),

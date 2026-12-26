@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
 import { draw } from '../../src/main/agent-gateway/drawing';
-import type { Block } from '../../src/main/capture-area';
+import type { Block, Box } from '../../src/main/capture-area';
 import { bridge } from './bridge-script';
 
 describe.skipIf(!existsSync(chromium.executablePath()))('boxes on an isolated preview', () => {
@@ -82,6 +82,14 @@ describe.skipIf(!existsSync(chromium.executablePath()))('boxes on an isolated pr
         ],
         blocks: []
       });
+      const wire = await page.evaluate<{ blocks: Block[]; matches: Box[] }>(
+        `window.__siteoriginPreview.geometry(${JSON.stringify({ ...request, view: 'wireframe' })})`
+      );
+      expect(wire.blocks.filter((b) => b.kind === 'marker')).toEqual([
+        { kind: 'marker', box: wire.matches[0], desc: members[0] },
+        { kind: 'marker', box: wire.matches[1], desc: members[1] }
+      ]);
+      expect(JSON.stringify(wire)).not.toContain('Reading');
     } finally {
       await page.close();
     }

@@ -28,7 +28,7 @@ export const TARGET = z
       .describe('Copy owner from the editor, picture or inspection, e.g. {kind:"shell",id:"footer"}.'),
     nodeId: z.string().min(1).describe('The element’s ID, from read_page or inspect_element.'),
     partId: z.string().min(1).optional().describe('Component part from inspect_element, e.g. its heading or grid.'),
-    itemId: z.string().min(1).optional().describe('One item of a repeated part.')
+    itemId: z.string().min(1).optional().describe('One local list item, or one instance of a repeated part.')
   })
   .strict();
 
