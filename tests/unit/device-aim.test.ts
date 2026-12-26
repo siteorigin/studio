@@ -152,6 +152,24 @@ describe('one item of a list', () => {
   });
 });
 
+it('lets the owner edit again after a stale list selection ends a request before inference', async () => {
+  const session = await deviceProject(start());
+  const { node, context } = placed(session.state, 'foundation.features.grid');
+  const before = structuredClone(session.state);
+  const marker = { ...context, scope: 'selection' as const, selectionText: 'items.title#gone' };
+  const run = await deviceRun(session, 'Replace the selected title.', marker, []);
+  expect(run.result).toMatchObject({ status: 'no-changes', summary: expect.stringContaining('Select the words') });
+  expect(run.inputs).toHaveLength(0);
+  expect(session.state).toEqual(before);
+  expect(session.activeRun?.id).toBeUndefined();
+  const change = await session.apply(
+    { operations: [{ type: 'instance.setProp', owner: context.selection.owner, nodeId: node.id, prop: 'heading', value: 'Our services' }] },
+    { source: 'user', label: 'Change the heading' }
+  );
+  expect(change.ok).toBe(true);
+  expect(placed(session.state, 'foundation.features.grid').node.props.heading).toBe('Our services');
+});
+
 describe('a new page asked for from one page', () => {
   it.each([true, false])('asks for the reach it needs before the model starts, allowed: %s', async (allow) => {
     const session = await deviceProject(start());
@@ -163,6 +181,10 @@ describe('a new page asked for from one page', () => {
     else {
       expect(run.inputs).toHaveLength(0);
       expect(run.result).toMatchObject({ status: 'no-changes', summary: expect.stringContaining('No page was created') });
+      expect(session.activeRun?.id).toBeUndefined();
+      const next = await deviceRun(session, 'Check the page.', { scope: 'page' }, [{ say: 'I left the page as it was.' }]);
+      expect(next.inputs.length).toBeGreaterThan(0);
+      expect(next.result.status).toBe('no-changes');
     }
   });
   it.each([

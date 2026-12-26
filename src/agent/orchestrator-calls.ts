@@ -37,7 +37,16 @@ import type { ToolCall, ToolDefinition } from './types';
 import type { RunAttempt } from './orchestrator-attempt';
 import { owe } from './orchestrator-checks';
 import { hearSteers, readSteerBranches } from './orchestrator-context';
-import { type Round, concludeAfterSteers, finish, leave, nextStep, revertAndFinish, stopAsAsked, stopAtLimit } from './orchestrator-ending';
+import {
+  type Round,
+  concludeAfterSteers,
+  endUnusedRun,
+  leave,
+  nextStep,
+  revertAndFinish,
+  stopAsAsked,
+  stopAtLimit
+} from './orchestrator-ending';
 import {
   addActivity,
   alreadyRead,
@@ -936,7 +945,7 @@ export async function runCalls(
     const answer = handoff;
     return concludeAfterSteers(attempt, answer, () => {
       attempt.msg.text = answer;
-      return leave(attempt, finish(attempt, 'no-changes', answer, { usage: attempt.usage }));
+      return leave(attempt, endUnusedRun(attempt, 'no-changes', answer, { usage: attempt.usage }));
     });
   }
   // Compare the actual arguments and receipt, including revision. A new section, offset,

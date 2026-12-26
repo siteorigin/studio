@@ -30,7 +30,7 @@ import { askUser } from './orchestrator-questions';
 import { quotedItem } from './local-items';
 import { withoutQuotedText } from './quoted-text';
 import { setUpAttempt } from './orchestrator-setup';
-import { endBeforeWork, finish } from './orchestrator-ending';
+import { endBeforeWork, endUnusedRun, finish } from './orchestrator-ending';
 import { adCaps, projectDiagnostics } from './orchestrator-project';
 import { UNCHANGED, askDestination } from './orchestrator-prompts';
 import { LIMITS, type RunSession } from './orchestrator-shared';
@@ -299,7 +299,7 @@ export async function openAttempt(attempt: RunAttempt): Promise<boolean> {
       session.codePartTexts &&
       (await pickedItemText(session.state, sent.selection, sent.selectionText, session.codePartTexts.bind(session)));
     if (!hit || limit.kind !== 'selection' || !limit.part || limit.others?.length) {
-      await finish(attempt, 'no-changes', 'Select the words in the list again. Studio could not verify which item you clicked.');
+      await endUnusedRun(attempt, 'no-changes', 'Select the words in the list again. Studio could not verify which item you clicked.');
       return false;
     }
     attempt.authority = { ...limit, part: { ...limit.part, itemId: hit.itemId, texts: hit.texts } };
@@ -357,7 +357,7 @@ async function prepareLocalScope(attempt: RunAttempt) {
       await askUser(attempt, 'Changing the theme palette affects the whole site. Allow this change beyond the current page?', [], true);
       if (attempt.work.aborted) return true;
       if (attempt.authority.kind !== 'site') {
-        await finish(attempt, 'no-changes', 'The palette is unchanged. Changing it requires access to the whole site.');
+        await endUnusedRun(attempt, 'no-changes', 'The palette is unchanged. Changing it requires access to the whole site.');
         return false;
       }
       allowed = true;
@@ -373,7 +373,7 @@ async function prepareLocalScope(attempt: RunAttempt) {
     await askUser(attempt, `Creating a page needs access beyond ${here ? `the “${here}” page` : 'this page'}. Allow it?`, [], true);
     if (attempt.work.aborted) return true;
     if (attempt.authority.kind !== 'site') {
-      await finish(attempt, 'no-changes', 'No page was created. Add one yourself in Pages, or choose Whole site and ask again.');
+      await endUnusedRun(attempt, 'no-changes', 'No page was created. Add one yourself in Pages, or choose Whole site and ask again.');
       return false;
     }
   }
@@ -396,7 +396,7 @@ async function prepareLocalScope(attempt: RunAttempt) {
     );
     if (attempt.work.aborted) return true;
     if (attempt.authority.kind === 'selection') {
-      await finish(attempt, 'no-changes', 'No item changed. Select the individual item in Inspector to edit its text.');
+      await endUnusedRun(attempt, 'no-changes', 'No item changed. Select the individual item in Inspector to edit its text.');
       return false;
     }
   }

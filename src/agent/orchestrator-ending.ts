@@ -313,11 +313,22 @@ export async function endBeforeWork(
   summary: string,
   extra: Partial<NonNullable<ChatMessage['result']>> = {}
 ) {
-  const { ctl, session, ask } = attempt;
+  if (!attempt.ctl.carried) return finish(attempt, status, summary, extra);
+  return endUnusedRun(attempt, status, summary, extra);
+}
 
-  if (ctl.carried && !ask) {
+// After beginRun, a scope refusal or stale click still owns a checkpoint,
+// even when the model never started. Release it before announcing the result.
+// A read-only question has no checkpoint and must not abort another edit.
+export async function endUnusedRun(
+  attempt: RunAttempt,
+  status: RunStatus,
+  summary: string,
+  extra: Partial<NonNullable<ChatMessage['result']>> = {}
+) {
+  if (!attempt.ask) {
     try {
-      await session.abortRun();
+      await attempt.session.abortRun();
     } catch (e) {
       const why = (e as Error).message;
       return finish(

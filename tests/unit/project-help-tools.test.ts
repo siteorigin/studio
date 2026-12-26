@@ -64,7 +64,9 @@ describe('Studio Help in project chat', () => {
       const { help } = manual();
       const env = await setup([(req) => act(req, ASK_HELP, {}, profile)], { capabilities: PROFILES[profile], help });
       const revision = env.session.revision;
+      const abort = vi.spyOn(env.session, 'abortRun');
       const { result } = await env.run(QUESTION, { mode: 'ask' });
+      expect(abort).not.toHaveBeenCalled();
       expect(env.adapter.requests).toHaveLength(1);
       const [first] = env.adapter.requests;
       expect(names(first).filter((n) => n.includes('help'))).toEqual([ASK_HELP]);
@@ -89,6 +91,7 @@ describe('Studio Help in project chat', () => {
       const [first] = env.adapter.requests;
       expect(names(first).filter((n) => n.includes('help'))).toEqual([ASK_HELP]);
       expect(writes(first).length).toBeGreaterThan(0);
+      expect(env.session.activeRun?.id).toBeUndefined();
       expect(first.system).toContain(ASK_HELP);
       expect(result).toMatchObject({ status: 'no-changes', helpSources: [{ ref: EXISTING }] });
       expect(env.orch.conversation!.messages.at(-1)?.text).toBe(ANSWER);
@@ -118,7 +121,16 @@ describe('Studio Help in project chat', () => {
     expect(result).toMatchObject({ status: 'no-changes', summary: ANSWER, canUndo: false });
     expect(help).toHaveBeenCalledTimes(1);
     expect(env.adapter.requests).toHaveLength(1);
+    expect(env.session.activeRun?.id).toBeUndefined();
   });
+  it('reports a checkpoint error instead of claiming an edit ended cleanly after Help', async () => {
+    const { help } = manual();
+    const env = await setup([() => [call('one', ASK_HELP, {})]], { help });
+    vi.spyOn(env.session, 'abortRun').mockRejectedValueOnce(new Error('disk full'));
+    const { result } = await env.run(QUESTION);
+    expect(result).toMatchObject({ status: 'failed', error: 'disk full', summary: expect.stringContaining('Reopen the project') });
+  });
+
   it('stores the answer for display but keeps it out of replay and compacted history, even without sources', async () => {
     const env = await setup([() => [call('a', ASK_HELP, {})], () => finish('Checked.')], {
       help: async () => ({ answer: ANSWER, sources: [] })
