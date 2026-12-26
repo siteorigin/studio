@@ -104,6 +104,33 @@ it('reports a verbatim answer without offering a redundant edit', async () => {
   expect(reply.body).not.toHaveProperty('suggestion');
 });
 
+it('flags changed hours in single drafts and keeps them out of batch edits', async () => {
+  const wrong = 'Saturday class at 9 pm';
+  const { r, ask, attach, target } = await connected(async function* () {
+    yield done(JSON.stringify({ text: wrong }));
+  });
+  attach();
+  const original = 'Join the Saturday class at 9 am';
+  const field = 'heading';
+  const { body } = await r.call('studio_edit', {
+    mode: 'preview',
+    changes: [{ operation: 'set_text', input: { target, field, text: original } }]
+  });
+  const { proposal, proposalVersion } = body;
+  const suggestion = await ask(undefined, proposal);
+  expect(suggestion.body).toMatchObject({ kind: 'advice', answer: wrong, next: expect.stringMatching(/figures/i) });
+  expect(suggestion.body).not.toHaveProperty('suggestion');
+  const changes = batch({ task: 'rewrite', fields: [{ target, field }], instruction: 'Make this shorter.' });
+  const draft = await r.call('studio_edit', { proposal, proposalVersion, changes });
+  expect(draft.body).toMatchObject({
+    status: 'unchanged',
+    proposalVersion,
+    review: { drafts: [], skipped: [{ item: 1, reason: 'check the numbers' }] }
+  });
+  expect((await r.call('studio_finish', { proposal, proposalVersion, action: 'apply' })).body.status).toBe('applied');
+  expect(r.session.state.pages[target.owner.id].nodes[target.nodeId]).toMatchObject({ props: { heading: original } });
+});
+
 it('gives a short opinion without guessing a field or starting a conversation', async () => {
   const { ask, r, attach, inputs, target } = await connected(async function* () {
     yield done('Keep the class location in the heading.');

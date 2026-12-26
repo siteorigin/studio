@@ -1,6 +1,6 @@
 /** Optional, one-turn help from the model already running in Studio. No provider selection or tool loop. */
 import { z } from 'zod';
-import { draftText, rewritePrompt } from '@agent/copy-draft';
+import { draftText, rewritePrompt, sameFigures } from '@agent/copy-draft';
 import type { AgentModelAdapter } from '@agent/types';
 import { collectionLanguage, pageLanguage, siteLanguage } from '@shared/languages';
 import { siteDescriptionIn, siteNameIn } from '@shared/site-text';
@@ -170,15 +170,23 @@ async function ask(state: ProjectState, input: z.infer<typeof schema>, ctx: Call
   const answer = await device.answer(system, prompt);
   if ('error' in answer) return answer.error;
   const result = { model: device.model, changed: false };
-  if (!field) return { ...result, kind: 'advice', answer: answer.reply };
+  if (!field || !text) return { ...result, kind: 'advice', answer: answer.reply };
   // Only accept words. Neither the operation, its address nor the field is ever chosen by the model.
   const words = draftText(answer.reply);
   if (!words) return 'Studio One did not return a single text field. Try a more specific request or write the text directly.';
-  if (words === text?.[field]?.trim())
+  const original = text[field];
+  if (words === original.trim())
     return {
       ...result,
       kind: 'unchanged',
       next: 'Studio One returned the current words. Give a more specific instruction or write the text directly.'
+    };
+  if (!sameFigures(original, words, true))
+    return {
+      ...result,
+      kind: 'advice',
+      answer: words,
+      next: 'The figures differ from the original. Check them against the author’s facts before using set_text.'
     };
   return {
     ...result,
@@ -194,7 +202,7 @@ export const localAdvice = {
   summary:
     'Optional local second opinion or draft copy for one text field. Uses the active on-device model only. No downloads, online fallback, chat messages or edits.',
   detail:
-    'Read can.localAssistant in studio_context for availability and model ID. Advice includes site and page context. With field, only the current words and your request are sent. Check a draft for accuracy and length before passing its suggestion in studio_edit changes. An unchanged reply has no suggestion. The model has no tools or pictures.',
+    'Read can.localAssistant in studio_context for availability and model ID. Advice includes site and page context. With field, only the current words and your request are sent. Check a draft for accuracy and length before passing its suggestion in studio_edit changes. Changed figures return advice without an edit. An unchanged reply has no suggestion. The model has no tools or pictures.',
   area: 'content',
   local: true,
   keywords: [
