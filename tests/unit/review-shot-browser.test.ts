@@ -478,6 +478,23 @@ describe.skipIf(!browserInstalled)('a review page pictured in Chromium', () => {
     }
   );
 
+  it('crops both sides of a styled link below the fold on a page too large to compare in full', async () => {
+    const frame = {
+      view: 'page' as const,
+      withRest: true,
+      area: 'control' as const,
+      preferPageRaster: true,
+      control: { name: 'Join', state: 'hover' as const, occurrence: 2 }
+    };
+    const shot = await shoot('states/', 2200, { mounts: true, frame });
+    if (!shot.ok || !shot.atRest) throw new Error(shot.ok ? 'Missing resting picture' : shot.detail);
+    const clip = { x: 0, y: 2348, width: 102, height: 54 };
+    expect(shot.clip).toEqual(clip);
+    expect(shot.atRest.clip).toEqual(clip);
+    expect(await pixel(shot.png, 30, 34)).toEqual([255, 136, 0]);
+    expect(await pixel(shot.atRest.png, 30, 34)).toEqual([255, 255, 255]);
+  });
+
   it('loads and verifies lazy images visible only after a hover style is released', async () => {
     const frame = {
       view: 'page' as const,

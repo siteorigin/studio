@@ -396,6 +396,39 @@ it('uses a verified control pair from one document even when the whole backgroun
   expect(shot.images).toHaveLength(0);
 });
 
+it('crops a named control and the resting page to the same box, with room for the focus ring', async () => {
+  const { r, look } = await camera();
+  const control = { name: 'Visit', state: 'focus-visible', occurrence: 2 };
+  const area = { x: 10, y: 20, width: 76, height: 38 };
+  const plain = await paint(255);
+  const styled = await paint(128);
+  const shoot = vi.spyOn(r.studio, 'shoot').mockResolvedValue({
+    ok: true,
+    copy: null,
+    height: 100,
+    png: styled,
+    control: { role: 'link', area },
+    atRest: { ok: true, copy: null, height: 100, png: plain }
+  });
+  const input = { control, area: 'control', baseline: 'rest', compare: true };
+  const shot = await look(input);
+  const bounds = { x: 0, y: 8, width: 98, height: 62 };
+  expect(shot.images).toHaveLength(2);
+  expect(shot.body.views).toMatchObject([
+    {
+      picture: { control: { area }, bounds, clipped: true, compares: 'region and position' },
+      compared: { changedArea: bounds, changedPixels: 98 * 62, before: { bounds } }
+    }
+  ]);
+  expect(shoot.mock.calls[0][4]).toMatchObject({ control, area: 'control', withRest: true });
+  const exact = await look({ ...input, compare: 'summary', padding: 0 });
+  expect(exact.images).toHaveLength(0);
+  expect(exact.body.views).toMatchObject([{ picture: { bounds: area }, compared: { changedArea: area, changedPixels: 76 * 38 } }]);
+  const padded = await look({ control, area: 'control', padding: 6 });
+  expect(padded.images).toHaveLength(1);
+  expect(padded.body.views).toMatchObject([{ picture: { bounds: { x: 4, y: 14, width: 88, height: 50 } } }]);
+});
+
 it('reports a disclosure difference in a proposal against its own default state without reading the saved page', async () => {
   const { r, look, propose } = await camera();
   const draft = await propose();
@@ -434,6 +467,10 @@ it('refuses conflicting, invalid and stale crops before opening a mounted previe
     { control: { name: 'Classes', state: 'click' } },
     { control: { name: 'Classes', state: 'hover', occurrence: 0 } },
     { control: { name: 'Classes', state: 'focus-visible', selector: 'a' } },
+    { area: 'control' },
+    { area: 'control', openDisclosure: 'FAQ' },
+    { area: 'control', control: { name: 'Join', state: 'hover' }, target },
+    { area: 'control', control: { name: 'Join', state: 'hover' }, height: 'full' },
     { area, target },
     { area, from: 0 },
     { target, height: 'full' },

@@ -54,7 +54,7 @@ export interface CaptureRequest {
   openDisclosure?: string;
   control?: ControlPreview;
   padding?: number;
-  area?: Box;
+  area?: Box | 'control';
   from?: number;
   height?: number | 'full';
   /** Keep named crops, rectangle reads and comparisons on the same pixel grid when possible. */
@@ -70,6 +70,11 @@ export const MAX_SHOT_HEIGHT = 16384;
 
 export function hasCaptureRegion(r: Pick<CaptureRequest, 'area' | 'height' | 'from'> & { target?: unknown }) {
   return !!(r.target || r.area || r.from !== undefined || r.height !== undefined);
+}
+
+/** Include a focus ring outside the border unless the caller asks for an exact crop. */
+export function controlCrop(control: Box, padding = 12) {
+  return union([control], padding);
 }
 
 /** Render the same raster before cropping whether the caller gave a
@@ -97,9 +102,12 @@ export function captureArea(
   // the bottom of a long page. Explicit crops always win.
   const band = r.height === 'full' ? height : (r.height ?? 1800);
   const center = control && r.height === undefined ? Math.round(control.y + (control.height - band) / 2) : 0;
-  const wanted = r.target
-    ? union(matches, r.padding ?? 0)
-    : (r.area ?? { x: 0, y: r.from ?? Math.max(0, Math.min(height - band, center)), width, height: band });
+  let wanted: Box;
+  if (r.target) wanted = union(matches, r.padding ?? 0);
+  else if (r.area === 'control') {
+    if (!control) return 'The control has no visible box at this width. Check inspect_outline.';
+    wanted = controlCrop(control, r.padding);
+  } else wanted = r.area ?? { x: 0, y: r.from ?? Math.max(0, Math.min(height - band, center)), width, height: band };
   const bounds = crop(wanted, width, height);
   if (bounds.width <= 0 || bounds.height <= 0) return `The requested crop falls outside the ${width} × ${height} px page.`;
   const clipped = wanted.x < 0 || wanted.y < 0 || wanted.x + wanted.width > width || wanted.y + wanted.height > height;

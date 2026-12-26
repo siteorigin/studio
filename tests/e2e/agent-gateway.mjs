@@ -553,6 +553,24 @@ try {
       assert.equal(crop.images.length, 0);
       assert.deepEqual(crop.body.views[0].picture.bounds, compared.changedArea);
       assert.equal(crop.body.views[0].compared.changedPixels, compared.changedPixels);
+      const close = await ok('studio_look', {
+        pageId: home.id,
+        widths: [390],
+        control,
+        area: 'control',
+        baseline: 'rest',
+        compare: true
+      });
+      assert.equal(close.images.length, 2);
+      const [detail] = close.body.views;
+      assert.equal(detail.compared.changedPixels, compared.changedPixels);
+      assert.deepEqual(detail.compared.changedArea, compared.changedArea);
+      assert.deepEqual(detail.picture.bounds, detail.compared.before.bounds);
+      assert.ok(detail.picture.bounds.width <= menu.area.width + 24);
+      assert.ok(detail.picture.bounds.height <= menu.area.height + 24);
+      assert.ok(detail.picture.bounds.width < 390);
+      save('menu-focus-detail.jpg', close.images[0]);
+      save('menu-rest-detail.jpg', close.images[1]);
     }
   }
   assert.deepEqual(

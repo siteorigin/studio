@@ -8,7 +8,7 @@ import { previewPage, type PreviewPage } from '@shared/inspect-target';
 import { scopeForWidth } from '@shared/responsive-scopes';
 import { VIEWPORT_PRESETS } from '@shared/styles';
 import type { ProjectState } from '@shared/types';
-import { hasCaptureRegion, type CaptureTarget } from '../capture-area';
+import { controlCrop, hasCaptureRegion, type Box, type CaptureTarget } from '../capture-area';
 import type { ReviewShot } from '../review-shot';
 import type { Legend } from './drawing';
 import type { Reply } from './gateway';
@@ -96,7 +96,7 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
   const widths = [...new Set(a.widths ?? [VIEWPORT_PRESETS.desktop, VIEWPORT_PRESETS.phone])];
   const legend: Legend = [];
   const kind = a.view ?? 'page';
-  const shoot = async (url: string, width: number, desc?: CaptureTarget, mode: 'shown' | 'rest' | 'pair' = 'shown') => {
+  const shoot = async (url: string, width: number, desc?: CaptureTarget, mode: 'shown' | 'rest' | 'pair' = 'shown', anchor?: Box) => {
     ctx.signal.throwIfAborted();
     const rest = mode === 'rest';
     const shot = await ctx.studio.shoot(url, width, ctx.signal, scheme, {
@@ -107,7 +107,9 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
       control: rest ? undefined : a.control,
       withRest: mode === 'pair',
       view: kind,
-      area: a.area,
+      // A separately rendered resting view doesn't force the control.
+      // Use the styled box here as well as in the returned image.
+      area: anchor && a.area === 'control' ? controlCrop(anchor, a.padding) : a.area,
       padding: a.padding,
       from: a.from,
       height: a.height,
@@ -154,7 +156,7 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
           const anchor = rest ? shown.details.control?.area : undefined;
           const previous = async (labels: Legend, shot?: ReviewShot) =>
             pagePicture(
-              shot ?? (await shoot(before.url, width, original, rest ? 'rest' : 'shown')),
+              shot ?? (await shoot(before.url, width, original, rest ? 'rest' : 'shown', anchor)),
               width,
               a,
               base,
