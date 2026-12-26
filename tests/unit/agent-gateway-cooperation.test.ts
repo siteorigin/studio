@@ -1,4 +1,6 @@
-/** Real chat orchestration and MCP, one project and one undo history. Only the model and desktop are stand-ins. */
+/** Real chat orchestration, MCP and disk changes, one project and one undo history. Only the model and desktop are stand-ins. */
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { call, finish, setupInSession } from './helpers/agent-harness';
 import { closeRigs, rig } from './helpers/agent-gateway';
@@ -85,6 +87,42 @@ it('blocks an outside write while chat owns the edit, and detects an overlapping
   ]);
   expect(await apply()).toMatchObject({ isError: true, body: { status: 'conflict', changed: false, conflicts: [{ nodeId: node.id }] } });
   expect(props()).toEqual({ ...original, heading: 'Oak cabinets in Bath' });
+});
+
+it('keeps an open code review across its own file notifications and protects an overlapping outside edit', async () => {
+  const { r, props, set } = await connected();
+  r.settings.developerMode = true;
+  const original = structuredClone(props());
+  const create = (name: string) => ({ operation: 'component.createCode', input: { name, source: '<p>£72 monthly</p>\n' } });
+  const created = await r.call('studio_edit', { changes: [create('Rates'), create('Banner')] });
+  expect(created.body.status).toBe('applied');
+  const component = Object.values(r.session.state.components).find((c) => c.name === 'Rates')!;
+  const input = { definitionId: component.id };
+  const read = (proposal?: unknown) => r.call('studio_read', { operation: 'read_source', input, proposal });
+  const initial = (await read()).body;
+  const patch = {
+    operation: 'apply_source_patch',
+    input: { ...input, expectedHash: initial.hash, edits: [{ find: '£72', replace: '£70' }] }
+  };
+  const { body } = await r.call('studio_edit', { mode: 'preview', changes: [patch, set('Membership for £70')] });
+  expect(body.status).toBe('proposed');
+  const { proposal, proposalVersion } = body;
+  expect(await r.session.reloadFromDisk()).toMatchObject({ ok: true });
+  const review = (await read(proposal)).body;
+  expect(review).toMatchObject({ source: '<p>£70 monthly</p>\n', fromRevision: initial.revision, saved: false });
+  expect(review).not.toHaveProperty('stale');
+  expect((await read()).body).toMatchObject({ revision: initial.revision, source: initial.source });
+
+  const outside = '<p>£65 monthly</p>\n';
+  writeFileSync(join(r.session.dir, component.sourcePath!), outside);
+  expect(await r.session.reloadFromDisk()).toMatchObject({ ok: true });
+  expect((await read(proposal)).body.stale).toBeTruthy();
+  expect(await r.call('studio_finish', { proposal, proposalVersion, action: 'apply' })).toMatchObject({
+    isError: true,
+    body: { status: 'conflict', changed: false }
+  });
+  expect((await read()).body.source).toBe(outside);
+  expect(props()).toEqual(original);
 });
 
 it('merges an unrelated style proposal after chat, retaining separate undo steps', async () => {

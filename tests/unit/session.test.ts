@@ -714,6 +714,37 @@ describe('project session', () => {
     expect(again.recoveryNotes.join(' ')).toMatch(/restored/);
   });
 
+  it('keeps a proposal revision current when a reload only reorders the code files', async () => {
+    const { s, dir } = await make();
+    // Created in the opposite order to their paths on disk. A preview
+    // can finish rendering while the watcher catches up with these saves.
+    const made = await s.apply(
+      {
+        operations: [
+          { type: 'component.createCode', name: 'Zed', source: '<p>Last</p>\n' },
+          { type: 'component.createCode', name: 'Alpha', source: '<p>First</p>\n' }
+        ]
+      },
+      { label: 'Create two components' }
+    );
+    expect(made.ok).toBe(true);
+    const { state, revision } = s;
+    const id = made.results![0].definitionId as string;
+    expect(await s.reloadFromDisk()).toMatchObject({ ok: true });
+    expect(s.revision).toBe(revision);
+    expect(s.state).toBe(state);
+
+    // Equal path sets are insufficient. New source must still make an
+    // outstanding proposal stale and reach the editor exactly once.
+    const source = '<p>Revised</p>\n';
+    writeFileSync(join(dir, state.components[id].sourcePath!), source);
+    expect(await s.reloadFromDisk()).toMatchObject({ ok: true });
+    expect(s.revision).toBe(revision + 1);
+    expect(s.state.components[id].source).toBe(source);
+    expect(await s.reloadFromDisk()).toMatchObject({ ok: true });
+    expect(s.revision).toBe(revision + 1);
+  });
+
   it('never saves code that fails the safety checks', async () => {
     const { s } = await make();
     const r = await s.apply({ operations: [{ type: 'component.createCode', name: 'Bad', source: '<p>{broken</p>' }] }, { label: 'x' });

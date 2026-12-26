@@ -99,6 +99,7 @@ import {
   converterPathOf,
   isCanonicalPath,
   readProject,
+  sameDocs,
   shareUnchanged,
   sourceDocPath,
   sourcePathOf,
@@ -3173,13 +3174,6 @@ async function stepsTogether(session: SavedVersionsHost, direction: 'undo' | 're
   }
   const r = await session.travel(session.history.cursor + delta);
   return r.ok ? { ...r, historySteps: 1 } : r;
-}
-
-/** Whether two sets of documents hold the same documents, each with the same text (as a save compares them). */
-function sameDocs(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
-  if (a.size !== b.size) return false;
-  for (const [path, text] of a) if (b.get(path) !== text) return false;
-  return true;
 }
 
 /**
