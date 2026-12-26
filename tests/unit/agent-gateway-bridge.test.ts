@@ -1037,6 +1037,76 @@ describe('preparing guidance on the open project', () => {
     expect(r.session.state).toBe(before);
   });
 
+  it('leaves a general quote open and uses only the caller’s local criterion for a specific fact', async () => {
+    const { r, a, fetch } = await prepare();
+    const device = new DeviceModels();
+    let generations = 0;
+    r.studio.localAssistant = () => device;
+    const detach = device.attach({
+      target: 'local-2b',
+      windowTokens: 16384,
+      async *generate() {
+        generations++;
+        yield { type: 'done', text: '', stopReason: 'end', toolCalls: [] };
+      }
+    });
+    const collectionId = 'classes';
+    expect(
+      (
+        await r.call('studio_edit', {
+          changes: [
+            { operation: 'collection.create', input: { collectionId, name: 'Classes', kind: 'editorial' } },
+            {
+              operation: 'entry.create',
+              input: { collectionId, title: 'Pinch pots', slug: 'pots', draft: false, body: 'Make two cups. Clay and firing are included.' }
+            }
+          ]
+        })
+      ).body.status
+    ).toBe('applied');
+    const before = r.session.state;
+    const { projectId, revision } = (await a.call('studio_context')).body;
+    const goal = 'Pick exact sentences for the empty excerpts';
+    const respond = (extra: object = {}) => {
+      const request = { task: 'excerpts', collectionId: '$collection', verbatim: true, ...extra };
+      return Response.json({
+        status: 'guide',
+        goal,
+        verify: 'Check the wording against the article.',
+        steps: [
+          { tool: 'studio_read', operation: 'inspect_copy_batch', input: { request } },
+          { tool: 'studio_edit', operation: 'draft_site_copy', input: request }
+        ]
+      });
+    };
+    fetch.mockImplementation(async () => respond());
+    const plan = async (instruction?: unknown) =>
+      (
+        await a.call('studio_runbook', {
+          task: goal,
+          local: true,
+          prepare: { projectId, revision, values: { collection: collectionId, instruction } }
+        })
+      ).body;
+    const general = await plan();
+    expect(general).toMatchObject({ status: 'ready', saved: false, batch: { eligible: 1 }, helper: { mode: 'local' } });
+    expect(JSON.stringify(general.preview)).not.toContain('"instruction"');
+    for (const invalid of [null, 4, {}, ' ', 'x'.repeat(501)]) expect(await plan(invalid)).toMatchObject({ status: 'unavailable' });
+    const instruction = 'Choose the sentence about firing.';
+    expect(await plan(instruction)).toMatchObject({
+      status: 'ready',
+      preview: { changes: [{ operation: 'draft_site_copy', input: { verbatim: true, collectionId, instruction } }] }
+    });
+    fetch.mockImplementation(async () => respond({ instruction: 'Choose a different fact.' }));
+    expect(await plan(instruction)).toMatchObject({ status: 'unavailable' });
+    expect(await plan()).toMatchObject({ status: 'unavailable' });
+    for (const [, init] of fetch.mock.calls) expect(JSON.parse(String(init.body))).toEqual({ task: goal, local: true });
+    expect(r.session.state).toBe(before);
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(generations).toBe(0);
+    detach();
+  });
+
   it('advises on local suitability, pins the active model and changes to direct input if it disappears during lookup', async () => {
     const { r, a, fetch, context } = await prepare();
     const device = new DeviceModels();

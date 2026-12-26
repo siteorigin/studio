@@ -163,6 +163,8 @@ To write directly, repeat the inspection with `replacements` containing one `{ i
 
 If no answer fits a field, supply `{ item, skip: true }` for it. Studio leaves it alone and includes its number in `omitted`. Check that list before calling the job complete.
 
+For verbatim excerpts or search descriptions, omit `prepare.values.instruction` to have the device propose a complete sentence from each source. If a specific fact matters, set it to a question such as “Where is the class held?” Studio checks that fact in a second local pass. The question stays on the device. If the helper is unavailable, choose the sentences from the returned sources yourself.
+
 With local drafting enabled, review the batch size before sending the request to `draft_site_copy`. The same eligibility rules apply. Check each answer against its source before saving. A correct quotation may still answer the wrong question. A correction to a verbatim draft must be an exact sentence offered for that item. Use `inspect_copy_batch` with the same request and `sources: true` to see the choices. You can fill a skipped item when its review says `canRevise`.
 
 ### Start with the selection

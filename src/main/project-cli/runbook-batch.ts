@@ -28,7 +28,14 @@ export async function prepareBatch(
   const refuse = (message: string) => ({ reply: { body: { status: 'unavailable', message } } });
   const check = request.safeParse(input);
   if (!check.success || (draft && !isDeepStrictEqual(draft, check.data.request))) return refuse('Check the batch with inspect_copy_batch.');
-  const { offset, replacements, contains, onlyMatch } = values;
+  const { offset, replacements, contains, onlyMatch, instruction } = values;
+  // A general quotation needs no subject test. With a fact to find, the
+  // device checks it a second time. Only the caller can choose that fact.
+  const criterion = draft?.verbatim === true ? instruction : undefined;
+  if (criterion !== undefined && (typeof criterion !== 'string' || !criterion.trim() || criterion.trim().length > 500))
+    return refuse('Describe the fact to look for in one to 500 characters, or omit instruction for a general quote.');
+  if (check.data.request.verbatim === true && 'instruction' in check.data.request && check.data.request.instruction !== criterion)
+    return refuse('Supply the fact to look for locally in prepare.values.instruction.');
   if (
     'contains' in check.data.request ||
     'onlyMatch' in check.data.request ||
@@ -37,7 +44,7 @@ export async function prepareBatch(
     return refuse('Only the caller may narrow a verbatim request with prepare.values.contains.');
   if (
     onlyMatch !== undefined &&
-    (onlyMatch !== true || typeof contains !== 'string' || draft || replacements !== undefined || values.instruction !== undefined)
+    (onlyMatch !== true || typeof contains !== 'string' || draft || replacements !== undefined || instruction !== undefined)
   )
     return refuse('Use onlyMatch with a literal phrase in contains. Omit replacements and instruction.');
   if (offset !== undefined && (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0))
@@ -45,6 +52,7 @@ export async function prepareBatch(
   if (draft && replacements !== undefined) return refuse('Set local to false to use your own answers.');
   const target = {
     ...check.data.request,
+    ...(criterion === undefined ? {} : { instruction: criterion }),
     ...(offset === undefined ? {} : { offset }),
     ...(contains === undefined ? {} : { contains }),
     ...(onlyMatch ? { onlyMatch } : {})

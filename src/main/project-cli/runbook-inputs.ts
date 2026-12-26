@@ -55,7 +55,7 @@ export const prepare = z.strictObject({
     .record(name, z.unknown())
     .optional()
     .describe(
-      'Local values keyed without $. Use node for a section ID, item for a list item ID or exact label, contains for a literal phrase in a verbatim copy batch. Add onlyMatch true to quote unique matches without a model.'
+      'Local values keyed without $. Use node for a section ID, item for a list item ID or exact label. For exact quotes, instruction asks the device for a specific fact. Use contains with onlyMatch true for unique literal matches without a model.'
     )
 });
 
