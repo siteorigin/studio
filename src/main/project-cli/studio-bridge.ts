@@ -195,9 +195,10 @@ export class StudioBridge extends McpConnection<StudioBridgeOptions> {
   }
 }
 
-/** A reply as MCP carries it: its fields as JSON text, then each picture after a line saying what it is. */
+/** Clients can use the fields directly or read the same JSON as text. Each picture follows its own label. */
 function result({ body, images = [], isError }: Reply) {
   return {
+    structuredContent: body,
     content: [
       { type: 'text', text: JSON.stringify(body) },
       ...images.flatMap(({ label, image }) => [
