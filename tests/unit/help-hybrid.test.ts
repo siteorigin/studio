@@ -126,7 +126,21 @@ describe('evidence', () => {
     expect(refs('tidy the edges', weak({}))).toEqual([CROP]);
     expect(refs('tidy the edges', weak({ coverage: 0.33 }))).toEqual([]);
     expect(refs('tidy the edges', weak({ strength: 0.19 }))).toEqual([]);
-    expect(refs('tidy the edges', weak({ coverage: 1 / 3, strength: 1 / 5, support: 2 / 5 }))).toEqual([CROP]);
+    expect(refs('tidy the edges', weak({ coverage: 1 / 2, strength: 1 / 4, support: 9 / 20 }))).toEqual([CROP]);
+  });
+
+  it('counts a section with less only beside one that has half of the question', () => {
+    const least = { coverage: 1 / 3, strength: 1 / 5, support: 2 / 5 };
+    const beside = (best: Partial<HelpMeaningMatch>, crop: Partial<HelpMeaningMatch> = {}) =>
+      near({ ref: RESTORE, coverage: 1 / 2, strength: 1 / 4, support: 9 / 20, ...best }, { ref: CROP, ...least, ...crop });
+    expect(refs('tidy the edges', weak(least))).toEqual([]);
+    expect(refs('tidy the edges', beside({}))).toEqual([RESTORE, CROP]);
+    for (const little of [{ coverage: 0.49 }, { strength: 0.24 }, { support: 0.44 }])
+      expect(refs('tidy the edges', beside(little)), JSON.stringify(little)).toEqual([]);
+    for (const little of [{ coverage: 0.33 }, { strength: 0.19 }, { support: 0.39 }])
+      expect(refs('tidy the edges', beside({}, little)), JSON.stringify(little)).toEqual([RESTORE]);
+    // A section the catalogue does not have speaks for no other.
+    expect(refs('tidy the edges', beside({ ref: 'media.pictures#gone' }))).toEqual([]);
   });
 
   it('leaves out a section that has little but one word of what was asked', () => {

@@ -224,15 +224,15 @@ async function studioHelpOffline(resources) {
     const field = help.getByRole('searchbox', { name: 'Search Help' });
     await field.waitFor({ timeout: 30000 });
     await field.fill('WordPress');
-    const result = help.locator('.help-results').getByRole('link', { name: 'Import into this project', exact: true });
+    const result = help.locator('.help-results').getByRole('link', { name: 'Import a WordPress site into this project', exact: true });
     await result.waitFor({ timeout: 30000 });
     await result.click();
-    const heading = help.getByRole('heading', { name: 'Import into this project', exact: true });
+    const heading = help.getByRole('heading', { name: 'Import a WordPress site into this project', exact: true });
     await heading.waitFor({ timeout: 30000 });
     await eventually(async () =>
       assert.ok(await heading.evaluate((h) => h === document.activeElement), 'Help opens the WordPress import section at its heading')
     );
-    assert.match(await help.innerText(), /add a WordPress site to a project that is already open/, 'the section reads as written');
+    assert.match(await help.innerText(), /when the project is already open/, 'the section reads as written');
     await win.keyboard.press('Escape');
     await help.waitFor({ state: 'detached', timeout: 30000 });
     const handed = (await desktopEvents(app, cursor)).entries.filter((e) => e.type === 'chooser' || e.type === 'intent');
