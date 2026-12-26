@@ -74,7 +74,7 @@ export function sentenceCheck(question: string, sentence: string) {
   return {
     system:
       'Is the requested fact explicitly stated in the sentence? It must answer the question with the right subject and detail. Reply only YES or NO. If the fact is missing, related but different, or uncertain, reply NO.',
-    prompt: JSON.stringify({ question, sentence })
+    prompt: JSON.stringify({ sentence, question })
   };
 }
 
