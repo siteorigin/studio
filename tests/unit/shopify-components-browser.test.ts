@@ -831,7 +831,7 @@ describe.skipIf(!browserInstalled)('the shop components in a browser', () => {
       }
     });
 
-    it('reads larger copies of a photo whose address already names a width, and shows a small one when they fail', async () => {
+    it('reads larger copies of a photo whose address already names a width, and keeps the last that loaded when one fails', async () => {
       const sized = product(['sand']);
       sized.images.nodes[0].url += '?width=720';
       for (const v of sized.variants.nodes) v.image = sized.images.nodes[0];
@@ -845,7 +845,8 @@ describe.skipIf(!browserInstalled)('the shop components in a browser', () => {
         await page.keyboard.press('+');
         await expect.poll(async () => Number(new URL(await drawn()).searchParams.get('width'))).toBeGreaterThan(960);
         for (let i = 0; i < 5; i++) await page.keyboard.press('+');
-        await expect.poll(drawn).toMatch(/width=720$/);
+        await expect.poll(async () => Number(new URL(await drawn()).searchParams.get('width'))).toBeLessThan(4096);
+        expect(Number(new URL(await drawn()).searchParams.get('width'))).toBeGreaterThan(960);
         await expect.poll(() => page.evaluate(`document.querySelector('.shop-viewer__image').naturalWidth > 0`)).toBe(true);
       } finally {
         await page.close();
@@ -952,6 +953,8 @@ describe.skipIf(!browserInstalled)('the shop components in a browser', () => {
         await page.keyboard.press('ArrowUp');
         expect(await shown(page)).toBe('charcoal');
         const strip = (await page.locator('.shop-gallery__thumbnails').boundingBox())!;
+        const last = (await page.locator('[aria-pressed="true"]').boundingBox())!;
+        expect(last.y + last.height).toBeLessThanOrEqual(strip.y + strip.height);
         const frame = (await opener(page).boundingBox())!;
         expect(strip.height).toBeCloseTo(frame.height + 12, 0);
         expect(strip.x).toBeLessThan(frame.x);

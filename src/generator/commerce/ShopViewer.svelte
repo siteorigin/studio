@@ -19,8 +19,9 @@
 	let height = $state(0);
 	/** The size of a picture Shopify gives none for, once it is read. */
 	let read = $state.raw(null);
-	/** The picture whose larger copies would not load: one small copy shows in their place. */
+	/** The picture whose larger copies would not load: the last copy that did, or a small one, shows in their place. */
 	let failed = $state.raw('');
+	let loaded = $state.raw('');
 
 	/** The picture whole, never larger than it is: its size on screen before it is enlarged. */
 	const whole = $derived.by(() => {
@@ -67,6 +68,7 @@
 		y = 0;
 		detail = 1;
 		read = null;
+		loaded = '';
 		following = false;
 		// A press begun on the last one does nothing to this one.
 		if (pointers.size) moved = true;
@@ -222,13 +224,17 @@
 			{#key image.url}
 				<img
 					class={['shop-viewer__image', following && 'shop-viewer__image--following']}
-					{...failed === image.url ? { src: picture(image).src } : picture(image, `${Math.ceil(whole.width * detail)}px`, true)}
+					{...failed === image.url ? { src: loaded || picture(image).src } : picture(image, `${Math.ceil(whole.width * detail)}px`, true)}
 					alt={image.altText || title}
 					draggable="false"
 					style:max-width={image.width ? `${image.width}px` : undefined}
 					style:max-height={image.height ? `${image.height}px` : undefined}
 					style:transform="translate({x}px, {y}px) scale({scale})"
-					onload={(e) => e.currentTarget.isConnected && (read = { width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
+					onload={({ currentTarget: img }) => {
+						if (!img.isConnected) return;
+						read = { width: img.naturalWidth, height: img.naturalHeight };
+						loaded = img.currentSrc;
+					}}
 					onerror={(e) => e.currentTarget.isConnected && (failed = image.url)}
 				/>
 			{/key}
