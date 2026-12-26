@@ -135,6 +135,23 @@ describe('finding an operation', () => {
   const top = (query: string, n = 3) => discovery.search(query, { limit: n }).map((f) => f.id);
 
   it.each([
+    ['rename the website to “Bell Street Auctions”', 'update_site_brand'],
+    ['set the 404 message and the missing page heading', 'update_site_brand'],
+    ['switch off section entrance animations across the site', 'update_site_brand'],
+    ['change the menu label for /workshops/', 'page.update'],
+    ['rename the page /spring/', 'page.update'],
+    ['duplicate this page as a draft', 'page.duplicate'],
+    ['give me an empty draft page at /pilates/', 'page.create'],
+    ['set a browser title on this page', 'update_page_seo'],
+    ['change the link preview title and description', 'update_page_seo'],
+    ['change the link preview title and summary on /team/ to “Our recent posts” and “Meet the authors”', 'update_page_seo'],
+    ['make the split hero columns equal', 'set_content'],
+    ['show breadcrumbs in the introduction', 'set_content'],
+    ['update the price of this package', 'edit_list'],
+    ['edit the answer on a frequently asked question', 'edit_list'],
+    ['change just this article excerpt', 'upsert_collection_entry'],
+    ['alter the number of posts per page in an archive', 'define_collection'],
+    ['put complete posts in my RSS feed', 'define_collection'],
     ['where is this huge font size coming from', 'inspect_styles'],
     ['if I change this footer which other pages get it', 'find_references'],
     ['which pages still say Riverside Bakery', 'search_site_content'],

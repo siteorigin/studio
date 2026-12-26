@@ -20,6 +20,9 @@ const SAME: readonly (readonly string[])[] = [
   ['text', 'copy', 'words', 'wording', 'typo', 'typos', 'spelling', 'heading', 'headline', 'title', 'paragraph'],
   ['image', 'images', 'picture', 'pictures', 'photo', 'photos', 'photograph', 'photographs', 'graphic'],
   ['page', 'pages', 'screen'],
+  ['site', 'website', 'websites'],
+  ['excerpt', 'excerpts', 'summary', 'summaries'],
+  ['breadcrumb', 'breadcrumbs'],
   ['homepage', 'home'],
   ['section', 'sections', 'block', 'blocks', 'band'],
   ['menu', 'navigation', 'nav', 'navbar'],
@@ -99,6 +102,8 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
     ' overflow '
   ],
   [/\b(?:type scale|type size)\b/g, ' typography scale '],
+  [/\b(?:not found|missing page|404)\b/g, ' 404 missing '],
+  [/\b(?:posts|articles|entries|items) per page\b/g, ' archive page size '],
   [/\brestore point\b/g, ' checkpoint '],
   [/^how (?:do|can|would) (?:i|we)\b/g, ' documentation '],
   [/\bgo live\b|\bput (?:it |the site )?live\b|\bput (?:it )?online\b/g, ' publish '],
@@ -107,6 +112,7 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   [/\broll(?:ing)? back\b|\bgo back to\b/g, ' undo version '],
   [/\bhead code\b|\btracking code\b|\banalytics\b/g, ' site head code '],
   [/\bsocial (?:image|card|preview)\b|\bshar(?:e|ing) image\b/g, ' seo image '],
+  [/\blink preview\b/g, ' seo social preview '],
   [/\bcontact form\b|\bforms?\b/g, ' form ']
 ];
 
@@ -179,7 +185,11 @@ export class Discovery {
     const start = opts.offset ?? 0;
     const end = start + (opts.limit ?? 8);
     const exact = query.trim().toLowerCase();
-    const literal = new Set(rawWords(query));
+    // A replacement title or path can itself name a different operation. Prefer
+    // the intent around it, retaining whole quoted searches and exact IDs.
+    const intent = query.replace(/“[^”]*”|"[^"]*"|(?:^|\s)\/(?:[\p{L}\d_-]+\/)+/gu, ' ');
+    const surrounding = rawWords(intent);
+    const literal = new Set(surrounding.length ? surrounding : rawWords(query));
     const words = new Set([...literal].flatMap(folded));
     if (!words.size) return exact ? [] : wanted.slice(start, end).map((i) => found(i.entry));
     // Prefer edits for requests to change something and reads for questions about the current site.

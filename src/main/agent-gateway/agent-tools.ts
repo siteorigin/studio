@@ -189,9 +189,16 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Change the site’s brand',
     effect: 'edit',
     area: 'design',
-    keywords: 'colors fonts logo name theme tokens dark palette corner radius'
+    keywords: 'colors fonts logo name rename website theme tokens dark palette toggle corner radius 404 missing entrance motion section',
+    summary:
+      'Set the site name, shared contact details, palette, heading and body fonts, type scale, section entrances or missing page message.'
   },
-  update_page_seo: { title: 'Change a page’s SEO', effect: 'edit', area: 'seo', keywords: 'search description sharing image noindex' },
+  update_page_seo: {
+    title: 'Change a page’s SEO',
+    effect: 'edit',
+    area: 'seo',
+    keywords: 'search description sharing image noindex title browser social preview'
+  },
   update_site_seo: {
     title: 'Change the site’s SEO',
     effect: 'edit',
@@ -219,7 +226,8 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Write a post or entry',
     effect: 'edit',
     area: 'content',
-    keywords: 'add create new draft publish blog markdown'
+    keywords: 'add create new draft publish blog markdown excerpt summary title',
+    summary: 'Create or update one article or collection entry. Send just the fields to change, including title, excerpt or body.'
   },
   reorder_collection_entries: { title: 'Reorder entries', effect: 'edit', area: 'content' },
   update_collection_term: { title: 'Change a category or tag', effect: 'edit', area: 'content', keywords: 'taxonomy term' },
@@ -227,7 +235,9 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Create or shape a collection',
     effect: 'edit',
     area: 'content',
-    keywords: 'fields team menu portfolio blog setup'
+    keywords: 'fields team menu portfolio blog setup archive pagination size per feed RSS',
+    summary:
+      'Create a collection or change its fields, archive page size, sorting or RSS feed. For one article use upsert_collection_entry.'
   },
   connect_collection_list: { title: 'Show a collection on a page', effect: 'edit', area: 'content', keywords: 'latest posts loop dynamic' },
   update_site_authors: { title: 'Change the authors', effect: 'edit', area: 'content', keywords: 'byline bio' },
@@ -290,7 +300,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     effect: 'edit',
     area: 'content',
     targeted: true,
-    keywords: 'header footer menu link properties image variant alt cta button destination point',
+    keywords: 'header footer menu link properties image variant alt cta button label destination point hero split proportions breadcrumbs',
     related: ['inspect_element']
   },
   edit_selected_list: {
@@ -299,7 +309,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     effect: 'edit',
     area: 'content',
     targeted: true,
-    keywords: 'header footer menu link card item feature add remove reorder swap pricing plan tier faq question',
+    keywords: 'header footer menu link card item feature add remove reorder swap pricing price package plan tier fee faq question answer',
     summary:
       'To update, remove or move a list item, copy its ID from read_page or inspect_element into target.itemId. Use index only for a move or insert destination, starting at 0. For an update, send just the changed fields.',
     related: ['inspect_element', 'set_text']
