@@ -4,6 +4,7 @@
  * here or left out with a reason.
  */
 import { z } from 'zod';
+import { CODE_CANVAS, CODE_MOTION_SHORT, CODE_SOURCE_BASICS } from '@agent/code-guidance';
 import { PROJECT_DEFINITION_ID } from '@shared/component-ids';
 import { OPERATION_SCHEMAS, type EditOperation, type OperationType } from '@shared/ops';
 import { OPERATION_POLICY, type OperationDomain } from '@shared/operation-policy';
@@ -272,6 +273,9 @@ const FIELD_HELP: Partial<Record<OperationType, Record<string, string>>> = {
   'shell.localize': { newNodeIds: 'Fresh IDs for the top-level copies in order, so later edits in the batch can refer to them.' },
   'component.create': {
     definitionId: 'Choose a fresh ID such as proj.offer-card-k3j9x to place it later in this batch. Otherwise Studio assigns one.'
+  },
+  'component.createCode': {
+    source: `${CODE_SOURCE_BASICS} ${CODE_CANVAS} ${CODE_MOTION_SHORT} Use the returned definitionId with node.insert. Inspect the placement with studio_look. To revise the shared source, use read_source and apply_source_patch with its hash.`
   },
   'entry.create': { entryId: 'Choose a fresh ID to link to the entry later in this batch. Otherwise Studio assigns one.' }
 };

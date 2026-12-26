@@ -15,7 +15,8 @@ import { installedFonts } from '@catalogue/fonts';
 import { projectFontFamilies } from '@shared/fonts';
 import { libraryFamiliesToAdd } from './brand';
 import { type ChatImageRef, type ChatTextFile, type ProviderId } from '@shared/api';
-import { CODE_PROPERTIES_HELP, CODE_TEXT_NOTE, TABLE_CODE_CONTRACT, type EditOperation } from '@shared/ops';
+import { CODE_SOURCE_BASICS, CODE_CANVAS, CODE_MOTION_SHORT } from './code-guidance';
+import { CODE_PROPERTIES_HELP, TABLE_CODE_CONTRACT, type EditOperation } from '@shared/ops';
 import { codeWriterSystem } from './code-writer';
 import { blogOf, headerDefinition, COLLECTION_LIST_FIELDS_SHORT, COLLECTION_BROWSE_SHORT } from './project-prompt-facts';
 import type { ProjectState } from '@shared/types';
@@ -1064,20 +1065,13 @@ const componentBuildGuidance = (
 - Place it on a page (placeOnPage, or node.insert { definitionId }) only when the user asks for it there; otherwise it waits in the Components panel, under Your components. Finish by saying what you made and what an author can change on each placement.`;
 
 /**
- * What new source must be to compile (the checks compile in runes mode), said before the first draft so it is not
- * learned from a refused one (#1113). In the instructions, since a grammar-constrained model reads no schema descriptions.
- */
-const CODE_SOURCE_BASICS = `Writing a code component's source (component.createCode): it compiles in Svelte 5 runes mode. Take props with let { title = 'Hello' } = $props(); export let, $$props, $$restProps and $: statements are rejected. Keep state that changes in $state(), computed values in $derived() and side effects in $effect(). Handle events with attributes such as onclick={...}, not on:click.`;
-/**
  * Motion written in code (#3512): the motion rulebook (#3499) as it applies to code, and the helpers (#3508,
  * generator/motion.ts) to reach for before an observer, a transition or an animation of its own. Screenshots show
  * motion at rest, so the run's report says its timing was not checked.
  */
 const CODE_MOTION = `Motion in code: reach first for the motion helpers, Svelte actions from import { reveal, revealWords, scrollProgress, marquee } from '../runtime/motion.js'. use:reveal brings an element in as it first scrolls into view: { effect: 'fade' | 'lift' | 'scale', from: 'above', delay: 1 to 3 } (steps, so parts that scroll in together come in one after another); use:reveal={{ stagger: true }} on a short list brings its items in one after another; use:revealWords brings a plain-text heading in word by word; use:scrollProgress sets --so-scroll-progress (0 to 1) for gentle parallax, read by a child's transform (var(--so-scroll-progress, 0)); use:marquee={{ paused }} moves a row of logos past, with a button to pause it. reveal and revealWords play once, at the site's motion speed, and leave what is on screen when the page loads as it is; all four hold still without JavaScript, in print and for a visitor who asks for reduced motion. A first screen that comes in as the page opens (a hero's heading, then its text, then its button) is a CSS animation of opacity and transform written inside @media screen and (prefers-reduced-motion: no-preference), each part's animation-delay about 0.1s after the last, with the site's ease, cubic-bezier(0.22, 1, 0.36, 1). Never write your own IntersectionObserver, hide content until a script shows it (opacity: 0, visibility: hidden, an {#if} set once mounted), or use a Svelte transition, a tween or a CSS animation without a reduced-motion path (@media (prefers-reduced-motion: reduce), or prefersReducedMotion from svelte/motion). Animate opacity and transforms only, travel about 12px, keep fades well under a second, and leave the header, footer, navigation and long-form text still. Fix what codeWarnings in a change's result name. The app checks that a changed component's content shows once its motion settles and with reduced motion, never the timing: when you write motion, say that its timing was not checked.`;
-/** CODE_MOTION in brief, for a small site run widened for a component. */
-const CODE_MOTION_SHORT = `Motion in code: use the helpers from '../runtime/motion.js' (use:reveal with effect, from and delay 1 to 3, or stagger: true for a short list; use:revealWords; use:scrollProgress; use:marquee), never an observer of your own, content hidden until a script shows it, or a transition or animation with no prefers-reduced-motion path. Say that the motion's timing was not checked.`;
 /** How code draws a table property (#3444, #3453) and what data-so-text is for: left out of a small site run widened for a component, which has no room for it. */
-const CODE_SOURCE_GUIDANCE = `${CODE_SOURCE_BASICS} ${TABLE_CODE_CONTRACT} ${CODE_TEXT_NOTE} ${CODE_MOTION}`;
+const CODE_SOURCE_GUIDANCE = `${CODE_SOURCE_BASICS} ${TABLE_CODE_CONTRACT} ${CODE_CANVAS} ${CODE_MOTION}`;
 
 /**
  * The frontier model's system message when a hosted run hands it a component's code (#4923, code-writer.ts): every

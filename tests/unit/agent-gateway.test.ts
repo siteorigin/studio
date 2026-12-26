@@ -698,6 +698,25 @@ describe('limits', () => {
     expect(heading(r)).toBe(before);
   });
 
+  it('offers the canvas and runtime contract when the caller asks to write a code component', async () => {
+    const r = await rig();
+    r.settings.developerMode = true;
+    const { body } = await r.call('studio_describe', { operations: ['component.createCode'] });
+    for (const part of [
+      'Svelte 5 runes',
+      '$props()',
+      "so_text?.('items.title', item.id)",
+      "from '../runtime/Image.svelte'",
+      "from '../runtime/Link.svelte'",
+      'prefers-reduced-motion',
+      'node.insert',
+      'studio_look',
+      'apply_source_patch'
+    ])
+      expect(body.operations).toMatchObject([{ input: { properties: { source: { description: expect.stringContaining(part) } } } }]);
+    expect(JSON.stringify((await r.call('studio_context')).body)).not.toContain('so_text');
+  });
+
   it('keeps code behind Developer mode', async () => {
     const r = await rig();
     expect((await r.call('studio_read', { operation: 'list_code_files' })).body.message).toMatch(/Developer mode is off/);
