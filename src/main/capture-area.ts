@@ -39,6 +39,7 @@ function crop(box: Box, width: number, height: number) {
 export interface CaptureRequest {
   view: 'page' | 'annotated' | 'wireframe';
   target?: InspectionDesc;
+  openDisclosure?: string;
   padding?: number;
   area?: Box;
   from?: number;

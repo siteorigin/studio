@@ -14,6 +14,15 @@ const key = z
 const projectId = z.string().min(1).describe('From studio_context. Changes on reopening.');
 const proposalVersion = z.number().int().positive().describe('The version of the proposal you reviewed.');
 const proposal = z.string().min(1).optional().describe('An open proposal ID.');
+export const OPEN_DISCLOSURE = z
+  .string()
+  .trim()
+  .min(1)
+  .max(180)
+  .optional()
+  .describe(
+    'Open one native disclosure by its unique name from inspect_outline, e.g. Menu. On this preview only. Skips layout measurements.'
+  );
 
 /** The element a targeted tool works on, as an agent names it from what it read. */
 export const TARGET = z
@@ -97,6 +106,7 @@ export const SURFACE = {
           .optional()
           .describe('CSS pixels. Left out: 1280 and 390 (a phone).'),
         proposal,
+        openDisclosure: OPEN_DISCLOSURE,
         compare: z
           .boolean()
           .optional()

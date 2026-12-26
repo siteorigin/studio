@@ -8,11 +8,13 @@ import { VIEWPORT_PRESETS } from '@shared/styles';
 import type { ProjectState } from '@shared/types';
 import { renderedTarget } from './drawing';
 import { withPage } from './preview';
+import { OPEN_DISCLOSURE } from './surface';
 import type { CallContext } from './work';
 
 const schema = PREVIEW_LAYOUT_ARGS.pick({ pageId: true, viewport: true, scheme: true })
   .extend({
     pageId: z.string().min(1).describe('Page ID, entry ID or route, including a paginated archive.'),
+    openDisclosure: OPEN_DISCLOSURE,
     group: z.enum(['headings', 'links', 'controls', 'landmarks', 'images']).optional(),
     offset: z.number().int().nonnegative().default(0),
     limit: z.number().int().min(1).max(30).default(20)
@@ -25,10 +27,10 @@ async function read(state: ProjectState, input: z.infer<typeof schema>, ctx: Cal
   if (input.scheme === 'dark' && !hasDarkPalette(state.tokens)) return 'This site has one palette. Omit scheme.';
   const scheme = input.scheme ?? (hasDarkPalette(state.tokens) ? (ctx.studio.previewScheme() ?? 'light') : undefined);
   const width = typeof input.viewport === 'number' ? input.viewport : VIEWPORT_PRESETS[input.viewport];
-  const { group, offset, limit } = input;
+  const { group, offset, limit, openDisclosure } = input;
   return withPage(ctx, state, page.id, async (visit) => {
     if ('error' in visit) return visit.error;
-    const result = await ctx.studio.outline(visit.url, width, ctx.signal, { group, offset, limit }, scheme);
+    const result = await ctx.studio.outline(visit.url, width, ctx.signal, { group, offset, limit, openDisclosure }, scheme);
     if (!result.ok) return result.detail;
     const { items, ...counts } = result.outline;
     const mapped = items.map(({ desc, ...entry }) => {
@@ -40,6 +42,7 @@ async function read(state: ProjectState, input: z.infer<typeof schema>, ctx: Cal
       page,
       width,
       scheme,
+      openDisclosure,
       group,
       offset,
       ...counts,
@@ -69,7 +72,11 @@ export const outline = {
     'controls',
     'buttons',
     'links',
-    'forms'
+    'forms',
+    'disclosures',
+    'menu',
+    'faq',
+    'expanded'
   ],
   related: ['inspect_layout', 'studio_look', 'inspect_element'],
   schema,

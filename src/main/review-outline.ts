@@ -30,6 +30,7 @@ const groups = {
 export type OutlineGroup = keyof typeof groups;
 export interface OutlineRequest {
   group?: OutlineGroup;
+  openDisclosure?: string;
   offset: number;
   limit: number;
 }
@@ -47,17 +48,31 @@ interface AXNode {
 
 const address = z.object({ desc: descriptor.extend({ inside: z.boolean().optional() }).nullish(), box: box.nullish() });
 
+const nodeActions = {
+  address: 'function () { return window.__siteoriginPreview?.address?.(this) }',
+  open: `function () {
+    const details = this.parentElement;
+    if (this.localName !== 'summary' || !(details instanceof HTMLDetailsElement)) return false;
+    details.open = true;
+    return details.open;
+  }`
+};
+
+async function onNode(page: CdpPage, backendNodeId: number, action: keyof typeof nodeActions) {
+  const { object } = (await page.send('DOM.resolveNode', { backendNodeId })) as { object: { objectId: string } };
+  const { result } = (await page.send('Runtime.callFunctionOn', {
+    objectId: object.objectId,
+    functionDeclaration: nodeActions[action],
+    returnByValue: true
+  })) as { result: { value: unknown } };
+  return result.value;
+}
+
 /** The AX tree gives us exact nodes, so two links with the same name never have to be matched by text. */
 async function locate(page: CdpPage, backendNodeId: number | undefined, width: number, height: number) {
   if (!backendNodeId) return {};
   try {
-    const { object } = (await page.send('DOM.resolveNode', { backendNodeId })) as { object: { objectId: string } };
-    const { result } = (await page.send('Runtime.callFunctionOn', {
-      objectId: object.objectId,
-      functionDeclaration: 'function () { return window.__siteoriginPreview?.address?.(this) }',
-      returnByValue: true
-    })) as { result: { value: unknown } };
-    const parsed = address.safeParse(result.value);
+    const parsed = address.safeParse(await onNode(page, backendNodeId, 'address'));
     if (parsed.success) {
       const { desc, box } = parsed.data;
       const crop = box && captureArea({ area: box }, width, height, undefined);
@@ -85,15 +100,13 @@ function destination(raw: unknown, pageUrl: string) {
   }
 }
 
-export async function readOutline(page: CdpPage, url: string, width: number, height: number, request: OutlineRequest) {
+async function readingOrder(page: CdpPage) {
   const { nodes } = (await page.send('Accessibility.getFullAXTree')) as { nodes: AXNode[] };
   const root = nodes.find((n) => n.role?.value === 'RootWebArea');
   if (!root) throw new Error('Chromium could not read the accessibility tree.');
   const index = new Map(nodes.map((n) => [n.nodeId, n]));
   const pending = [root.nodeId];
-  const counts = { headings: 0, links: 0, controls: 0, landmarks: 0, images: 0 };
-  const picked: AXNode[] = [];
-  let total = 0;
+  const result: AXNode[] = [];
   // DevTools sends the tree breadth first. Follow its children in reading order, even through presentational wrappers.
   while (pending.length) {
     const node = index.get(pending.pop()!);
@@ -103,8 +116,38 @@ export async function readOutline(page: CdpPage, url: string, width: number, hei
     if (node !== root && (role === 'RootWebArea' || role === 'Iframe' || role === 'IframePresentational')) continue;
     const children = node.childIds ?? [];
     for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]);
-    const group = role && byRole.get(role);
-    if (!group || node.ignored) continue;
+    if (role && byRole.has(role) && !node.ignored) result.push(node);
+  }
+  return result;
+}
+
+const disclosure = 'DisclosureTriangle';
+function namedDisclosure(nodes: AXNode[], name: string) {
+  const matches = nodes.filter((node) => node.role?.value === disclosure && node.name?.value?.trim() === name);
+  if (matches.length > 1) throw new Error('Several disclosures have that name. Choose a unique name from inspect_outline.');
+  if (!matches.length) throw new Error('No native disclosure has that name at this width. Check inspect_outline with group controls.');
+  return matches[0];
+}
+
+/** Only set the open property of a native details element. A matching link, button or form is never activated. */
+export async function openDisclosure(page: CdpPage, name: string) {
+  const { backendDOMNodeId } = namedDisclosure(await readingOrder(page), name);
+  if (!backendDOMNodeId) throw new Error('The disclosure is no longer available.');
+  if ((await onNode(page, backendDOMNodeId, 'open')) !== true) throw new Error('This is not a native disclosure.');
+}
+
+export async function verifyDisclosure(page: CdpPage, name: string) {
+  const node = namedDisclosure(await readingOrder(page), name);
+  if (!node.properties?.some((p) => p.name === 'expanded' && p.value.value === true))
+    throw new Error('The disclosure closed while the preview was loading.');
+}
+
+export async function readOutline(page: CdpPage, url: string, width: number, height: number, request: OutlineRequest) {
+  const counts = { headings: 0, links: 0, controls: 0, landmarks: 0, images: 0 };
+  const picked: AXNode[] = [];
+  let total = 0;
+  for (const node of await readingOrder(page)) {
+    const group = byRole.get(node.role!.value)!;
     counts[group]++;
     if (request.group && request.group !== group) continue;
     if (total++ >= request.offset && picked.length < request.limit) picked.push(node);
@@ -118,7 +161,7 @@ export async function readOutline(page: CdpPage, url: string, width: number, hei
       const expanded = property('expanded');
       const to = role === 'link' ? destination(property('url'), url) : undefined;
       return {
-        role,
+        role: role === disclosure ? 'disclosure' : role,
         name: name.length > 180 ? name.slice(0, 179) + '…' : name,
         ...(role === 'heading' && typeof level === 'number' ? { level } : {}),
         ...(typeof expanded === 'boolean' ? { expanded } : {}),
