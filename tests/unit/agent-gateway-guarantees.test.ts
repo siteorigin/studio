@@ -734,6 +734,21 @@ it('measures chosen elements at exact widths on both sides of the breakpoints', 
   expect(requested).toEqual([767, 768, 1023, 1024, 1439, 1440, 703]);
 });
 
+it('asks for computed styles only with explicit refs and keeps each reading with its target', async () => {
+  const r = await rig();
+  const { home, node } = hero(r);
+  const proposal = await propose(r, styled(r));
+  const ref = { owner: { kind: 'page', id: home.id }, nodeId: node.id };
+  const read = (refs?: unknown[]) =>
+    r.call('studio_read', { proposal, operation: 'inspect_layout', input: { pageId: home.id, viewport: 768, refs, computed: true } });
+  const computed = { fontSize: '16px', color: 'rgb(37, 40, 49)' };
+  const inspect = vi.spyOn(r.studio, 'inspectPage').mockResolvedValue({ targets: [{ visible: true, elements: [{ computed }] }] });
+  expect((await read()).body.message).toMatch(/refs/);
+  expect(inspect).not.toHaveBeenCalled();
+  expect((await read([ref])).body).toMatchObject({ width: 768, report: { targets: [{ ref, elements: [{ computed }] }] } });
+  expect(inspect.mock.calls[0][0]).toMatchObject({ computed: true, width: 768 });
+});
+
 it('paginates duplicate library names, serves only an image by ID, and drops the copy if the project changes', async () => {
   const r = await rig();
   const assets = ['courtyard1', 'courtyard2', 'courtyard3'].map((key) => ({

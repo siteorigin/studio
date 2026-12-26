@@ -262,6 +262,7 @@ function measure(req: LayoutRequest, attempt: number, deps: LayoutDeps, at?: (ro
           ...(deps.timing ? { timing: true } : {}),
           ...(targets ? { targets } : {}),
           ...(req.markup && targets ? { markup: true } : {}),
+          ...(req.computed && targets ? { computed: true } : {}),
           ...(focus ? { focus } : {})
         };
       }

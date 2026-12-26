@@ -437,9 +437,16 @@ try {
     if (i) assert.ok(box.y >= cards[i - 1].y + cards[i - 1].height);
   }
   for (const width of [767, 768]) {
-    const input = { pageId: pricing.id, viewport: width, refs: [{ ...placement, partId: card }] };
+    const input = { pageId: pricing.id, viewport: width, refs: [{ ...placement, partId: card }, change.input.target], computed: true };
     const savedLayout = await ok('studio_read', { operation: 'inspect_layout', input });
     const measured = await ok('studio_read', { operation: 'inspect_layout', proposal, input });
+    const columns = (layout) => {
+      const { computed } = layout.body.report.targets[1].elements[0];
+      assert.equal(computed.display, 'grid');
+      return computed.gridTemplateColumns.split(' ');
+    };
+    assert.equal(columns(savedLayout).length, 2);
+    assert.equal(columns(measured).length, width === 767 ? 1 : 2);
     const before = savedLayout.body.report.targets[0].elements.map(({ box }) => box);
     assert.equal(new Set(before.map((box) => box.x)).size, 2, JSON.stringify(before));
     if (width === 768)

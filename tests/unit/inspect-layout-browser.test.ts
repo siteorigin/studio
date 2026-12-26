@@ -697,6 +697,33 @@ describe('text over a background image', () => {
 
 describe('layout inspection of chosen elements (#743)', () => {
   const at = (node: string, items = '') => ({ ctx: 'page:p', node, items });
+  it.skipIf(!browserInstalled)('measures the resolved type, colors and grid at the requested width only on demand', async () => {
+    const body = `<style>
+      .plans { --local:private-copy; color:#135; display:grid; gap:12px; grid-template-columns:1fr 1fr; font:600 18px/24px serif; }
+      @media (width < 768px) { .plans { grid-template-columns:1fr; font-size:16px } }
+    </style><section ${so('plans')} class="plans"><div>One</div><div>Two</div></section>`;
+    const targets = [at('plans')];
+    const read = async (width: number, computed?: boolean) => (await inspect(body, width, { targets, computed })).targets![0].elements[0];
+    expect(await read(390)).not.toHaveProperty('computed');
+    const phone = await read(390, true);
+    expect(phone).toMatchObject({
+      computed: {
+        display: 'grid',
+        gridTemplateColumns: '390px',
+        rowGap: '12px',
+        columnGap: '12px',
+        color: 'rgb(17, 51, 85)',
+        backgroundColor: 'rgba(0, 0, 0, 0)',
+        fontFamily: 'serif',
+        fontSize: '16px',
+        fontWeight: '600',
+        lineHeight: '24px'
+      }
+    });
+    expect(JSON.stringify(phone)).not.toContain('private-copy');
+    expect(await read(768, true)).toMatchObject({ computed: { fontSize: '18px', gridTemplateColumns: '378px 378px' } });
+  });
+
   it.skipIf(!browserInstalled)('counts actual tags only on request and keeps unrelated markup out', async () => {
     const body = `<section ${so('cards')}><h2>Services</h2><h3>First</h3><a href="/visit/"><h3>Second</h3></a><blockquote><p>Quoted text</p><cite>Rory</cite></blockquote></section>
       <a ${so('link')} href="https://example.org/private?x=1">Other site</a><h2>Other heading</h2>`;

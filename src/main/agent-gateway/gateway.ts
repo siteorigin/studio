@@ -544,7 +544,7 @@ export class Gateway {
 
   /** The result whole, or, when it is too long to send, its start and how to ask for less. */
   private fit(body: Record<string, unknown>, ok = true, revision?: number, operation = ''): Record<string, unknown> {
-    if (!ok) return { status: 'refused', ...body };
+    if (!ok) return { ...body, status: 'refused', message: said(body) };
     const { ok: _ok, ...cut } = JSON.parse(
       serializeResult({ ok: true, revision, ...body }, operation, body.saved === true && body.status === 'applied')
     ) as Record<string, unknown>;

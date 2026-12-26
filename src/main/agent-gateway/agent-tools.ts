@@ -109,10 +109,11 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
   inspect_layout: {
     title: 'Measure a page',
     summary:
-      'Measure a page, collection index or entry (including drafts by entryId). Use a viewport preset or exact CSS pixel width. Pass refs for element boxes and spacing.',
+      'Measure a page, collection index or entry (including drafts by entryId). Use a viewport preset or exact CSS pixel width. Pass refs for boxes and spacing. Add computed for rendered typography, colors and grid tracks.',
     effect: 'read',
     area: 'check',
-    keywords: 'overflow clipping contrast readability tap target width responsive gap bounds position',
+    keywords:
+      'overflow clipping contrast readability tap target width responsive gap bounds position computed CSS resolved font size line height',
     related: ['studio_look', 'validate_project']
   },
   inspect_component: { title: 'Stress-test a component', effect: 'read', area: 'check', keywords: 'long empty content variants' },

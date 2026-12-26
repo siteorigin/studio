@@ -115,6 +115,7 @@ export function inspectLayout(
           width,
           ...(opts.targets ? { targets: opts.targets } : {}),
           ...(opts.markup && opts.targets ? { markup: true } : {}),
+          ...(opts.computed && opts.targets ? { computed: true } : {}),
           ...(opts.focus ? { focus: opts.focus } : {}),
           ...(opts.scheme ? { scheme: opts.scheme } : {})
         },

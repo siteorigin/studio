@@ -228,6 +228,10 @@ export async function inspectLayout(
     if (!found.ok) return toolError('INVALID_ARGUMENT', found.message, { details: { pageId: resolved, viewport } });
     targets = found.targets;
   }
+  if (a.computed && !targets)
+    return toolError('INVALID_ARGUMENT', 'Pass refs for the elements whose computed styles you want to measure.', {
+      details: { pageId: resolved, viewport }
+    });
   // Measured from the project as the call read it.
   if (!targets)
     return measurePage(
@@ -239,7 +243,7 @@ export async function inspectLayout(
       width
     );
   try {
-    const report = (await host.inspectLayout(resolved, width, { targets, ...scheme })) as {
+    const report = (await host.inspectLayout(resolved, width, { targets, ...scheme, ...(a.computed ? { computed: true } : {}) })) as {
       error?: unknown;
       targets?: unknown;
     } | null;

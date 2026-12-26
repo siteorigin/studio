@@ -87,7 +87,7 @@ export function askTools(
       name === 'request_clarification'
         ? TOOL_ARGS.request_clarification.omit({ widenScope: true })
         : name === 'inspect_layout' && focused
-          ? TOOL_ARGS.inspect_layout.omit({ refs: true })
+          ? TOOL_ARGS.inspect_layout.omit({ refs: true, computed: true })
           : name === 'locate_field' && focused && !hasCollections(state)
             ? z.object({
                 // Ask is read-only. There can be no entry field in this project.

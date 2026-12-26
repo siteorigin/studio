@@ -26,6 +26,8 @@ export interface InspectLayoutOptions {
   targets?: ElementRef[];
   /** Include a bounded inventory of HTML tags in each target for a local page question. */
   markup?: boolean;
+  /** Read the resolved typography, colors and layout on the first few matches for each element. */
+  computed?: boolean;
   /** List only the findings on these elements (validate_project narrowed to them). */
   focus?: string[];
   /**
