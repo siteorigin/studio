@@ -35,7 +35,7 @@ import { changedCopySource, copyDrafts, prepareCopy } from './copy-drafts';
 import { CopyReviews, reviseDrafts } from './copy-review';
 import { Answers, Declined, NeedsLive, type Question } from './signals';
 import type { Studio } from './studio';
-import { SURFACE, type SurfaceTool } from './surface';
+import { lookProblem, SURFACE, type SurfaceTool } from './surface';
 import { Proposal, proposalHost, refusedNow, runLive, runStep, type CallContext, type Step, type StepResult } from './work';
 
 export interface Reply {
@@ -1080,18 +1080,8 @@ export class Gateway {
     const ctx = await this.ctx(signal);
     const { session, opening } = this.open(ctx);
     const p = a.proposal ? this.proposal(a.proposal) : new Proposal(session, opening, session.state, session.revision, this.macros);
-    if (a.baseline && (!a.compare || !(a.control || a.openDisclosure)))
-      return refused('For baseline rest, give compare and either control or openDisclosure.');
-    if (a.compare && !a.proposal && !a.baseline)
-      return refused('Give a proposal to compare it with its starting revision. For a control or disclosure use baseline rest.');
-    if (a.openDisclosure && a.measure)
-      return refused('For an open disclosure omit measure. Use inspect_outline with openDisclosure for names and boxes.');
-    if (a.control && a.measure) return refused('For a control style omit measure. Use inspect_outline with control for names and boxes.');
-    if ([a.target, a.area, a.from !== undefined || a.height !== undefined].filter(Boolean).length > 1)
-      return refused('Choose one crop. Give target, area, or from and height.');
-    if (a.labels !== undefined && a.view !== 'wireframe') return refused('labels only applies to a wireframe.');
-    if (a.padding !== undefined && !a.target) return refused('padding needs a target.');
-    if (a.target?.pageId && a.target.owner) return refused('Give either target.pageId or target.owner.');
+    const problem = lookProblem(a);
+    if (problem) return refused(problem);
     let pageId = a.pageId ?? a.target?.pageId ?? (a.target?.owner?.kind === 'page' ? a.target.owner.id : undefined);
     if (!pageId) {
       const editor = await this.studio.editor({ report: true });

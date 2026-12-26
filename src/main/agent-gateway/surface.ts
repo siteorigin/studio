@@ -191,6 +191,23 @@ export const SURFACE = {
 
 export type SurfaceTool = keyof typeof SURFACE;
 
+/** Cross-field rules apply equally to a camera request and to a
+ * suggested step filled in locally before any picture is taken. */
+export function lookProblem(a: z.infer<typeof SURFACE.studio_look.schema>) {
+  if (a.baseline && (!a.compare || !(a.control || a.openDisclosure)))
+    return 'For baseline rest, give compare and either control or openDisclosure.';
+  if (a.compare && !a.proposal && !a.baseline)
+    return 'Give a proposal to compare it with its starting revision. For a control or disclosure use baseline rest.';
+  if (a.openDisclosure && a.measure)
+    return 'For an open disclosure omit measure. Use inspect_outline with openDisclosure for names and boxes.';
+  if (a.control && a.measure) return 'For a control style omit measure. Use inspect_outline with control for names and boxes.';
+  if ([a.target, a.area, a.from !== undefined || a.height !== undefined].filter(Boolean).length > 1)
+    return 'Choose one crop. Give target, area, or from and height.';
+  if (a.labels !== undefined && a.view !== 'wireframe') return 'labels only applies to a wireframe.';
+  if (a.padding !== undefined && !a.target) return 'padding needs a target.';
+  if (a.target?.pageId && a.target.owner) return 'Give either target.pageId or target.owner.';
+}
+
 export const INSTRUCTIONS = `SiteOrigin Studio is a desktop website editor. You are connected to the project its user has open, and they can edit it while you work.
 
 1. studio_context says what is open, selected and allowed.

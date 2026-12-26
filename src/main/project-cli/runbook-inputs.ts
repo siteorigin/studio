@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { normalizeRoute, validateRoute } from '@shared/routes';
 import type { Reply } from '../agent-gateway/gateway';
-import { SURFACE } from '../agent-gateway/surface';
+import { lookProblem, SURFACE } from '../agent-gateway/surface';
 import { prepareBatch } from './runbook-batch';
 
 const key = z.string().min(1);
@@ -316,6 +316,14 @@ export async function prepareGuide(
     return bindings.get(slot);
   }) as Guide['steps'];
   if (fields.size) return missing([...fields]);
+  for (const step of bound) {
+    if (step.tool !== 'studio_look') continue;
+    const parsed = SURFACE.studio_look.schema.safeParse(step.input);
+    if (!parsed.success) return unavailable('Check the studio_look inputs and supplied values for this step.');
+    const problem = lookProblem(parsed.data);
+    if (problem) return unavailable('Check studio_look. ' + problem);
+    step.input = parsed.data;
+  }
   const changes = bound.flatMap((s) => (s.tool === 'studio_edit' ? [{ operation: s.operation, input: s.input }] : []));
   if (requires && builds.length) {
     const routes = new Set<string>();

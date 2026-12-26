@@ -450,6 +450,46 @@ describe('preparing guidance on the open project', () => {
     return { r, a, fetch, context };
   }
 
+  it('checks prepared picture requests against the same contract as the camera without opening any page', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const shoot = vi.spyOn(r.studio, 'shoot');
+    const capture = async (input: Record<string, unknown>, values: Record<string, unknown> = {}) => {
+      fetch.mockResolvedValueOnce(
+        Response.json({
+          status: 'guide',
+          goal: 'Check keyboard focus',
+          verify: 'Look for a ring.',
+          steps: [{ tool: 'studio_look', input }]
+        })
+      );
+      return (await a.call('studio_runbook', { task: 'Check keyboard focus', prepare: { ...context, values } })).body;
+    };
+    const style = { pageId: '$page', control: { name: '$name', state: 'focus-visible' }, baseline: 'rest', compare: 'summary' };
+    const name = 'Apply for a stall';
+    const ok = await capture(style, { name });
+    expect(ok.status).toBe('ready');
+    expect(ok.steps).toMatchObject([{ tool: 'studio_look', input: { control: { name }, baseline: 'rest', compare: 'summary' } }]);
+    expect(await capture(style)).toMatchObject({ status: 'needs_input', fields: ['name'] });
+    for (const bad of [
+      { ...style, measure: true },
+      { ...style, area: { x: 0, y: 0, width: 20, height: 40 }, from: 3 },
+      { ...style, control: { name: '$name', state: 'activate' } },
+      { ...style, control: { name: '$name', state: 'hover', occurrence: 0 } },
+      { ...style, widths: '$name' },
+      { pageId: '$page', compare: 'summary' },
+      { pageId: '$page', baseline: 'rest', compare: true },
+      { pageId: '$page', padding: 12 },
+      { pageId: '$page', labels: false },
+      { pageId: '$page', target: { pageId: '$page', owner: { kind: 'page', id: '$page' }, nodeId: 'test' } }
+    ]) {
+      const rejected = await capture(bad, { name });
+      expect(rejected, JSON.stringify(bad)).toMatchObject({ status: 'unavailable', message: expect.stringContaining('studio_look') });
+      expect(rejected).not.toHaveProperty('steps');
+    }
+    expect(shoot).not.toHaveBeenCalled();
+    expect(JSON.stringify(fetch.mock.calls)).not.toContain(name);
+  });
+
   it('checks an article paragraph on the same connection that read it, without changing the site or consuming the read', async () => {
     const { r, a, fetch } = await prepare();
     const target = { collectionId: 'reports', entryId: 'en_peak' };
