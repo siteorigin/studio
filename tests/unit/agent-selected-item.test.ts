@@ -7,7 +7,7 @@ import { groupedChoices } from '@agent/item-choice';
 import { selectedText, selectionTarget, selectionTools } from '@agent/selection';
 import { codePartTexts } from '../../src/main/codecheck';
 import { localReviewDetails } from '@agent/local-review';
-import { selectedItemReply } from '@agent/local-items';
+import { selectedItemReply } from '@agent/selected-item';
 import { closeRigs, rig } from './helpers/agent-gateway';
 
 afterEach(closeRigs);
@@ -350,4 +350,50 @@ it('binds the owner’s grouped choice to the original request, source, position
   expect(check(op)).toBeNull();
   def.source += '\n';
   expect(check(op)).toBeTruthy();
+});
+
+it('compares the actual selected price without treating a hypothetical amount as a replacement', async () => {
+  const { state, selection, bind, itemId, node } = await menu();
+  const hit = await pickedItemText(state, selection, bind, codePartTexts);
+  const target = { ...selectionTarget(selection)!, itemId, texts: hit!.texts };
+  const ask = (q: string) => selectedItemReply(state, target, q);
+  expect(ask('We might raise our prices to £1,500. Is this one under £900?')?.summary).toBe(
+    'No. The selected price is £980. Nothing changed.'
+  );
+  expect(ask('Is this price above £979.50?')?.summary).toMatch(/^Yes\./);
+  expect(ask('Is the selected price over £980?')?.summary).toMatch(/^No\./);
+  for (const q of [
+    'Raise the price to £400. Is this one above £350?',
+    'Is this price above $950?',
+    'Is this one under £1,000?',
+    'Is this price below £50.50 a week?',
+    'Is the other price over £125?',
+    'Is this one above £2 and can you lower it?',
+    'Is this price over £25? Set it to £24.'
+  ])
+    expect(ask(q), q).toBeUndefined();
+  const rows = node.props.items as { price: string }[];
+  rows[1].price = '£11.50';
+  expect(ask('Is this one below £11.5?')?.summary).toMatch(/^No\./);
+  rows[1].price = 'From £11.50';
+  expect(ask('Is this one under £12?')).toBeUndefined();
+});
+
+it('can flag a short name that singles out a different row but never chooses on ambiguous wording', async () => {
+  const { state, selection, bind, itemId, node } = await menu();
+  const hit = await pickedItemText(state, selection, bind, codePartTexts);
+  const target = { ...selectionTarget(selection)!, itemId, texts: hit!.texts };
+  const check = (q: string) => selectedItemReply(state, target, q);
+  const rows = node.props.items as { name: string }[];
+  rows[0].name = 'Front desk';
+  rows[1].name = 'Office chair';
+  rows[2].name = 'Table lamp';
+  expect(check('Change the desk price to “£75”.')?.summary).toContain('different item');
+  expect(check('Change the chair price to “£75”.')).toBeUndefined();
+  expect(check('Change the selected price to “Desk price”.')).toBeUndefined();
+  rows[1].name = 'Desk chair';
+  expect(check('Change the desk price to “£75”.')).toBeUndefined();
+  rows[0].name = 'Park for the day';
+  expect(check('Set the parking price to “£50”.')?.summary).toContain('different item');
+  expect(check('Set the discounted price to “£50”.')).toBeUndefined();
 });

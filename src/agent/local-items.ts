@@ -3,15 +3,12 @@
  * to show, never as permission to move or rewrite anything. */
 import { contentModeOn } from '@pipeline/content-mode';
 import { maskCode } from '@shared/chat-mentions';
-import { parseCodeTextPath } from '@shared/code-text';
 import { placementItems } from '@shared/item-styles';
 import type { ListItem, ListProp, ProjectState } from '@shared/types';
 import { fieldQuotes } from './quoted-text';
 import type { SectionRead } from './section-edit';
-import type { SelectionTarget } from './selection';
-import { draftText } from './device-recovery';
 
-const words = (s: string) =>
+export const itemWords = (s: string) =>
   s
     .normalize('NFKC')
     .toLowerCase()
@@ -29,7 +26,7 @@ interface Entry {
  * of the words need not be the order the author wants on the page. */
 export function mentionedItems(request: string, list: ListProp, items: readonly unknown[]): Entry[] {
   if (list.feed || items.length < 2) return [];
-  const phrase = ' ' + words(request) + ' ';
+  const phrase = ' ' + itemWords(request) + ' ';
   const matches: Entry[] = [];
   for (const [index, row] of items.entries()) {
     if (!row || typeof row !== 'object') continue;
@@ -38,7 +35,7 @@ export function mentionedItems(request: string, list: ListProp, items: readonly 
       const value = (row as Record<string, unknown>)[field];
       if (typeof value !== 'string' || value.length > 160) continue;
       for (const part of [value, ...value.split(/[,，]/u).slice(1)]) {
-        const label = words(part);
+        const label = itemWords(part);
         if (label.length < 4 || !/\p{L}/u.test(label)) continue;
         const start = phrase.indexOf(' ' + label + ' ');
         if (start < 0) continue;
@@ -54,141 +51,6 @@ export function mentionedItems(request: string, list: ListProp, items: readonly 
     if (matches[0].end > matches[1].start) return [];
   }
   return matches;
-}
-
-/** Only for a verified click in one plain-text list field. An explicit
- * request to see a literal without applying it can use a draft card.
- * A clearly different destination needs a fresh selection. Never retarget
- * a write, even if another field or row matches the request. */
-export function selectedItemReply(
-  state: ProjectState,
-  target: SelectionTarget,
-  request: string
-): { summary: string; replacementDraft?: string } | undefined {
-  const { texts, owner, itemId } = target;
-  if (
-    !itemId ||
-    texts?.pickedItem !== itemId ||
-    texts.paths.length !== 1 ||
-    owner.kind !== 'page' ||
-    request.length > 560 ||
-    maskCode(request) !== request
-  )
-    return;
-  const path = parseCodeTextPath(texts.paths[0]);
-  const node = state.pages[owner.id]?.nodes[target.nodeId];
-  if (!path?.field || node?.kind !== 'instance') return;
-  const def = state.components[node.definitionId];
-  const list = def?.properties[path.prop];
-  if (list?.type !== 'list' || list.feed || !Object.hasOwn(list.fields, path.field)) return;
-
-  const { field: selected } = path;
-  const rows = placementItems(def, node, path.prop);
-  const index = rows.findIndex((r) => r.id === itemId);
-  if (index < 0) return;
-  const quotes = fieldQuotes(request);
-  const different = {
-    summary: 'A different item is selected. Select the text in the item you want to change and try again. Nothing changed.'
-  };
-  // The old literal is evidence about the destination. A proposed new
-  // literal, including one equal to another row's contents, never is.
-  if (quotes.length === 2) {
-    const [old, next] = quotes;
-    const current = rows[index][selected];
-    if (
-      /^(?:please )?(?:replace|change|update)\s*$/i.test(request.slice(0, old.start).trim()) &&
-      /^(?:with|to)$/i.test(request.slice(old.end, next.start).trim()) &&
-      /^[.!]?$/.test(request.slice(next.end).trim()) &&
-      typeof current === 'string' &&
-      !current.includes(old.value) &&
-      rows.some((r) => r[selected] === old.value)
-    )
-      return different;
-    return;
-  }
-  if (quotes.length > 1) return;
-  const quote = quotes[0];
-  const command = (quote ? request.slice(0, quote.start) + '…' + request.slice(quote.end) : request)
-    .toLowerCase()
-    .replaceAll('’', "'")
-    .trim()
-    .replace(/^please /, '')
-    .replace(/\s+/g, ' ')
-    .replace(/[.!]$/, '');
-  if (quote && draftOnly(command)) {
-    const replacementDraft = draftText(quote.value);
-    return {
-      summary: replacementDraft
-        ? 'Here is the proposed text. Nothing changed on the page.'
-        : 'The page is unchanged. For a text preview, put just the replacement words in quotes.',
-      replacementDraft
-    };
-  }
-  // A question or a comparison between candidates is for the model. For
-  // a change, inspect the destination, never the author's supplied text.
-  if (command.includes('?')) return;
-  const intent = command
-    .replace(/^(?:leave|keep) [^.!?,]{1,100}[.! ,] (?:and )?(?=(?:change|edit|update|set|replace)\b)/, '')
-    .replace(/\p{Sc}\d+(?:[.,]\d+)*/gu, '…')
-    .replace(/\b\d{1,2}(?::\d\d)? ?(?:am|pm)\b/g, '…')
-    .replace(/^only /, '');
-  const change = /^(?:set|change|replace|update|make|edit|move|rename) (?:only |just )?(.+?)(?: (?:to|with|read|say))? …(?:[,. ]|$)/.exec(
-    intent
-  );
-  const destination =
-    change?.[1] ??
-    /^put … in (.+?)(?: column)? for this \w+/.exec(intent)?.[1] ??
-    /^(.+?)(?: (?:above|below) it)? (?:needs to|should) (?:say|be|read) …$/.exec(intent)?.[1] ??
-    /^it's (.+?) that should (?:cost|say|read|be) …/.exec(intent)?.[1];
-  if (!destination) return;
-  const subject = destination.replace(/^(?:the selected |the |this |its |selected )/, '');
-  const keys = Object.keys(list.fields).map((k) => k.toLowerCase());
-  const nouns = [...keys, 'item', 'row', 'card', 'class', 'dish', 'heading'];
-  const multiple = /^(?:all |both |every |each )(?:(?:the|two|three|four|five|\d+) )?([a-z]+)$/.exec(subject)?.[1];
-  if (multiple && nouns.some((key) => multiple === key || multiple === key + 's' || multiple === key + 'es'))
-    return { summary: 'Only one field of one item is selected. Select the whole section to change several items. Nothing changed.' };
-  const ordinal = /\b(first|second|third|fourth|fifth|last) (?:\w+ )?(\w+)$/.exec(subject);
-  if (ordinal && nouns.includes(ordinal[2])) {
-    const wanted = ordinal[1] === 'last' ? rows.length - 1 : ['first', 'second', 'third', 'fourth', 'fifth'].indexOf(ordinal[1]);
-    if (wanted !== index) return different;
-  }
-  const [other, second] = mentionedItems(subject, list, rows);
-  if (other && !second && other.item !== index + 1 && (other.start === 0 || /\b(?:of|for|on) $/.test(words(subject).slice(0, other.start))))
-    return different;
-
-  const field = intent.startsWith('rename ') && keys.includes('name') ? 'name' : subject.replace(/ of (?:this|the selected) item$/, '');
-  const picked = selected.toLowerCase();
-  if (/^[a-z]+$/.test(field) && keys.includes(field)) {
-    if (field === picked) return;
-    return { summary: 'Only one field of this item is selected. Select its ' + field + ' and try again. Nothing changed.' };
-  }
-  const pageField = /^(?:page (title|heading)|(title|heading) (?:at the top of|on) (?:the|this) page)$/.exec(subject);
-  if (pageField)
-    return { summary: 'Only one item is selected. Select the page ' + (pageField[1] ?? pageField[2]) + ' and try again. Nothing changed.' };
-  // In "change the address for the dining room", the words "the dining
-  // room" locate the row. They are not the words to be replaced.
-  if (
-    other &&
-    !second &&
-    other.item === index + 1 &&
-    other.start > 0 &&
-    /^(\w+) (?:for|of) (?:the )?$/.test(words(subject).slice(0, other.start)) &&
-    words(other.label) === words(String(rows[index][selected])) &&
-    !field.startsWith(picked + ' ')
-  )
-    return { summary: 'The label identifying this item is selected. Select the text to change and try again. Nothing changed.' };
-  if (intent.includes('keep the same ' + picked) || intent.includes('leave the ' + picked + ' as it is'))
-    return { summary: 'Only the field you asked to keep is selected. Select the text to change and try again. Nothing changed.' };
-}
-
-function draftOnly(command: string) {
-  return (
-    /^(?:preview|draft|give me a preview of|show me how (?:it|this) would (?:look|read) (?:as|with)) …(?: here)?[,.]? (?:but )?(?:make no (?:changes|edits)|without (?:changing|saving) (?:it|anything)|do not save(?: it)?)$/.test(
-      command
-    ) ||
-    /^how would … (?:read|look)(?: here)?\? (?:just show me, )?leave it unsaved$/.test(command) ||
-    /^show [\w ]{1,80} as … in a draft\. leave (?:the \w+|it) alone$/.test(command)
-  );
 }
 
 /** Use final positions even if removing the moving item shifts the other
@@ -223,7 +85,7 @@ export function itemPositionHint(state: ProjectState, read: SectionRead, request
       if (rows.length !== shown.length || rows.some((row, i) => row.id !== shown[i]?.id)) continue;
       const [match, other] = mentionedItems(query, list, shown);
       if (!match) continue;
-      if (other && !placement.test(words(query).slice(match.end, other.start).trim())) continue;
+      if (other && !placement.test(itemWords(query).slice(match.end, other.start).trim())) continue;
       const detail = other ? pairHint(match.item, other.item) : 'item ' + match.item + ' of ' + rows.length;
       hints.push(nodeId + ', field ' + key + ', ' + detail);
       if (hints.length > 2) return '';
@@ -294,11 +156,11 @@ export function namedList(state: ProjectState, pageId: string, request: string) 
   const match =
     /(?:^|[.!?]\s+)(?:please )?replace (?:only )?(?:the )?([^.!?:\n]{1,80}?) (items|rows|points|entries) with:\s*([^\n]+)/i.exec(request);
   if (!match || contentModeOn(state) || maskCode(request) !== request) return;
-  const heading = words(match[1]);
+  const heading = itemWords(match[1]);
   const page = state.pages[pageId];
   if (!heading || !page) return;
   const matches = Object.values(page.nodes).filter(
-    (n) => n.kind === 'instance' && typeof n.props.heading === 'string' && words(n.props.heading) === heading
+    (n) => n.kind === 'instance' && typeof n.props.heading === 'string' && itemWords(n.props.heading) === heading
   );
   const [node] = matches;
   if (matches.length !== 1 || node.kind !== 'instance' || node.locked || node.itemOverrides) return;
@@ -379,8 +241,9 @@ export function pricedRows(source: string, fields: string[], previous: readonly 
       if (!entry || rows.length === 40) return;
       const name = entry[1].trim();
       const description = entry[4].trim();
-      const key = words(name);
-      if (!key || !description || names.has(key) || (tags && previous.some((row) => row.tags && words(String(row.name)) === key))) return;
+      const key = itemWords(name);
+      if (!key || !description || names.has(key) || (tags && previous.some((row) => row.tags && itemWords(String(row.name)) === key)))
+        return;
       names.add(key);
       const row: Record<string, string> = { category, name, price: entry[2] ?? entry[3], description };
       if (tags) row.tags = '';
