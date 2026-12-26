@@ -292,6 +292,8 @@ describe.skipIf(!browserInstalled)('organizing conversations in the manager (#45
       { head: 'Homepage', rows: [] },
       { head: 'Other conversations', rows: ['c_a', 'c_b', 'c_c', 'c_d'] }
     ]);
+    // Adding a section focuses its heading on the next frame. Wait for that handoff before moving focus again.
+    await expect.poll(() => page.locator('.conversation-section-fold:focus').count()).toBe(1);
     // The first conversation in no section steps up into the section, and keeps focus.
     await row('c_a').locator('.conversation-open').focus();
     await page.keyboard.press('Alt+ArrowUp');
@@ -299,6 +301,7 @@ describe.skipIf(!browserInstalled)('organizing conversations in the manager (#45
       { head: 'Homepage', rows: ['c_a'] },
       { head: 'Other conversations', rows: ['c_b', 'c_c', 'c_d'] }
     ]);
+    await expect.poll(() => row('c_a').locator('.conversation-open:focus').count()).toBe(1);
     await expect(page.evaluate<string | null>("document.activeElement?.getAttribute('aria-label') ?? null")).resolves.toBe(
       'Open “Thread a”'
     );
