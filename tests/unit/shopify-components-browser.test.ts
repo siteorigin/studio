@@ -617,14 +617,15 @@ describe.skipIf(!browserInstalled)('the shop components in a browser', () => {
           await opener(page).focus();
           expect(await focused(page)).toContain('View full image');
           await page.keyboard.press('Tab');
-          expect(await focused(page)).toBe('Show image 1 of 5');
+          expect(await focused(page)).toBe('Show image 1 of 5, sand');
           await page.keyboard.press('ArrowRight');
-          expect([await focused(page), await shown(page)]).toEqual(['Show image 2 of 5', 'charcoal']);
+          expect([await focused(page), await shown(page)]).toEqual(['Show image 2 of 5, charcoal', 'charcoal']);
           await page.keyboard.press('End');
-          expect([await focused(page), await shown(page)]).toEqual(['Show image 5 of 5', 'weave']);
+          expect([await focused(page), await shown(page)]).toEqual(['Show image 5 of 5, weave', 'weave']);
           await page.keyboard.press('ArrowRight');
-          expect([await focused(page), await shown(page)]).toEqual(['Show image 1 of 5', 'sand']);
+          expect([await focused(page), await shown(page)]).toEqual(['Show image 1 of 5, sand', 'sand']);
           await page.keyboard.press('ArrowLeft');
+          expect([await focused(page), await shown(page)]).toEqual(['Show image 5 of 5, weave', 'weave']);
           await page.keyboard.press('Home');
           expect(await shown(page)).toBe('sand');
           // Down is the page's, along a row.
@@ -672,6 +673,7 @@ describe.skipIf(!browserInstalled)('the shop components in a browser', () => {
         expect(await focused(page)).toBe('Close');
         expect(await page.evaluate('getComputedStyle(document.querySelector(".shop-viewer__image")).objectFit')).toBe('contain');
         expect(await text(page, '.shop-viewer__count')).toContain('1 of 5');
+        expect(await at(page)).toEqual({ scale: 1, x: 0, y: 0 });
         await page.keyboard.press('ArrowRight');
         await page.keyboard.press('ArrowRight');
         expect([await full(page), await text(page, '.shop-viewer__count')]).toEqual(['sole', expect.stringMatching(/^sole,\s+3 of 5$/)]);
@@ -681,17 +683,20 @@ describe.skipIf(!browserInstalled)('the shop components in a browser', () => {
         await button(page, 'Next image').click();
         await button(page, 'Previous image').click();
         expect(await full(page)).toBe('sole');
-        // The Tab key never reaches the page behind.
-        for (let i = 0; i < 8; i++) {
-          await page.keyboard.press('Tab');
-          expect(await page.evaluate('document.activeElement === document.body || !!document.activeElement.closest("dialog")')).toBe(true);
-        }
+        // The Tab key goes round the viewer's own buttons, either way.
+        await button(page, 'Next image').focus();
+        await page.keyboard.press('Tab');
+        expect(await focused(page)).toBe('Zoom in');
+        await page.keyboard.press('Shift+Tab');
+        expect(await focused(page)).toBe('Next image');
+        await page.keyboard.press('Shift+Tab');
+        expect(await focused(page)).toBe('Previous image');
         await page.keyboard.press('Escape');
         await expect.poll(() => viewer(page).count()).toBe(0);
         expect(await focused(page)).toContain('View full image');
         expect(await page.evaluate('scrollY')).toBe(120);
         expect(await shown(page)).toBe('sole');
-        expect(await page.locator('[aria-pressed="true"]').getAttribute('aria-label')).toBe('Show image 3 of 5');
+        expect(await page.locator('[aria-pressed="true"]').getAttribute('aria-label')).toBe('Show image 3 of 5, sole');
         // At a place on the screen: Playwright's own click scrolls to what it presses.
         await page.mouse.click(300, 300);
         await opened(page);
@@ -718,6 +723,9 @@ describe.skipIf(!browserInstalled)('the shop components in a browser', () => {
         const most = await at(page);
         expect(most.scale).toBeGreaterThan(5);
         expect(await button(page, 'Zoom in').getAttribute('aria-disabled')).toBe('true');
+        // To the original's own pixels, and no further.
+        const stage = (await page.locator('.shop-viewer__stage').boundingBox())!;
+        expect(most.scale).toBeCloseTo(4096 / stage.height, 1);
         await expect.poll(widest).toBe(4096);
         // Up and Down, and Shift with Left and Right, move over it; Left and Right alone go to another photo, whole.
         await page.keyboard.press('ArrowDown');
@@ -754,6 +762,11 @@ describe.skipIf(!browserInstalled)('the shop components in a browser', () => {
         // The photo is as tall as the stage, whole: enlarged, its left edge stops at the screen's.
         const stage = (await page.locator('.shop-viewer__stage').boundingBox())!;
         expect(stage.width / 2 + (await at(page)).x - (stage.height * 2.5) / 2).toBeCloseTo(0, 0);
+        await page.mouse.move(640, 400);
+        await page.mouse.down();
+        await page.mouse.move(640, -5000, { steps: 4 });
+        await page.mouse.up();
+        expect(stage.height / 2 + (await at(page)).y + (stage.height * 2.5) / 2).toBeCloseTo(stage.height, 0);
         expect(await full(page)).toBe('sand');
       } finally {
         await page.close();
@@ -770,7 +783,8 @@ describe.skipIf(!browserInstalled)('the shop components in a browser', () => {
         expect(await text(page, '.shop-gallery [role="status"]')).toBe('charcoal, 2 of 5');
         await touch(page, [[80, 200]], [[280, 205]]);
         expect(await shown(page)).toBe('sand');
-        await touch(page, [[180, 280]], [[190, 100]]);
+        // Further up than across, though far enough across to be a swipe on its own.
+        await touch(page, [[180, 280]], [[240, 100]]);
         expect(await shown(page)).toBe('sand');
         await expect.poll(() => page.evaluate('scrollY')).toBeGreaterThan(50);
         await page.evaluate('scrollTo(0, 0)');
@@ -814,6 +828,53 @@ describe.skipIf(!browserInstalled)('the shop components in a browser', () => {
         expect(errors).toEqual([]);
       } finally {
         await page.close();
+      }
+    });
+
+    it('reads larger copies of a photo whose address already names a width, and shows a small one when they fail', async () => {
+      const sized = product(['sand']);
+      sized.images.nodes[0].url += '?width=720';
+      for (const v of sized.variants.nodes) v.image = sized.images.nodes[0];
+      sized.featuredImage = sized.images.nodes[0];
+      const { page } = await open('gallery', { product: BINDING }, () => ({ data: { product: sized } }), { pictures: true, html: HTML() });
+      const drawn = () => page.evaluate<string>(`document.querySelector('.shop-viewer__image').currentSrc`);
+      try {
+        await opener(page).click();
+        await opened(page);
+        await page.route(/width=4096/, (route) => route.abort());
+        await page.keyboard.press('+');
+        await expect.poll(async () => Number(new URL(await drawn()).searchParams.get('width'))).toBeGreaterThan(960);
+        for (let i = 0; i < 5; i++) await page.keyboard.press('+');
+        await expect.poll(drawn).toMatch(/width=720$/);
+        await expect.poll(() => page.evaluate(`document.querySelector('.shop-viewer__image').naturalWidth > 0`)).toBe(true);
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('works as it does on the website in the editor’s preview, and leaves a swipe there to Edit', async () => {
+      for (const kind of ['details', 'gallery']) {
+        const { page, errors } = await open(kind, { product: BINDING }, () => ({ data: { product: product() } }), {
+          pictures: true,
+          html: HTML(),
+          script: editorWithStore,
+          context: PHONE
+        });
+        try {
+          await opener(page).tap();
+          await opened(page);
+          await button(page, 'Next image').tap();
+          await button(page, 'Close').tap();
+          await expect.poll(() => viewer(page).count()).toBe(0);
+          expect(await shown(page)).toBe('charcoal');
+          // As the bridge takes every press in Edit.
+          await page.evaluate(`document.addEventListener('pointerdown', (e) => e.preventDefault(), true)`);
+          await touch(page, [[280, 200]], [[80, 205]]);
+          expect(await shown(page)).toBe('charcoal');
+          expect(errors).toEqual([]);
+        } finally {
+          await page.close();
+        }
       }
     });
 
@@ -864,8 +925,11 @@ describe.skipIf(!browserInstalled)('the shop components in a browser', () => {
         await many.page.getByRole('button', { name: 'Show image 15 of 16' }).focus();
         for (const key of ['Home', 'End']) {
           await many.page.keyboard.press(key);
-          expect(await inside(many.page), key).toBe(true);
+          expect([await inside(many.page), await shown(many.page)], key).toEqual([true, key === 'Home' ? 'photo-0' : 'charcoal']);
         }
+        await many.page.setViewportSize({ width: 320, height: 740 });
+        await expect.poll(() => inside(many.page)).toBe(true);
+        await many.page.setViewportSize({ width: 360, height: 740 });
         expect(await many.page.evaluate('document.documentElement.scrollWidth')).toBe(360);
         expect(await many.page.evaluate('scrollY')).toBe(0);
       } finally {
@@ -885,6 +949,8 @@ describe.skipIf(!browserInstalled)('the shop components in a browser', () => {
         expect(await shown(page)).toBe('charcoal');
         await page.keyboard.press('ArrowDown');
         expect(await shown(page)).toBe('photo-0');
+        await page.keyboard.press('ArrowUp');
+        expect(await shown(page)).toBe('charcoal');
         const strip = (await page.locator('.shop-gallery__thumbnails').boundingBox())!;
         const frame = (await opener(page).boundingBox())!;
         expect(strip.height).toBeCloseTo(frame.height + 12, 0);
@@ -928,6 +994,7 @@ describe.skipIf(!browserInstalled)('the shop components in a browser', () => {
         await page.keyboard.press('ArrowRight');
         await page.keyboard.press('Escape');
         await expect.poll(alts).toEqual(['sand', 'charcoal']);
+        expect(await page.evaluate(`document.activeElement === document.querySelectorAll('.shop-gallery__open')[1]`)).toBe(true);
         await page.getByRole('radio', { name: 'Sand' }).focus();
         await page.keyboard.press('ArrowRight');
         expect(await page.getByRole('radio', { name: 'Charcoal' }).isChecked()).toBe(true);

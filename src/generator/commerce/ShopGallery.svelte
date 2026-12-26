@@ -61,9 +61,8 @@
 	}
 	const rtl = (el) => getComputedStyle(el).direction === 'rtl';
 
-	// The picked thumbnail stays in view, by scrolling its strip alone, never the page.
-	$effect(() => {
-		void vertical;
+	/** Brings the picked thumbnail into view, by scrolling its strip alone, never the page. */
+	function reveal() {
 		const picture = thumbnails?.children[index]?.getBoundingClientRect();
 		if (!picture) return;
 		const box = thumbnails.getBoundingClientRect();
@@ -74,6 +73,14 @@
 			top: past(picture.top - 6, picture.bottom + 6, box.top, box.bottom),
 			behavior: 'instant'
 		});
+	}
+	$effect(reveal);
+	// And once the strip is another size, or turned: at another screen width, or as it first shows.
+	$effect(() => {
+		if (!thumbnails) return;
+		const sized = new ResizeObserver(() => reveal());
+		sized.observe(thumbnails);
+		return () => sized.disconnect();
 	});
 
 	/** The arrow keys, Home and End along the thumbnails, which are one stop of the Tab key. */
@@ -96,8 +103,8 @@
 	let swiped = false;
 	function pointerdown(event) {
 		swiped = false;
-		// A second finger is a pinch of the page.
-		start = event.isPrimary && event.pointerType !== 'mouse' && images.length > 1 ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
+		// A second finger is a pinch of the page, and a press something else has taken (the editor's Edit) is no swipe.
+		start = !event.defaultPrevented && event.isPrimary && event.pointerType !== 'mouse' && images.length > 1 ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
 	}
 	function pointerup(event) {
 		const from = start;
@@ -157,7 +164,7 @@
 						<button
 							type="button"
 							class={['shop-gallery__thumbnail', thumbnailClass]}
-							aria-label={fill(text().shopImage, { index: i + 1, count: images.length })}
+							aria-label={[fill(text().shopImage, { index: i + 1, count: images.length }), image.altText].filter(Boolean).join(', ')}
 							aria-pressed={image.url === shown?.url}
 							tabindex={image.url === shown?.url ? 0 : -1}
 							onclick={() => (picked = image.url)}
@@ -246,7 +253,7 @@
 		margin: -6px;
 		padding: 6px;
 		overflow: auto;
-		overscroll-behavior: contain;
+		overscroll-behavior-inline: contain;
 		scrollbar-width: thin;
 		list-style: none;
 	}

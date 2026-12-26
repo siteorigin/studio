@@ -409,9 +409,9 @@ export function installEditMode() {
       const plain = !(e.metaKey || e.ctrlKey || e.altKey || e.shiftKey);
       if (
         plain &&
-        ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) &&
         e.target instanceof Element &&
-        e.target.closest('[role="tab"], .shop-gallery__thumbnail')
+        ((['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) && e.target.closest('[role="tab"], .shop-gallery__thumbnail')) ||
+          (['ArrowUp', 'ArrowDown'].includes(e.key) && e.target.closest('.shop-gallery__thumbnail')))
       ) {
         e.stopPropagation();
         return;

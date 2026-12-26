@@ -310,7 +310,8 @@ export function picture(image, sizes, original = false) {
     ? [...new Set([...WIDTHS, 2048, 3072, 4096, Math.min(image.width || WIDEST, WIDEST)])].sort((a, b) => a - b)
     : WIDTHS;
   const set = widths.filter((w) => !image.width || w <= image.width);
-  const shopify = imageAt(url, 720) !== url;
+  // Known by its address changing at a width no address has: one may already name any of these.
+  const shopify = imageAt(url, 0) !== url;
   return {
     src: imageAt(url, 720),
     srcset: shopify && set.length ? set.map((w) => `${imageAt(url, w)} ${w}w`).join(', ') : undefined,

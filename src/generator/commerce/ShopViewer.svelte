@@ -19,7 +19,7 @@
 	let height = $state(0);
 	/** The size of a picture Shopify gives none for, once it is read. */
 	let read = $state.raw(null);
-	/** The picture whose larger copies would not load: the page's own copy shows in their place. */
+	/** The picture whose larger copies would not load: one small copy shows in their place. */
 	let failed = $state.raw('');
 
 	/** The picture whole, never larger than it is: its size on screen before it is enlarged. */
@@ -68,11 +68,13 @@
 		detail = 1;
 		read = null;
 		following = false;
+		// A press begun on the last one does nothing to this one.
+		if (pointers.size) moved = true;
 		pointers.clear();
 	});
-	// The screen turned or resized: what is shown stays within it.
+	// The screen turned or resized, or the picture's own size read: what is shown stays within it.
 	$effect(() => {
-		void [width, height];
+		void [width, height, whole.width, whole.height];
 		untrack(() => place(Math.min(scale, most), x, y));
 	});
 	$effect(() => {
@@ -155,6 +157,16 @@
 	function keydown(event) {
 		if (event.altKey || event.ctrlKey || event.metaKey) return;
 		const { key } = event;
+		if (key === 'Tab') {
+			// Round from the last button to the first, never out to the browser's own, where these keys do nothing.
+			const buttons = [...dialog.querySelectorAll('button')];
+			const at = buttons.indexOf(document.activeElement);
+			if (at > 0 && at < buttons.length - 1) return;
+			if (at === (event.shiftKey ? buttons.length - 1 : 0)) return;
+			event.preventDefault();
+			buttons.at(event.shiftKey ? -1 : 0).focus();
+			return;
+		}
 		const across = { ArrowLeft: 1, ArrowRight: -1 }[key];
 		const down = { ArrowUp: 1, ArrowDown: -1 }[key];
 		if (across && !event.shiftKey) {
@@ -210,14 +222,14 @@
 			{#key image.url}
 				<img
 					class={['shop-viewer__image', following && 'shop-viewer__image--following']}
-					{...failed === image.url ? picture(image, '100vw') : picture(image, `${Math.ceil(whole.width * detail)}px`, true)}
+					{...failed === image.url ? { src: picture(image).src } : picture(image, `${Math.ceil(whole.width * detail)}px`, true)}
 					alt={image.altText || title}
 					draggable="false"
 					style:max-width={image.width ? `${image.width}px` : undefined}
 					style:max-height={image.height ? `${image.height}px` : undefined}
 					style:transform="translate({x}px, {y}px) scale({scale})"
-					onload={(e) => (read = { width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
-					onerror={() => (failed = image.url)}
+					onload={(e) => e.currentTarget.isConnected && (read = { width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
+					onerror={(e) => e.currentTarget.isConnected && (failed = image.url)}
 				/>
 			{/key}
 		{/if}

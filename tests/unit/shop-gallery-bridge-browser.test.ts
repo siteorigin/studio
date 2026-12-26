@@ -9,6 +9,7 @@ import { bridge } from './bridge-script';
 
 const HOST = 'http://host.test';
 const SITE = 'http://bridge.test';
+const KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
 /** The thumbnails and viewer as ShopGallery.svelte and ShopViewer.svelte mark them, and a count of the keys they hear. */
 const FRAME = `<!doctype html><html><body><main data-so-node="s" data-so-ctx="page:p">
 <button type="button" class="shop-gallery__thumbnail">One</button><dialog class="shop-viewer"><button type="button">Close</button></dialog></main>
@@ -55,12 +56,11 @@ describe.skipIf(!existsSync(chromium.executablePath()))('a product’s photos in
   it('hears the arrow keys on a thumbnail in Preview alone', async () => {
     const pressed = async () => {
       await frame.locator('.shop-gallery__thumbnail').focus();
-      await page.keyboard.press('ArrowRight');
-      await page.keyboard.press('End');
+      for (const key of KEYS) await page.keyboard.press(key);
       return frame.evaluate<string[]>('window.keys.splice(0)');
     };
     await mode('preview');
-    expect(await pressed()).toEqual(['ArrowRight', 'End']);
+    expect(await pressed()).toEqual(KEYS);
     await mode('edit');
     expect(await pressed()).toEqual([]);
   });
