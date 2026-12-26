@@ -10,10 +10,13 @@
 // through (packaged-app.mjs). A photo imported into the project gets its responsive copies, which only the packaged
 // image library's native code can make; no sample photo's copies ship ready-made (#5061), so the starter's are made on
 // this computer too. It ships the starter's tools installed, with this computer's native bindings, and no npm cache (#3827).
+// An outside AI agent connects with the configuration Settings gives, through the packaged app's own executable.
 // Written for macOS, Windows and Linux. The macOS and Windows release workflows run it against the app they are about
 // to publish, and a failure stops that OS's release (#3877); the local stabilization run takes it on macOS. APP_BIN
 // overrides the executable.
 import assert from 'node:assert/strict';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { _electron as electron } from 'playwright';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -278,6 +281,65 @@ async function studioHelpOffline(resources) {
       .catch(() => null);
   }
   assert.deepEqual(requested, [], 'Help asked the network for nothing');
+}
+
+/**
+ * An outside AI agent, connected exactly as Settings says to: this very executable run as Node on the bridge unpacked
+ * from the archive. It is told to turn access on while it is off, then edits the project, sees a page, exports the
+ * website and is cut off once access is off again.
+ */
+async function outsideAgent() {
+  const config = await win.evaluate(async () => (await window.builder.app.agentAccess()).config);
+  const setup = JSON.parse(config).mcpServers['siteorigin-studio'];
+  assert.ok(existsSync(setup.args[0]), `the bridge Settings names is there: ${setup.args[0]}`);
+  const client = new Client({ name: 'Packaged smoke', version: '1.0.0' });
+  const call = async (name, args = {}) => {
+    const send = async (tool, input) => {
+      const r = await client.callTool({ name: tool, arguments: input }, undefined, { timeout: 120000 });
+      return { body: r.structuredContent, images: r.content.filter((c) => c.type === 'image'), isError: !!r.isError };
+    };
+    let reply = await send(name, args);
+    while (reply.body.status === 'running') reply = await send('studio_read', { operation: 'check_job', input: { job: reply.body.job } });
+    return reply;
+  };
+  const ok = async (name, args) => {
+    const r = await call(name, args);
+    assert.ok(!r.isError, `${name} answers in the packaged app: ${JSON.stringify(r.body)}`);
+    return r;
+  };
+  const baseUrl = async () => (await win.evaluate(() => window.builder.project.snapshot())).state.site.baseUrl;
+  await client.connect(new StdioClientTransport({ command: setup.command, args: setup.args, env: setup.env, stderr: 'inherit' }));
+  try {
+    assert.equal((await client.listTools()).tools.length, 8, 'the packaged bridge lists the tools');
+    assert.match(
+      (await call('studio_context')).body.message,
+      /Let AI agents on this computer connect/,
+      'access is off until it is allowed'
+    );
+    await win.evaluate(() => window.builder.app.setSettings({ agentAccess: true }));
+    await eventually(async () => assert.ok((await call('studio_context')).body.projectId, 'the agent sees the open project'));
+    const { projectId, revision, pages } = (await ok('studio_context')).body;
+
+    const was = await baseUrl();
+    const change = { operation: 'update_site_brand', input: { baseUrl: 'https://packaged.example' } };
+    const { body: edit } = await ok('studio_edit', { projectId, revision, changes: [change] });
+    assert.deepEqual([edit.status, await baseUrl()], ['applied', 'https://packaged.example'], 'its edit lands in the project');
+    await win.evaluate(() => window.builder.project.undo());
+    assert.equal(await baseUrl(), was, 'one Undo takes it back');
+
+    const { images } = await ok('studio_look', { pageId: pages[0].id, widths: [390] });
+    assert.ok(images[0]?.data.length > 1000, 'it sees the page');
+
+    const path = join(WORK, 'agent-export');
+    await ok('studio_act', { projectId, operation: 'export_website', input: { path, format: 'folder' } });
+    assert.match(readFileSync(join(path, 'index.html'), 'utf8'), /<h1/, 'it exports the website');
+
+    await win.evaluate(() => window.builder.app.setSettings({ agentAccess: false }));
+    assert.match((await call('studio_context')).body.message, /Let AI agents on this computer connect/, 'turned off, it is cut off');
+    console.log('outside agent', 'connected from the Settings configuration; edited, undone, saw a page and exported');
+  } finally {
+    await client.close();
+  }
 }
 
 /**
@@ -1019,6 +1081,7 @@ console.log(JSON.stringify([typeof vite.createServer, compile('<h1>Hi</h1>', { g
       formats.includes('jpg') && formats.includes('webp'),
       `the imported photo gets JPEG and WebP copies from the packaged image library (${formats.join(', ') || 'none'})`
     );
+    await outsideAgent();
     await captureWindow(join(WORK, `packaged-${process.platform}.png`));
     await helpBeforeQuit();
     console.log('packaged checks passed');
