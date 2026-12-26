@@ -41,7 +41,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('boxes on an isolated pr
     expect(overview.blocks.filter((b) => b.kind === 'media')).toHaveLength(1);
     expect(overview.blocks.some((b) => b.desc?.node === 'form')).toBe(true);
     expect(JSON.stringify(overview)).not.toMatch(/Lake|Absent|Transparent|Not part|Book a visit/);
-    await preview.evaluate(() => window.scrollTo(0, 700));
+    await preview.evaluate('window.scrollTo(0, 700)');
     expect(await inspect('title')).toEqual(report);
   });
   it('keeps hidden descendants out of a boxless wrapper and an invisible target out of a crop', async () => {

@@ -970,3 +970,33 @@ it('keeps an uncertain change under its retry key even if rolling it back throws
   expect((await r.call('studio_edit', edit)).body).toMatchObject({ changed: 'unknown', repeated: true });
   expect(r.asked).toHaveLength(1);
 });
+
+it('keeps a noisy launch check readable, including failed measurements and how to get each full report', async () => {
+  const r = await rig();
+  const run = r.studio.runHost;
+  const failed = r.session.state.site.homePageId;
+  r.studio.runHost = (...args) => ({
+    ...run(...args),
+    inspectLayout: async (pageId, width) => {
+      if (pageId === failed && width === 390) return { error: 'The page did not load.' };
+      return {
+        documentWidth: width,
+        issueCount: 50,
+        issues: Array.from({ length: 50 }, (_, n) => ({ kind: 'contrast', message: 'Finding ' + n + 'x'.repeat(205) })),
+        runtimeErrorCount: 1,
+        runtimeErrors: ['Offline']
+      };
+    }
+  });
+  const checked = await r.call('studio_read', { operation: 'check_launch' });
+  const layout = checked.body.layout as Array<Record<string, unknown>>;
+  expect(layout).toHaveLength(6);
+  expect(checked.body).toMatchObject({ revision: r.session.revision, published: false, pages: { published: 3 } });
+  expect(JSON.stringify(checked.body.notChecked)).toContain(failed);
+  expect(JSON.stringify(checked.body).length).toBeLessThan(24_000);
+  for (const view of layout) {
+    if (view.pageId === failed && view.viewport === 'phone') expect(view.error).toBeDefined();
+    else expect(view.report).toMatchObject({ issueCount: 50, runtimeErrorCount: 1, detail: expect.stringContaining('inspect_layout') });
+  }
+  expect(r.requests).toEqual([]);
+});

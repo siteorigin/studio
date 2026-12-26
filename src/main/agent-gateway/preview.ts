@@ -2,7 +2,6 @@
 import { randomUUID } from 'node:crypto';
 import { resolveLayoutTargets } from '@agent/layout-targets';
 import { measurePage } from '@agent/inspection-tools';
-import type { ToolOutcome } from '@agent/result';
 import type { InspectLayoutOptions } from '@shared/api';
 import { hasDarkPalette } from '@shared/color-scheme';
 import { previewPage, type PreviewPage } from '@shared/inspect-target';
@@ -14,6 +13,7 @@ import type { ProjectState } from '@shared/types';
 import type { Legend } from './drawing';
 import type { Reply } from './gateway';
 import { comparePictures, pagePicture, type Look } from './picture';
+import { layoutSummary } from './reports';
 import type { CallContext, Proposal } from './work';
 
 type Page = { error: string } | { url: string; inspect(width: number, options?: InspectLayoutOptions): Promise<unknown> };
@@ -69,31 +69,6 @@ export function pictureTarget(state: ProjectState, pageId: string, target: Look[
   ]);
   if (!resolved.ok) return resolved.message.replace('refs[0]', 'target');
   return descOf(state, resolved.targets[0]);
-}
-
-// A long inspection must not displace the pictures' coordinates, labels or the results at other widths.
-// Keep counts even when only the dedicated inspection has room for individual findings.
-function measurement(result: ToolOutcome, width: number, budget: number) {
-  const { revision: _revision, ...measured } = result.content;
-  if (JSON.stringify(measured).length <= budget) return { ...measured, width };
-  if (!('report' in measured)) return { width, error: 'Measurement unavailable. Try inspect_layout at this width.' };
-  const { report, ...where } = measured;
-  if (!report || typeof report !== 'object') return { width, error: 'Measurement unavailable. Try inspect_layout at this width.' };
-  const r = report as Record<string, unknown>;
-  const count = (items: unknown) => (Array.isArray(items) ? items.length : undefined);
-  const images = r.images as Record<string, unknown> | undefined;
-  return {
-    ...where,
-    width,
-    report: {
-      documentWidth: r.documentWidth,
-      documentHeight: r.documentHeight,
-      issueCount: r.issueCount ?? count(r.issues),
-      runtimeErrorCount: r.runtimeErrorCount ?? count(r.runtimeErrors),
-      ...(images ? { images: { total: images.total, loaded: images.loaded, failed: images.failed, unverified: images.unverified } } : {}),
-      detail: 'For individual findings call inspect_layout with viewport set to this width.'
-    }
-  };
 }
 
 export async function renderViews(ctx: CallContext, p: Proposal, target: PreviewPage, a: Look, element?: InspectionDesc) {
@@ -175,7 +150,8 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
           scheme,
           width
         );
-        view.measured = measurement(result, width, Math.floor(10000 / widths.length));
+        const { revision: _revision, ...found } = result.content;
+        view.measured = layoutSummary({ ...found, width }, Math.floor(10000 / widths.length));
       }
     }
   };
