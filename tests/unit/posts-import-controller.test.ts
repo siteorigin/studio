@@ -25,6 +25,7 @@ import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PostImportChoices, PostImportPreview } from '@shared/api';
+import type { ProjectOpening } from '../../src/main/controller/opening';
 import { partOf } from './controller-parts';
 
 const env = vi.hoisted(() => ({
@@ -3275,15 +3276,19 @@ describe('a WordPress export packed in a ZIP file with its uploads (#3702)', { t
 
   it('reviews it, imports it after the review is read again with other choices, and unpacks nothing anywhere', async () => {
     const c = await open();
+    // The stubbed runtime skips the opening's wait for generated files. Its later sweep holds a transient
+    // lock claim too. Read both complete trees in the session queue, clear of those writes.
+    await partOf<ProjectOpening>(c, 'opener').publications.get(c.session!);
     const key = () => c.snapshot()!.workspaceKey;
     const project = c.snapshot()!.dir;
-    const before = tree(project);
+    const projectFiles = () => c.session!.exclusive(async () => tree(project));
+    const before = await projectFiles();
     const { dir, file } = await bakeryZip();
     const r = await c.reviewContentImport(key(), { collectionId: null }, { path: file });
     if (!r.ok || r.kind !== 'posts') throw new Error(r.ok ? 'not a posts review' : r.message);
     const first = r.preview;
     // While it is under review, nothing has come out of the ZIP file, beside it or into the project.
-    expect([tree(dir), tree(project)]).toEqual([['riverside.zip'], before]);
+    expect([tree(dir), await projectFiles()]).toEqual([['riverside.zip'], before]);
     expect(first.postTypes).toEqual([
       { type: 'post', count: 3, chosen: true },
       { type: 'portfolio', count: 2, chosen: false }
@@ -3321,7 +3326,7 @@ describe('a WordPress export packed in a ZIP file with its uploads (#3702)', { t
     // Nothing was unpacked: the ZIP file is alone in its folder, the project holds only what an import writes, and
     // the review's own files are gone.
     expect(tree(dir)).toEqual(['riverside.zip']);
-    const added = tree(project).filter((f) => !before.includes(f));
+    const added = (await projectFiles()).filter((f) => !before.includes(f));
     expect(added.filter((f) => /export\.xml|wp-content|uploads[\\/]|riverside[\\/]/.test(f))).toEqual([]);
     await vi.waitFor(() => expect(reviews()).toEqual([]));
   });
