@@ -12,6 +12,7 @@ import { jsonSchema } from '../agent-gateway/catalogue';
 import { GATEWAY_FILE, GATEWAY_FILE_SCHEMA, GATEWAY_PROTOCOL, MAX_LINE } from '../agent-gateway/protocol';
 import { INSTRUCTIONS, SURFACE } from '../agent-gateway/surface';
 import type { Reply } from '../agent-gateway/gateway';
+import { runbookService, runbookTool } from './runbook';
 import {
   fail,
   idKey,
@@ -58,6 +59,7 @@ interface Link {
 }
 
 export class StudioBridge extends McpConnection<StudioBridgeOptions> {
+  private readonly runbook = runbookService(process.env);
   protected readonly about: ServerAbout = {
     name: 'siteorigin-studio',
     title: 'SiteOrigin Studio',
@@ -69,20 +71,21 @@ export class StudioBridge extends McpConnection<StudioBridgeOptions> {
   private asked = 0;
 
   protected answer(id: Id, method: string, params: Record<string, unknown>): Promise<Message | null> | Message {
-    if (method === 'tools/list') return ok(id, { tools: TOOLS });
+    if (method === 'tools/list') return ok(id, { tools: this.runbook ? [...TOOLS, runbookTool] : TOOLS });
     if (method === 'tools/call') return this.callTool(id, params);
     return fail(id, METHOD_NOT_FOUND, `There is no method "${method.slice(0, 100)}".`);
   }
 
   private async callTool(id: Id, params: Record<string, unknown>): Promise<Message | null> {
     const { name, arguments: args = {} } = params;
-    if (typeof name !== 'string' || !Object.hasOwn(SURFACE, name))
+    const lookup = name === runbookTool.name && this.runbook;
+    if (typeof name !== 'string' || (!lookup && !Object.hasOwn(SURFACE, name)))
       return fail(id, INVALID_PARAMS, `There is no tool "${String(name).slice(0, 100)}": tools/list lists them.`);
     if (!isRecord(args)) return fail(id, INVALID_PARAMS, '"arguments" is an object.');
     const call: Call = { cancelled: false };
     this.calls.set(idKey(id), call);
     try {
-      const reply = await this.send(name, args, call);
+      const reply = lookup ? await lookup(args, call) : await this.send(name, args, call);
       return call.cancelled ? null : ok(id, result(reply));
     } finally {
       this.calls.delete(idKey(id));

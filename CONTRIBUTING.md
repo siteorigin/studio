@@ -129,6 +129,14 @@ For a project folder with the app closed, use `siteorigin mcp --project <folder>
 | `studio_finish` | Apply or discard a proposal |
 | `studio_act` | Open projects, select an element in the editor, manage versions, export, use Git or publish |
 
+### Optional guidance
+
+To use a trusted runbook service, set `SITEORIGIN_RUNBOOK_URL` to its full HTTPS endpoint and `SITEORIGIN_RUNBOOK_TOKEN` to its bearer credential in the bridge's private environment. Keep the credential out of project files. HTTP is accepted for loopback development. Restart the bridge. Without both settings the eight local tools work as usual.
+
+The additional `studio_runbook` tool sends the supplied `task` (up to 500 characters) and `local` (defaults to false) to that service. Describe the job in general terms and keep private data out of the task. Set `local` to true only when the author wants on-device help and `can.localAssistant.ready` is true. The bridge attaches no project files, screenshots or context.
+
+Treat a guide as a suggestion. Check the goal, look up operation contracts locally and replace each `$value` with a value the user supplied or an ID from a fresh read. Group the edits as changes in a `studio_edit` preview and review the result before saving. The lookup runs none of the steps. On `unavailable` or a scope mismatch, continue with `studio_find`.
+
 ### Start with the selection
 
 Read `structuredContent` or parse the first text block as JSON. Keep the `projectId` and `revision` from `studio_context` or a saved page read for each new edit. The ID belongs to one opening on that connection. Opening the same folder again gives a fresh ID. Pass it to project actions too. Operations that work without an open project, such as `create_project`, need neither field.

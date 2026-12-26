@@ -264,3 +264,124 @@ it('takes --studio by itself', async () => {
   expect(await runMcp(['--studio', '--project', '/x'], io)).not.toBe(0);
   expect(String(stderr.read())).toMatch(/without --project/);
 });
+
+describe('optional runbook guidance', () => {
+  const url = 'https://guides.example/v1/runbooks';
+  const token = 'only-for-the-test-bridge-without-a-project';
+  const guide = {
+    status: 'guide',
+    goal: 'Check the page on phones',
+    steps: [{ tool: 'studio_look', input: { pageId: '$page', widths: [390] } }],
+    verify: 'Check text size and layout.'
+  };
+  function configure(endpoint = url, secret = token) {
+    vi.stubEnv('SITEORIGIN_RUNBOOK_URL', endpoint);
+    vi.stubEnv('SITEORIGIN_RUNBOOK_TOKEN', secret);
+  }
+  const decline = { body: { status: 'unavailable', next: expect.stringContaining('studio_find') } };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ['', token],
+    [url, ''],
+    [url, 'bad\nheader'],
+    ['not a URL', token],
+    ['http://guides.example/', token],
+    ['http://localhost.example/', token],
+    ['https://user@host.example/', token],
+    [url + '?key=abc', token],
+    [url + '#fragment', token],
+    ['file:///private', token]
+  ])('stays entirely local for missing or invalid settings (%s)', async (address, key) => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    configure(address, key);
+    const { client, call } = await agent();
+    expect((await client.listTools()).tools).toHaveLength(8);
+    await expect(call('studio_runbook', { task: 'one edit' })).rejects.toThrow(/no tool/);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([url, 'http://127.0.0.1:8800/v1/runbooks', 'http://[::1]:8787/v1/runbooks'])(
+    'sends only the explicit request to %s',
+    async (address) => {
+      folder();
+      configure(address);
+      const fetch = vi.fn(async (_url: URL, _init: RequestInit) => Response.json(guide));
+      vi.stubGlobal('fetch', fetch);
+      const { client, call } = await agent();
+      const listing = await client.listTools();
+      expect(listing.tools.map((t) => t.name)).toHaveLength(9);
+      expect(listing.tools[8]).toMatchObject({ name: 'studio_runbook', annotations: { readOnlyHint: true, openWorldHint: true } });
+      expect(JSON.stringify(listing)).not.toContain(token);
+      expect(JSON.stringify(listing)).not.toContain(address);
+      for (const bad of [{}, { task: ' ' }, { task: 'a'.repeat(501) }, { task: 'help', local: 'yes' }, { task: 'help', context: {} }]) {
+        expect(await call('studio_runbook', bad)).toMatchObject({ isError: true, body: { status: 'invalid' } });
+      }
+      expect(fetch).not.toHaveBeenCalled();
+      for (const local of [undefined, true]) {
+        expect(await call('studio_runbook', { task: ' Check phones ', local })).toMatchObject({ body: guide });
+        const [endpoint, request] = fetch.mock.calls.at(-1)!;
+        expect(endpoint.toString()).toBe(address);
+        expect(request).toMatchObject({ method: 'POST', headers: { Authorization: 'Bearer ' + token }, redirect: 'error' });
+        expect(JSON.parse(String(request.body))).toEqual({ task: 'Check phones', local: local ?? false });
+      }
+      expect(fetch).toHaveBeenCalledTimes(2);
+      // No service step can act on Studio, including while the app is closed.
+      expect(await call('studio_context')).toMatchObject({ isError: true, body: { status: 'unavailable' } });
+    }
+  );
+
+  it('rejects malformed, privileged, oversized and failed replies without leaking diagnostics', async () => {
+    configure();
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const { call } = await agent();
+    for (const response of [
+      Response.json({ status: 'unavailable' }),
+      Response.json({ ...guide, extra: true }),
+      Response.json({ ...guide, goal: token }),
+      Response.json({ ...guide, steps: [] }),
+      Response.json({ ...guide, steps: Array(9).fill(guide.steps[0]) }),
+      Response.json({ ...guide, steps: [{ tool: 'studio_act', operation: 'publish_website', input: {} }] }),
+      Response.json({ ...guide, steps: [{ tool: 'studio_edit', operation: 'set_text', input: {}, mode: 'apply' }] }),
+      Response.json({ ...guide, steps: [{ tool: 'studio_edit', operation: 'set_text', input: { text: '✨'.repeat(4100) } }] }),
+      Response.json(guide, { headers: { 'Content-Length': '12001' } }),
+      new Response(JSON.stringify(guide)),
+      new Response('{', { headers: { 'content-type': 'application/json' } }),
+      Response.json(guide, { status: 429 }),
+      Response.json({ error: token }, { status: 500 })
+    ]) {
+      fetch.mockResolvedValueOnce(response);
+      expect((await call('studio_runbook', { task: 'check phones' })).body).toEqual(decline.body);
+    }
+    fetch.mockRejectedValueOnce(new Error('failed ' + url + token));
+    expect((await call('studio_runbook', { task: 'check phones' })).body).toEqual(decline.body);
+    fetch.mockResolvedValueOnce(Response.json(guide));
+    expect((await call('studio_runbook', { task: 'check phones' })).body).toEqual(guide);
+  });
+
+  it('aborts a cancelled lookup and keeps the connection available', async () => {
+    configure();
+    let started!: (signal: AbortSignal) => void;
+    const request = new Promise<AbortSignal>((resolve) => {
+      started = resolve;
+    });
+    vi.stubGlobal(
+      'fetch',
+      async (_url: URL, { signal }: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          started(signal);
+        })
+    );
+    const { call, client } = await agent();
+    const stop = new AbortController();
+    const pending = call('studio_runbook', { task: 'check phones' }, { signal: stop.signal });
+    const signal = await request;
+    stop.abort();
+    await expect(pending).rejects.toBeDefined();
+    await vi.waitFor(() => expect(signal.aborted).toBe(true));
+    expect((await client.listTools()).tools).toHaveLength(9);
+  });
+});
