@@ -185,8 +185,8 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
       if (typeof reveal === 'string') return no(reveal);
       const r = await c.studio.editor({ ...i, ...(reveal ? { reveal } : {}), report: true }, c.ctx.signal);
       if ('error' in r) return no(r.error);
-      const { selection, ...shown } = r.now;
-      const selected = await selectedNow(session.state, selection);
+      const { selection, selectionText, ...shown } = r.now;
+      const selected = await selectedNow(session.state, selection, selectionText);
       if (c.ctx.opening !== c.studio.opening()) return no('The project changed while showing this page. Read studio_context again.');
       const details = { shows: { ...shown, selected }, changed: r.changed, refused: r.refused };
       if (!r.refused.length) return { body: details };

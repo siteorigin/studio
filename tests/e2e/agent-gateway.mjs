@@ -42,6 +42,56 @@ const save = (name, image) => {
   writeFileSync(join(SHOTS, name), Buffer.from(image.data, 'base64'));
 };
 
+async function pickGroupedPrice(projectId, pageId, snapshot) {
+  step('select the middle of three identical prices and edit only the clicked item');
+  const context = async () => (await ok('studio_context')).body;
+  const undo = async (revision) => ok('studio_act', { projectId, operation: 'undo', input: { revision } });
+  const owner = { kind: 'page', id: pageId };
+  const nodeId = 'n_grouped';
+  const items = ['Bench', 'Bookcase', 'Table'].map((name) => ({ name, category: 'Furniture', price: '£980' }));
+  const input = { owner, componentId: 'pricing.menu', newNodeId: nodeId, index: 0, props: { items } };
+  const initial = await snapshot();
+  await ok('studio_edit', { projectId, revision: (await context()).revision, changes: [{ operation: 'node.insert', input }] });
+  const before = await snapshot();
+  const rows = before.pages[pageId].nodes[nodeId].props.items;
+  await ok('studio_act', {
+    projectId,
+    operation: 'show_in_editor',
+    input: { pageId, viewport: 'desktop', panel: 'inspector', target: { owner, nodeId } }
+  });
+  const prices = win.frameLocator('.frame-box iframe').getByText('£980', { exact: true });
+  await eventually(async () => assert.equal(await prices.count(), 3), 30000);
+  const select = async (index) => {
+    let current;
+    for (let i = 0; i < 4; i++) {
+      await clickPreview(win, prices.nth(index));
+      await win.waitForTimeout(300);
+      current = await context();
+      if (current.editor.selected?.item) break;
+    }
+    const { target, item } = current.editor.selected;
+    assert.deepEqual(target, { owner, nodeId, itemId: rows[index].id });
+    assert.deepEqual(item, { prop: 'items', field: 'price', text: '£980' });
+    return current;
+  };
+  await select(0);
+  const selected = await select(1);
+  const { target, item } = selected.editor.selected;
+  const updated = await ok('studio_edit', {
+    projectId,
+    revision: selected.revision,
+    changes: [{ operation: 'edit_list', input: { target, action: 'update', prop: item.prop, fields: { [item.field]: '£1,040' } } }]
+  });
+  assert.equal(updated.body.status, 'applied');
+  const expected = structuredClone(before);
+  expected.pages[pageId].nodes[nodeId].props.items[1].price = '£1,040';
+  assert.deepEqual(await snapshot(), expected);
+  await undo(updated.body.revision);
+  assert.deepEqual(await snapshot(), before);
+  await undo((await context()).revision);
+  assert.deepEqual(await snapshot(), initial);
+}
+
 /** One generation on the local adapter. The requesting client must still propose, inspect and decide. */
 async function localDraft(projectId, target) {
   const operation = 'ask_local_assistant';
@@ -923,6 +973,7 @@ try {
   );
   assert.match(questions[0].detail, /An AI agent connected/);
   await componentRoundTrip(projectId, pricing.id, snapshot);
+  await pickGroupedPrice(projectId, pricing.id, snapshot);
 
   step('the app is closed and opened again under the agent');
   await app.close();

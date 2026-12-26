@@ -1,7 +1,7 @@
 /** The same selection on the canvas, in an agent's read and at the point its change runs. */
 import { getTree } from '@engine/tree';
 import { selectedText, selectionTarget, type SelectionTarget } from '@agent/selection';
-import { checkAuthority, readCodePart, type Authority } from '@agent/scope';
+import { checkAuthority, pickedItemText, readCodePart, type Authority } from '@agent/scope';
 import type { ToolHost } from '@agent/tools';
 import { placementItems, repeatedPartList } from '@shared/item-styles';
 import type { ComponentDefinition, ElementRef, InstanceNode, ProjectState } from '@shared/types';
@@ -77,11 +77,21 @@ export async function textAt(state: ProjectState, target: SelectionTarget) {
 }
 
 /** Small enough to include at startup. Only offer complete values that set_text can round-trip. */
-export async function selectedNow(state: ProjectState, ref?: ElementRef | null) {
+export async function selectedNow(state: ProjectState, ref?: ElementRef | null, selectionText?: string) {
   const selected = selectionTarget(ref);
   if (!selected) return null;
   const { owner, nodeId, itemId, partId, nested } = selected;
   const placement = { owner, nodeId };
+  if (selectionText !== undefined) {
+    const picked = await pickedItemText(state, ref, selectionText, codePartTexts);
+    if (!picked) return { placement, unavailable: 'The selected text could not be verified. Inspect the list and select the item again.' };
+    const { prop, field, itemId, text } = picked;
+    return {
+      target: { ...placement, itemId },
+      item: { prop, field, ...(text.length <= 300 ? { text } : { moreText: 'Read this item with inspect_element.' }) },
+      next: 'Use edit_list with this target, item.prop, action update and just item.field in fields.'
+    };
+  }
   if (nested || ref?.slot !== undefined)
     return { placement, ...(nested ? { nested: true } : { slot: ref?.slot }), next: 'Inspect the placement before choosing what to edit.' };
   const text = await textAt(state, selected);

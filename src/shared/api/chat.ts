@@ -89,6 +89,8 @@ export interface ChatContext {
   pageId: string;
   pageTitle: string;
   selection: ElementRef | null;
+  /** Exact inline list marker at the pointer. Main resolves it against the selection anew. */
+  selectionText?: string;
   /** How the selection is named: the element's name, or for several layers selected together, "3 sections". */
   selectionLabel: string | null;
   /**

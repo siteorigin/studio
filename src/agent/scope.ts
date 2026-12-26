@@ -33,7 +33,7 @@ import {
 } from '@engine/tree';
 import { dependentsOf } from '@engine/definitions';
 import { anchorFollowers, named, type AnchorFollowers } from '@engine/anchor-links';
-import { treeFor } from '@shared/model';
+import { codeTextShown, codeTextTarget, refExists, treeFor } from '@shared/model';
 import { normalizeRoute } from '@shared/routes';
 import { maskMentions } from '@shared/chat-mentions';
 import { repeatedPartList } from '@shared/item-styles';
@@ -71,6 +71,8 @@ export interface PartAuthority {
 export interface CodePartTexts {
   sourceHash: string;
   paths: string[];
+  /** The one inline item hit on the canvas, when a part has no per-item styles. */
+  pickedItem?: string;
   imageAlts?: string[];
   /** Properties whose presence also decides what shows outside the part: a change may not empty or fill them. */
   keep?: string[];
@@ -80,12 +82,49 @@ export interface CodePartTexts {
   parts?: string[];
 }
 
+type ReadParts = (
+  source: string
+) => Promise<Record<string, Omit<CodePartTexts, 'sourceHash' | 'pickedItem'> & { itemMarkers?: string[] }> | null>;
+
+/** The words a pointer actually hit. Keep the normal part rules for Layers,
+ * the whole section, a selection without a marker and a styleable item.
+ * This grants exactly one existing list field, never the rest of the row. */
+export async function pickedItemText(state: ProjectState, ref: ElementRef | null | undefined, bind: string, read: ReadParts) {
+  if (
+    !ref?.partId ||
+    ref.partId === 'root' ||
+    ref.owner.kind !== 'page' ||
+    ref.instancePath.length !== 1 ||
+    ref.slot !== undefined ||
+    ref.itemPath?.length ||
+    typeof bind !== 'string' ||
+    !bind ||
+    bind.length > 600 ||
+    !refExists(state, ref)
+  )
+    return;
+  const node = state.pages[ref.owner.id]?.nodes[ref.instancePath[0]];
+  if (node?.kind !== 'instance') return;
+  const def = state.components[node.definitionId];
+  if (def?.kind !== 'code' || def.tree || !def.source || repeatedPartList(def, ref.partId)) return;
+  const at = codeTextTarget(state, { ctx: 'page:' + ref.owner.id, node: node.id, bind });
+  if (!at?.itemId || !at.field || at.rich) return;
+  const { prop, field, itemId } = at;
+  const list = def.properties[prop];
+  const schema = list?.type === 'list' && !list.feed ? list.fields[field] : undefined;
+  const text = codeTextShown(state, at);
+  if (schema?.type !== 'string' || schema.format || typeof text !== 'string') return;
+  const source = def.source;
+  const all = await read(source).catch(() => null);
+  const part = all && Object.hasOwn(all, ref.partId) ? all[ref.partId] : null;
+  const path = prop + '.' + field;
+  if (!part?.itemMarkers?.includes(path) && !(part?.perItem?.includes(prop) && part.paths.includes(path))) return;
+  const texts: CodePartTexts = { sourceHash: sourceHash(source), paths: [path], pickedItem: itemId };
+  return { prop, field, itemId, text, texts };
+}
+
 /** Resolve a code part from the component's source, never from field names supplied by an agent. */
-export async function readCodePart(
-  source: string,
-  partId: string,
-  read: (source: string) => Promise<Record<string, Omit<CodePartTexts, 'sourceHash'>> | null>
-): Promise<CodePartTexts> {
+export async function readCodePart(source: string, partId: string, read: ReadParts): Promise<CodePartTexts> {
   const all = await read(source).catch(() => null);
   const part = all && Object.hasOwn(all, partId) ? all[partId] : null;
   return {
@@ -314,6 +353,7 @@ export function codePartReach(
 ): PartReach {
   if (!texts || !part.partId || def.kind !== 'code' || typeof def.source !== 'string' || sourceHash(def.source) !== texts.sourceHash)
     return NOTHING;
+  if (texts.pickedItem && part.itemId !== texts.pickedItem) return NOTHING;
   const props = new Set<string>();
   const itemFields = new Map<string, Set<string>>();
   for (const written of texts.paths) {

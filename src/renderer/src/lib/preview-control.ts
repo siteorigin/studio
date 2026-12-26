@@ -15,7 +15,16 @@ import { VIEWPORT_PRESETS, presetForWidth } from '@shared/styles';
 import { axesOf } from '@shared/variants';
 import { declaredState, stateValueFits } from '@engine/schema';
 import { api, getState, setState, setViewport, type State } from '../store';
-import { dialogInTheWay, leaveStyledLook, pageOutOfSight, revealSection, selectPage, setMode, setStudioView } from './actions';
+import {
+  dialogInTheWay,
+  heldItemMarker,
+  leaveStyledLook,
+  pageOutOfSight,
+  revealSection,
+  selectPage,
+  setMode,
+  setStudioView
+} from './actions';
 import { VIEWPORT_LIMITS } from './layout';
 import { studioContent, studioStates, studioVariants, type StudioView } from '@shared/studio';
 import { STUDIO_SAMPLES, sampleChanges } from '@shared/studio-samples';
@@ -275,6 +284,7 @@ export function applyPreviewControl(req: Omit<PreviewControlRequest, 'requestId'
       : undefined;
   const page = shown ? { page: { id: shown.id, title: shown.title, route: shown.route } } : {};
   const panel = aiShown(now) ? 'assistant' : shownDockView(now) === 'inspect' ? 'inspector' : undefined;
+  const selectionText = req.report ? heldItemMarker(now.selection) : undefined;
   return {
     now: {
       width: now.viewport,
@@ -284,6 +294,7 @@ export function applyPreviewControl(req: Omit<PreviewControlRequest, 'requestId'
       darkPalette: dark,
       ...page,
       ...(req.report ? { selection: now.selection ?? null } : {}),
+      ...(selectionText ? { selectionText } : {}),
       ...(req.report && panel ? { panel } : {}),
       ...(studio ? { studio } : {})
     },

@@ -11,7 +11,16 @@ import { rebuildRefusal } from '@engine/theme-rebuild';
 import { turnModelTexts } from '@shared/turn-model';
 import type { GraphNode, ProjectState } from '@shared/types';
 import { modelInfo } from './models';
-import { type Authority, asksForNewPage, liveEntry, liveLayout, readCodePart, requestAuthority, selectionGroupProblem } from './scope';
+import {
+  type Authority,
+  asksForNewPage,
+  liveEntry,
+  liveLayout,
+  pickedItemText,
+  readCodePart,
+  requestAuthority,
+  selectionGroupProblem
+} from './scope';
 import { seoArchive } from './seo-view-context';
 import { teacherFor } from './teacher';
 import { designReferenceScale } from './theme-design-reference';
@@ -284,7 +293,17 @@ export async function openAttempt(attempt: RunAttempt): Promise<boolean> {
   attempt.startRevision = session.revision;
   attempt.startDiagnostics = projectDiagnostics(attempt);
   attempt.steps = session.historyInfo();
-  attempt.authority = await withCodePartTexts(session, requestAuthority(userMsg.context, session.state));
+  const limit = requestAuthority(sent, session.state);
+  if (sent?.selectionText !== undefined) {
+    const hit =
+      session.codePartTexts &&
+      (await pickedItemText(session.state, sent.selection, sent.selectionText, session.codePartTexts.bind(session)));
+    if (!hit || limit.kind !== 'selection' || !limit.part || limit.others?.length) {
+      await finish(attempt, 'no-changes', 'Select the words in the list again. Studio could not verify which item you clicked.');
+      return false;
+    }
+    attempt.authority = { ...limit, part: { ...limit.part, itemId: hit.itemId, texts: hit.texts } };
+  } else attempt.authority = await withCodePartTexts(session, limit);
   // Set up from here on in the same tick, so the request is read against the project its authority was read from.
   await setUpAttempt(attempt);
   return prepareLocalScope(attempt);

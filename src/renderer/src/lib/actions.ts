@@ -2134,6 +2134,26 @@ export function heldCodeText(ref: ElementRef | null): { desc: BridgeDesc; code: 
   return { desc: textHit.desc, code };
 }
 
+/** Preserve the inline list marker when the part has only shared styles.
+ * A styleable row already carries its item path. Layers has no pointer hit. */
+export function heldItemMarker(ref: ElementRef | null): string | undefined {
+  if (
+    !ref?.partId ||
+    ref.partId === 'root' ||
+    ref.owner.kind !== 'page' ||
+    ref.instancePath.length !== 1 ||
+    ref.slot !== undefined ||
+    ref.itemPath?.length
+  )
+    return;
+  const hit = heldCodeText(ref);
+  if (!hit?.code.itemId || !hit.code.field || hit.code.rich || hit.code.owner.kind !== 'page' || hit.code.owner.id !== ref.owner.id) return;
+  const state = getState().snapshot?.state;
+  const node = state?.pages[ref.owner.id]?.nodes[hit.code.nodeId];
+  if (!state || node?.kind !== 'instance' || state.components[node.definitionId]?.parts[ref.partId]?.list) return;
+  return hit.desc.bind;
+}
+
 /**
  * Text and button labels can be edited on the canvas when they are the page's own, or a placement's content. A live
  * session's copy editor edits only the words of a page's own text elements there (#1318), and none while editing is

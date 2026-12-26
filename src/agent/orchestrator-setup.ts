@@ -231,7 +231,10 @@ function readModel(attempt: RunAttempt) {
   const { userMsg, earlier, runHost, session, ask, partTexts, gateText, howToAsked, delegation } = attempt;
 
   attempt.selected = selectionTarget(userMsg.context?.selection);
-  if (attempt.selected && partTexts) attempt.selected.texts = partTexts;
+  if (attempt.selected && partTexts) {
+    attempt.selected.texts = partTexts;
+    if (partTexts.pickedItem) attempt.selected.itemId = partTexts.pickedItem;
+  }
   attempt.startDefinition = definitionTarget(attempt.authority);
   attempt.capabilities = adCaps(attempt);
   attempt.nativeMenu = attempt.capabilities.toolSelection === 'compact' && attempt.capabilities.toolCalling === 'native';

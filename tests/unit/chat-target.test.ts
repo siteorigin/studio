@@ -122,6 +122,29 @@ function project() {
 const enabled = { page: true, scope: 'selection' as const };
 
 describe('an edit draft left behind on the canvas', () => {
+  it('keeps a picked list field on its own request and drops it when the scope widens', () => {
+    const { state, home } = project();
+    const nodeId = state.pages[home].rootIds[0];
+    const scope = composerScope(state, {
+      pageId: home,
+      selection: { owner: { kind: 'page', id: home }, nodeId, instancePath: [] },
+      definitionMode: null
+    });
+    const options = { enabled, viewport: 900, selectionText: 'items.price#chair' };
+    const first = chatContextFor(state, scope, options);
+    const second = chatContextFor(state, scope, { ...options, selectionText: 'items.price#lamp' });
+    expect(first.selectionText).toBe('items.price#chair');
+    expect(requestTarget({ context: first })).not.toEqual(requestTarget({ context: second }));
+    for (const choice of ['page', 'site'] as const)
+      expect(chatContextFor(state, scope, { ...options, enabled: { ...enabled, scope: choice } })).not.toHaveProperty('selectionText');
+    expect(withGrant(first, true)).not.toHaveProperty('selectionText');
+    expect(withGrant(first, false)).toEqual(first);
+    expect(chatContextFor(state, { ...scope, additionalSelections: [first.selection!] }, options)).not.toHaveProperty('selectionText');
+    const draft = draftTarget(scope, 'selection', 'Price', first.selectionText);
+    expect(draft.key).not.toBe(draftTarget(scope, 'selection', 'Price', second.selectionText).key);
+    expect(canReturnToDraftTarget(state, draft)).toBe(false);
+  });
+
   it('compares element IDs even when labels match, and only offers a return to that element while it exists', () => {
     const { state, home } = project();
     const page = state.pages[home];

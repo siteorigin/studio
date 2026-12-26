@@ -16,7 +16,7 @@ import {
 import { chatSuggestions, workspaceStarters, type FormDestination } from '@shared/chatSuggestions';
 import { continuesLowerTier, routeFacts } from '@shared/chat-route';
 import { automaticMeter, deviceMeter, estimatedContext, headroomWarning, meterWindow, smallToolsCover } from '../../lib/chatHeadroom';
-import { groupName, liveGroup } from '../../lib/actions';
+import { groupName, heldItemMarker, liveGroup } from '../../lib/actions';
 import { postShown } from '../../lib/posts';
 import { entryNounLower } from '@shared/content';
 import { activeWorkspace } from '../../lib/workspace';
@@ -185,6 +185,7 @@ export function messageTarget(chat: {
   const draftContext = (mentions: ReturnType<typeof messageMentions>) =>
     chatContextFor(st, scope, {
       enabled: ctxOn,
+      selectionText: heldItemMarker(scope.selection),
       viewport,
       assetIds: images,
       textFiles,

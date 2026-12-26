@@ -408,7 +408,7 @@ export class Gateway {
     const editor = await this.studio.editor({ report: true });
     if (opening !== this.studio.opening()) return refused(MOVED);
     const { state } = session;
-    const selected = 'now' in editor ? await selectedNow(state, editor.now.selection) : null;
+    const selected = 'now' in editor ? await selectedNow(state, editor.now.selection, editor.now.selectionText) : null;
     if (opening !== this.studio.opening()) return refused(MOVED);
     if (state !== session.state) return refused('The project changed while reading the selection. Call studio_context again.');
     this.remember();

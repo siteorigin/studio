@@ -385,6 +385,7 @@ const chatContext = shape({
   pageId: str,
   pageTitle: str,
   selection: nullable(obj),
+  selectionText: opt(str),
   selectionLabel: nullable(str),
   additionalSelections: opt(list),
   component: opt(shape({ id: str, name: str })),

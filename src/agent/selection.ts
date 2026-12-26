@@ -1033,7 +1033,8 @@ export function selectionTools(
   const r = resolve(state, target);
   // Both menus can make a paired edit. A compact menu also uses single-field
   // assignments for ordinary copy. Keep the full menu's ordinary properties.
-  const quick = opts.simpleText || opts.quickEdits;
+  const picked = !!target.texts?.pickedItem && !opts.widened;
+  const quick = picked || opts.simpleText || opts.quickEdits;
   const layout = r?.node.kind === 'element' && quick;
   if (!r || (!layout && (r.node.kind === 'element' || !Object.keys(r.properties).length))) return null;
   const tools: ToolDefinition[] = [];
@@ -1046,7 +1047,8 @@ export function selectionTools(
   const manual = (prop: string) => !Object.hasOwn(connected ?? {}, prop);
   const shown = Object.fromEntries(Object.entries(r.properties).filter(([k]) => manual(k) && (!reach || placementWide(k))));
   const fields = quick || reach?.imageAlts?.size ? textFields(r, target, reach) : null;
-  const text = !fields || opts.simpleText ? fields : new Map([...fields].filter(([, f]) => f.image || f.inline || f.block !== undefined));
+  const text =
+    !fields || opts.simpleText || picked ? fields : new Map([...fields].filter(([, f]) => f.image || f.inline || f.block !== undefined));
   if (text?.size) {
     tools.push({
       name: 'set_selected_text',
@@ -1063,6 +1065,9 @@ export function selectionTools(
       }
     });
   }
+  // A price rendered in groups may have an editable text marker and no
+  // style for this item. A part style would change all the prices.
+  if (picked) return tools;
   if (quick && fields?.size) {
     const buttons = buttonFields(r, reach).filter((b) => fields.has(b.text));
     const pages = Object.values(state.pages).filter((page) => !isDraftPage(state, page));

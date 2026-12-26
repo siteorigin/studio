@@ -81,7 +81,6 @@ function targetKey(ctx: ChatContext): string {
   const exact = (r: ChatContext['selection']) => (r ? [r.itemPath ?? [], r.partId ?? null] : null);
   return JSON.stringify([
     requestTarget({ context: ctx }),
-    exact(ctx.selection),
     (ctx.additionalSelections ?? []).map(exact),
     ctx.template?.entryId ?? null,
     ...task

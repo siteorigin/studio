@@ -78,6 +78,8 @@ export type PreviewControlResult =
         page?: { id: string; title: string; route: string };
         /** The element selected, or null, once a request asks (`report`). */
         selection?: ElementRef | null;
+        /** The inline list field clicked inside a part with shared styles. */
+        selectionText?: string;
         /** Which of the two selection panels is showing, when asked to report the canvas. */
         panel?: RevealPanel;
         /** Component Studio's bar, while it is open: the content shown (a sample, or a placement's own), each axis's option and each UI state's value. */

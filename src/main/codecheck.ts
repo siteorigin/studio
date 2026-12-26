@@ -2338,6 +2338,8 @@ const RUNTIME_UTIL = /^(?:\.\.|#lib\/siteorigin)\/runtime\/util\.js$/;
 /** What a part's code shows of its text (codePartTexts): the marked paths, and the properties whose presence also decides what shows outside it. */
 export interface CodePartText {
   paths: string[];
+  /** Grouped list fields a pointer can identify exactly. Never part-wide permissions. */
+  itemMarkers?: string[];
   /** Pictures passed directly to the runtime inside this part. Only their alternative text may change. */
   imageAlts?: string[];
   /** Properties a change may not empty or fill: their presence affects markup outside the part. */
@@ -2958,6 +2960,7 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
     const paths = new Set<string>();
     const outside = new Set<string>();
     const keep = new Set<string>();
+    const clicked = new Set<string>();
     for (const m of markers) {
       const nested = m.field !== undefined && m.around.filter((a) => a.type === 'EachBlock').length > 1;
       // A field's marker names the item of the {#each} it is in, by that item's ID: any other item is shown elsewhere.
@@ -2971,6 +2974,34 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
           : null;
       const ownItem =
         m.field === undefined || (item !== null && item.list === m.prop && (item.each.context as Node)?.type === 'Identifier');
+      // A grouped list iterates group.items, so the part alone still grants
+      // no field. A direct click also identifies a particular inline marker.
+      // Record only keyed rows printing that very row's unmodified field.
+      if (item && m.field && nested && inside(part, m.around)) {
+        const row = item.each.context as Node;
+        const list = item.each.expression as Node;
+        const key = item.each.key as Node | undefined;
+        const host = m.around.at(-1);
+        const children = ((host?.fragment as Node | undefined)?.nodes as Node[] | undefined)?.filter(
+          (n) => n.type !== 'Text' || String(n.data).trim()
+        );
+        const printed = children?.length === 1 && children[0].type === 'ExpressionTag' ? (children[0].expression as Node) : null;
+        const readsField = (n: Node | null | undefined, field: string) =>
+          n?.type === 'MemberExpression' &&
+          !n.computed &&
+          (n.object as Node)?.type === 'Identifier' &&
+          (n.object as Node).name === row.name &&
+          (n.property as Node)?.name === field;
+        if (
+          row.type === 'Identifier' &&
+          list.type === 'MemberExpression' &&
+          !list.computed &&
+          (list.property as Node)?.name === m.prop &&
+          readsField(key, 'id') &&
+          readsField(printed, m.field)
+        )
+          clicked.add(m.path);
+      }
       if (nested || !ownItem || !inside(part, m.around)) outside.add(m.path);
       else paths.add(m.path);
     }
@@ -3032,6 +3063,7 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
     for (const r of reads) if (!r.presence && !inside(part, r.around)) images.delete(r.prop);
     out[part] = {
       paths: shown,
+      ...(clicked.size ? { itemMarkers: [...clicked].sort() } : {}),
       keep: [...keep].filter((p) => shown.includes(p)).sort(),
       perItem: [...perItem].sort(),
       ...(images.size ? { imageAlts: [...images].sort() } : {})
