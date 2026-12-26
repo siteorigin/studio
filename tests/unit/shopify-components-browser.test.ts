@@ -323,6 +323,12 @@ describe.skipIf(!browserInstalled)('the shop components in a browser', () => {
     await page.route('**/*', async (route) => {
       const request = route.request();
       const url = new URL(request.url());
+      if (url.origin === ORIGIN && url.pathname === '/bridge.js') return route.fulfill({ contentType: 'text/javascript', body: bridge });
+      if (url.origin === ORIGIN && url.pathname === '/host')
+        return route.fulfill({
+          contentType: 'text/html',
+          body: '<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0"><iframe name="so-test" src="/site" style="width:360px;height:740px;border:0"></iframe></body>'
+        });
       if (url.origin === ORIGIN)
         return url.pathname === '/app.js'
           ? route.fulfill({ contentType: 'text/javascript', body: opts.script ?? website })
@@ -853,31 +859,79 @@ describe.skipIf(!browserInstalled)('the shop components in a browser', () => {
       }
     });
 
-    it('works as it does on the website in the editor’s preview, and leaves a swipe there to Edit', async () => {
-      for (const kind of ['details', 'gallery']) {
+    for (const kind of ['details', 'gallery']) {
+      it(`opens, moves between photos and closes on the exported website, in ${kind}`, async () => {
+        const { page, errors } = await gallery({ kind, context: PHONE });
+        try {
+          await opener(page).tap();
+          await opened(page);
+          await button(page, 'Next image').tap();
+          expect(await full(page)).toBe('charcoal');
+          await button(page, 'Close').tap();
+          await expect.poll(() => viewer(page).count()).toBe(0);
+          expect(await shown(page)).toBe('charcoal');
+          expect(errors).toEqual([]);
+        } finally {
+          await page.close();
+        }
+      });
+
+      it(`does the same in the editor's preview frame, and leaves its photos alone in Edit, in ${kind}`, async () => {
         const { page, errors } = await open(kind, { product: BINDING }, () => ({ data: { product: product() } }), {
           pictures: true,
           html: HTML(),
           script: editorWithStore,
           context: PHONE
         });
+        // The same page in a frame, beside the real bridge, as the editor's canvas has it.
+        await page.goto(`${ORIGIN}/host`);
+        await expect.poll(() => page.frame({ name: 'so-test' })?.url()).toBe(`${ORIGIN}/site`);
+        const frame = page.frame({ name: 'so-test' })!;
+        await frame.waitForLoadState();
+        const mode = async (to: 'edit' | 'preview') => {
+          await page.evaluate(
+            `document.querySelector('iframe').contentWindow.postMessage(${JSON.stringify({ protocolVersion: 1, sessionId: 'so-test', type: 'mode', payload: { mode: to } })}, '*')`
+          );
+          await frame.waitForSelector(`html[data-so-bridge="${to}"]`, { state: 'attached' });
+        };
+        const photo = () => frame.locator('.shop-gallery__image').getAttribute('alt');
+        const press = frame.getByRole('button', { name: /View full image$/ });
+        const dialog = frame.locator('dialog.shop-viewer');
         try {
-          await opener(page).tap();
-          await opened(page);
-          await button(page, 'Next image').tap();
-          await button(page, 'Close').tap();
-          await expect.poll(() => viewer(page).count()).toBe(0);
-          expect(await shown(page)).toBe('charcoal');
-          // As the bridge takes every press in Edit.
-          await page.evaluate(`document.addEventListener('pointerdown', (e) => e.preventDefault(), true)`);
+          await frame.addScriptTag({ url: '/app.js', type: 'module' });
+          await frame.waitForFunction('typeof window.show === "function"');
+          await frame.evaluate(`window.show(${JSON.stringify(kind)}, ${JSON.stringify({ product: BINDING })})`);
+          await frame.addScriptTag({ url: '/bridge.js', type: 'module' });
+          await frame.waitForFunction('window.__siteoriginBridge === true');
+          await mode('preview');
+          await press.tap();
+          await dialog.getByRole('button', { name: 'Next image' }).tap();
+          expect(await frame.locator('.shop-viewer__image').getAttribute('alt')).toBe('charcoal');
+          await page.keyboard.press('Escape');
+          await expect.poll(() => dialog.count()).toBe(0);
+          expect(await photo()).toBe('charcoal');
+          // Left open, it goes as the editor turns to Edit, where nothing opens it and a swipe or key changes no photo.
+          await press.tap();
+          await dialog.waitFor();
+          await mode('edit');
+          await expect.poll(() => dialog.count()).toBe(0);
+          await press.tap();
           await touch(page, [[280, 200]], [[80, 205]]);
-          expect(await shown(page)).toBe('charcoal');
+          await frame.locator('.shop-gallery__thumbnail').first().focus();
+          await page.keyboard.press('ArrowRight');
+          expect([await dialog.count(), await photo()]).toEqual([0, 'charcoal']);
+          // The same swipe and a press work again in Preview.
+          await mode('preview');
+          await touch(page, [[280, 200]], [[80, 205]]);
+          await expect.poll(photo).toBe('sole');
+          await press.tap();
+          await dialog.waitFor();
           expect(errors).toEqual([]);
         } finally {
           await page.close();
         }
-      }
-    });
+      });
+    }
 
     it('runs the other way right to left', async () => {
       const { page } = await gallery({ dir: 'rtl', context: PHONE });
