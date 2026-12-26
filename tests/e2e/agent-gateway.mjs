@@ -88,6 +88,19 @@ async function localDraft(projectId, target) {
     const detail = await ok('studio_look', { proposal, pageId: target.owner.id, widths: [390], target: heading.target, measure: false });
     assert.deepEqual(detail.body.views[0].picture.bounds, heading.area);
     await ok('studio_finish', { proposal, proposalVersion, action: 'discard' });
+    assert.equal(localAssistant.batch, 'draft_site_copy');
+    const change = {
+      operation: localAssistant.batch,
+      input: { task: 'search_descriptions', replaceExisting: true, pages: [target.owner.id] }
+    };
+    const { body: batch } = await ok('studio_edit', { projectId, revision: before.revision, changes: [change] });
+    assert.equal(batch.status, 'proposed');
+    assert.equal(batch.saved, false);
+    assert.equal(batch.review.requests, 1);
+    assert.equal(batch.review.drafts[0].pageId, target.owner.id);
+    assert.equal(batch.review.drafts[0].text, text);
+    assert.ok(batch.review.drafts[0].sourceQuote.includes('The author’s words'));
+    await ok('studio_finish', { proposal: batch.proposal, proposalVersion: batch.proposalVersion, action: 'discard' });
   } finally {
     await app.evaluate(() => globalThis.releaseTestStudent());
   }

@@ -1,0 +1,328 @@
+/** An agent names the work once. Studio finds each source and owns every address and operation.
+ * Only short pieces of text come back from the writer. The normal edit pipeline previews them together. */
+import { z } from 'zod';
+import { draftText, rewritePrompt, sameFigures, searchOpening, sourceEvidence, summaryPrompt } from '@agent/copy-draft';
+import { publishedState } from '@engine/published-state';
+import { getTree } from '@engine/tree';
+import { entryText, pageText } from '@generator/search';
+import { isSyncedCollection, siteEntries } from '@shared/collections';
+import { previewPage } from '@shared/inspect-target';
+import { placementItems, repeatedPartList } from '@shared/item-styles';
+import { collectionLanguage, pageLanguage } from '@shared/languages';
+import { collectionProtected, pageProtected } from '@shared/route-protection';
+import { siteNameIn } from '@shared/site-text';
+import { passwordProtected } from '@shared/site-visibility';
+import type { ProjectState } from '@shared/types';
+import { clipText } from '@shared/visitor-text';
+import { selectionOf } from './agent-tools';
+import { localModel, localSession } from './local-assistant';
+import { TARGET } from './surface';
+import { textAt } from './targets';
+import type { CallContext } from './work';
+
+const max = 12;
+const size = z.number().int().min(1).max(max);
+const instruction = z.string().trim().min(1).max(500);
+const field = z.string().trim().min(1).max(200);
+const pagination = {
+  offset: z.number().int().nonnegative().optional().describe('Continue at nextOffset.'),
+  limit: size.optional().describe('How many items to consider in order, by default six.')
+};
+const common = {
+  model: localModel,
+  maxCharacters: z
+    .number()
+    .int()
+    .min(10)
+    .max(320)
+    .optional()
+    .describe('A hard limit for each draft. Defaults to 160 for search, 220 for excerpts and 300 for rewrites.')
+};
+const schema = z.discriminatedUnion('task', [
+  z
+    .object({
+      task: z.enum(['search_descriptions', 'excerpts']),
+      pages: z
+        .array(z.string().trim().min(1))
+        .min(1)
+        .max(max)
+        .optional()
+        .describe('Published page or entry IDs or routes. Excerpts take entries. Omit to work in site order.'),
+      collectionId: z.string().min(1).optional().describe('Limit to entries in one collection. Use instead of pages.'),
+      ...pagination,
+      replaceExisting: z.boolean().default(false).describe('Include fields that already have their own text.'),
+      instruction: instruction.optional(),
+      ...common
+    })
+    .strict(),
+  z
+    .object({
+      task: z.literal('rewrite'),
+      fields: z
+        .array(z.object({ target: TARGET, field }).strict())
+        .min(1)
+        .max(max)
+        .describe('The exact set_text targets and plain text fields, one per item.'),
+      instruction,
+      ...common
+    })
+    .strict(),
+  z
+    .object({
+      task: z.literal('rewrite_list'),
+      target: TARGET.describe('One repeated part of a placement, with partId and without itemId.'),
+      field: field.describe('A plain text field of each item, such as plans.name. See inspect_element.'),
+      instruction,
+      ...pagination,
+      ...common
+    })
+    .strict()
+]);
+
+export const copyDrafts = {
+  id: 'draft_site_copy',
+  title: 'Draft a batch of site copy with Studio One',
+  summary:
+    'Use the active local model to draft search descriptions, post excerpts or rewrites of named fields or a repeated list. Pass this change alone. Review the preview before saving with studio_finish.',
+  detail:
+    'Check can.localAssistant in studio_context. No tools, downloads or online fallback. Keeps existing descriptions and excerpts unless replaceExisting is true. Review each draft against its sourceQuote, verbatim match or previous wording. Check facts and language. Correct individual changes with studio_edit on the proposal.',
+  local: true,
+  kind: 'draft',
+  effect: 'edit',
+  area: 'content',
+  keywords: [
+    'local',
+    '2b',
+    'offline',
+    'batch',
+    'bulk',
+    'delegate',
+    'assistant',
+    'seo',
+    'summarize',
+    'summaries',
+    'metadata',
+    'blog',
+    'rewrite',
+    'shorten',
+    'cards',
+    'faq',
+    'descriptions',
+    'excerpts'
+  ],
+  related: ['ask_local_assistant', 'audit_seo', 'update_page_seo', 'upsert_collection_entry', 'set_text'],
+  schema
+} as const;
+
+type Request = z.infer<typeof schema>;
+type Rewrite = Extract<Request, { task: 'rewrite' | 'rewrite_list' }>;
+type Change = { operation: 'page.update' | 'entry.update' | 'set_text'; input: Record<string, unknown> };
+interface Item {
+  source: string;
+  address: { itemId?: string } | { route: string; pageId: string } | { route: string; collectionId: string; entryId: string };
+  prompt: { language: string; task: 'search_descriptions' | 'excerpts' } | { field: string; instruction: string };
+  before?: string;
+  skip?: string;
+  change: (text: string) => Change;
+}
+
+type Plan = { items: Item[]; nextOffset?: number };
+function slice<T>(all: T[], { offset = 0, limit = 6 }: { offset?: number; limit?: number }) {
+  return { selected: all.slice(offset, offset + limit), ...(offset + limit < all.length ? { nextOffset: offset + limit } : {}) };
+}
+
+/** Expand the placement's own item IDs, never a feed, a binding or every copy of a component. */
+function listFields(state: ProjectState, input: Extract<Rewrite, { task: 'rewrite_list' }>) {
+  const target = selectionOf(input.target);
+  if (typeof target === 'string') return target;
+  if (!target.partId || target.itemId) return 'Choose one repeated partId and omit itemId.';
+  let node;
+  try {
+    node = getTree(state, target.owner).nodes[target.nodeId];
+  } catch {
+    return 'The owner is no longer here. Check inspect_element.';
+  }
+  const def = node?.kind === 'instance' && state.components[node.definitionId];
+  const list = def && repeatedPartList(def, target.partId);
+  if (!list || !def || node.kind !== 'instance' || Object.hasOwn(node.listSources ?? {}, list) || !input.field.startsWith(list + '.'))
+    return 'Choose a repeated part with its own editable list field. Check inspect_element.';
+  const { selected, nextOffset } = slice(placementItems(def, node, list), input);
+  return { fields: selected.map(({ id }) => ({ target: { ...input.target, itemId: id }, field: input.field })), nextOffset };
+}
+
+async function rewrites(state: ProjectState, input: Rewrite): Promise<Plan | string> {
+  const plan = input.task === 'rewrite' ? { fields: input.fields, nextOffset: undefined } : listFields(state, input);
+  if (typeof plan === 'string') return plan;
+  const items: Item[] = [];
+  const seen = new Set<string>();
+  for (const { target: at, field } of plan.fields) {
+    const target = selectionOf(at);
+    if (typeof target === 'string') return target;
+    if (target.itemId && !target.partId) return 'Give the repeated partId with the itemId.';
+    const current = await textAt(state, target);
+    if (typeof current === 'string') return current;
+    if (!Object.hasOwn(current, field))
+      return 'There is no editable ' + field + ' on item ' + (items.length + 1) + '. Check inspect_element.';
+    const id = JSON.stringify([target.owner.kind, target.owner.id, target.nodeId, target.itemId, field]);
+    if (seen.has(id)) return 'Give each field only once.';
+    seen.add(id);
+    const source = current[field];
+    items.push({
+      address: target.itemId ? { itemId: target.itemId } : {},
+      source,
+      prompt: { field, instruction: input.instruction },
+      before: source,
+      change: (text) => ({ operation: 'set_text', input: { target, field, text } })
+    });
+  }
+  return { items, nextOffset: plan.nextOffset };
+}
+
+function documents(state: ProjectState, input: Exclude<Request, Rewrite>): Plan | string {
+  const items: Item[] = [];
+  const seen = new Set<string>();
+  const { pages, collectionId } = input;
+  if (pages && (collectionId || input.offset !== undefined || input.limit !== undefined))
+    return 'Choose pages or a window of the site or collection.';
+  const site = publishedState(state);
+  if (passwordProtected(site.site)) return 'This site is password protected. Choose specific text fields to rewrite.';
+  if (collectionId && !Object.hasOwn(site.collections, collectionId)) return 'Unknown collection. Check studio_context.';
+  const excerpts = input.task === 'excerpts';
+  const ids = pages ?? [
+    ...(!excerpts && !collectionId ? site.site.pageOrder : []),
+    ...siteEntries(site)
+      .filter((e) => !collectionId || collectionId === e.collection.settings.id)
+      .map((e) => e.entry.id)
+  ];
+  const { selected, nextOffset } = pages ? { selected: pages, nextOffset: undefined } : slice(ids, input);
+  for (const ref of selected) {
+    const at = previewPage(site, ref);
+    if (!at || at.kind === 'archive' || (excerpts && at.kind !== 'entry'))
+      return 'Choose a published ' + (excerpts ? 'entry' : 'page or entry') + ' for item ' + (items.length + 1) + '.';
+    const { id, route, title } = at;
+    if (seen.has(id)) return 'Give each document only once.';
+    seen.add(id);
+    const words = (language: string, body: string) => {
+      if (!body.trim()) return '';
+      // Page titles can be navigation labels. Prefer the visitor's actual opening for a search description.
+      const content = excerpts ? [title, body] : [searchOpening(body)];
+      return [siteNameIn(site.site, language), ...content].join('\n');
+    };
+    if (at.kind === 'page') {
+      const page = site.pages[id];
+      const language = pageLanguage(site.site, page);
+      const skip = pageProtected(site, page) ? 'protected' : undefined;
+      items.push({
+        address: { route: clipText(route, 160), pageId: id },
+        prompt: { language, task: input.task },
+        skip,
+        before: page.seo?.description,
+        source: skip ? '' : words(language, pageText(site, page)),
+        change: (description) => ({ operation: 'page.update', input: { pageId: id, description } })
+      });
+    } else {
+      const { collectionId } = at;
+      const collection = site.collections[collectionId];
+      const entry = collection.entries[id];
+      const language = collectionLanguage(site, collection.settings);
+      const skip = collectionProtected(collection.settings)
+        ? 'protected'
+        : isSyncedCollection(collection.settings)
+          ? 'synced collection'
+          : undefined;
+      items.push({
+        address: { route: clipText(route, 160), collectionId, entryId: id },
+        prompt: { language, task: input.task },
+        skip,
+        before: excerpts ? entry.excerpt : entry.seo?.description,
+        source: skip ? '' : words(language, (!excerpts && entry.excerpt?.trim()) || entryText(site, collection, entry)),
+        change: (text) => ({
+          operation: 'entry.update',
+          input: { collectionId, entryId: id, [excerpts ? 'excerpt' : 'description']: text }
+        })
+      });
+    }
+  }
+  return { items, nextOffset };
+}
+
+/** Build the edits in memory. The model never chooses where they go or what happens to them. */
+export async function prepareCopy(state: ProjectState, input: Request, ctx: CallContext, current: () => boolean) {
+  const device = localSession(ctx, input.model);
+  if (typeof device === 'string') return device;
+  const rewriting = input.task === 'rewrite' || input.task === 'rewrite_list';
+  const plan = rewriting ? await rewrites(state, input) : documents(state, input);
+  if (typeof plan === 'string') return plan;
+  const { task, instruction } = input;
+  const limit = input.maxCharacters ?? (task === 'search_descriptions' ? 160 : task === 'excerpts' ? 220 : 300);
+  const changes: Change[] = [];
+  const drafts: Array<{ item: number; route?: string; text: string; shortenedSource?: true }> = [];
+  const skipped: Array<{ item: number; route?: string; reason: string }> = [];
+  const used = new Set<string>();
+  let requests = 0;
+  for (const [index, item] of plan.items.entries()) {
+    ctx.signal.throwIfAborted();
+    if (!current()) return 'The project changed during drafting. Read studio_context again.';
+    const where = { item: index + 1, ...item.address };
+    const skip = (reason: string) => {
+      skipped.push({ ...where, reason });
+    };
+    if (item.skip) {
+      skip(item.skip);
+      continue;
+    }
+    if (!rewriting && !input.replaceExisting && item.before?.trim()) {
+      skip('already written');
+      continue;
+    }
+    if (!item.source.trim() || (rewriting && item.source.length > 3000)) {
+      skip(item.source.trim() ? 'choose a shorter field' : 'no source text');
+      continue;
+    }
+    const source = clipText(item.source, 3000);
+    const { system, prompt } =
+      'field' in item.prompt
+        ? rewritePrompt(item.prompt.field, source, item.prompt.instruction)
+        : summaryPrompt(item.prompt.task, source, item.prompt.language, instruction, limit);
+    requests++;
+    const result = await device.answer(system, prompt);
+    if ('error' in result) return result.error;
+    const text = draftText(result.reply);
+    if (!text || /[\r\n]|<\/?[a-z][^>]*>/i.test(text)) {
+      skip('expected one plain text answer');
+      continue;
+    }
+    if (text.length > limit) {
+      skip('over the character limit');
+      continue;
+    }
+    if (text === item.before?.trim()) {
+      skip('unchanged');
+      continue;
+    }
+    if (!rewriting && used.has(text.toLowerCase())) {
+      skip('duplicate suggestion');
+      continue;
+    }
+    if (!sameFigures(source, text, rewriting)) {
+      skip('check the numbers');
+      continue;
+    }
+    used.add(text.toLowerCase());
+    const evidence = rewriting
+      ? { before: clipText(source, 190), ...(source.length > 190 ? { shortenedBefore: true } : {}) }
+      : sourceEvidence(source, text);
+    drafts.push({ ...where, text, ...evidence, ...(item.source.length > source.length ? { shortenedSource: true as const } : {}) });
+    changes.push(item.change(text));
+  }
+  if (!current()) return 'The project changed during drafting. Read studio_context again.';
+  const review = {
+    task,
+    model: device.model,
+    requests,
+    drafts,
+    skipped,
+    ...(plan.nextOffset !== undefined ? { nextOffset: plan.nextOffset } : {})
+  };
+  return { changes, review };
+}

@@ -149,7 +149,10 @@ export const SURFACE = {
           .min(1)
           .max(60),
         label: z.string().max(120).optional().describe('What the user reads in History, such as "Fix the heading’s typo".'),
-        mode: z.enum(['apply', 'preview']).optional().describe('Left out: apply, or preview when proposal is given.'),
+        mode: z
+          .enum(['apply', 'preview'])
+          .optional()
+          .describe('Defaults to apply, or preview with a proposal. draft_site_copy always needs preview.'),
         projectId: projectId.optional(),
         proposal,
         proposalVersion: proposalVersion.optional(),
@@ -196,11 +199,12 @@ export type SurfaceTool = keyof typeof SURFACE;
 export const INSTRUCTIONS = `SiteOrigin Studio is a desktop website editor. You are connected to the project its user has open, and they can edit it while you work.
 
 1. studio_context says what is open, selected and allowed.
-2. studio_find finds an operation from ordinary words; studio_describe gives its input.
+2. Use ordinary words with studio_find. studio_describe gives an operation’s input.
 3. studio_read inspects the target. Change things by the IDs it returns.
 4. studio_edit makes the change, as one Undo step. Put everything one request needs in one call.
-5. studio_look shows how it renders. Applied, checked, seen and published are different claims: only make the ones the results support.
+5. studio_look shows how it renders. Only claim an edit was applied, checked, seen or published if the result supports it.
 
+- If can.localAssistant.ready, draft_site_copy previews a batch of local rewrites, search snippets or excerpts. Check its facts.
 - To let the user decide first, use mode "preview", then studio_look with compare, then studio_finish once they say so.
 - The header, footer, components and site styles are shared. An edit reports every page it affects: tell the user before applying one that reaches further than they asked. onlyPages makes Studio enforce the limit.
 - Pass projectId and revision from studio_context to studio_edit, and projectId to studio_act for project actions. On a conflict, read that part again and decide afresh; never resend blindly.
