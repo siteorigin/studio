@@ -1,5 +1,6 @@
 /** Text in, words out. Site addresses, permissions, model selection and edit operations stay with the caller. */
 import { z } from 'zod';
+import { CURRENCY_CODES } from '@shared/page-structured-data';
 import { clipText } from '@shared/visitor-text';
 
 export const maxDraftSource = 3000;
@@ -153,15 +154,48 @@ export function singleLine(text: string) {
   return !/[\r\n\u2028\u2029]|<\/?[a-z][^>]*>/i.test(text);
 }
 
-const figures = (text: string): string[] => text.match(/(?:\p{Sc}|\b[A-Z]{1,3})?\p{Nd}+(?:[.,:]\p{Nd}+)*(?:%|\p{Sc})?/gu) ?? [];
-const ranges = (text: string): string[] => text.match(/\p{Nd}+(?:[.,]\p{Nd}+)*\s*(?:[–—-]|to)\s*(?:\p{Sc}|[A-Z]{1,3})?\p{Nd}+/gu) ?? [];
+// Keep a price, time or measurement together even across a non-breaking space. A line break starts new content.
+const currency = CURRENCY_CODES.join('|');
+const prefix = String.raw`(?:\p{Sc}|\b(?:${currency}|R)|\b[A-Z]{1,3}(?=\p{Nd}))`;
+const amount = String.raw`\p{Nd}+(?:[.,:٫٬]\p{Nd}+|[\p{Zs}’']\p{Nd}{3}(?!\p{Nd}))*`;
+const unit = String.raw`(?:°[CF]|kg|mg|g|lbs?|oz|ml|mL|km|cm|mm|m|mi|miles?|mph|hours?|hrs?|minutes?|mins?|seconds?|secs?)\b`;
+const clock = String.raw`[aApP]\.?[mM]\b\.?`;
+const suffix = String.raw`(?:[%٪‰]|${unit}|${clock}|(?:\p{Sc}|(?:${currency})\b)(?!\p{Zs}*\p{Nd}))`;
+const quantity = new RegExp(String.raw`(?:${prefix}\p{Zs}*)?${amount}(?:\p{Zs}*${suffix})?`, 'gu');
+
+function figures(text: string) {
+  const values: string[] = [];
+  const ranges: string[] = [];
+  let end = 0;
+  for (const match of text.matchAll(quantity)) {
+    let gap = text.slice(end, match.index).trim();
+    let value = match[0].replace(/[\p{Zs}’']/gu, '').replace(/[ap]\.?m\.?$/i, (m) => m.toLowerCase().replaceAll('.', ''));
+    // A dash between figures joins them. A leading minus belongs to the value.
+    if (!values.length || !/^[–—-]$/.test(gap)) {
+      const sign = gap.match(/[−–+-]$/u)?.[0];
+      if (sign) {
+        value = (sign === '+' ? '+' : '-') + value;
+        gap = gap.slice(0, -1).trimEnd();
+      }
+    }
+    if (values.length && /^(?:[–—-]|to)$/i.test(gap)) ranges.push(values.at(-1) + ' to ' + value);
+    values.push(value);
+    end = match.index + match[0].length;
+  }
+  return { values, ranges };
+}
 
 /** A summary can leave numbers out. A rewrite must keep them. Separate starting prices are not a price range. */
 export function sameFigures(source: string, text: string, rewrite: boolean) {
   const facts = figures(source);
   const proposed = figures(text);
-  if (rewrite && facts.join(' ') !== proposed.join(' ')) return false;
-  if (proposed.some((n) => !facts.includes(n))) return false;
-  const given = ranges(source);
-  return ranges(text).every((range) => given.includes(range));
+  if (rewrite) return facts.values.join(' ') === proposed.values.join(' ') && facts.ranges.join(' ') === proposed.ranges.join(' ');
+  for (const key of ['values', 'ranges'] as const) {
+    for (const item of proposed[key]) {
+      const index = facts[key].indexOf(item);
+      if (index < 0) return false;
+      facts[key].splice(index, 1);
+    }
+  }
+  return true;
 }

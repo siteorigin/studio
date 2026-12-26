@@ -67,6 +67,34 @@ it('selects complete opening sentences and bounds unbroken Unicode text', () => 
   expect(searchOpening(long)).toBe('火'.repeat(599));
 });
 
+it.each([
+  ['Starts at 8 am', 'Starts at 8 pm'],
+  ['Open until 7:30 p.m.', 'Open until 7:30'],
+  ['Tickets cost € 55', 'Tickets cost £ 55'],
+  ['Tickets cost R 800', 'Tickets cost USD 800'],
+  ['Deposit of 2\u202f400 EUR', 'Deposit of 2\u202f400 USD'],
+  ['Adults pay R 150, children pay R 75', 'Adults and children pay R 150 each, R 150 total'],
+  ['Store at −10°C', 'Store at 10°C'],
+  ['Bake at 220 °C', 'Bake at 220 °F'],
+  ['Weighs 5 kg', 'Weighs 5 g'],
+  ['Walk 7 km', 'Walk 7 miles'],
+  ['Save 15 %', 'Save 15'],
+  ['Bake for 25 minutes', 'Bake for 25 hours'],
+  ['Starts at 8:30 am. Ends at 3:30 pm.', '8:30 am to 3:30 pm']
+])('keeps the meaning of the figures in “%s”', (source, changed) => {
+  expect(sameFigures(source, changed, false)).toBe(false);
+  expect(sameFigures(source, changed, true)).toBe(false);
+});
+
+it('keeps ranges in rewrites, allows omissions in summaries and recognizes common presentation changes', () => {
+  expect(sameFigures('R600–R800', 'R600 and R800', true)).toBe(false);
+  expect(sameFigures('8 am – 10 am', '8 a.m. to 10 AM', true)).toBe(true);
+  expect(sameFigures('R600–R800', 'From R 600', false)).toBe(true);
+  expect(sameFigures('R 1\u00a0200 per class at 9 am', '9 am class for R1200', false)).toBe(true);
+  expect(sameFigures('−10°C to –5 °C', '−10°C to –5 °C', true)).toBe(true);
+  expect(sameFigures('Monday to Friday, 9:00 am–5:30 pm.', 'Weekdays 9:00am–5:30pm.', true)).toBe(true);
+});
+
 it('compares against the source itself and quotes an exact bounded passage near the suggested words', () => {
   const last = 'On Sunday we moved the serving pieces one level up.';
   const source = 'Some dishes came out of the draining rack. '.repeat(12) + last;
