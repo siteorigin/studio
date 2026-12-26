@@ -210,6 +210,27 @@ async function publication(projectId) {
     (await ok('studio_finish', { proposal: draft.proposal, proposalVersion: draft.proposalVersion, action: 'discard' })).body.status,
     'discarded'
   );
+  step('quote the only literal match in one call and keep the saved article intact');
+  const quote = (
+    await ok('studio_edit', {
+      projectId,
+      revision: matches.revision,
+      changes: [{ operation: 'draft_site_copy', input: { ...request, onlyMatch: true } }]
+    })
+  ).body;
+  assert.equal(quote.status, 'proposed');
+  assert.equal(quote.review.requests, 0);
+  assert.equal(quote.review.onlyMatch, true);
+  assert.deepEqual(
+    quote.review.drafts.map((d) => d.text),
+    ['Enter through the garden.']
+  );
+  assert.equal((await read(quote.proposal)).excerpt, 'Enter through the garden.');
+  assert.equal((await read()).excerpt, original.excerpt);
+  assert.equal(
+    (await ok('studio_finish', { proposal: quote.proposal, proposalVersion: quote.proposalVersion, action: 'discard' })).body.status,
+    'discarded'
+  );
   const revised = (
     await ok('studio_edit', {
       projectId,

@@ -939,7 +939,7 @@ describe('preparing guidance on the open project', () => {
     expect(made.body.status).toBe('applied');
     const before = r.session.state;
     const { projectId, revision } = (await a.call('studio_context')).body;
-    const reply = (contains?: string) =>
+    const reply = (contains?: string, onlyMatch?: boolean) =>
       Response.json({
         status: 'guide',
         goal: 'Choose a sentence',
@@ -948,7 +948,7 @@ describe('preparing guidance on the open project', () => {
           {
             tool: 'studio_read',
             operation: 'inspect_copy_batch',
-            input: { request: { task: 'excerpts', collectionId: target.collectionId, verbatim: true, contains } }
+            input: { request: { task: 'excerpts', collectionId: target.collectionId, verbatim: true, contains, onlyMatch } }
           }
         ]
       });
@@ -973,6 +973,29 @@ describe('preparing guidance on the open project', () => {
     });
     fetch.mockImplementationOnce(async () => reply('water'));
     expect((await ask()).body.status).toBe('unavailable');
+    fetch.mockImplementationOnce(async () => reply(undefined, true));
+    expect((await ask()).body.status).toBe('unavailable');
+    const exact = (extra = {}) =>
+      a.call('studio_runbook', {
+        task,
+        local: true,
+        prepare: { projectId, revision, values: { contains: 'stone bridge', onlyMatch: true, ...extra } }
+      });
+    for (const extra of [{ contains: undefined }, { instruction: 'Choose the location' }, { replacements: [{ item: 1, sentence: 1 }] }])
+      expect((await exact(extra)).body.status).toBe('unavailable');
+    const ready = await exact();
+    expect(ready.body).toMatchObject({
+      status: 'ready',
+      saved: false,
+      helper: { mode: 'direct', reason: expect.stringContaining('literal') },
+      batch: { eligible: 1 },
+      preview: { mode: 'preview', changes: [{ operation: 'draft_site_copy', input: { contains: 'stone bridge', onlyMatch: true } }] }
+    });
+    expect(JSON.stringify(ready.body)).not.toContain(sentence);
+    expect((await a.call('studio_edit', ready.body.preview as Record<string, unknown>)).body).toMatchObject({
+      status: 'proposed',
+      review: { requests: 0, drafts: [{ text: sentence, verbatim: true }] }
+    });
     for (const [, init] of fetch.mock.calls) expect(JSON.parse(String(init.body))).toEqual({ task, local: false });
     expect(r.session.state).toBe(before);
   });

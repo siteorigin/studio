@@ -1256,3 +1256,80 @@ it('never reuses item numbers after a normal edit or after a change to the saved
   await r.call('studio_edit', { changes: ordinary });
   expect((await r.call('studio_edit', { proposal: other.body.proposal, proposalVersion: 1, changes: fix })).isError).toBe(true);
 });
+
+it('can quote a single literal match with no device, rejects ambiguity and keeps the same source guard as model drafts', async () => {
+  const { r, attach, inputs } = await connected();
+  const collectionId = 'launches';
+  const sentence = 'The meeting point is the north gate.';
+  const contents = [
+    'Take the river path. '.repeat(180) + sentence,
+    'The meeting point is the west gate. Another meeting point is by the bridge.',
+    'Which meeting point should I use? The meeting point is the garden gate.',
+    'The meeting point is on Main Road. ' + 'Follow the canal. '.repeat(3400),
+    'Ask Harriet before joining.',
+    'The meeting point is the front desk.'
+  ];
+  const pages = contents.map((_, i) => 'en_run' + i);
+  const made = await r.call('studio_edit', {
+    changes: [
+      { operation: 'collection.create', input: { collectionId, name: 'Trips', kind: 'editorial' } },
+      ...contents.map((body, i) => ({
+        operation: 'entry.create',
+        input: {
+          collectionId,
+          entryId: pages[i],
+          slug: 'trip' + i,
+          draft: false,
+          title: 'Trip ' + i,
+          body,
+          ...(i === 5 ? { excerpt: 'Our original excerpt.' } : {})
+        }
+      }))
+    ]
+  });
+  expect(made.body.status).toBe('applied');
+  const before = r.session.state;
+  const request = { task: 'excerpts', pages, verbatim: true, contains: 'Meeting Point', onlyMatch: true };
+  const draft = (extra = {}) => r.call('studio_edit', { changes: batch({ ...request, ...extra }) });
+  const preflight = await r.call('studio_read', { operation: 'inspect_copy_batch', input: { request } });
+  expect(preflight.body).toMatchObject({
+    items: [{ item: 1 }],
+    skipped: [
+      { item: 2, reason: 'multiple matches' },
+      { item: 3, reason: 'multiple matches' },
+      { item: 4, shortenedSource: true, reason: 'incomplete search' },
+      { item: 5, reason: 'no suitable sentence' },
+      { item: 6, reason: 'already written' }
+    ]
+  });
+  expect(JSON.stringify(preflight.body)).not.toContain(sentence);
+  const preview = await draft();
+  expect(preview.body).toMatchObject({
+    status: 'proposed',
+    saved: false,
+    review: { requests: 0, onlyMatch: true, drafts: [{ item: 1, text: sentence, verbatim: true }], skipped: preflight.body.skipped }
+  });
+  expect(preview.body).not.toHaveProperty('review.model');
+  expect(r.session.state).toBe(before);
+  attach();
+  for (const extra of [
+    { instruction: 'Pick a date' },
+    { contains: undefined },
+    { verbatim: false },
+    { model },
+    { replaceExisting: true }
+  ]) {
+    expect((await draft(extra)).isError).toBe(true);
+  }
+  expect((await draft({ pages: pages.slice(1) })).body).toMatchObject({ status: 'unchanged', review: { requests: 0, drafts: [] } });
+  expect(inputs).toHaveLength(0);
+  const manual = await r.call('studio_edit', {
+    changes: [{ operation: 'entry.update', input: { collectionId, entryId: pages[0], body: 'This route has closed.' } }]
+  });
+  expect(manual.body.status).toBe('applied');
+  const after = r.session.state;
+  const stale = await r.call('studio_finish', { proposal: preview.body.proposal, proposalVersion: 1, action: 'apply' });
+  expect(stale.isError).toBe(true);
+  expect(stale.body.message).toMatch(/source/i);
+  expect(r.session.state).toBe(after);
+});

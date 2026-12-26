@@ -55,7 +55,7 @@ export const prepare = z.strictObject({
     .record(name, z.unknown())
     .optional()
     .describe(
-      'Local values keyed without $. Use node for a section ID, item for a list item ID or exact label, contains for a literal phrase in a verbatim copy batch.'
+      'Local values keyed without $. Use node for a section ID, item for a list item ID or exact label, contains for a literal phrase in a verbatim copy batch. Add onlyMatch true to quote unique matches without a model.'
     )
 });
 
@@ -166,7 +166,8 @@ export async function prepareGuide(
     const latest = project.safeParse((await read('studio_context', {})).body);
     return latest.success && latest.data.projectId === projectId && latest.data.revision === revision ? latest.data : undefined;
   };
-  let local = allowLocal && can.localAssistant.ready && values.replacements === undefined;
+  const exact = values.onlyMatch === true;
+  let local = allowLocal && can.localAssistant.ready && values.replacements === undefined && !exact;
   let found = await lookup(local);
   if (!found) return unavailable('No guide. Continue with studio_find.');
   if (local && found.steps.some((s) => s.tool === 'studio_edit' && s.operation === 'draft_site_copy')) {
@@ -330,6 +331,7 @@ export async function prepareGuide(
   }
   const checks = bound.filter((s) => s.tool !== 'studio_edit');
   const batch = checks.find((s) => s.tool === 'studio_read' && s.operation === 'inspect_copy_batch');
+  if (exact && !batch) return unavailable('Use onlyMatch with a verbatim copy batch.');
   let summary;
   if (batch) {
     if (checks.length !== 1 || changes.length > 1 || (changes.length && (!local || changes[0].operation !== 'draft_site_copy')))
@@ -339,7 +341,7 @@ export async function prepareGuide(
     );
     if (prepared.reply) return prepared.reply;
     if (prepared.changes) changes.push(...prepared.changes);
-    if (prepared.draft) changes[0].input = prepared.draft;
+    if (prepared.draft) changes[0] = { operation: 'draft_site_copy', input: prepared.draft };
     summary = prepared.summary;
   }
   if (!changes.length) {
@@ -347,7 +349,7 @@ export async function prepareGuide(
     return { body: { status: 'ready', goal, steps: checks, verify, projectId, revision } };
   }
   if (!can.edit) return unavailable('Editing is disabled for this project.');
-  if (!local && changes.some((s) => s.operation === 'draft_site_copy')) return unavailable('Continue without local drafting.');
+  if (!local && !exact && changes.some((s) => s.operation === 'draft_site_copy')) return unavailable('Continue without local drafting.');
   const preview = { projectId, revision, mode: 'preview', ...(pageId && !opts.reviewShared ? { onlyPages: [pageId] } : {}), changes };
   if (!changes.every((s) => automatic.has(s.operation))) {
     if (changes.length !== 1 || changes[0].operation !== 'draft_site_copy')
@@ -355,9 +357,11 @@ export async function prepareGuide(
     const current = await fresh();
     if (!current) return stale();
     if (!current.can.edit) return unavailable('Editing is disabled for this project.');
-    if (!current.can.localAssistant.ready || current.can.localAssistant.model !== can.localAssistant.model)
-      return unavailable('Studio One changed. Repeat with local false.');
-    if (current.can.localAssistant.model) changes[0].input.model = current.can.localAssistant.model;
+    if (!exact) {
+      if (!current.can.localAssistant.ready || current.can.localAssistant.model !== can.localAssistant.model)
+        return unavailable('Studio One changed. Repeat with local false.');
+      if (current.can.localAssistant.model) changes[0].input.model = current.can.localAssistant.model;
+    }
     return {
       body: {
         status: summary?.nextOffset !== undefined || summary?.shortenedItems?.length ? 'review' : 'ready',
@@ -366,7 +370,9 @@ export async function prepareGuide(
         verify,
         preview: opts.render ? { ...preview, render: opts.render } : preview,
         ...(summary ? { batch: summary } : {}),
-        next: 'No draft generated. Review the instruction, then send preview to studio_edit to draft locally.'
+        next: exact
+          ? 'Send preview to studio_edit to review the exact quotes and skipped items.'
+          : 'No draft generated. Review the instruction, then send preview to studio_edit to draft locally.'
       }
     };
   }

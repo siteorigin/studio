@@ -223,6 +223,8 @@ describe('finding an operation', () => {
     ['choose an exact sentence for each excerpt', 'draft_site_copy'],
     ['use verbatim quotes for article descriptions', 'draft_site_copy'],
     ['rewrite my FAQ questions in a batch', 'draft_site_copy'],
+    ['give me one preview of rewritten text for all the cards', 'draft_site_copy'],
+    ['copy a unique literal phrase into article excerpts', 'draft_site_copy'],
     ['rewrite the questions across the whole FAQ with AI', 'draft_site_copy'],
     ['fill all missing meta descriptions', 'draft_site_copy'],
     ['correct or omit one of the draft suggestions', 'revise_copy_drafts'],

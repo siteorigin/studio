@@ -81,6 +81,12 @@ const schema = z.discriminatedUnion('task', [
         .describe(
           'With verbatim true, scan up to 60,000 characters for sentences containing this literal phrase, ignoring case. Without a filter, scan the first 3,000. At most 18 sentences and 3,000 characters are offered. Check shortenedSource for omissions.'
         ),
+      onlyMatch: z
+        .literal(true)
+        .optional()
+        .describe(
+          'With verbatim true and contains, copy a complete statement only if the phrase occurs once in the entire source. No model. Skip existing text and incomplete searches. Omit instruction and model.'
+        ),
       instruction: instruction.optional(),
       ...common
     })
@@ -111,12 +117,11 @@ const schema = z.discriminatedUnion('task', [
 
 export const copyDrafts = {
   id: 'draft_site_copy',
-  title: 'Draft a batch of site copy with Studio One',
+  title: 'Draft a batch of site copy',
   summary:
-    'Use the active local model to draft search descriptions, post excerpts or rewrites of named fields or a repeated list. Pass this change alone. Review the preview before saving with studio_finish.',
+    'Preview search descriptions, post excerpts or rewritten text for fields and cards with the active local model. For a unique literal phrase use onlyMatch without a model. Send alone and review before saving with studio_finish.',
   detail:
     'Check can.localAssistant in studio_context. No tools, downloads or online fallback. Keeps existing descriptions and excerpts unless replaceExisting is true. Use verbatim to choose a sentence without rewording it. Review each draft against its sourceQuote, verbatim match or previous wording. Check relevance, facts and language. Correct individual changes with revise_copy_drafts on the proposal.',
-  local: true,
   kind: 'draft',
   effect: 'edit',
   area: 'content',
@@ -344,6 +349,9 @@ export function changedCopySource(sources: readonly CopySource[], preview: Proje
 async function copyPlan(state: ProjectState, input: Request) {
   const rewriting = input.task === 'rewrite' || input.task === 'rewrite_list';
   const contains = rewriting ? undefined : input.contains;
+  const exact = !rewriting && input.onlyMatch;
+  if (exact && (!input.verbatim || !contains || input.instruction || input.model || input.replaceExisting))
+    return 'Use onlyMatch with verbatim true and contains. Omit instruction, model and replaceExisting.';
   if (!rewriting && contains && !input.verbatim) return 'Use contains with verbatim true to filter complete sentences.';
   const plan = rewriting ? await rewrites(state, input) : documents(publishedState(state), input);
   if (typeof plan === 'string') return plan;
@@ -362,7 +370,14 @@ async function copyPlan(state: ProjectState, input: Request) {
     const source = choices ? choices.join('\n') : clipText(item.source, maxDraftSource);
     const shortened = !skip && (window ? window.shortened : source.length < item.source.length);
     const where = { item: index + 1, ...item.address, ...(shortened ? { shortenedSource: true as const } : {}) };
-    if (choices && !choices.length) skip = 'no suitable sentence';
+    if (exact && shortened) skip = 'incomplete search';
+    else if (choices && !choices.length) skip = 'no suitable sentence';
+    else if (exact && choices && contains) {
+      // A second hit in a question or overlong sentence still makes a literal request ambiguous.
+      const body = item.source.normalize().toLowerCase();
+      const phrase = contains.normalize().toLowerCase();
+      if (body.indexOf(phrase) !== body.lastIndexOf(phrase)) skip = 'multiple matches';
+    }
     return { item, where, source, skip, choices };
   });
   return { rows, limit, rewriting, nextOffset: plan.nextOffset };
@@ -435,7 +450,7 @@ export async function inspectCopyBatch(state: ProjectState, { request, sources, 
 
 /** Build the edits in memory. The model never chooses where they go or what happens to them. */
 export async function prepareCopy(state: ProjectState, input: Request, ctx: CallContext, current: () => boolean) {
-  const device = localSession(ctx, input.model);
+  const device = 'onlyMatch' in input && input.onlyMatch ? undefined : localSession(ctx, input.model);
   if (typeof device === 'string') return device;
   const plan = await copyPlan(state, input);
   if (typeof plan === 'string') return plan;
@@ -468,7 +483,8 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
     // When there is only one candidate for a specific fact, ask the
     // relevance question directly. There is nothing to rank.
     let text: string | null | undefined;
-    if (instruction && choices?.length === 1) text = choices[0];
+    if (!device) text = choices?.[0];
+    else if (instruction && choices?.length === 1) text = choices[0];
     else {
       let request;
       if ('field' in item.prompt) request = rewritePrompt(item.prompt.field, source, item.prompt.instruction);
@@ -484,7 +500,7 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
       skip(choices ? (text === null ? 'no matching sentence' : 'invalid sentence number') : 'expected one plain text answer', true);
       continue;
     }
-    if (instruction && choices) {
+    if (device && instruction && choices) {
       ctx.signal.throwIfAborted();
       if (!current()) return 'The project changed during drafting. Read studio_context again.';
       const check = sentenceCheck(instruction, text);
@@ -525,7 +541,7 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
   if (changes.length) for (const row of skipped) if (gaps.has(row.item)) row.canRevise = true;
   const review = {
     task,
-    model: device.model,
+    ...(device ? { model: device.model } : { onlyMatch: true }),
     requests,
     ...(checks ? { checks } : {}),
     drafts,

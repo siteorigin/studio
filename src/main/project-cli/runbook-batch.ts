@@ -28,19 +28,30 @@ export async function prepareBatch(
   const refuse = (message: string) => ({ reply: { body: { status: 'unavailable', message } } });
   const check = request.safeParse(input);
   if (!check.success || (draft && !isDeepStrictEqual(draft, check.data.request))) return refuse('Check the batch with inspect_copy_batch.');
-  const { offset, replacements, contains } = values;
+  const { offset, replacements, contains, onlyMatch } = values;
   if (
     'contains' in check.data.request ||
+    'onlyMatch' in check.data.request ||
     (contains !== undefined && (typeof contains !== 'string' || check.data.request.verbatim !== true))
   )
     return refuse('Only the caller may narrow a verbatim request with prepare.values.contains.');
+  if (
+    onlyMatch !== undefined &&
+    (onlyMatch !== true || typeof contains !== 'string' || draft || replacements !== undefined || values.instruction !== undefined)
+  )
+    return refuse('Use onlyMatch with a literal phrase in contains. Omit replacements and instruction.');
   if (offset !== undefined && (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0))
     return refuse('Supply an offset from the previous batch.');
   if (draft && replacements !== undefined) return refuse('Set local to false to use your own answers.');
-  const target = { ...check.data.request, ...(offset === undefined ? {} : { offset }), ...(contains === undefined ? {} : { contains }) };
+  const target = {
+    ...check.data.request,
+    ...(offset === undefined ? {} : { offset }),
+    ...(contains === undefined ? {} : { contains }),
+    ...(onlyMatch ? { onlyMatch } : {})
+  };
   const answer = await inspect({
     request: target,
-    sources: !draft && replacements === undefined,
+    sources: !draft && !onlyMatch && replacements === undefined,
     ...(replacements === undefined ? {} : { replacements })
   });
   if (answer.isError) return { reply: answer };
@@ -59,7 +70,7 @@ export async function prepareBatch(
   };
   if (!items.length || changes?.length === 0)
     return { reply: { body: { status: 'unchanged', saved: false, projectId, revision, goal, verify, batch: summary } } };
-  if (draft) return { draft: target, summary };
+  if (draft || onlyMatch) return { draft: target, summary };
   if (changes) return { changes, summary };
   const next = items.some((item) => item.sentences !== undefined)
     ? 'In prepare.values.replacements give one {item, sentence} per eligible item. Sentence numbers start at 1.'

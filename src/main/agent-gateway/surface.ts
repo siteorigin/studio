@@ -190,7 +190,7 @@ export const INSTRUCTIONS = `SiteOrigin Studio is a desktop website editor. You 
 4. studio_edit makes the change, as one Undo step. Put everything one request needs in one call.
 5. studio_look shows how it renders. Only claim an edit was applied, checked, seen or published if the result supports it.
 
-- If can.localAssistant.ready, draft_site_copy previews a batch of local rewrites, search snippets or excerpts. Check its facts.
+- draft_site_copy previews local rewrites, search snippets or excerpts if can.localAssistant.ready. For an exact phrase, onlyMatch quotes without a model. Check the result.
 - To let the user decide first, use mode "preview", then studio_look with compare, then studio_finish once they say so.
 - The header, footer, components and site styles are shared. An edit reports every page it affects: tell the user before applying one that reaches further than they asked. onlyPages makes Studio enforce the limit.
 - Pass projectId and revision from studio_context to studio_edit, and projectId to studio_act for project actions. On a conflict, read that part again and decide afresh; never resend blindly.

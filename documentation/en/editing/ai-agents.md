@@ -49,6 +49,8 @@ When your agent opens Studio’s assistant, you choose what to ask. Opening the 
 
 Before you publish, ask the agent to check the site and list what it couldn't check. Studio samples pages, articles and archives at phone and desktop widths. Name any pages you particularly want checked. A website export gives Studio the files it needs to measure page size. Neither check puts your site online.
 
+For a precise extraction, try “In my published walks, preview the sentence containing ‘meeting point’ as the excerpt. Only fill empty excerpts where the phrase occurs once. Skip anything uncertain.” Studio can do this without a local model. Check the sentences and skipped articles before you approve the batch.
+
 ## Get a second opinion from Studio One {#studio-one}
 
 If Studio One is running on your computer, your agent can ask it for advice or a draft. For example, select a heading and say “Ask Studio One for a short heading inviting beginners to pottery classes in Muizenberg. Show me the draft on a phone before saving.”

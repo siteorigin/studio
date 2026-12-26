@@ -126,9 +126,11 @@ export function runbookService(env: NodeJS.ProcessEnv) {
         helper = {
           mode: 'direct',
           reason:
-            local && !ready && context?.values?.replacements === undefined
-              ? 'Studio One is unavailable. Supply the answers directly.'
-              : 'Use your own answers. Skip Studio One.'
+            context?.values?.onlyMatch === true
+              ? 'Studio can find unique literal matches without a model.'
+              : local && !ready && context?.values?.replacements === undefined
+                ? 'Studio One is unavailable. Supply the answers directly.'
+                : 'Use your own answers. Skip Studio One.'
         };
       } else if (local) {
         helper = { mode: 'direct', reason: 'This task needs no local model.' };
