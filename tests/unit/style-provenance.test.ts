@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ResponsiveStyles, StyleScope, StyleState } from '@shared/types';
 import type { StyleLayer } from '@shared/styles';
-import { quietTrace, rivalShown, styleProvenance, type ProvenanceEntry } from '../../src/renderer/src/lib/style-provenance';
+import { quietTrace, rivalShown, styleProvenance, type ProvenanceEntry } from '@shared/style-provenance';
 import { lossText, provenanceItems } from '../../src/renderer/src/panels/StyleProvenance';
 
 const OWN = Number.MAX_SAFE_INTEGER;

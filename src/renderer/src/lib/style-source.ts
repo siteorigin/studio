@@ -6,7 +6,7 @@ import {
   cssRivals,
   isStateStyleProp,
   styleWinnerInRange,
-  wideOnlyStyle,
+  allSizesReach,
   type StyleLayer
 } from '@shared/styles';
 import {
@@ -16,7 +16,6 @@ import {
   TABLET_AND_UP,
   responsiveScopesAt,
   scopeAppliesAt,
-  screenBucketAppliesAt,
   type ScreenSize
 } from '@shared/responsive-scopes';
 
@@ -35,14 +34,6 @@ export interface StyleSourceInput {
   designSizesWin?: boolean;
   /** The own values are a variant or a placement's overrides: multi-column values for all sizes skip phones. */
   wideColumns?: boolean;
-}
-
-/** Whether the element's own value for All sizes reaches this size in the generated CSS. */
-export function allSizesReach(prop: string, value: unknown, scope: ResponsiveScope, wideColumns?: boolean): boolean {
-  // A value kept off phones is written for tablet and up only.
-  return (
-    value !== undefined && (scope === 'base' || !wideOnlyStyle(prop, value, wideColumns) || screenBucketAppliesAt('tabletAndUp', scope))
-  );
 }
 
 /**

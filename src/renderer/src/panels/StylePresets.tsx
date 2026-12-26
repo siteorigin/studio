@@ -23,7 +23,7 @@ import {
   MAX_STYLE_PRESETS,
   presetById,
   presetLinkError,
-  presetRules,
+  linkedPresetLayers,
   presetsShown,
   presetValueError,
   presetUses,
@@ -49,16 +49,12 @@ export function presetLayers(
   state: ProjectState,
   node: GraphNode
 ): { layers: StyleLayer[]; info: ProvenanceLayerInfo[]; inherited: ResponsiveStyles } | null {
-  const linked = linkedIds(node).flatMap((id) => {
-    const preset = presetById(state.tokens, id);
-    return preset ? [preset] : [];
-  });
-  if (!linked.length) return null;
-  const presets: StyleLayer[] = linked.map((preset) => ({ styles: { base: presetRules(preset) }, strength: 1 }));
+  const presets = linkedPresetLayers(state.tokens, node);
+  if (!presets.length) return null;
   return {
     // Equally strong, the element's own rules come last: they win over every preset.
     layers: [...presets, { styles: node.styles, strength: 1 }],
-    info: [...linked.map((preset) => ({ name: `Style preset ${preset.name}` })), { name: 'This element' }],
+    info: [...presets.map((preset) => ({ name: `Style preset ${preset.name}` })), { name: 'This element' }],
     inherited: presetsShown(state.tokens, node) ?? {}
   };
 }
