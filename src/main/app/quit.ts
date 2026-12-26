@@ -31,7 +31,6 @@ function updateInstallFailed() {
   resumeToolsSeeds();
   // The quit drained the theme catalogue's checks: they go on.
   themeCatalogue?.resume();
-  void loadSettings().then(({ settings }) => allowAgents(settings.agentAccess));
   // A quit asked for while the install held it (Quit, the last window closed, a signal) waited for the install to end
   // the app; that failed, so it goes ahead now.
   if (quitHeld) {
@@ -39,6 +38,8 @@ function updateInstallFailed() {
     app.quit();
     return;
   }
+  // Restore agent access only when this app will stay open. A held quit already closed the listener.
+  void loadSettings().then(({ settings }) => allowAgents(settings.agentAccess));
   // macOS closed its windows for the installer: the editor opens again.
   if (!win || win.isDestroyed()) void createWindow();
 }

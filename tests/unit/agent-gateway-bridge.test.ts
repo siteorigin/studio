@@ -2,7 +2,7 @@
  * An agent's connection to the app: the bridge it starts (`siteorigin mcp --studio`, src/main/project-cli/studio-bridge.ts)
  * and the local socket the app answers on (src/main/agent-gateway/server.ts), from the official MCP client's end.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -78,6 +78,43 @@ async function agent(name = 'Test agent') {
 const rigged = (answers?: Answering) => rig(answers ? { answers } : {});
 
 describe('connecting', () => {
+  it('waits for a pending start on quit and clears its connection before the next launch', async () => {
+    const userData = folder();
+    const { server } = serving(await rigged(), userData);
+    const opening = server.allow(true);
+    // The app checks this synchronously in before-quit, including while the socket is being created.
+    const draining = server.open;
+    const closing = server.close();
+    await Promise.all([opening, closing]);
+    expect(draining).toBe(true);
+    expect(server.open).toBe(false);
+    expect(fileIn(userData)).toEqual({ protocol: GATEWAY_PROTOCOL, allowed: true, socket: null, token: null });
+    await server.allow(true);
+    expect((await (await agent()).call('studio_context')).body.project).toMatchObject({ siteName: 'Coast' });
+  });
+
+  it('rolls back the listener and the temporary connection file when Settings cannot publish the new address', async () => {
+    const userData = folder();
+    const { server } = serving(await rigged(), userData);
+    const target = join(userData, GATEWAY_FILE);
+    mkdirSync(target);
+    await expect(server.allow(true)).rejects.toThrow();
+    expect(server.open).toBe(false);
+    expect(readdirSync(userData)).toEqual([GATEWAY_FILE]);
+    rmSync(target, { recursive: true });
+    await server.allow(true);
+    expect((await (await agent()).call('studio_context')).body.project).toMatchObject({ siteName: 'Coast' });
+  });
+
+  it('respects a final opt-out queued during repeated starts and drains the private file write', async () => {
+    const userData = folder();
+    const { server } = serving(await rigged(), userData);
+    await Promise.all([true, false, true, false].map((value) => server.allow(value)));
+    expect(server.connections()).toEqual([]);
+    expect(server.open).toBe(false);
+    expect(fileIn(userData)).toEqual({ protocol: GATEWAY_PROTOCOL, allowed: false, socket: null, token: null });
+  });
+
   it('lists its tools with the app closed, and says how to let agents connect, then that it isn’t running', async () => {
     const userData = folder();
     const a = await agent();

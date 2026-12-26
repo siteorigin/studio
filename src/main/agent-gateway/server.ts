@@ -48,17 +48,30 @@ export class GatewayServer {
   private token = '';
   private readonly sessions = new Map<string, Session>();
   private readonly sockets = new Set<Socket>();
-  /** Turning on and off, one after the other. */
-  private turn: Promise<unknown> = Promise.resolve();
+  /** Turning on and off, one after the other. Quit waits for a pending change even before listen() finishes. */
+  private turn: Promise<void> | null = null;
+  private accepting = false;
+  private generation = 0;
 
   constructor(opts: GatewayServerOptions) {
     this.opts = opts;
   }
 
+  private enqueue(task: () => Promise<void>): Promise<void> {
+    const next: Promise<void> = (this.turn ?? Promise.resolve()).then(task).finally(() => {
+      if (this.turn === settled) this.turn = null;
+    });
+    const settled = next.catch(() => undefined);
+    this.turn = settled;
+    return next;
+  }
+
   /** Every agent's calls called off and its connection ended, at once: nothing here waits for the disk. */
   private cutOff(): void {
+    this.accepting = false;
     for (const s of this.sessions.values()) {
       clearTimeout(s.forget);
+      s.socket = null;
       s.end();
     }
     this.sessions.clear();
@@ -68,29 +81,38 @@ export class GatewayServer {
   /** Start or stop taking agents, and say so in the file the bridge reads. */
   allow(on: boolean): Promise<void> {
     if (!on) this.cutOff();
-    const next = this.turn.then(async () => {
-      if (on && !this.server) await this.start();
-      else if (!on) await this.stop();
-      await this.write({ protocol: GATEWAY_PROTOCOL, allowed: on, socket: on ? this.address() : null, token: on ? this.token : null });
+    const generation = ++this.generation;
+    return this.enqueue(async () => {
+      if (!on) {
+        await this.stop();
+        return this.write({ protocol: GATEWAY_PROTOCOL, allowed: false, socket: null, token: null });
+      }
+      try {
+        if (!this.server) await this.start();
+        // An opt-out while the socket was being made already ended all sessions.
+        if (this.generation === generation) this.accepting = true;
+        await this.write({ protocol: GATEWAY_PROTOCOL, allowed: true, socket: this.address(), token: this.token });
+      } catch (error) {
+        this.cutOff();
+        await this.stop();
+        throw error;
+      }
     });
-    this.turn = next.catch(() => undefined);
-    return next;
   }
 
   /** The app is quitting: the file goes on saying whether connecting is allowed. */
   close(): Promise<void> {
+    this.generation++;
     this.cutOff();
-    const next = this.turn.then(async () => {
+    return this.enqueue(async () => {
       const allowed = !!this.server;
       await this.stop();
       if (allowed) await this.write({ protocol: GATEWAY_PROTOCOL, allowed, socket: null, token: null });
     });
-    this.turn = next.catch(() => undefined);
-    return next;
   }
 
   get open(): boolean {
-    return !!this.server;
+    return !!this.server || !!this.turn;
   }
 
   connections(): AgentConnection[] {
@@ -122,7 +144,6 @@ export class GatewayServer {
     const server = this.server;
     this.server = null;
     this.token = '';
-    this.cutOff();
     if (server) await new Promise<void>((done) => server.close(() => done()));
     if (this.folder && process.platform !== 'win32') await fs.rm(this.folder, { recursive: true, force: true });
     this.folder = null;
@@ -134,11 +155,20 @@ export class GatewayServer {
     const next = `${path}.${process.pid}.tmp`;
     await fs.mkdir(this.opts.userData, { recursive: true });
     await fs.rm(next, { force: true });
-    await fs.writeFile(next, `${JSON.stringify(file)}\n`, { mode: 0o600 });
-    await fs.rename(next, path);
+    try {
+      await fs.writeFile(next, `${JSON.stringify(file)}\n`, { mode: 0o600, flag: 'wx' });
+      await fs.rename(next, path);
+    } catch (error) {
+      await fs.rm(next, { force: true });
+      throw error;
+    }
   }
 
   private connected(socket: Socket): void {
+    if (!this.accepting) {
+      socket.destroy();
+      return;
+    }
     this.sockets.add(socket);
     let session: Session | null = null;
     const calls = new Map<number, AbortController>();
@@ -160,6 +190,7 @@ export class GatewayServer {
       oversized: () => socket.destroy(),
       end: () => undefined,
       line: (line) => {
+        if (!this.accepting || socket.destroyed || socket.writableEnded) return;
         let message: unknown;
         try {
           message = JSON.parse(line);

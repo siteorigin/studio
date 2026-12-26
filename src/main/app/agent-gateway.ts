@@ -20,7 +20,7 @@ import { handle } from './ipc/handle';
 import { automated, here } from './launch';
 import { controlPreview } from './preview-requests';
 import { controller } from './services';
-import { aiFeaturesOn, win } from './state';
+import { aiFeaturesOn, quitAccepted, quitState, win } from './state';
 import { teacherRecipient } from './recording';
 
 /** The run an agent's change holds the project with, while it is made on the project itself. */
@@ -138,6 +138,8 @@ let failed: string | null = null;
 
 /** Let agents connect, or stop and disconnect them. A failure is Settings' to say, never the app's to stop for. */
 export async function allowAgents(on: boolean): Promise<void> {
+  // A Settings write or an installer recovery may finish after quit has begun draining the gateway.
+  if (on && (quitAccepted || quitState === 'closing' || quitState === 'done')) return;
   try {
     await server.allow(on);
     failed = null;
