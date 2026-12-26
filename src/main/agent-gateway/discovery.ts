@@ -21,7 +21,7 @@ const SAME: readonly (readonly string[])[] = [
   ['image', 'images', 'picture', 'pictures', 'photo', 'photos', 'photograph', 'photographs', 'graphic'],
   ['page', 'pages', 'screen'],
   ['site', 'website', 'websites'],
-  ['excerpt', 'excerpts', 'summary', 'summaries'],
+  ['excerpt', 'excerpts', 'summary', 'summaries', 'teaser', 'teasers'],
   ['breadcrumb', 'breadcrumbs'],
   ['homepage', 'home'],
   ['section', 'sections', 'block', 'blocks', 'band'],
@@ -47,7 +47,7 @@ const SAME: readonly (readonly string[])[] = [
   ['version', 'versions', 'snapshot', 'backup', 'checkpoint', 'restore'],
   ['compare', 'comparison', 'difference', 'differences', 'diff', 'different'],
   ['undo', 'revert', 'rollback', 'back', 'reverse'],
-  ['post', 'posts', 'entry', 'entries', 'article', 'articles', 'blog', 'news', 'journal'],
+  ['post', 'posts', 'entry', 'entries', 'article', 'articles', 'blog', 'news', 'journal', 'story', 'stories', 'piece', 'pieces'],
   ['author', 'authors', 'writer', 'writers'],
   ['collection', 'collections', 'database', 'cms'],
   ['component', 'components', 'widget', 'widgets', 'module'],
@@ -101,9 +101,15 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
     /\b(?:wider than|too wide for) (?:the |a )?(?:display|screen|viewport)\b|\b(?:scroll(?:s|ing)? (?:sideways|horizontally)|horizontal scrolling)\b/g,
     ' overflow '
   ],
-  [/\b(?:type scale|type size)\b/g, ' typography scale '],
-  [/\b(?:not found|missing page|404)\b/g, ' 404 missing '],
-  [/\b(?:posts|articles|entries|items) per page\b/g, ' archive page size '],
+  [/\b(?:type scale|type size|sizing for headings)\b/g, ' typography scale '],
+  [/\b(?:not found|missing[- ]page|404|page that (?:isn['’]t there|does(?: not|n['’]t) exist))\b/g, ' 404 missing '],
+  [/\b(?:posts|articles|entries|items) (?:per|on each) page\b/g, ' archive page size '],
+  [/\b(?:fade|fading|slide|sliding) in\b|\bcome(?:s)? into view\b/g, ' entrance motion '],
+  [/\b(?:breadcrumb |trail of (?:links to )?)parent pages\b/g, ' breadcrumbs '],
+  [/\b(?:draft copy of|copy of (?:the |a |this )?page)\b/g, ' duplicate draft page '],
+  [/\b(?:opening|banner) (?:photo|image|button)\b/g, ' hero $& '],
+  [/\b(?:main|primary) colou?r\b/g, ' brand palette '],
+  [/\bcall (?:the |this )?page\b|\bpage (?:itself )?should be titled\b/g, ' rename page '],
   [/\brestore point\b/g, ' checkpoint '],
   [/^how (?:do|can|would) (?:i|we)\b/g, ' documentation '],
   [/\bgo live\b|\bput (?:it |the site )?live\b|\bput (?:it )?online\b/g, ' publish '],
@@ -187,8 +193,13 @@ export class Discovery {
     const exact = query.trim().toLowerCase();
     // A replacement title or path can itself name a different operation. Prefer
     // the intent around it, retaining whole quoted searches and exact IDs.
-    const intent = query.replace(/“[^”]*”|"[^"]*"|(?:^|\s)\/(?:[\p{L}\d_-]+\/)+/gu, ' ');
-    const surrounding = rawWords(intent);
+    const intent = query
+      .replace(/\bcopy of\s+(?=\/)/giu, 'duplicate page ')
+      .replace(/\bin (?:“[^”]+”|"[^"]+"),?\s+(?:rename|retitle)\s+(?=["“])/giu, 'retitle article ')
+      .replace(/“[^”]*”|"[^"]*"|(?:^|\s)\/(?:[\p{L}\d_-]+\/)+/gu, ' ')
+      .replace(/\s+/gu, ' ');
+    const social = /\bshar(?:e|es|ing|ed)\b/iu.test(intent) && /\bpreview\b/iu.test(intent);
+    const surrounding = rawWords(social ? intent + ' social seo' : intent);
     const literal = new Set(surrounding.length ? surrounding : rawWords(query));
     const words = new Set([...literal].flatMap(folded));
     if (!words.size) return exact ? [] : wanted.slice(start, end).map((i) => found(i.entry));

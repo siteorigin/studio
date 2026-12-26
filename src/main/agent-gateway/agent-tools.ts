@@ -189,7 +189,8 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Change the site’s brand',
     effect: 'edit',
     area: 'design',
-    keywords: 'colors fonts logo name rename website theme tokens dark palette toggle corner radius 404 missing entrance motion section',
+    keywords:
+      'colors fonts logo name rename website theme tokens dark palette toggle switch corner radius 404 missing entrance motion section business contact email',
     summary:
       'Set the site name, shared contact details, palette, heading and body fonts, type scale, section entrances or missing page message.'
   },
@@ -226,7 +227,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Write a post or entry',
     effect: 'edit',
     area: 'content',
-    keywords: 'add create new draft publish blog markdown excerpt summary title',
+    keywords: 'add create new draft unpublished publish blog markdown excerpt summary title retitle',
     summary: 'Create or update one article or collection entry. Send just the fields to change, including title, excerpt or body.'
   },
   reorder_collection_entries: { title: 'Reorder entries', effect: 'edit', area: 'content' },
@@ -301,7 +302,8 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     effect: 'edit',
     area: 'content',
     targeted: true,
-    keywords: 'header footer menu link properties image variant alt cta button label destination point hero split proportions breadcrumbs',
+    keywords:
+      'header footer menu link properties image variant alt cta button label destination point hero split proportions breadcrumbs half',
     related: ['inspect_element']
   },
   edit_selected_list: {

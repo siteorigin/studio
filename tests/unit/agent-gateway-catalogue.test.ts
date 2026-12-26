@@ -142,6 +142,18 @@ describe('finding an operation', () => {
 
   it.each([
     ['rename the website to “Bell Street Auctions”', 'update_site_brand'],
+    ['change the shared business email and its mail links', 'update_site_brand'],
+    ['give visitors a switch between light and dark', 'update_site_brand'],
+    ['stop the sections fading in when they come into view', 'update_site_brand'],
+    ['what visitors see on a page that does not exist', 'update_site_brand'],
+    ['call the page at /location/ “Visit us”', 'page.update'],
+    ['make a draft copy of /plans/ called “New terms”', 'page.duplicate'],
+    ['change the preview when people share /classes/', 'update_page_seo'],
+    ['add a trail of parent pages above the introduction', 'set_content'],
+    ['change the suggested alt text in the image library', 'asset.update'],
+    ['retitle a piece in my collection', 'upsert_collection_entry'],
+    ['give the article a short teaser', 'upsert_collection_entry'],
+    ['add “Spring menu” to the tags available in “news”', 'collection.createTerm'],
     ['set the 404 message and the missing page heading', 'update_site_brand'],
     ['switch off section entrance animations across the site', 'update_site_brand'],
     ['change the menu label for /workshops/', 'page.update'],
