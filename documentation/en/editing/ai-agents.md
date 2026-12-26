@@ -11,7 +11,7 @@ aliases:
   - external agent
 ---
 
-An AI agent you already use can work in SiteOrigin Studio on the project you have open. It uses its own AI account, not the one Studio's assistant uses. Studio checks each change as it checks yours, and you can go on editing meanwhile.
+An AI agent you already use can work on the project you have open in SiteOrigin Studio. It uses its own AI account. Studio checks each change as it checks yours, and you can keep editing while the agent works.
 
 ## Turn it on {#turn-on}
 
@@ -20,26 +20,40 @@ An AI agent you already use can work in SiteOrigin Studio on the project you hav
 3. Choose **Copy**, and add what you copied to your agent's MCP settings.
 4. Restart the agent, and keep Studio open.
 
-Settings names each agent while it is connected. Only programs running as you on this computer can connect, and nothing is opened to the network.
+Settings names each connected agent. Studio accepts connections on this computer. Your agent may send project content, including screenshots and drafts, to its AI provider. Check its privacy settings before sharing sensitive work.
 
 ## Ask for a change {#ask}
 
-Ask in your own words, such as "On the pricing page, stack the cards on phones and show me before you save it". The agent can show you a change before it is saved. Your project stays as it is until you tell the agent to apply it.
+For a quick correction, select a heading in Studio and tell your agent which words to change. An agent can save ordinary edits straight away.
+
+To review a layout first, try “On the pricing page, stack the cards on phones. Keep the other pages as they are. Show me the phone and desktop previews before you save anything.”
+
+Your agent can show the proposed page alongside the version it started from. The proposal stays separate from your project until the agent applies it. Tell the agent to apply it, adjust it or discard it. Some changes, such as importing files, have to be made directly.
 
 If you change something the agent is also changing, your version stays and the agent is told what clashed. Changes to different things are both kept.
 
+## Review the result {#review}
+
+Ask for a screenshot of the whole page, one section or a single item. A wireframe shows how text, images and controls fit together. If your agent can display numbered previews, you can refer to a number when several items look alike.
+
+- “Show me just the second price card on a phone with a little space around it.”
+- “Show the same section as a wireframe at 767 and 768 pixels wide.”
+- “Select the price in Studio so I can finish editing it myself.”
+
+Before you publish, ask the agent to check the site and list what it couldn't check. Studio samples pages, articles and archives at phone and desktop widths. Name any pages you particularly want checked. A website export gives Studio the files it needs to measure page size. Neither check puts your site online.
+
 ## Take back a change {#undo}
 
-Each change an agent makes is one step in **History**. Undo takes it back like one of your own.
+Each batch of site edits appears as one step in **History**. Undo takes it back like one of your own. Undo leaves exported files and published websites as they are.
 
 ## Stop an agent {#stop}
 
-Turn off **Let AI agents on this computer connect**. Connected agents are cut off at once, and what they had already saved stays, ready to undo.
+Turn off **Let AI agents on this computer connect**. Studio disconnects agents and discards their open proposals. Edits they already saved stay in History.
 
 ## What an agent can and can't do {#limits}
 
 An agent can create projects, edit pages and content, import pictures, save versions, export and publish. It can't read or enter your passwords and keys, unlock what you locked, or turn on Developer mode.
 
-Before an agent publishes, deletes anything for good or brings in code from elsewhere, Studio asks you in its own window. Nothing happens until you answer there, and the agent can’t answer for you. If you don’t answer within 10 minutes, nothing is done.
+Before an agent publishes, deletes anything for good or brings in code from elsewhere, Studio asks you in its own window. Review the details in Studio. Closing the question or leaving it unanswered for 10 minutes cancels that request.
 
 An agent can still read your whole project and change its pages, so connect only agents you trust.
