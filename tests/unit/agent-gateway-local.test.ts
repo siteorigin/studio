@@ -355,6 +355,13 @@ it('reviews named rewrites from a proposal while keeping prices, scope and every
       skipped: [{ item: 2, reason: 'check the numbers' }]
     }
   });
+  expect(draft.body).not.toHaveProperty('review.skipped.0.canRevise');
+  const alterPrice = await r.call('studio_edit', {
+    proposal: draft.body.proposal,
+    proposalVersion: 2,
+    changes: correct({ item: 2, text: 'A new price' })
+  });
+  expect(alterPrice.isError).toBe(true);
   expect(JSON.stringify(inputs[0].messages)).toContain('Learn to throw clay');
   expect(JSON.stringify(inputs[0].messages)).not.toContain('R350');
   expect(JSON.stringify(inputs[1].messages)).toContain('R350');
@@ -714,6 +721,75 @@ it('keeps a draft outside the allowed pages out of a proposal and respects autho
 });
 
 const correct = (...items: Array<{ item: number; text: string | null }>) => [{ operation: 'revise_copy_drafts', input: { items } }];
+
+it('does not offer correction numbers when every local rewrite was skipped', async () => {
+  const { r, attach, target } = await connected(async function* () {
+    yield done(JSON.stringify({ text: 'The original heading' }));
+  });
+  attach();
+  const field = 'heading';
+  const { body } = await r.call('studio_edit', {
+    changes: [{ operation: 'set_text', input: { target, field, text: 'The original heading' } }]
+  });
+  expect(body.status).toBe('applied');
+  const changes = batch({ task: 'rewrite', fields: [{ target, field }], instruction: 'Keep the original' });
+  const result = await r.call('studio_edit', { changes });
+  expect(result.body).toMatchObject({
+    status: 'unchanged',
+    review: { drafts: [], skipped: [{ item: 1, before: 'The original heading', reason: 'unchanged' }] }
+  });
+  expect(result.body).not.toHaveProperty('review.skipped.0.canRevise');
+  expect(result.body.review).not.toHaveProperty('next');
+  expect((await r.call('studio_context')).body.proposals).toEqual([]);
+});
+
+it('can fill a skipped short rewrite by its item number without rereading the placement or regenerating the batch', async () => {
+  const {
+    r,
+    attach,
+    inputs,
+    target: hero
+  } = await connected(async function* () {
+    yield done(JSON.stringify({ text: inputs.length === 1 ? 'How do I book?' : 'What time do we meet?' }));
+  });
+  const release = attach();
+  const target = { owner: hero.owner, nodeId: 'n_questions', partId: 'question' };
+  const items = [
+    { question: 'How do I book?', answer: 'Call the office.' },
+    { question: 'What time do I meet?', answer: 'At noon.' }
+  ];
+  const insert = { owner: hero.owner, componentId: 'faq.list', newNodeId: target.nodeId, props: { items } };
+  expect((await r.call('studio_edit', { changes: [{ operation: 'node.insert', input: insert }] })).body.status).toBe('applied');
+  const before = r.session.state;
+  const request = { task: 'rewrite_list', target, field: 'items.question', instruction: 'Use we instead of I.', maxCharacters: 32 };
+  const { body: first } = await r.call('studio_edit', { changes: batch(request), onlyPages: [hero.owner.id] });
+  release();
+  expect(first).toMatchObject({
+    status: 'proposed',
+    review: { requests: 2, drafts: [{ item: 2 }], skipped: [{ item: 1, reason: 'unchanged', before: items[0].question, canRevise: true }] }
+  });
+  const { proposal, proposalVersion } = first;
+  const change = (text: string | null) => ({ proposal, proposalVersion, changes: correct({ item: 1, text }) });
+  for (const invalid of [null, 'x'.repeat(33), '<a>oops</a>']) expect((await r.call('studio_edit', change(invalid))).isError).toBe(true);
+  const second = await r.call('studio_edit', change('How do we book?'));
+  expect(second.body).toMatchObject({
+    status: 'proposed',
+    proposalVersion: 2,
+    onlyPages: [hero.owner.id],
+    review: { requests: 0, remaining: [1, 2], corrected: [{ item: 1, text: 'How do we book?' }] }
+  });
+  expect((await r.call('studio_edit', change('Stale answer'))).isError).toBe(true);
+  expect(r.session.state).toBe(before);
+  expect((await r.call('studio_finish', { proposal, proposalVersion: 2, action: 'apply' })).body.status).toBe('applied');
+  const expected = structuredClone(before);
+  const node = expected.pages[hero.owner.id].nodes[target.nodeId];
+  if (node.kind !== 'instance') throw new Error('Expected FAQ');
+  for (const item of node.props.items as Array<{ question: string }>) item.question = item.question.replace(/\bI\b/, 'we');
+  expect(r.session.state).toEqual(expected);
+  expect(inputs).toHaveLength(2);
+  await r.call('studio_act', { operation: 'undo', input: { revision: r.session.revision } });
+  expect(r.session.state).toEqual(before);
+});
 
 it('corrects and omits only the chosen draft numbers without a model or a second copy of the accepted words', async () => {
   const suggested = ['One pot at a time.', 'Classes on Saturdays.', 'Visit the shop.'];

@@ -10,7 +10,12 @@ const schema = z
       .array(
         z
           .object({
-            item: z.number().int().min(1).max(maxCopyItems).describe('A number from review.drafts in the latest batch.'),
+            item: z
+              .number()
+              .int()
+              .min(1)
+              .max(maxCopyItems)
+              .describe('A number in the latest review.drafts or a skipped rewrite marked canRevise.'),
             text: z.string().trim().min(1).max(320).nullable().describe('Replacement text, or null to leave the original field untouched.')
           })
           .strict()
@@ -26,7 +31,7 @@ export const reviseDrafts = {
   summary:
     'Use the latest draft_site_copy item numbers to correct suggestions or leave them out of the preview. No model call. Send this change alone on the current proposal and proposalVersion.',
   detail:
-    'Send only the exceptions. Others keep their proposed wording. The numbers last until you extend the proposal with another operation. Use studio_finish with the updated version to apply or discard.',
+    'Send only the exceptions. You can supply text for a skipped rewrite marked canRevise. Others keep their proposed wording. The numbers last until you extend the proposal with another operation. Use studio_finish with the updated version to apply or discard.',
   kind: 'revision',
   effect: 'edit',
   area: 'content',
@@ -40,6 +45,7 @@ type Change = Prepared['changes'][number];
 interface Batch {
   before: Proposal;
   changes: Map<number, Change>;
+  gaps: Map<number, Change>;
   limit: number;
   nextOffset?: number;
 }
@@ -57,7 +63,7 @@ export class CopyReviews {
   remember(p: Proposal, prepared: Prepared) {
     const { review, limit } = prepared;
     const changes = new Map(review.drafts.map(({ item }, i) => [item, prepared.changes[i]]));
-    this.track(p, { before: p.extend(), changes, limit, nextOffset: review.nextOffset });
+    this.track(p, { before: p.extend(), changes, gaps: prepared.gaps, limit, nextOffset: review.nextOffset });
   }
 
   revise(current: Proposal, input: z.infer<typeof schema>) {
@@ -65,14 +71,18 @@ export class CopyReviews {
     if (!batch)
       return 'Use the proposal version from draft_site_copy or its latest correction. For other changes, name the field directly.';
     const changes = new Map(batch.changes);
+    const gaps = new Map(batch.gaps);
     const removed: number[] = [];
     const corrected: { item: number; text: string }[] = [];
     const seen = new Set<number>();
     for (const { item, text } of input.items) {
       if (seen.has(item)) return 'Give each draft number only once.';
       seen.add(item);
-      const change = changes.get(item);
-      if (!change) return 'No draft for item ' + item + '. Choose one of ' + [...batch.changes.keys()].join(', ') + '.';
+      const change = changes.get(item) ?? (text === null ? undefined : gaps.get(item));
+      if (!change) {
+        const options = [...batch.changes.keys(), ...(text === null ? [] : batch.gaps.keys())];
+        return 'No draft for item ' + item + '. Choose one of ' + options.join(', ') + '.';
+      }
       if (text === null) {
         changes.delete(item);
         removed.push(item);
@@ -81,6 +91,7 @@ export class CopyReviews {
       if (text.length > batch.limit || !singleLine(text))
         return 'Give item ' + item + ' one line of plain text within the original limit of ' + batch.limit + ' characters.';
       const field = change.operation === 'set_text' ? 'text' : Object.hasOwn(change.input, 'excerpt') ? 'excerpt' : 'description';
+      gaps.delete(item);
       changes.set(item, { ...change, input: { ...change.input, [field]: text } });
       corrected.push({ item, text });
     }
@@ -89,8 +100,9 @@ export class CopyReviews {
     p.version = current.version + 1;
     p.onlyPages = current.onlyPages;
     p.label = current.label;
-    if (changes.size) this.track(p, { ...batch, changes });
-    const review = { requests: 0, corrected, removed, remaining: [...changes.keys()], nextOffset: batch.nextOffset };
-    return { p, changes: [...changes.values()], review };
+    const ordered = new Map([...changes].sort(([a], [b]) => a - b));
+    if (ordered.size) this.track(p, { ...batch, changes: ordered, gaps });
+    const review = { requests: 0, corrected, removed, remaining: [...ordered.keys()], nextOffset: batch.nextOffset };
+    return { p, changes: [...ordered.values()], review };
   }
 }

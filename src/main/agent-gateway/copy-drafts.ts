@@ -34,6 +34,7 @@ import { textAt } from './targets';
 import type { CallContext } from './work';
 
 export const maxCopyItems = 12;
+const reviewCharacters = 190;
 const size = z.number().int().min(1).max(maxCopyItems);
 const instruction = z.string().trim().min(1).max(500);
 const field = z.string().trim().min(1).max(200);
@@ -321,15 +322,20 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
   const limit = input.maxCharacters ?? (task === 'search_descriptions' ? 160 : task === 'excerpts' ? 220 : 300);
   const changes: Change[] = [];
   const drafts: Array<{ item: number; route?: string; text: string; shortenedSource?: true }> = [];
-  const skipped: Array<{ item: number; route?: string; reason: string }> = [];
+  const skipped: Array<{ item: number; route?: string; reason: string; before?: string; canRevise?: true }> = [];
+  // Keep the address, never the rejected answer. A partial batch can then be finished by
+  // number without another read of the whole placement or another call to the model.
+  const gaps = new Map<number, Change>();
   const used = new Set<string>();
   let requests = 0;
   for (const [index, item] of plan.items.entries()) {
     ctx.signal.throwIfAborted();
     if (!current()) return 'The project changed during drafting. Read studio_context again.';
     const where = { item: index + 1, ...item.address };
-    const skip = (reason: string) => {
-      skipped.push({ ...where, reason });
+    const skip = (reason: string, retry = false) => {
+      const editable = retry && rewriting && item.source.length <= reviewCharacters && singleLine(item.source);
+      if (editable) gaps.set(where.item, item.change(item.source));
+      skipped.push({ ...where, reason, ...(editable ? { before: item.source } : {}) });
     };
     if (item.skip) {
       skip(item.skip);
@@ -360,15 +366,15 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
     if ('error' in result) return result.error;
     const text = choices ? selectSentence(choices, result.reply) : draftText(result.reply);
     if (!text || !singleLine(text)) {
-      skip(choices ? (text === null ? 'no matching sentence' : 'invalid sentence number') : 'expected one plain text answer');
+      skip(choices ? (text === null ? 'no matching sentence' : 'invalid sentence number') : 'expected one plain text answer', true);
       continue;
     }
     if (text.length > limit) {
-      skip('over the character limit');
+      skip('over the character limit', true);
       continue;
     }
     if (text === item.before?.trim()) {
-      skip('unchanged');
+      skip('unchanged', true);
       continue;
     }
     if (!rewriting && used.has(text.toLowerCase())) {
@@ -381,19 +387,24 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
     }
     used.add(text.toLowerCase());
     const evidence = rewriting
-      ? { before: clipText(source, 190), ...(source.length > 190 ? { shortenedBefore: true } : {}) }
+      ? { before: clipText(source, reviewCharacters), ...(source.length > reviewCharacters ? { shortenedBefore: true } : {}) }
       : sourceEvidence(source, text);
     drafts.push({ ...where, text, ...evidence, ...(item.source.length > source.length ? { shortenedSource: true as const } : {}) });
     changes.push(item.change(text));
   }
   if (!current()) return 'The project changed during drafting. Read studio_context again.';
+  // An all-skipped batch creates no proposal. Its numbers cannot address an earlier batch.
+  if (changes.length) for (const row of skipped) if (gaps.has(row.item)) row.canRevise = true;
   const review = {
     task,
     model: device.model,
     requests,
     drafts,
     skipped,
+    ...(changes.length && gaps.size
+      ? { next: 'Fill any canRevise item with revise_copy_drafts on this proposal. Send only the exceptions.' }
+      : {}),
     ...(plan.nextOffset !== undefined ? { nextOffset: plan.nextOffset } : {})
   };
-  return { changes, review, limit };
+  return { changes, review, limit, gaps };
 }
