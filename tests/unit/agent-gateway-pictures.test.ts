@@ -675,6 +675,98 @@ it('compares native pixels below the fold, a single exact crop, and a layout ind
   }
 });
 
+it('returns only changed regions with context, including below the fold, from one pair of pictures', async () => {
+  const { r, look, propose } = await camera();
+  const input = { ...(await propose()), compare: 'changes' };
+  const changedArea = { x: 111, y: 2083, width: 27, height: 6 };
+  const bounds = { x: 87, y: 2059, width: 75, height: 54 };
+  const comparedBounds = { x: 0, y: 0, width: 390, height: 3000 };
+  const canvas = sharp({ create: { width: 390, height: 3000, channels: 3, background: 'white' } });
+  const plain = await canvas.clone().png().toBuffer();
+  const marked = await canvas
+    .composite([
+      {
+        input: { create: { width: 27, height: 6, channels: 3, background: 'navy' } },
+        left: 111,
+        top: 2083
+      }
+    ])
+    .png()
+    .toBuffer();
+  let n = 0;
+  r.studio.shoot = async () => ({ ok: true, height: 3000, copy: null, png: n++ % 2 ? plain : marked });
+  const result = await look(input);
+  expect(result.isError).toBeFalsy();
+  expect(n).toBe(2);
+  expect(result.images).toHaveLength(2);
+  expect(result.body.views).toMatchObject([
+    {
+      picture: { image: 1, from: bounds.y, to: 2113, bounds, comparedBounds, imageWidth: 75, imageHeight: 54, compares: 'whole page' },
+      compared: { changedArea, changedPixels: 162, before: { image: 2, bounds, comparedBounds } }
+    }
+  ]);
+  const reference = await look({ ...input, compare: true, area: bounds });
+  expect(result.images).toEqual(reference.images);
+  const area = { x: 100, y: 2076, width: 60, height: 22 };
+  const limited = await look({ ...input, area });
+  expect(limited.body.views).toMatchObject([
+    {
+      picture: { bounds: area, comparedBounds: area, compares: 'region and position' },
+      compared: { changedArea, changedPixels: 162, before: { bounds: area } }
+    }
+  ]);
+  expect(limited.images).toEqual((await look({ ...input, compare: true, area })).images);
+  const unchanged = await look({ ...input, height: 1800 });
+  expect(unchanged.isError).toBeFalsy();
+  expect(unchanged.body.views).toMatchObject([{ compared: 'identical' }]);
+  expect(unchanged.images).toEqual([]);
+  for (const view of ['annotated', 'wireframe']) expect((await look({ ...input, view })).isError).toBe(true);
+});
+
+it('shows the end of the shorter page when only the height changed and skips unchanged widths', async () => {
+  const { r, look, propose } = await camera();
+  let n = 0;
+  r.studio.shoot = async (_url, width) => {
+    const height = n++ % 2 || width === 240 ? 300 : 400;
+    const png = await sharp({ create: { width, height, channels: 3, background: 'white' } })
+      .png()
+      .toBuffer();
+    return { ok: true, png, height, copy: null };
+  };
+  const result = await look({ ...(await propose()), compare: 'changes', widths: [240, 390] });
+  expect(result.isError).toBeFalsy();
+  expect(result.images).toHaveLength(2);
+  expect(result.body.views).toMatchObject([
+    { width: 240, compared: 'identical' },
+    {
+      width: 390,
+      picture: { image: 1, bounds: { y: 276, height: 124 } },
+      compared: {
+        changedPixels: 39000,
+        changedArea: { x: 0, y: 300, width: 390, height: 100 },
+        before: { image: 2, bounds: { y: 276, height: 24 } }
+      }
+    }
+  ]);
+});
+
+it('asks for a smaller area when it cannot locate a difference and never substitutes the top of the page', async () => {
+  const { r, look, propose } = await camera();
+  let n = 0;
+  r.studio.shoot = async (_url, width) => ({
+    ok: true,
+    height: 5001,
+    copy: null,
+    png: await sharp({ create: { width, height: 5001, channels: 3, background: n++ ? 'navy' : 'white' } })
+      .png()
+      .toBuffer()
+  });
+  const problem = await look({ ...(await propose()), compare: 'changes', widths: [1200] });
+  expect(problem.isError).toBe(true);
+  expect(problem.images).toEqual([]);
+  expect(problem.body.views).toMatchObject([{ compared: { unavailable: expect.stringMatching(/area/) } }]);
+});
+
 it('requires a proposal and both pictures to report a successful comparison without images', async () => {
   const { r, look, propose } = await camera();
   expect((await look({ compare: 'summary' })).isError).toBe(true);

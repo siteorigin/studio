@@ -176,7 +176,8 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
                     proposed: async () =>
                       pagePicture(await shoot(page.url, width, element), width, a, p.state, pageId, legend.slice(0, startLabels)),
                     saved: () => previous(legend.slice(0, proposedLabels))
-                  }
+                  },
+              a.compare
             );
             if (comparison.shown) shown = comparison.shown;
             if (!comparison.difference) legend.length = proposedLabels;
@@ -223,5 +224,5 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
     if (!originalPage(p.base, target)) return capture(page, { error: 'The page is new.' });
     return withPage(ctx, p.base, pageId, (before) => capture(page, before));
   });
-  return { images, views, legend, ok: a.compare === 'summary' ? compared === widths.length : images.length > 0 };
+  return { images, views, legend, ok: typeof a.compare === 'string' ? compared === widths.length : images.length > 0 };
 }

@@ -31,7 +31,7 @@ export function union(boxes: Box[], padding: number): Box {
 }
 
 /** Round outwards, so a fractional edge never drops a row of pixels. */
-function crop(box: Box, width: number, height: number) {
+export function crop(box: Box, width: number, height: number) {
   const x = Math.max(0, Math.floor(box.x));
   const y = Math.max(0, Math.floor(box.y));
   const right = Math.min(width, Math.ceil(box.x + box.width));

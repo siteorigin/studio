@@ -5,11 +5,24 @@ import type { z } from 'zod';
 import type { ProjectState } from '@shared/types';
 import type { ReviewShot } from '../review-shot';
 import type { SURFACE } from './surface';
-import { captureArea, hasCaptureRegion, MAX_DIFF_PIXELS, union, type Box } from '../capture-area';
+import { captureArea, crop, hasCaptureRegion, MAX_DIFF_PIXELS, union, type Box } from '../capture-area';
 import { draw, type Legend } from './drawing';
 
 export type Look = z.infer<typeof SURFACE.studio_look.schema>;
 const MAX_SIDE = 1568;
+
+function imageSize({ width, height }: Box) {
+  const scale = Math.min(1, MAX_SIDE / Math.max(width, height));
+  return { imageWidth: Math.max(1, Math.round(width * scale)), imageHeight: Math.max(1, Math.round(height * scale)) };
+}
+
+async function encode(canvas: ReturnType<typeof sharp>, width: number, height: number, wire: boolean, drawing?: ReturnType<typeof draw>) {
+  canvas.resize(width, height, { fit: 'fill' });
+  if (drawing?.numbers.length) canvas.composite([{ input: drawing.overlay }]);
+  const data = await (wire ? canvas.png() : canvas.jpeg({ quality: 82 })).toBuffer();
+  const mediaType = wire ? ('image/png' as const) : ('image/jpeg' as const);
+  return { mediaType, data: data.toString('base64'), width, height, bytes: data.length };
+}
 
 export async function pagePicture(
   shot: ReviewShot,
@@ -26,9 +39,7 @@ export async function pagePicture(
   if (typeof frame === 'string') return { unavailable: frame } as const;
   const { bounds, clipped, geometry } = frame;
   const { x, y, width: w, height: h } = bounds;
-  const scale = Math.min(1, MAX_SIDE / Math.max(w, h));
-  const imageWidth = Math.max(1, Math.round(w * scale));
-  const imageHeight = Math.max(1, Math.round(h * scale));
+  const { imageWidth, imageHeight } = imageSize(bounds);
   const drawing =
     geometry && view !== 'page'
       ? draw(state, pageId, geometry.blocks, bounds, imageWidth, imageHeight, legend, a.labels !== false, a.target)
@@ -43,22 +54,20 @@ export async function pagePicture(
     : a.compare && region && !shot.clip
       ? await extract().png().toBuffer()
       : shot.png;
-  const encode = async () => {
-    const canvas = wire || (a.compare && region) ? sharp(comparison) : extract();
-    canvas.resize(imageWidth, imageHeight, { fit: 'fill' });
-    if (drawing?.numbers.length) canvas.composite([{ input: drawing.overlay }]);
-    const data = await (wire ? canvas.png() : canvas.jpeg({ quality: 82 })).toBuffer();
-    const mediaType = wire ? ('image/png' as const) : ('image/jpeg' as const);
-    return { mediaType, data: data.toString('base64'), width: imageWidth, height: imageHeight, bytes: data.length };
-  };
+  const comparedBounds = region || wire ? bounds : { ...bounds, y: 0, height: shot.height };
+  const image =
+    typeof a.compare === 'string'
+      ? undefined
+      : await encode(wire || (a.compare && region) ? sharp(comparison) : extract(), imageWidth, imageHeight, wire, drawing);
   return {
-    image: a.compare === 'summary' ? undefined : await encode(),
-    comparison: { png: comparison, bounds: region || wire ? bounds : { ...bounds, y: 0, height: shot.height }, wire },
+    image,
+    comparison: { png: comparison, bounds: comparedBounds, wire },
     details: {
       pageHeight: shot.height,
       from: y,
       to: y + h,
       bounds,
+      ...(a.compare === 'changes' ? { comparedBounds } : {}),
       ...(shot.control ? { control: shot.control } : {}),
       imageWidth,
       imageHeight,
@@ -80,6 +89,22 @@ type Comparison = { png: Buffer; bounds: Box; wire: boolean };
 type Picture = Awaited<ReturnType<typeof pagePicture>>;
 type Frame = Extract<Picture, { comparison: Comparison }>;
 
+/** Work from the verified pixels, including anything below the first screen.
+ * Preserve context on each side without expanding a caller's explicit crop. */
+async function detail(frame: Frame, changed: Box): Promise<Frame> {
+  const { png, bounds: source } = frame.comparison;
+  const area = union([changed], 24);
+  const local = crop({ ...area, x: area.x - source.x, y: area.y - source.y }, source.width, source.height);
+  const bounds = { ...local, x: local.x + source.x, y: local.y + source.y };
+  const size = imageSize(bounds);
+  const canvas = sharp(png).extract({ left: local.x, top: local.y, width: local.width, height: local.height });
+  return {
+    comparison: frame.comparison,
+    image: await encode(canvas, size.imageWidth, size.imageHeight, false),
+    details: { ...frame.details, ...size, bounds, from: bounds.y, to: bounds.y + bounds.height }
+  };
+}
+
 /** A fresh Chromium page can occasionally rasterise the same scaled photograph a few shades differently.
  * Check each snapshot independently. Require three identical frames out of at most five, accepting at
  * most two paint variants of the same layout. Never select a picture based on the size of the edit. */
@@ -98,11 +123,9 @@ async function confirm(first: Frame, repeat: () => Promise<Picture>) {
   }
 }
 
-export async function comparePictures(
-  shown: Frame,
-  was: Frame,
-  repeat: 'verified' | { proposed: () => Promise<Picture>; saved: () => Promise<Picture> }
-) {
+type Repeat = 'verified' | { proposed: () => Promise<Picture>; saved: () => Promise<Picture> };
+
+async function verifiedDifference(shown: Frame, was: Frame, repeat: Repeat) {
   // A control pair from the same document already repeated both captures.
   if (repeat === 'verified') return { shown, was, difference: await pixelDifference(was.comparison, shown.comparison) };
   let verify = false;
@@ -112,6 +135,15 @@ export async function comparePictures(
   const before = after && (await confirm(was, repeat.saved));
   if (!before || !after) return { unavailable: 'The page did not produce stable pictures for comparison.' };
   return { shown: after, was: before, difference: await pixelDifference(before.comparison, after.comparison) };
+}
+
+export async function comparePictures(shown: Frame, was: Frame, repeat: Repeat, mode: Look['compare']) {
+  const result = await verifiedDifference(shown, was, repeat);
+  if (mode !== 'changes' || !result.difference) return result;
+  const { changedArea } = result.difference;
+  if (!changedArea)
+    return { unavailable: 'The pictures differ, but are too large to locate the change. Compare a smaller area or target.' };
+  return { ...result, shown: await detail(result.shown, changedArea), was: await detail(result.was, changedArea) };
 }
 
 function closeShades(a: number, b: number) {

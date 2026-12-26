@@ -571,6 +571,17 @@ try {
       assert.ok(detail.picture.bounds.width < 390);
       save('menu-focus-detail.jpg', close.images[0]);
       save('menu-rest-detail.jpg', close.images[1]);
+      const auto = await ok('studio_look', { pageId: home.id, widths: [390], control, baseline: 'rest', compare: 'changes' });
+      const [focus] = auto.body.views;
+      assert.equal(auto.images.length, 2);
+      assert.deepEqual(focus.compared.changedArea, compared.changedArea);
+      assert.equal(focus.compared.changedPixels, compared.changedPixels);
+      assert.equal(focus.picture.comparedBounds.width, 390);
+      assert.equal(focus.picture.comparedBounds.height, picture.pageHeight);
+      assert.ok(focus.picture.bounds.width <= compared.changedArea.width + 48);
+      assert.ok(focus.picture.bounds.height <= compared.changedArea.height + 48);
+      assert.deepEqual(focus.picture.bounds, focus.compared.before.bounds);
+      save('menu-focus-change.jpg', auto.images[0]);
     }
   }
   assert.deepEqual(
@@ -725,6 +736,29 @@ try {
   assert.equal(look.body.views[2].compared, 'identical', 'the wide desktop did not');
   assert.equal(look.body.views[0].measured.report.documentWidth, 390);
   assert.equal(look.body.comparedWithRevision, inspected.revision);
+  step('receive close-ups only at widths where the proposed layout changes');
+  const changesOnly = await ok('studio_look', {
+    pageId: pricing.id,
+    proposal,
+    compare: 'changes',
+    widths: [1280, 390, 1440],
+    measure: false
+  });
+  assert.equal(changesOnly.images.length, 2, JSON.stringify(changesOnly.body));
+  const [desktopView, phoneView, wideView] = changesOnly.body.views;
+  assert.equal(desktopView.compared, 'identical');
+  assert.equal(wideView.compared, 'identical');
+  assert.equal(desktopView.picture.image, undefined);
+  assert.equal(wideView.picture.image, undefined);
+  assert.equal(phoneView.picture.image, 1);
+  assert.equal(phoneView.compared.before.image, 2);
+  assert.deepEqual(phoneView.compared.changedArea, delta.changedArea);
+  assert.equal(phoneView.compared.changedPixels, delta.changedPixels);
+  assert.equal(phoneView.picture.bounds.y, Math.max(0, delta.changedArea.y - 24));
+  assert.equal(phoneView.picture.comparedBounds.y, 0);
+  assert.equal(phoneView.picture.comparedBounds.height, phoneView.picture.pageHeight);
+  assert.equal(phoneView.compared.before.comparedBounds.height, phoneView.compared.before.pageHeight);
+  changesOnly.images.forEach((image, i) => save(`pricing-change-${i}.jpg`, image));
   const card = Object.keys(parts).find((id) => parts[id].repeatsPerItemOf === 'plans');
   const boxes = await ok('studio_read', {
     operation: 'inspect_layout',

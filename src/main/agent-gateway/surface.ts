@@ -86,9 +86,9 @@ export const SURFACE = {
         openDisclosure: OPEN_DISCLOSURE,
         control: CONTROL_STYLE,
         compare: z
-          .union([z.boolean(), z.literal('summary')])
+          .union([z.boolean(), z.enum(['summary', 'changes'])])
           .optional()
-          .describe('true for images, "summary" for text. Reuse changedArea as area.'),
+          .describe('true for images, "summary" for text, "changes" for close-ups of differences only (page view).'),
         baseline: z.literal('rest').optional().describe('Compare before styling control or, if absent, opening disclosure.'),
         view: z.enum(['page', 'annotated', 'wireframe']).optional().describe('Default page. Numbers refer to legend targets.'),
         labels: z.boolean().optional().describe('false hides wireframe numbers.'),
@@ -186,6 +186,7 @@ export function lookProblem(a: z.infer<typeof SURFACE.studio_look.schema>) {
     return 'For baseline rest, give compare and either control or openDisclosure.';
   if (a.compare && !a.proposal && !a.baseline)
     return 'Give a proposal to compare it with its starting revision. For a control or disclosure use baseline rest.';
+  if (a.compare === 'changes' && a.view && a.view !== 'page') return 'For close-ups of changes use the page view.';
   if (a.openDisclosure && a.measure)
     return 'For an open disclosure omit measure. Use inspect_outline with openDisclosure for names and boxes.';
   if (a.control && a.measure) return 'For a control style omit measure. Use inspect_outline with control for names and boxes.';
