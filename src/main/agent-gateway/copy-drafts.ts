@@ -16,7 +16,7 @@ import {
 } from '@agent/copy-draft';
 import { publishedState } from '@engine/published-state';
 import { getTree } from '@engine/tree';
-import { entryText, pageText } from '@generator/search';
+import { pageText } from '@generator/search';
 import { isSyncedCollection, siteEntries } from '@shared/collections';
 import { previewPage } from '@shared/inspect-target';
 import { placementItems, repeatedPartList } from '@shared/item-styles';
@@ -90,8 +90,8 @@ const schema = z.discriminatedUnion('task', [
   z
     .object({
       task: z.literal('rewrite_list'),
-      target: TARGET.describe('One repeated part of a placement, with partId and without itemId.'),
-      field: field.describe('A plain text field of each item, such as plans.name. See inspect_element.'),
+      target: TARGET.describe('Use the repeated text partId from inspect_element, such as question for an FAQ. Omit itemId.'),
+      field: field.describe('The complete list field, such as items.question for an FAQ or plans.name for prices.'),
       instruction,
       ...pagination,
       ...common
@@ -178,6 +178,16 @@ function listFields(state: ProjectState, input: Extract<Rewrite, { task: 'rewrit
   }
   const def = node?.kind === 'instance' && state.components[node.definitionId];
   const list = def && repeatedPartList(def, target.partId);
+  if (def && !list && def.properties[target.partId]?.type === 'list') {
+    const parts = Object.keys(def.parts).filter((id) => repeatedPartList(def, id) === target.partId);
+    return (
+      target.partId +
+      ' names the list. Choose the repeated text partId for ' +
+      input.field +
+      (parts.length ? ' from ' + parts.slice(0, 12).join(', ') : '') +
+      '. Check inspect_element.'
+    );
+  }
   if (!list || !def || node.kind !== 'instance' || Object.hasOwn(node.listSources ?? {}, list) || !input.field.startsWith(list + '.'))
     return 'Choose a repeated part with its own editable list field. Check inspect_element.';
   const { selected, nextOffset } = slice(placementItems(def, node, list), input);
@@ -241,8 +251,8 @@ function documents(site: ProjectState, input: Exclude<Request, Rewrite>): Plan |
       if (input.verbatim) return body;
       if (!body.trim()) return '';
       // Page titles can be navigation labels. Prefer the visitor's actual opening for a search description.
-      const content = excerpts ? [title, body] : [searchOpening(body)];
-      return [siteNameIn(site.site, language), ...content].join('\n');
+      if (excerpts) return [title, body].join('\n');
+      return [siteNameIn(site.site, language), searchOpening(body)].join('\n');
     };
     if (at.kind === 'page') {
       const page = site.pages[id];
@@ -271,11 +281,9 @@ function documents(site: ProjectState, input: Exclude<Request, Rewrite>): Plan |
         prompt: promptFor(language),
         skip,
         before: excerpts ? entry.excerpt : entry.seo?.description,
-        source: skip
-          ? ''
-          : input.verbatim
-            ? richTextToPlain(entry.body)
-            : words(language, (!excerpts && entry.excerpt?.trim()) || entryText(site, collection, entry)),
+        // The search index includes the layout, reading time, publication date and previous
+        // excerpt. A writer can mistake those for facts about the event in the article.
+        source: skip ? '' : words(language, (!excerpts && !input.verbatim && entry.excerpt?.trim()) || richTextToPlain(entry.body)),
         change: (text) => ({
           operation: 'entry.update',
           input: { collectionId, entryId: id, [excerpts ? 'excerpt' : 'description']: text },

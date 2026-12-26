@@ -454,6 +454,11 @@ it('expands one FAQ part to its item IDs, pages through a proposal and leaves ev
   const items = structuredClone(original.props.items ?? property.default) as Array<{ id: string; question: string }>;
   expect(items.length).toBeGreaterThan(2);
   const request = { task: 'rewrite_list', target, field: 'items.question', instruction: 'Write a shorter question.' };
+  const mistaken = await r.call('studio_edit', {
+    changes: batch({ ...request, target: { ...target, partId: 'items' } })
+  });
+  expect(mistaken.body.message).toContain('partId');
+  expect(mistaken.body.message).toContain('items');
   for (const input of [
     { ...request, target: { ...target, itemId: items[0].id } },
     { ...request, target: { ...target, partId: 'heading' } },
@@ -596,6 +601,38 @@ it('only drafts missing public excerpts and never reads an unpublished article i
   const expected = structuredClone(state);
   expected.collections.notes.entries.en_second.excerpt = draft;
   expect(r.session.state).toEqual(expected);
+});
+
+it('keeps the publication date, layout copy and previous excerpt out of the material for a new excerpt', async () => {
+  const { r, attach, inputs } = await connected();
+  attach();
+  const collectionId = 'classes';
+  const entryId = 'en_lino';
+  const title = 'Linocut';
+  const text = 'Bring a lino block to Bridge House.';
+  const made = await r.call('studio_edit', {
+    changes: [
+      { operation: 'collection.create', input: { collectionId, name: 'Courses', kind: 'editorial' } },
+      {
+        operation: 'entry.create',
+        input: {
+          collectionId,
+          entryId,
+          title,
+          slug: 'lino',
+          draft: false,
+          publishedAt: '2021-02-14',
+          excerpt: 'An earlier class at the mill.',
+          body: [{ type: 'p', spans: [{ text }] }]
+        }
+      }
+    ]
+  });
+  expect(made.body, JSON.stringify(made.body)).toMatchObject({ status: 'applied' });
+  const preview = await r.call('studio_edit', { changes: batch({ task: 'excerpts', pages: [entryId], replaceExisting: true }) });
+  expect(preview.body).toMatchObject({ status: 'proposed', review: { drafts: [{ sourceQuote: title + '\n' + text }] } });
+  expect(inputs).toHaveLength(1);
+  expect(JSON.stringify(inputs)).not.toMatch(/2021|earlier class/);
 });
 
 it.each(['changed', 'unpublished'])('never lands an excerpt after the source article was %s', async (reason) => {
