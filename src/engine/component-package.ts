@@ -46,6 +46,7 @@ import { originFields, originOf } from '@shared/component-lineage';
 import { newId } from '@shared/ids';
 import { codeAxisProblems } from '@shared/variants';
 import { publishedProblem } from '@shared/table-cells';
+import { placeholderFromProblem } from '@shared/visitor-text';
 import { effectiveTokens } from './effective-tokens';
 import { CUSTOM_DIR, defFile, defKey } from '@shared/component-paths';
 import { siteTheme } from '@catalogue/index';
@@ -728,6 +729,8 @@ function checkShape(def: ComponentDefinition, inPackage: ReadonlySet<string>) {
       type?: unknown;
       options?: unknown;
       published?: unknown;
+      format?: unknown;
+      placeholderFrom?: unknown;
     }>) {
       if (
         f.type === 'enum' &&
@@ -737,6 +740,9 @@ function checkShape(def: ComponentDefinition, inPackage: ReadonlySet<string>) {
       // A table's mark that it shows the whole table is kept as it is written, so it must be one the app reads.
       const published = publishedProblem(f, true, f !== prop);
       if (published) damaged(`its property "${k}" is marked wrongly: ${published}`);
+      // So is the visitor text a text box shows while it is empty.
+      const placeholder = placeholderFromProblem(f, f !== prop);
+      if (placeholder) damaged(`its property "${k}" is marked wrongly: ${placeholder}`);
     }
   }
   for (const [axis, a] of Object.entries(def.variantAxes ?? {}))

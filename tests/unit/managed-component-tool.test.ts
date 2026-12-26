@@ -13,6 +13,7 @@ import { createStarterState } from '@catalogue/starters';
 import { catalogueComponent } from '@catalogue/index';
 import { validateState } from '@pipeline/validate';
 import { drafts } from '@engine/draft';
+import { normalizePropSchema } from '@engine/schema';
 import { generateComponentsCss, generateManagedComponent, nestedOverrideClass } from '@generator/index';
 import { defFile } from '@shared/component-paths';
 import { renderedContent } from '@generator/checks';
@@ -1234,6 +1235,40 @@ describe('upsert_managed_component: building in one call (#359)', () => {
     expect(r.ok).toBe(true);
     expect((await call(pricing({ definitionId: id, description: 'Prices.' }))).ok).toBe(true);
     expect(s.state.components[id].properties.heading).toMatchObject({ copyEditable: true });
+  });
+
+  it('keeps through a rebuild the visitor text a property’s empty box shows (#7058)', async () => {
+    const { s, call } = await session();
+    const made = await call(pricing());
+    expect(made.ok).toBe(true);
+    const id = made.content.definitionId;
+    const mark = (prop: string, placeholderFrom: string) =>
+      s.apply(
+        {
+          operations: [
+            {
+              type: 'component.setPropSchema',
+              definitionId: id,
+              prop,
+              schema: { ...s.state.components[id].properties[prop], placeholderFrom }
+            } as never
+          ]
+        },
+        { label: 'Mark' }
+      );
+    expect(JSON.stringify(await mark('heading', 'formSubmitted'))).toMatch(/placeholderFrom must name a piece of visitor text/);
+    expect(JSON.stringify(await mark('plans', 'formSubmit'))).toMatch(/can have placeholderFrom/);
+    const { heading } = s.state.components[id].properties;
+    const refuses = (schema: Record<string, unknown>) =>
+      expect(() => normalizePropSchema(schema, s.state, 'x')).toThrow(/only a component's own text property can have placeholderFrom/);
+    refuses({ ...heading, format: 'date', default: '', placeholderFrom: 'formSubmit' });
+    refuses({ type: 'object', label: 'Button', fields: { label: { ...heading, placeholderFrom: 'formSubmit' } } });
+    for (const key of ['formSubmit', 'formSent']) {
+      expect(await mark('heading', key)).toMatchObject({ ok: true });
+      expect(s.state.components[id].properties.heading).toMatchObject({ placeholderFrom: key });
+      expect((await call(pricing({ definitionId: id, description: `Prices, ${key}.` }))).ok).toBe(true);
+      expect(s.state.components[id].properties.heading).toMatchObject({ placeholderFrom: key });
+    }
   });
 
   it('keeps through a rebuild which defaults are sample content, on a property and on a list field (#1639)', async () => {

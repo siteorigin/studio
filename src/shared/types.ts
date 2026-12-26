@@ -13,6 +13,7 @@ import type { ArchivePreset } from './archive-presets';
 import type { PaintNode } from './section-paint';
 import type { HealthRules } from './health-rules';
 import type { WordpressMigrationDoc } from './wordpress-migration';
+import type { VisitorTextKey } from './visitor-text';
 import { RESPONSIVE_SCOPES, type ResponsiveScope } from './responsive-scopes';
 
 export type { RichBlock, RichImageBlock, RichListBlock, RichListType, RichSpan, RichText, RichTextBlock } from './richtext';
@@ -549,6 +550,12 @@ export interface StringProp extends PropBase {
    * else is accepted for it.
    */
   format?: 'date';
+  /**
+   * The piece of visitor text the component shows while the property is empty (a form's send button): its box shows that
+   * text in grey, in the page's language and the site's own wording, and the stored value stays empty. Only a component's
+   * own property has one, never a list's or an object's field (see placeholderFromProblem).
+   */
+  placeholderFrom?: VisitorTextKey;
   /**
    * The design offers this property to a live session's Copy Editor on the site's pages: a piece of copy or a picture,
    * never anything that shapes the layout. It is an offer the host's check still holds to (engine/copy-editor.ts
