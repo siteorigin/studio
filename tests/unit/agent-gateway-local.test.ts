@@ -209,6 +209,57 @@ it.each(['cancel', 'switch project', 'reload model', 'edit', 'revise proposal'])
 
 const batch = (input: unknown) => [{ operation: 'draft_site_copy', input }];
 
+it('refuses a description based on old page text even when the author never touched the description', async () => {
+  const { r, attach, target, inputs } = await connected();
+  attach();
+  const pageId = target.owner.id;
+  const changes = batch({ task: 'search_descriptions', pages: [pageId], replaceExisting: true });
+  const preview = await r.call('studio_edit', { changes });
+  expect(preview.body.status).toBe('proposed');
+  const { proposal } = preview.body;
+  const correction = await r.call('studio_edit', {
+    proposal,
+    proposalVersion: 1,
+    changes: correct({ item: 1, text: 'Our pottery classes.' })
+  });
+  expect(correction.body.proposalVersion).toBe(2);
+  const edited = await r.call('studio_edit', {
+    changes: [{ operation: 'set_text', input: { target, field: 'heading', text: 'Painting lessons in Paarl' } }]
+  });
+  expect(edited.body.status).toBe('applied');
+  const { state, revision } = r.session;
+  const reply = await r.call('studio_finish', { proposal, proposalVersion: 2, action: 'apply' });
+  expect(reply.body).toMatchObject({ status: 'refused', changed: false, revision, message: expect.stringMatching(/source/i) });
+  expect(reply.body.message).toContain(pageId);
+  expect(r.session.state).toEqual(state);
+  expect(inputs).toHaveLength(1);
+});
+
+it('keeps an unrelated edit when the agent leaves the affected document out of its batch', async () => {
+  const { r, attach, target, inputs } = await connected(async function* () {
+    yield done(JSON.stringify({ text: inputs.length === 1 ? 'Browse the pottery range.' : draft }));
+  });
+  attach();
+  const home = target.owner.id;
+  const other = r.session.state.site.pageOrder.find((id) => id !== home)!;
+  const changes = batch({ task: 'search_descriptions', pages: [home, other], replaceExisting: true });
+  const {
+    body: { proposal }
+  } = await r.call('studio_edit', { changes });
+  const trimmed = await r.call('studio_edit', { proposal, proposalVersion: 1, changes: correct({ item: 1, text: null }) });
+  expect(trimmed.body.review).toMatchObject({ remaining: [2] });
+  const edited = await r.call('studio_edit', {
+    changes: [{ operation: 'set_text', input: { target, field: 'heading', text: 'Painting lessons in Paarl' } }]
+  });
+  expect(edited.body.status).toBe('applied');
+  const { state } = r.session;
+  const reply = await r.call('studio_finish', { proposal, proposalVersion: 2, action: 'apply' });
+  expect(reply.body).toMatchObject({ status: 'applied', merged: expect.any(String) });
+  expect(r.session.state.pages[home]).toEqual(state.pages[home]);
+  expect(r.session.state.pages[other].seo?.description).toBe(draft);
+  expect(inputs).toHaveLength(2);
+});
+
 it('turns a set of page descriptions into one proposal and one Undo without another trip through the agent', async () => {
   const words = ['Collection days and the weekly workshops at our studio.', 'Plan a visit to the gallery and find a class.'];
   const { r, inputs, attach } = await connected(async function* () {
@@ -454,6 +505,41 @@ it('only drafts missing public excerpts and never reads an unpublished article i
   const expected = structuredClone(state);
   expected.collections.notes.entries.en_second.excerpt = draft;
   expect(r.session.state).toEqual(expected);
+});
+
+it.each(['changed', 'unpublished'])('never lands an excerpt after the source article was %s', async (reason) => {
+  const { r, attach, inputs } = await connected();
+  attach();
+  const collectionId = 'notes';
+  const entryId = 'en_studio';
+  const paragraph = (text: string) => [{ type: 'p', spans: [{ text }] }];
+  const made = await r.call('studio_edit', {
+    changes: [
+      { operation: 'collection.create', input: { collectionId, name: 'Notes', kind: 'editorial' } },
+      {
+        operation: 'entry.create',
+        input: { collectionId, entryId, title: 'Weekends', slug: 'weekends', draft: false, body: paragraph('Clay lessons by the beach.') }
+      }
+    ]
+  });
+  expect(made.body.status).toBe('applied');
+  const preview = await r.call('studio_edit', { changes: batch({ task: 'excerpts', pages: [entryId] }) });
+  expect(preview.body, JSON.stringify(preview.body)).toMatchObject({ status: 'proposed' });
+  const { proposal } = preview.body;
+  const extended = await r.call('studio_edit', {
+    proposal,
+    proposalVersion: 1,
+    changes: [{ operation: 'page.update', input: { pageId: r.session.state.site.homePageId, title: 'Pottery' } }]
+  });
+  expect(extended.body.proposalVersion).toBe(2);
+  const edit = reason === 'changed' ? { body: paragraph('There are no classes on weekends.') } : { draft: true };
+  const edited = await r.call('studio_edit', { changes: [{ operation: 'entry.update', input: { collectionId, entryId, ...edit } }] });
+  expect(edited.body, JSON.stringify(edited.body)).toMatchObject({ status: 'applied' });
+  const { state, revision } = r.session;
+  const reply = await r.call('studio_finish', { proposal, proposalVersion: 2, action: 'apply' });
+  expect(reply.body).toMatchObject({ status: 'refused', changed: false, revision, message: expect.stringContaining(entryId) });
+  expect(r.session.state).toEqual(state);
+  expect(inputs).toHaveLength(1);
 });
 
 it.each(['cancel', 'author edit', 'tool call', 'model reload'])('drops the entire batch on a mid-batch %s', async (reason) => {
