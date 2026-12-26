@@ -875,10 +875,25 @@ describe('acting beyond an edit', () => {
     expect(r.requests.map((q) => q.channel)).toEqual(['projects:open']);
   });
 
+  it.each(['list_history', 'list_versions', 'check_launch'])(
+    'identifies the saved project and revision on %s across reopen',
+    async (operation) => {
+      const r = await rig();
+      const read = async () => (await r.call('studio_read', { operation })).body;
+      const first = (await r.call('studio_context')).body;
+      expect(await read()).toMatchObject({ projectId: first.projectId, revision: r.session.revision });
+      r.settings.opening = 'opened-again';
+      const next = await read();
+      expect(next).toMatchObject({ projectId: (await r.call('studio_context')).body.projectId, revision: r.session.revision });
+      expect(next.projectId).not.toBe(first.projectId);
+    }
+  );
+
   it('checks for launch without publishing anything', async () => {
     const r = await rig();
     const { body } = await r.call('studio_read', { operation: 'check_launch' });
     expect(body).toMatchObject({ published: false, revision: r.session.revision, pages: { published: 3 } });
+    expect(JSON.stringify(body).match(/"projectId":/g)).toHaveLength(1);
     expect(JSON.stringify(body.notChecked)).toMatch(/live website/);
     expect(r.requests).toEqual([]);
   });
@@ -946,6 +961,13 @@ describe('a long call', () => {
     expect((await ask()).body).toMatchObject({ status: 'running', job: started.body.job });
     finish({ ok: true, id: 'v1' });
     await expect.poll(async () => (await ask()).body).toMatchObject({ status: 'done', id: 'v1' });
+    // Asking again after a reopen returns the original receipt. It
+    // cannot supply a fresh project ID for an old operation.
+    const receipt = (await ask()).body;
+    expect(receipt.projectId).toBe((await r.call('studio_context')).body.projectId);
+    r.settings.opening = 'opened-again';
+    expect((await r.call('studio_context')).body.projectId).not.toBe(receipt.projectId);
+    expect((await ask()).body).toEqual(receipt);
   });
 });
 

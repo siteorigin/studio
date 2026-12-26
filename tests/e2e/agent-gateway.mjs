@@ -309,6 +309,8 @@ async function publication(projectId) {
   );
   const pages = ['/news/', '/news/page/2/', 'en_workshop', 'en_courtyard'];
   const check = (await ok('studio_read', { operation: 'check_launch', input: { pages } })).body;
+  assert.equal(check.projectId, projectId);
+  assert.equal(JSON.stringify(check).match(/"projectId":/g).length, 1);
   assert.deepEqual(check.entries, { published: 2, drafts: ['Unannounced'] });
   assert.equal(check.archives, 2);
   assert.deepEqual(

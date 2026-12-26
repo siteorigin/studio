@@ -782,7 +782,7 @@ it('paginates duplicate library names, serves only an image by ID, and drops the
   expect(worker).not.toHaveBeenCalled();
   const good = await read({ assetId: assets[1].id });
   expect(good).toMatchObject({
-    body: { assetId: assets[1].id, revision: r.session.revision },
+    body: { assetId: assets[1].id, projectId: one.projectId, revision: r.session.revision },
     images: [{ image: { mediaType: 'image/png', data: copy.data.toString('base64') } }]
   });
   expect(JSON.stringify(good)).not.toContain('static/assets/');

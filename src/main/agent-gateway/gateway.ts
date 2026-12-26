@@ -518,7 +518,14 @@ export class Gateway {
     const e = this.entry(operation, 'read', ctx.code);
     if (e.kind === 'gateway' || e.kind === 'request') {
       if (proposal) return refused(`${operation} reads the project itself, not a proposal.`);
-      return this.request(e as GatewayEntry | RequestEntry, input, ctx);
+      const result = await this.request(e as GatewayEntry | RequestEntry, input, ctx);
+      // The gateway's project reads choose their own revision. A launch
+      // check, for example, waits for pending image copies first. Preserve
+      // that revision and identify its opening once, as query reads do.
+      // check_job can return a result for another opening unchanged.
+      if (e.kind !== 'gateway' || e.anywhere || result.isError) return result;
+      this.open(ctx);
+      return { ...result, body: { ...result.body, projectId: this.projectId } };
     }
     const { session, opening } = this.open(ctx);
     const args = e.schema.safeParse(input);

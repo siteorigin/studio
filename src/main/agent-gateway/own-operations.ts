@@ -116,9 +116,11 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
     related: ['review_version', 'restore_version', 'save_version'],
     schema: z.object({}).strict(),
     run: async (c) => {
-      const { list, problem } = c.open().session.versionsInfo();
+      const { session } = c.open();
+      const { list, problem } = session.versionsInfo();
       return {
         body: {
+          revision: session.revision,
           versions: list.map(({ id, name, time, auto, pinned, pages }) => ({
             id,
             name,
@@ -232,8 +234,10 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
         return result.body;
       };
       try {
-        const part = async (operation: string, input: Record<string, unknown> = {}) =>
-          auditSummary(operation, input, await read(operation, input));
+        const part = async (operation: string, input: Record<string, unknown> = {}) => {
+          const { projectId: _project, ...result } = await read(operation, input);
+          return auditSummary(operation, input, result);
+        };
         const [project, seo, speed] = [
           await part('validate_project', { profile: 'project' }),
           await part('audit_seo'),
