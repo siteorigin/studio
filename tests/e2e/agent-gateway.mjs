@@ -183,11 +183,33 @@ async function publication(projectId) {
           slug: title.toLowerCase(),
           publishedAt: '2025-03-0' + (3 - i),
           draft: i === 2,
-          body: 'Visiting the ' + title
+          body: 'Visiting the ' + title + (i === 0 ? '\n\nWe meet at noon.\n\nEnter through the garden.' : '')
         }
       }))
     ]
   });
+  step('replace one read article paragraph while preserving the opening and closing blocks');
+  const article = { collectionId, entryId: 'en_workshop' };
+  const read = async (proposal) => (await ok('studio_read', { operation: 'read_collection_entry', input: article, proposal })).body;
+  const original = await read();
+  assert.equal(original.blocks.length, 3);
+  const revised = (
+    await ok('studio_edit', {
+      projectId,
+      revision: original.revision,
+      mode: 'preview',
+      changes: [
+        { operation: 'edit_entry_text', input: { ...article, action: 'replace', block: 1, text: 'We meet at ten in the morning.' } }
+      ]
+    })
+  ).body;
+  assert.equal(revised.status, 'proposed');
+  assert.equal((await read()).text, original.text);
+  assert.equal((await read(revised.proposal)).text, original.text.replace('We meet at noon.', 'We meet at ten in the morning.'));
+  assert.equal(
+    (await ok('studio_finish', { proposal: revised.proposal, proposalVersion: revised.proposalVersion, action: 'apply' })).body.status,
+    'applied'
+  );
   const pages = ['/news/', '/news/page/2/', 'en_workshop', 'en_courtyard'];
   const check = (await ok('studio_read', { operation: 'check_launch', input: { pages } })).body;
   assert.deepEqual(check.entries, { published: 2, drafts: ['Unannounced'] });
@@ -205,6 +227,9 @@ async function publication(projectId) {
   assert.match(html('news/index.html'), /Workshop/);
   assert.match(html('news/page/2/index.html'), /Courtyard/);
   assert.match(html('news/workshop/index.html'), /Visiting the Workshop/);
+  assert.match(html('news/workshop/index.html'), /We meet at ten in the morning\./);
+  assert.match(html('news/workshop/index.html'), /Enter through the garden\./);
+  assert.doesNotMatch(html('news/workshop/index.html'), /We meet at noon\./);
   assert.match(html('news/courtyard/index.html'), /Visiting the Courtyard/);
   assert.equal(html('rss/news.xml').match(/<item>/g)?.length, 2);
   for (const file of readdirSync(path, { recursive: true })) {
