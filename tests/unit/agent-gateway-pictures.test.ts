@@ -373,6 +373,29 @@ it('compares a control to rest on the same page, keeping a surrounding menu open
   expect(r.session.revision).toBe(revision);
 });
 
+it('uses a verified control pair from one document even when the whole background changes by a single shade', async () => {
+  const { r, look } = await camera();
+  const control = { name: 'Classes', state: 'focus-visible' };
+  const area = { x: 10, y: 0, width: 50, height: 38 };
+  const plain = await paint(255);
+  const highlighted = await paint(254);
+  const shoot = vi.spyOn(r.studio, 'shoot').mockResolvedValue({
+    ok: true,
+    copy: null,
+    height: 100,
+    png: highlighted,
+    control: { role: 'link', area },
+    atRest: { ok: true, copy: null, height: 100, png: plain }
+  });
+  const shot = await look({ baseline: 'rest', compare: 'summary', control, openDisclosure: 'Menu' });
+  expect(shot.body.views).toMatchObject([
+    { picture: { control: { area } }, compared: { changedPixels: 39000, changedArea: { x: 0, y: 0, width: 390, height: 100 } } }
+  ]);
+  expect(shoot).toHaveBeenCalledTimes(1);
+  expect(shoot.mock.calls[0][4]).toMatchObject({ control, openDisclosure: 'Menu', withRest: true });
+  expect(shot.images).toHaveLength(0);
+});
+
 it('reports a disclosure difference in a proposal against its own default state without reading the saved page', async () => {
   const { r, look, propose } = await camera();
   const draft = await propose();

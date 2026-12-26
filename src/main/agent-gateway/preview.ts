@@ -8,7 +8,8 @@ import { previewPage, type PreviewPage } from '@shared/inspect-target';
 import { scopeForWidth } from '@shared/responsive-scopes';
 import { VIEWPORT_PRESETS } from '@shared/styles';
 import type { ProjectState } from '@shared/types';
-import { hasCaptureRegion, type Box, type CaptureTarget } from '../capture-area';
+import { hasCaptureRegion, type CaptureTarget } from '../capture-area';
+import type { ReviewShot } from '../review-shot';
 import type { Legend } from './drawing';
 import type { Reply } from './gateway';
 import { comparePictures, pagePicture, type Look } from './picture';
@@ -95,22 +96,16 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
   const widths = [...new Set(a.widths ?? [VIEWPORT_PRESETS.desktop, VIEWPORT_PRESETS.phone])];
   const legend: Legend = [];
   const kind = a.view ?? 'page';
-  const picture = async (
-    url: string,
-    width: number,
-    state: ProjectState,
-    desc?: CaptureTarget,
-    labels = legend,
-    rest = false,
-    anchor?: Box
-  ) => {
+  const shoot = async (url: string, width: number, desc?: CaptureTarget, mode: 'shown' | 'rest' | 'pair' = 'shown') => {
     ctx.signal.throwIfAborted();
+    const rest = mode === 'rest';
     const shot = await ctx.studio.shoot(url, width, ctx.signal, scheme, {
       target: desc,
       // Compare one thing at a time. To compare a link inside an open
       // menu, keep that same menu open in the resting picture.
       openDisclosure: rest && !a.control ? undefined : a.openDisclosure,
       control: rest ? undefined : a.control,
+      withRest: mode === 'pair',
       view: kind,
       area: a.area,
       padding: a.padding,
@@ -121,9 +116,9 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
       preferPageRaster: !!a.compare || hasCaptureRegion(a)
     });
     ctx.signal.throwIfAborted();
-    return pagePicture(shot, width, a, state, pageId, labels, anchor);
+    return shot;
   };
-  const add = (label: string, width: number, shown: Awaited<ReturnType<typeof picture>>) => {
+  const add = (label: string, width: number, shown: Awaited<ReturnType<typeof pagePicture>>) => {
     if (!shown.comparison) return { unavailable: shown.unavailable };
     if (!shown.image) return shown.details;
     images.push({ label: `${label}, ${target.title}, ${width} px wide${kind === 'page' ? '' : ', ' + kind}`, image: shown.image });
@@ -143,7 +138,9 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
         continue;
       }
       const startLabels = legend.length;
-      let shown = await picture(page.url, width, p.state, element);
+      const first = await shoot(page.url, width, element, rest && a.control && kind !== 'wireframe' ? 'pair' : 'shown');
+      const paired = first.ok ? first.atRest : undefined;
+      let shown = await pagePicture(first, width, a, p.state, pageId, legend);
       let comparison: Awaited<ReturnType<typeof comparePictures>> | undefined;
       if (shown.comparison && before) {
         if ('error' in before) view.compared = { unavailable: before.error };
@@ -155,15 +152,29 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
           // Use the same below-fold band in the two images even if the
           // control is only measurable in the styled picture.
           const anchor = rest ? shown.details.control?.area : undefined;
-          const previous = (labels = legend) => picture(before.url, width, base, original, labels, rest, anchor);
-          const was = await previous();
+          const previous = async (labels: Legend, shot?: ReviewShot) =>
+            pagePicture(
+              shot ?? (await shoot(before.url, width, original, rest ? 'rest' : 'shown')),
+              width,
+              a,
+              base,
+              pageId,
+              labels,
+              anchor
+            );
+          const was = await previous(legend, paired);
           if (!was.comparison) view.compared = { unavailable: was.unavailable };
           else {
             comparison = await comparePictures(
               shown,
               was,
-              () => picture(page.url, width, p.state, element, legend.slice(0, startLabels)),
-              () => previous(legend.slice(0, proposedLabels))
+              paired
+                ? 'verified'
+                : {
+                    proposed: async () =>
+                      pagePicture(await shoot(page.url, width, element), width, a, p.state, pageId, legend.slice(0, startLabels)),
+                    saved: () => previous(legend.slice(0, proposedLabels))
+                  }
             );
             if (comparison.shown) shown = comparison.shown;
             if (!comparison.difference) legend.length = proposedLabels;

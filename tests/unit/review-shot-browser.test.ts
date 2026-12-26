@@ -69,7 +69,9 @@ beforeAll(async () => {
     'first-paint/index.html',
     page(
       'Preview',
-      'html{opacity:0.8} body{height:900px}',
+      // A site's own style may have the same attribute as a temporary
+      // preview style. Restoring paint must leave that rule alone.
+      '</style><style data-so-defer-paint>html{opacity:0.8} body{height:900px}',
       `<img src="/client/blue.png" alt="" width="28" height="28"><script>
         window.__siteoriginPreview = {mounted:false};
         addEventListener('load', () => {
@@ -142,6 +144,34 @@ beforeAll(async () => {
       `<script>window.__siteoriginPreview={mounted:false};addEventListener('load',()=>setTimeout(()=>{document.body.innerHTML='<div style="height:6000px"></div><img src="/client/blue.png" width="40" height="40" loading="lazy">';window.__siteoriginPreview.mounted=true},700))</script>`
     )
   );
+  put(
+    'state-pair/index.html',
+    page(
+      'Courses',
+      `details[open]{background:#ddd}button{width:160px;height:50px}
+       .more{height:1200px;background:#06f}details:hover .more,details:focus-within .more{height:1600px;background:#f30}
+       body.touched .more{background:#000}`,
+      `<details><summary>Menu</summary><button>Classes</button><div class="more"></div></details>
+       <script>
+         window.__siteoriginPreview={mounted:true};
+         for(const type of ['focus','click','pointerover','mouseenter'])document.addEventListener(type,e=>{
+           if(e.target.closest('button')) document.body.classList.add('touched')
+         },true)
+       </script>`
+    )
+  );
+  for (const source of ['blue', 'corrupt']) {
+    put(
+      'rest-' + source + '/index.html',
+      page(
+        'Staff',
+        `button{display:block;height:50px}button:hover~img{display:none}
+         img{display:block;margin-top:4900px;width:40px;height:40px}`,
+        `<button>Show bio</button><img width="40" height="40" loading="lazy" src="/client/${source}.png" alt="Portrait">
+         <script>window.__siteoriginPreview={mounted:true}</script>`
+      )
+    );
+  }
   put(
     'states/index.html',
     page(
@@ -426,6 +456,73 @@ describe.skipIf(!browserInstalled)('a review page pictured in Chromium', () => {
     expect(items).toContainEqual(expect.objectContaining({ role: 'heading', name: 'July classes' }));
     expect(items.filter((i) => i.name === 'Join')).toMatchObject([{ occurrence: 1 }, { occurrence: 2 }]);
     expect(await at('More dates', 'Next')).toContainEqual(expect.objectContaining({ role: 'button', name: 'More dates' }));
+  });
+
+  it.each(['hover', 'focus-visible'] as const)(
+    'compares %s and rest inside the same open disclosure at their own page heights',
+    async (state) => {
+      const frame = {
+        view: 'page' as const,
+        withRest: true,
+        preferPageRaster: true,
+        openDisclosure: 'Menu',
+        control: { name: 'Classes', state }
+      };
+      const shot = await shoot('state-pair/', 390, { mounts: true, frame });
+      if (!shot.ok) throw new Error(shot.detail);
+      expect(shot.atRest).toMatchObject({ ok: true });
+      expect(shot.atRest).not.toHaveProperty('control');
+      expect(shot.height - shot.atRest!.height).toBe(400);
+      expect(await pixel(shot.png, 100, 480)).toEqual([255, 51, 0]);
+      expect(await pixel(shot.atRest!.png, 100, 480)).toEqual([0, 102, 255]);
+    }
+  );
+
+  it('loads and verifies lazy images visible only after a hover style is released', async () => {
+    const frame = {
+      view: 'page' as const,
+      withRest: true,
+      preferPageRaster: true,
+      control: { name: 'Show bio', state: 'hover' as const }
+    };
+    const shot = await shoot('rest-blue/', 390, { mounts: true, frame });
+    if (!shot.ok || !shot.atRest) throw new Error(shot.ok ? 'Missing resting picture' : shot.detail);
+    expect(shot.height).toBeLessThan(4900);
+    expect(await pixel(shot.atRest.png, 24, 4970)).toEqual([0, 0, 255]);
+    expect(await shoot('rest-corrupt/', 390, { mounts: true, frame })).toMatchObject({
+      ok: false,
+      reason: 'assets',
+      detail: expect.stringContaining('/client/corrupt.png')
+    });
+  });
+
+  it('refuses a control comparison if a later render of either state changes', async () => {
+    const frame = {
+      view: 'page' as const,
+      withRest: true,
+      preferPageRaster: true,
+      control: { name: 'Before hover', state: 'hover' as const }
+    };
+    for (const change of [3, 4]) {
+      const { cdp, close } = await session();
+      let pictures = 0;
+      const page: CdpPage = {
+        listen: cdp.listen,
+        async send(method, ...args) {
+          if (method === 'Page.captureScreenshot' && ++pictures === change) {
+            await cdp.send('Runtime.evaluate', { expression: "document.body.style.background = '#fafafa'" });
+          }
+          return cdp.send(method, ...args);
+        }
+      };
+      try {
+        const shot = await shootReviewPage(page, new URL('states/', server).href, 390, { mounts: true, frame });
+        expect(shot).toMatchObject({ ok: false, detail: expect.stringMatching(/stable/) });
+        expect(pictures).toBe(change);
+      } finally {
+        await close();
+      }
+    }
   });
 
   it('tracks the same control when CSS reveals a different name, and never follows a replacement', async () => {

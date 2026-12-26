@@ -182,14 +182,15 @@ export async function styleControl(page: CdpPage, control: ControlPreview) {
   if (control.state === 'focus-visible' && !node.properties?.some((p) => p.name === 'focusable' && p.value.value === true))
     throw new Error('This control cannot receive focus at this width.');
   const id = node.backendDOMNodeId!;
-  await forceControlStyle(page, id, control.state);
+  const set = await forceControlStyle(page, id, control.state);
   // A hover can itself change the label or reveal a second link. Bind
   // once, then measure and verify the original DOM node by identity.
   return {
+    set,
     measure: (width: number, height: number) => controlArea(page, node, width, height),
-    async verify() {
+    async verify(enabled = true) {
       const current = (await readingOrder(page)).find((n) => n.backendDOMNodeId === id);
-      if (current?.role?.value !== node.role!.value || (await onNode(page, id, control.state)) !== true)
+      if (current?.role?.value !== node.role!.value || (await onNode(page, id, control.state)) !== enabled)
         throw new Error('The control changed during the preview. Check inspect_outline and try again.');
     }
   };

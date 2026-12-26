@@ -59,6 +59,8 @@ export interface CaptureRequest {
   height?: number | 'full';
   /** Keep named crops, rectangle reads and comparisons on the same pixel grid when possible. */
   preferPageRaster?: boolean;
+  /** For a control style comparison on the same revision, also capture the unstyled control. */
+  withRest?: boolean;
 }
 
 /** Maximum area for locating differences at native resolution. */

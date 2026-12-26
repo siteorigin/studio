@@ -34,24 +34,27 @@ export async function forceControlStyle(page: CdpPage, backendNodeId: number, st
     const { nodeIds } = (await page.send('DOM.pushNodesByBackendIdsToFrontend', { backendNodeIds: [backendNodeId] })) as {
       nodeIds: number[];
     };
-    const force = (nodeId: number, forcedPseudoClasses: string[]) => page.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses });
     const id = nodeIds[0];
     if (!id) throw new Error('The control is no longer available.');
-    if (state === 'focus-visible') {
-      // Chromium propagates focus-within up to the containing elements.
-      await force(id, ['focus', 'focus-visible', 'focus-within']);
-      return;
-    }
     // A real pointer also hovers the ancestors. A menu or photo reveal
-    // often depends on the surrounding list item's :hover rule.
-    const path: number[] = [];
-    for (let nodeId = id; nodeId !== root.nodeId;) {
-      const parent = parents.get(nodeId);
-      if (!parent || path.length >= 96) throw new Error('Could not identify the control’s ancestors for this hover preview.');
-      path.push(nodeId);
-      nodeId = parent;
+    // often depends on the surrounding list item's :hover rule. Chromium
+    // already propagates focus-within up to the containing elements.
+    const path = [id];
+    if (state === 'hover') {
+      for (;;) {
+        const parent = parents.get(path.at(-1)!);
+        if (parent === root.nodeId) break;
+        if (!parent || path.length >= 96) throw new Error('Could not identify the control’s ancestors for this hover preview.');
+        path.push(parent);
+      }
     }
-    await Promise.all(path.map((nodeId) => force(nodeId, ['hover'])));
+    const classes = state === 'hover' ? ['hover'] : ['focus', 'focus-visible', 'focus-within'];
+    const set = async (enabled: boolean) => {
+      const forcedPseudoClasses = enabled ? classes : [];
+      await Promise.all(path.map((nodeId) => page.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses })));
+    };
+    await set(true);
+    return set;
   } finally {
     stop();
   }

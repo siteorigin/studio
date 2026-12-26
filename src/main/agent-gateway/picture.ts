@@ -98,12 +98,18 @@ async function confirm(first: Frame, repeat: () => Promise<Picture>) {
   }
 }
 
-export async function comparePictures(shown: Frame, was: Frame, proposed: () => Promise<Picture>, saved: () => Promise<Picture>) {
+export async function comparePictures(
+  shown: Frame,
+  was: Frame,
+  repeat: 'verified' | { proposed: () => Promise<Picture>; saved: () => Promise<Picture> }
+) {
+  // A control pair from the same document already repeated both captures.
+  if (repeat === 'verified') return { shown, was, difference: await pixelDifference(was.comparison, shown.comparison) };
   let verify = false;
   const difference = await pixelDifference(was.comparison, shown.comparison, () => (verify = true));
   if (!verify) return { shown, was, difference };
-  const after = await confirm(shown, proposed);
-  const before = after && (await confirm(was, saved));
+  const after = await confirm(shown, repeat.proposed);
+  const before = after && (await confirm(was, repeat.saved));
   if (!before || !after) return { unavailable: 'The page did not produce stable pictures for comparison.' };
   return { shown: after, was: before, difference: await pixelDifference(before.comparison, after.comparison) };
 }
