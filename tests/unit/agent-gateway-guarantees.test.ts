@@ -1015,3 +1015,41 @@ it('keeps a noisy launch check readable, including failed measurements and how t
   }
   expect(r.requests).toEqual([]);
 });
+
+it('returns the final revision after an import finishes its image copies', async () => {
+  const r = await rig({ answers: { 'project:importAssets': async () => ({ ok: true, assetIds: ['courtyard'] }) } });
+  const initial = r.session.revision;
+  r.studio.copiesMade = vi.fn(async () => {
+    expect(r.requests.at(-1)?.channel).toBe('project:importAssets');
+    await lock(r);
+  });
+  const imported = await r.call('studio_act', { operation: 'import_files', input: { paths: [join(r.session.dir, 'courtyard.png')] } });
+  expect(r.studio.copiesMade).toHaveBeenCalledOnce();
+  expect(r.session.revision).toBeGreaterThan(initial);
+  expect(imported.body).toMatchObject({ status: 'done', revision: r.session.revision, assetIds: ['courtyard'] });
+});
+
+it('starts the launch check after pending image copies and stops if the author changes the project during a check', async () => {
+  const r = await rig();
+  const initial = r.session.revision;
+  r.studio.copiesMade = vi.fn(async () => lock(r));
+  const check = () => r.call('studio_read', { operation: 'check_launch' });
+  const valid = await check();
+  expect(r.studio.copiesMade).toHaveBeenCalledOnce();
+  expect(r.session.revision).toBeGreaterThan(initial);
+  expect(valid.body).toMatchObject({ revision: r.session.revision, published: false });
+  expect(valid.body).not.toHaveProperty('stale');
+  const revision = r.session.revision;
+  r.studio.copiesMade = async () => {};
+  r.studio.compile = async () => {
+    await lock(r, false);
+    return [];
+  };
+  const stale = await check();
+  expect(stale).toMatchObject({
+    isError: true,
+    body: { published: false, revision, currentRevision: r.session.revision, message: expect.stringMatching(/check_launch/) }
+  });
+  expect(stale.body).not.toHaveProperty('layout');
+  expect(r.requests).toEqual([]);
+});

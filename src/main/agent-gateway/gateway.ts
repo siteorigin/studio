@@ -610,9 +610,12 @@ export class Gateway {
         );
       const answer = await e.run(
         {
-          request: (channel, ...sent) => {
+          request: async (channel, ...sent) => {
             due();
-            return studio.request(channel, ...sent);
+            const result = await studio.request(channel, ...sent);
+            // The editor can show the original at once. Agents need the revision with its responsive images.
+            if (channel === 'project:importAssets' && ctx.opening === studio.opening()) await studio.copiesMade();
+            return result;
           },
           signal: ctx.signal,
           answers: ctx.answers,

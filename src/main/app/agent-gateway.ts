@@ -73,6 +73,7 @@ const studio: Studio = {
   inspectPage: (request, signal, target) =>
     layoutInspector.inspect({ ...request, scheme: request.scheme ?? inspectionScheme(undefined) }, signal, undefined, target),
   imageCopy: modelCopyOfLibraryImage,
+  copiesMade: () => controller.copiesMade(),
   previewScheme: () => inspectionScheme(undefined),
   shoot: (url, width, signal, scheme, frame) => reviewShooter.shoot(url, width, signal, { mounts: true, scheme, frame }),
   outline: reviewShooter.outline,

@@ -46,6 +46,8 @@ export interface Studio {
   previewScheme(): PaletteScheme | undefined;
   shoot(url: string, width: number, signal: AbortSignal, scheme?: PaletteScheme, frame?: ShotOptions['frame']): Promise<ReviewShot>;
   outline: ReviewShooter['outline'];
+  /** The smaller copies of imported images can land as another project revision. */
+  copiesMade(): Promise<void>;
   webPages(signal: AbortSignal): WebPageHost;
   inspectWebsite(url: string, signal: AbortSignal): Promise<WebsitePageResult>;
   /** Change what the editor shows as `settings` ask, and say what it shows: its page, selection and canvas. */
