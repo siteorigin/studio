@@ -113,32 +113,83 @@ Other scripts:
 
 Write end-to-end steps with `node:assert/strict` and the helpers in `tests/e2e/harness.mjs` (`eventually` instead of fixed sleeps, `MOD` for Cmd/Ctrl shortcuts), so a broken flow exits non-zero.
 
-## The agent gateway: an outside AI agent working in Studio
+## Connecting an external agent to the open project
 
-Studio itself is an MCP server for the author's own agent (`src/main/agent-gateway/`), unlike the test driver below, which is test tooling. It is off until the author turns on "Let AI agents on this computer connect" in Settings, General, which also gives the configuration to paste. The agent's program starts the bridge (`siteorigin mcp --studio`, `src/main/project-cli/studio-bridge.ts`) over stdio, and the bridge talks to the running app over a local socket that answers only the token in a file this user alone can read; no port is opened. (On Windows it is a named pipe with a random name: Node can't restrict who may open it, so the token is what guards it.) The bridge finds the app afresh on each call without a connection, so Studio can be closed and opened under a running agent. `siteorigin mcp --project <folder>` stays as it was: one project folder, with the app closed.
+Studio hosts the MCP gateway (`src/main/agent-gateway/`). In **Settings**, **General**, the author turns on **Let AI agents on this computer connect** and copies the configuration into the client. Access starts off. The client launches `siteorigin mcp --studio` over stdio. The bridge (`src/main/project-cli/studio-bridge.ts`) talks to the app through a local socket and authenticates with a token in a file private to the user. On Windows a random named pipe relies on the token for access control. Studio opens no network port for MCP. On the next call after a disconnect, the bridge looks for the app again.
 
-An agent sees eight tools and finds everything else through them:
+For a project folder with the app closed, use `siteorigin mcp --project <folder>`. The test driver described below launches a separate, disposable app.
 
-| Tool                             | What it does                                                                  |
-| -------------------------------- | ----------------------------------------------------------------------------- |
-| `studio_context`                 | What is open, its pages, what the author has selected, what this agent may do |
-| `studio_find`, `studio_describe` | Search the catalogue in ordinary words, then one operation's exact input      |
-| `studio_read`                    | Run an operation that only reads                                              |
-| `studio_edit`                    | Make changes as one step, or hold them as a proposal (`mode: "preview"`)      |
-| `studio_look`                    | Pictures and measurements of a page, saved or as proposed, compared if asked  |
-| `studio_finish`                  | Apply or discard a proposal                                                   |
-| `studio_act`                     | What reaches past an edit: projects, versions, exports, Git, publishing       |
+| Tool | What it does |
+| --- | --- |
+| `studio_context` | Read the open project, selection, screen sizes, permissions and outstanding proposals |
+| `studio_find`, `studio_describe` | Find operations in ordinary language, then fetch up to 12 contracts together |
+| `studio_read` | Inspect the project or a proposal |
+| `studio_edit` | Submit an ordered batch as one edit or hold it for review |
+| `studio_look` | Get screenshots, labelled targets, wireframes and measurements |
+| `studio_finish` | Apply or discard a proposal |
+| `studio_act` | Open projects, select an element in the editor, manage versions, export, use Git or publish |
 
-What the gateway enforces, whatever the agent does:
+### Start with the selection
 
-- Every change goes through the edit pipeline and is one Undo step, or nothing is changed.
-- A proposal is worked out on a copy. Applying it merges by element with whatever happened since; an element both changed is a conflict that names it, and the newer work stays (`src/main/project/session-proposals.ts`).
-- `onlyPages` refuses a change that reaches any other page, shared content included.
-- Developer mode, Content mode and locks hold as they do for the editor, checked as each call runs and again as a proposal lands. An agent's Undo, Redo or restored version never changes what the author locked. Credentials are never taken or returned.
-- A call that waited its turn does nothing once it is canceled, the agent is turned off, or another project is open. The editor's Stop ends a change made on the project itself, which is put back.
-- Publishing, deleting for good, package changes, imported code and whatever else the assistant's tools must ask about is put to the author in Studio's own window (`askAuthor` in `src/main/app/agent-gateway.ts`). Only their click there is an answer, for that one call; no agent can send one. The call answers `running` with `waitingFor: "the user"` meanwhile, and gives up after 10 minutes, since other changes wait behind it.
+Read `structuredContent` or parse the first text block as JSON. Keep the `projectId` and `revision` from `studio_context` or a saved page read for each new edit. The ID belongs to one opening on that connection. Opening the same folder again gives a fresh ID. Pass it to project actions too. Operations that work without an open project, such as `create_project`, need neither field.
 
-**Adding to it.** A new edit operation, assistant tool or IPC channel fails `tests/unit/agent-gateway-catalogue.test.ts` until it is offered or left out with a reason: an operation in `edit-operations.ts`, a tool in `agent-tools.ts`, a request in `studio-requests.ts`. Give it keywords an outsider would type, add its phrase to the discovery test, and add a behaviour test to `tests/unit/agent-gateway.test.ts`. The eight tools stay eight. `node tests/e2e/agent-gateway.mjs` runs the trials against the built app with the official MCP client.
+For a selected heading, use `editor.selected.target` and the field name in `editor.selected.text` with `set_text`. The address stays fixed if the author clicks elsewhere. For other content, run `search_site_content` through `studio_read`. When a long page list continues, pass `nextPages` to `studio_read`.
+
+### Preview a phone layout
+
+Find the pricing section with `read_page` and its columns control with `inspect_element`. Use `inspect_styles` to see which rule wins at a given width. Check who else uses a design with `find_references`, passing one of `definitionId`, `tokenId`, `presetId` or `assetId`. To see a library image before placing it, use `view_asset` with its `assetId`.
+
+Send this shape to `studio_edit`, substituting the IDs and revision from Studio.
+
+```json
+{
+  "projectId": "<projectId>",
+  "revision": 3,
+  "mode": "preview",
+  "onlyPages": ["pg_pricing"],
+  "changes": [
+    {
+      "operation": "style_element",
+      "input": {
+        "target": { "pageId": "pg_pricing", "nodeId": "n_prices", "partId": "grid" },
+        "scope": "phone",
+        "styles": [{ "property": "columns", "value": 1 }]
+      }
+    }
+  ]
+}
+```
+
+Pass the returned `proposal` to `studio_look` with `pageId`, `compare: true` and `widths: [390, 767, 768, 1440]`. For card positions, call `inspect_layout` on the proposal with the repeated part in `refs` and an exact CSS width or a preset in `viewport`. Check the measured widths, failures and any stale notice before describing the result.
+
+To revise the proposal, give `studio_edit` the `proposal` and `proposalVersion` instead of the saved revision. A successful extension advances the version. After review, send `studio_finish` the pair just reviewed and the user's choice of `apply` or `discard`.
+
+### Read a picture
+
+`studio_look` accepts a page ID, an entry ID (including a draft with its own page) or a public route such as `/notes/page/2/`. It defaults to the open page at 1280 and 390 CSS pixels. Set `scheme` to check a particular palette on a site that has both.
+
+- Use `view: "annotated"` for numbered screenshots or `view: "wireframe"` for the layout alone. Add `labels: false` for a clean wireframe. Numbers are local to the reply. Reuse the corresponding `legend[].target` for a crop, as an `inspect_layout` reference, or with `show_in_editor` to select the saved element for the author. Keep any `partId` and `itemId` to identify one item.
+- Choose one crop per call. Use `target` with optional `padding`, an `area` with `x`, `y`, `width` and `height` measured from the page's top left, or `from` and `height`. The default picture shows the first 1800 CSS pixels. Use `height: "full"` for up to 16,384 pixels or request slices of a taller page.
+- Each `picture.image` counts from one among the image blocks. `picture.bounds` is in page CSS pixels. The returned image may be smaller. The measurements cover the whole page even for a crop. Set `measure: false` to skip them.
+- A comparison uses the proposal's starting revision. Ordinary and annotated screenshots compare the whole page unless a crop is requested. A crop compares its pixels and position. Wireframes compare the visible layout. Read each view's `compared` result and pass any `changedArea` back as `area` to inspect it.
+
+### Check a release
+
+Use `check_launch` on the saved project. By default it samples up to six public pages, entries and archives in total at phone and desktop widths. To select up to twelve, give `pages` a list of IDs or public addresses. Read `notChecked`, including any missing measurements. An export supplies the speed measurements. Publishing or pushing to Git requires the reviewed revision as `checked` and the author's confirmation in Studio.
+
+When a call returns `running`, poll `check_job` through `studio_read` with the job ID. A unique `key` lets a client recover a result by repeating the identical call on that connection. Studio keeps the last 200 completed keyed results and refuses to repeat older actions. After a restart, lost connection or uncertain outcome, check what actually happened before retrying.
+
+### Keep the editor and agents in step
+
+The built-in assistant calls the same checked operations directly. Its compact tool set uses the current selection. The external agent supplies stable targets and discovers more contracts on demand. Keep shared behaviour in the editor and assistant operations. The gateway adapts their inputs and results.
+
+- Each batch of site edits goes through the edit pipeline as one Undo step. A proposal is worked out on a copy. Applying it merges by element with whatever happened since. If both changed the same element, Studio names the conflict and keeps the newer work (`src/main/project/session-proposals.ts`).
+- `onlyPages` limits the whole proposal, including later additions. Studio checks it again against the merged documents just before saving.
+- Developer mode, Content mode and locks apply when each call runs and when a proposal lands. An agent's Undo, Redo or restored version leaves locked content alone.
+- Studio cancels queued edits when the agent disconnects, access is disabled or the project changes. The editor's Stop interrupts a direct edit and rolls it back.
+- Studio asks the author about publishing, permanent deletion, package changes and imported code in its own window (`askAuthor` in `src/main/app/agent-gateway.ts`). The answer covers one call. MCP has no operation to answer it. The call returns `running` with `waitingFor: "the user"` and times out after 10 minutes.
+
+A new edit operation, assistant tool or IPC channel fails `tests/unit/agent-gateway-catalogue.test.ts` until it is offered or left out with a reason in `edit-operations.ts`, `agent-tools.ts` or `studio-requests.ts`. Add an ordinary search phrase and a behaviour test. `tests/unit/agent-gateway-cooperation.test.ts` exercises both agents on one project. Run `node tests/e2e/agent-gateway.mjs` against the built app for the full client, preview and export trials.
 
 ## Driving the app from Codex or another MCP client
 
