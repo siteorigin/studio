@@ -5,13 +5,17 @@
  * (#2747). The answer says what the controls show afterwards, so the assistant reports what happened rather than what it
  * asked for.
  */
+import { refExists } from '@shared/model';
+import { pageShowing } from '@shared/page-shell';
+import type { ElementRef } from '@shared/types';
+import { pickRef } from './style-preview';
 import { hasDarkPalette } from '@shared/color-scheme';
 import type { PreviewControlRefusal, PreviewControlRequest, PreviewControlResult, PreviewStudioSettings } from '@shared/preview-control';
 import { VIEWPORT_PRESETS, presetForWidth } from '@shared/styles';
 import { axesOf } from '@shared/variants';
 import { declaredState, stateValueFits } from '@engine/schema';
 import { api, getState, setState, setViewport, type State } from '../store';
-import { leaveStyledLook, pageOutOfSight, selectPage, setMode, setStudioView } from './actions';
+import { dialogInTheWay, leaveStyledLook, pageOutOfSight, revealSection, selectPage, setMode, setStudioView } from './actions';
 import { VIEWPORT_LIMITS } from './layout';
 import { studioContent, studioStates, studioVariants, type StudioView } from '@shared/studio';
 import { STUDIO_SAMPLES, sampleChanges } from '@shared/studio-samples';
@@ -134,19 +138,43 @@ export function applyPreviewControl(req: Omit<PreviewControlRequest, 'requestId'
   if (s.leaving) return { error: 'The project is closing.' };
   const refused: PreviewControlRefusal[] = [];
   const changed: PreviewControlRefusal['setting'][] = [];
+  let pageId = req.pageId;
+  let reveal: ElementRef | null = null;
+  // Resolve the complete selection before changing any controls. Never close a draft or reveal the wrong page.
+  if (
+    req.report &&
+    (req.reveal || pageId || req.viewport || req.width || req.mode || req.scheme || req.studio) &&
+    (s.modal || dialogInTheWay())
+  )
+    return { error: 'Close the open dialog in Studio before changing the canvas.' };
+  if (req.reveal) {
+    const { owner, nodeId, partId, itemId } = req.reveal;
+    const state = s.snapshot.state;
+    if (req.mode === 'preview') return { error: 'A selection needs Edit mode. Omit mode or choose edit.' };
+    const on = owner.kind === 'page' ? owner.id : owner.kind === 'shell' ? pageShowing(state, owner.id, pageId ?? s.pageId, nodeId) : null;
+    if (!on || (pageId !== undefined && pageId !== on))
+      return { error: 'The target must be on the requested page or in a header or footer it shows.' };
+    pageId = on;
+    reveal = partId && partId !== 'root' ? pickRef(owner, nodeId, partId, state) : { owner, nodeId, instancePath: [] };
+    if (reveal && itemId) {
+      if (!reveal.partId) return { error: 'Name a repeated partId with itemId to select a single item.' };
+      reveal.itemPath = [itemId];
+    }
+    if (!reveal || !refExists(state, reveal)) return { error: 'That element, part or item is no longer there. Read the page again.' };
+  }
   // The page first, as Pages opens it: it puts away the post writer, the SEO view or Assets widened covering the canvas
   // (#5228), so the width, colors and mode asked with it apply to that page.
-  if (req.pageId !== undefined) {
-    const page = Object.hasOwn(s.snapshot.state.pages, req.pageId) ? s.snapshot.state.pages[req.pageId] : undefined;
+  if (pageId !== undefined) {
+    const page = Object.hasOwn(s.snapshot.state.pages, pageId) ? s.snapshot.state.pages[pageId] : undefined;
     // Gone since the request found it: nothing asked with it applies to the page left on screen instead.
     if (!page)
       return { error: 'That page is no longer in the site, so the editor stays on the page it shows and nothing in the preview changed.' };
-    if (pageOutOfSight(s, req.pageId) || s.postView === 'preview') {
-      selectPage(req.pageId);
+    if (pageOutOfSight(s, pageId) || s.postView === 'preview') {
+      selectPage(pageId);
       changed.push('page');
     } else {
       // Already on screen: Pages still unfolds the branch it is in, so its row can be seen.
-      setState({ pageReveal: { opening: s.snapshot.workspaceKey, pageId: req.pageId } });
+      setState({ pageReveal: { opening: s.snapshot.workspaceKey, pageId: pageId } });
     }
   }
   const workspace = activeWorkspace(getState());
@@ -228,11 +256,16 @@ export function applyPreviewControl(req: Omit<PreviewControlRequest, 'requestId'
       changed.push('mode');
     }
   }
+  if (reveal && pageId) {
+    if (getState().mode !== 'edit') changed.push('mode');
+    revealSection(pageId, reveal);
+    changed.push('selection');
+  }
   const now = getState();
   // The palette the canvas shows: a single-palette site shows its one palette, whatever was chosen while it had two.
   const studio = studioNow(now);
   const shown =
-    (req.pageId !== undefined || req.report) && now.pageId && Object.hasOwn(s.snapshot.state.pages, now.pageId)
+    (pageId !== undefined || req.report) && now.pageId && Object.hasOwn(s.snapshot.state.pages, now.pageId)
       ? s.snapshot.state.pages[now.pageId]
       : undefined;
   const page = shown ? { page: { id: shown.id, title: shown.title, route: shown.route } } : {};

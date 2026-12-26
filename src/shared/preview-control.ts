@@ -4,6 +4,7 @@
  * its preview bar shows (#1980), and the page the canvas shows (#2747). Nothing here is the site's: no revision, no
  * History step.
  */
+import type { InspectionRef } from './inspection';
 import type { ElementRef } from './types';
 import type { ViewportPreset } from './styles';
 
@@ -38,6 +39,8 @@ export interface PreviewControlSettings {
   pageId?: string;
   /** Say what page the canvas shows and what is selected too, for an agent the author connected. */
   report?: true;
+  /** Reveal a saved element on a page with the Inspector open, as the command menu does. */
+  reveal?: Pick<InspectionRef, 'owner' | 'nodeId' | 'partId' | 'itemId'>;
 }
 
 /** What the main process asks the editor window to do. */
@@ -54,7 +57,7 @@ export interface PreviewControlRequest extends PreviewControlSettings {
 
 /** One setting the editor could not change, and why, in words the author reads too. */
 export interface PreviewControlRefusal {
-  setting: 'viewport' | 'width' | 'scheme' | 'mode' | 'studio' | 'page';
+  setting: 'viewport' | 'width' | 'scheme' | 'mode' | 'studio' | 'page' | 'selection';
   reason: string;
 }
 

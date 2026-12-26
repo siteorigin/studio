@@ -36,6 +36,7 @@ function open(dark: boolean) {
   else delete state.tokens.colorSchemeMode;
   store.setState({
     screen: 'editor',
+    modal: null,
     leaving: false,
     snapshot: { state, revision: 1, workspaceKey: 'w1' } as unknown as ProjectSnapshot,
     pageId: state.site.homePageId,
@@ -416,6 +417,43 @@ describe("Component Studio's preview bar (#1980)", () => {
       changed: [],
       refused: [{ setting: 'studio', reason: expect.stringMatching(/no sample "empty"/) }]
     });
+  });
+
+  it('reveals the exact part on another page, with the Inspector open and the requested viewport', () => {
+    open(false);
+    const { state } = store.getState().snapshot as ProjectSnapshot;
+    const page = state.pages[state.site.homePageId];
+    const owner = { kind: 'page' as const, id: page.id };
+    const node = Object.values(page.nodes).find((n) => n.kind === 'instance' && n.definitionId === 'foundation.hero.split')!;
+    const reveal = { owner, nodeId: node.id, partId: 'heading' };
+    const other = Object.keys(state.pages).find((id) => id !== page.id)!;
+    store.setState({ pageId: other, mode: 'preview', dockOpen: false });
+    const result = applyPreviewControl({ reveal, viewport: 'phone', report: true });
+    const selection = {
+      owner,
+      instancePath: [node.id],
+      partId: 'heading',
+      nodeId: state.components['foundation.hero.split'].parts.heading.nodeId
+    };
+    expect(result).toMatchObject({ now: { page: { id: page.id }, width: 390, mode: 'edit', selection }, refused: [] });
+    expect(store.getState()).toMatchObject({ selection, rightTab: 'inspect', dockOpen: true });
+  });
+
+  it('leaves the page and selection alone for a stale part, another page or an open dialog', () => {
+    open(false);
+    const { state } = store.getState().snapshot as ProjectSnapshot;
+    const home = state.pages[state.site.homePageId];
+    const other = Object.keys(state.pages).find((id) => id !== home.id)!;
+    const reveal = { owner: { kind: 'page' as const, id: home.id }, nodeId: home.rootIds[0] };
+    store.setState({ pageId: other });
+    for (const req of [{ reveal: { ...reveal, partId: 'nope' } }, { reveal, pageId: other }, { reveal, mode: 'preview' as const }]) {
+      expect(applyPreviewControl({ ...req, report: true, width: 390 })).toHaveProperty('error');
+      expect(store.getState()).toMatchObject({ pageId: other, viewport: 1280, selection: null });
+    }
+    store.setState({ modal: { kind: 'settings' } });
+    expect(applyPreviewControl({ reveal, report: true })).toMatchObject({ error: expect.stringMatching(/dialog/) });
+    expect(store.getState()).toMatchObject({ pageId: other, modal: { kind: 'settings' }, selection: null });
+    expect(applyPreviewControl({ report: true })).toMatchObject({ now: { page: { id: other } } });
   });
 
   it('reports the page and the selected element when only asked to, changing nothing', () => {
