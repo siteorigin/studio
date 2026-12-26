@@ -1067,7 +1067,7 @@ export function selectionTools(
   }
   // A price rendered in groups may have an editable text marker and no
   // style for this item. A part style would change all the prices.
-  if (picked) return tools;
+  if (picked && !(r.def && target.partId && repeatedPartList(r.def, target.partId))) return tools;
   if (quick && fields?.size) {
     const buttons = buttonFields(r, reach).filter((b) => fields.has(b.text));
     const pages = Object.values(state.pages).filter((page) => !isDraftPage(state, page));
@@ -1126,7 +1126,7 @@ export function selectionTools(
   const lists = Object.entries(r.properties).filter(
     ([k, s]) => s.type === 'list' && !s.feed && manual(k) && (!reach || placementWide(k) || reach.itemFields.has(k))
   ) as Array<[string, ListSchema]>;
-  if (more && lists.length) {
+  if (!picked && more && lists.length) {
     // A selected part within an item can change only its own fields. Inserting or removing the item changes
     // the other parts as well. The engine still checks the exact list and item on every call.
     const updateOnly = !!reach && lists.every(([k]) => !placementWide(k));

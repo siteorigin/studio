@@ -122,6 +122,26 @@ function project() {
 const enabled = { page: true, scope: 'selection' as const };
 
 describe('an edit draft left behind on the canvas', () => {
+  it('names the field inside the selected row only if the row and text marker agree', () => {
+    const { state: initial, home } = project();
+    const owner = { kind: 'page' as const, id: home };
+    const nodeId = 'n_contact';
+    const items = ['Desk', 'Office'].map((label) => ({ label, value: 'By phone' }));
+    const { state } = applyOperations(initial, [
+      { type: 'node.insert', owner, parentId: null, newNodeId: nodeId, componentId: 'contact.details', props: { items } }
+    ]);
+    const node = state.pages[home].nodes[nodeId] as InstanceNode;
+    const def = state.components[node.definitionId];
+    const rows = node.props.items as Array<{ id: string }>;
+    const selection = { owner, nodeId: def.parts.method.nodeId, instancePath: [nodeId], partId: 'method', itemPath: [rows[1].id] };
+    const scope = composerScope(state, { pageId: home, selection, definitionMode: null });
+    const context = (selectionText?: string) => chatContextFor(state, scope, { enabled, viewport: 900, selectionText });
+    expect(context('items.value#' + rows[1].id).selectionLabel).toBe('Value in item 2');
+    expect(context('items.label#' + rows[1].id).selectionLabel).toBe('Label in item 2');
+    expect(context('items.value#' + rows[0].id).selectionLabel).toBe(scope.selectionLabel);
+    expect(context().selectionLabel).toBe(scope.selectionLabel);
+  });
+
   it('names the clicked list cell by position in the chat, including identical prices', () => {
     const { state: initial, home } = project();
     const owner = { kind: 'page' as const, id: home };

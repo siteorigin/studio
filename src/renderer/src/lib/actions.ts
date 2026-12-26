@@ -121,6 +121,7 @@ import {
   type BridgeDesc,
   type CodeTextTarget
 } from '@shared/model';
+import { selectedListText } from '@shared/list-text';
 import { NEW_STUDIO, type StudioCapture, type StudioSurround, type StudioView } from '@shared/studio';
 import { forgetPlace, placeOn, selectionBack } from './page-place';
 import { sampleEntries, templateOwner } from '@shared/template-view';
@@ -2134,24 +2135,13 @@ export function heldCodeText(ref: ElementRef | null): { desc: BridgeDesc; code: 
   return { desc: textHit.desc, code };
 }
 
-/** Preserve the inline list marker when the part has only shared styles.
- * A styleable row already carries its item path. Layers has no pointer hit. */
+/** Keep the field as well as the row. Two fields in a single styleable
+ * part can show exactly the same text. */
 export function heldItemMarker(ref: ElementRef | null): string | undefined {
-  if (
-    !ref?.partId ||
-    ref.partId === 'root' ||
-    ref.owner.kind !== 'page' ||
-    ref.instancePath.length !== 1 ||
-    ref.slot !== undefined ||
-    ref.itemPath?.length
-  )
-    return;
   const hit = heldCodeText(ref);
-  if (!hit?.code.itemId || !hit.code.field || hit.code.rich || hit.code.owner.kind !== 'page' || hit.code.owner.id !== ref.owner.id) return;
+  if (!hit?.code.itemId || hit.code.owner.kind !== 'page' || hit.code.owner.id !== ref?.owner.id) return;
   const state = getState().snapshot?.state;
-  const node = state?.pages[ref.owner.id]?.nodes[hit.code.nodeId];
-  if (!state || node?.kind !== 'instance' || state.components[node.definitionId]?.parts[ref.partId]?.list) return;
-  return hit.desc.bind;
+  if (state && selectedListText(state, ref, hit.desc.bind)) return hit.desc.bind;
 }
 
 /**

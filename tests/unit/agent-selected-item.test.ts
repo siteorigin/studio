@@ -162,3 +162,56 @@ it('declines missing, redirected, unverified, stale and collection-backed text m
   def.source = def.source!.replace('{item.price}</bdi>', '{item.name}</bdi>');
   expect(await read(selection)).toBeUndefined();
 });
+
+it('keeps a clicked contact value apart from its label on a styleable list row', async () => {
+  const r = await rig();
+  const owner = { kind: 'page' as const, id: r.session.state.site.homePageId };
+  const nodeId = 'n_methods';
+  const items = ['Small groups', 'Large groups'].map((label) => ({ label, value: 'Email us first.' }));
+  const input = { owner, newNodeId: nodeId, componentId: 'contact.details', props: { items } };
+  expect((await r.call('studio_edit', { changes: [{ operation: 'node.insert', input }] })).body.status).toBe('applied');
+  const state = structuredClone(r.session.state);
+  const node = state.pages[owner.id].nodes[nodeId] as InstanceNode;
+  const def = state.components[node.definitionId];
+  const rows = placementItems(def, node, 'items');
+  const itemId = rows[1].id;
+  const ref: ElementRef = { owner, nodeId: def.parts.method.nodeId, instancePath: [nodeId], partId: 'method', itemPath: [itemId] };
+  const bind = 'items.value#' + itemId;
+  const read = (selection: ElementRef, marker = bind) => pickedItemText(state, selection, marker, codePartTexts);
+  const hit = await read(ref);
+  expect(hit?.field).toBe('value');
+  const editor = r.studio.editor;
+  r.studio.editor = async (...args) => {
+    const answer = await editor(...args);
+    if ('now' in answer) Object.assign(answer.now, { selection: ref, selectionText: bind });
+    return answer;
+  };
+  expect((await r.call('studio_context')).body.editor).toMatchObject({
+    selected: { target: { owner, nodeId, itemId }, item: { prop: 'items', field: 'value', text: 'Email us first.' } }
+  });
+  const target = { ...selectionTarget(ref)!, texts: hit!.texts };
+  expect(selectedText(state, target)).toEqual({ 'items.value': 'Email us first.' });
+  const tools = selectionTools(state, target);
+  expect(tools?.map((t) => t.name)).toContain('style_selected_element');
+  expect(selectionTools(state, target, { compact: true })?.map((t) => t.name)).toContain('set_selected_style');
+  expect(tools?.map((t) => t.name)).not.toContain('edit_selected_list');
+  const limit = authorityFor(ref, 'Contact method', null, state);
+  if (limit.kind !== 'selection' || !limit.part) throw new Error('Expected one method');
+  limit.part.texts = hit!.texts;
+  const update = { type: 'instance.setProp', owner, nodeId, prop: 'items', itemId, value: { value: 'Phone first.' } } as const;
+  const style = { type: 'node.resetStyles', owner, nodeId, partId: 'method', itemId } as const;
+  const check = (op: EditOperation) => checkAuthority(state, [op], limit);
+  expect(check(update)).toBeNull();
+  expect(check({ ...update, value: { label: 'Phone first.' } })).toBeTruthy();
+  expect(check({ ...update, itemId: rows[0].id })).toBeTruthy();
+  expect(check(style)).toBeNull();
+  expect(check({ ...style, itemId: rows[0].id })).toBeTruthy();
+  expect(check({ ...style, itemId: undefined })).toBeTruthy();
+  expect(await read({ ...ref, itemPath: [] })).toBeUndefined();
+  expect(await read({ ...ref, itemPath: [rows[0].id] })).toBeUndefined();
+  expect(await read({ ...ref, itemPath: [rows[0].id, itemId] })).toBeUndefined();
+  expect(await read(ref, 'items.value#' + rows[0].id)).toBeUndefined();
+  node.props.items = [rows[1], rows[0]];
+  expect((await read(ref))?.itemId).toBe(itemId);
+  expect((await read(ref, 'items.label#' + itemId))?.field).toBe('label');
+});

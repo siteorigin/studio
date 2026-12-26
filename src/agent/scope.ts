@@ -33,7 +33,8 @@ import {
 } from '@engine/tree';
 import { dependentsOf } from '@engine/definitions';
 import { anchorFollowers, named, type AnchorFollowers } from '@engine/anchor-links';
-import { codeTextShown, codeTextTarget, refExists, treeFor } from '@shared/model';
+import { selectedListText } from '@shared/list-text';
+import { treeFor } from '@shared/model';
 import { normalizeRoute } from '@shared/routes';
 import { maskMentions } from '@shared/chat-mentions';
 import { repeatedPartList } from '@shared/item-styles';
@@ -86,37 +87,14 @@ type ReadParts = (
   source: string
 ) => Promise<Record<string, Omit<CodePartTexts, 'sourceHash' | 'pickedItem'> & { itemMarkers?: string[] }> | null>;
 
-/** The words a pointer actually hit. Keep the normal part rules for Layers,
- * the whole section, a selection without a marker and a styleable item.
- * This grants exactly one existing list field, never the rest of the row. */
+/** Verify the marker against the component's source before granting
+ * access to exactly one field. A DOM attribute alone is insufficient. */
 export async function pickedItemText(state: ProjectState, ref: ElementRef | null | undefined, bind: string, read: ReadParts) {
-  if (
-    !ref?.partId ||
-    ref.partId === 'root' ||
-    ref.owner.kind !== 'page' ||
-    ref.instancePath.length !== 1 ||
-    ref.slot !== undefined ||
-    ref.itemPath?.length ||
-    typeof bind !== 'string' ||
-    !bind ||
-    bind.length > 600 ||
-    !refExists(state, ref)
-  )
-    return;
-  const node = state.pages[ref.owner.id]?.nodes[ref.instancePath[0]];
-  if (node?.kind !== 'instance') return;
-  const def = state.components[node.definitionId];
-  if (def?.kind !== 'code' || def.tree || !def.source || repeatedPartList(def, ref.partId)) return;
-  const at = codeTextTarget(state, { ctx: 'page:' + ref.owner.id, node: node.id, bind });
-  if (!at?.itemId || !at.field || at.rich) return;
-  const { prop, field, itemId } = at;
-  const list = def.properties[prop];
-  const schema = list?.type === 'list' && !list.feed ? list.fields[field] : undefined;
-  const text = codeTextShown(state, at);
-  if (schema?.type !== 'string' || schema.format || typeof text !== 'string') return;
-  const source = def.source;
+  const hit = selectedListText(state, ref, bind);
+  if (!hit) return;
+  const { source, partId, prop, field, itemId, text } = hit;
   const all = await read(source).catch(() => null);
-  const part = all && Object.hasOwn(all, ref.partId) ? all[ref.partId] : null;
+  const part = all && Object.hasOwn(all, partId) ? all[partId] : null;
   const path = prop + '.' + field;
   if (!part?.itemMarkers?.includes(path) && !(part?.perItem?.includes(prop) && part.paths.includes(path))) return;
   const texts: CodePartTexts = { sourceHash: sourceHash(source), paths: [path], pickedItem: itemId };

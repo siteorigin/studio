@@ -20,7 +20,8 @@ import {
 import { entryNoun, inSentence, postEntryNoun } from '@shared/collections';
 import { refKey, type ElementRef, type ProjectState } from '@shared/types';
 import { placementItems } from '@shared/item-styles';
-import { codeTextTarget, inDefinition, placementsOn, refExists, refLabel, studioRef, withoutSlot } from '@shared/model';
+import { selectedListText } from '@shared/list-text';
+import { inDefinition, placementsOn, refExists, refLabel, studioRef, withoutSlot } from '@shared/model';
 import type { DefinitionMode } from '@shared/studio';
 import { NEW_STUDIO } from '@shared/studio-view';
 import { postAt, type PostRef } from './post-view';
@@ -268,22 +269,10 @@ export function composerScope(
  * apply to the whole part. Keep the ordinal on the sent message, but find
  * the live position by item ID again when sending the next one. */
 export function selectedCellLabel(state: ProjectState, scope: ComposerScope, bind?: string) {
-  const ref = scope.selection;
-  if (
-    !bind ||
-    scope.additionalSelections?.length ||
-    !ref?.partId ||
-    ref.owner.kind !== 'page' ||
-    ref.instancePath.length !== 1 ||
-    ref.itemPath?.length
-  )
-    return;
-  const node = state.pages[ref.owner.id]?.nodes[ref.instancePath[0]];
-  if (node?.kind !== 'instance') return;
-  const hit = codeTextTarget(state, { ctx: 'page:' + ref.owner.id, node: node.id, bind });
-  if (!hit?.itemId || hit.rich || !hit.field) return;
-  const def = state.components[node.definitionId];
-  const row = placementItems(def, node, hit.prop).findIndex((r) => r.id === hit.itemId);
+  if (scope.additionalSelections?.length) return;
+  const hit = selectedListText(state, scope.selection, bind);
+  if (!hit) return;
+  const row = placementItems(hit.def, hit.node, hit.prop).findIndex((r) => r.id === hit.itemId);
   if (row >= 0) return hit.label + ' in item ' + (row + 1);
 }
 
