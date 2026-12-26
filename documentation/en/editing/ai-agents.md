@@ -45,6 +45,14 @@ When your agent opens Studio’s assistant, you choose what to ask. Opening the 
 
 Before you publish, ask the agent to check the site and list what it couldn't check. Studio samples pages, articles and archives at phone and desktop widths. Name any pages you particularly want checked. A website export gives Studio the files it needs to measure page size. Neither check puts your site online.
 
+## Get a second opinion from Studio One {#studio-one}
+
+If Studio One is running on your computer, your agent can ask it for advice or a draft. For example, select a heading and say “Ask Studio One for a short heading inviting beginners to pottery classes in Muizenberg. Show me the draft on a phone before saving.”
+
+For a draft, Studio One reads just the field and the request. For advice, it can also use the site name, description, language, page title and the selected text. Check the wording and details before accepting a suggestion.
+
+Studio One answers on this computer. Asking it leaves your project and chats alone. Your agent receives the answer and may share it with its own provider. If Studio One is unavailable, the agent can still work on the site.
+
 ## Take back a change {#undo}
 
 Each batch of site edits appears as one step in **History**. Undo takes it back like one of your own. Undo leaves exported files and published websites as they are.

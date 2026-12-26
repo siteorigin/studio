@@ -138,6 +138,8 @@ describe('finding an operation', () => {
     ['upload a photo', 'import_files'],
     ['see a library image', 'view_asset'],
     ['hand this selection to the assistant', 'show_in_editor'],
+    ['ask the local 2B model for a second opinion', 'ask_local_assistant'],
+    ['draft copy offline', 'ask_local_assistant'],
     ['delete a page', 'delete_page'],
     ['change brand colors', 'update_site_brand'],
     ['is the site ready to launch', 'check_launch'],

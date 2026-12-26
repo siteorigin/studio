@@ -14,6 +14,7 @@ import type { ProjectState, AssetRecord } from '@shared/types';
 import type { PaletteScheme } from '@shared/color-scheme';
 import type { ModelCopyResult } from '../project/media-client';
 import type { ProjectSession } from '../project/session';
+import type { BundledModelRuntime } from '../bundled-model';
 import type { ReviewShot, ShotOptions } from '../review-shot';
 import type { InspectTarget, LayoutRequest } from '../layout-inspection';
 import type { Question } from './signals';
@@ -27,6 +28,8 @@ export interface Studio {
   /** This opening of the open project: another opening of the same folder is another. */
   opening(): string | null;
   developerMode(): Promise<boolean>;
+  /** The already loaded native model only. No provider routing, account, downloads or chat history. */
+  localAssistant(): BundledModelRuntime | { error: string };
   /** The reach Studio's own assistant has into the open project, for the changes that are made on it directly. */
   runHost(session: ProjectSession): RunHost;
   compile(session: ProjectSession, state: ProjectState): Promise<Diagnostic[]>;

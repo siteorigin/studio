@@ -10,6 +10,7 @@ import { compileProject } from '../compile';
 import { modelCopyOfLibraryImage } from '../project/assets';
 import { errorText } from '../main-errors';
 import { loadSettings } from '../settings';
+import { chatDevice } from '../on-device';
 import { createWebPageHost } from '../web-page/host';
 import { GatewayServer } from '../agent-gateway/server';
 import type { Studio } from '../agent-gateway/studio';
@@ -19,7 +20,8 @@ import { handle } from './ipc/handle';
 import { automated, here } from './launch';
 import { controlPreview } from './preview-requests';
 import { controller } from './services';
-import { win } from './state';
+import { aiFeaturesOn, win } from './state';
+import { teacherRecipient } from './recording';
 
 /** The run an agent's change holds the project with, while it is made on the project itself. */
 let held: string | null = null;
@@ -56,6 +58,12 @@ const studio: Studio = {
   session: () => (controller.isClosing ? null : controller.session),
   opening: () => (controller.session && !controller.isClosing ? controller.openingKey : null),
   developerMode: async () => (await loadSettings()).settings.developerMode,
+  localAssistant() {
+    if (!aiFeaturesOn) return { error: 'AI features are turned off in Studio.' };
+    if (teacherRecipient()) return { error: 'The local assistant is unavailable during a teaching session.' };
+    if (controller.aiBusy()) return { error: 'Studio’s assistant is busy. Try again when it finishes.' };
+    return chatDevice();
+  },
   runHost: liveRunHost,
   compile: (session, state) =>
     compileProject(state, undefined, { cache: compileCacheFor(session), offload: (files) => compileWorkers.compile(files) }),
