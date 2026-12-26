@@ -4395,17 +4395,21 @@ function plainProp(script: string, name: string): boolean {
 }
 
 /**
- * How code markup loads `prop`'s picture first, as the head's preload must ask for it: its one runtime image (the
+ * How code markup loads a picture first, as the head's preload must ask for it: the first runtime image (the
  * name the instance script imports `runtime/Image.svelte` as) is the first picture the markup shows, outside every
  * block (a `{#key}` aside) and every other component's content, and shows `prop`'s picture, or its runtime thumbnail,
  * whichever way its `image` goes; it loads eagerly (`eager`, `eager={true}`, or `eager={so_eager}` where the placement
  * is handed the flag, `flagged`); it takes no attribute that changes which picture loads or how; and its `sizes` is
  * written out (none is the runtime's 100vw). `prop`, `so_eager` and `thumbnail` must be what they say: the
  * properties under their own names and the runtime's helper. Null for anything else the head cannot read as the page
- * renders it.
+ * renders it. On a cover with several image properties, only a distinct, directly bound lead picture followed by
+ * other lazy pictures is unambiguous. Property order alone never chooses the preload.
  */
-export function eagerCodeImage(source: string, prop: string, flagged: boolean): { thumbnail: boolean; sizes: string } | null {
-  if (!/^[A-Za-z_$][\w$]*$/.test(prop)) return null;
+export function eagerCodeImage(def: ComponentDefinition, flagged: boolean): { prop: string; thumbnail: boolean; sizes: string } | null {
+  const source = def.source ?? '';
+  const single = codeImageProp(def);
+  const direct = Object.keys(def.properties ?? {}).filter((key) => def.properties[key]?.type === 'image');
+  if (!single && direct.length < 2) return null;
   const scripts = [...source.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
   const instance = scripts.filter((m) => !/\b(?:context\s*=\s*["']module["']|module)\b/.test(m[1]));
   if (instance.length !== 1) return null;
@@ -4414,13 +4418,13 @@ export function eagerCodeImage(source: string, prop: string, flagged: boolean): 
   const imports = [...script.matchAll(/^\s*import\s+([A-Za-z_$][\w$]*)\s+from\s+(['"])[^'"\n]*\/runtime\/Image\.svelte\2\s*;?\s*$/gm)];
   if (imports.length !== 1) return null;
   const name = imports[0][1];
-  if (!plainProp(script, prop)) return null;
   // The markup alone, its scripts, styles and comments left out, read in order: expressions and tags whole.
   const markup = source.replace(/<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>|<!--[\s\S]*?-->/g, '');
   // A `{@const}` can name anything after the property.
   if (/\{\s*@const\b/.test(markup)) return null;
   const blocks: string[] = [];
   const components: string[] = [];
+  const later = new Set<string>();
   let found: { attrs: Map<string, TagAttr>; blocks: string[]; inside: boolean } | null = null;
   for (let i = 0; i < markup.length;) {
     if (markup[i] === '{') {
@@ -4450,8 +4454,14 @@ export function eagerCodeImage(source: string, prop: string, flagged: boolean): 
     const t = tagAttrs(markup, i + 1 + tag.length);
     if (!t) return null;
     if (tag === name) {
-      if (found) return null;
-      found = { attrs: t.attrs, blocks: [...blocks], inside: components.length > 0 };
+      if (found) {
+        const image = t.attrs.get('image');
+        if (single || !image || !('expr' in image) || t.attrs.has('eager') || [...t.attrs.keys()].some((k) => !PLAIN_IMAGE_ATTR.test(k)))
+          return null;
+        const prop = image.expr.trim();
+        if (!direct.includes(prop) || later.has(prop)) return null;
+        later.add(prop);
+      } else found = { attrs: t.attrs, blocks: [...blocks], inside: components.length > 0 };
     } else if (!found && /^(?:img|picture|video|iframe|object|embed)$/i.test(tag)) return null;
     // Content given to another component (or to a special element but `svelte:element`) shows where, and whether, it says.
     else if (!t.selfClosing && (/^[A-Z]/.test(tag) || tag.includes('.') || (tag.startsWith('svelte:') && tag !== 'svelte:element')))
@@ -4464,6 +4474,8 @@ export function eagerCodeImage(source: string, prop: string, flagged: boolean): 
   const image = attrs.get('image');
   // A long expression is not worth reading branch by branch, nor one with comments between its words.
   if (!image || !('expr' in image) || image.expr.length > 1000 || /\/[*/]/.test(image.expr)) return null;
+  const prop = single ?? image.expr.trim();
+  if (!direct.includes(prop) || later.has(prop) || !/^[A-Za-z_$][\w$]*$/.test(prop) || !plainProp(script, prop)) return null;
   const shown = outcomes(image.expr).map((o) => shownOf(o, prop));
   if (shown.some((x) => x === null) || new Set(shown).size !== 1) return null;
   const thumbnail = shown[0] === 'thumbnail';
@@ -4477,9 +4489,9 @@ export function eagerCodeImage(source: string, prop: string, flagged: boolean): 
       ('expr' in eager && (bare(eager.expr) === 'true' || (flagged && bare(eager.expr) === 'so_eager' && plainProp(script, 'so_eager')))));
   if (!loads) return null;
   const sizes = attrs.get('sizes');
-  if (!sizes) return { thumbnail, sizes: '100vw' };
+  if (!sizes) return { prop, thumbnail, sizes: '100vw' };
   // Written out as a plain list of widths and media conditions, which the head can write the same way.
-  return 'text' in sizes && SIZES_TEXT.test(sizes.text) ? { thumbnail, sizes: sizes.text } : null;
+  return 'text' in sizes && SIZES_TEXT.test(sizes.text) ? { prop, thumbnail, sizes: sizes.text } : null;
 }
 
 /** An expression without the parentheses around the whole of it (`(photo)` is `photo`). */

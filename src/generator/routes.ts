@@ -255,15 +255,14 @@ function heroImage(ctx: EmitCtx, root: string): HeroPicture | null {
       return true;
     },
     (def, props) => {
-      // A code placement's picture is its one image property, when its markup shows it as the head can read it (see
-      // eagerCodeImage). Outside lists in the first section, it is handed `so_eager` whenever it takes the flag.
+      // Outside lists in the first section the placement receives `so_eager` whenever it takes the flag.
       const source = def.source ?? '';
-      const prop = codeImageProp(def);
+      const shown = eagerCodeImage(def, takesEager(state, def));
+      const prop = shown?.prop ?? codeImageProp(def);
       const value = (prop ? (props[prop] ?? def.properties[prop]?.default) : null) as ImageValue | null | undefined;
       const id = value && typeof value === 'object' ? value.assetId : null;
       const chosen = typeof id === 'string' && Object.hasOwn(state.assets.assets, id) && state.assets.assets[id]?.kind === 'image';
-      const shown = prop && chosen ? eagerCodeImage(source, prop, takesEager(state, def)) : null;
-      const image = shown ? resolveImage(value!, ctx.rctx) : null;
+      const image = shown && chosen ? resolveImage(value!, ctx.rctx) : null;
       // Code that may load a picture eagerly in a way the head cannot read (or a picture of its own, which browsers load
       // eagerly) ends the walk with none, rather than asking for a later picture than the one the page loads first.
       if (!shown || !image?.src)
