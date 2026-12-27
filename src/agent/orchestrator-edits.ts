@@ -99,6 +99,18 @@ export async function chooseGroupedText(attempt: RunAttempt) {
   )
     return;
   const request = attempt.userMsg.text;
+  const pair = authority.kind === 'selection' && authority.part?.texts?.pairedEdit;
+  if (pair && authority.kind === 'selection' && authority.part?.itemId && directLocalText(attempt)) {
+    const { owner, nodeId } = authority;
+    const { prop, fields } = pair;
+    return applyChosenText(
+      attempt,
+      { type: 'instance.setProp', owner, nodeId, prop, itemId: authority.part.itemId, value: fields },
+      session.revision,
+      'Update selected item',
+      'Updated the selected item to “' + Object.values(fields).join('” and “') + '”.'
+    );
+  }
   const offer = groupedChoices(session.state, authority, request);
   if (!offer) return;
   const { value, choices, field } = offer;
@@ -170,6 +182,8 @@ async function applyChosenText(
     attempt.items.push({ kind: 'assistant', text: 'Already saved. ' + summary, toolCalls: [] });
   }
   if (attempt.signal.aborted || attempt.keepAsked) throw new Error('Canceled');
+  if (!result.ok && attempt.declinedLocalChange)
+    return { status: 'no-changes' as const, summary: 'You chose to keep the original. Nothing changed.' };
   if (!result.ok && turnSteers(attempt.msg).length)
     return { status: 'no-changes' as const, summary: 'The request changed before the edit was saved. Nothing changed.' };
   if (!result.ok)
@@ -651,10 +665,13 @@ export async function applyChange(
   // A new instruction can arrive while a verified edit is waiting for
   // its turn to save. The old offer then has no authority to write.
   const phone = attempt.current?.phoneStyles;
+  // A request that mentions two fields is the only reason the click
+  // reaches both. Its permission cannot outlive the instruction.
+  const originalOnly = requireOriginalRequest || (attempt.authority.kind === 'selection' && !!attempt.authority.part?.texts?.pairedEdit);
   const guard =
-    kept || described.size || phone || requireOriginalRequest
+    kept || described.size || phone || originalOnly
       ? (next: ProjectState | null): ToolError | null => {
-          if ((phone && currentPhoneReview(attempt)?.offer !== phone) || (requireOriginalRequest && turnSteers(attempt.msg).length))
+          if ((phone && currentPhoneReview(attempt)?.offer !== phone) || (originalOnly && turnSteers(attempt.msg).length))
             return { code: 'SCOPE_MISMATCH', message: 'The request changed. Check it again before editing.', recoverable: true };
           return kept?.(next) ?? decorativeOffered(next);
         }

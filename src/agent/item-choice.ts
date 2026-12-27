@@ -4,7 +4,7 @@
 import { sourceHash } from '@pipeline/apply';
 import { placementItems } from '@shared/item-styles';
 import type { EditOperation } from '@shared/ops';
-import type { ProjectState } from '@shared/types';
+import type { ListProp, ProjectState } from '@shared/types';
 import type { Authority } from './scope';
 import { fieldQuotes } from './quoted-text';
 
@@ -17,6 +17,34 @@ export interface ItemChoice {
 
 const plain = (s: unknown): s is string =>
   typeof s === 'string' && !!s.trim() && s === s.trim() && s.length <= 80 && !/[\p{Cc}\p{Cf}<>“”]/u.test(s);
+
+/** An author who clicked one title may explicitly name a second field
+ * on that same row. Accept only a complete paired instruction. Values
+ * come from the author and must survive together as one update. */
+export function namedItemEdits(list: ListProp, clicked: string, request: string) {
+  const title = list.titleField;
+  if (!title || request.length > 420 || request.includes('#') || /[\r\n`]/.test(request)) return;
+  const quotes = fieldQuotes(request);
+  if (quotes.length > 2 || quotes.some((q) => !plain(q.value) || request.slice(q.start + 1, q.end - 1) !== q.value)) return;
+  let command = request;
+  for (let i = quotes.length - 1; i >= 0; i--) command = command.slice(0, quotes[i].start) + '#' + i + command.slice(quotes[i].end);
+  const match =
+    /^(?:please )?(?:rename|retitle) (?:this|the selected) ([\p{L} -]+?) to (#[01]|[\p{L}\p{N}][\p{L}\p{M}\p{N}+&-]*),? and (?:(?:set|change|update) )?its ([\p{L} -]+?) to (#[01]|\p{Sc}\d{1,9}(?:[.,]\d{1,2})?)[.!]?$/iu.exec(
+      command.trim().replace(/\s+/g, ' ')
+    );
+  if (!match || !['item', list.itemLabel.toLowerCase()].includes(match[1].toLowerCase())) return;
+  const second = match[3].toLowerCase();
+  const keys = Object.keys(list.fields).filter((key) => key.toLowerCase() === second || list.fields[key].label.toLowerCase() === second);
+  if (keys.length !== 1 || keys[0] === title || (clicked !== title && clicked !== keys[0])) return;
+  const value = (word: string) => (word.startsWith('#') ? quotes[Number(word[1])].value : word);
+  if (!match[4].startsWith('#') && !/^(?:price|cost|fee|amount|rate)$/.test(second)) return;
+  const update = { [title]: value(match[2]), [keys[0]]: value(match[4]) };
+  for (const [key, text] of Object.entries(update)) {
+    const field = list.fields[key];
+    if (!plain(text) || field?.type !== 'string' || field.format || text.length > (field.maxLength ?? Infinity)) return;
+  }
+  return update;
+}
 
 export function groupedChoices(state: ProjectState, authority: Authority, request: string) {
   if (authority.kind !== 'selection' || authority.owner.kind !== 'page' || authority.others?.length || request.length > 240) return;

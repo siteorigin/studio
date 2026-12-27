@@ -298,7 +298,13 @@ export async function openAttempt(attempt: RunAttempt): Promise<boolean> {
   if (sent?.selectionText !== undefined) {
     const hit =
       session.codePartTexts &&
-      (await pickedItemText(session.state, sent.selection, sent.selectionText, session.codePartTexts.bind(session)));
+      (await pickedItemText(
+        session.state,
+        sent.selection,
+        sent.selectionText,
+        session.codePartTexts.bind(session),
+        !ask && !attempt.delegation && !ctl.carried && !run.deviceAdvice ? userMsg.text : undefined
+      ));
     if (!hit || limit.kind !== 'selection' || !limit.part || limit.others?.length) {
       await endUnusedRun(attempt, 'no-changes', 'Select the words in the list again. Studio could not verify which item you clicked.');
       return false;

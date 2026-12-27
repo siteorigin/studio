@@ -34,7 +34,7 @@ import {
 import { dependentsOf } from '@engine/definitions';
 import { anchorFollowers, named, type AnchorFollowers } from '@engine/anchor-links';
 import { selectedListText } from '@shared/list-text';
-import { groupedChoices, type ItemChoice } from './item-choice';
+import { groupedChoices, namedItemEdits, type ItemChoice } from './item-choice';
 import { treeFor } from '@shared/model';
 import { normalizeRoute } from '@shared/routes';
 import { maskMentions } from '@shared/chat-mentions';
@@ -75,6 +75,8 @@ export interface CodePartTexts {
   paths: string[];
   /** The item whose one text field was hit on the canvas, verified against the part’s source. */
   pickedItem?: string;
+  /** A second verified item field, tied to the complete values the author requested. */
+  pairedEdit?: { prop: string; fields: Record<string, string> };
   imageAlts?: string[];
   /** Properties whose presence also decides what shows outside the part: a change may not empty or fill them. */
   keep?: string[];
@@ -86,11 +88,17 @@ export interface CodePartTexts {
 
 type ReadParts = (
   source: string
-) => Promise<Record<string, Omit<CodePartTexts, 'sourceHash' | 'pickedItem'> & { itemMarkers?: string[] }> | null>;
+) => Promise<Record<string, Omit<CodePartTexts, 'sourceHash' | 'pickedItem' | 'pairedEdit'> & { itemMarkers?: string[] }> | null>;
 
 /** Verify the marker against the component's source before granting
- * access to exactly one field. A DOM attribute alone is insufficient. */
-export async function pickedItemText(state: ProjectState, ref: ElementRef | null | undefined, bind: string, read: ReadParts) {
+ * access to a field. A DOM attribute alone is insufficient. */
+export async function pickedItemText(
+  state: ProjectState,
+  ref: ElementRef | null | undefined,
+  bind: string,
+  read: ReadParts,
+  request?: string
+) {
   const hit = selectedListText(state, ref, bind);
   if (!hit) return;
   const { source, partId, prop, field, itemId, text } = hit;
@@ -99,6 +107,15 @@ export async function pickedItemText(state: ProjectState, ref: ElementRef | null
   const path = prop + '.' + field;
   if (!part?.itemMarkers?.includes(path) && !(part?.perItem?.includes(prop) && part.paths.includes(path))) return;
   const texts: CodePartTexts = { sourceHash: sourceHash(source), paths: [path], pickedItem: itemId };
+  const list = hit.def.properties[prop];
+  const fields = request && list?.type === 'list' ? namedItemEdits(list, field, request) : undefined;
+  if (fields && part.perItem?.includes(prop)) {
+    const paths = Object.keys(fields).map((key) => prop + '.' + key);
+    if (paths.every((key) => part.paths.includes(key) && part.itemMarkers?.includes(key))) {
+      texts.paths = paths;
+      texts.pairedEdit = { prop, fields };
+    }
+  }
   return { prop, field, itemId, text, texts };
 }
 
@@ -562,6 +579,15 @@ function outsidePart(
         : op.value && typeof op.value === 'object' && !Array.isArray(op.value)
           ? Object.keys(op.value)
           : [];
+      const pair = part.texts?.pairedEdit;
+      if (
+        pair &&
+        (op.prop !== pair.prop ||
+          op.field !== undefined ||
+          sent.length !== Object.keys(pair.fields).length ||
+          !sent.every((f) => Object.hasOwn(pair.fields, f) && (op.value as Record<string, unknown>)[f] === pair.fields[f]))
+      )
+        return 'Update both requested fields on the selected item together, using the author’s exact words.';
       return sent.every((f) => fields.has(f)) ? null : `${op.type} changes fields of the item that the selected part does not show.`;
     }
     case 'instance.listInsert':

@@ -1047,6 +1047,34 @@ export function selectionTools(
   const manual = (prop: string) => !Object.hasOwn(connected ?? {}, prop);
   const shown = Object.fromEntries(Object.entries(r.properties).filter(([k]) => manual(k) && (!reach || placementWide(k))));
   const fields = quick || reach?.imageAlts?.size ? textFields(r, target, reach) : null;
+  const pair = picked && target.texts?.pairedEdit;
+  if (pair) {
+    const keys = Object.keys(pair.fields);
+    if (!keys.every((key) => fields?.has(pair.prop + '.' + key))) return [];
+    const brief = 'Update the two requested text fields together on this item, using the exact words given.';
+    return [
+      {
+        name: 'edit_selected_list',
+        description: brief,
+        brief,
+        parameters: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['prop', 'action', 'fields'],
+          properties: {
+            prop: { type: 'string', enum: [pair.prop] },
+            action: { type: 'string', enum: ['update'] },
+            fields: {
+              type: 'object',
+              additionalProperties: false,
+              required: keys,
+              properties: Object.fromEntries(keys.map((key) => [key, { type: 'string' }]))
+            }
+          }
+        }
+      }
+    ];
+  }
   const text =
     !fields || opts.simpleText || picked ? fields : new Map([...fields].filter(([, f]) => f.image || f.inline || f.block !== undefined));
   if (text?.size) {
