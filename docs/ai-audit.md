@@ -116,7 +116,7 @@ node tests/e2e/ai-on-device.mjs
 node tests/e2e/ai-device-component.mjs
 node tests/e2e/ai-hosted.mjs
 npm run eval:agent -- --out .tmp/assistant-eval.json
-for profile in frontier siteorigin local-0.8b local-2b
+for profile in frontier siteorigin local-0.8b local-2b local-4b
 do
   npm run eval:agent -- --scripted-profile "$profile" --out ".tmp/assistant-$profile.json"
 done
@@ -133,7 +133,7 @@ Create a trusted local TypeScript or JavaScript module that exports `loadStudent
 npm run eval:agent -- --live --device-loader ./my-loader.ts --cases copy-edit-hero-heading --out .tmp/checkpoint.json
 ```
 
-Omit `--cases` to grade all tasks. Add `--trace .tmp/checkpoint.jsonl` to inspect prompts and actions. The live provider test in `tests/e2e/ai.mjs` is a separate paid check.
+Omit `--cases` to grade all tasks. With `--trace .tmp/checkpoint.jsonl` the first finished case replaces any previous trace and each later case adds one line. Each line includes the prompt, actions and outcome. A refusal that ends the run counts even if the model never sees the error. Calls the editor never reached have no result. The report and summary cover the entire run and are written at the end. The live provider test in `tests/e2e/ai.mjs` is a separate paid check.
 
 ## Test a listed frontier model
 

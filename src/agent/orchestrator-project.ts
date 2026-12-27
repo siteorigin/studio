@@ -254,16 +254,20 @@ function resultItemOf(attempt: RunAttempt, call: ToolCall, outcome: ResultOutcom
 }
 
 /**
- * A tool call's result for learning mode: the item the model is sent, and what it did beside that (the edits it
- * applied, or its error whole, which the item may shorten).
+ * Record before the run can end on a refused call. The benchmark runs with learning mode off so it uses the
+ * same tool choices and confirmation checks as the editor. Learning mode also gets the applied edits or full error.
  */
-export function learnResult(attempt: RunAttempt, call: ToolCall, outcome: ResultOutcome) {
-  return attempt.run.learn?.({
+export function recordToolResult(attempt: RunAttempt, call: ToolCall, outcome: ResultOutcome) {
+  if (!attempt.run.learn && !attempt.deps.onToolResult) return;
+  // Observing the result must not count as another site write.
+  const item = resultItemOf(attempt, call, outcome);
+  if (item.kind === 'tool_result')
+    attempt.deps.onToolResult?.(call, item.content, outcome.content.ok ? undefined : outcome.content.error.code);
+  attempt.run.learn?.({
     type: 'tool_result',
     call,
     ok: outcome.ok,
-    // Recording the same result must not count as another site write.
-    item: resultItemOf(attempt, call, outcome),
+    item,
     ...(outcome.content.ok ? {} : { error: outcome.content.error }),
     ...(outcome.mutated ? { mutated: true, ops: outcome.ops ?? [], results: outcome.results ?? [] } : {})
   });

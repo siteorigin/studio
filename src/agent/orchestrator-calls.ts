@@ -52,10 +52,10 @@ import {
   alreadyRead,
   askedAbout,
   firstOpening,
-  learnResult,
   readKey,
   readRevision,
   readState,
+  recordToolResult,
   restoredNothingMore,
   resultItem,
   steppedName
@@ -235,7 +235,7 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
       ),
       readRevision(attempt)
     );
-    learnResult(attempt, call, skipped);
+    recordToolResult(attempt, call, skipped);
     items.push(resultItem(attempt, call, skipped));
     if (!NOTE_WRITES.has(call.name)) batch.changeRefused = true;
     // A page it would have made is still owed, whichever tool was to make it.
@@ -264,7 +264,7 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
       ),
       readRevision(attempt)
     );
-    learnResult(attempt, call, skipped);
+    recordToolResult(attempt, call, skipped);
     items.push(resultItem(attempt, call, skipped));
     if (!NOTE_WRITES.has(call.name)) batch.changeRefused = true;
     for (const p of call.name === 'apply_operations'
@@ -279,13 +279,12 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
   if (revisionBound && attempt.restored && tools.some((t) => t.name === call.name)) {
     // A page it would have made is still owed: the card names it.
     if (call.name === 'apply_operations') for (const p of pageCreatesIn(args)) owe(attempt, { ...p, reason: 'rejected' });
-    items.push(
-      resultItem(
-        attempt,
-        call,
-        stamp(toolError('CONFLICT', `Not applied: ${restoredNothingMore(attempt.restored)}`, { recoverable: false }), readRevision(attempt))
-      )
+    const skipped = stamp(
+      toolError('CONFLICT', `Not applied: ${restoredNothingMore(attempt.restored)}`, { recoverable: false }),
+      readRevision(attempt)
     );
+    recordToolResult(attempt, call, skipped);
+    items.push(resultItem(attempt, call, skipped));
     return 'skip';
   }
   // A change sent beside the History step in the same response was planned against the project before it (#2012):
@@ -306,7 +305,7 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
       ),
       readRevision(attempt)
     );
-    learnResult(attempt, call, skipped);
+    recordToolResult(attempt, call, skipped);
     items.push(resultItem(attempt, call, skipped));
     if (!NOTE_WRITES.has(call.name)) batch.changeRefused = true;
     // Which pages it would create is read from the project the step left, as its retry will be.
@@ -326,7 +325,7 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
       ),
       readRevision(attempt)
     );
-    learnResult(attempt, call, skipped);
+    recordToolResult(attempt, call, skipped);
     items.push(resultItem(attempt, call, skipped));
     batch.changeRefused = true;
     if (call.name === 'apply_operations' && tools.some((t) => t.name === call.name))
@@ -341,7 +340,7 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
       ),
       readRevision(attempt)
     );
-    learnResult(attempt, call, skipped);
+    recordToolResult(attempt, call, skipped);
     items.push(resultItem(attempt, call, skipped));
     return 'skip';
   }
@@ -387,7 +386,7 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
       },
       readRevision(attempt)
     );
-    learnResult(attempt, call, same);
+    recordToolResult(attempt, call, same);
     items.push(resultItem(attempt, call, same));
     // What the author has just said is heard before the run is stopped, and starts the count again.
     if (turnSteers(attempt.msg).some((s) => !s.heard && !attempt.staged.includes(s))) {
@@ -465,7 +464,7 @@ function recordOutcome(attempt: RunAttempt, batch: CallBatch, ran: RanCall): Pro
   const { run, msg, runId, signal, locations, items, executedOps, opResults, failures, readsDone, designRefusals, owner, deps } = attempt;
   // Kept before a repeated failure can end the run with this result never sent. A call Stop cut short is not,
   // unless its change landed first: the outcome says whether it was rolled back.
-  if (!signal.aborted || outcome.mutated) learnResult(attempt, call, outcome);
+  if (!signal.aborted || outcome.mutated) recordToolResult(attempt, call, outcome);
   // The author kept a file whose uses this request had already removed (#2838): everything it changed goes back.
   if (attempt.keptAsset && !signal.aborted) {
     activity.status = 'done';
@@ -931,7 +930,7 @@ export async function runCalls(
         if (!i) continue;
         const member = done.toolCalls[i];
         const receipt = stamp(part, readRevision(attempt));
-        learnResult(attempt, member, receipt);
+        recordToolResult(attempt, member, receipt);
         items.push(resultItem(attempt, member, receipt));
       }
       break;

@@ -37,7 +37,7 @@ import type { ComponentPreviewResult, ComponentPreviewStep } from '@shared/compo
 import type { PreviewControlResult, PreviewControlSettings } from '@shared/preview-control';
 import { type TurnHistory } from '@shared/turns';
 import { type Diagnostic } from '@pipeline/validate';
-import type { AgentModelAdapter } from './types';
+import type { AgentModelAdapter, ToolCall } from './types';
 import type { Route, RouteOptions } from './routing';
 import type { ToolRouter } from './tool-router';
 import type { RunLane } from './run-scheduler';
@@ -708,6 +708,8 @@ export interface OrchestratorDeps {
   images?(): AgentImages | null;
   /** Timing spans for the benchmark (scripts/perf, the main process's `perf`); absent or off, they cost nothing. */
   perf?: AgentPerf;
+  /** The benchmark needs the result even when the tool ends the run. Only the model-facing text and error code. */
+  onToolResult?(call: ToolCall, content: string, error?: ToolErrorCode): void;
   /** Learning mode's recorder (#1566), asked as each request is admitted: null or absent while it is off. */
   learning?: () => ChatRecorder | null;
   /** Answers only the current Help question, with explicit permission before a network request. */

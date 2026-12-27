@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { AiEvent, ChatContext, ChatMessage, ChatQuestion, ProviderId } from '@shared/api';
+import type { ToolErrorCode } from '@shared/ops';
 import type { ElementRef, ProjectState } from '@shared/types';
 import { createStarterState } from '@catalogue/starters';
 import { validateState } from '@pipeline/validate';
@@ -16,7 +17,7 @@ import { OpenAIAdapter } from '@agent/openai';
 import { PROVIDER_MODELS } from '@agent/models';
 import { isTeacherTarget, studentModel, teacherCapabilities, TEACHER_TARGETS, type TeacherTarget } from '@agent/teacher';
 import { isLocalStudent, type LocalStudent } from '@shared/ai-students';
-import type { AgentModelAdapter, CanonicalItem, CanonicalModelRequest, ModelCapabilities, ModelEvent } from '@agent/types';
+import type { AgentModelAdapter, CanonicalModelRequest, ModelCapabilities, ModelEvent, ToolCall } from '@agent/types';
 import { ProjectSession } from '../../src/main/project/session';
 import { compileProject } from '../../src/main/compile';
 import { loadBundledPacks } from '../../src/main/packs/installed';
@@ -252,8 +253,8 @@ class RecordingAdapter implements AgentModelAdapter {
   invalidOps = 0;
   scopeViolations = 0;
   readonly trace: Array<{ text: string; toolCalls: TraceToolCall[] }> = [];
-  private seen = new Set<CanonicalItem>();
-  private byCall = new Map<string, TraceToolCall>();
+  // Repeated IDs from a provider must not overwrite an earlier call or its result.
+  private byCall = new WeakMap<ToolCall, TraceToolCall>();
 
   constructor(private inner: AgentModelAdapter) {}
 
@@ -261,24 +262,16 @@ class RecordingAdapter implements AgentModelAdapter {
     return this.inner.capabilities();
   }
 
-  private observe(items: CanonicalItem[]) {
-    for (const it of items) {
-      if (it.kind !== 'tool_result' || this.seen.has(it)) continue;
-      this.seen.add(it);
-      const entry = this.byCall.get(it.callId);
-      if (entry) {
-        entry.result = it.content;
-        entry.isError = !!it.isError;
-      }
-      if (!it.isError) continue;
-      const code = errorCode(it.content);
-      if (code === 'SCOPE_MISMATCH') this.scopeViolations++;
-      else if (code === 'INVALID_ARGUMENT' || code === 'VALIDATION_FAILED') this.invalidOps++;
-    }
+  observe(call: ToolCall, content: string, error?: ToolErrorCode) {
+    const entry = this.byCall.get(call);
+    if (!entry) return;
+    entry.result = content;
+    entry.isError = error !== undefined;
+    if (error === 'SCOPE_MISMATCH') this.scopeViolations++;
+    else if (error === 'INVALID_ARGUMENT' || error === 'VALIDATION_FAILED') this.invalidOps++;
   }
 
   async *streamTurn(req: CanonicalModelRequest, signal: AbortSignal): AsyncIterable<ModelEvent> {
-    this.observe(req.items);
     this.turns++;
     for await (const ev of this.inner.streamTurn(req, signal)) {
       if (ev.type === 'done') {
@@ -300,21 +293,11 @@ class RecordingAdapter implements AgentModelAdapter {
           this.outputTokens += estimateTokens(ev.text) + ev.toolCalls.reduce((n, c) => n + estimateTokens(c.arguments), 0);
         }
         const calls = ev.toolCalls.map((c) => ({ name: c.name, arguments: c.arguments }));
-        ev.toolCalls.forEach((c, i) => this.byCall.set(c.id, calls[i]));
+        ev.toolCalls.forEach((c, i) => this.byCall.set(c, calls[i]));
         this.trace.push({ text: ev.text, toolCalls: calls });
       }
       yield ev;
     }
-  }
-}
-
-/** The error code of a failed tool result. */
-function errorCode(content: string): string | null {
-  try {
-    const v = JSON.parse(content) as { ok?: boolean; error?: { code?: string } };
-    return v.ok === false ? (v.error?.code ?? null) : null;
-  } catch {
-    return null;
   }
 }
 
@@ -335,7 +318,7 @@ export interface RunOptions {
   adapter(c: EvalCase, state: () => ProjectState): AgentModelAdapter;
   /** A run that takes longer than this is stopped and graded as it stands. */
   timeoutMs?: number;
-  onCase?(result: CaseResult): void;
+  onCase?(result: CaseResult, trace: CaseTrace): void;
 }
 
 const errorsOf = (list: Array<{ severity: string; message: string }>) => list.filter((d) => d.severity === 'error').map((d) => d.message);
@@ -367,6 +350,7 @@ export async function runCase(c: EvalCase, opts: RunOptions): Promise<{ result: 
     let busy = false;
     const orch: Orchestrator = new Orchestrator({
       session: () => session,
+      onToolResult: (call, content, error) => recorder.observe(call, content, error),
       adapter: async () => ({ adapter: recorder, model: opts.model, provider: opts.provider ?? 'openai', onDevice: opts.onDevice }),
       emit: (e: AiEvent) => {
         if (e.kind !== 'message' || !e.message) return;
@@ -524,7 +508,7 @@ export async function runSuite(
     const { result, trace } = await runCase(c, opts);
     results.push(result);
     traces.push(trace);
-    opts.onCase?.(result);
+    opts.onCase?.(result, trace);
   }
   return {
     report: {

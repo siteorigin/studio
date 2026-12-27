@@ -151,6 +151,48 @@ describe('agent benchmark', () => {
     expect(result.pass).toBe(false);
   }, 60000);
 
+  it('counts the final refused write when the run stops before another model request', async () => {
+    const faq = byId('faq-page-repair');
+    const repeated: EvalCase = {
+      ...faq,
+      script: (state) => {
+        const opening = faq.script(state).slice(0, -2);
+        return [...opening, opening.at(-1)!];
+      }
+    };
+    const { result, trace } = await runCase(repeated, scripted);
+    const writes = trace.turns.flatMap((t) => t.toolCalls).filter((c) => c.name === 'upsert_page_with_sections');
+    expect(writes).toHaveLength(2);
+    expect(result).toMatchObject({ pass: false, status: 'failed', invalidOps: 2 });
+    for (const call of writes) {
+      expect(call.isError).toBe(true);
+      expect(JSON.parse(call.result!)).toMatchObject({ ok: false, error: { code: 'VALIDATION_FAILED' } });
+    }
+  });
+
+  it('keeps the results of two reads separate when the provider repeats a call ID', async () => {
+    const c: EvalCase = {
+      ...byId('brand-retheme'),
+      script: (state) => [
+        () => [
+          {
+            type: 'done',
+            stopReason: 'tool_use',
+            text: '',
+            toolCalls: [
+              { id: 'read', name: 'read_page', arguments: JSON.stringify({ pageId: state().site.homePageId }) },
+              { id: 'read', name: 'read_page', arguments: JSON.stringify({ pageId: 'absent' }) }
+            ]
+          }
+        ]
+      ]
+    };
+    const { trace } = await runCase(c, scripted);
+    const reads = trace.turns[0].toolCalls;
+    expect(reads.map((r) => r.isError)).toEqual([false, true]);
+    expect(reads.map((r) => JSON.parse(r.result!).ok)).toEqual([true, false]);
+  });
+
   it('catches a project that does not compile, whatever the checks say', async () => {
     const unfixed: EvalCase = { ...byId('fix-broken-code-component'), grade: () => [{ id: 'always', pass: true }], script: () => [] };
     const { result } = await runCase(unfixed, scripted);
