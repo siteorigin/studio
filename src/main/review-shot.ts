@@ -193,6 +193,14 @@ const CHECK = `(async () => {
     // One that asks for a picture and has none yet (a lazy one the page put in after the walk down it, which only
     // the picture's own layout reaches) would be pictured empty. One that asks for none, or is not laid out, shows
     // nothing either way.
+    // The picture spans the full height but only this viewport's width.
+    // A later slide may have no source, or name a resource used elsewhere
+    // on the page while decode() still waits for a horizontal scroll.
+    // Keep sizes="auto" intact and still check every partial slide.
+    if (img.loading === 'lazy' && (!src || !img.complete)) {
+      const { left, right } = img.getBoundingClientRect();
+      if (left >= innerWidth || right <= 0) continue;
+    }
     if (!src) {
       if ((img.getAttribute('src') || img.getAttribute('srcset')) && img.getClientRects().length && img.checkVisibility()) broken.push(img.src || img.getAttribute('srcset'));
       continue;

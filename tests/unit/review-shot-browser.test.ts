@@ -47,6 +47,28 @@ beforeAll(async () => {
   copyFileSync(FONT, (mkdirSync(join(root, 'fonts'), { recursive: true }), join(root, 'fonts/mono.woff2')));
   put('blue.png', await png(40, 40, { r: 0, g: 0, b: 255 }));
   put('oversized.png', await png(1280, 1280, { r: 255, g: 0, b: 0 }));
+  // The camera walks down a full page. A horizontal carousel can keep
+  // most slides outside Chromium's lazy-load margin throughout that walk.
+  const slide = await png(60, 40, { r: 0, g: 0, b: 255 });
+  const slides = Array.from({ length: 12 }, (_, i) => {
+    put('slide' + i + '.png', slide);
+    return '<img width="60" height="40" loading="lazy" alt="Slide ' + i + '" src="/client/slide' + i + '.png">';
+  });
+  const track = 'section{display:flex;width:100%;overflow-x:auto}img{flex:none;width:100%;height:65px}';
+  put(
+    'carousel/index.html',
+    page('Sideways', track, '<script>window.__siteoriginPreview={mounted:true}</script><section>' + slides.join('') + '</section>')
+  );
+  // The last file is also used below the carousel. In Electron it
+  // becomes the slide's currentSrc but decode() still waits for a scroll.
+  put(
+    'carousel-reused/index.html',
+    page('Repeated photo', track, '<section>' + slides.join('') + '</section><div style="height:2000px"></div>' + slides[11])
+  );
+  put(
+    'carousel-broken/index.html',
+    page('Broken track', track, '<section>' + slides.join('').replace('slide0.png', 'corrupt.png') + '</section>')
+  );
   put(
     'auto-sizes/index.html',
     page(
@@ -947,6 +969,32 @@ describe.skipIf(!browserInstalled)('a review page pictured in Chromium', () => {
     const shot = await shoot('lazy/', 800);
     expect(shot.ok).toBe(true);
     if (shot.ok) expect(await pixel(shot.png, 20, 3020)).toEqual([0, 0, 255]);
+  });
+
+  it('captures the visible slide when later slides are still waiting to enter a horizontal track', async () => {
+    for (const width of [390, 1280]) {
+      for (const mounts of [true, false]) {
+        const fetched: string[] = [];
+        const shot = await shoot('carousel/', width, { mounts }, async (context) => {
+          context.on('request', (request) => fetched.push(new URL(request.url()).pathname));
+        });
+        if (!shot.ok) throw new Error(shot.detail);
+        expect(await pixel(shot.png, width - 10, 31)).toEqual([0, 0, 255]);
+        expect(fetched).toContain('/client/slide0.png');
+        expect(fetched).not.toContain('/client/slide11.png');
+      }
+    }
+    expect(await shoot('carousel-broken/', 1280)).toMatchObject({
+      ok: false,
+      reason: 'assets',
+      detail: expect.stringContaining('corrupt.png')
+    });
+  });
+
+  it('pictures a photo below the carousel even if another copy is a deferred slide', async () => {
+    const shot = await shoot('carousel-reused/', 390, { timeoutMs: 4000 });
+    if (!shot.ok) throw new Error(shot.detail);
+    expect(await pixel(shot.png, 175, 2100)).toEqual([0, 0, 255]);
   });
 
   it('uses the rendered width for lazy auto-sized images and picture sources in both kinds of preview', async () => {
