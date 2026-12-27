@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { openDisclosure, readOutline, styleControl, verifyDisclosure, type OutlineRequest } from '../../src/main/review-outline';
+import { openDisclosure, readOutline, styleControl, type OutlineRequest } from '../../src/main/review-outline';
 import { reviewCdp } from './helpers/review-cdp';
 import { bridge } from './bridge-script';
 
@@ -49,8 +49,8 @@ describe.skipIf(!existsSync(chromium.executablePath()))('the visitor’s reading
         await styled.verify();
       }
       if (request.openDisclosure) {
-        await openDisclosure(session, request.openDisclosure);
-        await verifyDisclosure(session, request.openDisclosure);
+        const verify = await openDisclosure(session, request.openDisclosure);
+        await verify();
       }
       return await readOutline(session, url, width, 900, { offset: 0, limit: 25, ...request });
     } finally {
@@ -138,6 +138,33 @@ describe.skipIf(!existsSync(chromium.executablePath()))('the visitor’s reading
     expect(occurrence).toBe(2);
     const styled = await read({ group: 'headings', control: { name, occurrence, state: 'focus-visible' } }, 390, extra);
     expect(styled.items.map((i) => i.name)).toEqual(['Pottery', 'Right', 'Visit']);
+  });
+
+  it('opens repeated disclosures by the same occurrence as the reading order, including links and skipped controls', async () => {
+    const extra =
+      '<a href="/learn">Lessons</a><button tabindex="-1">Lessons</button>' +
+      '<details><summary>Lessons</summary><h2>Hand building</h2></details>' +
+      '<details><summary onclick="document.body.innerHTML=\'Clicked\'">Lessons</summary><h2>Wheel throwing</h2></details>';
+    const controls = await read({ group: 'controls' }, 390, extra);
+    const picks = controls.items.filter((row) => row.role === 'disclosure' && row.name === 'Lessons');
+    expect(picks.map((i) => i.occurrence)).toEqual([3, 4]);
+    const openDisclosure = { name: 'Lessons', occurrence: 4 };
+    const { items } = await read({ openDisclosure, group: 'headings' }, 390, extra);
+    expect(items.map((i) => i.name)).toEqual(['Pottery', 'Wheel throwing', 'Visit']);
+    const first = await read({ openDisclosure: { name: 'Lessons', occurrence: 3 }, group: 'headings' }, 390, extra);
+    expect(first.items.map((i) => i.name)).toEqual(['Pottery', 'Hand building', 'Visit']);
+    await expect(read({ openDisclosure: 'Lessons' }, 390, extra)).rejects.toThrow('Several disclosures');
+    for (const occurrence of [1, 2, 5])
+      await expect(read({ openDisclosure: { name: 'Lessons', occurrence } }, 390, extra)).rejects.toThrow(/disclosure|occurrence/);
+    const fresh = await read({ group: 'controls' }, 390, extra);
+    expect(fresh.items.filter((i) => i.name === 'Lessons' && i.role === 'disclosure').map((i) => i.expanded)).toEqual([false, false]);
+  });
+
+  it('keeps checking the original disclosure when opening it reveals another with the same name', async () => {
+    const extra =
+      '<details><summary>Weekly hours</summary><h2>Monday</h2><details><summary>Weekly hours</summary><h2>Tuesday</h2></details></details>';
+    const result = await read({ openDisclosure: 'Weekly hours', group: 'headings' }, 390, extra);
+    expect(result.items.map((i) => i.name)).toEqual(['Pottery', 'Monday', 'Visit']);
   });
 
   it('opens one disclosure without clicking, rejects duplicate names and leaves buttons alone', async () => {

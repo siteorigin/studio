@@ -502,12 +502,41 @@ it('reports a disclosure difference in a proposal against its own default state 
   expect(mount).toHaveBeenCalledTimes(1);
 });
 
+it('opens the requested occurrence only on the current side of a rest comparison', async () => {
+  const { r, look, propose } = await camera();
+  const draft = await propose();
+  const openDisclosure = { name: 'Dates', occurrence: 2 };
+  const shoot = vi.spyOn(r.studio, 'shoot').mockImplementation(async (_url, _width, _signal, _scheme, frame) => ({
+    ok: true,
+    copy: null,
+    height: 300,
+    png: await sharp({ create: { width: 390, height: 300, channels: 3, background: frame?.openDisclosure ? 'red' : 'white' } })
+      .png()
+      .toBuffer()
+  }));
+  const shot = await look({ ...draft, compare: 'summary', baseline: 'rest', openDisclosure });
+  expect(shot.isError).toBeFalsy();
+  expect(shot.body).toMatchObject({
+    proposal: draft.proposal,
+    saved: false,
+    baseline: 'rest',
+    openDisclosure,
+    views: [{ compared: { changed: true, changedPixels: 390 * 300 } }]
+  });
+  expect(shoot.mock.calls.map((args) => args[4]?.openDisclosure)).toEqual([openDisclosure, undefined]);
+});
+
 it('refuses conflicting, invalid and stale crops before opening a mounted preview', async () => {
   const { r, look, target } = await camera();
   const mount = vi.spyOn(r.studio, 'preparePage');
   const area = { x: 0, y: 1, width: 4, height: 2 };
   for (const input of [
     { openDisclosure: ' ' },
+    { openDisclosure: { name: 'Prices' } },
+    { openDisclosure: { name: ' ', occurrence: 1 } },
+    { openDisclosure: { name: 'Prices', occurrence: 0 } },
+    { openDisclosure: { name: 'Prices', occurrence: 1.25 } },
+    { openDisclosure: { name: 'Prices', occurrence: 2, click: true } },
     { openDisclosure: 'Menu', measure: true },
     { baseline: 'rest', compare: true },
     { baseline: 'rest', openDisclosure: 'Menu', compare: false },

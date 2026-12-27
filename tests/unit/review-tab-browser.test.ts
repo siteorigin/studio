@@ -52,6 +52,17 @@ describe.skipIf(!existsSync(chromium.executablePath()))('native Tab navigation i
     <details><summary>Details</summary><a href="/map/">Map</a></details>
     <div contenteditable aria-label="Note"></div>`;
 
+  it('opens repeated disclosures using the occurrence from Tab, including earlier controls skipped by the keyboard', async () => {
+    const extra =
+      '<a href="/learn">Lessons</a><button tabindex="-1">Lessons</button>' +
+      '<details><summary>Lessons</summary><a href="/hand/">Hand building</a></details>' +
+      '<details><summary>Lessons</summary><a href="/wheel/">Wheel throwing</a></details>';
+    const tab = await visit(extra, { group: 'controls' });
+    expect(tab.items.filter((i) => i.role === 'disclosure' && i.name === 'Lessons').map((i) => i.occurrence)).toEqual([3, 4]);
+    const links = await visit(extra, { group: 'links', openDisclosure: { name: 'Lessons', occurrence: tab.items.at(-1)!.occurrence! } });
+    expect(links.items.map((i) => i.name)).toEqual(['Lessons', 'Wheel throwing']);
+  });
+
   it('uses the browser’s actual Tab stops and keeps the reading-order occurrence for pictures', async () => {
     const result = await visit(content);
     expect(result.items.map((item) => [item.role, item.name])).toEqual([

@@ -53,6 +53,69 @@ const save = (name, image) => {
   writeFileSync(join(SHOTS, name), Buffer.from(image.data, 'base64'));
 };
 
+async function reviewRepeatedQuestions(projectId, pageId) {
+  step('open either of two matching FAQ questions inside one unsaved draft');
+  const revision = (await ok('studio_context')).body.revision;
+  const name = 'What time does the session start?';
+  const owner = { kind: 'page', id: pageId };
+  const changes = ['Morning', 'Evening'].map((heading, index) => ({
+    operation: 'node.insert',
+    input: {
+      owner,
+      index,
+      componentId: 'faq.list',
+      props: { heading, items: [{ question: name, answer: index ? 'Please arrive at six.' : 'Please arrive at ten.' }] }
+    }
+  }));
+  const { proposal, proposalVersion, saved } = (
+    await ok('studio_edit', { projectId, revision, mode: 'preview', onlyPages: [pageId], changes })
+  ).body;
+  assert.ok(proposal);
+  assert.equal(saved, false);
+  const questions = async (openDisclosure) => {
+    const { body } = await ok('studio_read', {
+      proposal,
+      operation: 'inspect_outline',
+      input: { pageId, group: 'controls', viewport: 390, openDisclosure }
+    });
+    return body.items.filter((item) => item.role === 'disclosure' && item.name === name);
+  };
+  const controls = await questions();
+  assert.deepEqual(
+    controls.map((i) => i.occurrence),
+    [1, 2]
+  );
+  const look = { pageId, proposal, widths: [390], height: 'full', baseline: 'rest', compare: 'changes' };
+  const ambiguous = await call('studio_look', { ...look, openDisclosure: name });
+  assert.ok(ambiguous.isError);
+  assert.match(ambiguous.body.views[0].picture.unavailable, /occurrence/);
+  assert.deepEqual(ambiguous.images, []);
+  let previous = -1;
+  for (const { occurrence } of controls) {
+    const openDisclosure = { name, occurrence };
+    const open = await questions(openDisclosure);
+    assert.deepEqual(
+      open.map((i) => i.expanded),
+      [occurrence === 1, occurrence === 2]
+    );
+    const { body, images } = await ok('studio_look', { ...look, openDisclosure });
+    assert.deepEqual(body.openDisclosure, openDisclosure);
+    const { compared } = body.views[0];
+    assert.equal(compared.changed, true);
+    assert.ok(compared.changedPixels > 0);
+    assert.ok(compared.changedArea.y > previous);
+    previous = compared.changedArea.y;
+    assert.equal(images.length, 2);
+    images.forEach((image, i) => save('question-' + occurrence + '-' + i + '.jpg', image));
+  }
+  assert.deepEqual(
+    (await questions()).map((item) => item.expanded),
+    [false, false]
+  );
+  await ok('studio_finish', { proposal, proposalVersion, action: 'discard' });
+  assert.equal((await ok('studio_context')).body.revision, revision);
+}
+
 async function pickListField(projectId, pageId, snapshot, { componentId, items, field, old, replacement, click = clickPreview }) {
   const context = async () => (await ok('studio_context')).body;
   const undo = async (revision) => ok('studio_act', { projectId, operation: 'undo', input: { revision } });
@@ -645,6 +708,8 @@ try {
   assert.equal(context.pages.length, 3);
   const { projectId } = context;
   const home = context.pages.find((p) => p.route === '/');
+
+  await reviewRepeatedQuestions(projectId, home.id);
 
   step('the simplest edit: one call, one Undo');
   const read = async () => win.evaluate(async (id) => (await window.builder.project.snapshot()).state.pages[id], home.id);

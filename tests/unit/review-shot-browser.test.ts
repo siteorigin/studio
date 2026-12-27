@@ -241,6 +241,33 @@ beforeAll(async () => {
     <script>window.__siteoriginPreview={mounted:true}</script>`
     )
   );
+  put(
+    'repeated/index.html',
+    page(
+      'Hours',
+      'body{background:#fff} summary{height:40px} div{height:42px}',
+      `
+    <details><summary>Hours</summary><div style="background:red"></div></details>
+    <details><summary>Hours</summary><div style="background:blue"></div></details>
+    <script>window.__siteoriginPreview={mounted:true}</script>
+  `
+    )
+  );
+  put(
+    'swapped/index.html',
+    page(
+      'Places',
+      '',
+      `
+    <details><summary>Locations</summary>North</details>
+    <script>
+      const d=document.querySelector('details');
+      d.addEventListener('toggle',()=>{ if(d.open)d.outerHTML='<details open><summary>Locations</summary>South</details>'; });
+      window.__siteoriginPreview={mounted:true};
+    </script>
+  `
+    )
+  );
   put('mount-fails/index.html', page('Fails', '', `<script>window.__siteoriginPreview={mounted:false,error:'It threw.'}</script>`));
   // A font file the server delivers whole that is no font: no request fails, the face does.
   put(
@@ -418,6 +445,24 @@ async function pixel(image: Buffer, x: number, y: number) {
 }
 
 describe.skipIf(!browserInstalled)('a review page pictured in Chromium', () => {
+  it('opens only the requested native summary and keeps the next capture closed', async () => {
+    for (const occurrence of [1, 2, undefined]) {
+      const frame = { view: 'page' as const, ...(occurrence ? { openDisclosure: { name: 'Hours', occurrence } } : {}) };
+      const shot = await shoot('repeated/', 390, { mounts: true, frame });
+      if (!shot.ok) throw new Error(shot.detail);
+      const colour = occurrence === 1 ? [255, 0, 0] : occurrence === 2 ? [0, 0, 255] : [255, 255, 255];
+      expect(await pixel(shot.png, 200, occurrence === 1 ? 50 : 90)).toEqual(colour);
+    }
+  });
+
+  it('rejects a replacement with the same name and expanded state during capture', async () => {
+    const frame = { view: 'page' as const, openDisclosure: 'Locations' };
+    expect(await shoot('swapped/', 390, { mounts: true, frame })).toMatchObject({
+      ok: false,
+      detail: expect.stringMatching(/disclosure changed/)
+    });
+  });
+
   it('captures the requested palette with reduced motion still on', async () => {
     for (const scheme of ['dark', 'light'] as const) {
       const shot = await shoot('palette/', 390, { scheme });

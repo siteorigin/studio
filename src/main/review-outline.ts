@@ -1,7 +1,7 @@
 /** Chromium's reading order and accessible names on the page used for visual review. No form values or child documents. */
 import { z } from 'zod';
 import { isFocusValue } from '@shared/focus';
-import { box, captureArea, descriptor, type ControlPreview } from './capture-area';
+import { box, captureArea, descriptor, type ControlPreview, type DisclosurePreview } from './capture-area';
 import { forceControlStyle } from './review-control';
 import { tabOrder } from './review-tab';
 import type { CdpPage } from './review-shot';
@@ -37,7 +37,7 @@ export interface OutlineRequest {
   compareReading?: boolean;
   /** For internal comparisons only. Keep full names until after matching and skip geometry. */
   orderOnly?: boolean;
-  openDisclosure?: string;
+  openDisclosure?: DisclosurePreview;
   control?: ControlPreview;
   offset: number;
   limit: number;
@@ -168,7 +168,7 @@ function controlName(node: AXNode) {
   return group === 'links' || group === 'controls' ? outlineName(node) : undefined;
 }
 
-function controlNode(nodes: AXNode[], { name, occurrence }: ControlPreview) {
+function controlNode(nodes: AXNode[], { name, occurrence }: Pick<ControlPreview, 'name' | 'occurrence'>) {
   const matches = nodes.filter((node) => controlName(node) === name);
   if (!matches.length) throw new Error('No link or control has that name at this width. Check inspect_outline.');
   if (!occurrence && matches.length !== 1)
@@ -211,24 +211,34 @@ async function controlArea(page: CdpPage, node: AXNode, width: number, height: n
   return { role: node.role!.value === disclosure ? 'disclosure' : node.role!.value, area: crop.bounds };
 }
 
-function namedDisclosure(nodes: AXNode[], name: string) {
-  const matches = nodes.filter((node) => node.role?.value === disclosure && outlineName(node) === name);
-  if (matches.length > 1) throw new Error('Several disclosures have that name. Choose a unique name from inspect_outline.');
+function namedDisclosure(nodes: AXNode[], target: DisclosurePreview) {
+  if (typeof target !== 'string') {
+    // inspect_outline counts all controls and links with the name,
+    // including those omitted from the current group or Tab order.
+    const match = controlNode(nodes, target);
+    if (match.role?.value !== disclosure) throw new Error('This occurrence is not a native disclosure. Check inspect_outline at rest.');
+    return match;
+  }
+  const matches = nodes.filter((node) => node.role?.value === disclosure && outlineName(node) === target);
+  if (matches.length > 1)
+    throw new Error('Several disclosures have that name. Give the name and occurrence from inspect_outline at this width.');
   if (!matches.length) throw new Error('No native disclosure has that name at this width. Check inspect_outline with group controls.');
   return matches[0];
 }
 
 /** Only set the open property of a native details element. A matching link, button or form is never activated. */
-export async function openDisclosure(page: CdpPage, name: string) {
-  const { backendDOMNodeId } = namedDisclosure(await readingOrder(page), name);
+export async function openDisclosure(page: CdpPage, target: DisclosurePreview) {
+  const { backendDOMNodeId } = namedDisclosure(await readingOrder(page), target);
   if (!backendDOMNodeId) throw new Error('The disclosure is no longer available.');
   if ((await onNode(page, backendDOMNodeId, 'open')) !== true) throw new Error('This is not a native disclosure.');
-}
-
-export async function verifyDisclosure(page: CdpPage, name: string) {
-  const node = namedDisclosure(await readingOrder(page), name);
-  if (!node.properties?.some((p) => p.name === 'expanded' && p.value.value === true))
-    throw new Error('The disclosure closed while the preview was loading.');
+  // Opening it can reveal another summary with the same name, or even
+  // rename this one. Verify the original DOM node after the page settles.
+  return async () => {
+    const node = (await readingOrder(page)).find((n) => n.backendDOMNodeId === backendDOMNodeId);
+    if (node?.role?.value !== disclosure) throw new Error('The disclosure changed while the preview was loading.');
+    if (!node.properties?.some((p) => p.name === 'expanded' && p.value.value === true))
+      throw new Error('The disclosure closed while the preview was loading.');
+  };
 }
 
 export async function readOutline(

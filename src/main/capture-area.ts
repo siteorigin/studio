@@ -49,10 +49,12 @@ export interface ControlPreview {
   occurrence?: number;
 }
 
+export type DisclosurePreview = string | { name: string; occurrence: number };
+
 export interface CaptureRequest {
   view: 'page' | 'annotated' | 'wireframe';
   target?: CaptureTarget;
-  openDisclosure?: string;
+  openDisclosure?: DisclosurePreview;
   control?: ControlPreview;
   padding?: number;
   area?: Box | 'control';

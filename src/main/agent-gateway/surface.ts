@@ -9,19 +9,18 @@ const key = z.string().min(1).max(100).optional().describe('Retry with the same 
 const projectId = z.string().min(1).describe('Changes on reopening.');
 const proposalVersion = z.number().int().positive().describe('Version you reviewed.');
 const proposal = z.string().min(1).optional().describe('An open proposal ID.');
+const controlName = z.string().trim().min(1).max(180);
+const occurrence = z.number().int().positive();
 export const OPEN_DISCLOSURE = z
-  .string()
-  .trim()
-  .min(1)
-  .max(180)
+  .union([controlName, z.strictObject({ name: controlName, occurrence })])
   .optional()
-  .describe('Unique name from inspect_outline. Skips measurements.');
+  .describe('Native disclosure. Unique name or name and occurrence from inspect_outline at rest at this width. Skips measurements.');
 
 export const CONTROL_STYLE = z
   .strictObject({
-    name: z.string().trim().min(1).max(180),
+    name: controlName,
     state: z.enum(['hover', 'focus-visible']),
-    occurrence: z.number().int().positive().optional()
+    occurrence: occurrence.optional()
   })
   .optional()
   .describe('CSS only. Use inspect_outline at this width for name and occurrence. Skips measurements.');

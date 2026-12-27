@@ -24,7 +24,7 @@ import {
 import { integrationRequest, posthogScript } from '@shared/integrations';
 import { captureArea, MAX_DIFF_PIXELS, MAX_SHOT_HEIGHT, needsPageRaster, type Box, type CaptureRequest } from './capture-area';
 import type { PaletteScheme } from '@shared/color-scheme';
-import { openDisclosure, readOutline, styleControl, verifyDisclosure, type OutlineRequest, type PageOutline } from './review-outline';
+import { openDisclosure, readOutline, styleControl, type OutlineRequest, type PageOutline } from './review-outline';
 
 /**
  * A DevTools Protocol session attached to one page. `sessionId`: a session the page's own session attached to (one of
@@ -669,10 +669,8 @@ export async function shootReviewPage(
       await evaluate<boolean>(REVEAL);
     }
     const disclosure = outline?.openDisclosure ?? opts.frame?.openDisclosure;
-    if (disclosure) {
-      if (!opts.mounts) throw new Stop('failed', 'Disclosures can only be opened on an isolated preview.');
-      await race(openDisclosure(page, disclosure));
-    }
+    if (disclosure && !opts.mounts) throw new Stop('failed', 'Disclosures can only be opened on an isolated preview.');
+    const verifyDisclosure = disclosure && (await race(openDisclosure(page, disclosure)));
     const requestedControl = outline?.control ?? opts.frame?.control;
     if (requestedControl && !opts.mounts) throw new Stop('failed', 'Control styles can only be shown on an isolated preview.');
     const styled = requestedControl && (await race(styleControl(page, requestedControl)));
@@ -695,7 +693,7 @@ export async function shootReviewPage(
     if (outline) {
       if (outline.order === 'tab' && !opts.mounts) throw new Stop('failed', 'Tab checks require an isolated preview.');
       const result = await race(readOutline(page, url, width, height, outline, opts.signal));
-      if (disclosure) await race(verifyDisclosure(page, disclosure));
+      if (verifyDisclosure) await race(verifyDisclosure());
       if (styled) await race(styled.verify());
       await shown();
       assetsOk();
@@ -726,7 +724,7 @@ export async function shootReviewPage(
         })
       )) as { data: string };
       const png = Buffer.from(shot.data, 'base64');
-      if (disclosure) await race(verifyDisclosure(page, disclosure));
+      if (verifyDisclosure) await race(verifyDisclosure());
       if (styled) await race(styled.verify(enabled));
       const size = pngSize(png);
       if (!size || size.width !== clip.width || size.height !== clip.height)

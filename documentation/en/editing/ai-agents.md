@@ -50,7 +50,7 @@ Ask for a screenshot of the whole page, one section or a single item. On a menu 
 - “Select the price in Studio so I can finish editing it myself.”
 - “Select the heading and open Studio’s assistant so I can work on the wording there.”
 
-Your agent can open a menu or FAQ built with the browser’s disclosure control in a temporary preview. It can also show hover and focus styles without activating a link or button. Ask it to compare the two states and zoom in on what changed. For a Tab check Studio pauses the page’s scripts and follows the browser’s built-in keyboard navigation. A disabled button can be skipped by design. Test the full site in a browser before publishing, including any keyboard shortcuts you added.
+Your agent can open a menu or FAQ built with the browser’s disclosure control in a temporary preview. If two sections ask the same question, you can ask to see the answer in the second section. The agent can also show hover and focus styles without activating a link or button. Ask it to compare the two states and zoom in on what changed. For a Tab check Studio pauses the page’s scripts and follows the browser’s built-in keyboard navigation. A disabled button can be skipped by design. Test the full site in a browser before publishing, including any keyboard shortcuts you added.
 
 When your agent opens Studio’s assistant, you choose what to ask. Opening the panel leaves your draft in place and sends no message.
 
