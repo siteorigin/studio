@@ -202,6 +202,46 @@ it('rejects incomplete measurements instead of reporting unchanged bounds', asyn
   expect(r.session.state).toBe(state);
 });
 
+it.each(['done', 'cancel', 'fail'] as const)(
+  'uses the three measuring windows but keeps the mount until all of them settle, %s',
+  async (outcome) => {
+    const { r, inspect, release } = await project();
+    const stop = new AbortController();
+    const started: number[] = [];
+    const finish = new Map<number, () => void>();
+    r.studio.inspectPage = async ({ width }) => {
+      started.push(width);
+      if (width !== 1280) await new Promise<void>((resolve) => finish.set(width, resolve));
+      if (width === 767 && outcome === 'fail') throw new Error('A measurement stopped.');
+      return report(width);
+    };
+    const result = inspect({}, undefined, stop.signal);
+    try {
+      await vi.waitFor(() => expect(started).toEqual([390, 767, 768]));
+      if (outcome === 'cancel') stop.abort();
+      finish.get(767)!();
+      finish.get(768)!();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(release).not.toHaveBeenCalled();
+      finish.get(390)!();
+      const reply = await result;
+      if (outcome === 'done') {
+        expect(started).toEqual([390, 767, 768, 1280]);
+        expect(reply.body.views).toMatchObject(started.map((width) => ({ width })));
+      } else {
+        expect(started).toEqual([390, 767, 768]);
+        expect(reply.isError).toBe(true);
+        expect(reply.body).not.toHaveProperty('views');
+      }
+      expect(release).toHaveBeenCalledTimes(1);
+    } finally {
+      stop.abort();
+      for (const complete of finish.values()) complete();
+      await result;
+    }
+  }
+);
+
 it('releases the isolated page on cancellation without calling later widths', async () => {
   const { r, inspect, release } = await project();
   const stop = new AbortController();

@@ -6,6 +6,7 @@ import { resolveLayoutTargets } from '@agent/layout-targets';
 import { MAX_RESULT_CHARS } from '@agent/result';
 import { hasDarkPalette } from '@shared/color-scheme';
 import { previewPage } from '@shared/inspect-target';
+import { MEASURE_AT_ONCE } from '@shared/measuring-frame';
 import { scopeForWidth } from '@shared/responsive-scopes';
 import type { ElementRef, ProjectState } from '@shared/types';
 import type { ListTarget } from '../capture-area';
@@ -127,13 +128,24 @@ async function read(state: ProjectState, input: z.infer<typeof COMPARE_LAYOUT_AR
     withPage(ctx, snapshot, page.id, async (visit) => {
       if ('error' in visit) return visit.error;
       const views: View[] = [];
-      for (const width of widths) {
+      // One measurement per hidden window. Keep the snapshot mounted until every started
+      // measurement settles, even if a different width failed or the caller cancelled.
+      const options = { targets, scheme, ...(input.text ? { computed: true } : {}) };
+      for (let start = 0; start < widths.length; start += MEASURE_AT_ONCE) {
+        const batch = widths.slice(start, start + MEASURE_AT_ONCE);
+        const measuredWidths = await Promise.allSettled(
+          batch.map(async (width) => {
+            ctx.signal.throwIfAborted();
+            return visit.inspect(width, options);
+          })
+        );
         ctx.signal.throwIfAborted();
-        const report = await visit.inspect(width, { targets, scheme, ...(input.text ? { computed: true } : {}) });
-        ctx.signal.throwIfAborted();
-        const row = measured(report, width, targets.length, input.text);
-        if (typeof row === 'string') return width + ' px. ' + row;
-        views.push(row);
+        for (const [i, result] of measuredWidths.entries()) {
+          if (result.status === 'rejected') throw result.reason;
+          const row = measured(result.value, batch[i], targets.length, input.text);
+          if (typeof row === 'string') return batch[i] + ' px. ' + row;
+          views.push(row);
+        }
       }
       return views;
     });
