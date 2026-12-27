@@ -590,7 +590,8 @@ async function publication(projectId) {
     matches.items.map((item) => item.sentences),
     [['Enter through the garden.']]
   );
-  const excerpt = await inspect({ replacements: [{ item: 1, sentence: 1 }] });
+  const excerpt = await inspect({ replacements: [{ item: matches.items[0].item, sentence: 1 }] });
+  assert.match(excerpt.changes[0].fromCopy, /^v[A-Za-z0-9_-]{16}$/);
   const draft = (await ok('studio_edit', { projectId, revision: matches.revision, changes: excerpt.changes, mode: 'preview' })).body;
   assert.equal(draft.status, 'proposed');
   assert.equal((await read(draft.proposal)).excerpt, 'Enter through the garden.');

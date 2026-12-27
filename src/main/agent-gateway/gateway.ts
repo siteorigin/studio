@@ -35,7 +35,7 @@ import { selectedNow } from './targets';
 import { localStatus } from './local-assistant';
 import { prepareRevisions, reviseText } from './text-revisions';
 import { notesChanged, notesVersion } from './notes';
-import { copyDrafts, prepareCopy, reviewCopySources } from './copy-drafts';
+import { copyDrafts, prepareCopy, reviewCopySources, writerSources, keepCopySources } from './copy-drafts';
 import { CopyReviews, reviseDrafts } from './copy-review';
 import { Answers, Declined, NeedsLive, type Question } from './signals';
 import type { Studio } from './studio';
@@ -841,6 +841,11 @@ export class Gateway {
 
     const base = a.proposal ? this.proposal(a.proposal, a.proposalVersion) : undefined;
     let p = base ? base.extend() : new Proposal(session, opening, from!, at, checking ? newMacroMemory() : this.macros);
+    if (a.changes.some((change) => change.fromCopy !== undefined)) {
+      const sources = await writerSources(p.state, a.changes);
+      if (typeof sources === 'string') return refused(sources, { changed: false });
+      p.copySources = keepCopySources(p.copySources, sources);
+    }
     let review: Record<string, unknown> | undefined;
     let withChoices: Record<string, unknown> | undefined;
     let wording: { revisions: Record<string, unknown>[]; verify(state: ProjectState): boolean } | undefined;
@@ -963,7 +968,24 @@ export class Gateway {
     }
     if (checking && (opening !== this.studio.opening() || session.revision !== at))
       return refused('The project changed during the check. Read studio_context again.', { changed: false });
-    if (!p.changed && !p.operations.length)
+    if (!p.changed && !p.operations.length) {
+      // Correcting the only draft back to its original words leaves no
+      // changes. Retire that proposal so an old receipt cannot apply it.
+      if (base && drafting && !checking) {
+        if (signal.aborted || opening !== this.studio.opening() || session.revision !== at)
+          return refused('The project changed during the correction. Review the proposal again.', { changed: false });
+        this.proposals.delete(base.id);
+        return {
+          body: {
+            status: 'unchanged',
+            projectId,
+            revision: at,
+            saved: false,
+            discarded: base.id,
+            message: 'The correction restored the original words. Studio discarded the empty proposal.'
+          }
+        };
+      }
       return {
         body: {
           status: 'unchanged',
@@ -973,6 +995,7 @@ export class Gateway {
           results: outcomes
         }
       };
+    }
     p.label = a.label ?? (p.label || labelForOps(p.operations, p.state));
 
     if (mode === 'preview') {

@@ -118,3 +118,97 @@ it('compares against the source itself and quotes an exact bounded passage near 
   expect(source).toContain(evidence.sourceQuote);
   expect(evidence.sourceQuote).not.toContain('Thursday');
 });
+
+it.each([
+  ['The meeting point is St. Mary’s Church.', 'meeting point'],
+  ['We are at No. 35 Beach Street.', 'beach'],
+  ['We open at 9 a.m. Monday to Friday.', 'we open'],
+  ['Tickets cost approx. £12.', 'tickets'],
+  ['We open every day except Dec. 25 and Jan. 1.', 'except'],
+  ['Dr. Naidoo sees patients on Tuesdays.', 'Naidoo'],
+  ['Visites avec Mme. Garnier le soir.', 'visites'],
+  ['Fragen Sie Prof. Weber nach der Route.', 'route'],
+  ['La consulta del Sr. Martínez empieza a las ocho.', 'Martínez']
+])('keeps the complete sentence for “%s”', (line, contains) => {
+  const tail = 'Bookings close at noon.';
+  const source = line + ' ' + tail;
+  expect(sourceSentences(source, 220)).toEqual({ sentences: [line, tail], shortened: false });
+  expect(sourceSentences(source, 220, undefined, contains).sentences).toEqual([line]);
+  expect(sourceSentences(source, line.length - 1, undefined, contains).sentences).toEqual([]);
+  expect(sourceEvidence(source, line)).toEqual({ verbatim: true });
+});
+
+it('does not join a new paragraph to an abbreviation or merge unrelated sentences that follow the clock', () => {
+  expect(sourceSentences('Arrive by 9 a.m. Tickets cost £12.', 100).sentences).toEqual(['Arrive by 9 a.m.', 'Tickets cost £12.']);
+  expect(sourceSentences('Ask for Dr.\nBookings close at noon.', 100).sentences).toEqual(['Bookings close at noon.']);
+});
+it('keeps a price or date whole at the end of an opening, including next to a different script', () => {
+  for (const end of ['R1250 per group', '£1,250.25 per class', '12:30 on Tuesdays', '12 500 EUR in total']) {
+    const prefix = 'ก'.repeat(598);
+    expect(searchOpening(prefix + end)).toBe(prefix);
+  }
+});
+it('quotes the actual condition when a writer copies a misleading fragment', () => {
+  const source = 'Children under 8 are welcome only on Tuesdays and only with a parent.';
+  const text = 'Children under 8 are welcome';
+  expect(sourceEvidence(source, text)).toEqual({ sourceQuote: source });
+  expect(sourceEvidence(source, source)).toEqual({ verbatim: true });
+});
+
+it.each([
+  ['A 30 day guarantee', 'A 30 week guarantee'],
+  ['A 30-day guarantee', 'A 30-minute guarantee'],
+  ['The salary is £45k', 'The salary is £45'],
+  ['We raised £3 million', 'We raised £3 billion'],
+  ['Opens 12 June', 'Opens 12 July'],
+  ['Arrive on June 12', 'Arrive on July 12'],
+  ['Children under 12 go free', 'Children over 12 go free'],
+  ['£75 per day', '£75 per week'],
+  ['£75 per person', '£75 per couple'],
+  ['Not suitable for children under 8', 'Suitable for children under 8'],
+  ['You can’t take a bike', 'You can take a bike'],
+  ['No pets on board', 'Pets on board'],
+  ['Walk 3 kilometres', 'Walk 3 metres'],
+  ['6 feet high', '6 inches high'],
+  ['Add 1½ cups', 'Add 1 cup'],
+  ['½ price on Fridays', '¼ price on Fridays'],
+  ['100 MB', '100 GB'],
+  ['60 W lamp', '60 kW lamp'],
+  ['Room 4b', 'Room 4c'],
+  ['Pair of 12V lamps', 'Pair of 12 lamps'],
+  ['2 × 4 m', '2 and 4 m'],
+  ['A mass of 1,250 kg', 'A mass of 1250 kg'],
+  ['Starts at £1,25', 'Starts at £125'],
+  ['TRY 450 per person', 'USD 450 per person']
+])('retains units, dates, signs and qualifications from “%s” in a rewrite', (source, changed) => {
+  expect(sameFigures(source, changed, true)).toBe(false);
+});
+
+it.each([
+  ['Open from 9 am until 5 pm', 'Open 9 am to 5 pm'],
+  ['Between R600 and R800', 'R600–R800'],
+  ['Opens 12 June', 'Opens 12 Jun.'],
+  ['TRY 3 FREE CLASSES', 'Try 3 free classes'],
+  ['ALL 12 ROOMS', 'All 12 rooms'],
+  ['TOP 10 TIPS', 'Top 10 tips'],
+  ['The full fee is £1,200.', 'The full fee is £1200.'],
+  ['Rate R1,200.50', 'Rate R1 200.50'],
+  ['Weekly pottery classes – 12 places', 'Weekly pottery classes, 12 places'],
+  ['9:00 am', '9 am'],
+  ['7.30pm', '7:30pm'],
+  ['A 30-minute class', 'A 30 minute class'],
+  ['A 90 min class', 'A 90 minute class'],
+  ['5 kg bag', '5-kilogram bag'],
+  ['15 percent off', '15% off'],
+  ['You cannot bring pets', "You can't bring pets"]
+])('accepts equivalent formatting of “%s”', (source, edited) => {
+  expect(sameFigures(source, edited, true)).toBe(true);
+});
+
+it('does not turn a condition into a positive claim in a summary, or require an unrelated negative sentence', () => {
+  const source = 'Visitors can walk the trail. It is not suitable for children under 8.';
+  expect(sameFigures(source, 'Visitors can walk the trail.', false)).toBe(true);
+  expect(sameFigures(source, 'It is suitable for children under 8.', false)).toBe(false);
+  expect(sameFigures(source, 'It is not suitable for children under 8.', false)).toBe(true);
+  expect(sameFigures('A room is £75 per night.', 'A room is £75 per week.', false)).toBe(false);
+});

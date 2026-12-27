@@ -2749,12 +2749,13 @@ describe('preparing guidance on the open project', () => {
       fields: ['replacements'],
       batch: {
         eligible: 1,
-        items: [{ item: 1, source: expect.any(String) }],
+        items: [{ item: expect.stringMatching(/^1-[A-Za-z0-9_-]{16}$/), source: expect.any(String) }],
         skipped: []
       }
     });
     const text = 'Ceramics lessons near the harbour';
-    const checked = await lookup([{ item: 1, text }]);
+    const [{ item }] = (first.body.batch as { items: { item: string }[] }).items;
+    const checked = await lookup([{ item, text }]);
     expect(checked.body).toMatchObject({
       status: 'ready',
       saved: false,
@@ -2816,14 +2817,15 @@ describe('preparing guidance on the open project', () => {
       prepared: expect.any(String),
       batch: {
         items: [
-          { item: 1, entryId: entries[2], sentences: [lines[2]] },
-          { item: 2, entryId: entries[0], sentences: [lines[0]] }
+          { item: expect.stringMatching(/^1-[A-Za-z0-9_-]{16}$/), entryId: entries[2], sentences: [lines[2]] },
+          { item: expect.stringMatching(/^2-[A-Za-z0-9_-]{16}$/), entryId: entries[0], sentences: [lines[0]] }
         ]
       }
     });
+    const [one, two] = (pick.batch as { items: { item: string }[] }).items;
     const replacements = [
-      { item: 1, sentence: 1 },
-      { item: 2, skip: true }
+      { item: one.item, sentence: 1 },
+      { item: two.item, skip: true }
     ];
     for (const other of [
       { entries: [...selected].reverse() },
@@ -2837,15 +2839,15 @@ describe('preparing guidance on the open project', () => {
     const partial = await request({ replacements }, pick.prepared);
     expect(partial).toMatchObject({
       status: 'review',
-      batch: { omitted: [2] },
+      batch: { omitted: [two.item] },
       saved: false,
       changes: [{ operation: 'entry.update', input: { entryId: entries[2], excerpt: lines[2] } }]
     });
     const ready = await request(
       {
         replacements: [
-          { item: 1, sentence: 1 },
-          { item: 2, sentence: 1 }
+          { item: one.item, sentence: 1 },
+          { item: two.item, sentence: 1 }
         ]
       },
       partial.prepared
@@ -2893,18 +2895,24 @@ describe('preparing guidance on the open project', () => {
     const ask = (replacements?: unknown[]) =>
       a.call('studio_runbook', { task, prepare: { projectId, revision, values: { contains: 'stone bridge', replacements } } });
     const original = await a.call('studio_runbook', { task, prepare: { projectId, revision } });
-    expect(original.body).toMatchObject({ status: 'needs_input', batch: { shortenedItems: [1] } });
+    const [whole] = (original.body.batch as { items: { item: string }[] }).items;
+    expect(whole.item).toMatch(/^1-[A-Za-z0-9_-]{16}$/);
+    expect(original.body).toMatchObject({ status: 'needs_input', batch: { shortenedItems: [whole.item] } });
     expect(JSON.stringify(original.body)).not.toContain(sentence);
     const incomplete = await a.call('studio_runbook', {
       task,
-      prepare: { projectId, revision, values: { replacements: [{ item: 1, sentence: 1 }] } }
+      prepare: { projectId, revision, values: { replacements: [{ item: whole.item, sentence: 1 }] } }
     });
-    expect(incomplete.body).toMatchObject({ status: 'review', saved: false, batch: { shortenedItems: [1] } });
-    expect((await ask()).body).toMatchObject({
+    expect(incomplete.body).toMatchObject({ status: 'review', saved: false, batch: { shortenedItems: [whole.item] } });
+    const filtered = await ask();
+    const [{ item }] = (filtered.body.batch as { items: { item: string }[] }).items;
+    expect(item).not.toBe(whole.item);
+    expect(filtered.body).toMatchObject({
       status: 'needs_input',
-      batch: { eligible: 1, items: [{ item: 1, sentences: [sentence] }] }
+      batch: { eligible: 1, items: [{ item: expect.stringMatching(/^1-[A-Za-z0-9_-]{16}$/), sentences: [sentence] }] }
     });
-    expect((await ask([{ item: 1, sentence: 1 }])).body).toMatchObject({
+    expect((await ask([{ item: whole.item, sentence: 1 }])).isError).toBe(true);
+    expect((await ask([{ item, sentence: 1 }])).body).toMatchObject({
       status: 'ready',
       preview: { changes: [{ operation: 'entry.update', input: { ...target, excerpt: sentence } }] }
     });

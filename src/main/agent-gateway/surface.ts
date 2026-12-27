@@ -132,7 +132,15 @@ export const SURFACE = {
     schema: z
       .object({
         changes: z
-          .array(z.object({ operation: z.string(), input: z.record(z.string(), z.unknown()) }).strict())
+          .array(
+            z
+              .object({
+                operation: z.string(),
+                input: z.record(z.string(), z.unknown()),
+                fromCopy: z.string().length(17).optional().describe('Keep the source reference returned by inspect_copy_batch.')
+              })
+              .strict()
+          )
           .min(1)
           .max(60),
         label: z.string().max(120).optional().describe('History label, e.g. "Fix heading typo".'),

@@ -1,7 +1,7 @@
 /** Review one numbered batch without paying for another generation or sending the accepted words back. */
 import { z } from 'zod';
 import { singleLine } from '@agent/copy-draft';
-import { maxCopyItems, type prepareCopy } from './copy-drafts';
+import { keepCopySources, maxCopyItems, type prepareCopy } from './copy-drafts';
 import type { Proposal } from './work';
 
 const item = z.number().int().min(1).max(maxCopyItems).describe('A number in review.drafts or a skipped item marked canRevise.');
@@ -49,8 +49,7 @@ export class CopyReviews {
   private track(p: Proposal, batch: Batch) {
     this.batches.set(p, batch);
     const fresh = [...batch.changes.values()].flatMap((c) => c.document ?? []);
-    const kept = batch.before.copySources.filter((old) => !fresh.some((s) => s.id === old.id && s.task === old.task));
-    p.copySources = kept.concat(fresh);
+    p.copySources = keepCopySources(batch.before.copySources, fresh);
   }
 
   remember(p: Proposal, prepared: Prepared) {

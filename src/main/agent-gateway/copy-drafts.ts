@@ -1,8 +1,12 @@
 /** An agent names the work once. Studio finds each source and owns every address and operation.
  * Only short pieces of text come back from the writer. The normal edit pipeline previews them together. */
+import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
   answerPrompt,
+  clipSource,
+  dropsCondition,
   draftText,
   maxDraftSource,
   rewritePrompt,
@@ -129,7 +133,7 @@ const quotes = z.strictObject({
     .min(1)
     .max(maxCopyItems)
     .describe(
-      'From a verbatim inspect_copy_batch on this revision, give the entryId or pageId as id and the sentence number starting at 1. Include only documents to change. No model.'
+      'From a verbatim inspect_copy_batch on this revision, keep the same maxCharacters and contains. Changing them can renumber sentences. Give the entryId or pageId as id and the sentence number starting at 1. Include only documents to change. No model.'
     ),
   contains: phrase.describe('Repeat the literal phrase from the inspection, if any.'),
   replaceExisting,
@@ -419,7 +423,7 @@ async function copyPlan(state: ProjectState, input: Request) {
         ? sourceSentences(item.source, limit, item.before, contains)
         : undefined;
     const choices = window?.sentences;
-    const source = choices ? choices.join('\n') : clipText(item.source, maxDraftSource);
+    const source = choices ? choices.join('\n') : clipSource(item.source, maxDraftSource);
     const shortened = !skip && (window ? window.shortened : source.length < item.source.length);
     const where = { item: index + 1, ...item.address, ...(shortened ? { shortenedSource: true as const } : {}) };
     if (exact && shortened) skip = 'incomplete search';
@@ -441,7 +445,7 @@ async function copyPlan(state: ProjectState, input: Request) {
     if (!skip) {
       room -= JSON.stringify(choices ?? source).length;
       const replacement = choices ? Math.max(...choices.map((line) => JSON.stringify(line).length)) : limit * 2;
-      room -= JSON.stringify(item.change('')).length + replacement;
+      room -= JSON.stringify(item.change('')).length + replacement + 50;
     }
     if (room >= 0) continue;
     if (!i) return 'This source is too long to review. Choose a shorter field or narrow the sentence filter.';
@@ -450,22 +454,86 @@ async function copyPlan(state: ProjectState, input: Request) {
   return { rows, limit, rewriting, nextOffset };
 }
 
+// The letter records which source was shown (a writer may have seen an
+// excerpt or a verbatim sentence in the body). Match the full source, not
+// only its clipped display. A list field includes its owner and item ID.
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('base64url').slice(0, 16);
+function copyOrigin(row: Item) {
+  const { operation, input, document } = row.change('');
+  const context = 'language' in row.prompt ? [row.prompt.language, row.prompt.quoteTitle] : undefined;
+  return (document?.verbatim ? 'v' : 'w') + digest([operation, input, row.before, row.source, context]);
+}
+
+export function keepCopySources(prior: readonly CopySource[], fresh: CopySource[]) {
+  return prior.filter((old) => !fresh.some((s) => s.id === old.id && s.task === old.task)).concat(fresh);
+}
+
+/** Re-read a direct writer's source before preview and keep the same
+ * dependencies for a later merge as a local draft would. */
+export async function writerSources(
+  state: ProjectState,
+  changes: Array<{ operation: string; input: Record<string, unknown>; fromCopy?: string }>
+) {
+  const sources: CopySource[] = [];
+  const seen = new Set<string>();
+  const published = publishedState(state);
+  for (const [index, { operation, input, fromCopy }] of changes.entries()) {
+    const stale = 'The copy source for change ' + (index + 1) + ' changed. Repeat inspect_copy_batch and review the current items.';
+    if (!fromCopy || seen.has(fromCopy)) return stale;
+    seen.add(fromCopy);
+    let row: Item | undefined;
+    if (operation === 'set_text') {
+      const check = schema.safeParse({
+        task: 'rewrite',
+        fields: [{ target: input.target, field: input.field }],
+        instruction: 'Read this field.'
+      });
+      if (!check.success || check.data.task !== 'rewrite') return stale;
+      const plan = await rewrites(state, check.data);
+      if (typeof plan === 'string') return stale;
+      row = plan.items[0];
+    } else if (operation === 'page.update' || operation === 'entry.update') {
+      const id = operation === 'page.update' ? input.pageId : input.entryId;
+      if (typeof id !== 'string') return stale;
+      const plan = documents(published, {
+        task: input.excerpt === undefined ? 'search_descriptions' : 'excerpts',
+        pages: [id],
+        replaceExisting: true,
+        verbatim: fromCopy[0] === 'v'
+      });
+      if (typeof plan === 'string') return stale;
+      row = plan.items[0];
+    }
+    if (!row || row.skip || fromCopy !== copyOrigin(row)) return stale;
+    const text = input.text ?? input.excerpt ?? input.description;
+    if (typeof text !== 'string') return stale;
+    const change = row.change(text);
+    if (change.operation !== operation || !isDeepStrictEqual(input, change.input)) return stale;
+    if (change.document) sources.push(change.document);
+  }
+  return sources;
+}
+const answerItem = z
+  .string()
+  .regex(/^[1-9][0-9]?-[A-Za-z0-9_-]{16}$/)
+  .describe('Copy item from the inspection exactly. It identifies the field, source and sentence choices in this window.');
+
 export const batchSchema = z.strictObject({
   request: schema.describe('A draft_site_copy request. Inspects eligible fields without calling a model.'),
   sources: z.boolean().optional().describe('Include the source text or numbered sentences for each eligible item.'),
   replacements: z
     .array(
       z.union([
-        z.strictObject({ item: size, text: z.string().trim().min(1).max(320) }),
-        z.strictObject({ item: size, sentence: z.number().int().positive() }),
-        z.strictObject({ item: size, skip: z.literal(true) })
+        z.strictObject({ item: answerItem, text: z.string().trim().min(1).max(320) }),
+        z.strictObject({ item: answerItem, sentence: z.number().int().positive() }),
+        z.strictObject({ item: answerItem, skip: z.literal(true) })
       ])
     )
     .min(1)
     .max(maxCopyItems)
     .optional()
     .describe(
-      'Supply one answer per eligible item in this window. For verbatim tasks choose a sentence number starting at 1. Use {item, skip:true} to leave a field untouched. Returns changes for studio_edit.'
+      'Copy each eligible item ID from this window exactly once. For verbatim tasks keep the same limits and filters and choose a sentence number starting at 1. Use {item, skip:true} to leave a field untouched. Pass changes unchanged to studio_edit.'
     )
 });
 
@@ -477,21 +545,26 @@ export async function inspectCopyBatch(state: ProjectState, { request, sources, 
   const items = [];
   const changes = [];
   const skipped = [];
-  const omitted: number[] = [];
+  const omitted: string[] = [];
   for (const { item, where, source, skip, choices } of plan.rows) {
     if (skip) {
       skipped.push({ ...where, reason: skip });
       continue;
     }
+    const fromCopy = copyOrigin(item);
+    const ref =
+      where.item + '-' + digest([fromCopy, where.item, request.offset ?? 0, request.limit, plan.limit, request.instruction, choices]);
     items.push({
       ...where,
+      item: ref,
       ...(sources ? (choices ? { sentences: choices } : { source }) : {})
     });
     if (!replacements) continue;
-    const answer = replacements.find((r) => r.item === where.item);
-    if (!answer) return `Give an answer for item ${where.item}.`;
+    const answer = replacements.find((r) => r.item === ref);
+    if (!answer)
+      return `Missing or changed item ${where.item}. Repeat inspect_copy_batch with the same request and copy each item ID exactly.`;
     if ('skip' in answer) {
-      omitted.push(where.item);
+      omitted.push(ref);
       continue;
     }
     const text = 'sentence' in answer ? choices?.[answer.sentence - 1] : choices ? undefined : answer.text;
@@ -501,7 +574,7 @@ export async function inspectCopyBatch(state: ProjectState, { request, sources, 
         : `Give one line of up to ${plan.limit} characters for item ${where.item}.`;
     if (text === item.before?.trim()) continue;
     const { operation, input } = item.change(text);
-    changes.push({ operation, input });
+    changes.push({ operation, input, fromCopy });
   }
   if (replacements && replacements.length !== items.length) return 'Supply each eligible item exactly once. Leave skipped items out.';
   return {
@@ -569,6 +642,7 @@ export async function prepareCopy(
       const editable = retry && rewriting && item.source.length <= reviewCharacters && singleLine(item.source);
       if (editable) gaps.set(where.item, item.change(item.source));
       if (retry && choices?.length) gaps.set(where.item, item.change(choices[0]));
+      else if (retry && !rewriting) gaps.set(where.item, item.change(''));
       skipped.push({ ...where, reason, ...(editable ? { before: item.source } : {}) });
     };
     if (reason) {
@@ -595,7 +669,11 @@ export async function prepareCopy(
       } else request = summaryPrompt(item.prompt.task, source, item.prompt.language, instruction, limit);
       requests++;
       const result = await device.answer(request.system, request.prompt);
-      if ('error' in result) return result.error;
+      if ('error' in result) {
+        if (!result.incomplete) return 'Item ' + where.item + '. ' + result.error;
+        skip('incomplete model answer', true);
+        continue;
+      }
       text = choices ? selectSentence(choices, result.reply) : draftText(result.reply);
     }
     if (!text || !singleLine(text)) {
@@ -609,7 +687,11 @@ export async function prepareCopy(
       checks++;
       requests++;
       const checked = await device.answer(check.system, check.prompt);
-      if ('error' in checked) return checked.error;
+      if ('error' in checked) {
+        if (!checked.incomplete) return 'Item ' + where.item + '. ' + checked.error;
+        skip('incomplete model answer', true);
+        continue;
+      }
       if (!/^yes[.!]?$/i.test(checked.reply)) {
         skip('unconfirmed sentence', true);
         continue;
@@ -624,7 +706,11 @@ export async function prepareCopy(
         requests++;
         orderChecks++;
         const second = await device.answer(retry.system, retry.prompt);
-        if ('error' in second) return second.error;
+        if ('error' in second) {
+          if (!second.incomplete) return 'Item ' + where.item + '. ' + second.error;
+          skip('incomplete model answer', true);
+          continue;
+        }
         if (selectSentence(reversed, second.reply) !== text) {
           skip('inconsistent selection', true);
           continue;
@@ -637,6 +723,10 @@ export async function prepareCopy(
     }
     if (text === item.before?.trim()) {
       skip('unchanged', true);
+      continue;
+    }
+    if (!choices && dropsCondition(source, text)) {
+      skip('check the omitted condition', true);
       continue;
     }
     if (!sameFigures(source, text, rewriting)) {

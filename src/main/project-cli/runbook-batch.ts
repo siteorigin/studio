@@ -5,14 +5,18 @@ import { z } from 'zod';
 import type { Reply } from '../agent-gateway/gateway';
 
 const request = z.strictObject({ request: z.record(z.string(), z.json()), sources: z.boolean().optional() });
-const change = z.object({ operation: z.enum(['set_text', 'entry.update', 'page.update']), input: z.record(z.string(), z.json()) });
+const change = z.object({
+  operation: z.enum(['set_text', 'entry.update', 'page.update']),
+  input: z.record(z.string(), z.json()),
+  fromCopy: z.string().length(17)
+});
 const result = z.object({
   projectId: z.string(),
   revision: z.number(),
   task: z.string(),
-  items: z.array(z.looseObject({ item: z.number() })),
+  items: z.array(z.looseObject({ item: z.string() })),
   skipped: z.array(z.unknown()),
-  omitted: z.array(z.number()).optional(),
+  omitted: z.array(z.string()).optional(),
   maxCharacters: z.number(),
   nextOffset: z.number().optional(),
   changes: z.array(change).optional()
@@ -104,7 +108,7 @@ export async function prepareBatch(
         goal,
         fields: ['replacements'],
         batch: { ...summary, items },
-        next: next + ' Use {item, skip:true} to leave one unchanged.',
+        next: next + ' Copy each item ID exactly. Use {item, skip:true} to leave one unchanged.',
         verify
       }
     }

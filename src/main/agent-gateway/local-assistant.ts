@@ -78,7 +78,7 @@ async function run(
   system: string,
   prompt: string,
   signal: AbortSignal
-): Promise<{ reply: string } | { error: string }> {
+): Promise<{ reply: string } | { error: string; incomplete?: true }> {
   const stop = AbortSignal.any([signal, AbortSignal.timeout(90000)]);
   let reply = '';
   busy.add(adapter);
@@ -102,6 +102,8 @@ async function run(
             ? 'The local context is full. Shorten the request.'
             : 'The on-device model could not answer. Check can.localAssistant in studio_context.'
         };
+      if (event.type === 'done' && !event.toolCalls.length && event.stopReason === 'max_tokens')
+        return { error: 'Studio One did not finish a text answer. Try a shorter question.', incomplete: true };
       if (event.type !== 'done' || event.toolCalls.length || event.stopReason !== 'end')
         return { error: 'Studio One did not finish a text answer. Try a shorter question.' };
       reply = event.text.trim();

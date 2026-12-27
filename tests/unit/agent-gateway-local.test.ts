@@ -14,6 +14,8 @@ const question = 'Shorten this heading for a pottery class in Muizenberg.';
 const draft = 'Pottery classes in Muizenberg';
 const done = (text: string): ModelEvent => ({ type: 'done', text, stopReason: 'end', toolCalls: [] });
 
+const outsideItem = (position: number) => expect.stringMatching(new RegExp('^' + position + '-[A-Za-z0-9_-]{16}$'));
+
 async function connected(generate?: LoadedStudent['generate']) {
   const r = await rig();
   const device = new DeviceModels();
@@ -607,9 +609,9 @@ it('flags incomplete sentence lists and can narrow a long source locally before 
     r.call('studio_read', { operation: 'inspect_copy_batch', input: { request: { ...request, ...extra }, sources: true } });
   const first = await inspect();
   expect(first.body.items).toMatchObject([
-    { item: 1, shortenedSource: true, sentences: paragraphs.slice(0, 18) },
-    { item: 2, shortenedSource: true },
-    { item: 3, sentences: [entries[2]] }
+    { item: outsideItem(1), shortenedSource: true, sentences: paragraphs.slice(0, 18) },
+    { item: outsideItem(2), shortenedSource: true },
+    { item: outsideItem(3), sentences: [entries[2]] }
   ]);
   expect(JSON.stringify(first.body)).not.toContain('Café gate');
   const contains = 'CAFE\u0301 GATE';
@@ -618,8 +620,8 @@ it('flags incomplete sentence lists and can narrow a long source locally before 
   const narrowed = await inspect({ contains });
   expect(narrowed.body).toMatchObject({
     items: [
-      { item: 1, sentences: [statement] },
-      { item: 2, sentences: [statement] }
+      { item: outsideItem(1), sentences: [statement] },
+      { item: outsideItem(2), sentences: [statement] }
     ],
     skipped: [{ item: 3, reason: 'no suitable sentence' }]
   });
@@ -716,7 +718,7 @@ it.each(['{"pick":1}', '{"pick":0}', '{"pick":42}', 'a second thought'])(
     expect(r.session.state).toBe(start);
     expect((await r.call('studio_context')).body.proposals).toEqual([]);
     const read = await r.call('studio_read', { operation: 'inspect_copy_batch', input: { request, sources: true } });
-    expect(read.body.items).toMatchObject([{ item: 1, sentences }]);
+    expect(read.body.items).toMatchObject([{ item: outsideItem(1), sentences }]);
     expect(inputs).toHaveLength(3);
   }
 );
@@ -890,7 +892,7 @@ it('inspects the same eligible excerpts without a model and accepts only numbere
   );
   expect(JSON.stringify(sources.body)).not.toContain('Private material');
   expect(JSON.stringify(sources.body)).not.toContain('en_draft');
-  const [{ item, sentences }] = sources.body.items as Array<{ item: number; sentences: string[] }>;
+  const [{ item, sentences }] = sources.body.items as Array<{ item: string; sentences: string[] }>;
   expect(sentences).toEqual([opening, second]);
   const declined = await inspect({ replacements: [{ item, skip: true }] });
   expect(declined.body).toMatchObject({ changes: [], omitted: [item] });
@@ -907,7 +909,13 @@ it('inspects the same eligible excerpts without a model and accepts only numbere
     expect((await inspect({ replacements })).isError).toBe(true);
   }
   const supplied = await inspect({ replacements: [{ item, sentence: 2 }] });
-  expect(supplied.body.changes).toEqual([{ operation: 'entry.update', input: { collectionId, entryId: 'en_current', excerpt: second } }]);
+  expect(supplied.body.changes).toEqual([
+    {
+      operation: 'entry.update',
+      fromCopy: expect.stringMatching(/^v[A-Za-z0-9_-]{16}$/),
+      input: { collectionId, entryId: 'en_current', excerpt: second }
+    }
+  ]);
   expect((await r.call('studio_context')).body.proposals).toEqual([]);
   const checked = await r.call('studio_edit', { changes: supplied.body.changes, mode: 'check' });
   expect(checked.body.status).toBe('checked');
@@ -922,11 +930,14 @@ it('uses the same named fields for batch inspection and local drafts without sta
   const inspect = (replacements?: unknown[]) =>
     r.call('studio_read', { operation: 'inspect_copy_batch', input: { request, sources: true, replacements } });
   const first = await inspect();
-  expect(first.body.items).toMatchObject([{ item: 1, source: expect.any(String) }]);
-  const supplied = await inspect([{ item: 1, text: draft }]);
+  expect(first.body.items).toMatchObject([{ item: outsideItem(1), source: expect.any(String) }]);
+  const [{ item }] = first.body.items as Array<{ item: string }>;
+  const supplied = await inspect([{ item, text: draft }]);
   expect(supplied.body.changes).toMatchObject([{ operation: 'set_text', input: { field: 'heading', target, text: draft } }]);
-  expect((await inspect([{ item: 1, sentence: 1 }])).isError).toBe(true);
-  expect((await inspect([{ item: 1, text: 'One\ntwo' }])).isError).toBe(true);
+  expect((await inspect([{ item, sentence: 1 }])).isError).toBe(true);
+  expect((await inspect([{ item, text: 'One\ntwo' }])).isError).toBe(true);
+  const roundTrip = await r.call('studio_edit', { mode: 'check', changes: JSON.parse(JSON.stringify(supplied.body.changes)) });
+  expect(roundTrip.body.status, JSON.stringify(roundTrip.body)).toBe('checked');
   expect(inputs).toHaveLength(0);
   const proposed = await r.call('studio_edit', { changes: batch(request) });
   expect(proposed.body).toMatchObject({ status: 'proposed', review: { requests: 1, drafts: [{ text: draft, item: 1 }] } });
@@ -1350,7 +1361,7 @@ it('can quote a single literal match with no device, rejects ambiguity and keeps
   const draft = (extra = {}) => r.call('studio_edit', { changes: batch({ ...request, ...extra }) });
   const preflight = await r.call('studio_read', { operation: 'inspect_copy_batch', input: { request } });
   expect(preflight.body).toMatchObject({
-    items: [{ item: 1 }],
+    items: [{ item: outsideItem(1) }],
     skipped: [
       { item: 2, reason: 'multiple matches' },
       { item: 3, reason: 'multiple matches' },
@@ -1425,12 +1436,12 @@ it('scopes copy inspection to the named entries, including every later window', 
       r.call('studio_read', { operation: 'inspect_copy_batch', input: { request: { ...request, ...extra }, sources: true } });
     expect((await inspect({})).body).toMatchObject({
       items: [
-        { item: 1, entryId: pages[2], sentences: ['The ferry departs at noon.'] },
-        { item: 2, entryId: pages[0], sentences: ['The river opens in June.'] }
+        { item: outsideItem(1), entryId: pages[2], sentences: ['The ferry departs at noon.'] },
+        { item: outsideItem(2), entryId: pages[0], sentences: ['The river opens in June.'] }
       ]
     });
     expect((await inspect({ limit: 1 })).body).toMatchObject({ items: [{ entryId: pages[2] }], nextOffset: 1 });
-    expect((await inspect({ offset: 1 })).body).toMatchObject({ items: [{ item: 1, entryId: pages[0] }] });
+    expect((await inspect({ offset: 1 })).body).toMatchObject({ items: [{ item: outsideItem(1), entryId: pages[0] }] });
     for (const invalid of [
       { entries: [] },
       { collectionId: 'reports' },
@@ -1519,11 +1530,11 @@ it.each(['pages', 'collection'])(
       const inspect = (extra = {}) => r.call('studio_read', { operation: 'inspect_copy_batch', input: { request, ...extra } });
       const { body: sources } = await inspect({ sources: true });
       expect(sources.truncated).toBeUndefined();
-      const items = sources.items as { item: number; entryId: string; sentences: string[] }[];
+      const items = sources.items as { item: string; entryId: string; sentences: string[] }[];
       expect(items.length).toBeGreaterThan(0);
       if (offset === 0) expect(items.length).toBeLessThan(posts.length);
       for (const [i, item] of items.entries()) {
-        expect(item.item).toBe(i + 1);
+        expect(item.item).toEqual(outsideItem(i + 1));
         expect(item.sentences).toEqual(posts[job.pages.indexOf(item.entryId)]);
         seen.push(item.entryId);
       }
@@ -1545,16 +1556,16 @@ it.each(['pages', 'collection'])(
       expect(preview.status).toBe('proposed');
       expect(preview.review).toMatchObject({
         requests: items.length,
-        drafts: items.map(({ item, entryId, sentences }) => ({ item, entryId, text: sentences[1] }))
+        drafts: items.map(({ entryId, sentences }, i) => ({ item: i + 1, entryId, text: sentences[1] }))
       });
       expect((preview.review as { nextOffset?: number }).nextOffset).toBe(sources.nextOffset);
       const { proposal, proposalVersion } = preview;
       const choices = await r.call('studio_read', {
         operation: 'inspect_copy_choices',
         proposal,
-        input: { items: items.map((r) => r.item) }
+        input: { items: items.map((_, i) => i + 1) }
       });
-      expect(choices.body.choices).toEqual(items.map(({ item, entryId: id, sentences }) => ({ item, id, sentences })));
+      expect(choices.body.choices).toEqual(items.map(({ entryId: id, sentences }, i) => ({ item: i + 1, id, sentences })));
       expect((await r.call('studio_finish', { proposal, proposalVersion, action: 'discard' })).body.status).toBe('discarded');
       offset += items.length;
       expect(sources.nextOffset).toBe(offset === posts.length ? undefined : offset);
@@ -1569,11 +1580,16 @@ it('pages explicit fields while checking duplicates across every window', async 
   const { r, target, inputs } = await connected();
   const fields = ['heading', 'lead'].map((field) => ({ target: { ...target, partId: field }, field }));
   const request = { task: 'rewrite', instruction: 'Use these words.', fields, limit: 1 };
-  const inspect = (extra = {}) =>
-    r.call('studio_read', {
+  const inspect = async (extra = {}) => {
+    const input = { request: { ...request, ...extra } };
+    const { body, isError } = await r.call('studio_read', { operation: 'inspect_copy_batch', input });
+    if (isError) return { body, isError };
+    const [{ item }] = body.items as { item: string }[];
+    return r.call('studio_read', {
       operation: 'inspect_copy_batch',
-      input: { request: { ...request, ...extra }, replacements: [{ item: 1, text: draft }] }
+      input: { ...input, replacements: [{ item, text: draft }] }
     });
+  };
   const first = await inspect();
   expect(first.body).toMatchObject({ nextOffset: 1, changes: [{ operation: 'set_text', input: { field: 'heading', text: draft } }] });
   const second = await inspect({ offset: first.body.nextOffset });
@@ -2014,4 +2030,180 @@ it('keeps the latest source when a new kind of draft replaces a description in t
   entry.seo = { ...entry.seo, description: route };
   entry.excerpt = updated;
   expect(r.session.state).toEqual(expected);
+});
+
+it('rejects an outside writer’s answers after the author reorders an FAQ with the same number of rows', async () => {
+  const { r, target: hero, inputs } = await connected();
+  const owner = hero.owner,
+    nodeId = 'n_questions';
+  const made = await r.call('studio_edit', {
+    changes: [{ operation: 'node.insert', input: { owner, componentId: 'faq.list', newNodeId: nodeId } }]
+  });
+  expect(made.body.status).toBe('applied');
+  const request = {
+    task: 'rewrite_list',
+    target: { owner, nodeId, partId: 'question' },
+    field: 'items.question',
+    instruction: 'Make the questions shorter.'
+  };
+  const inspect = async (replacements?: unknown[]) =>
+    r.call('studio_read', { operation: 'inspect_copy_batch', input: { request, sources: true, replacements } });
+  const first = await inspect();
+  const items = first.body.items as { item: string; itemId: string; source: string }[];
+  expect(items.length).toBeGreaterThan(2);
+  const answers = items.map(({ item }, i) => ({ item, text: 'Where is studio ' + (i + 1) + '?' }));
+  const planned = await inspect(answers);
+  expect(planned.body.changes).toMatchObject(items.map(({ itemId }, i) => ({ input: { target: { itemId }, text: answers[i].text } })));
+  const moved = await r.session.apply(
+    { operations: [{ type: 'instance.listMove', owner, nodeId, prop: 'items', itemId: items[2].itemId, index: 0 }] },
+    { source: 'user', label: 'Move a question' }
+  );
+  expect(moved.ok, moved.error?.message).toBe(true);
+  const before = structuredClone(r.session.state);
+  const again = await inspect(answers);
+  expect(again.isError, JSON.stringify(again.body)).toBe(true);
+  expect(again.body.message).toMatch(/inspect|changed/i);
+  expect(r.session.state).toEqual(before);
+  expect(inputs).toHaveLength(0);
+});
+
+it('binds outside answers to the original window, limits and article text', async () => {
+  const { r, inputs } = await connected();
+  const { pages } = await quotedPosts(r, [
+    ['The jetty opens at noon on Saturdays before winter starts.', 'Meet at the gate.'],
+    ['The cafe opens at noon.']
+  ]);
+  const inspect = async (extra = {}, replacements?: unknown[]) =>
+    r.call('studio_read', {
+      operation: 'inspect_copy_batch',
+      input: { request: { pages, task: 'excerpts', verbatim: true, limit: 1, ...extra }, sources: true, replacements }
+    });
+  const first = await inspect();
+  const [{ item }] = first.body.items as { item: string }[];
+  const pick = [{ item, sentence: 1 }];
+  expect((await inspect({}, pick)).body.changes).toMatchObject([
+    { input: { entryId: pages[0], excerpt: 'The jetty opens at noon on Saturdays before winter starts.' } }
+  ]);
+  for (const extra of [{ offset: 1 }, { maxCharacters: 30 }, { contains: 'gate' }]) {
+    const stale = await inspect(extra, pick);
+    expect(stale.isError, JSON.stringify(stale.body)).toBe(true);
+  }
+  const rewritten = await r.call('studio_edit', {
+    changes: [{ operation: 'entry.update', input: { entryId: pages[0], collectionId: 'reports', body: 'The jetty is closed.' } }]
+  });
+  expect(rewritten.body.status).toBe('applied');
+  expect((await inspect({}, pick)).isError).toBe(true);
+  expect(inputs).toHaveLength(0);
+});
+
+it.each(['before preview', 'while the proposal is open'])('rechecks a supplied excerpt if the article changes %s', async (moment) => {
+  const { r, inputs } = await connected();
+  const { pages } = await quotedPosts(r, [['The market opens in the hall on Saturday 6 June.']]);
+  const request = { pages, task: 'excerpts' };
+  const inspect = (replacements?: unknown[]) =>
+    r.call('studio_read', { operation: 'inspect_copy_batch', input: { request, sources: true, replacements } });
+  const [{ item }] = (await inspect()).body.items as { item: string }[];
+  const answers = await inspect([{ item, text: 'The fair is on Saturday 6 June in the hall.' }]);
+  const preview = () => r.call('studio_edit', { changes: answers.body.changes, mode: 'preview' });
+  const draft = moment === 'before preview' ? null : await preview();
+  if (draft) expect(draft.body.status, JSON.stringify(draft.body)).toBe('proposed');
+  const edited = await r.call('studio_edit', {
+    changes: [
+      { operation: 'entry.update', input: { entryId: pages[0], collectionId: 'reports', body: 'The fair is cancelled this year.' } }
+    ]
+  });
+  expect(edited.body.status).toBe('applied');
+  const state = structuredClone(r.session.state),
+    history = r.session.historyInfo();
+  const result = draft
+    ? await r.call('studio_finish', { proposal: draft.body.proposal, proposalVersion: draft.body.proposalVersion, action: 'apply' })
+    : await preview();
+  expect(result.isError, JSON.stringify(result.body)).toBe(true);
+  expect(result.body.message).toMatch(/source|article/i);
+  expect(r.session.state).toEqual(state);
+  expect(r.session.historyInfo()).toEqual(history);
+  expect(inputs).toHaveLength(0);
+});
+
+it('accepts a supplied excerpt after an unrelated edit and keeps that edit', async () => {
+  const { r } = await connected();
+  const { pages } = await quotedPosts(r, [['The market opens in the hall on Saturday 6 June.']]);
+  const request = { pages, task: 'excerpts' };
+  const inspect = (replacements?: unknown[]) =>
+    r.call('studio_read', { operation: 'inspect_copy_batch', input: { request, sources: true, replacements } });
+  const [{ item }] = (await inspect()).body.items as { item: string }[];
+  const text = 'The market starts on Saturday.';
+  const answers = await inspect([{ item, text }]);
+  const draft = await r.call('studio_edit', { changes: answers.body.changes, mode: 'preview' });
+  expect(draft.body.status).toBe('proposed');
+  const rename = await r.call('studio_edit', { changes: [{ operation: 'site.update', input: { name: 'Coast market' } }] });
+  expect(rename.body.status).toBe('applied');
+  const applied = await r.call('studio_finish', {
+    proposal: draft.body.proposal,
+    proposalVersion: draft.body.proposalVersion,
+    action: 'apply'
+  });
+  expect(applied.body.status, JSON.stringify(applied.body)).toBe('applied');
+  expect(r.session.state.site.name).toBe('Coast market');
+  expect(r.session.state.collections.reports.entries[pages[0]].excerpt).toBe(text);
+});
+
+it('retires a rejected proposal when the only draft is corrected back to the original wording', async () => {
+  const { r, attach, target, inputs } = await connected();
+  attach();
+  const original = 'Visit the studio by the sea.';
+  expect(
+    (await r.call('studio_edit', { changes: [{ operation: 'set_text', input: { target, field: 'heading', text: original } }] })).body.status
+  ).toBe('applied');
+  const before = r.session.state;
+  const first = await r.call('studio_edit', {
+    changes: batch({ task: 'rewrite', fields: [{ target, field: 'heading' }], instruction: 'Shorter.' })
+  });
+  const { proposal, proposalVersion } = first.body;
+  expect(first.body.status).toBe('proposed');
+  const corrected = await r.call('studio_edit', { proposal, proposalVersion, changes: correct({ item: 1, text: original }) });
+  expect(corrected.body.status).toBe('unchanged');
+  const stale = await r.call('studio_finish', { proposal, proposalVersion, action: 'apply' });
+  expect(stale.isError, JSON.stringify(stale.body)).toBe(true);
+  expect((await r.call('studio_context')).body.proposals).toEqual([]);
+  expect(inputs).toHaveLength(1);
+  expect(r.session.state).toBe(before);
+});
+it('keeps the other drafts and identifies a single incomplete answer for correction', async () => {
+  const { r, attach, inputs } = await connected(async function* () {
+    if (inputs.length === 2) yield { type: 'done', text: '{"text":"cut', stopReason: 'max_tokens', toolCalls: [] };
+    else yield done(JSON.stringify({ text: 'Outings in ' + (inputs.length === 1 ? 'spring.' : 'winter.') }));
+  });
+  attach();
+  const { pages } = await quotedPosts(r, [['We sail in spring.'], ['We swim in summer.'], ['We hike in winter.']]);
+  const before = r.session.state;
+  const result = await r.call('studio_edit', { changes: batch({ task: 'excerpts', pages }) });
+  expect(result.body, JSON.stringify(result.body)).toMatchObject({
+    status: 'proposed',
+    review: {
+      requests: 3,
+      drafts: [{ item: 1 }, { item: 3 }],
+      skipped: [{ item: 2, entryId: pages[1], reason: expect.stringMatching(/incomplete|finish/i), canRevise: true }]
+    }
+  });
+  const { proposal, proposalVersion } = result.body;
+  const fixed = await r.call('studio_edit', { proposal, proposalVersion, changes: correct({ item: 2, text: 'Swimming in summer.' }) });
+  expect(fixed.body.review).toMatchObject({ requests: 0, remaining: [1, 2, 3] });
+  expect(r.session.state).toBe(before);
+  expect(inputs).toHaveLength(3);
+});
+
+it('does not propose a fragment of a condition as an exact excerpt', async () => {
+  const { r, attach, inputs } = await connected(async function* () {
+    yield done(JSON.stringify({ text: 'Children under 8 are welcome' }));
+  });
+  attach();
+  const { pages } = await quotedPosts(r, [['Children under 8 are welcome only on Tuesdays and only with a parent.']]);
+  const result = await r.call('studio_edit', { changes: batch({ task: 'excerpts', pages }) });
+  expect(result.body).toMatchObject({
+    status: 'unchanged',
+    review: { drafts: [], skipped: [{ item: 1, reason: expect.stringMatching(/condition/) }] }
+  });
+  expect(inputs).toHaveLength(1);
+  expect((await r.call('studio_context')).body.proposals).toEqual([]);
 });

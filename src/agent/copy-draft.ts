@@ -20,10 +20,52 @@ export function rewritePrompt(field: string, current: string, instruction: strin
   };
 }
 
+// ICU supplies sentence boundaries for every script. A period before
+// a name, date or amount can still look like the end of a sentence.
+// Join only within a paragraph. A heading never supplies half a quote.
+const titleOrPrefix =
+  /(?:^|[^\p{L}])(?:Mr|Mrs|Ms|Dr|Prof|Rev|St|Mt|No|approx|Dept|Mme|Mlle|Sr|Sra|Srta|Dra|Av|Str|Nr|Fr|Hr|ca|p\.ex|e\.g|i\.e)\.$/iu;
+const monthName =
+  /(?:^|[^\p{L}])(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec|janv|févr|avr|juil|déc|März|Okt|Dez|ene|abr|ago|dic)\.$/iu;
+const weekdays = /^(?:mon|tue|wed|thu|fri|sat|sun|weekdays|weekends)/i;
+const clockEnd = /\b[ap]\.m\.$/i;
+function continues(previous: string, next: string) {
+  if (/[\r\n\u2028\u2029]/u.test(previous.slice(previous.trimEnd().length))) return false;
+  const end = previous.trimEnd();
+  if (titleOrPrefix.test(end)) return true;
+  if (monthName.test(end)) return /^\p{N}/u.test(next);
+  if (clockEnd.test(end)) return weekdays.test(next) || /^[\p{Ll}\p{N}]/u.test(next);
+  return false;
+}
+function* sentenceParts(source: string) {
+  let index = 0;
+  let previous = '';
+  for (const { index: at, segment } of new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(source)) {
+    if (previous && !continues(previous, segment.trimStart())) {
+      yield { index, segment: source.slice(index, at) };
+      index = at;
+    }
+    previous = segment;
+  }
+  if (previous) yield { index, segment: source.slice(index) };
+}
+
+/** Never leave the beginning of a longer price, date or time in a
+ * writer's input. Look just beyond the cut for the rest of the figure. */
+export function clipSource(text: string, limit: number) {
+  const cut = clipText(text, limit);
+  if (cut.length === text.length) return text;
+  for (const match of text.slice(0, limit + 80).matchAll(quantity)) {
+    if (match.index >= cut.length) break;
+    if (match.index + match[0].length > cut.length) return text.slice(0, match.index).trimEnd();
+  }
+  return cut;
+}
+
 /** Prefer the first complete sentences. A later list of posts can be about something else entirely. */
 export function searchOpening(text: string) {
-  const opening = clipText(text, 600);
-  for (const { segment, index } of new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(opening)) {
+  const opening = clipSource(text, 600);
+  for (const { segment, index } of sentenceParts(opening)) {
     if (index + segment.length >= 120) return opening.slice(0, index + segment.length).trimEnd();
   }
   return opening;
@@ -37,12 +79,14 @@ export function sourceSentences(source: string, limit: number, before?: string, 
   const choices = new Set<string>();
   let length = 0;
   let shortened = source.length > scan;
-  for (const { segment, index } of new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(source)) {
+  for (const { segment, index } of sentenceParts(source)) {
     // Find boundaries before clipping. A decimal point at the cut could look like the end of a sentence.
     if (index + segment.trimEnd().length > scan) break;
     const line = segment.trim();
     if (
       line.length < 10 ||
+      titleOrPrefix.test(line) ||
+      monthName.test(line) ||
       line.length > limit ||
       line === before?.trim() ||
       choices.has(line) ||
@@ -111,17 +155,36 @@ export function selectSentence(choices: string[], reply: string) {
 
 const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu));
 
+/** An exact substring can make a condition disappear. Keep it out of
+ * the preview when the omitted part of its sentence qualifies the claim. */
+export function dropsCondition(source: string, text: string) {
+  const words = text
+    .trim()
+    .replace(/\p{Sentence_Terminal}+$/u, '')
+    .toLowerCase();
+  if (!words) return false;
+  for (const { segment } of sentenceParts(source)) {
+    const line = segment.toLowerCase();
+    const start = line.indexOf(words);
+    if (start === -1) continue;
+    const rest = line.slice(0, start) + ' ' + line.slice(start + words.length);
+    if (/\b(?:only|unless|except|excluding|provided|subject to|but|not|never|until|restricted to|as long as|if)\b/iu.test(rest))
+      return true;
+  }
+  return false;
+}
+
 /** A short exact passage from the input, never a citation invented by the model. Overlap is not a fact check. */
 export function sourceEvidence(source: string, text: string) {
-  if (source.includes(text)) return { verbatim: true };
+  const sentences = [...sentenceParts(source)];
+  if (sentences.some(({ segment }) => segment.trim() === text)) return { verbatim: true };
   const width = 190;
   if (source.length <= width) return { sourceQuote: source };
   const proposed = words(text);
   let best = -1;
   let sourceQuote = '';
-  const sentences = [...new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(source)];
   for (const [i, { segment }] of sentences.entries()) {
-    let passage = clipText(segment, width);
+    let passage = clipSource(segment, width);
     for (let j = i + 1; j < sentences.length && passage.length + sentences[j].segment.length <= width; j++) {
       passage += sentences[j].segment;
     }
@@ -184,41 +247,133 @@ export function singleLine(text: string) {
 
 // Keep a price, time or measurement together even across a non-breaking space. A line break starts new content.
 const currency = CURRENCY_CODES.join('|');
-const prefix = String.raw`(?:\p{Sc}|\b(?:${currency}|R)|\b[A-Z]{1,3}(?=\p{Nd}))`;
-const amount = String.raw`\p{Nd}+(?:[.,:٫٬]\p{Nd}+|[\p{Zs}’']\p{Nd}{3}(?!\p{Nd}))*`;
-const unit = String.raw`(?:°[CF]|kg|mg|g|lbs?|oz|ml|mL|km|cm|mm|m|mi|miles?|mph|hours?|hrs?|minutes?|mins?|seconds?|secs?)\b`;
+// TRY, TOP and ALL are currency codes and English words. Keep the word
+// with the number even after a title has been put into sentence case.
+const prefix = String.raw`(?:\p{Sc}|\b(?:${currency}|R|[Tt][Rr][Yy]|[Tt][Oo][Pp]|[Aa][Ll][Ll])|\b[A-Z]{1,3}(?=\p{Nd}))`;
+const amount = String.raw`(?:\p{Nd}+(?:[.,:٫٬]\p{Nd}+|[\p{Zs}’']\p{Nd}{3}(?!\p{Nd}))*\p{No}?|\p{No})`;
+const measures = [
+  '°[CF]|kg|mg|g|lbs?|oz|ml|mL|km|cm|mm|m|mi|mph|ft|in|miles?|feet|foot|inches',
+  '(?:kilo|milli|centi)?(?:metres?|meters?|grams?|litres?|liters?)',
+  'days?|weeks?|months?|years?|hours?|hrs?|minutes?|mins?|seconds?|secs?',
+  'percent|thousand|million|billion|trillion|[kMGT]?[BWV]|[kMGT]?Wh'
+].join('|');
 const clock = String.raw`[aApP]\.?[mM]\b\.?`;
-const suffix = String.raw`(?:[%٪‰]|${unit}|${clock}|(?:\p{Sc}|(?:${currency})\b)(?!\p{Zs}*\p{Nd}))`;
-const quantity = new RegExp(String.raw`(?:${prefix}\p{Zs}*)?${amount}(?:\p{Zs}*${suffix})?`, 'gu');
+const suffix = String.raw`(?:[%٪‰]|(?:${measures})\b|${clock}|(?:\p{Sc}|(?:${currency})\b)(?!\p{Zs}*\p{Nd}))`;
+const quantity = new RegExp(
+  String.raw`(?:(?<prefix>${prefix})\p{Zs}*)?(?<number>${amount})(?:(?:\p{Zs}*|[-‐‑])(?<unit>${suffix})|(?<attached>[a-zA-Z]+))?`,
+  'gu'
+);
+
+const aliases: Record<string, string> = {
+  hours: 'h',
+  hour: 'h',
+  hr: 'h',
+  hrs: 'h',
+  minutes: 'min',
+  minute: 'min',
+  mins: 'min',
+  second: 's',
+  seconds: 's',
+  sec: 's',
+  secs: 's',
+  percent: '%',
+  kilogram: 'kg',
+  grams: 'g',
+  gram: 'g',
+  feet: 'ft',
+  foot: 'ft',
+  inches: 'in',
+  mile: 'mi',
+  miles: 'mi',
+  metre: 'm',
+  meter: 'm',
+  kilometre: 'km',
+  kilometer: 'km',
+  centimetre: 'cm',
+  centimeter: 'cm',
+  millimetre: 'mm',
+  millimeter: 'mm'
+};
+function measure(unit: string) {
+  if (/^[ap]\.?m\.?$/i.test(unit)) return unit.toLowerCase().replaceAll('.', '');
+  const singular = unit.replace(/^(day|week|month|year|(?:kilo|milli|centi)?(?:metre|meter|gram|litre|liter))s$/, '$1');
+  return Object.hasOwn(aliases, singular) ? aliases[singular] : singular;
+}
+
+function figure(groups: Record<string, string>) {
+  const prefix = (groups.prefix ?? '').toUpperCase();
+  const unit = measure(groups.unit ?? groups.attached ?? '');
+  let n = groups.number.replace(/[\p{Zs}’']/gu, '');
+  // A comma can be a decimal mark. Only remove English thousands
+  // grouping in amounts in currencies conventionally printed that way.
+  if (/^(?:£|\$|R|GBP|USD|ZAR)$/.test(prefix || unit) && /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(n)) n = n.replaceAll(',', '');
+  if (unit === 'am' || unit === 'pm') n = n.replace(/^(\d{1,2})\.(\d\d)$/, '$1:$2').replace(/:00$/, '');
+  return prefix + n + unit;
+}
+
+const month =
+  'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
+const beforeMonth = new RegExp('\\b(' + month + ')\\.?$', 'i');
+const afterMonth = new RegExp('^\\s+(' + month + ')\\b', 'i');
+const negative = /\b(?:not|never|cannot|no(?!\.)|without)\b|n['’]t\b/gi;
 
 function figures(text: string) {
   const values: string[] = [];
-  const ranges: string[] = [];
+  const relations: string[] = [];
+  const negatives = text.match(negative)?.length ?? 0;
   let end = 0;
+  let between = false;
   for (const match of text.matchAll(quantity)) {
-    let gap = text.slice(end, match.index).trim();
-    let value = match[0].replace(/[\p{Zs}’']/gu, '').replace(/[ap]\.?m\.?$/i, (m) => m.toLowerCase().replaceAll('.', ''));
-    // A dash between figures joins them. A leading minus belongs to the value.
+    const before = text.slice(end, match.index);
+    const after = text.slice(match.index + match[0].length);
+    let gap = before.trim();
+    let value = figure(match.groups!);
+    // A dash between figures joins them. A spaced dash after a title
+    // separates its description. A leading minus belongs to the value.
     if (!values.length || !/^[–—-]$/.test(gap)) {
       const sign = gap.match(/[−–+-]$/u)?.[0];
-      if (sign) {
+      if (sign && !/\S\s+[–-]\s+$/.test(before)) {
         value = (sign === '+' ? '+' : '-') + value;
         gap = gap.slice(0, -1).trimEnd();
       }
     }
-    if (values.length && /^(?:[–—-]|to)$/i.test(gap)) ranges.push(values.at(-1) + ' to ' + value);
+    const date = gap.match(beforeMonth)?.[1] ?? after.match(afterMonth)?.[1];
+    if (date) value += ':' + date.slice(0, 3).toLowerCase();
+    const limit = gap.match(/\b(under|over|above|below|at least|at most|up to)$/i)?.[1];
+    if (limit) value = limit.toLowerCase() + ' ' + value;
+    const basis = after.match(/^\s*(?:per\s+|\/\s*)([\p{L}]+)/iu)?.[1];
+    if (basis) relations.push(value + ' per ' + measure(basis.toLowerCase()));
+    if (values.length) {
+      if (/^(?:[–—-]|to|until|till|bis)$/i.test(gap) || (between && /^and$/i.test(gap))) relations.push(values.at(-1) + ' to ' + value);
+      if (/^(?:×|x)$/i.test(gap)) relations.push(values.at(-1) + ' × ' + value);
+    }
+    between = /\bbetween$/i.test(gap);
     values.push(value);
     end = match.index + match[0].length;
   }
-  return { values, ranges };
+  return { values, relations, negatives };
 }
 
-/** A summary can leave numbers out. A rewrite must keep them. Separate starting prices are not a price range. */
+/** A summary can leave numbers out. A rewrite must keep them. This is
+ * a check of recognizable figures and wording, not a check of meaning. */
 export function sameFigures(source: string, text: string, rewrite: boolean) {
   const facts = figures(source);
   const proposed = figures(text);
-  if (rewrite) return facts.values.join(' ') === proposed.values.join(' ') && facts.ranges.join(' ') === proposed.ranges.join(' ');
-  for (const key of ['values', 'ranges'] as const) {
+  if (rewrite)
+    return (
+      facts.negatives === proposed.negatives &&
+      facts.values.join(' ') === proposed.values.join(' ') &&
+      facts.relations.join(' ') === proposed.relations.join(' ')
+    );
+  if (proposed.negatives > facts.negatives) return false;
+  // A shorter description can omit an unrelated negative sentence, but
+  // cannot take a figure from it and assert the opposite.
+  if (facts.negatives && !proposed.negatives && proposed.values.length) {
+    const positive = [...sentenceParts(source)].filter(({ segment }) => !segment.match(negative));
+    const available = positive.flatMap(({ segment }) => figures(segment).values);
+    if (proposed.values.some((value) => !available.includes(value))) return false;
+  }
+  for (const key of ['values', 'relations'] as const) {
     for (const item of proposed[key]) {
       const index = facts[key].indexOf(item);
       if (index < 0) return false;
