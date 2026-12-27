@@ -1,6 +1,7 @@
 /** Shared inspection contracts for chat, the Studio gateway and the plain Node bridge.
  * Keep this file independent of the renderer and the implementation of the tools. */
 import { z } from 'zod';
+import { INSPECT_STYLES } from '@shared/inspect-styles';
 
 /** How many elements one call measures at most. */
 const MAX_LAYOUT_TARGETS = 10;
@@ -56,13 +57,20 @@ export const COMPARE_LAYOUT_ARGS = z.strictObject({
     .describe('Distinct widths in CSS pixels, for example [390,767,768,1280].'),
   scheme: LAYOUT_ARGS.shape.scheme,
   text: z.boolean().optional().describe('Include text line widths and the word count on the last line for short text elements.'),
+  styles: z
+    .array(z.enum(INSPECT_STYLES))
+    .min(1)
+    .max(8)
+    .optional()
+    .describe('Include these computed CSS values for up to three matches per ref. Request grid and flex properties on their containers.'),
   compare: z.literal('saved').optional().describe('With a proposal, include changed bounds from its starting revision.')
 });
 
-export function compareLayoutProblem({ widths, refs, compare }: z.infer<typeof COMPARE_LAYOUT_ARGS>, proposal: boolean) {
+export function compareLayoutProblem({ widths, refs, compare, styles }: z.infer<typeof COMPARE_LAYOUT_ARGS>, proposal: boolean) {
   if (refs.some((ref) => ref.field !== undefined && (!ref.itemId || ref.partId !== undefined)))
     return 'A text field needs an itemId and no partId.';
   if (new Set(widths).size !== widths.length || new Set(refs.map((ref) => JSON.stringify(ref))).size !== refs.length)
     return 'Give each ref and each width only once.';
+  if (styles && new Set(styles).size !== styles.length) return 'Give each style property only once.';
   if (compare && !proposal) return 'Give a proposal to compare it with its starting revision.';
 }

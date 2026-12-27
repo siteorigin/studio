@@ -2,6 +2,7 @@
 // An inspection the editor asks for: layout, readability, rhythm and the elements it names, in one report
 // ---------------------------------------------------------------------------
 
+import { CONTAINER_STYLES, ELEMENT_STYLES, FLEX_STYLES, GRID_STYLES, MAX_COMPUTED_STYLE_LENGTH } from '../../shared/inspect-styles.ts';
 import { bridge } from './state.js';
 import { shownPath } from './navigation.js';
 import { descOf, findAll, rectOf, textPreview } from './dom.js';
@@ -282,31 +283,14 @@ function withoutLayouts(targets) {
 // A fixed selection of resolved properties. Never copy the entire declaration, image URLs or custom
 // properties. A font stack or resolved grid can be long even on an otherwise small page.
 function computedStyles(s) {
-  const fields = [
-    'display',
-    'position',
-    'color',
-    'backgroundColor',
-    'opacity',
-    'fontFamily',
-    'fontSize',
-    'fontStyle',
-    'fontWeight',
-    'lineHeight',
-    'letterSpacing',
-    'textAlign',
-    'textTransform',
-    'borderRadius',
-    'overflowX',
-    'overflowY'
-  ];
-  if (/grid|flex/.test(s.display)) fields.push('rowGap', 'columnGap', 'alignItems', 'justifyContent');
-  if (s.display.includes('grid')) fields.push('gridTemplateColumns', 'gridTemplateRows');
-  if (s.display.includes('flex')) fields.push('flexDirection', 'flexWrap');
+  const fields = [...ELEMENT_STYLES];
+  if (/grid|flex/.test(s.display)) fields.push(...CONTAINER_STYLES);
+  if (s.display.includes('grid')) fields.push(...GRID_STYLES);
+  if (s.display.includes('flex')) fields.push(...FLEX_STYLES);
   const result = {};
   for (const field of fields) {
     const value = s[field];
-    result[field] = value.length > 240 ? value.slice(0, 239) + '…' : value;
+    result[field] = value.length > MAX_COMPUTED_STYLE_LENGTH ? value.slice(0, MAX_COMPUTED_STYLE_LENGTH - 1) + '…' : value;
   }
   return result;
 }

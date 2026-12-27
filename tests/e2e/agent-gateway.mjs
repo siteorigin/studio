@@ -169,12 +169,22 @@ async function localDraft(projectId, target) {
     const typeset = await ok('studio_read', {
       operation: 'compare_layout',
       proposal,
-      input: { pageId: target.owner.id, widths: [390, 1280], refs: [target], text: true, compare: 'saved' }
+      input: {
+        pageId: target.owner.id,
+        widths: [390, 1280],
+        refs: [target],
+        text: true,
+        styles: ['fontSize', 'fontWeight', 'lineHeight', 'letterSpacing'],
+        compare: 'saved'
+      }
     });
     assert.deepEqual(typeset.images, []);
     for (const view of typeset.body.views) {
       const row = view.targets[0];
       assert.equal(row.textChanged, true, JSON.stringify(view));
+      assert.equal(row.stylesChanged, false, JSON.stringify(view));
+      assert.equal(row.beforeStyleIds, undefined);
+      assert.equal(row.styleIds.length, 1);
       const [lines] = row.text;
       assert.ok(lines.widths.length > 0 && lines.widths.every((n) => n > 0));
       assert.ok(lines.lastLineWords >= 1 && lines.lastLineWords <= 4);
@@ -186,6 +196,12 @@ async function localDraft(projectId, target) {
       input: { pageId: target.owner.id, viewport: 390, refs: [target], computed: true }
     });
     assert.deepEqual(measured.body.report.targets[0].elements[0].textFlow, typeset.body.views[0].targets[0].text[0]);
+    const { fontSize, fontWeight, lineHeight, letterSpacing } = measured.body.report.targets[0].elements[0].computed;
+    const [id] = typeset.body.views[0].targets[0].styleIds;
+    assert.deepEqual(
+      typeset.body.styleSets.find((set) => set.id === id),
+      { id, fontSize, fontWeight, lineHeight, letterSpacing }
+    );
     const detail = await ok('studio_look', { proposal, pageId: target.owner.id, widths: [390], target: heading.target, measure: false });
     assert.deepEqual(detail.body.views[0].picture.bounds, heading.area);
     await ok('studio_finish', { proposal, proposalVersion, action: 'discard' });
@@ -959,7 +975,13 @@ try {
   const geometry = await ok('studio_read', {
     operation: 'compare_layout',
     proposal,
-    input: { pageId: pricing.id, widths: [390, 767, 768, 1280], refs, compare: 'saved' }
+    input: {
+      pageId: pricing.id,
+      widths: [390, 767, 768, 1280],
+      refs,
+      styles: ['display', 'gridTemplateColumns', 'columnGap'],
+      compare: 'saved'
+    }
   });
   assert.equal(geometry.images.length, 0);
   assert.equal(geometry.body.comparedWithRevision, inspected.revision);
@@ -991,6 +1013,17 @@ try {
     };
     assert.equal(columns(savedLayout).length, 2);
     assert.equal(columns(measured).length, width === 767 ? 1 : 2);
+    const container = view.targets[1];
+    assert.equal(container.stylesChanged, width === 767);
+    const containerStyles = (report, id) => {
+      const { display, gridTemplateColumns, columnGap } = report.body.report.targets[1].elements[0].computed;
+      assert.deepEqual(
+        geometry.body.styleSets.find((s) => s.id === id),
+        { id, display, gridTemplateColumns, columnGap }
+      );
+    };
+    containerStyles(measured, container.styleIds[0]);
+    containerStyles(savedLayout, (container.beforeStyleIds ?? container.styleIds)[0]);
     const before = savedLayout.body.report.targets[0].elements.map(({ box }) => box);
     assert.equal(new Set(before.map((box) => box.x)).size, 2, JSON.stringify(before));
     if (width === 768)

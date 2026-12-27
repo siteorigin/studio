@@ -7,7 +7,7 @@ afterEach(closeRigs);
 const operation = 'compare_layout';
 const element = (x = 0, y = 0) => ({ visible: true, box: { x, y, width: 220, height: 80 } });
 const hidden = { visible: false, box: null };
-const report = (width: number, elements: Array<ReturnType<typeof element> & { textFlow?: unknown }> = [element()]) => ({
+const report = (width: number, elements: Array<ReturnType<typeof element> & { textFlow?: unknown; computed?: unknown }> = [element()]) => ({
   viewportWidth: width,
   documentWidth: width,
   documentHeight: 1600,
@@ -111,6 +111,82 @@ it('compares occupied lines independently of equal boxes and discards everything
   expect(plain.body.views).toEqual([expect.objectContaining({ targets: [{ ref: 1, boxes }] })]);
 });
 
+it('compares the requested computed styles across contexts even when the boxes are identical', async () => {
+  const { r, inspect, preview } = await project();
+  const proposal = await preview();
+  const flags: (boolean | undefined)[] = [];
+  r.studio.inspectPage = async ({ width, computed }, _signal, target) => {
+    flags.push(computed);
+    const phone = width === 390 && target.state() !== r.session.state;
+    const styles = { fontSize: phone ? '16px' : '18px', fontWeight: '600', color: '#fff', backgroundImage: 'private path' };
+    return report(width, [
+      { ...element(), computed: styles },
+      { ...element(230), computed: { ...styles, color: '#000' } }
+    ]);
+  };
+  const { body } = await inspect({ widths: [390, 768], styles: ['fontSize', 'fontWeight'], compare: 'saved' }, proposal);
+  expect(flags).toEqual([true, true, true, true]);
+  expect(body.styleSets).toEqual([
+    { id: 1, fontSize: '16px', fontWeight: '600' },
+    { id: 2, fontSize: '18px', fontWeight: '600' }
+  ]);
+  const boxes = [
+    [0, 0, 220, 80],
+    [230, 0, 220, 80]
+  ];
+  expect(body.views).toEqual([
+    expect.objectContaining({
+      width: 390,
+      changedRefs: [],
+      targets: [{ ref: 1, boxes, styleIds: [1, 1], beforeStyleIds: [2, 2], stylesChanged: true }]
+    }),
+    expect.objectContaining({ width: 768, changedRefs: [], targets: [{ ref: 1, boxes, styleIds: [2, 2], stylesChanged: false }] })
+  ]);
+  expect(JSON.stringify(body)).not.toContain('private path');
+  const plain = await inspect({ widths: [390] });
+  expect(flags.at(-1)).toBeUndefined();
+  expect(plain.body.styleSets).toBeUndefined();
+  expect(plain.body.views).toEqual([expect.objectContaining({ targets: [{ ref: 1, boxes }] })]);
+});
+
+it('keeps incomplete style evidence distinct from an unchanged property and from text wrapping', async () => {
+  const { r, inspect, preview } = await project();
+  const proposal = await preview();
+  const textFlow = { widths: [110], lastLineWords: 2 };
+  const visible = { ...element(), textFlow };
+  const computed = { display: 'grid', gridTemplateColumns: '100px 100px' };
+  r.studio.inspectPage = async ({ width }, _signal, target) => {
+    if (width === 768) return report(width, [visible]);
+    const after = target.state() !== r.session.state;
+    return report(width, [{ ...visible, computed: after ? { display: 'block' } : computed }]);
+  };
+  const { body } = await inspect(
+    { widths: [390, 768], styles: ['display', 'gridTemplateColumns'], text: true, compare: 'saved' },
+    proposal
+  );
+  expect(body.styleSets).toEqual([
+    { id: 1, display: 'block', gridTemplateColumns: null },
+    { id: 2, ...computed }
+  ]);
+  expect(body.views).toMatchObject([
+    { targets: [{ styleIds: [1], beforeStyleIds: [2], stylesChanged: null, text: [textFlow], textChanged: false }] },
+    { targets: [{ styleIds: [null], stylesChanged: null, textChanged: false }] }
+  ]);
+});
+
+it('withholds shortened style values and never treats two long identical prefixes as a match', async () => {
+  const { r, inspect, preview } = await project();
+  const proposal = await preview();
+  r.studio.inspectPage = async ({ width }) =>
+    report(width, [
+      { ...element(), computed: { fontFamily: 'a'.repeat(239) + '…' } },
+      { ...element(), computed: { fontFamily: 'b'.repeat(241) } }
+    ]);
+  const { body } = await inspect({ widths: [390], styles: ['fontFamily'], compare: 'saved' }, proposal);
+  expect(body.styleSets).toEqual([{ id: 1, fontFamily: null }]);
+  expect(body.views).toMatchObject([{ targets: [{ styleIds: [1, 1], stylesChanged: null }] }]);
+});
+
 it('never counts missing text measurements as evidence of unchanged wrapping', async () => {
   const { r, inspect, preview } = await project();
   const proposal = await preview();
@@ -161,6 +237,12 @@ it('refuses invalid widths, unknown addresses, wrong targets or absent proposals
   const { inspect, ref, mount } = await project();
   for (const invalid of [
     { refs: [] },
+    { styles: [] },
+    { styles: ['fontSize', 'fontSize'] },
+    { styles: ['display', 'color', 'opacity', 'fontSize', 'fontWeight', 'textAlign', 'fontFamily', 'fontStyle', 'overflowX'] },
+    { styles: ['--custom'] },
+    { styles: ['backgroundImage'] },
+    { styles: ['innerText'] },
     { refs: [{ ...ref, nodeId: 'n_missing' }] },
     { refs: [{ ...ref, owner: { kind: 'page', id: 'pg_other' } }] },
     { refs: [{ ...ref, itemId: 'it_unknown' }] },

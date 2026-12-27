@@ -38,6 +38,7 @@ Ask for a screenshot of the whole page, one section or a single item. On a menu 
 
 - “Show me just the second price card on a phone with a little space around it.”
 - “Show the same section as a wireframe at 767 and 768 pixels wide.”
+- “Did the font size and line height change only on phones? Check the heading at 390, 768 and 1280 pixels wide.”
 - “Does the new heading leave a word on its own on the last line? Compare it with the saved heading on a phone and a desktop.”
 - “Show me just the session title beside the 10 am slot, with enough space to see the time.”
 - “Measure the price cards on both sides of the phone breakpoint. Which cards moved? Check that the desktop positions stayed the same.”
