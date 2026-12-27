@@ -95,7 +95,9 @@ export const SURFACE = {
           .describe('Compare before styling a control or opening a disclosure. Whole-page control counts include outsideControlPixels.'),
         view: z.enum(['page', 'annotated', 'wireframe']).optional().describe('Default page. Numbers refer to legend targets.'),
         labels: z.boolean().optional().describe('false hides wireframe numbers.'),
-        target: TARGET.optional().describe('Crop element, part or row (itemId without partId).'),
+        target: TARGET.extend({ field: z.string().min(1).optional() })
+          .optional()
+          .describe('Crop an element, part, row (itemId) or its marked text (itemId and field).'),
         padding: z.number().int().min(0).max(300).optional().describe('CSS pixels around target (0) or control (12).'),
         area: z
           .union([
@@ -199,6 +201,7 @@ export function lookProblem(a: z.infer<typeof SURFACE.studio_look.schema>) {
   if (a.area === 'control' && !a.control) return 'For area "control", specify the control to show.';
   if (a.padding !== undefined && !a.target && a.area !== 'control') return 'padding needs a target or area "control".';
   if (a.target?.pageId && a.target.owner) return 'Give either target.pageId or target.owner.';
+  if (a.target?.field && (!a.target.itemId || a.target.partId)) return 'A text field needs an itemId and no partId.';
 }
 
 export const INSTRUCTIONS = `The author can edit the open SiteOrigin Studio project while you work.

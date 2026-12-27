@@ -271,4 +271,26 @@ it('follows a specific timetable entry by the same markers as its screenshot', a
     expect((await inspect({ refs: [wrong], widths: [390] })).isError).toBe(true);
   expect(measured).toHaveBeenCalledTimes(1);
   expect(capture).toHaveBeenCalledTimes(1);
+
+  // The time is a column-wide styling part, but its text belongs to one row.
+  const field = { ...item, field: 'time' };
+  const marker = { ctx: 'page:' + pageId, node: nodeId, items: '', list: 'items', bind: 'items.time#' + itemId };
+  await r.call('studio_look', { pageId, target: field, widths: [390], measure: false });
+  expect(capture.mock.calls[1]?.[4]?.target).toEqual(marker);
+  const result = await inspect({ refs: [field], widths: [390], text: true });
+  expect(result.body).toMatchObject({ refs: [field], views: [{ width: 390 }] });
+  expect(measured.mock.calls[1][0].targets).toEqual([marker]);
+  for (const invalid of [
+    { owner, nodeId, field: 'time' },
+    { ...field, partId: 'root' },
+    { ...field, itemId: 'missing' },
+    { ...field, field: 'items.time' },
+    { ...field, field: 'missing' },
+    { ...field, field: '' }
+  ]) {
+    expect((await inspect({ refs: [invalid], widths: [390] })).isError).toBe(true);
+    expect((await r.call('studio_look', { pageId, target: invalid, widths: [390], measure: false })).isError).toBe(true);
+  }
+  expect(measured).toHaveBeenCalledTimes(2);
+  expect(capture).toHaveBeenCalledTimes(2);
 });

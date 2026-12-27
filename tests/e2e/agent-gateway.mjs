@@ -86,6 +86,28 @@ async function pickListField(projectId, pageId, snapshot, { componentId, items, 
   await select(0);
   const selected = await select(1);
   const { target, item } = selected.editor.selected;
+  const focus = { ...target, field: item.field };
+  const refs = rows.map((row) => ({ ...focus, itemId: row.id }));
+  const measured = await ok('studio_read', {
+    operation: 'compare_layout',
+    input: { pageId, refs, widths: [390], text: true }
+  });
+  assert.deepEqual(measured.body.refs, refs);
+  const positions = measured.body.views[0].targets.map(({ boxes, text }) => {
+    assert.equal(boxes.length, 1);
+    assert.ok(text[0]?.widths.length > 0, JSON.stringify(text));
+    return boxes[0];
+  });
+  assert.equal(new Set(positions.map((box) => JSON.stringify(box))).size, 3);
+  const crop = await ok('studio_look', { pageId, target: focus, widths: [390], measure: false, view: 'wireframe' });
+  const { matches, bounds } = crop.body.views[0].picture;
+  assert.equal(matches, 1);
+  for (const [i, key] of ['x', 'y', 'width', 'height'].entries()) assert.ok(Math.abs(bounds[key] - positions[1][i]) <= 2);
+  assert.deepEqual(
+    crop.body.legend.map((entry) => entry.target),
+    [focus]
+  );
+  assert.deepEqual(await snapshot(), before);
   const updated = await ok('studio_edit', {
     projectId,
     revision: selected.revision,

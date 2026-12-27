@@ -1,14 +1,14 @@
 /** Compare rounded element bounds and, on request, the widths of occupied lines of text. */
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { COMPARE_LAYOUT_ARGS, compareLayoutProblem, type LayoutTarget } from '@agent/layout-args';
-import { resolveLayoutTargets, targetRef } from '@agent/layout-targets';
+import { COMPARE_LAYOUT_ARGS, compareLayoutProblem } from '@agent/layout-args';
+import { resolveLayoutTargets } from '@agent/layout-targets';
 import { MAX_RESULT_CHARS } from '@agent/result';
 import { hasDarkPalette } from '@shared/color-scheme';
 import { previewPage } from '@shared/inspect-target';
 import { scopeForWidth } from '@shared/responsive-scopes';
 import type { ElementRef, ProjectState } from '@shared/types';
-import type { MarkedRow } from '../capture-area';
+import type { ListTarget } from '../capture-area';
 import { rowTarget } from './picture-target';
 import { originalPage, withPage } from './preview';
 import type { QueryContext } from './queries';
@@ -36,8 +36,8 @@ const measurement = z.object({
 type Boxes = Array<[number, number, number, number] | null>;
 type View = { width: number; documentWidth: number; documentHeight: number; targets: Boxes[]; text?: TextLines[] };
 
-type Target = ElementRef | MarkedRow;
-function resolve(state: ProjectState, pageId: string, refs: LayoutTarget[]): Target[] | string {
+type Target = ElementRef | ListTarget;
+function resolve(state: ProjectState, pageId: string, refs: z.infer<typeof COMPARE_LAYOUT_ARGS>['refs']): Target[] | string {
   const found = resolveLayoutTargets(
     state,
     pageId,
@@ -47,7 +47,7 @@ function resolve(state: ProjectState, pageId: string, refs: LayoutTarget[]): Tar
   const targets: Target[] = [...found.targets];
   for (const [i, ref] of refs.entries()) {
     if (ref.itemId === undefined || ref.partId !== undefined) continue;
-    const row = rowTarget(state, pageId, found.targets[i], ref.itemId);
+    const row = rowTarget(state, pageId, found.targets[i], ref.itemId, ref.field);
     if (typeof row === 'string') return 'Ref ' + (i + 1) + '. ' + row;
     targets[i] = row;
   }
@@ -104,8 +104,7 @@ function view({ width, documentWidth, documentHeight, targets, text }: View, bef
 async function read(state: ProjectState, input: z.infer<typeof COMPARE_LAYOUT_ARGS>, ctx: QueryContext) {
   const page = previewPage(state, input.pageId);
   if (!page) return 'Unknown page, entry or archive. Use a page ID, an entry ID or a public route.';
-  const { widths, compare } = input;
-  const refs = input.refs.map(targetRef);
+  const { widths, compare, refs } = input;
   const problem = compareLayoutProblem(input, !!ctx.proposalBase);
   if (problem) return problem;
   const base = compare && ctx.proposalBase;
@@ -167,7 +166,7 @@ export const layoutBoxes = {
   summary:
     'Measure boxes and text wrapping across breakpoints without images. Check card positions, phone stacking, hidden elements or what moved in a proposal.',
   detail:
-    'Give the same refs as inspect_layout. Each view lists boxes in DOM order. Use itemId to follow a row through a reorder. With compare saved, changedRefs lists changed boxes. With text, target a heading or paragraph. The first three matches can report occupied lines in one horizontal flow. textChanged compares line widths and the last line word count, separately from boxes. Null means incomplete. Use studio_look to check appearance and inspect_layout for CSS and spacing.',
+    'Give the same refs as inspect_layout. Each view lists boxes in DOM order. Use itemId to follow a row through a reorder. Add field instead of partId for one marked text field in that row. With compare saved, changedRefs lists changed boxes. With text, target a heading or paragraph. The first three matches can report occupied lines in one horizontal flow. textChanged compares line widths and the last line word count, separately from boxes. Null means incomplete. Use studio_look to check appearance and inspect_layout for CSS and spacing.',
   area: 'check',
   keywords: [
     'breakpoint',

@@ -44,9 +44,11 @@ export const PREVIEW_LAYOUT_ARGS = LAYOUT_ARGS.extend({
 /** Exact breakpoint checks reuse inspect_layout's elements on each snapshot. */
 export const COMPARE_LAYOUT_ARGS = z.strictObject({
   pageId: z.string().min(1).describe('Page or entry ID, or a public route.'),
-  refs: LAYOUT_ARGS.shape.refs
-    .unwrap()
-    .describe('One to ten distinct inspect_layout refs. Give itemId without partId for the bounds of all visible markers of that row.'),
+  refs: z
+    .array(LAYOUT_TARGET.extend({ field: z.string().min(1).optional() }))
+    .min(1)
+    .max(MAX_LAYOUT_TARGETS)
+    .describe('Distinct inspect_layout refs. Use itemId alone for a row, or add field to measure one marked text field in it.'),
   widths: z
     .array(z.number().int().min(240).max(2560))
     .min(1)
@@ -58,6 +60,8 @@ export const COMPARE_LAYOUT_ARGS = z.strictObject({
 });
 
 export function compareLayoutProblem({ widths, refs, compare }: z.infer<typeof COMPARE_LAYOUT_ARGS>, proposal: boolean) {
+  if (refs.some((ref) => ref.field !== undefined && (!ref.itemId || ref.partId !== undefined)))
+    return 'A text field needs an itemId and no partId.';
   if (new Set(widths).size !== widths.length || new Set(refs.map((ref) => JSON.stringify(ref))).size !== refs.length)
     return 'Give each ref and each width only once.';
   if (compare && !proposal) return 'Give a proposal to compare it with its starting revision.';

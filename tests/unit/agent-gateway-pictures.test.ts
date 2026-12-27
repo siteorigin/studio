@@ -663,6 +663,10 @@ it('crops a list item by its edit target when only its text carries the item ID'
     expect(annotated.body.legend).toEqual([{ number: 1, label: expect.any(String), target: row }]);
     expect(annotated.body.views).toMatchObject([390, 1280].map((width) => ({ width, picture: { numbers: [1] } })));
     expect((await look({ view, target: row, labels: false })).body.legend).toBeUndefined();
+    const specific = { ...row, field: 'title' };
+    const close = await look({ view, target: specific, padding: 30 });
+    expect(close.body.legend).toEqual([{ number: 1, label: expect.stringMatching(/title/i), target: specific }]);
+    expect(shoot.mock.calls.at(-1)?.[4]?.target).toEqual({ ...desc, list: 'items', bind: 'items.title#' + target.itemId });
   }
 });
 

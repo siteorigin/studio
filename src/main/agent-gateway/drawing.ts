@@ -9,7 +9,8 @@ import type { Box, Block } from '../capture-area';
 import type { Look } from './picture';
 import { localPictureItem, pictureOwner } from './picture-target';
 
-export type Legend = Array<{ number: number; label: string; target: LayoutTarget }>;
+type LegendTarget = LayoutTarget & { field?: string };
+export type Legend = Array<{ number: number; label: string; target: LegendTarget }>;
 
 /** Pictures and the accessibility tree address the very same placement, part or item. */
 export function renderedTarget(state: ProjectState, desc: InspectionDesc) {
@@ -48,7 +49,13 @@ function shape({ kind, box }: Block): string {
 
 /** Prefer a visible, styleable part to a second badge on the same row. Only turn a
  * text binding into a row address if the same crop would find that exact marker. */
-function labelTarget(state: ProjectState, pageId: string, block: Block) {
+function labelTarget(
+  state: ProjectState,
+  pageId: string,
+  block: Block,
+  field?: string
+): { target: LegendTarget; label: string } | undefined {
+  if (field && block.kind !== 'marker') return;
   const rendered = block.desc && renderedTarget(state, block.desc);
   if (!rendered || rendered.match) return;
   const { target } = rendered;
@@ -59,10 +66,15 @@ function labelTarget(state: ProjectState, pageId: string, block: Block) {
   const path = parseCodeText(block.desc.bind);
   if (!path?.itemId || target.partId) return;
   const item = localPictureItem(state, ref, path.itemId);
-  if (item?.def.kind !== 'code' || item.list !== path.prop || 'problem' in codeTextField(item.def.properties, path)) return;
+  if (item?.def.kind !== 'code' || item.list !== path.prop || (field && path.field !== field)) return;
+  const text = codeTextField(item.def.properties, path);
+  if ('problem' in text) return;
   const { ctx, node, items } = descOf(state, ref);
   if (ctx !== block.desc.ctx || node !== block.desc.node || items !== block.desc.items) return;
-  return { target: { ...target, itemId: path.itemId }, label: refLabel(state, ref) + ' item' };
+  return {
+    target: { ...target, itemId: path.itemId, ...(field ? { field } : {}) },
+    label: refLabel(state, ref) + ' ' + (field ? text.label : 'item')
+  };
 }
 
 /** One number for the same address in all widths and both revisions. Never guess a target for unmarked content. */
@@ -95,7 +107,7 @@ export function draw(
   const owner = focus?.itemId ? pictureOwner(pageId, focus) : undefined;
   const anchors = labels ? visible.filter((b) => b.desc).sort((a, b) => Number(a.kind === 'marker') - Number(b.kind === 'marker')) : [];
   for (const b of anchors) {
-    const found = labelTarget(state, pageId, b);
+    const found = labelTarget(state, pageId, b, focus?.field);
     if (!found) continue;
     const { target, label } = found;
     // Padding gives the agent context. Keep section labels and neighbouring items

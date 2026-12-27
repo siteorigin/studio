@@ -34,10 +34,12 @@ If you change something the agent is also changing, your version stays and the a
 
 ## Review the result {#review}
 
-Ask for a screenshot of the whole page, one section or a single item. A wireframe shows how text, images and controls fit together. If your agent can display numbered previews, you can refer to a number when several items look alike.
+Ask for a screenshot of the whole page, one section or a single item. On a menu or timetable, your agent can zoom in on a price or title when the component marks that text for editing. A wireframe shows how text, images and controls fit together. If your agent can display numbered previews, you can refer to a number when several items look alike.
 
 - “Show me just the second price card on a phone with a little space around it.”
 - “Show the same section as a wireframe at 767 and 768 pixels wide.”
+- “Does the new heading leave a word on its own on the last line? Compare it with the saved heading on a phone and a desktop.”
+- “Show me just the session title beside the 10 am slot, with enough space to see the time.”
 - “Measure the price cards on both sides of the phone breakpoint. Which cards moved? Check that the desktop positions stayed the same.”
 - “List the headings and links in reading order. Flag any buttons without an accessible name.”
 - “Open the phone menu and compare the links I can reach with Tab to the links in reading order.”

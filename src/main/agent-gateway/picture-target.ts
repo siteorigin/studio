@@ -4,7 +4,7 @@ import { codeTextField, codeTextValue } from '@shared/code-text';
 import { placementItems, repeatedPartList } from '@shared/item-styles';
 import { descOf, resolveRef } from '@shared/model';
 import type { ElementRef, ProjectState } from '@shared/types';
-import type { CaptureTarget, MarkedRow } from '../capture-area';
+import type { CaptureTarget, ListTarget } from '../capture-area';
 import type { Look } from './picture';
 
 /** An item ID alone must resolve in exactly one local list, including after a move. */
@@ -41,10 +41,10 @@ export function pictureTarget(state: ProjectState, pageId: string, target: Look[
   if (!resolved.ok) return resolved.message.replace('refs[0]', 'target');
   const placement = resolved.targets[0];
   if (!itemId || partId) return descOf(state, placement);
-  return rowTarget(state, pageId, placement, itemId);
+  return rowTarget(state, pageId, placement, itemId, target.field);
 }
 
-export function rowTarget(state: ProjectState, pageId: string, placement: ElementRef, itemId: string): MarkedRow | string {
+export function rowTarget(state: ProjectState, pageId: string, placement: ElementRef, itemId: string, field?: string): ListTarget | string {
   const { owner, nodeId } = placement;
   const desc = descOf(state, placement);
   // An edit_list target names a row even when its component exposes only
@@ -54,6 +54,14 @@ export function rowTarget(state: ProjectState, pageId: string, placement: Elemen
   const item = localPictureItem(state, placement, itemId);
   if (!item) return unavailable;
   const { def, list, prop } = item;
+  // A timetable can style every title together while still marking the words
+  // of each row. Only a real local text field may produce a marker.
+  if (field !== undefined) {
+    if (def.kind !== 'code') return 'For this component use a repeated partId and itemId, or just the itemId.';
+    const text = codeTextField(def.properties, { prop: list, field });
+    if ('problem' in text) return text.problem;
+    return { ...desc, list, bind: codeTextValue(list + '.' + field, itemId) };
+  }
   const parts = Object.keys(def.parts).filter((key) => repeatedPartList(def, key) === list);
   const found = resolveLayoutTargets(
     state,

@@ -131,7 +131,7 @@ export function captureGeometry({ target, view, area, from, height, padding = 0 
     // A menu or schedule may expose its rows only through text bindings. Keep the
     // marker separate from the painted shapes so it never counts as a layout change.
     const bind = Element.prototype.getAttribute.call(el, TEXT_ATTR);
-    if (!desc?.partItem && bind?.includes('#') && bind.length <= 2048) {
+    if ((!desc?.partItem || target?.bind === bind) && bind?.includes('#') && bind.length <= 2048) {
       const owner = partOwner(el);
       if (owner) blocks.push({ layer, kind: 'marker', box, desc: { ...descOf(owner), bind } });
       if (blocks.length >= MAX_BLOCKS) return finish(true);
