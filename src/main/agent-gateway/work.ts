@@ -168,6 +168,8 @@ export function refusedNow(p: Proposal, live: ProjectState, code: boolean): stri
 
 /** A copy of the project with an agent's changes on it, beside the project it was taken from. */
 export class Proposal {
+  /** Only the complete, clean impact shown for this version, for a shorter save receipt. */
+  reviewedImpact?: string;
   /** Exact text pairs from one verified revision batch. Never carry them over an extension. */
   reviewWords?: Array<{ pageId: string; from: string; to: string }>;
   readonly id = `p_${randomUUID().slice(0, 8)}`;
@@ -228,6 +230,7 @@ export class Proposal {
   extend(): Proposal {
     return Object.assign(new Proposal(this.session, this.opening, this.base, this.baseRevision, this.macros), this, {
       reviewWords: undefined,
+      reviewedImpact: undefined,
       version: this.version + 1
     });
   }

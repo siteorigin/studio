@@ -77,6 +77,8 @@ Discard this test using the same ID and the exact version returned with the prev
 { "proposal": "PROPOSAL_ID", "proposalVersion": 1, "action": "discard" }
 ```
 
+For an approved proposal, use `action: "apply"` with the version you reviewed. If you already have the full preview report, add `brief: true` to avoid receiving the same details twice. A short confirmation includes `asPreviewed: true`, the proposal and version, the project revisions and the Undo step. Keep the original report, including `notChecked`. Studio repeats the full impact when another change had to be merged, a warning appeared or a requested render was incomplete. Check the status in every reply.
+
 ## Tools on the connection
 
 | Tool                             | What it does                                                                            |

@@ -641,6 +641,131 @@ describe('shared content', () => {
   });
 });
 
+describe('a brief receipt for a reviewed proposal', () => {
+  const apply = (r: Rig, { proposal, proposalVersion }: Record<string, unknown>, brief?: boolean) =>
+    r.call('studio_finish', { proposal, proposalVersion, action: 'apply', ...(brief !== undefined ? { brief } : {}) });
+
+  it('confirms the exact applied version, preserves Undo and avoids repeating the reviewed impact', async () => {
+    const r = await rig();
+    const before = r.session.state;
+    const first = (await r.call('studio_edit', { mode: 'preview', changes: [setHeading(r, 'New Saturday classes')] })).body;
+    const next = (
+      await r.call('studio_edit', {
+        proposal: first.proposal,
+        proposalVersion: first.proposalVersion,
+        changes: [setHeading(r, 'Saturday pottery for beginners')]
+      })
+    ).body;
+    expect(next.status).toBe('proposed');
+    expect((await apply(r, first, true)).isError).toBe(true);
+    expect(r.session.state).toEqual(before);
+    const saved = (await apply(r, next, true)).body;
+    expect(saved).toMatchObject({
+      status: 'applied',
+      saved: true,
+      projectId: next.projectId,
+      proposal: next.proposal,
+      proposalVersion: next.proposalVersion,
+      asPreviewed: true,
+      label: next.label,
+      fromRevision: next.fromRevision,
+      revision: r.session.revision,
+      undo: { steps: 1, historyEntry: expect.any(String) }
+    });
+    for (const key of ['changes', 'affected', 'checked', 'notChecked']) {
+      expect(next).toHaveProperty(key);
+      expect(saved).not.toHaveProperty(key);
+    }
+    expect(heading(r)).toBe('Saturday pottery for beginners');
+    await r.session.undo();
+    expect(r.session.state).toEqual(before);
+  });
+
+  it('returns the usual report by default', async () => {
+    const r = await rig();
+    const draft = (await r.call('studio_edit', { mode: 'preview', changes: [setHeading(r, 'Summer workshops')] })).body;
+    const saved = (await apply(r, draft)).body;
+    expect(saved.status).toBe('applied');
+    expect(saved.asPreviewed).toBeUndefined();
+    for (const key of ['changes', 'affected', 'checked', 'notChecked']) expect(saved[key]).toEqual(draft[key]);
+  });
+
+  it('retains warnings and unverified checks, even when the proposal version matches', async () => {
+    const r = await rig();
+    const { home, node } = hero(r);
+    const draft = (
+      await r.call('studio_edit', {
+        mode: 'preview',
+        changes: [{ operation: 'node.remove', input: { owner: { kind: 'page', id: home.id }, nodeId: node.id } }]
+      })
+    ).body;
+    expect(draft.checked).toMatchObject({ newProblems: expect.arrayContaining([expect.objectContaining({ severity: 'warning' })]) });
+    const saved = (await apply(r, draft, true)).body;
+    expect(saved).toMatchObject({ status: 'applied', checked: draft.checked, notChecked: draft.notChecked, changes: draft.changes });
+    expect(saved.asPreviewed).toBeUndefined();
+  });
+
+  it('reports new warnings found while saving even if no other edit landed', async () => {
+    const r = await rig();
+    const before = r.session.state;
+    const draft = (await r.call('studio_edit', { mode: 'preview', changes: [setHeading(r, 'Open workshops')] })).body;
+    expect(draft.checked).toMatchObject({ newProblems: [] });
+    const message = 'A linked image is no longer available.';
+    const diagnostics = r.session.documentDiagnostics.bind(r.session);
+    vi.spyOn(r.session, 'documentDiagnostics').mockImplementation((state, pages) => {
+      const found = diagnostics(state, pages);
+      return state === before ? found : [...found, { severity: 'warning', code: 'IMAGE_UNAVAILABLE', message }];
+    });
+    const saved = (await apply(r, draft, true)).body;
+    expect(saved).toMatchObject({ status: 'applied', checked: { newProblems: [{ message }] }, affected: draft.affected });
+    expect(saved.merged).toBeUndefined();
+    expect(saved.asPreviewed).toBeUndefined();
+  });
+
+  it('replays the original short receipt on a keyed retry without applying another change', async () => {
+    const r = await rig();
+    const { proposal, proposalVersion } = (await r.call('studio_edit', { mode: 'preview', changes: [setHeading(r, 'Make a bowl')] })).body;
+    const request = { proposal, proposalVersion, action: 'apply', brief: true, key: 'approved-bowl-label' };
+    const saved = await r.call('studio_finish', request);
+    expect(saved.body).toMatchObject({ status: 'applied', asPreviewed: true, proposal, proposalVersion });
+    expect((await r.call('studio_finish', request)).body).toEqual({ ...saved.body, repeated: true });
+    expect((await r.call('studio_finish', { ...request, brief: false })).isError).toBe(true);
+    expect(r.session.revision).toBe(saved.body.revision);
+    await r.session.undo();
+    expect(heading(r)).not.toBe('Make a bowl');
+  });
+
+  it('returns the full impact after an incomplete render', async () => {
+    const r = await rig();
+    const draft = (await r.call('studio_edit', { mode: 'preview', changes: [setHeading(r, 'Summer workshops')], render: ['/'] })).body;
+    expect(draft.rendered).toMatchObject({ complete: false });
+    const saved = (await apply(r, draft, true)).body;
+    expect(saved).toMatchObject({ status: 'applied', checked: draft.checked, affected: draft.affected });
+    expect(saved.asPreviewed).toBeUndefined();
+  });
+
+  it('keeps the merge report and any conflicts in full', async () => {
+    const r = await rig();
+    const draft = (await r.call('studio_edit', { mode: 'preview', changes: [setHeading(r, 'Clay and glaze')] })).body;
+    const other = (await r.call('studio_edit', { mode: 'preview', changes: [setHeading(r, 'Clay and slip')] })).body;
+    await r.session.apply(
+      { operations: [{ type: 'page.create', pageId: 'pg_class', title: 'Saturday', route: '/saturday/' }] },
+      { label: 'Saturday', source: 'user' }
+    );
+    const saved = (await apply(r, draft, true)).body;
+    expect(saved).toMatchObject({ status: 'applied', merged: expect.any(String), affected: draft.affected, changes: draft.changes });
+    expect(saved.asPreviewed).toBeUndefined();
+    const stopped = await apply(r, other, true);
+    expect(stopped).toMatchObject({
+      isError: true,
+      body: { status: 'conflict', changed: false, conflicts: expect.any(Array), proposal: other.proposal }
+    });
+    expect(stopped.body.asPreviewed).toBeUndefined();
+    expect(heading(r)).toBe('Clay and glaze');
+    expect(r.session.state.pages.pg_class.route).toBe('/saturday/');
+  });
+});
+
 describe('somebody else edits meanwhile', () => {
   const byHand = async (r: Rig, operations: unknown[]) => {
     const done = await r.session.apply({ operations } as never, { label: 'By hand', source: 'user' });

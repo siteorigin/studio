@@ -1952,8 +1952,14 @@ try {
   assert.equal(gridShot.body.views[0].picture.bounds.width, 390);
   assert.equal((await call('studio_look', { ...photo, target: { ...label.target, itemId: 'missing' } })).isError, true);
   assert.deepEqual(await snapshot(), saved, 'the whole project is untouched');
-  const applied = await ok('studio_finish', { proposal, proposalVersion, action: 'apply' });
+  const applied = await ok('studio_finish', { proposal, proposalVersion, action: 'apply', brief: true });
   assert.equal(applied.body.status, 'applied');
+  assert.equal(applied.body.asPreviewed, true);
+  assert.equal(applied.body.proposal, proposal);
+  assert.equal(applied.body.proposalVersion, proposalVersion);
+  assert.equal(applied.body.saved, true);
+  assert.equal(applied.body.undo.steps, 1);
+  assert.equal(applied.body.affected, undefined);
   const after = await snapshot();
   assert.notDeepEqual(after.pages[pricing.id], saved.pages[pricing.id]);
   assert.deepEqual({ ...after.pages, [pricing.id]: saved.pages[pricing.id] }, saved.pages);

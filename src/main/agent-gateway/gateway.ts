@@ -1204,11 +1204,12 @@ export class Gateway {
         return refused(notesChanged, { changed: false });
       if (opening !== this.studio.opening() || ((checking || wording || fields) && session.revision !== at))
         return refused('The project changed during the check. Read studio_context again.', { changed: false });
+      // Wording changes only touch existing fields. Keep those stable
+      // locations on both receipts so warnings can be compared exactly.
+      const scope = impact.report(checking && !revising);
       const report = {
         ...(wording ? { revisions: wording.revisions } : {}),
-        // Wording changes only touch existing fields. Keep those stable
-        // locations on both receipts so warnings can be compared exactly.
-        ...impact.report(checking && !revising),
+        ...scope,
         ...(rendered ? { rendered } : {})
       };
       // Confirm every row before retaining a proposal. If this is an extension,
@@ -1239,6 +1240,14 @@ export class Gateway {
       const full = withChoices ? this.fit({ ...preview, review: withChoices }) : undefined;
       const body = full && !full.truncated ? full : this.fit(preview);
       if ((wording || fields) && body.truncated) return oversized();
+      if (
+        !body.truncated &&
+        !review &&
+        !scope.checked.newProblems.length &&
+        !scope.affected.morePages &&
+        (!rendered || (rendered.complete && !rendered.review))
+      )
+        p.reviewedImpact = JSON.stringify(scope);
       this.proposals.set(p.id, p);
       return { body };
     }
@@ -1311,12 +1320,13 @@ export class Gateway {
   }
 
   /** Put a proposal on the project as one step, or say what stands in its way. */
-  private async land(p: Proposal, signal: AbortSignal): Promise<Reply> {
+  private async land(p: Proposal, signal: AbortSignal, brief = false): Promise<Reply> {
     if (p.opening !== this.studio.opening()) return refused('The project this proposal was made in is no longer open.');
     // An author can reopen the project as a save completes. The receipt
     // belongs to the opening that performed the save.
     const projectId = this.projectId;
     let report: Record<string, unknown> = {};
+    let asPreviewed = false;
     const r = await p.session.landProposal(p.base, p.state, p.label, {
       agentName: this.client,
       replay: async (live) => p.replay(live, await this.studio.developerMode(), signal),
@@ -1329,6 +1339,10 @@ export class Gateway {
         const beyond = impact.beyond(p.onlyPages);
         if (beyond) return beyond;
         report = impact.report();
+        // Compare what the client saw with the final report inside the
+        // session queue. A different revision always gets a fresh receipt.
+        asPreviewed =
+          brief && p.session.revision === p.baseRevision && p.reviewedImpact !== undefined && p.reviewedImpact === JSON.stringify(report);
         return null;
       },
       stillWanted: () => !signal.aborted && this.studio.opening() === p.opening,
@@ -1363,7 +1377,7 @@ export class Gateway {
         projectId,
         label: p.label,
         saved: true,
-        ...report,
+        ...(asPreviewed && !r.merged ? { proposal: p.id, proposalVersion: p.version, asPreviewed: true } : report),
         revision: r.revision,
         fromRevision: p.baseRevision,
         ...(r.merged ? { merged: 'Other work saved since then was kept.' } : {}),
@@ -1435,7 +1449,7 @@ export class Gateway {
   }
 
   private async finish(
-    { proposal, proposalVersion, action, label }: z.infer<typeof SURFACE.studio_finish.schema>,
+    { proposal, proposalVersion, action, label, brief }: z.infer<typeof SURFACE.studio_finish.schema>,
     signal: AbortSignal
   ): Promise<Reply> {
     const p = this.proposal(proposal, proposalVersion);
@@ -1444,7 +1458,7 @@ export class Gateway {
       return { body: { status: 'discarded', projectId: this.projectId, proposal, saved: false, revision: p.session.revision } };
     }
     if (label) p.label = label;
-    const landed = await this.land(p, signal);
+    const landed = await this.land(p, signal, brief);
     if (landed.isError) return { ...landed, body: { ...landed.body, proposal } };
     this.proposals.delete(p.id);
     return {
