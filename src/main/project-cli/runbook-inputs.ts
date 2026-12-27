@@ -230,6 +230,9 @@ type DirectPlan = {
 };
 
 async function lookupPage(ctx: z.infer<typeof project>, selector: string, read: Read) {
+  // Match either spelling of a complete path without converting partial
+  // titles, IDs or malformed paths into a different valid address.
+  if (selector.startsWith('/') && !selector.endsWith('/')) selector += '/';
   const exact = (p: z.infer<typeof pageRef>) => p.id === selector || p.route === selector;
   let matches = ctx.pages.filter(exact);
   if (!matches.length && ctx.morePages) {

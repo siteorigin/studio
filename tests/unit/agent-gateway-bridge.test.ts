@@ -2081,7 +2081,9 @@ describe('preparing guidance on the open project', () => {
         })
       ).body;
     };
-    for (const page of ['/rooms/', 'pg_venue40']) {
+    // A final slash is optional. A segment prefix, title or nearby ID
+    // must never bind to any of the forty descendants.
+    for (const page of ['/rooms/', '/rooms', 'pg_venue40']) {
       const scoped = await ask(page);
       expect(scoped).toMatchObject({ status: 'refused', message: expect.stringContaining('onlyPages'), changed: false });
       const result = await ask(page, true);
@@ -2092,7 +2094,7 @@ describe('preparing guidance on the open project', () => {
         preview: { changes: [{ operation: 'page.update', input: { pageId: 'pg_venue40', title: 'Guest rooms' } }] }
       });
     }
-    for (const page of ['/rooms', 'Venue 40', 'pg_venue400']) {
+    for (const page of ['/room', '/rooms/4s', '/rooms//', 'Venue 40', 'pg_venue400']) {
       const missing = await ask(page);
       expect(missing).toMatchObject({ status: 'unavailable' });
       expect(missing).not.toHaveProperty('preview');
@@ -2121,8 +2123,9 @@ describe('preparing guidance on the open project', () => {
         ]
       }
     });
-    expect(fetch).toHaveBeenCalledTimes(8);
-    for (const [, call] of fetch.mock.calls.slice(0, 7)) expect(JSON.parse(String(call.body))).toEqual({ task: rename.goal, local: false });
+    expect(fetch).toHaveBeenCalledTimes(12);
+    for (const [, call] of fetch.mock.calls.slice(0, 11))
+      expect(JSON.parse(String(call.body))).toEqual({ task: rename.goal, local: false });
     expect(JSON.parse(String(fetch.mock.calls.at(-1)![1].body))).toEqual({ task: tasks, list: true, local: false });
     expect((await a.call('studio_context')).body.proposals).toEqual([]);
     expect(r.session.state).toEqual(before);
@@ -2533,9 +2536,10 @@ describe('preparing guidance on the open project', () => {
       });
     }
     expect((await ask('/', node)).body.status).toBe('unavailable');
-    expect((await ask('/course', node)).body.status).toBe('unavailable');
+    expect((await ask('/course', node)).body).toMatchObject({ status: 'ready', preview: { onlyPages: [page.id] } });
+    expect((await ask('/cours', node)).body.status).toBe('unavailable');
     expect((await ask('/course/', before.pages[page.id].rootIds[0])).body.status).toBe('unavailable');
-    expect(fetch).toHaveBeenCalledTimes(5);
+    expect(fetch).toHaveBeenCalledTimes(6);
     expect(r.session.state).toBe(before);
   });
 
