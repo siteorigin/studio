@@ -1296,6 +1296,17 @@ describe('preparing guidance on the open project', () => {
       proposalVersion,
       steps: [{ ...boxes, proposal, input: { ...boxes.input, pageId: home.id, refs } }]
     });
+    const journey = { ...boxes, operation: 'check_journey', input: { ...view, steps: '$steps', controls: '$controls' } };
+    const steps = [{ name: 'Contact us', openDisclosure: 'Menu', to: '/contact/' }];
+    const controls = [{ name: 'Email', role: 'textbox', required: true }, 'Enquire'];
+    expect(await check([journey], { proposal, steps, controls })).toMatchObject({
+      status: 'ready',
+      proposal,
+      proposalVersion,
+      steps: [{ ...journey, proposal, input: { ...view, pageId: home.id, steps, controls } }]
+    });
+    for (const invalid of [{ steps: [] }, { steps: Array(5).fill(steps[0]) }, { controls: [''] }, { steps: [{ name: 'Go', click: true }] }])
+      expect(await check([journey], { proposal, steps, controls, ...invalid })).toMatchObject({ status: 'unavailable' });
     const responsive = { ...boxes, operation: 'check_responsive', input: { pageId: '$page', compare: 'saved' } };
     expect(await check([responsive])).toMatchObject({
       status: 'ready',

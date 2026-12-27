@@ -35,6 +35,8 @@ export interface OutlineRequest {
   group?: OutlineGroup;
   order?: 'reading' | 'tab';
   compareReading?: boolean;
+  /** Resolve only the specified native link in the Tab order. */
+  journeyLink?: { name: string; occurrence?: number };
   /** For internal comparisons only. Keep full names until after matching and skip geometry. */
   orderOnly?: boolean;
   openDisclosure?: DisclosurePreview;
@@ -134,6 +136,41 @@ function destination(raw: unknown, pageUrl: string) {
   }
 }
 
+// Check just the requested link, by the same DOM identity that received
+// Tab. An ARIA role or a destination string alone does not make a native
+// anchor. Do not follow the URL or expose its parameters or credentials.
+async function journeyRoute(page: CdpPage, node: AXNode, url: string) {
+  const { backendDOMNodeId: backendNodeId } = node;
+  if (!backendNodeId) return;
+  const actual = node.properties?.find((p) => p.name === 'url')?.value.value;
+  if (typeof actual !== 'string') return;
+  try {
+    const { node: element } = (await page.send('DOM.describeNode', { backendNodeId })) as {
+      node: { localName: string; attributes?: string[] };
+    };
+    if (element.localName !== 'a') return;
+    const attrs = new Map<string, string>();
+    const pairs = element.attributes ?? [];
+    for (let i = 0; i < pairs.length; i += 2) attrs.set(pairs[i], pairs[i + 1]);
+    const href = attrs.get('href');
+    if (
+      !href?.startsWith('/') ||
+      href.startsWith('//') ||
+      /[?#\\]/.test(href) ||
+      attrs.has('download') ||
+      attrs.has('ping') ||
+      (attrs.get('target') && attrs.get('target')?.toLowerCase() !== '_self')
+    )
+      return;
+    const link = new URL(href, url);
+    if (link.origin !== new URL(url).origin || link.href !== new URL(actual, url).href) return;
+    const route = decodeURI(link.pathname);
+    if (route.length <= 512) return route;
+  } catch {
+    // A disappearing anchor or malformed address cannot verify a step.
+  }
+}
+
 async function readingOrder(page: CdpPage) {
   const { nodes } = (await page.send('Accessibility.getFullAXTree')) as { nodes: AXNode[] };
   const root = nodes.find((n) => n.role?.value === 'RootWebArea');
@@ -167,6 +204,10 @@ export function shortOutlineName(name: string) {
 
 function outlineName(node: AXNode) {
   return shortOutlineName(node.name?.value?.trim() ?? '');
+}
+
+export function isOutlineControl(role: string) {
+  return role === 'disclosure' || byRole.get(role) === 'controls';
 }
 
 function controlName(node: AXNode) {
@@ -332,6 +373,18 @@ export async function readOutline(
         const level = property('level');
         const expanded = property('expanded');
         const to = role === 'link' ? destination(property('url'), url) : undefined;
+        const wanted = request.journeyLink;
+        const original = wanted && node.backendDOMNodeId ? controls.get(node.backendDOMNodeId) : undefined;
+        const route =
+          wanted &&
+          nodes !== reading &&
+          role === 'link' &&
+          property('disabled') !== true &&
+          original?.name === wanted.name &&
+          controlName(node) === wanted.name &&
+          (wanted.occurrence ? original.occurrence === wanted.occurrence : seen.get(wanted.name) === 1)
+            ? await journeyRoute(page, node, url)
+            : undefined;
         return {
           role: role === disclosure ? 'disclosure' : role,
           name: request.orderOnly ? (node.name?.value?.trim() ?? '') : outlineName(node),
@@ -341,6 +394,7 @@ export async function readOutline(
           ...(property('disabled') === true ? { disabled: true } : {}),
           ...(property('required') === true ? { required: true } : {}),
           ...(to ? { destination: to } : {}),
+          ...(route ? { journeyRoute: route } : {}),
           ...(request.orderOnly ? {} : await locate(page, node.backendDOMNodeId, width, height, request.group === 'images'))
         };
       })

@@ -18,6 +18,7 @@ import { normalizeRoute, validateRoute } from '@shared/routes';
 import { textRevisions } from '../agent-gateway/text-revision-args';
 import type { Reply } from '../agent-gateway/gateway';
 import { OUTLINE_ARGS, outlineProblem } from '../agent-gateway/outline-args';
+import { JOURNEY_ARGS } from '../agent-gateway/journey-args';
 import { RESPONSIVE_ARGS } from '../agent-gateway/responsive-args';
 import { lookProblem, SURFACE } from '../agent-gateway/surface';
 import { prepareBatch } from './runbook-batch';
@@ -41,6 +42,7 @@ const step = z.union([
       'inspect_component',
       'read_component',
       'read_source',
+      'check_journey',
       'check_responsive'
     ]),
     proposal: z.literal('$proposal'),
@@ -462,6 +464,8 @@ export async function bindGuide(
         const problem = sourceReadProblem(args.data);
         if (problem) return unavailable('Check read_source. ' + problem);
       }
+      if (step.operation === 'check_journey' && !JOURNEY_ARGS.safeParse(step.input).success)
+        return unavailable('Check the check_journey inputs and supplied values for this step.');
       if (step.operation === 'inspect_outline') {
         const args = OUTLINE_ARGS.safeParse(step.input);
         if (!args.success) return unavailable('Check the inspect_outline inputs and supplied values for this step.');

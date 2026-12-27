@@ -1122,6 +1122,45 @@ try {
   assert.equal(openedByTab.before.order, 'tab');
   assert.ok(openedByTab.changes.some((item) => item.op === 'added' && item.name === added.name));
   assert.equal((await controls()).find((item) => item.name === menu.name)?.expanded, false);
+  step('verify a return journey through the phone menu without navigating the editor');
+  {
+    const about = context.pages.find((page) => page.route === '/about/');
+    const there = reachable.items.find((item) => item.destination === about.route);
+    assert.ok(there, JSON.stringify(reachable));
+    const choices = (
+      await ok('studio_read', {
+        operation: 'inspect_outline',
+        input: { ...openedLinks, pageId: about.id, order: 'tab' }
+      })
+    ).body;
+    const back = choices.items.find((item) => item.destination === home.route && item.name === 'Home');
+    assert.ok(back, JSON.stringify(choices));
+    const throughMenu = ({ name, occurrence }, to) => ({ name, occurrence, openDisclosure: menu.name, to });
+    const trace = async (steps) =>
+      (
+        await ok('studio_read', {
+          operation: 'check_journey',
+          input: { pageId: home.id, viewport: 390, steps, heading: before.props.heading }
+        })
+      ).body;
+    const complete = await trace([throughMenu(there, about.id), throughMenu(back, home.route)]);
+    assert.equal(complete.status, 'verified', JSON.stringify(complete));
+    assert.deepEqual(
+      complete.steps.map((s) => s.to),
+      [about.route, home.route]
+    );
+    assert.ok(complete.steps.every((s) => s.disclosureTab > 0 && s.tab > s.disclosureTab));
+    assert.equal(complete.arrival.heading, before.props.heading);
+    assert.ok(complete.notChecked.includes('form submission'));
+    const wrongTurn = await trace([throughMenu(there, home.id)]);
+    assert.equal(wrongTurn.status, 'blocked');
+    assert.equal(wrongTurn.reason, 'destination');
+    assert.equal(wrongTurn.to, about.route);
+    const after = (await ok('studio_context')).body;
+    assert.deepEqual(after.editor.selected, selection.editor.selected);
+    assert.equal(after.revision, selection.revision);
+    assert.equal((await controls()).find((item) => item.name === menu.name)?.expanded, false);
+  }
   step('preview control styles in a disposable page without operating the phone menu');
   for (const state of ['hover', 'focus-visible']) {
     const control = { name: menu.name, state };

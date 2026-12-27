@@ -107,13 +107,28 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   ],
   [/\b(?:check|verify|test|inspect) (?:the |my |our )?(?:live|deployed|public) (?:website|site)\b/g, ' check live deployment '],
   [/\b(?:create|start|build|make) (?:(?:me|us) )?(?:an? |the )?(?:brand )?new (?:[a-z]+ )?(?:website|site)\b/g, ' create website project '],
+  // A page name can also be the name of a starter. Keep questions about
+  // the sections on that page separate from requests to build one.
+  [
+    /\b(?:which|what|list|show|get|read)(?: me)? (?:(?:the|its|all) ){0,2}(?:sections|blocks)\b(?= (?:are (?:on|in)|does|do|from|of|on|in) (?:[a-z'-]+ ){0,4}(?:page|homepage)\b)/g,
+    ' read page sections structure '
+  ],
+  [/\b(?:page (?:contents|structure(?:d)?)|(?:contents|structure) of (?:[a-z'-]+ ){0,4}page)\b/g, ' read page sections structure '],
+  // Path searches describe an arrival, not a link's text or visual style.
+  [/\b(?:leads?|links?|go(?:es)?|takes?) to (?:the |a )?(?:right|correct|expected|wrong)\b/g, ' link destination journey '],
+  [/\bwhere (?:does )?(?:the |this |my )?link (?:go(?:es)?|leads?)\b/g, ' link destination journey '],
+  [
+    /\b(?:visitors?|users?|customers?) (?:get to|reach)\b|\bkeyboard navigation from\b|\bcan (?:i|we) get to\b(?=.{0,52}\b(?:forms?|pages?|checkout)\b)/g,
+    ' visitor journey reach '
+  ],
+  [/\b(?:follow(?:ing)? (?:[a-z'-]+ ){0,3}links|link (?:chain|(?:actually )?points? (?:at|to)))\b/g, ' link journey destination '],
   // Listing objects is different from asking for a picture or a list edit.
   [
     /\b(?:list|enumerate|show|get)(?: me)? (?:(?:(?:all|my|our|the|available|current) ){0,3}pages|every page)\b(?=\s*(?:[?!.]|$|(?:on|in|of|including)\b))/g,
     ' page inventory '
   ],
   [/\b(?:which|what) pages (?:do (?:we|i) have|are (?:there|available))\b/g, ' page inventory '],
-  [/\bpages (?:still )?use\b/g, ' page references '],
+  [/\bpages (?:(?:still |are )?(?:use|using)|contain (?:this|the) (?:shared )?(?=section|block|component))\b/g, ' page references '],
   [/\bmake (?:this|the|that) page (?:an? )?(?=draft\b|password[- ]protected\b)/g, ' change page settings '],
   [
     /\b(?:put|move) (?:the )?(?:first|second|third|fourth|fifth|last|\d+(?:st|nd|rd|th)?) (?=(?:plan|tier|card|item|link|feature)\b)/g,
@@ -244,10 +259,10 @@ export class Discovery {
     // A replacement title or path can itself name a different operation. Prefer
     // the intent around it, retaining whole quoted searches and exact IDs.
     const intent = query
-      .replace(/\bpages (?:still )?(?:contain|mention|say)\s+(?=["“])/giu, 'pages mention text ')
+      .replace(/\bpages (?:still )?(?:contain|mention|say)\s+(?=["“'‘])/giu, 'pages mention text ')
       .replace(/\bcopy of\s+(?=\/)/giu, 'duplicate page ')
       .replace(/\bin (?:“[^”]+”|"[^"]+"),?\s+(?:rename|retitle)\s+(?=["“])/giu, 'retitle article ')
-      .replace(/“[^”]*”|"[^"]*"|(?:^|\s)\/(?:[\p{L}\d_-]+\/)+/gu, ' ')
+      .replace(/“[^”]*”|"[^"]*"|(?:^|\s)(?:'.*?'|‘.*?’)(?=$|[\s.,!?:;])|(?:^|\s)\/(?:[\p{L}\d_-]+\/)+/gu, ' ')
       .replace(/\s+/gu, ' ');
     // “Make this button red” styles an existing target. Quoted names and paths have already been removed.
     const color = /\b(?:make|change|turn|paint|set)\b.{0,80}\s(#[\da-f]{3,8}|[a-z]+)[.!?\s]*$/i.exec(intent)?.[1];

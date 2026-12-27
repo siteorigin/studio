@@ -30,6 +30,7 @@ import { localAdvice } from './local-assistant';
 import { batchSchema, inspectCopyBatch } from './copy-drafts';
 import { choicesSchema } from './copy-review';
 import { generatedCss } from './generated-css';
+import { journey } from './journey';
 import { outline } from './outline';
 import { layoutBoxes } from './layout-boxes';
 
@@ -357,6 +358,7 @@ export const QUERIES = [
   copyChoices,
   query(generatedCss),
   query(outline),
+  query(journey),
   query(layoutBoxes),
   responsive
 ];
