@@ -36,6 +36,36 @@ export const LAYOUT_ARGS = z.object({
     .describe('Palette for contrast checks. Defaults to the preview’s. The result names the scheme measured.')
 });
 
+/** Isolated checks choose their own viewport sizes. Exactly one subject is required. */
+export const INSPECT_COMPONENT_ARGS = z.object({
+  definitionId: z.string().min(1).optional().describe('A component of the project.'),
+  componentId: z.string().min(1).optional().describe('Or a theme catalog component, whether or not the project has it yet.'),
+  owner: LAYOUT_TARGET.shape.owner
+    .extend({ id: z.string().min(1) })
+    .strict()
+    .optional()
+    .describe('Or, with nodeId, a placement: its own content and variant choices are the starting point.'),
+  nodeId: z.string().min(1).optional(),
+  offset: z.number().int().min(0).optional().describe('Continue a sweep: the offset a previous call returned in next.'),
+  scheme: LAYOUT_ARGS.shape.scheme
+});
+
+export type ComponentInspectionArgs = z.infer<typeof INSPECT_COMPONENT_ARGS>;
+export function componentInspectionTarget({
+  definitionId,
+  componentId,
+  owner,
+  nodeId
+}: ComponentInspectionArgs):
+  { definitionId: string } | { componentId: string } | Pick<LayoutTarget, 'owner' | 'nodeId'> | { error: string } {
+  const named = [definitionId !== undefined, componentId !== undefined, owner !== undefined || nodeId !== undefined].filter(Boolean).length;
+  if (named !== 1) return { error: 'Name one component: definitionId, componentId, or a placement (owner and nodeId).' };
+  if (definitionId !== undefined) return { definitionId };
+  if (componentId !== undefined) return { componentId };
+  if (!owner || !nodeId) return { error: 'A placement needs both owner and nodeId.' };
+  return { owner, nodeId };
+}
+
 /** A host that can mount an isolated snapshot can inspect drafts by ID and compare exact widths across a breakpoint.
  * The chat model's own schema stays at the four editor presets. */
 export const PREVIEW_LAYOUT_ARGS = LAYOUT_ARGS.extend({

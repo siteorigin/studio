@@ -56,7 +56,7 @@ import { UPDATE_BRIEF_ARGS } from './brief-tools';
 import { UPDATE_TASKS_ARGS } from './task-tools';
 import { READ_AUTHORS_ARGS, UPDATE_AUTHORS_ARGS } from './author-tools';
 import { NOTE_TOOL_ARGS } from './note-tools';
-import { LAYOUT_ARGS } from './layout-args';
+import { INSPECT_COMPONENT_ARGS, LAYOUT_ARGS } from './layout-args';
 import { READ_SOURCE_ARGS } from './source-args';
 import { MAX_REVIEW_WIDTH, MIN_REVIEW_WIDTH } from '@shared/review-edition';
 import { DEFAULT_FILE_PAGE, MAX_FILE_PAGE } from './attached-files';
@@ -269,17 +269,7 @@ export const TOOL_ARGS = {
       .describe('With properties: renamed ones; placements keep their values.')
   }),
   inspect_layout: LAYOUT_ARGS,
-  inspect_component: z.object({
-    definitionId: z.string().optional().describe('A component of the project.'),
-    componentId: z.string().optional().describe('Or a theme catalog component, whether or not the project has it yet.'),
-    owner: owner.optional().describe('Or, with nodeId, a placement: its own content and variant choices are the starting point.'),
-    nodeId: z.string().optional(),
-    offset: z.number().int().min(0).optional().describe('Continue a sweep: the offset a previous call returned in next.'),
-    scheme: z
-      .enum(['light', 'dark'])
-      .optional()
-      .describe('Palette for contrast checks. Defaults to the preview’s. The result names the scheme measured.')
-  }),
+  inspect_component: INSPECT_COMPONENT_ARGS,
   validate_project: VALIDATE_ARGS,
   audit_seo: AUDIT_SEO_ARGS,
   audit_performance: AUDIT_PERFORMANCE_ARGS,

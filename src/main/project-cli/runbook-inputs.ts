@@ -5,7 +5,13 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { COMPARE_LAYOUT_ARGS, compareLayoutProblem, PREVIEW_LAYOUT_ARGS } from '@agent/layout-args';
+import {
+  COMPARE_LAYOUT_ARGS,
+  compareLayoutProblem,
+  INSPECT_COMPONENT_ARGS,
+  componentInspectionTarget,
+  PREVIEW_LAYOUT_ARGS
+} from '@agent/layout-args';
 import { READ_SOURCE_ARGS, sourceReadProblem } from '@agent/source-args';
 import { normalizeRoute, validateRoute } from '@shared/routes';
 import type { Reply } from '../agent-gateway/gateway';
@@ -24,7 +30,7 @@ const step = z.union([
   }),
   z.strictObject({
     tool: z.literal('studio_read'),
-    operation: z.enum(['inspect_outline', 'inspect_layout', 'compare_layout', 'read_source']),
+    operation: z.enum(['inspect_outline', 'inspect_layout', 'compare_layout', 'inspect_component', 'read_source']),
     proposal: z.literal('$proposal'),
     input
   }),
@@ -353,6 +359,12 @@ export async function prepareGuide(
       if (!proposal || id !== values.proposal) return unavailable('Choose an open proposal from studio_context as values.proposal.');
     }
     if (step.tool === 'studio_read') {
+      if (step.operation === 'inspect_component') {
+        const args = INSPECT_COMPONENT_ARGS.strict().safeParse(step.input);
+        if (!args.success) return unavailable('Check the inspect_component inputs and supplied values for this step.');
+        const target = componentInspectionTarget(args.data);
+        if ('error' in target) return unavailable('Check inspect_component. ' + target.error);
+      }
       if (step.operation === 'read_source') {
         const args = READ_SOURCE_ARGS.strict().safeParse(step.input);
         if (!args.success) return unavailable('Check the read_source inputs and supplied values for this step.');

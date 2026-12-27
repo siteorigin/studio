@@ -20,6 +20,7 @@ import { defaultProps } from '@engine/install';
 import { declaredState } from '@engine/schema';
 import { enclosingRepeatProp, findParent, getTree } from '@engine/tree';
 import { tableSamples, type TableFixture } from '@engine/table-fixtures';
+import { componentInspectionTarget, type ComponentInspectionArgs } from './layout-args';
 
 /** The widths a component is measured at, as inspect_layout names them. */
 export const INSPECT_WIDTHS = { phone: 390, desktop: 1280 } as const;
@@ -72,13 +73,6 @@ const own = <T>(o: Record<string, T> | undefined, k: string): T | undefined => (
 const clone = <T>(v: T): T => structuredClone(v);
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
-export interface InspectArgs {
-  definitionId?: string;
-  componentId?: string;
-  owner?: OwnerRef;
-  nodeId?: string;
-}
-
 /** The component to measure, how the preview is asked for it, and the content every case starts from. */
 export interface InspectTarget {
   def: ComponentDefinition;
@@ -101,17 +95,15 @@ const codeNote = (def: ComponentDefinition) =>
     : [];
 
 /** The component named by exactly one of a definition ID, a theme component ID, or a placement (owner and nodeId). */
-export function resolveInspectTarget(state: ProjectState, a: InspectArgs): InspectTarget | { error: string } {
-  const named = [a.definitionId !== undefined, a.componentId !== undefined, a.owner !== undefined || a.nodeId !== undefined].filter(
-    Boolean
-  ).length;
-  if (named !== 1) return { error: 'Name one component: definitionId, componentId, or a placement (owner and nodeId).' };
-  if (a.definitionId !== undefined) {
+export function resolveInspectTarget(state: ProjectState, args: ComponentInspectionArgs): InspectTarget | { error: string } {
+  const a = componentInspectionTarget(args);
+  if ('error' in a) return a;
+  if ('definitionId' in a) {
     const def = own(state.components, a.definitionId);
     if (!def) return { error: `The project has no component "${a.definitionId}". read_project with sections ["components"] lists them.` };
     return { def, select: { definitionId: def.id }, values: defaultProps(def), variants: {}, notes: codeNote(def) };
   }
-  if (a.componentId !== undefined) {
+  if ('componentId' in a) {
     const source = catalogueComponent(state, a.componentId);
     if (!source) return { error: `The theme has no component "${a.componentId}". search_components finds them.` };
     // The project's copy, with any changes made to it, when it has one.
@@ -125,7 +117,6 @@ export function resolveInspectTarget(state: ProjectState, a: InspectArgs): Inspe
       notes: codeNote(def)
     };
   }
-  if (!a.owner || !a.nodeId) return { error: 'A placement needs both owner and nodeId.' };
   let node: GraphNode | undefined;
   try {
     node = own(getTree(state, a.owner).nodes, a.nodeId);

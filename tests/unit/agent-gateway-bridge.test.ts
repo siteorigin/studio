@@ -574,6 +574,85 @@ describe('preparing guidance on the open project', () => {
     for (const [, init] of fetch.mock.calls) expect(JSON.parse(String(init.body))).toEqual({ task: goal, local: false });
   });
 
+  it('checks local component and placement inputs without measuring or sending the design away', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const goal = 'Stress test an unplaced component in the proposal';
+    const before = r.session.state;
+    const change = { operation: 'component.create', input: { name: 'School concert hours' } };
+    const { proposal, proposalVersion, results } = (
+      await a.call('studio_edit', {
+        projectId: context.projectId,
+        revision: context.revision,
+        mode: 'preview',
+        changes: [change]
+      })
+    ).body;
+    const definition = (results as { results: { definitionId: string }[] }[])[0].results[0].definitionId;
+    const inspect = vi.spyOn(r.studio, 'inspectComponent');
+    const step = { tool: 'studio_read', operation: 'inspect_component', proposal: '$proposal', input: { definitionId: '$definition' } };
+    const compare = [{ ...step, proposal: undefined }, step];
+    const branch = async (steps: unknown[], values: object) => {
+      fetch.mockResolvedValueOnce(Response.json({ status: 'guide', goal, verify: 'Check the findings.', steps }));
+      return (await a.call('studio_runbook', { task: goal, local: true, prepare: { ...context, values } })).body;
+    };
+    const values = { proposal, definition };
+    expect(await branch([step], { proposal })).toMatchObject({ status: 'needs_input', fields: ['definition'] });
+    expect(await branch([step], values)).toMatchObject({
+      status: 'ready',
+      proposal,
+      proposalVersion,
+      helper: { mode: 'direct' },
+      steps: [{ ...step, proposal, input: { definitionId: definition } }]
+    });
+    const saved = 'foundation.hero.split';
+    expect(await branch(compare, { ...values, definition: saved })).toMatchObject({
+      status: 'ready',
+      proposal,
+      proposalVersion,
+      steps: [
+        { operation: step.operation, input: { definitionId: saved } },
+        { operation: step.operation, input: { definitionId: saved }, proposal }
+      ]
+    });
+    const home = before.site.homePageId;
+    const node = Object.values(before.pages[home].nodes).find((n) => n.kind === 'instance')!.id;
+    const placement = { owner: '$owner', nodeId: '$node', offset: '$offset', scheme: 'light' };
+    expect(await branch([{ ...step, input: placement }], { proposal, node, offset: 8 })).toMatchObject({
+      status: 'ready',
+      proposal,
+      proposalVersion,
+      steps: [
+        { operation: step.operation, proposal, input: { owner: { kind: 'page', id: home }, nodeId: node, offset: 8, scheme: 'light' } }
+      ]
+    });
+    for (const input of [
+      {},
+      { ...step.input, componentId: 'hero.split' },
+      { nodeId: '$node' },
+      { owner: '$owner' },
+      { ...step.input, definitionId: '' },
+      { ...step.input, offset: -1 },
+      { ...step.input, scheme: 'auto' },
+      { ...placement, owner: { kind: 'page', id: '$page', partId: 'title' } },
+      { ...step.input, viewport: 390 }
+    ])
+      for (const proposed of [false, true]) {
+        const request = { ...step, input, proposal: proposed ? '$proposal' : undefined };
+        const data = { node, offset: 8, definition, ...(proposed ? { proposal } : {}) };
+        expect(await branch([request], data), JSON.stringify(input)).toMatchObject({
+          status: 'unavailable',
+          message: expect.stringContaining('inspect_component')
+        });
+      }
+    expect(await branch([{ ...step, proposal }], values)).toMatchObject({ status: 'unavailable' });
+    expect(await branch([step, { tool: 'studio_edit', ...change }], values)).toMatchObject({ status: 'unavailable' });
+    await a.call('studio_finish', { proposal, proposalVersion, action: 'discard' });
+    expect(await branch([step], values)).toMatchObject({ status: 'unavailable' });
+    expect(inspect).not.toHaveBeenCalled();
+    expect(r.session.state).toEqual(before);
+    for (const [, init] of fetch.mock.calls) expect(JSON.parse(String(init.body))).toEqual({ task: goal, local: false });
+  });
+
   it('prepares outline and layout comparisons only for an open proposal named locally', async () => {
     const { r, a, fetch, context } = await prepare();
     const before = r.session.state;
