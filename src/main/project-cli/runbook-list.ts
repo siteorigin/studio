@@ -17,6 +17,14 @@ type Guide = z.infer<typeof guide>;
 type Change = { operation: string; input: Record<string, unknown> };
 const refuse = (message: string): Reply => ({ body: { status: 'unavailable', message } });
 const name = z.string().regex(/^[a-zA-Z][\w.]{0,79}$/);
+const itemChoices = z.object({
+  items: z
+    .array(z.object({ id: z.string(), index: z.number().int().nonnegative(), label: z.string().optional() }))
+    .min(1)
+    .max(8),
+  moreItems: z.number().int().positive().optional(),
+  hints: z.object({ item: z.string() })
+});
 const choices = z.object({
   sections: z
     .array(z.object({ node: z.string(), heading: z.string().optional() }))
@@ -26,7 +34,7 @@ const choices = z.object({
   hints: z.object({ node: z.string() })
 });
 type Missing = { row: number; goal: string; fields: string[]; hints?: Record<string, string> } & Partial<
-  Pick<z.infer<typeof choices>, 'sections' | 'moreSections'>
+  Pick<z.infer<typeof choices>, 'sections' | 'moreSections'> & Pick<z.infer<typeof itemChoices>, 'items' | 'moreItems'>
 >;
 const pageNode = z.strictObject({ pageId: z.literal('$page'), nodeId: z.literal('$node') });
 const fields = z.record(name, z.json());
@@ -193,10 +201,10 @@ export async function prepareList(opts: z.infer<typeof prepare>, list: z.infer<t
       if (plan.isError || plan.body.status !== 'needs_input') return { ...plan, body: { ...plan.body, row } };
       // A selector (such as an item label) can be required before the
       // single-guide binder asks for text. Collect both in one round trip.
-      const choice = choices.safeParse(plan.body);
+      const choice = choices.or(itemChoices).safeParse(plan.body);
       const pick = choice.success ? choice.data : undefined;
       const fields = [...requested].filter((k) => !Object.hasOwn(values, k));
-      if (pick && !requested.has('node')) fields.unshift('node');
+      if (pick && 'sections' in pick && !requested.has('node')) fields.unshift('node');
       if (!fields.length) return refuse('Check the guide inputs for row ' + row + '.');
       const hints = Object.entries({ ...item.guide.fields, ...pick?.hints }).filter(([field]) => fields.includes(field));
       missing.push({ row, goal: item.guide.goal, ...pick, fields, ...(hints.length ? { hints: Object.fromEntries(hints) } : {}) });

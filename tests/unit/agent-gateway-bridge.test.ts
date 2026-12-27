@@ -2897,8 +2897,47 @@ describe('preparing guidance on the open project', () => {
       ]
     });
     expect(fetch).toHaveBeenCalledTimes(2);
+    fetch.mockResolvedValueOnce(Response.json(rows(answer, answer)));
+    const need = await request(first, { text: 'Workshop' });
+    expect(need).toMatchObject({ status: 'needs_input', missing: [{ row: 2, fields: ['item'] }], prepared: expect.any(String) });
+    const fill = (item: string) => a.call('studio_runbook', { fill: { prepared: need.prepared, rows: { 2: { item } } } });
+    const typo = await fill('Wher?');
+    expect(typo.body).toMatchObject({ status: 'unavailable', row: 2 });
+    expect(typo.body).not.toHaveProperty('preview');
+    const fixed = await fill(saved[1].id);
+    expect(fixed.body).toMatchObject({ status: 'ready', changes: corrected.changes, prepared: expect.any(String) });
+    expect(typo.body).toMatchObject({ prepared: need.prepared, next: expect.stringContaining('fill') });
+    expect(need.missing).toMatchObject([{ items: saved.map(({ id, question }, index) => ({ id, label: question, index })) }]);
+    expect((await fill(saved[1].id)).body.status).toBe('unavailable');
+    expect(fetch).toHaveBeenCalledTimes(3);
     expect(r.session.state).toBe(before);
     expect((await a.call('studio_context')).body.proposals).toEqual([]);
+  });
+
+  it('accepts a page when the saved request asks for one and preserves the supplied wording', async () => {
+    const {
+      a,
+      r,
+      fetch,
+      context: { projectId, revision }
+    } = await prepare();
+    const before = r.session.state;
+    const text = 'Saturday portraits';
+    const first = await a.call('studio_runbook', { task, prepare: { projectId, revision, reuse: true, values: { text } } });
+    expect(first.body).toMatchObject({ status: 'needs_input', fields: ['page'], prepared: expect.any(String) });
+    const choose = (overrides = {}) =>
+      a.call('studio_runbook', { task, prepare: { projectId, revision, reuse: first.body.prepared, page: '/', ...overrides } });
+    for (const extra of [{ revision: Number(revision) + 1 }, { reviewShared: true }, { projectId: 'elsewhere' }])
+      expect((await choose(extra)).body.status).toBe('unavailable');
+    const picked = await choose();
+    expect(picked.body).toMatchObject({
+      status: 'ready',
+      changes: [{ input: { text } }],
+      preview: { onlyPages: [before.site.homePageId] }
+    });
+    expect((await choose()).body.status).toBe('unavailable');
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(r.session.state).toBe(before);
   });
 
   it('prepares once, corrects a field locally and accepts only the exact single-use preview', async () => {

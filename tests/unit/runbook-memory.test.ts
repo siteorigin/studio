@@ -176,6 +176,46 @@ describe('local runbook references', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('keeps rejected list answers out of the next attempt and cannot fill a pending or expired request', async () => {
+    vi.useFakeTimers();
+    const memory = new RunbookMemory();
+    const targets = [{ page: '/', values: { name: 'First' } }, { page: '/pots/' }];
+    const source = {
+      ...plan,
+      task: ['First', 'Second'],
+      guide: { status: 'list' as const, items: ['First', 'Second'].map((task) => ({ task, guide })) },
+      context: { projectId: context.projectId, revision: context.revision, reuse: true as const, targets }
+    };
+    const prepared = memory.retain(source, { body: { status: 'needs_input', missing: [{ row: 2, fields: ['name'] }] } }).body
+      .prepared as string;
+    const input = { prepared, rows: { 2: { name: 'Potts' } } };
+    const refused = { body: { status: 'unavailable', row: 2 } };
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slow = vi.fn(async () => {
+      await waiting;
+      return refused;
+    });
+    const pending = memory.fill(input, slow);
+    expect(await memory.fill(input, slow)).toBeUndefined();
+    expect(memory.resume(prepared, source.task, source.context, false)).toBeUndefined();
+    release();
+    expect((await pending)?.body.prepared).toBe(prepared);
+    expect(slow).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(299999);
+    const last = memory.fill({ prepared, rows: { 2: { name: 'Pots' } } }, async (_task, _guide, options) => {
+      expect(options.targets).toEqual([targets[0], { page: '/pots/', values: { name: 'Pots' } }]);
+      return refused;
+    });
+    vi.advanceTimersByTime(1);
+    expect(await last).toEqual(refused);
+    expect(await memory.fill(input, slow)).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(targets[1]).toEqual({ page: '/pots/' });
+  });
+
   it('preserves requested checks and refuses to move approved copy to a different selector', () => {
     const memory = new RunbookMemory();
     const focus = { componentId: 'hero.split', equals: { field: 'heading', value: 'current' } };

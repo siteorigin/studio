@@ -113,10 +113,10 @@ export function runbookService(env: NodeJS.ProcessEnv, warn: (message: string) =
       if (!fill || Object.keys(parsed.data).length !== 1)
         return { body: { status: 'invalid', message: 'Supply a task or use fill alone for a prepared list.' }, isError: true };
       if (fill.inspect && !call.cancelled) return memory.inspect(fill.prepared, read);
-      const plan = !call.cancelled && memory.fill(fill);
-      if (!plan)
-        return { body: { status: 'unavailable', message: 'Check the requested fields and row numbers or prepare the list again.' } };
-      return checkList(plan.task, plan.guide, plan.context, plan.local);
+      const result = !call.cancelled && (await memory.fill(fill, checkList));
+      return (
+        result || { body: { status: 'unavailable', message: 'Check the requested fields and row numbers or prepare the list again.' } }
+      );
     }
     if (search && (Array.isArray(task) || local || requested))
       return { body: { status: 'invalid', message: 'Search with one task, without local or prepare.' }, isError: true };

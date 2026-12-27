@@ -59,6 +59,7 @@ type Entry = {
   missing?: z.infer<typeof missingRows>;
   choices?: z.infer<typeof rowChoices>;
   reviewedBatch?: boolean;
+  needsPage?: boolean;
   feedback?: { revisions: unknown[]; checked: unknown; affected: unknown };
 };
 const expired = (): Reply => ({
@@ -81,7 +82,7 @@ function changedTarget(guide: Guide, saved: Options['values'], next: Options['va
 }
 
 export class RunbookMemory {
-  private readonly entries = new Map<string, { plan: Entry; timer: NodeJS.Timeout }>();
+  private readonly entries = new Map<string, { plan: Entry; timer: NodeJS.Timeout; filling?: boolean }>();
 
   private forget(id: string) {
     const entry = this.entries.get(id);
@@ -91,12 +92,46 @@ export class RunbookMemory {
 
   /** Complete a list without retransmitting the tasks, targets or any
    * previous values. Only the exact unanswered fields can be supplied. */
-  fill({ prepared, rows, keep }: z.infer<typeof fillList>) {
-    const plan = this.entries.get(prepared)?.plan;
+  async fill(
+    input: z.infer<typeof fillList>,
+    check: (task: Entry['task'], guide: Entry['guide'], options: Options, local: boolean) => Promise<Reply>
+  ) {
+    const { prepared } = input;
+    const entry = this.entries.get(prepared);
+    if (!entry || entry.filling) return;
+    const plan = this.answers(input, entry.plan);
+    if (!plan) return;
+    // Keep the original answers and expiry until the local check accepts a
+    // list. A misspelled item label must not discard seven other tasks.
+    entry.filling = true;
+    try {
+      const reply = await check(plan.task, plan.guide, plan.context, plan.local);
+      if (
+        plan.guide.status === 'list' &&
+        !reply.isError &&
+        reply.body.status === 'unavailable' &&
+        typeof reply.body.row === 'number' &&
+        this.entries.get(prepared) === entry
+      )
+        return {
+          body: {
+            ...reply.body,
+            prepared,
+            next: 'Correct the row and repeat fill with all the requested fields. The original values are unchanged.'
+          }
+        };
+      this.forget(prepared);
+      return reply;
+    } finally {
+      entry.filling = false;
+    }
+  }
+
+  private answers({ rows, keep }: z.infer<typeof fillList>, plan: Entry) {
     if (keep) {
       // Narrow an open review once. Row numbers refer to the exact checked
       // changes, never the note list, which includes pending decisions.
-      if (plan?.context.values?.feedback !== 'open' || !plan.preview || plan.guide.status !== 'guide' || typeof plan.task !== 'string')
+      if (plan.context.values?.feedback !== 'open' || !plan.preview || plan.guide.status !== 'guide' || typeof plan.task !== 'string')
         return;
       const [change] = plan.preview.changes;
       if (plan.preview.changes.length !== 1 || change.operation !== 'revise_site_text') return;
@@ -105,12 +140,11 @@ export class RunbookMemory {
       const { items, notesVersion } = parsed.data;
       if (keep.length >= items.length || new Set(keep).size !== keep.length || keep.some((row) => !items[row - 1]?.noteId)) return;
       const feedback = keep.map((row) => items[row - 1].noteId!);
-      this.forget(prepared);
       const context = { ...plan.context, values: { ...plan.context.values, feedback, notesVersion } };
       return { task: plan.task, guide: plan.guide, context, local: plan.local };
     }
     if (!rows) return;
-    if (plan?.choices && plan.guide.status === 'guide' && typeof plan.task === 'string') {
+    if (plan.choices && plan.guide.status === 'guide' && typeof plan.task === 'string') {
       if (Object.keys(rows).length !== plan.choices.length) return;
       const parsed = textRevisions.safeParse({ items: plan.context.values?.items });
       if (!parsed.success) return;
@@ -120,26 +154,31 @@ export class RunbookMemory {
         if (!choice.success || !items[row - 1] || !choices.some((c) => c.matchId === choice.data.matchId)) return;
         items[row - 1].matchId = choice.data.matchId;
       }
-      this.forget(prepared);
       const context = { ...plan.context, values: { ...plan.context.values, items } };
       return { task: plan.task, guide: plan.guide, context, local: plan.local };
     }
-    if (!plan?.missing || plan.guide.status !== 'list' || !plan.context.targets || !Array.isArray(plan.task)) return;
+    if (!plan.missing || plan.guide.status !== 'list' || !plan.context.targets || !Array.isArray(plan.task)) return;
     if (Object.keys(rows).length !== plan.missing.length) return;
     for (const { row, fields } of plan.missing) {
       const values = rows[row];
       if (!values || Object.keys(values).length !== fields.length || !fields.every((key) => Object.hasOwn(values, key))) return;
     }
-    this.forget(prepared);
     const targets = plan.context.targets.map(({ page, values }, i) => ({ page, values: { ...values, ...rows[i + 1] } }));
     return { task: plan.task, guide: plan.guide, context: { ...plan.context, targets }, local: plan.local };
   }
 
   resume(id: string, task: Entry['task'], context: Options, local: boolean) {
-    const entry = this.entries.get(id)?.plan;
-    if (!entry || entry.context.values?.feedback !== undefined || !isDeepStrictEqual(task, entry.task) || local !== entry.local) return;
+    const saved = this.entries.get(id);
+    if (!saved || saved.filling) return;
+    const { plan: entry } = saved;
+    if (entry.context.values?.feedback !== undefined || !isDeepStrictEqual(task, entry.task) || local !== entry.local) return;
     const { projectId, revision, page, reviewShared, targets } = entry.context;
-    if (context.projectId !== projectId || context.revision !== revision || context.page !== page || context.reviewShared !== reviewShared)
+    if (
+      context.projectId !== projectId ||
+      context.revision !== revision ||
+      (!entry.needsPage && context.page !== page) ||
+      context.reviewShared !== reviewShared
+    )
       return;
     const { guide } = entry;
     // Asking for a missing value must not cancel the original render check.
@@ -183,6 +222,15 @@ export class RunbookMemory {
     // Feedback can change between calls. Retain only an exact, versioned preview.
     if (plan.context.values?.feedback !== undefined && (!body.preview || isError)) return result;
     if (!isError && body.status !== 'needs_input' && !body.preview) return result;
+    if (
+      body.status === 'needs_input' &&
+      !isError &&
+      plan.context.page === undefined &&
+      plan.guide.status === 'guide' &&
+      Array.isArray(body.fields) &&
+      body.fields.includes('page')
+    )
+      plan.needsPage = true;
     if (body.batch) plan.reviewedBatch = true;
     if (!isError && plan.guide.status === 'list' && body.status === 'needs_input') {
       const missing = missingRows.safeParse(body.missing);
