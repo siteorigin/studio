@@ -39,7 +39,7 @@ import {
   relativeImports,
   rootedUrls
 } from '@generator/preview';
-import { entryFile, generateEntry, generateLibrary, generatePage, generateSiteCss, pageFile } from '@generator/index';
+import { entryFile, generateEntry, generateLayout, generateLibrary, generatePage, generateSiteCss, pageFile } from '@generator/index';
 import { archiveFile } from '@generator/archive';
 import { devPlugin, savedMediaRequest } from '@runtime/dev-plugin';
 import { referencedMedia, writeComponentPreview } from '../../src/main/runtime/component-preview';
@@ -53,6 +53,31 @@ function saved(state: ProjectState, pageId: string) {
 }
 
 describe('a saved version’s page as its view shows it', () => {
+  it('puts the same localised skip link before the header on pages, entries and archives', () => {
+    const state = createStarterState('journal', 'Island print shop', false);
+    const home = state.site.homePageId;
+    state.pages[home] = { ...state.pages[home], language: 'fr' };
+    state.site.visitorText = { fr: { skipLink: 'Aller au journal' } };
+    const { collection, entry } = siteEntries(state)[0];
+    const link = generateLayout(state, {}).match(/<a class="so-skip-link"[^>]*>[^<]+<\/a>/)?.[0];
+    expect(link).toContain('href="#main"');
+    expect(link).toContain("lang={textLang('skipLink')}");
+    expect(link).toContain('{text().skipLink}');
+    for (const preview of [
+      saved(state, home),
+      generateSavedEntryPreview(state, collection.settings.id, entry.id),
+      generateSavedIndexPreview(state, collection.settings.id)
+    ]) {
+      if ('error' in preview) throw new Error(preview.error);
+      const view = preview.files.get(PREVIEW_MODULE)!;
+      expect(view).toContain('<div style="display: contents">\n' + link + '\n');
+      expect(view.split('so-skip-link')).toHaveLength(2);
+      expect(view.indexOf(link!)).toBeLessThan(view.indexOf('<main id="main">'));
+      expect(preview.files.get('src/lib/siteorigin/runtime/visitor-text.js')).toContain('Aller au journal');
+      expect(() => compile(view, { generate: 'client', filename: 'Preview.svelte' })).not.toThrow();
+    }
+  });
+
   it('places the page’s own module between the header and footer it shows, as the site’s layout does', () => {
     const state = business();
     const home = state.site.homePageId;
@@ -131,7 +156,9 @@ describe('a saved version’s page as its view shows it', () => {
     state.pages[page] = { ...state.pages[page], language: 'ar' };
     const ar = saved(state, page).files;
     expect(JSON.parse(ar.get(PREVIEW_META)!)).toEqual({ lang: 'ar', dir: 'rtl' });
-    expect(ar.get(PREVIEW_MODULE)).toContain(`\timport { speak } from "../runtime/visitor-text.js";\n\tspeak(() => "ar");`);
+    expect(ar.get(PREVIEW_MODULE)).toContain(
+      `\timport { speak, visitorText, visitorTextLang } from "../runtime/visitor-text.js";\n\tspeak(() => "ar");`
+    );
     expect(ar.has('src/lib/siteorigin/runtime/visitor-text.js')).toBe(true);
     const en = saved(state, home).files;
     expect(JSON.parse(en.get(PREVIEW_META)!)).toEqual({ lang: 'en', dir: 'ltr' });

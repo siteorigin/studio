@@ -554,6 +554,8 @@ try {
     ).body;
   const reachable = await keyboard();
   assert.equal(reachable.order, 'tab');
+  assert.equal(reachable.items[0].name, 'Skip to content');
+  assert.equal(reachable.items[0].destination, 'this page');
   assert.ok(reachable.notChecked.includes('page keyboard handlers'));
   assert.ok(reachable.items.some((item) => item.name === added.name && item.destination === added.destination));
   const skips = await keyboard('reading');
