@@ -2101,8 +2101,7 @@ export class ExportCoordinator {
       file = r.filePath;
       if (!/\.html?$/i.test(file)) typed = file;
     }
-    const closed = () =>
-      opts.signal?.aborted ? 'The export was cancelled.' : 'The project was closed before the review pages were saved.';
+    const closed = () => (opts.signal?.aborted ? 'The export was canceled.' : 'The project was closed before the review pages were saved.');
     const open = () => this.context.session === s && !this.context.closing && !opts.signal?.aborted;
     if (!open()) return { ok: false, message: closed() };
     // A file written into the project would be one of its own, outside its history.

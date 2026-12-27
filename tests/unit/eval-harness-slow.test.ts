@@ -80,8 +80,23 @@ describe('agent benchmark', () => {
       { ...c, scriptedReviews: other.scriptedReviews },
       { ...c, scriptedReviews: [] }
     ]) {
-      const { result, trace } = await runCase(test, options);
-      expect(result).toMatchObject({ pass: false, status: 'no-changes (incomplete)' });
+      // Declining the review ends the turn. The task still fails its grade
+      // and none of the proposed work survives the decision.
+      const graded: Parameters<EvalCase['grade']>[0][] = [];
+      const { result, trace } = await runCase(
+        {
+          ...test,
+          grade(ctx) {
+            graded.push(ctx);
+            return test.grade(ctx);
+          }
+        },
+        options
+      );
+      expect(result).toMatchObject({ pass: false, status: 'no-changes', validateClean: true, compileClean: true });
+      expect(graded).toHaveLength(1);
+      expect(graded[0].after).toEqual(graded[0].before);
+      expect(result.checks.some((check) => !check.pass)).toBe(true);
       expect(trace.reviews).toHaveLength(1);
       expect(trace.reviews?.[0].answer).toBe('Keep the content');
     }

@@ -183,7 +183,7 @@ async function read(state: ProjectState, input: z.infer<typeof COMPARE_LAYOUT_AR
       if ('error' in visit) return visit.error;
       const views: View[] = [];
       // One measurement per hidden window. Keep the snapshot mounted until every started
-      // measurement settles, even if a different width failed or the caller cancelled.
+      // measurement settles, even if a different width failed or the caller canceled.
       const options = { targets, scheme, ...(input.text || sets ? { computed: true } : {}) };
       for (let start = 0; start < widths.length; start += MEASURE_AT_ONCE) {
         const batch = widths.slice(start, start + MEASURE_AT_ONCE);
@@ -275,7 +275,6 @@ export const layoutBoxes = {
     'line height',
     'typography',
     'color',
-    'colour',
     'geometry',
     'grid tracks'
   ],
