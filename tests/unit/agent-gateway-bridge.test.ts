@@ -2471,6 +2471,90 @@ describe('preparing guidance on the open project', () => {
     expect(r.session.state).toBe(before);
   });
 
+  it('finds a nested placement by ID and its page route with or without the final slash', async () => {
+    const { a, r, fetch } = await prepare();
+    const added = await r.call('studio_edit', {
+      changes: [
+        {
+          operation: 'upsert_page_with_sections',
+          input: { slug: 'course', title: 'Course', sections: [{ componentId: 'hero.split', props: { heading: 'Wednesday drawing' } }] }
+        }
+      ]
+    });
+    expect(added.body.status).toBe('applied');
+    const page = Object.values(r.session.state.pages).find((p) => p.route === '/course/')!;
+    const node = page.rootIds[0];
+    const owner = { kind: 'page', id: page.id };
+    const wrapped = await r.call('studio_edit', {
+      changes: [
+        { operation: 'node.insert', input: { owner, parentId: null, newNodeId: 'n_wrapper', primitive: 'stack' } },
+        { operation: 'node.move', input: { owner, nodeId: node, parentId: 'n_wrapper', index: 0 } }
+      ]
+    });
+    expect(wrapped.body.status, JSON.stringify(wrapped.body).slice(0, 361)).toBe('applied');
+    const before = r.session.state;
+    const { projectId, revision } = (await a.call('studio_context')).body;
+    const ask = (route: string, nodeId = node) =>
+      a.call('studio_runbook', {
+        task,
+        prepare: { projectId, revision, page: route, values: { node: nodeId, text: 'Wednesday portraits' } }
+      });
+    for (const route of ['/course/', page.id]) {
+      const reply = await ask(route);
+      expect(reply.body, route + JSON.stringify(reply.body).slice(0, 261)).toMatchObject({
+        status: 'ready',
+        saved: false,
+        preview: {
+          onlyPages: [page.id],
+          changes: [{ operation: 'set_text', input: { target: { pageId: page.id, nodeId: node }, text: 'Wednesday portraits' } }]
+        }
+      });
+    }
+    expect((await ask('/', node)).body.status).toBe('unavailable');
+    expect((await ask('/course', node)).body.status).toBe('unavailable');
+    expect((await ask('/course/', before.pages[page.id].rootIds[0])).body.status).toBe('unavailable');
+    expect(fetch).toHaveBeenCalledTimes(5);
+    expect(r.session.state).toBe(before);
+  });
+
+  it('resolves a late section even if the page description is too large to send', async () => {
+    const state = createStarterState('business', 'Classes', false);
+    const home = state.pages[state.site.homePageId];
+    const hero = Object.values(home.nodes).find((n) => n.kind === 'instance' && n.definitionId === 'foundation.hero.split');
+    if (!hero || hero.kind !== 'instance') throw Error('missing initial section');
+    for (let i = 1; i <= 36; i++) {
+      const id = 'n_class' + String(i).padStart(3, '0');
+      home.rootIds.push(id);
+      home.nodes[id] = {
+        ...structuredClone(hero),
+        id,
+        props: {
+          ...structuredClone(hero.props),
+          headingLevel: 'h2',
+          heading: 'Class ' + i + ' ' + 'in the afternoon '.repeat(14),
+          text: 'Draw in charcoal, chalk and ink. '.repeat(15)
+        }
+      };
+    }
+    const { a, r, fetch, context } = await prepare(state);
+    const node = home.rootIds.at(-1)!;
+    const page = home.id;
+    const snapshot = r.session.state;
+    const short = (await a.call('studio_read', { operation: 'read_page', input: { pageId: page } })).body;
+    expect(short.leftOut).toBeTruthy();
+    const text = 'Sunsets in charcoal';
+    const bound = await a.call('studio_runbook', { task, prepare: { ...context, page, values: { node, text } } });
+    expect(bound.body, JSON.stringify({ checked: bound.body.checked, affected: bound.body.affected }).slice(0, 1108)).toMatchObject({
+      status: 'ready',
+      saved: false,
+      preview: { onlyPages: [page], changes: [{ operation: 'set_text', input: { target: { pageId: page, nodeId: node }, text } }] }
+    });
+    const preview = await a.call('studio_edit', bound.body.preview as Record<string, unknown>);
+    expect(preview.body.status).toBe('proposed');
+    expect(r.session.state).toBe(snapshot);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it('bounds repeated section choices and checks the full value even for a section beyond the suggestions', async () => {
     const { a, r, fetch } = await prepare();
     const current = 'The ferry from Rose Quay. '.repeat(10).trim();

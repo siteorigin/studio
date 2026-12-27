@@ -112,20 +112,37 @@ const project = z.object({
   editor: z.object({ selected: z.object({ target: SURFACE.studio_look.schema.shape.target }).nullish() }).optional()
 });
 const contracts = z.object({ operations: z.array(z.object({ id: key, effect: key, previewable: z.boolean().optional() })) });
-const page = z.object({
-  projectId: key,
-  revision: z.number(),
-  id: key,
-  sections: z.array(
-    z.object({ id: key, componentId: key.optional(), definitionId: key.optional(), props: z.record(z.string(), z.unknown()).optional() })
-  )
-});
-const placement = z.object({
-  projectId: key,
-  revision: z.number(),
-  owner: z.object({ kind: z.literal('page'), id: key }),
-  node: z.object({ id: key, definitionId: key, props: z.record(z.string(), z.unknown()) })
-});
+const baseResult = { projectId: key, revision: z.number() };
+const sectionResult = z.discriminatedUnion('status', [
+  z.object({
+    ...baseResult,
+    status: z.literal('matched'),
+    componentId: key,
+    definitionId: key,
+    target: z.object({ pageId: key, nodeId: key, itemId: key.optional() })
+  }),
+  z.object({
+    ...baseResult,
+    status: z.literal('choose'),
+    pageId: key,
+    sections: z
+      .array(z.object({ node: key, heading: z.string().optional() }))
+      .min(1)
+      .max(8),
+    moreSections: z.number().int().positive().optional()
+  }),
+  z.object({
+    ...baseResult,
+    status: z.literal('choose_item'),
+    pageId: key,
+    nodeId: key,
+    items: z
+      .array(z.object({ id: key, index: z.number().int().nonnegative(), label: z.string().optional() }))
+      .min(1)
+      .max(8),
+    moreItems: z.number().int().positive().optional()
+  })
+]);
 // A site starter may replace the home page, shared styles and navigation.
 // Count actual roots, including sections with no copy. A page with no
 // visible text can still contain a design the owner wants to keep.
@@ -290,7 +307,7 @@ export async function bindGuide(
   }
   const operations = steps.flatMap((s) => (s.tool === 'studio_look' ? [] : [s.operation]));
   if (operations.length) {
-    const described = await read('studio_describe', { operations: [...new Set(operations)] });
+    const described = await read('studio_describe', { operations: [...new Set(operations)], fields: [] });
     const list = contracts.safeParse(described.body);
     if (
       described.isError ||
@@ -327,83 +344,62 @@ export async function bindGuide(
     const owner = { kind: 'page', id };
     bindings.set('page', id).set('route', route).set('owner', owner);
     if (focus) {
-      const result = await read('studio_read', { operation: 'read_page', input: { pageId } });
-      if (result.isError) return result;
-      const current = page.safeParse(result.body);
-      if (!current.success || current.data.projectId !== projectId || current.data.revision !== revision || current.data.id !== id)
-        return stale();
-      const { equals: match } = focus;
-      const candidates = current.data.sections.filter(
-        (s) => s.componentId === focus.componentId && (!Object.hasOwn(values, 'node') || s.id === values.node)
-      );
-      const sections =
-        match && Object.hasOwn(values, match.value) && candidates.length > 1
-          ? candidates.filter((s) => s.props?.[match.field] === values[match.value])
-          : candidates;
-      // A repeated section needs an explicit choice. Offer local identifiers
-      // in page order. A shortened heading is a clue, never a selector.
-      if (sections.length !== 1 && candidates.length > 1 && !Object.hasOwn(values, 'node')) {
-        // The requested full text may match none of the short headings.
-        // Still require it to match the chosen node in inspect_element below.
-        const options = sections.length ? sections : candidates;
-        const choices = options.slice(0, 8).map(({ id: node, props }) => {
-          const heading = props?.heading;
-          if (typeof heading !== 'string' || !heading) return { node };
-          const words = Array.from(heading);
-          return { node, heading: words.length > 100 ? words.slice(0, 99).join('') + '…' : heading };
-        });
-        const rest = options.length - choices.length;
+      const { equals: match, item } = focus;
+      const expected = match ? values[match.value] : undefined;
+      if (Object.hasOwn(values, 'node') && (typeof values.node !== 'string' || !values.node.trim()))
+        return unavailable('Choose a section ID from find_section.');
+      if (match && expected !== undefined && typeof expected !== 'string') return unavailable('Supply the exact text to match.');
+      if (item && values.item !== undefined && typeof values.item !== 'string') return unavailable('Supply a list item ID or label.');
+      const result = await read('studio_read', {
+        operation: 'find_section',
+        input: {
+          pageId,
+          componentId: focus.componentId,
+          ...(values.node !== undefined ? { nodeId: values.node } : {}),
+          ...(match && expected !== undefined ? { equals: { field: match.field, value: expected } } : {}),
+          ...(item ? { item: { ...item, value: values.item } } : {})
+        }
+      });
+      if (result.isError) return typeof result.body.message === 'string' ? unavailable(result.body.message) : result;
+      const current = sectionResult.safeParse(result.body);
+      if (!current.success) return unavailable('Check the section with find_section.');
+      const { data } = current;
+      if (data.projectId !== projectId || data.revision !== revision) return stale();
+      if (data.status === 'choose') {
+        if (data.pageId !== pageId) return stale();
         return {
           body: {
             ...missing(['node']).body,
-            sections: choices,
-            ...(rest ? { moreSections: rest } : {}),
-            hints: { node: 'Choose a section ID. Check read_page for all sections. Ask the author if uncertain.' }
+            sections: data.sections,
+            ...(data.moreSections ? { moreSections: data.moreSections } : {}),
+            hints: { node: 'Choose a section ID. Use find_section for more placements. Ask the author if uncertain.' }
           }
         };
       }
-      if (match && !Object.hasOwn(values, match.value)) return missing([match.value]);
-      if (sections.length !== 1) return unavailable('Choose a single matching section with read_page and supply its ID as values.node.');
-      const section = sections[0];
-      const nodeId = section.id;
+      if (data.status === 'choose_item') {
+        if (!item || data.pageId !== pageId || (values.node !== undefined && values.node !== data.nodeId)) return stale();
+        const message = 'Choose the item ID. Use find_section for more choices. Ask the author if uncertain.';
+        const request = values.item === undefined ? { ...missing(['item']).body, hints: { item: message } } : unavailable(message).body;
+        return { body: { ...request, items: data.items, ...(data.moreItems ? { moreItems: data.moreItems } : {}) } };
+      }
+      if (match && expected === undefined) return missing([match.value]);
+      if (item && values.item === undefined) return missing(['item']);
+      const { nodeId, itemId } = data.target;
+      if (
+        data.target.pageId !== pageId ||
+        data.componentId !== focus.componentId ||
+        (values.node !== undefined && values.node !== nodeId) ||
+        !!item !== !!itemId
+      )
+        return stale();
       bindings
         .set('node', nodeId)
-        .set('section', section.componentId)
-        .set('definition', section.definitionId)
+        .set('section', data.componentId)
+        .set('definition', data.definitionId)
         .set('target', { pageId, nodeId })
         .set('ref', { owner, nodeId })
         .set('heading', { owner, nodeId, partId: 'heading' });
-      if (focus.item && !Object.hasOwn(values, 'item')) return missing(['item']);
-      // read_page shortens strings and shows only the first list rows. A label
-      // that appears unique there can occur again later in the same list.
-      if (focus.item || match) {
-        const full = await read('studio_read', { operation: 'inspect_element', input: { owner, nodeId } });
-        if (full.isError) return full;
-        const inspected = placement.safeParse(full.body);
-        if (!inspected.success) return unavailable('Read the full section with inspect_element.');
-        const { data } = inspected;
-        if (
-          data.projectId !== projectId ||
-          data.revision !== revision ||
-          data.owner.id !== id ||
-          data.node.id !== nodeId ||
-          data.node.definitionId !== section.definitionId
-        )
-          return stale();
-        if (match && (typeof values[match.value] !== 'string' || data.node.props[match.field] !== values[match.value]))
-          return unavailable('The expected text does not match this section. Read its current value with inspect_element.');
-        if (focus.item) {
-          const { list, field } = focus.item;
-          const entries = z.array(z.record(z.string(), z.unknown())).safeParse(data.node.props[list]);
-          if (!entries.success) return unavailable('Inspect the list source with inspect_element.');
-          const selected = entries.data.filter(
-            (e) => e.id === values.item || (typeof values.item === 'string' && values.item.trim() && e[field] === values.item)
-          );
-          if (selected.length !== 1 || typeof selected[0].id !== 'string')
-            return unavailable('Supply one matching list item ID from inspect_element.');
-          bindings.set('item', selected[0].id);
-        }
-      }
+      if (itemId) bindings.set('item', itemId);
     }
   } else if (focus) return missing(['page']);
   const selectedSteps = steps.filter((s) => s.input.target === '$selection');

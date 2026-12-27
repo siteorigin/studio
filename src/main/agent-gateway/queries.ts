@@ -25,6 +25,7 @@ import { placementLayers } from '@shared/variants';
 import { selectionOf } from './agent-tools';
 import type { Entry } from './catalogue';
 import { itemProblem } from './targets';
+import { sectionQuery } from './find-section';
 import type { CallContext } from './work';
 import { localAdvice } from './local-assistant';
 import { batchSchema, inspectCopyBatch } from './copy-drafts';
@@ -351,6 +352,7 @@ const copyChoices = query({
 });
 
 export const QUERIES = [
+  query(sectionQuery),
   styles,
   references,
   query(localAdvice),

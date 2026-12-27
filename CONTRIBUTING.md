@@ -133,6 +133,8 @@ To see just a few settings, send `studio_describe` a request such as `{"operatio
 
 The page list in `studio_context` is a sample. Follow `nextPages` with `studio_read` or request `read_project` with `{"sections":["pageIndex"],"pageQuery":"/rooms/"}`. Exact page IDs and routes come first. More results may match part of a title or route. Omit `pageQuery` for all ordinary pages in site order and pass each `nextOffset` as `offset`. Read collection entries separately. Runbooks can target a page outside the sample by exact ID or route.
 
+Use `studio_read` with `find_section` to locate a component even inside a container or beyond a page summary. For example, send `{"pageId":"/rooms/","componentId":"faq.list","item":{"list":"items","field":"question"}}` to see FAQ item IDs. Set `nodeId` if the component repeats. Set `item.value` to a chosen ID or exact question. For more choices pass `nextOffset` as `offset`. Labels can be shortened. A `matched` result has a `target` for editing. Pass `proposal` on the read to check a draft.
+
 ### Optional guidance
 
 To use a trusted runbook service, set `SITEORIGIN_RUNBOOK_URL` to its full HTTPS endpoint and `SITEORIGIN_RUNBOOK_TOKEN` to its bearer credential in the bridge's private environment. Keep the credential out of project files. HTTP is accepted for loopback development. These requests go directly to the local service. Use a 32 to 256 character bearer token without the `Bearer` prefix. Restart the bridge. Without both settings the eight local tools work as usual. With a missing or invalid setting the bridge reports the setting name on stderr. During use, `unavailable` includes a next step for an HTTP failure, invalid response or timeout. Use `studio_find` to continue locally.

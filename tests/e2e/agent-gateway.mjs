@@ -1453,6 +1453,11 @@ try {
   assert.ok(style.inputFields.required.includes('target'));
   const page = await readPage(pricing.id);
   const grid = page.sections.find((s) => s.componentId === 'pricing.plans');
+  const prices = async (proposal) =>
+    (await ok('studio_read', { operation: 'find_section', input: { pageId: '/pricing', componentId: 'pricing.plans' }, proposal })).body;
+  const section = await prices();
+  assert.equal(section.status, 'matched');
+  assert.deepEqual(section.target, { pageId: pricing.id, nodeId: grid.id });
   const placement = { owner: page.owner, nodeId: grid.id };
   const inspected = (await ok('studio_read', { operation: 'inspect_element', input: placement })).body;
   const parts = inspected.component.parts;
@@ -1492,6 +1497,7 @@ try {
   assert.deepEqual(await trace(), original);
   const proposed = await ok('studio_edit', { ...layoutEdit, mode: 'preview' });
   assert.deepEqual(proposed.body.rendered, dryRun.body.rendered);
+  assert.deepEqual((await prices(proposed.body.proposal)).target, section.target);
   console.log(JSON.stringify(proposed.body));
   const { proposal, proposalVersion } = proposed.body;
   assert.equal(proposed.body.saved, false);
