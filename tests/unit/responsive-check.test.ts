@@ -201,6 +201,28 @@ describe('a width’s report as the check lists it', () => {
     expect(responsiveRows([w])).toHaveLength(6);
   });
 
+  it('keeps distinct readings and repeated failures reported on a single named part', () => {
+    const finding = { kind: 'low-contrast', text: 'Serving hours', ref, message: 'Contrast 2:1' };
+    const other = { ...finding, message: 'Contrast 3:1' };
+    const hours = { ...finding, text: 'Mon to Fri' };
+    const rows = responsiveRows([
+      responsiveWidthResult('phone', { issues: [finding, other, { ...finding, count: 2 }, hours, other] }),
+      responsiveWidthResult('desktop', { issues: [other, hours] })
+    ]);
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toMatchObject({
+      text: 'Serving hours',
+      count: 3,
+      measures: [
+        { viewport: 'phone', message: finding.message, count: 3 },
+        { viewport: 'desktop', message: other.message }
+      ]
+    });
+    expect(rows[1]).toMatchObject({ text: 'Serving hours', count: 2, measures: [{ viewport: 'phone', message: other.message, count: 2 }] });
+    expect(rows[2]).toMatchObject({ text: 'Mon to Fri', viewports: ['phone', 'desktop'] });
+    expect(new Set(rows.map((row) => row.key)).size).toBe(3);
+  });
+
   it('keeps text whose contrast couldn’t be measured, apart from a confirmed fault', () => {
     const at = (viewport: 'phone' | 'desktop') =>
       responsiveWidthResult(viewport, {

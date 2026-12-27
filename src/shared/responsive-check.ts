@@ -172,27 +172,37 @@ function identity(f: ResponsiveFinding): string {
 }
 
 /**
- * The findings of every width, each listed once: the same kind on the same element (or, with no element named, the
- * same words) at several widths is one row that names them all, with each width's measurement kept. The page scrolling
+ * At several widths the same kind, element and words share a row that names those widths,
+ * with each width's measurement kept. The page scrolling
  * sideways is one row whatever it measured; two pictures of one element that failed are two.
  */
 export function responsiveRows(widths: readonly ResponsiveWidthResult[]): ResponsiveRow[] {
   const rows = new Map<string, ResponsiveRow>();
-  for (const w of widths)
+  for (const w of widths) {
+    // A component can expose just one reference for many pieces of text.
+    // Count identical readings, but keep different words or measurements
+    // visible. Pair the first, second, ... measurements at other widths
+    // without making a change in the measured value a new identity.
+    const readings = new Map<string, Map<string, number>>();
     for (const f of w.findings) {
-      const key = `${f.kind}\u0000${identity(f)}`;
+      const id = JSON.stringify([f.kind, identity(f), f.text]);
+      const messages = readings.get(id) ?? new Map<string, number>();
+      readings.set(id, messages);
+      if (!messages.has(f.message)) messages.set(f.message, messages.size);
+      const key = id + '#' + messages.get(f.message);
       const measure = { viewport: w.viewport, message: f.message, ...(f.count ? { count: f.count } : {}) };
       const row = rows.get(key);
       if (!row) rows.set(key, { ...f, key, viewports: [w.viewport], measures: [measure] });
-      else if (!row.viewports.includes(w.viewport)) {
-        row.viewports.push(w.viewport);
-        row.measures.push(measure);
-      } else if (needsLook(f.kind)) {
-        // Another place with the same words at this width: one row still, which counts both.
-        const at = row.measures.find((m) => m.viewport === w.viewport)!;
-        at.count = (at.count ?? 1) + (f.count ?? 1);
+      else {
+        const at = row.measures.find((m) => m.viewport === w.viewport);
+        if (at) at.count = (at.count ?? 1) + (f.count ?? 1);
+        else {
+          row.viewports.push(w.viewport);
+          row.measures.push(measure);
+        }
       }
     }
+  }
   // A row stands for the most places any width found: the first width may have had fewer.
   return [...rows.values()].map((row) => {
     const most = Math.max(...row.measures.map((m) => m.count ?? 1));

@@ -184,6 +184,38 @@ it('compares grouped responsive findings before and after a proposal without sav
   expect(r.requests).toEqual([]);
 });
 
+it('reports every repeated contrast failure even when a section names only one part', async () => {
+  const { r, home, target, propose } = await camera();
+  const { proposal } = await propose();
+  const state = r.session.state;
+  const issue = { kind: 'low-contrast', ref: target, text: 'Hours', message: 'Faint' };
+  r.studio.inspectPage = async ({ width }, _signal, view) => {
+    const extra = view.state() !== state && width === 390;
+    const issues = extra ? [issue, issue, { ...issue, text: 'Gate times' }] : [issue];
+    return { checks: { ...checks, contrast: { ...count, failed: issues.length } }, issues };
+  };
+  const read = (compare?: 'saved') =>
+    r.call('studio_read', { operation: 'check_responsive', proposal, input: { pageId: home.id, compare } });
+  const changed = await read('saved');
+  expect(changed.body).toMatchObject({
+    complete: true,
+    review: true,
+    added: 1,
+    changed: 1,
+    unchanged: 0,
+    total: 2,
+    changes: [
+      { op: 'changed', text: 'Hours', measures: [{ viewport: 'phone', count: 2 }, { viewport: 'tablet' }, { viewport: 'desktop' }] },
+      { op: 'added', text: 'Gate times', measures: [{ viewport: 'phone' }] }
+    ]
+  });
+  expect((await read()).body).toMatchObject({
+    total: 2,
+    findings: [{ text: 'Hours', count: 2 }, { text: 'Gate times' }],
+    widths: [{ findings: 3 }, { findings: 1 }, { findings: 1 }]
+  });
+});
+
 it('compares only complete widths and reports the missing evidence on the right side of the comparison', async () => {
   const { r, home, propose } = await camera();
   const state = r.session.state;
