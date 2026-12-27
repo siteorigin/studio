@@ -247,12 +247,12 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
       owe(attempt, { ...p, reason: 'skipped' });
     return 'skip';
   }
-  // The author declined a write earlier in this response that the model opened itself (#2342): what comes after it
-  // here was planned as if it had been kept ("save a version first, then …"), so it waits for the model to hear it.
+  // Declining a local review ends the request, including any remaining questions
+  // or reads in the same response. A write the model opened itself (#2342) only
+  // holds later writes until the model hears the answer.
   if (
-    (attempt.declinedWrite || attempt.declinedLocalChange) &&
-    (mutating || HELD_AFTER_DECLINE.has(call.name)) &&
-    tools.some((t) => t.name === call.name)
+    attempt.declinedLocalChange ||
+    (attempt.declinedWrite && (mutating || HELD_AFTER_DECLINE.has(call.name)) && tools.some((t) => t.name === call.name))
   ) {
     const skipped = stamp(
       toolError(
@@ -937,6 +937,8 @@ export async function runCalls(
     }
   }
   endTurn();
+  // No further generation can change that decision. Use the editor's receipts.
+  if (attempt.declinedLocalChange) return conclude('');
   // Some models send a read alongside Help in Ask. Record the receipts and show
   // the service response directly. A further generation could invent instructions
   // after an offline or declined request. An edit still goes through its usual checks.

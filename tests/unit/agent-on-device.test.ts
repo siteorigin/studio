@@ -618,11 +618,13 @@ describe('SiteOrigin Studio’s own model loader', () => {
         done = resolve;
       });
       const describer = vi.fn();
+      const receipts = new Map<string, string>();
       const orch = new Orchestrator({
         session: () => session,
         routes: async () =>
           offeredTiers({ on: true, local: device.target, offline: !online, frontier: { provider: 'openai', model: null, key: true } }),
         offline: () => !online,
+        onToolResult: (call, content) => receipts.set(call.id, content),
         ...(compact ? { autoCompact: async () => 70 } : {}),
         codeEnabled: async () => developerMode,
         adapter: async (_signal, want) => {
@@ -659,6 +661,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
       });
       expect(describer).not.toHaveBeenCalled();
       return {
+        receipts,
         bodies,
         events,
         close: () => orch.close(),
@@ -3314,18 +3317,21 @@ describe('SiteOrigin Studio’s own model loader', () => {
         expect(session.state).toEqual(original);
         return choices[0];
       });
-      const { message, bodies } = await send(
+      const { message, bodies, receipts } = await send(
         'Review the About page before launch.',
         { scope: 'site' },
         [
           { id: 'g', name: 'request_tools', args: { groups: ['find_replace'] } },
-          { id: 'w', ...swap },
-          { id: 'r', name: 'read_page', args: { pageId: id, nodeId: original.pages[id].rootIds[0] } },
-          {
-            id: 'other',
-            name: 'edit_section',
-            args: { nodeId: original.pages[id].rootIds[0], action: 'set', field: 'heading', text: 'Home' }
-          }
+          [
+            { id: 'w', ...swap },
+            { id: 'r', name: 'read_page', args: { pageId: id, nodeId: original.pages[id].rootIds[0] } },
+            {
+              id: 'other',
+              name: 'edit_section',
+              args: { nodeId: original.pages[id].rootIds[0], action: 'set', field: 'heading', text: 'Home' }
+            }
+          ],
+          { id: 'retry', ...swap }
         ],
         'no-changes',
         'Done.',
@@ -3333,12 +3339,62 @@ describe('SiteOrigin Studio’s own model loader', () => {
       );
       expect(decide).toHaveBeenCalledTimes(1);
       expect(decide).toHaveBeenCalledWith(['Keep the text', 'Replace text'], expect.stringMatching(/About.*Home/s));
-      expect(bodies[2].messages.at(-1)?.content).toContain('did not confirm');
-      expect(bodies[4].messages.at(-1)?.content).toContain('did not confirm');
+      expect(bodies).toHaveLength(2);
+      expect(receipts.get('w')).toContain('did not confirm');
+      expect(receipts.get('r')).toContain('did not confirm');
+      expect(receipts.get('other')).toContain('did not confirm');
+      expect(receipts.has('retry')).toBe(false);
       expect(message?.result?.canUndo).toBe(false);
       expect(session.state).toEqual(original);
     }
   );
+
+  it.each([false, true])('ends a declined local review without retrying the change, earlier edit %s', async (earlier) => {
+    const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
+    const before = structuredClone(session.state);
+    const page = before.pages[id];
+    const nodeId = page.rootIds[0];
+    const section = Object.values(page.nodes).find(
+      (n): n is InstanceNode => n.kind === 'instance' && n.definitionId === 'foundation.testimonials.grid'
+    )!;
+    const remove = { name: 'edit_section', args: { nodeId: section.id, action: 'remove', field: 'items', item: 1 } };
+    const heading = 'Morning workshop';
+    const first = earlier
+      ? [
+          { id: 'home', name: 'read_page', args: { pageId: id, nodeId } },
+          { id: 'heading', name: 'edit_section', args: { nodeId, action: 'set', field: 'heading', text: heading } }
+        ]
+      : [];
+    const decide = vi.fn((choices: string[]) => choices[0]);
+    const { bodies, message, undo } = await send(
+      (earlier ? 'Update the opening. ' : '') + 'Remove the phone number from Contact.',
+      { scope: 'site' },
+      [
+        ...first,
+        { id: 'read', name: 'read_page', args: { pageId: id, nodeId: section.id } },
+        { id: 'review', ...remove },
+        { id: 'retry', ...remove },
+        ...Array.from({ length: 5 }, (_, i) => ({ id: 'again' + i, ...remove }))
+      ],
+      earlier ? 'partial' : 'no-changes',
+      'I removed the testimonial.',
+      decide
+    );
+    expect(decide).toHaveBeenCalledExactlyOnceWith(['Keep the content', 'Remove content'], expect.stringContaining('Testimonial'));
+    expect(bodies).toHaveLength(first.length + 2);
+    expect(message?.text).not.toContain('I removed');
+    expect(message?.result?.summary).toMatch(/not confirmed|did not confirm/);
+    expect(message?.result?.summary).not.toMatch(/continue/i);
+    expect(message?.result?.incomplete).not.toBe(true);
+    expect(message?.result?.canUndo).toBe(earlier);
+    if (earlier) {
+      const expected = structuredClone(before);
+      (expected.pages[id].nodes[nodeId] as InstanceNode).props.heading = heading;
+      expect(session.state).toEqual(expected);
+      expect((await undo()).ok).toBe(true);
+    }
+    expect(session.state).toEqual(before);
+  });
 
   it.each([false, true])('checks with the author before moving an entire section named by one of its rows, allow %s', async (allow) => {
     const { session, id, send } = await offlineEditor('local-0.8b', false, false, true, true);
@@ -3593,11 +3649,10 @@ describe('SiteOrigin Studio’s own model loader', () => {
       { id: 'r', name: 'read_page', args: { pageId: id, nodeId: section.id } },
       { id: 'w', name: 'edit_section', args: { nodeId: section.id, action: 'remove', field: 'items', item: 1 } }
     ];
-    if (!allow) calls.push({ ...calls[0], id: 'more' }, { ...calls[1], id: 'again' });
-    const { bodies, undo, message } = await send(
+    const { bodies, receipts, undo, message } = await send(
       allow ? 'Remove the first testimonial.' : 'Remove the phone number from Contact.',
       { scope: 'site' },
-      calls,
+      allow ? calls : [calls[0], [calls[1], { ...calls[0], id: 'more' }, { ...calls[1], id: 'again' }], { ...calls[1], id: 'later' }],
       allow ? 'completed' : 'no-changes',
       allow ? 'Removed the testimonial.' : 'Nothing was removed.',
       decide
@@ -3611,8 +3666,11 @@ describe('SiteOrigin Studio’s own model loader', () => {
       expect(session.state.pages[id].nodes[section.id]).toEqual({ ...section, props: { ...section.props, items: items.slice(1) } });
       await undo();
     } else {
-      expect(bodies[2].messages.at(-1)?.content).toContain('did not confirm');
-      expect(bodies[4].messages.at(-1)?.content).toContain('did not confirm');
+      expect(bodies).toHaveLength(2);
+      expect(receipts.get('w')).toContain('did not confirm');
+      expect(receipts.get('more')).toContain('did not confirm');
+      expect(receipts.get('again')).toContain('did not confirm');
+      expect(receipts.has('later')).toBe(false);
       expect(message?.result?.canUndo).toBe(false);
     }
     expect(session.state).toEqual(original);

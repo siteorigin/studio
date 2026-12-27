@@ -42,6 +42,7 @@ import {
   type Round,
   captureReview,
   completeRun,
+  endAfterDecline,
   endKeptAsAsked,
   ended,
   finish,
@@ -194,6 +195,8 @@ function resumeForNudge(attempt: RunAttempt, text: string) {
  */
 export async function judgeEdit(attempt: RunAttempt): Promise<Round> {
   const { signal, macros } = attempt;
+  if (attempt.keepAsked) return ended(stopAsAsked(attempt));
+  if (attempt.declinedLocalChange) return ended(endAfterDecline(attempt));
   // Links a "continue" brought back connect as soon as their page exists, even when nothing else changed.
   const carried = !changedHere(attempt) && macros.pendingLinks.length ? await connectLinks(attempt) : null;
   const waiting = carried?.missing ?? [];

@@ -831,6 +831,22 @@ export async function stopAsAsked(attempt: RunAttempt) {
   await keepSoFar(attempt, AS_ASKED);
 }
 
+/** A local review closes the request. Earlier work still needs validation and
+ * one-step undo. A refusal must never become a prompt to retry or to escalate. */
+export async function endAfterDecline(attempt: RunAttempt) {
+  attempt.msg.text = '';
+  const stopped = 'The change was not confirmed';
+  if (!changedHere(attempt) && !attempt.noteStage.changes().length)
+    return revertAndFinish(attempt, 'no-changes', stopped + '. Nothing was changed.');
+  return keepSoFar(attempt, {
+    stopped,
+    early: stopped,
+    here: '',
+    nothing: 'no-changes',
+    row: { status: 'issue', text: 'The change you declined was left out.' }
+  });
+}
+
 /** Why a run ends before it is finished, as its result says it. */
 interface EarlyEnd {
   /** Opens the account of one that keeps nothing: "Stopped after the 10-minute time limit". */
@@ -840,7 +856,7 @@ interface EarlyEnd {
   /** Ends that sentence when the request can be continued. */
   here: string;
   /** How one that turns out to have changed nothing ends. */
-  nothing: 'failed' | 'cancelled';
+  nothing: 'failed' | 'cancelled' | 'no-changes';
   row: ChatCheck;
   /** The limit it reached. None for one the author stopped, which is no failure. */
   error?: string;
@@ -994,10 +1010,11 @@ async function endEarly(attempt: RunAttempt, { stopped, early, here, nothing, ro
     );
     return;
   }
+  const resume = !attempt.declinedLocalChange;
   await finish(
     attempt,
     'partial',
-    `${early}${here}. The changes so far are checked and kept${undo('them')}. Reply "continue" to carry on.`,
+    `${early}${here}. The changes so far are checked and kept${undo('them')}.` + (resume ? ' Reply "continue" to carry on.' : ''),
     {
       changes: [...stepChanges(attempt), ...changes],
       checks: [
@@ -1012,9 +1029,7 @@ async function endEarly(attempt: RunAttempt, { stopped, early, here, nothing, ro
       canUndo: committed,
       usage: attempt.usage,
       error,
-      incomplete: true,
-      unfinished: unfinishedPages(attempt),
-      pendingLinks: macros.pendingLinks
+      ...(resume ? { incomplete: true, unfinished: unfinishedPages(attempt), pendingLinks: macros.pendingLinks } : {})
     }
   );
 }
