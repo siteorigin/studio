@@ -95,6 +95,54 @@ describe.skipIf(!existsSync(chromium.executablePath()))('boxes on an isolated pr
     }
   });
 
+  it('keeps the controls and padding of one code row without widening ambiguous, hidden or cross-placement matches', async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    try {
+      await page.setContent(
+        '<script>window.__siteoriginPreview={key:"preview",mounted:true}</script><style>body{margin:0} article,li,[role="row"]{display:flex;padding:10px;height:80px} p{margin:0;width:130px;height:25px} button{margin-left:auto}</style><section data-so-code data-so-ctx="page:p" data-so-node="times"></section>'
+      );
+      await page.addScriptTag({ content: bridge, type: 'module' });
+      const desc = { ctx: 'page:p', node: 'times', items: '', bind: 'items.title#book' };
+      const row = { list: 'items', members: [desc, desc] };
+      async function boxes(html: string, target: typeof row | typeof desc = row) {
+        await page.evaluate('document.querySelector("section").innerHTML = ' + JSON.stringify(html));
+        return page.evaluate<Box[]>('window.__siteoriginPreview.geometry(' + JSON.stringify({ view: 'page', target }) + ').matches');
+      }
+      const title = '<p data-so-text="items.title#book">Reading</p>';
+      const sibling = '<p data-so-text="items.title#next">Supper</p>';
+      const first = '<article>' + sibling + '</article>';
+      const controls = '<button>Save session</button>';
+      const text = { x: 10, y: 10, width: 130, height: 25 };
+      for (const pair of [
+        ['<article>', '</article>'],
+        ['<li>', '</li>'],
+        ['<div role="row">', '</div>']
+      ]) {
+        const card = pair[0] + title + controls + pair[1];
+        expect(await boxes(first + card)).toEqual([
+          { ...text, y: 110 },
+          { x: 0, y: 100, width: 390, height: 100 }
+        ]);
+        expect(await boxes(card, desc)).toEqual([text]);
+      }
+      for (const extra of [
+        sibling,
+        '<p data-so-text="heading">Title</p>',
+        '<div data-so-node="embedded">Slot</div>',
+        '<div class="card so-oi-abc">Other repeated part</div>',
+        '<span data-so-slot-empty="sidebar">Add a note</span>'
+      ]) {
+        expect(await boxes('<article>' + title + controls + extra + '</article>')).toEqual([text]);
+      }
+      expect(await boxes('<article><div hidden>' + title + '</div>' + controls + '</article>')).toEqual([]);
+      expect(await boxes('<article class="so-code-root">' + title + controls + '</article>')).toEqual([text]);
+      expect(await boxes('<article class="so-oi-abc">' + title + controls + '</article>')).toEqual([text]);
+      expect(await boxes('<article>' + sibling + controls + '</article>')).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('draws a floating menu over the headline beneath it, including when the header itself is outside the crop', async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
     try {

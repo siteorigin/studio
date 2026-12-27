@@ -211,7 +211,7 @@ export function typeableRichAt(target) {
   return el && typeableText(el) ? el.classList.contains('so-rich') : null;
 }
 /** The class prefix an item's own styles take, which the preview gives every item of a code placement's repeated parts. */
-const ITEM_CLASS = 'so-oi-';
+export const ITEM_CLASS = 'so-oi-';
 const partItemMaps = new WeakMap();
 /**
  * Which item of which repeated part each item class names, in a code placement (`data-so-part-items`, written by the

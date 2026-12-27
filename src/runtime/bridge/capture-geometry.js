@@ -1,6 +1,6 @@
 // Read the same settled page the hidden window is about to photograph. No text or markup leaves the page here.
 // The bridge already knows which rendered box belongs to a placement, part or individual list item.
-import { descOf, findAll, PARENT, partDesc, partOwner, rectOf, TEXT_ATTR } from './dom.js';
+import { CODE_ROOT_CLASS, descOf, findAll, ITEM_CLASS, PARENT, partDesc, partOwner, rectOf, TEXT_ATTR } from './dom.js';
 import { findingDesc } from './readability.js';
 import { pictureOf } from './picture.js';
 
@@ -37,17 +37,41 @@ export function captureAddress(el, picture = false) {
   return { desc: findingDesc(el), box, ...(picture && box ? { picture: pictureOf(el) } : {}) };
 }
 
+// A filtered or sorted code list can mark its editable text without declaring
+// a repeated part. Its button, artwork and padding still belong to the row.
+// Only accept a semantic container inside the placement, never the root or
+// one with another item's markers or a slot. A hidden title proves nothing.
+const ROW = 'article, li, tr, [role="row"], [role="article"], [role="listitem"]';
+function textRow(el) {
+  const row = Element.prototype.closest.call(el, ROW);
+  if (!row || row === el || Element.prototype.matches.call(row, '[data-so-node], .' + CODE_ROOT_CLASS)) return;
+  if (partOwner(row) === partOwner(el) && rectOf(el, 'painted')) return row;
+}
+
+function containsOnlyItem(row, seen) {
+  const markers = '[data-so-node], [data-so-slot-empty], [' + TEXT_ATTR + '], [class*="' + ITEM_CLASS + '"]';
+  if (Element.prototype.matches.call(row, markers)) return false;
+  for (const mark of Element.prototype.querySelectorAll.call(row, markers)) if (!seen.has(mark)) return false;
+  return true;
+}
+
 // A price can carry both a part and a text marker. Count each element
 // once and never widen a missing item to the entire placement.
 export function* targetElements(target) {
   const seen = new Set();
+  const rows = new Set();
   for (const desc of target.members ?? [target]) {
     for (const el of findAll(desc)) {
       if (seen.has(el)) continue;
       seen.add(el);
       yield el;
+      if (target.members && desc.bind) {
+        const row = textRow(el);
+        if (row) rows.add(row);
+      }
     }
   }
+  for (const row of rows) if (!seen.has(row) && containsOnlyItem(row, seen)) yield row;
 }
 
 /** A row's visible markers are one region, rounded outwards as for a picture crop. */
