@@ -693,7 +693,11 @@ async function finishUnchanged(
   // Sent back, a reply that says nothing more ("Done.") leaves the change it described unmade.
   // A small model can report success after only reading the section or page.
   // Keep checking on the retry even after the nudge supersedes the read.
+  // Component tools can be offered to local models without the page section tools.
+  const localComponent = !!attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && attempt.authority.kind === 'component';
+  const declined = (localComponent || attempt.toolCaps.sectionEdits) && attempt.editRefused;
   const localEditContext =
+    localComponent ||
     (!!attempt.ad.onDevice && !attempt.teacher && (attempt.authority.kind === 'selection' || !!attempt.toolCaps.sectionEdits)) ||
     (!!attempt.toolCaps.sectionEdits &&
       (attempt.triedSiteWrite || attempt.deviceReplyRetried || attempt.claimNudged || !!latestSectionRead(items)));
@@ -789,7 +793,7 @@ async function finishUnchanged(
     );
   // An on-device model can claim success in any language. If a site edit failed, a later
   // read or an unchanged value cannot establish success. A real correction clears editRefused.
-  else if (unapplied || (attempt.toolCaps.sectionEdits && attempt.editRefused && !noted)) {
+  else if (unapplied || (declined && !noted)) {
     msg.text = existingLink
       ? `${existingLink} Nothing on the site changed.`
       : attempt.ad.onDevice
@@ -800,7 +804,7 @@ async function finishUnchanged(
       ...(!attempt.declinedLocalChange && !existingLink && attempt.replacementDraft ? { replacementDraft: attempt.replacementDraft } : {}),
       checks: [
         ...attempt.inspections.checks(session.state),
-        { status: 'issue', text: attempt.toolCaps.sectionEdits && attempt.editRefused ? DECLINED_DEVICE_EDIT_CHECK : UNAPPLIED_EDIT_CHECK },
+        { status: 'issue', text: declined ? DECLINED_DEVICE_EDIT_CHECK : UNAPPLIED_EDIT_CHECK },
         ...review.checks
       ],
       ...needs(attempt, attempt.finalText, true)

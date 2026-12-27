@@ -1636,6 +1636,52 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(session.state).toEqual(before);
   });
 
+  it.each([false, true])('reports a declined component repair even after an unchanged text assignment, section edits %s', async (edits) => {
+    const { session, send } = await offlineEditor('local-2b', false, false, edits);
+    const name = 'Moon exhibition';
+    const text = 'Open past midnight';
+    const applied = await session.apply(
+      {
+        operations: [
+          {
+            type: 'component.upsert',
+            name,
+            properties: { label: { type: 'string', label: 'Message', default: text } },
+            nodes: [
+              { kind: 'element', id: 'display', tag: 'div', children: ['title'], styles: { base: { width: '791px' } } },
+              { kind: 'text', id: 'title', tag: 'p', text: { $prop: 'label' } }
+            ]
+          }
+        ]
+      },
+      { label: 'Add a notice', source: 'user' }
+    );
+    expect(applied.ok).toBe(true);
+    const { definitionId: id } = applied.results![0] as { definitionId: string };
+    const before = structuredClone(session.state);
+    const revision = session.revision;
+    const claim = 'The phone viewport is now fitted.';
+    const { receipts, message } = await send(
+      'Fit this on a phone and keep the desktop width.',
+      { component: { id, name }, scope: undefined },
+      [
+        { id: 'bad', name: 'edit_definition_node', args: { nodeId: 'title', content: { interactionGroup: true } } },
+        { id: 'same', name: 'edit_definition_node', args: { nodeId: 'title', content: { text } } }
+      ],
+      'no-changes',
+      claim
+    );
+    expect(JSON.parse(receipts.get('bad')!)).toMatchObject({ ok: false });
+    expect(JSON.parse(receipts.get('same')!)).toMatchObject({ ok: true, changed: false, revision });
+    expect(message?.text).not.toContain(claim);
+    expect(message?.text).toContain('nothing on the site changed');
+    expect(message?.result?.summary).toEqual(message?.text);
+    expect(message?.result?.checks).toContainEqual({ status: 'issue', text: expect.stringContaining('declined') });
+    expect(message?.result?.canUndo).toBe(false);
+    expect(session.revision).toBe(revision);
+    expect(session.state).toEqual(before);
+  });
+
   it.each(['تم التعديل.', 'शीर्षक हटा दिया गया है।'])(
     'withholds an unsupported completion after a rejected local write followed by a no-op in %s',
     async (claim) => {
