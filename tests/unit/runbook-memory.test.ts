@@ -37,4 +37,16 @@ describe('local runbook references', () => {
     expect(use(ids[8])).toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('preserves requested checks and refuses to move approved copy to a different selector', () => {
+    const memory = new RunbookMemory();
+    const focus = { componentId: 'hero.split', equals: { field: 'heading', value: 'current' } };
+    const values = { node: 'one', current: 'First', text: 'Approved' };
+    const saved = { ...plan, guide: { ...guide, focus }, context: { ...context, render: ['/'], values } };
+    const id = memory.retain(saved, request).body.prepared as string;
+    const update = (values: Record<string, string>) => memory.resume(id, plan.task, { ...context, reuse: id, values }, false);
+    expect(update({ node: 'two' })).toBeUndefined();
+    expect(update({ current: 'Second' })).toBeUndefined();
+    expect(update({ text: 'Corrected' })?.context).toMatchObject({ render: ['/'], values: { ...values, text: 'Corrected' } });
+  });
 });

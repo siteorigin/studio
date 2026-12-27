@@ -59,17 +59,19 @@ export class RunbookMemory {
     if (context.projectId !== projectId || context.revision !== revision || context.page !== page || context.reviewShared !== reviewShared)
       return;
     const { guide } = entry;
+    // Asking for a missing value must not cancel the original render check.
+    const corrected = { ...context, render: context.render ?? entry.context.render };
     if (guide.status === 'list') {
       const next = context.targets;
       if (!targets || !next || targets.length !== next.length || targets.length !== guide.items.length) return;
       if (targets.some((t, i) => t.page !== next[i].page || changedTarget(guide.items[i].guide, t.values, next[i].values))) return;
       this.forget(id);
       const merged = targets.map(({ page, values }, i) => ({ page, values: { ...values, ...next[i].values } }));
-      return { guide: entry.guide, context: { ...context, targets: merged } };
+      return { guide, context: { ...corrected, targets: merged } };
     }
     if (context.targets || targets || changedTarget(guide, entry.context.values, context.values)) return;
     this.forget(id);
-    return { guide: entry.guide, context: { ...context, values: { ...entry.context.values, ...context.values } } };
+    return { guide, context: { ...corrected, values: { ...entry.context.values, ...context.values } } };
   }
 
   retain(plan: Entry, result: Reply): Reply {

@@ -1153,7 +1153,11 @@ describe('preparing guidance on the open project', () => {
     fetch.mockResolvedValueOnce(Response.json(rows(heading, metadata)));
     const targets = [{ page: '/', values: { text: 'March classes' } }, { page: '/' }];
     const first = await a.call('studio_runbook', { task: tasks, prepare: { projectId, revision, reuse: true, targets } });
-    expect(first.body).toMatchObject({ status: 'needs_input', row: 2, fields: ['title'], prepared: expect.any(String) });
+    expect(first.body).toMatchObject({
+      status: 'needs_input',
+      missing: [{ row: 2, goal: metadata.goal, fields: ['title'] }],
+      prepared: expect.any(String)
+    });
     const reuse = first.body.prepared;
     const request = { projectId, revision, reuse, targets: [{ page: '/' }, { page: '/', values: { title: 'Studio' } }] };
     const other = Object.values(r.session.state.pages).find((p) => p.route !== '/')!;
@@ -1221,6 +1225,73 @@ describe('preparing guidance on the open project', () => {
     }
     expect((await a.call('studio_context')).body.proposals).toEqual([]);
     expect(r.session.revision).toBe(revision);
+  });
+
+  it('requests every missing field in a client change list together, including selectors and nested values', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const { projectId, revision } = context;
+    const before = r.session.state;
+    const home = before.pages[before.site.homePageId];
+    const hero = home.nodes[home.rootIds[0]];
+    if (hero.kind !== 'instance') throw new Error('No hero');
+    const exact = {
+      ...guide,
+      focus: { ...guide.focus, equals: { field: 'heading', value: 'current' } },
+      fields: { current: 'The current heading.', text: 'The approved title.' },
+      steps: [{ tool: 'studio_edit', operation: 'set_text', input: { target: '$heading', field: 'heading', text: '$text' } }]
+    };
+    const link = {
+      ...guide,
+      goal: 'Email the teacher',
+      fields: { label: 'Short button text.' },
+      steps: [
+        {
+          tool: 'studio_edit',
+          operation: 'set_content',
+          input: { target: '$target', props: { primaryLink: { type: 'email', target: '$email' }, primaryLabel: '$label' } }
+        }
+      ]
+    };
+    const count = { checked: 4, failed: 0, unverified: 0 };
+    const checks = { contrast: count, overlaps: count, clippedText: count, tapTargets: count };
+    r.studio.inspectPage = async () => ({ checks, issues: [] });
+    const tasks = [exact.goal, metadata.goal, link.goal];
+    fetch.mockResolvedValueOnce(Response.json(rows(exact, metadata, link)));
+    const targets = (...entries: object[]) => entries.map((values) => ({ page: '/', values }));
+    const request = async (reuse: unknown, values: object[]) =>
+      (
+        await a.call('studio_runbook', {
+          task: tasks,
+          prepare: { projectId, revision, reuse, targets: values, ...(reuse === true ? { render: ['/'] } : {}) }
+        })
+      ).body;
+    const first = await request(true, targets({}, { title: 'Ceramics classes' }, { email: 'people@example.test' }));
+    expect(first).toMatchObject({
+      status: 'needs_input',
+      prepared: expect.any(String),
+      missing: [
+        { row: 1, goal: exact.goal, fields: ['current', 'text'], hints: exact.fields },
+        { row: 3, goal: link.goal, fields: ['label'], hints: link.fields }
+      ]
+    });
+    expect(first).not.toHaveProperty('preview');
+    expect(JSON.stringify(first)).not.toContain('people@example.test');
+    const next = await request(
+      first.prepared,
+      targets({ current: hero.props.heading, text: 'At the wheel' }, {}, { label: 'Email the teacher' })
+    );
+    expect(next, JSON.stringify(next)).toMatchObject({
+      status: 'ready',
+      rendered: { complete: true, review: false, pages: [{ page: '/' }] },
+      changes: [
+        { input: { text: 'At the wheel' } },
+        { input: { seoTitle: 'Ceramics classes' } },
+        { input: { props: { primaryLink: { target: 'people@example.test' }, primaryLabel: 'Email the teacher' } } }
+      ]
+    });
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.session.state).toBe(before);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('declines a client change list if a suggestion drops a constraint or an approved value', async () => {
@@ -1361,7 +1432,11 @@ describe('preparing guidance on the open project', () => {
     fetch.mockResolvedValueOnce(Response.json(rows(answer, answer)));
     const second = { item: saved[1].id };
     const initial = await request(first, second);
-    expect(initial).toMatchObject({ status: 'needs_input', row: 2, fields: ['text'], prepared: expect.any(String) });
+    expect(initial).toMatchObject({
+      status: 'needs_input',
+      missing: [{ row: 2, goal: answer.goal, fields: ['text'] }],
+      prepared: expect.any(String)
+    });
     for (const wrong of [{ node: 'different' }, { item: saved[1].id }]) {
       expect(await request(wrong, { text: 'Workshop' }, initial.prepared)).toMatchObject({
         status: 'unavailable',

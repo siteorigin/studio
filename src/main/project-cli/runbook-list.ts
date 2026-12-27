@@ -24,18 +24,17 @@ const internal = new Set(['owner', 'page', 'route', 'target', 'node', 'section',
 
 // A mismatched suggestion may be valid on its own but silently drop part
 // of the request. Count only the actual edit and its local selectors.
-function matchesFields({ focus, steps }: Guide, values: Record<string, unknown> = {}) {
-  const accepted = new Set<string>();
-  if (focus) accepted.add('node');
-  if (focus?.item) accepted.add('item');
-  if (focus?.equals) accepted.add(focus.equals.value);
+function requestedFields({ focus, steps }: Guide) {
+  const required = new Set<string>();
+  if (focus?.item) required.add('item');
+  if (focus?.equals) required.add(focus.equals.value);
   const collect = (value: unknown) => {
     if (value && typeof value === 'object') Object.values(value).forEach(collect);
     const slot = slotName(value);
-    if (slot && !internal.has(slot)) accepted.add(slot);
+    if (slot && !internal.has(slot)) required.add(slot);
   };
   for (const step of steps) if (step.tool === 'studio_edit') collect(step.input);
-  return Object.keys(values).every((key) => accepted.has(key));
+  return required;
 }
 
 // Check the unbound shape first. Resolution may substitute values for
@@ -167,16 +166,28 @@ export async function prepareList(opts: z.infer<typeof prepare>, list: z.infer<t
     return cache.get(key)!;
   };
   const changes: Change[] = [];
+  const missing: Array<{ row: number; goal: string; fields: string[]; hints?: Record<string, string> }> = [];
   const selected = new Set<string>();
   const written: Array<{ path: string[]; row: number }> = [];
   for (const [index, item] of items.entries()) {
     const row = index + 1;
-    if (!matchesFields(item.guide, targets[index].values))
+    const { values = {} } = targets[index];
+    const requested = requestedFields(item.guide);
+    if (Object.keys(values).some((key) => !requested.has(key) && !(key === 'node' && item.guide.focus)))
       return {
         body: { status: 'unavailable', row, message: 'The supplied fields do not match this edit. Check the task and its values.' }
       };
     const plan = await bindGuide({ projectId, revision, ...targets[index] }, false, async () => item.guide, snapshot);
-    if ('body' in plan) return { ...plan, body: { ...plan.body, row } };
+    if ('body' in plan) {
+      if (plan.isError || plan.body.status !== 'needs_input') return { ...plan, body: { ...plan.body, row } };
+      // A selector (such as an item label) can be required before the
+      // single-guide binder asks for text. Collect both in one round trip.
+      const fields = [...requested].filter((k) => !Object.hasOwn(values, k));
+      if (!fields.length) return refuse('Check the guide inputs for row ' + row + '.');
+      const hints = Object.entries(item.guide.fields ?? {}).filter(([field]) => fields.includes(field));
+      missing.push({ row, goal: item.guide.goal, fields, ...(hints.length ? { hints: Object.fromEntries(hints) } : {}) });
+      continue;
+    }
     const page = plan.preview.onlyPages?.[0];
     if (!page || plan.preview.changes.length !== 1) return refuse('Choose a page for each edit.');
     const [change] = plan.preview.changes;
@@ -190,6 +201,14 @@ export async function prepareList(opts: z.infer<typeof prepare>, list: z.infer<t
     selected.add(page);
     changes.push(change);
   }
+  if (missing.length)
+    return {
+      body: {
+        status: 'needs_input',
+        missing,
+        next: 'Supply the missing values in prepare.targets. Keep all rows in the same order. Row numbers start at 1.'
+      }
+    };
   const pages = [...selected];
   return checkPlan(
     {
