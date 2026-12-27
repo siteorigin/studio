@@ -6,7 +6,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { AiEvent, ChatContext, ChatMessage, ProviderId } from '@shared/api';
+import type { AiEvent, ChatContext, ChatMessage, ChatQuestion, ProviderId } from '@shared/api';
 import type { ElementRef, ProjectState } from '@shared/types';
 import { createStarterState } from '@catalogue/starters';
 import { validateState } from '@pipeline/validate';
@@ -44,6 +44,12 @@ export interface GradeContext {
 export type ScriptTurn = (req: CanonicalModelRequest) => ModelEvent[];
 export type ReplayProfile = 'frontier' | TeacherTarget;
 
+/** Only scripted device replays can confirm these exact changes to the starter. */
+export interface ScriptedReview {
+  kind: 'link' | 'remove';
+  detail: string;
+}
+
 export interface EvalCase {
   /** Stable forever: reports are compared by this ID. Change `version` when the prompt or grading changes. */
   id: string;
@@ -59,6 +65,7 @@ export interface EvalCase {
   live?: { turns: number; growthTokensPerTurn?: number };
   /** Answers to questions the assistant asks, in order. After these it is told to use its judgement. */
   answers?: string[];
+  scriptedReviews?: ScriptedReview[];
   setup?(state: ProjectState): void;
   /**
    * The route of the page the request is sent from with "This page" chosen in the composer, so the run may change only
@@ -170,6 +177,7 @@ export interface CaseTrace {
   adapter: string;
   model: string;
   prompt: string;
+  reviews?: { question: string; answer: string }[];
   turns: Array<{ text: string; toolCalls: TraceToolCall[] }>;
   outcome: Pick<CaseResult, 'pass' | 'score' | 'status' | 'checks' | 'validationErrors' | 'compileErrors'>;
 }
@@ -225,7 +233,7 @@ export function scriptedRun(profile: string): { options: RunOptions; capabilitie
       adapterName: `scripted-${profile}`,
       model,
       provider: profile === 'frontier' ? 'openai' : profile === 'siteorigin' ? 'siteorigin' : 'local',
-      ...(isLocalStudent(profile) ? { onDevice: profile } : {}),
+      ...(isLocalStudent(profile) ? { onDevice: profile, scriptedReviews: true } : {}),
       adapter: (c, state) => new ScriptedAdapter(c.script(state, profile), capabilities)
     },
     capabilities
@@ -321,6 +329,8 @@ export interface RunOptions {
   provider?: ProviderId;
   /** Pin the run to SiteOrigin Studio's own weights, including the editor's recipient and tool checks. */
   onDevice?: LocalStudent;
+  /** Reproduce only the case's fixed author decisions. Live adapters leave this off. */
+  scriptedReviews?: boolean;
   /** Builds the adapter for one case. The fake adapter uses the case's script. */
   adapter(c: EvalCase, state: () => ProjectState): AgentModelAdapter;
   /** A run that takes longer than this is stopped and graded as it stands. */
@@ -329,6 +339,17 @@ export interface RunOptions {
 }
 
 const errorsOf = (list: Array<{ severity: string; message: string }>) => list.filter((d) => d.severity === 'error').map((d) => d.message);
+
+/** A generic text answer declines the editor's review. Recognise only these two dialogs,
+ * in order, with the same full change list that the scripted author agreed to. */
+export function answerReview(q: ChatQuestion, expected?: ScriptedReview): string | undefined {
+  if (!q.own || q.widen || q.formRouting || q.proposedCopy || !q.detail || q.choices.length !== 2) return;
+  const [keep, allow] = q.choices;
+  const approved = (kind: ScriptedReview['kind']) => (expected?.kind === kind && expected.detail === q.detail ? allow : keep);
+  if (q.text === 'Change where this link goes?' && keep === 'Keep the link' && allow === 'Change the link') return approved('link');
+  if (q.text === 'Remove this content from the site?' && keep === 'Keep the content' && allow === 'Remove content')
+    return approved('remove');
+}
 
 export async function runCase(c: EvalCase, opts: RunOptions): Promise<{ result: CaseResult; trace: CaseTrace }> {
   const dir = mkdtempSync(join(tmpdir(), 'so-eval-'));
@@ -340,6 +361,7 @@ export async function runCase(c: EvalCase, opts: RunOptions): Promise<{ result: 
     const baselineValidate = new Set(errorsOf(validateState(before)));
     const recorder = new RecordingAdapter(opts.adapter(c, () => session.state));
     const answers = [...(c.answers ?? [])];
+    const reviews: NonNullable<CaseTrace['reviews']> = [];
     let last: ChatMessage | undefined;
     let asked: string | null = null;
     let busy = false;
@@ -354,7 +376,10 @@ export async function runCase(c: EvalCase, opts: RunOptions): Promise<{ result: 
           const id = q.id;
           asked = id;
           queueMicrotask(() => {
-            orch.answer(e.runId, id, answers.shift() ?? 'Use your best judgement.');
+            const choice = opts.onDevice && opts.scriptedReviews ? answerReview(q, c.scriptedReviews?.[reviews.length]) : undefined;
+            const answer = choice ?? answers.shift() ?? 'Use your best judgement.';
+            if (q.own) reviews.push({ question: q.text, answer });
+            orch.answer(e.runId, id, answer);
             asked = null;
           });
         }
@@ -455,6 +480,7 @@ export async function runCase(c: EvalCase, opts: RunOptions): Promise<{ result: 
       adapter: opts.adapterName,
       model: opts.model,
       prompt: c.prompt,
+      ...(reviews.length ? { reviews } : {}),
       turns: recorder.trace,
       outcome: { pass: result.pass, score: result.score, status: result.status, checks, validationErrors, compileErrors }
     };

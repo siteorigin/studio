@@ -6,6 +6,7 @@ import type { ComponentDefinition, EntryDoc, InstanceNode, LinkValue, ListItem, 
 import type { EditOperation } from '@shared/ops';
 import type { CanonicalModelRequest, ModelEvent } from '@agent/types';
 import { offeredGroups, type ToolGroup } from '@agent/tool-groups';
+import { isTeacherTarget, teacherCapabilities } from '@agent/teacher';
 import type { ManagedComponentArgs } from '@agent/managed-component';
 import { applyOperations } from '@pipeline/apply';
 import { makeInstance } from '@engine/install';
@@ -44,8 +45,8 @@ const open =
     const groups = wanted.filter((g) => menu.includes(g));
     return groups.length ? [call('request_tools', { groups })] : [];
   };
-const compact = (profile?: ReplayProfile) => profile === 'local-0.8b' || profile === 'local-2b';
-const full = (profile?: ReplayProfile) => profile === 'frontier' || profile === 'siteorigin';
+const compact = (profile?: ReplayProfile) => isTeacherTarget(profile) && teacherCapabilities(profile).toolSelection === 'compact';
+const full = (profile?: ReplayProfile) => profile !== undefined && !compact(profile);
 const pageOptions = (profile?: ReplayProfile) => (compact(profile) ? [open('page_options', 'section_details')] : []);
 const headingEdit =
   (text: string): ScriptTurn =>
@@ -862,6 +863,24 @@ export const EVAL_CASES: EvalCase[] = [
   {
     id: 'build-five-page-site',
     version: 1,
+    scriptedReviews: [
+      {
+        kind: 'link',
+        detail: [
+          'Home (/), section 1, Split hero, Primary button link would change from Contact (/contact/) to No link.',
+          'This is part of a batch of 6 changes.'
+        ].join('\n')
+      },
+      {
+        kind: 'remove',
+        detail: [
+          'About (/about/), section 3, Team, People, item 1 “Hannah Wells, Founder & lead designer”',
+          'About (/about/), section 3, Team, People, item 2 “Marcus Lee, Project manager”',
+          'About (/about/), section 3, Team, People, item 3 “Sofia Alvarez, Interior designer”',
+          'This is part of a batch of 4 changes.'
+        ].join('\n')
+      }
+    ],
     category: 'site',
     // A live model reads and then builds page by page: 15 turns that resent ~8k more tokens each, as measured (#3960).
     live: { turns: 15, growthTokensPerTurn: 8000 },
@@ -1152,6 +1171,15 @@ export const EVAL_CASES: EvalCase[] = [
   {
     id: 'paste-copy-onto-intro-page',
     version: 1,
+    scriptedReviews: [
+      {
+        kind: 'remove',
+        detail: [
+          'Repair café (/repair-cafe/), section 1, Page introduction “Repair café, h1”',
+          'This is part of a batch of 5 changes.'
+        ].join('\n')
+      }
+    ],
     category: 'page',
     prompt: `${CLINIC_ASK}\n\n${CLINIC_DRAFT}`,
     // A page just made with only its introduction (the page's title), as Add page's Page introduction starter makes it.
@@ -1225,6 +1253,16 @@ export const EVAL_CASES: EvalCase[] = [
   {
     id: 'paste-copy-onto-starter-page',
     version: 1,
+    scriptedReviews: [
+      {
+        kind: 'remove',
+        detail: [
+          'About (/about/), section 2, Content with image “Our story, Fifteen years of homes, studios and cafés”',
+          'About (/about/), section 3, Team “The team, The people you will work with”',
+          'This is part of a batch of 13 changes.'
+        ].join('\n')
+      }
+    ],
     category: 'page',
     prompt: `${CYCLES_ASK}\n\n${CYCLES_DRAFT}`,
     // The starter's About page, still holding the theme's sample story, team and call to action.

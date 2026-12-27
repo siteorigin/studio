@@ -4,7 +4,7 @@ import { studentModel, teacherCapabilities, TEACHER_TARGETS } from '@agent/teach
 import { requestToolsTool } from '@agent/tool-groups';
 import type { ToolDefinition } from '@agent/types';
 import { EVAL_CASES } from '../../scripts/eval/cases';
-import { scriptedRun, ScriptedAdapter, type ReplayProfile } from '../../scripts/eval/harness';
+import { answerReview, scriptedRun, ScriptedAdapter, type ReplayProfile } from '../../scripts/eval/harness';
 
 const tool = (name: string): ToolDefinition => ({ name, description: name, parameters: {} });
 
@@ -29,6 +29,26 @@ function replay(profile: ReplayProfile, id: string) {
 }
 
 describe('offline profile evaluation', () => {
+  it('limits scripted approvals to the exact editor dialog and the entire planned change', () => {
+    const review = EVAL_CASES.find((c) => c.id === 'paste-copy-onto-intro-page')!.scriptedReviews![0];
+    const q = {
+      own: true as const,
+      text: 'Remove this content from the site?',
+      detail: review.detail,
+      choices: ['Keep the content', 'Remove content']
+    };
+    expect(answerReview(q, review)).toBe('Remove content');
+    expect(answerReview(q)).toBe('Keep the content');
+    expect(answerReview(q, { kind: 'link', detail: q.detail })).toBe('Keep the content');
+    expect(answerReview({ ...q, detail: q.detail + '\nAnother section' }, review)).toBe('Keep the content');
+    expect(answerReview({ ...q, own: undefined }, review)).toBeUndefined();
+    expect(answerReview({ ...q, widen: true }, review)).toBeUndefined();
+    expect(answerReview({ ...q, proposedCopy: [{ label: 'Title', text: 'New' }] }, review)).toBeUndefined();
+    expect(answerReview({ ...q, choices: q.choices.toReversed() }, review)).toBeUndefined();
+    expect(answerReview({ ...q, choices: [...q.choices, 'Continue'] }, review)).toBeUndefined();
+    expect(answerReview({ ...q, text: 'Change this form?' }, review)).toBeUndefined();
+  });
+
   it.each(TEACHER_TARGETS)('replays %s with the same model ID and capabilities as the teacher target', (profile) => {
     const { options, capabilities } = scriptedRun(profile);
     expect(options.provider).toBe(profile === 'siteorigin' ? 'siteorigin' : 'local');
@@ -40,6 +60,12 @@ describe('offline profile evaluation', () => {
     expect(options.model).toBe(PROVIDER_MODELS.openai[0].id);
     expect(capabilities.toolSelection).toBe('progressive');
     expect(() => scriptedRun('unlisted')).toThrow('--scripted-profile');
+  });
+  it.each(TEACHER_TARGETS)('opens the page editing group on every compact %s menu', async (profile) => {
+    const step = replay(profile, 'add-services-page-nav');
+    const calls = await step(requestToolsTool(['page_options']));
+    if (teacherCapabilities(profile).toolSelection === 'compact') expect(calls).toEqual([['request_tools', { groups: ['page_options'] }]]);
+    else expect(calls[0][0]).toBe('upsert_page_with_sections');
   });
   it('requests only the groups on the menu and skips an already open group without spending a turn', async () => {
     const brand = replay('frontier', 'brand-retheme');

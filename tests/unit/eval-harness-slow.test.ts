@@ -10,6 +10,7 @@ import {
   REPORT_SCHEMA_VERSION,
   runCase,
   runSuite,
+  scriptedRun,
   SCRIPTED_PROFILES,
   ScriptedAdapter,
   scriptedAdapter,
@@ -59,6 +60,32 @@ describe('agent benchmark', () => {
     expect(report.summary.compileClean).toBe(EVAL_CASES.length);
     expect(report.summary.validateClean).toBe(EVAL_CASES.length);
   }, 120000);
+
+  it.each([
+    ['build-five-page-site', ['Change the link', 'Remove content']],
+    ['paste-copy-onto-intro-page', ['Remove content']],
+    ['paste-copy-onto-starter-page', ['Remove content']]
+  ] as const)('replays the expected editor reviews for %s on the compact profile', async (id, choices) => {
+    const { options } = scriptedRun('local-2b');
+    const { result, trace } = await runCase(byId(id), options);
+    expect(result).toMatchObject({ pass: true, scopeViolations: 0, invalidOps: 0, validateClean: true, compileClean: true });
+    expect(trace.reviews?.map((r) => r.answer)).toEqual(choices);
+  });
+
+  it('leaves a mismatched or unplanned local review unconfirmed', async () => {
+    const { options } = scriptedRun('local-2b');
+    const c = byId('paste-copy-onto-intro-page');
+    const other = byId('paste-copy-onto-starter-page');
+    for (const test of [
+      { ...c, scriptedReviews: other.scriptedReviews },
+      { ...c, scriptedReviews: [] }
+    ]) {
+      const { result, trace } = await runCase(test, options);
+      expect(result).toMatchObject({ pass: false, status: 'no-changes (incomplete)' });
+      expect(trace.reviews).toHaveLength(1);
+      expect(trace.reviews?.[0].answer).toBe('Keep the content');
+    }
+  });
 
   it('runs a local model under the local time limit, as the editor does', async () => {
     const cloud = LIMITS.activeMs;

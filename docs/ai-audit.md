@@ -123,6 +123,8 @@ done
 npm run perf:prompt -- --fixture small --iterations 1 --dump .tmp/assistant-wire --out .tmp/assistant-prompt.json
 ```
 
+For a scripted device profile, the test author confirms four specific changes to sample content across the five-page site and the two pasted pages. Each decision requires the expected editor dialog and its full change list in order. Use `--trace` to inspect the review questions and answers. A live checkpoint receives no scripted approvals. Check the trace for an unanswered review before attributing an incomplete edit to the model.
+
 ## Evaluate a checkpoint directly
 
 Create a trusted local TypeScript or JavaScript module that exports `loadStudent()`. It can return the same `LoadedStudent` passed to the editor, or a promise of one, with an optional asynchronous `dispose()` method. The [evaluation runner](../scripts/eval/device.ts) executes that module in the CLI process, loads it once and releases it at the end. The reported model and context come from the loader. Keep module paths and weights under your control.
