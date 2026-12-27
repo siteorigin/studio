@@ -651,6 +651,127 @@ describe('somebody else edits meanwhile', () => {
     return byHand(r, [{ type: 'instance.setProp', owner: { kind: 'page', id: home.id }, nodeId: node.id, prop: 'heading', value }]);
   };
 
+  it('keeps the author’s page when the agent adds a different one, including through Undo', async () => {
+    const r = await rig();
+    const created = await r.call('studio_edit', {
+      mode: 'preview',
+      changes: [{ operation: 'page.create', input: { pageId: 'pg_workshop', title: 'Workshop', route: '/workshop/' } }]
+    });
+    expect(created.body.status, JSON.stringify(created.body)).toBe('proposed');
+    await byHand(r, [{ type: 'page.create', pageId: 'pg_team', title: 'Team', route: '/team/' }]);
+    const live = r.session.state;
+    const done = await r.call('studio_finish', { proposalVersion: 1, proposal: created.body.proposal, action: 'apply' });
+    expect(done.body, JSON.stringify(done.body)).toMatchObject({ status: 'applied', merged: expect.any(String) });
+    expect(r.session.state.site.pageOrder).toEqual([...live.site.pageOrder, 'pg_workshop']);
+    expect(r.session.state.pages.pg_team).toEqual(live.pages.pg_team);
+    expect(r.session.state.pages.pg_workshop.route).toBe('/workshop/');
+    await r.session.undo();
+    expect(r.session.state).toEqual(live);
+  });
+
+  it.each([undefined, 0])('keeps two independent sections on one page at index %s and undoes just the proposed section', async (index) => {
+    const r = await rig();
+    const { home } = hero(r);
+    const input = (newNodeId: string) => ({
+      owner: { kind: 'page', id: home.id },
+      definitionId: 'foundation.hero.split',
+      newNodeId,
+      ...(index === undefined ? {} : { index })
+    });
+    const proposal = await r.call('studio_edit', { mode: 'preview', changes: [{ operation: 'node.insert', input: input('n_agent') }] });
+    expect(proposal.body.status, JSON.stringify(proposal.body)).toBe('proposed');
+    await byHand(r, [{ type: 'node.insert', ...input('n_author') }]);
+    const live = r.session.state;
+    const done = await r.call('studio_finish', { proposalVersion: 1, proposal: proposal.body.proposal, action: 'apply' });
+    expect(done.body, JSON.stringify(done.body)).toMatchObject({ status: 'applied', merged: expect.any(String) });
+    const roots = [...live.pages[home.id].rootIds];
+    roots.splice(index ?? roots.length, 0, 'n_agent');
+    expect(r.session.state.pages[home.id].rootIds).toEqual(roots);
+    expect(r.session.state.pages[home.id].nodes.n_author).toEqual(live.pages[home.id].nodes.n_author);
+    await r.session.undo();
+    expect(r.session.state).toEqual(live);
+  });
+
+  it('does not move a proposed section past an intervening addition to meet a fixed index', async () => {
+    const r = await rig();
+    const { home } = hero(r);
+    const owner = { kind: 'page', id: home.id };
+    const input = { owner, definitionId: 'foundation.hero.split', newNodeId: 'n_agent', index: 2 };
+    const { body } = await r.call('studio_edit', { changes: [{ operation: 'node.insert', input }], mode: 'preview' });
+    expect(body.status).toBe('proposed');
+    await byHand(r, [{ type: 'node.insert', ...input, newNodeId: 'n_author', index: 0 }]);
+    const live = r.session.state;
+    expect((await r.call('studio_finish', { proposalVersion: 1, proposal: body.proposal, action: 'apply' })).isError).toBe(true);
+    expect(r.session.state).toBe(live);
+  });
+
+  const topics = (label: string | null) => ({ topics: { label: 'Topics', terms: label ? { lighting: { label } } : {} } });
+  const startNews = () => ({
+    type: 'collection.create',
+    collectionId: 'news',
+    name: 'Studio news',
+    kind: 'structured',
+    hasBody: true,
+    taxonomies: topics('Lighting')
+  });
+  const newsItem = () => ({
+    collectionId: 'news',
+    entryId: 'en_spring',
+    title: 'Spring workshop',
+    terms: { topics: ['lighting'] },
+    body: [{ type: 'p', spans: [{ text: 'The spring workshop starts on Saturday.' }] }]
+  });
+  it.each(['renamed', 'removed', 'disabled'])('keeps a proposed post unsaved when its category or text has been %s', async (change) => {
+    const r = await rig();
+    await byHand(r, [startNews()]);
+    const { body } = await r.call('studio_edit', { mode: 'preview', changes: [{ operation: 'entry.create', input: newsItem() }] });
+    expect(body.status, JSON.stringify(body)).toBe('proposed');
+    await byHand(r, [
+      {
+        type: 'collection.update',
+        collectionId: 'news',
+        ...(change === 'disabled' ? { hasBody: false } : { taxonomies: topics(change === 'removed' ? null : 'Ceramics') })
+      }
+    ]);
+    const live = r.session.state;
+    const finish = await r.call('studio_finish', { proposalVersion: 1, proposal: body.proposal, action: 'apply' });
+    expect(finish, JSON.stringify(finish.body)).toMatchObject({ isError: true, body: { changed: false } });
+    expect(r.session.state).toBe(live);
+    expect(r.session.state.collections.news.entries).toEqual({});
+  });
+  it('allows a post in a different category and preserves both labels', async () => {
+    const r = await rig();
+    const topicsWithFurniture = (label: string) => ({
+      topics: { label: 'Topics', terms: { lighting: { label }, furniture: { label: 'Furniture' } } }
+    });
+    await byHand(r, [{ ...startNews(), taxonomies: topicsWithFurniture('Lighting') }]);
+    const { body } = await r.call('studio_edit', {
+      mode: 'preview',
+      changes: [{ operation: 'entry.create', input: { ...newsItem(), terms: { topics: ['furniture'] } } }]
+    });
+    expect(body.status).toBe('proposed');
+    await byHand(r, [{ type: 'collection.update', collectionId: 'news', taxonomies: topicsWithFurniture('Ceramics') }]);
+    const finish = await r.call('studio_finish', { proposalVersion: 1, proposal: body.proposal, action: 'apply' });
+    expect(finish.body, JSON.stringify(finish.body)).toMatchObject({ status: 'applied', merged: expect.any(String) });
+    expect(r.session.state.collections.news.settings.taxonomies).toEqual(topicsWithFurniture('Ceramics'));
+    expect(r.session.state.collections.news.entries.en_spring.terms).toEqual({ topics: ['furniture'] });
+  });
+
+  it('keeps the old category name for a new post added while a rename was pending', async () => {
+    const r = await rig();
+    await byHand(r, [startNews()]);
+    const { body } = await r.call('studio_edit', {
+      mode: 'preview',
+      changes: [{ operation: 'collection.update', input: { collectionId: 'news', taxonomies: topics('Ceramics') } }]
+    });
+    expect(body.status, JSON.stringify(body)).toBe('proposed');
+    await byHand(r, [{ type: 'entry.create', ...newsItem() }]);
+    const live = r.session.state;
+    const finish = await r.call('studio_finish', { proposalVersion: 1, proposal: body.proposal, action: 'apply' });
+    expect(finish, JSON.stringify(finish.body)).toMatchObject({ isError: true, body: { changed: false } });
+    expect(r.session.state).toBe(live);
+  });
+
   it('keeps the newer work and names the element both changed', async () => {
     const r = await rig();
     const { body } = await r.call('studio_edit', { changes: [setHeading(r, 'The agent’s')], mode: 'preview' });

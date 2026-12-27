@@ -46,6 +46,27 @@ describe('merging', () => {
     ]);
   });
 
+  it('keeps insertions in distinct gaps but refuses a reorder, removal or reused ID alongside another insertion', async () => {
+    const { base } = await setup();
+    const [first, second] = base.site.pageOrder;
+    const next = edited(base, { type: 'page.create', title: 'Hours', pageId: 'pg_hours', afterPageId: second });
+    const live = edited(base, { type: 'page.create', title: 'Directions', pageId: 'pg_directions', afterPageId: first });
+    const result = mergeProposal(base, next, live);
+    if (!('state' in result)) throw new Error(JSON.stringify(result));
+    expect(result.state.site.pageOrder).toEqual([first, 'pg_directions', second, 'pg_hours', ...base.site.pageOrder.slice(2)]);
+    const order = (pageOrder: string[]) => ({ ...live, site: { ...live.site, pageOrder } });
+    for (const other of [
+      [second, first, ...base.site.pageOrder.slice(2), 'pg_directions'],
+      [...base.site.pageOrder.slice(1), 'pg_directions'],
+      [...live.site.pageOrder, 'pg_hours'],
+      [...live.site.pageOrder, 'pg_directions']
+    ]) {
+      expect(mergeProposal(base, next, order(other))).toMatchObject({
+        conflicts: expect.arrayContaining([expect.objectContaining({ target: expect.stringMatching(/pageOrder/) })])
+      });
+    }
+  });
+
   it('names an element both changed, and takes one both changed alike', async () => {
     const { base, a, heading } = await setup();
     const clash = mergeProposal(base, edited(base, heading(a.id, 'Mine')), edited(base, heading(a.id, 'Theirs')));

@@ -1958,6 +1958,38 @@ try {
   assert.equal(conflict.body.status, 'conflict', JSON.stringify(conflict.body));
   assert.equal(heroOf(await read()).props.heading, 'The author’s words');
 
+  step('merge pages and sections added side by side and undo each contributor independently');
+  const startingPoint = await snapshot();
+  const additions = (who) => [
+    { type: 'page.create', pageId: 'pg_' + who, title: who === 'editor' ? 'Directions' : 'Visit times', route: '/visit-' + who + '/' },
+    { type: 'node.insert', owner: { kind: 'page', id: home.id }, definitionId: 'foundation.hero.split', newNodeId: 'n_' + who }
+  ];
+  const concurrent = (
+    await ok('studio_edit', {
+      projectId,
+      revision: (await ok('studio_context')).body.revision,
+      mode: 'preview',
+      changes: additions('agent').map(({ type, ...input }) => ({ operation: type, input }))
+    })
+  ).body;
+  const authored = await win.evaluate(
+    (operations) => window.builder.project.apply({ operations }, { label: 'Add directions' }),
+    additions('editor')
+  );
+  assert.ok(authored.ok, JSON.stringify(authored.error));
+  const editorOnly = await snapshot();
+  const together = (
+    await ok('studio_finish', { proposal: concurrent.proposal, proposalVersion: concurrent.proposalVersion, action: 'apply' })
+  ).body;
+  assert.ok(together.merged);
+  const combined = await snapshot();
+  assert.deepEqual(combined.site.pageOrder.slice(-2), ['pg_editor', 'pg_agent']);
+  assert.deepEqual(combined.pages[home.id].rootIds.slice(-2), ['n_editor', 'n_agent']);
+  await ok('studio_act', { projectId, operation: 'undo', input: { revision: together.revision } });
+  assert.deepEqual(await snapshot(), editorOnly);
+  await win.evaluate(() => window.builder.project.undo());
+  assert.deepEqual(await snapshot(), startingPoint);
+
   step('content every page shares says so first');
   const overview = (await ok('studio_read', { operation: 'read_project' })).body;
   const [shared] = overview.shell.footer;

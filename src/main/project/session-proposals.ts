@@ -7,7 +7,7 @@
  * are both kept, and one thing both changed is a conflict that names it. Newer work is never overwritten. What the
  * merge gives is then checked as a design put on the site is (session-adopt.ts): nothing it would break.
  */
-import type { ProjectState } from '@shared/types';
+import type { Collection, ProjectState } from '@shared/types';
 import { newAuthorReferencesProblem } from '@shared/authors';
 import { needsAuthor } from './author-review';
 import { lockedChange } from '@engine/locks';
@@ -63,6 +63,35 @@ const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
 /** An element of a page, layout or design, or a named record: taken whole, so two edits to one are a conflict. */
 const isUnit = (v: Record<string, unknown>) => typeof v.id === 'string' && typeof v.kind === 'string';
 
+/** Page and section order is a list of stable IDs. Keep independent insertions only if
+ * both sides still contain each original ID exactly once, in its original order. */
+function insertionsOnly(base: unknown, next: unknown, live: unknown): string[] | null {
+  if (!Array.isArray(base) || !Array.isArray(next) || !Array.isArray(live) || !base.every((id) => typeof id === 'string')) return null;
+  const taken = new Set(base);
+  if (taken.size !== base.length) return null;
+  const gaps = (ids: unknown[]) => {
+    const added = Array.from({ length: base.length + 1 }, (): string[] => []);
+    let at = 0;
+    for (const id of ids) {
+      if (typeof id !== 'string') return null;
+      if (id === base[at]) at++;
+      else {
+        if (taken.has(id)) return null;
+        taken.add(id);
+        added[at].push(id);
+      }
+    }
+    return at === base.length ? added : null;
+  };
+  const proposed = gaps(next);
+  const saved = gaps(live);
+  if (!proposed || !saved) return null;
+  // Insertion at an index precedes a new sibling there. Appending goes after every
+  // saved sibling. The original operations must still replay to exactly this order.
+  const ordered = base.flatMap((id, i) => [...proposed[i], ...saved[i], id]);
+  return [...ordered, ...saved[base.length], ...proposed[base.length]];
+}
+
 /**
  * `live` with what `next` changed since `base`: each key only one side changed is that side's, and one both changed alike
  * is kept. `clash` hears the path of each both changed differently, which keeps what is live.
@@ -70,6 +99,10 @@ const isUnit = (v: Record<string, unknown>) => typeof v.id === 'string' && typeo
 function mergeValue(base: unknown, next: unknown, live: unknown, path: string[], clash: (path: string[]) => void): unknown {
   if (exact(next, base) || exact(next, live)) return live;
   if (exact(live, base)) return next;
+  if (path.length === 1 && (path[0] === 'pageOrder' || path[0] === 'rootIds')) {
+    const combined = insertionsOnly(base, next, live);
+    if (combined) return combined;
+  }
   // The document itself is always opened: only what is inside it can be a unit.
   if (!isObject(base) || !isObject(next) || !isObject(live) || (path.length && (isUnit(base) || isUnit(next) || isUnit(live)))) {
     // The order an element's own fields were written in says nothing.
@@ -89,6 +122,11 @@ function mergeValue(base: unknown, next: unknown, live: unknown, path: string[],
   // What only the other side has goes after what it follows there.
   Object.keys(then).forEach((key, i, all) => {
     if (keys.includes(key)) return;
+    // The nodes map records creation order. Only rootIds controls their order on the page.
+    if (!moved && path.length === 1 && path[0] === 'nodes') {
+      keys.push(key);
+      return;
+    }
     const after = all.slice(0, i).findLast((k) => keys.includes(k));
     keys.splice(after === undefined ? 0 : keys.indexOf(after) + 1, 0, key);
   });
@@ -125,6 +163,30 @@ function conflictAt(document: string, at: string[], state: ProjectState): Propos
   const nodeId = nodes >= 0 ? at[nodes + 1] : undefined;
   if (nodeId) return { document, target: `${name}, element ${nodeId}`, nodeId };
   return { document, target: at.length ? `${name}, ${at.join('.')}` : name };
+}
+
+/** An entry stores term IDs. A new assignment can replay successfully even after
+ * someone changed the meaning of its ID, for instance from Lighting to Ceramics. */
+function changedTopic(base: Collection, edited: Collection, other: Collection, entryId: string): string[] | null {
+  const entry = edited.entries[entryId];
+  const original = base.entries[entryId];
+  if (!entry || original === entry || other.settings === base.settings) return null;
+  for (const [tax, ids] of Object.entries(entry.terms)) {
+    const before = base.settings.taxonomies[tax];
+    const now = other.settings.taxonomies[tax];
+    const wanted = edited.settings.taxonomies[tax];
+    if (!before || before === now) continue;
+    for (const id of ids) {
+      if (!before.terms[id] || original?.terms[tax]?.includes(id)) continue;
+      const name = now?.terms[id]?.label;
+      if (
+        (before.label !== now?.label && wanted?.label !== now?.label) ||
+        (before.terms[id].label !== name && wanted?.terms[id]?.label !== name)
+      )
+        return ['terms', tax, id];
+    }
+  }
+  return null;
 }
 
 /**
@@ -165,7 +227,18 @@ export function mergeProposal(
   // An entry one side added to a collection the other deleted: never dropped with it.
   for (const path of out.keys()) {
     const at = collectionPathOf(path);
-    if (at?.entryId && !out.has(`siteorigin/collections/${at.collectionId}/collection.json`)) conflicts.push(conflictAt(path, [], live));
+    if (!at?.entryId) continue;
+    const { collectionId, entryId } = at;
+    if (!out.has(`siteorigin/collections/${collectionId}/collection.json`)) {
+      conflicts.push(conflictAt(path, [], live));
+      continue;
+    }
+    const original = base.collections[collectionId];
+    const proposed = next.collections[collectionId];
+    const saved = live.collections[collectionId];
+    if (!original || !proposed || !saved || saved.settings === proposed.settings) continue;
+    const term = changedTopic(original, proposed, saved, entryId) ?? changedTopic(original, saved, proposed, entryId);
+    if (term) conflicts.push(conflictAt(path, term, live));
   }
   if (conflicts.length) return { conflicts };
   return { state: unchanged ? live : docsToState(out, live), merged: true, unchanged };
