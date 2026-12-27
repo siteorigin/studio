@@ -130,7 +130,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     area: 'check',
     keywords: 'long empty content variants isolated preview layout phone unplaced proposal fix overflow contrast repair',
     summary:
-      'Check a component on phones and desktop with different content and variants. Pass proposal to test unsaved designs. Use suggestRepairs for tested phone style suggestions.',
+      'Check a component on phones and desktop with different content and variants. Pass proposal to test unsaved designs. Use suggestRepairs for verified phone fixes, optionally limited to width or contrast.',
     related: ['read_component', 'inspect_layout', 'node.setStyle']
   },
   validate_project: {

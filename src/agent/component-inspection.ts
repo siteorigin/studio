@@ -514,11 +514,16 @@ export interface ComponentFinding {
   in: string[];
 }
 
+// Display one finding per layer. Compare all its readings, including
+// stress cases which can be worse than the first one in the report.
+type Reading = ComponentFinding & { samples: Omit<ComponentFinding, 'in'>[] };
+
 export interface ComponentDigest {
   /** Measurements that came back (a case at one width). */
   measured: number;
-  /** Only a complete sweep with no desktop findings can support phone repairs. */
-  comparison?: { phoneFindings: ComponentFinding[]; checks: Map<string, number>[] };
+  /** Only a complete sweep supports a repair. Keep desktop observations
+   * separate so an improvement at one width can't hide a regression. */
+  comparison?: { phoneFindings: Reading[]; desktopFindings: Reading[]; checks: Map<string, number>[] };
   content: Record<string, unknown>;
 }
 
@@ -663,7 +668,15 @@ export function digestComponentInspection(
   const grids = new Map<string, { nodeId: string; columns: number; seen: Map<string, Set<Viewport>> }>();
   const context = `${previewCtx(def.id)}|${PREVIEW_NODE_ID}`;
 
+  const readings = { phone: new Map<string, Reading>(), desktop: new Map<string, Reading>() };
   const record = (f: Omit<ComponentFinding, 'in'>, label: string, v: Viewport, key: string) => {
+    // The user-facing report groups both widths into one finding. Keep
+    // the actual readings for every case in the evidence for a trial.
+    const hit = readings[v].get(key);
+    if (hit) {
+      hit.in.push(label);
+      hit.samples.push(f);
+    } else readings[v].set(key, { ...f, in: [label], samples: [f] });
     let g = groups.get(key);
     if (!g) groups.set(key, (g = { ...f, in: [], seen: new Map() }));
     note(g.seen, label, v);
@@ -879,8 +892,13 @@ export function digestComponentInspection(
     !errors.length &&
     all.length === findings.length &&
     steps === measured &&
-    results.length === steps &&
-    [...groups.values()].every((group) => [...group.seen.values()].every((widths) => widths.size === 1 && widths.has('phone')));
+    results.length === steps;
   const checks = paired && measuredChecks(results, def.id, scheme);
-  return { measured, content, ...(checks ? { comparison: { phoneFindings: findings, checks } } : {}) };
+  return {
+    measured,
+    content,
+    ...(checks
+      ? { comparison: { phoneFindings: [...readings.phone.values()], desktopFindings: [...readings.desktop.values()], checks } }
+      : {})
+  };
 }

@@ -14,7 +14,7 @@ type Offer = { revision: number; styles: PhoneStyle[] };
 export interface PhoneReview {
   definitionId: string;
   request: PhoneRequest;
-  measured?: { revision: number; problems: string[] };
+  measured?: { revision: number; problems: string[]; desktop: string[] };
   offer?: Offer;
 }
 
@@ -56,24 +56,31 @@ export function currentPhoneReview(a: RunAttempt) {
 }
 
 /** The receipt shows exactly what the model can send back for this change. */
-export function phoneSuggestions(styles: PhoneStyle[], findings: number, remaining: number) {
+export function phoneSuggestions(styles: PhoneStyle[], findings: number, remaining: number, desktopFindings: number) {
   const { phone, desktop } = INSPECT_WIDTHS;
   const left = remaining
     ? 'This leaves ' + remaining + (remaining === 1 ? ' other finding unchanged. ' : ' other findings unchanged. ')
     : '';
   return {
-    summary: `Phone (${phone}px) has ${findings} ${findings === 1 ? 'finding' : 'findings'}. Desktop (${desktop}px) has none.`,
+    summary: `Phone (${phone}px) has ${findings} ${findings === 1 ? 'finding' : 'findings'}. Desktop (${desktop}px) ${desktopFindings ? 'still has issues. This change leaves them unchanged.' : 'has none.'}`,
     possibleChanges: [{ scope: 'phone', styles }],
     note:
       'For the requested fix, call style_definition_element using possibleChanges. ' +
       left +
-      'null removes a phone override. Then inspect_component again.'
+      (styles.some((s) => s.value === null) ? 'null removes a phone override. ' : '') +
+      'Then inspect_component again.'
   };
 }
 
 export function recordPhoneCheck(review: PhoneReview, revision: number, digest: ComponentDigest, styles?: PhoneStyle[]) {
   const proof = digest.comparison;
-  review.measured = proof ? { revision, problems: [...new Set(proof.phoneFindings.map((f) => f.kind))] } : undefined;
+  review.measured = proof
+    ? {
+        revision,
+        problems: [...new Set(proof.phoneFindings.map((f) => f.kind))],
+        desktop: [...new Set(proof.desktopFindings.map((f) => f.kind))]
+      }
+    : undefined;
   if (styles && proof) review.offer = { revision, styles };
   else if (review.offer?.revision === revision) review.offer = undefined;
 }
@@ -87,7 +94,9 @@ const required = (properties: Record<string, unknown>) => ({
 const choices = (values: string[]) => ({ type: 'string', enum: [...new Set(values)] });
 function phoneTool(rows: PhoneStyle[]): ToolDefinition {
   const group = rows.length > 1;
-  const values = [...new Set(rows.map((r) => r.value))].map((v) => (v === null ? { type: 'null' } : choices([v])));
+  const values = [...new Set(rows.map((r) => r.value))].map((v) =>
+    v === null ? { type: 'null' } : typeof v === 'string' ? choices([v]) : required({ token: choices([v.token]) })
+  );
   const nodeId = choices(rows.map((r) => r.nodeId));
   const items = required({
     ...(group ? { nodeId } : {}),
@@ -165,7 +174,7 @@ export function exactPhoneEdit(review: PhoneReview, styles: PhoneStyle[], ops: E
           !op.variant &&
           op.nodeId === row.nodeId &&
           op.property === row.property &&
-          op.value === row.value
+          JSON.stringify(op.value) === JSON.stringify(row.value)
       )
     )
   );
@@ -180,6 +189,39 @@ export function checkedPhoneReply(a: RunAttempt) {
   return phoneSummary(a);
 }
 
+function issueLabels(issues: string[]) {
+  const labels = new Set<string>();
+  for (const issue of issues) {
+    switch (issue) {
+      case 'low-contrast':
+        labels.add('low text contrast');
+        break;
+      case 'element-overflow':
+      case 'horizontal-overflow':
+        labels.add('content wider than the screen');
+        break;
+      case 'clipped-text':
+        labels.add('text cut off');
+        break;
+      case 'text-overflow':
+        labels.add('text outside its box');
+        break;
+      case 'overlap':
+        labels.add('overlapping elements');
+        break;
+      case 'small-tap-target':
+        labels.add('small tap targets');
+        break;
+      case 'spacing-collapse':
+        labels.add('missing gaps between elements');
+        break;
+      default:
+        labels.add('other layout issues');
+    }
+  }
+  return [...labels];
+}
+
 export function phoneSummary(a: RunAttempt) {
   const review = currentPhoneReview(a);
   if (!review) return;
@@ -189,7 +231,12 @@ export function phoneSummary(a: RunAttempt) {
   if (edited) {
     if (!offer || !exactPhoneEdit(review, offer.styles, a.executedOps)) return;
     const changes = new Set(
-      offer.styles.map((s) => (s.property === 'color' ? 'removed the text color override' : 'set the width to fill the available space'))
+      offer.styles.map((s) => {
+        if (s.property === 'minWidth') return 'let the panel shrink below its minimum width';
+        if (s.property === 'width') return 'set the width to fill the available space';
+        if (s.value === null) return 'removed the text color override';
+        return s.value.token === 'color.on-inverse' ? 'used the site’s text color for dark backgrounds' : 'used the site’s text color';
+      })
     );
     parts.push('On phones, I ' + [...changes].join(' and ') + '.');
   }
@@ -197,25 +244,21 @@ export function phoneSummary(a: RunAttempt) {
     if (edited) return parts[0] + ' Check the result at phone and desktop widths in Preview.';
     return;
   }
-  const labels = new Set<string>();
-  for (const issue of measured.problems) {
-    if (issue === 'low-contrast') labels.add('low text contrast');
-    else if (issue === 'element-overflow' || issue === 'horizontal-overflow') labels.add('content wider than the screen');
-    else if (edited) return parts[0] + ' The component check still found issues. Review the results in Preview.';
-    else return;
-  }
+  const labels = issueLabels(measured.problems);
+  const desktop = issueLabels(measured.desktop);
   const widths = INSPECT_WIDTHS;
-  if (!labels.size)
+  if (!labels.length && !desktop.length)
     parts.push('The component check found no layout or readability issues at ' + widths.phone + ' px and ' + widths.desktop + ' px.');
   else {
     parts.push(
       'At ' +
         widths.phone +
         ' px, the component check found ' +
-        [...labels].join(' and ') +
-        '. It found no issues at ' +
-        widths.desktop +
-        ' px.'
+        (labels.join(' and ') || 'no issues') +
+        '. ' +
+        (desktop.length
+          ? 'At ' + widths.desktop + ' px it found ' + desktop.join(' and ') + '.'
+          : 'It found no issues at ' + widths.desktop + ' px.')
     );
     if (review.request === 'review') {
       const fixes = [];
@@ -225,6 +268,6 @@ export function phoneSummary(a: RunAttempt) {
     }
   }
   if (!edited) parts.push('Nothing was changed.');
-  if (review.request === 'clarify' && labels.size > 1) parts.push('Which issue should I fix first?');
+  if (review.request === 'clarify' && labels.length > 1) parts.push('Which issue should I fix first?');
   return parts.join(' ');
 }

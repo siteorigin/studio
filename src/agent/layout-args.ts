@@ -48,10 +48,10 @@ export const INSPECT_COMPONENT_ARGS = z.object({
   nodeId: z.string().min(1).optional(),
   offset: z.number().int().min(0).optional().describe('Continue a sweep: the offset a previous call returned in next.'),
   suggestRepairs: z
-    .boolean()
+    .union([z.boolean(), z.enum(['width', 'contrast'])])
     .optional()
     .describe(
-      'With definitionId, try phone width and text contrast fixes on a temporary copy of a managed design. Review the returned changes before editing.'
+      'With definitionId, use true to test phone fixes on a copy. Choose width to include fixed minimum widths, or contrast for text colors alone. Review the changes before editing.'
     ),
   scheme: LAYOUT_ARGS.shape.scheme
 });

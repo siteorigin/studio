@@ -983,6 +983,39 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
   assert.equal((await ok('studio_context')).body.revision, revision);
   assert.deepEqual(await snapshot(), before);
 
+  step('keep the desktop issue in view while testing a minimum width and a text color separately');
+  const focus = (
+    await ok('studio_edit', {
+      projectId,
+      revision,
+      mode: 'preview',
+      changes: [
+        style(rootNodeId, 'base', 'background', '#ffffff'),
+        style(rootNodeId, 'base', 'minWidth', '695px'),
+        style(textId, 'base', 'color', '#eeeeee')
+      ]
+    })
+  ).body;
+  const suggestions = async (suggestRepairs) =>
+    (await ok('studio_read', { operation, proposal: focus.proposal, input: { ...input, suggestRepairs } })).body;
+  const fit = await suggestions('width');
+  assert.deepEqual(fit.repair?.changes, [style(rootNodeId, 'phone', 'minWidth', '0px')], JSON.stringify(fit));
+  const ink = await suggestions('contrast');
+  assert.deepEqual(ink.repair?.changes, [style(textId, 'phone', 'color', { token: 'color.text' })], JSON.stringify(ink));
+  assert.ok(ink.repair.desktopUnchanged && ink.repair.remaining > 0);
+  const adjusted = (
+    await ok('studio_edit', { proposal: focus.proposal, proposalVersion: 1, changes: [...fit.repair.changes, ...ink.repair.changes] })
+  ).body;
+  const reviewed = await measure(focus.proposal);
+  assert.ok(!reviewed.incomplete && !reviewed.unverifiedContrast);
+  assert.ok(
+    reviewed.findings?.length > 0 &&
+      reviewed.findings.every((f) => f.kind === 'low-contrast' && f.in.every((s) => s.endsWith(': desktop'))),
+    JSON.stringify(reviewed)
+  );
+  assert.deepEqual(await snapshot(), before);
+  await ok('studio_finish', { proposal: focus.proposal, proposalVersion: adjusted.proposalVersion, action: 'discard' });
+
   step('preview a new Svelte section on the page and undo its creation and placement together');
   await developerMode(true);
   const chosen = 'code.weekend-hours-s1h8r';

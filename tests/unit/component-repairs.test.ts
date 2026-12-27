@@ -354,3 +354,86 @@ it('retires the old offer even if a second measurement at the same revision fail
   expect(review.offer).toBeUndefined();
   expect(review.measured).toBeUndefined();
 });
+
+it.each(['width', 'contrast'] as const)('checks a requested %s repair while keeping the other issue and desktop state', async (focus) => {
+  const { inspect, definitionId, state } = fixture();
+  const nodes = state.components[definitionId].tree!.nodes;
+  nodes.panel.styles!.base!.minWidth = '700px';
+  nodes.hours.styles!.base!.color = '#eeeeee';
+  const before = structuredClone(state);
+  const host = { inspectComponent: inspect, revision: () => 3 } as unknown as ToolHost;
+  const result = await inspectComponent({ definitionId, suggestRepairs: focus }, state, host);
+  expect(result.ok).toBe(true);
+  expect(result.content).toMatchObject({
+    repair: {
+      changes:
+        focus === 'width'
+          ? [
+              { input: { nodeId: 'panel', property: 'width', value: 'fill', scope: 'phone' } },
+              { input: { nodeId: 'panel', property: 'minWidth', value: '0px', scope: 'phone' } }
+            ]
+          : [{ input: { nodeId: 'hours', property: 'color', value: { token: 'color.text' }, scope: 'phone' } }],
+      checked: 4,
+      remaining: 1,
+      desktopUnchanged: true
+    }
+  });
+  expect(inspect).toHaveBeenCalledTimes(2);
+  expect(state).toEqual(before);
+});
+
+it.each(['changed', 'gone'])('never claims a phone fix if an existing desktop issue is %s in the trial', async (mode) => {
+  const { inspect, definitionId, state, measure } = fixture();
+  const nodes = state.components[definitionId].tree!.nodes;
+  nodes.panel.styles!.base!.width = '1620px';
+  const host = { inspectComponent: inspect, revision: () => 3 } as unknown as ToolHost;
+  inspect.mockImplementation(async (steps, scheme, trial) => {
+    const rows = await measure(steps, undefined, scheme, trial);
+    if (trial) {
+      const row = rows[1].report as { issues: { message: string }[] };
+      if (mode === 'changed') row.issues[0].message = 'More overflow than before.';
+      else row.issues.length = 0;
+    }
+    return rows;
+  });
+  const result = await inspectComponent({ definitionId, suggestRepairs: 'width' }, state, host);
+  expect(inspect).toHaveBeenCalledTimes(2);
+  expect(result.content).not.toHaveProperty('repair');
+  expect(result.content).toHaveProperty('repairUnavailable');
+});
+
+it('never hides a contrast regression in the long text case behind an unchanged first case', async () => {
+  const { inspect, definitionId, state, measure } = fixture();
+  const host = { inspectComponent: inspect, revision: () => 3 } as unknown as ToolHost;
+  inspect.mockImplementation(async (steps, scheme, trial) => {
+    const rows = await measure(steps, undefined, scheme, trial);
+    if (trial) {
+      const row = rows[2].report as { issues: { message: string }[] };
+      row.issues[0].message = 'The longer text is now even harder to read.';
+    }
+    return rows;
+  });
+  const result = await inspectComponent({ definitionId, suggestRepairs: 'width' }, state, host);
+  expect(inspect).toHaveBeenCalledTimes(2);
+  expect(result.content).not.toHaveProperty('repair');
+  expect(result.content).toHaveProperty('repairUnavailable');
+});
+
+it.each(['hours', 'panel'])('tests the theme’s inverse foreground for a dark phone backdrop on %s', async (nodeId) => {
+  const { inspect, definitionId, state } = fixture();
+  const nodes = state.components[definitionId].tree!.nodes;
+  nodes.hours.styles!.phone = {};
+  nodes[nodeId].styles!.phone = { background: '#181818' };
+  const before = structuredClone(state);
+  const host = { inspectComponent: inspect, revision: () => 3 } as unknown as ToolHost;
+  const result = await inspectComponent({ definitionId, suggestRepairs: 'contrast' }, state, host);
+  expect(result.content).toMatchObject({
+    repair: {
+      checked: 4,
+      remaining: 1,
+      changes: [{ input: { nodeId: 'hours', property: 'color', scope: 'phone', value: { token: 'color.on-inverse' } } }]
+    }
+  });
+  expect(inspect).toHaveBeenCalledTimes(2);
+  expect(state).toEqual(before);
+});

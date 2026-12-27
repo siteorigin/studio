@@ -368,6 +368,8 @@ export async function inspectComponent(
   const content = fitComponentCheck({ revision, ...digest.content });
   const roomFor = (extra: object) => JSON.stringify({ ...content, ...extra }).length <= MAX_RESULT_CHARS - 200;
   const request = local && host.phoneReview?.() === local && typeof local.request === 'object' ? local.request : undefined;
+  const focus =
+    typeof a.suggestRepairs === 'string' ? { width: a.suggestRepairs === 'width', color: a.suggestRepairs === 'contrast' } : undefined;
   let tested: PhoneStyle[] | undefined;
   if ((request || (!review && a.suggestRepairs)) && !dualPalette && !content.omittedFindings) {
     const inspect = host.inspectComponent;
@@ -380,11 +382,11 @@ export async function inspectComponent(
           const reports = await inspect(inspectionSteps(target, window), a.scheme, trial);
           return digestComponentInspection(target, window, reports, { offset, total: cases.length, all: cases });
         },
-        request
+        request ?? focus
       );
       if (checked && (!review || host.phoneReview?.() === local)) {
-        const { styles, repair, findings } = checked;
-        const extra = request ? phoneSuggestions(styles, findings, repair.remaining) : { repair };
+        const { styles, repair, findings, desktop } = checked;
+        const extra = request ? phoneSuggestions(styles, findings, repair.remaining, desktop) : { repair };
         if (roomFor(extra)) {
           Object.assign(content, extra);
           if (request) tested = styles;

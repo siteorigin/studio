@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
+import type { EditOperation } from '@shared/ops';
 import { readFields } from '@shared/held';
 import { staticInspector } from '../../scripts/eval/component-diagnostics';
 import { effectiveTokens } from '@engine/effective-tokens';
@@ -945,6 +946,79 @@ describe('SiteOrigin Studio’s own model loader', () => {
   });
 
   describe('on-device component checks', () => {
+    it.each([
+      {
+        title: 'minimum width',
+        nodeId: 'panel',
+        problem: { minWidth: '600px' },
+        request: 'Fix the width on phones.',
+        styles: [
+          { nodeId: 'panel', property: 'width', value: 'fill' },
+          { nodeId: 'panel', property: 'minWidth', value: '0px' }
+        ],
+        desktop: false
+      },
+      {
+        title: 'wide at both sizes',
+        nodeId: 'panel',
+        problem: { width: '1550px' },
+        request: 'Fix the width on phones.',
+        styles: [{ nodeId: 'panel', property: 'width', value: 'fill' }],
+        desktop: true
+      },
+      {
+        title: 'fixed width caption',
+        nodeId: 'time',
+        problem: { width: '795px' },
+        request: 'Fix the width on phones.',
+        styles: [{ nodeId: 'time', property: 'width', value: 'fill' }],
+        desktop: false
+      },
+      {
+        title: 'faint at both sizes',
+        nodeId: 'time',
+        problem: { color: '#eeeeee' },
+        request: 'Fix the contrast on phones.',
+        styles: [{ nodeId: 'time', property: 'color', value: { token: 'color.text' } }],
+        desktop: true
+      },
+      {
+        title: 'phone background',
+        nodeId: 'time',
+        problem: { background: '#ffffff' },
+        request: 'Fix the contrast on phones.',
+        styles: [{ nodeId: 'time', property: 'color', value: null }],
+        desktop: false
+      }
+    ])('measures phone edits against the original desktop for $title', async ({ title, nodeId, problem, request, styles, desktop }) => {
+      const { session, send, definitionId, context, call, inspect, check } = await studioCard();
+      const owner = { kind: 'component' as const, id: definitionId };
+      const start: EditOperation[] = [];
+      if (nodeId === 'time') start.push({ type: 'node.setStyle', owner, nodeId: 'panel', property: 'width', value: 'fill', scope: 'base' });
+      for (const [property, value] of Object.entries(problem))
+        start.push({ type: 'node.setStyle', owner, nodeId, property, value, scope: title === 'phone background' ? 'phone' : 'base' });
+      expect((await session.apply({ operations: start }, { source: 'user', label: 'Set styles' })).ok).toBe(true);
+      const before = structuredClone(session.state);
+      const turn = await send(request, context, [inspect, call(...styles), check]);
+      try {
+        expect(JSON.parse(turn.receipts.get('measure')!)).toMatchObject({ possibleChanges: [{ scope: 'phone', styles }] });
+        expect(session.state).toEqual(
+          applyOperations(
+            before,
+            styles.map((row) => ({ type: 'node.setStyle' as const, owner, scope: 'phone' as const, ...row }))
+          ).state
+        );
+        expect(turn.message?.result?.canUndo).toBe(true);
+        if (desktop) {
+          expect(turn.message?.text).toMatch(/1280 px.*(low text contrast|wider than the screen)/);
+          expect(turn.message?.text).not.toContain('no issues at 1280');
+        }
+        await turn.undo();
+        expect(session.state).toEqual(before);
+      } finally {
+        await turn.close();
+      }
+    });
     it.each([
       ['Could you center the caption on phones?', 'textAlign', 'center'],
       ['Make the caption colour dark blue on phones.', 'color', '#00008b']
