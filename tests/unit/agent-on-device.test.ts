@@ -737,6 +737,61 @@ describe('SiteOrigin Studio’s own model loader', () => {
     return { session, send, definitionId, context, inspect, check, width, color, call, before };
   }
 
+  it.each(['follow up', 'keep'] as const)(
+    'accounts for a saved local batch before the next instruction or Stop and keep, %s',
+    async (action) => {
+      const { session, id, send } = await offlineEditor('local-2b');
+      const before = structuredClone(session.state);
+      const node = Object.values(before.pages[id].nodes).find(
+        (n) => n.kind === 'instance' && n.definitionId === 'foundation.features.grid'
+      ) as InstanceNode;
+      const owner = { kind: 'page' as const, id };
+      const rows = node.props.items as Array<{ id: string; title: string }>;
+      const title = rows[1].title;
+      const apply = session.apply.bind(session);
+      const extra = 'Just report what changed. Do not edit again.';
+      let interrupted = false;
+      const turn = await send(
+        'Rename the first card to “' + title + '” and add a fourth card called “Spare wheels”.',
+        { scope: undefined, selection: { owner, nodeId: node.id, instancePath: [] }, selectionLabel: 'Services' },
+        [{ response: 'A fourth card was added.' }],
+        action === 'keep' ? 'partial' : 'completed',
+        undefined,
+        () => 'Apply changes',
+        (agent) => {
+          vi.spyOn(session, 'apply').mockImplementationOnce(async (...args) => {
+            const result = await apply(...args);
+            if (result.ok) {
+              if (action === 'keep') {
+                interrupted = true;
+                void agent.stopRun(agent.runId!, 'keep');
+              } else interrupted = agent.steer(agent.runId!, extra).ok;
+            }
+            return result;
+          });
+        }
+      );
+      try {
+        expect(interrupted).toBe(true);
+        const saved = session.state.pages[id].nodes[node.id] as InstanceNode;
+        expect(saved.props.items).toEqual([{ ...rows[0], title }, rows[1], rows[2], expect.objectContaining({ title: 'Spare wheels' })]);
+        if (action === 'follow up') {
+          const first = turn.bodies[0].messages;
+          const note = first.findIndex((m) => m.role === 'assistant' && String(m.content).includes('Spare wheels'));
+          expect(note).toBeGreaterThan(0);
+          expect(String(first[note].content)).toContain('Item 4');
+          expect(first.findIndex((m) => m.role === 'user' && String(m.content).includes(extra))).toBeGreaterThan(note);
+        } else expect(turn.bodies).toHaveLength(0);
+        expect(turn.message?.result?.changes?.length).toBeGreaterThan(0);
+        expect(turn.message?.result?.canUndo).toBe(true);
+        await turn.undo();
+        expect(session.state).toEqual(before);
+      } finally {
+        await turn.close();
+      }
+    }
+  );
+
   describe('on-device edits to a component’s own words', () => {
     it.each(['Set the text to “Doors at seven”.', 'Replace "Doors at six" with "Doors at seven". Keep its styling.'])(
       'changes one default and keeps the words chosen on a page without inference for %s',

@@ -159,13 +159,21 @@ async function applyChosenText(
   } finally {
     attempt.callRevision = null;
   }
+  // A follow-up or Stop can arrive after the session committed the
+  // change but before apply returned. Record it first, just as runCalls
+  // does. If the model joins the conversation now, it must know which
+  // edits have already been made before it reads the new instruction.
+  if (result.ok && attempt.session.revision !== revision) {
+    attempt.mutated = true;
+    attempt.executedOps.push(...operations);
+    attempt.opResults.push(...operations.map((_, i) => result.results?.[i] ?? {}));
+    attempt.items.push({ kind: 'assistant', text: 'Already saved. ' + summary, toolCalls: [] });
+  }
   if (attempt.signal.aborted || attempt.keepAsked) throw new Error('Canceled');
   if (!result.ok && turnSteers(attempt.msg).length)
     return { status: 'no-changes' as const, summary: 'The request changed before the edit was saved. Nothing changed.' };
   if (!result.ok)
     return { status: 'failed' as const, summary: result.error?.author ?? 'Studio could not save that change. Select the item again.' };
-  attempt.executedOps.push(...operations);
-  attempt.opResults.push(...operations.map((_, i) => result.results?.[i] ?? {}));
   return { status: 'completed' as const, summary };
 }
 
