@@ -3,7 +3,7 @@
  * are the ones its design was held to: the simplest edit, a preview the user decides on, shared content, somebody
  * editing the same thing meanwhile, and what isn't offered.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { InstanceNode, ProjectState } from '@shared/types';
 import { closeRigs, findNode, hostingAnswers, rig, type Rig } from './helpers/agent-gateway';
 
@@ -1191,6 +1191,28 @@ it('never runs a keyed action again after its full result has aged out', async (
   const retry = await save('version-0');
   expect(retry).toMatchObject({ isError: true, body: { changed: 'unknown', repeated: true } });
   expect(r.requests).toHaveLength(205);
+});
+
+it('reserves space for pending keys without losing old receipts when the connection fills up', async () => {
+  let finish!: () => void;
+  const saved = new Promise((resolve) => {
+    finish = () => resolve({ ok: true, id: 'one' });
+  });
+  const r = await rig({ answers: { 'project:saveVersion': () => saved } });
+  const retired = (r.gateway as unknown as { retired: Set<string> }).retired;
+  for (let i = 1; i < 10000; i++) retired.add('past-' + i);
+  const save = (key: string) => r.call('studio_act', { operation: 'save_version', key, input: { name: key } });
+  const last = save('last');
+  const same = save('last');
+  const next = save('extra');
+  await vi.waitFor(() => expect(r.requests).toHaveLength(1));
+  finish();
+  expect((await last).body).toMatchObject({ status: 'done', id: 'one' });
+  expect((await same).body).toMatchObject({ status: 'done', repeated: true });
+  expect(await next).toMatchObject({ isError: true, body: { status: 'refused', message: expect.stringMatching(/keys/) } });
+  expect((await save('last')).body).toMatchObject({ repeated: true });
+  expect((await save('past-1')).body).toMatchObject({ changed: 'unknown', repeated: true });
+  expect(r.requests).toHaveLength(1);
 });
 
 describe('disposable edit checks', () => {

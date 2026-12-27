@@ -43,6 +43,7 @@ import { Answers, Declined, NeedsLive, type Question } from './signals';
 import type { Studio } from './studio';
 import { cancellation, directEdit, lookProblem, SURFACE, type SurfaceTool } from './surface';
 import { PreparedEdits } from './preparation/plans';
+import { MAX_RETRY_KEYS, RETRY_KEYS_FULL } from './protocol';
 import type { Preparation } from './preparation/local';
 import type { Read } from './preparation/bind';
 import { Proposal, proposalHost, refusedNow, runLive, runStep, type CallContext, type Step, type StepResult } from './work';
@@ -224,6 +225,7 @@ export class Gateway {
       const reply = await earlier.reply;
       return { ...reply, body: { ...reply.body, repeated: true } };
     }
+    if (this.keyed.size + this.retired.size >= MAX_RETRY_KEYS) return refused(RETRY_KEYS_FULL, { changed: false });
     const reply = this.patient(tool, read.data, signal);
     this.keyed.set(key, { fingerprint, reply });
     const settled = await reply;

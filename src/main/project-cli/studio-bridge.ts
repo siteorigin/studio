@@ -10,8 +10,8 @@ import { promises as fs } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { jsonSchema } from '../agent-gateway/catalogue';
-import { GATEWAY_FILE, GATEWAY_FILE_SCHEMA, GATEWAY_PROTOCOL, MAX_LINE } from '../agent-gateway/protocol';
-import { INSTRUCTIONS, SURFACE, preparedId } from '../agent-gateway/surface';
+import { GATEWAY_FILE, GATEWAY_FILE_SCHEMA, GATEWAY_PROTOCOL, MAX_LINE, MAX_RETRY_KEYS, RETRY_KEYS_FULL } from '../agent-gateway/protocol';
+import { INSTRUCTIONS, SURFACE, preparedId, retryKey } from '../agent-gateway/surface';
 import type { Reply } from '../agent-gateway/gateway';
 import { runbookService, runbookTool } from './runbook';
 import { RunbookJobs } from './runbook-jobs';
@@ -77,6 +77,10 @@ export class StudioBridge extends McpConnection<StudioBridgeOptions> {
   private readonly session = randomUUID();
   private link: Promise<Link> | null = null;
   private asked = 0;
+  // A fresh Studio connection has no record of the old one's calls. Keep just the
+  // keys and their connection numbers so a retry cannot turn into a new change.
+  private generation = 0;
+  private readonly keys = new Map<string, number>();
 
   protected override onInitialize() {
     // When Studio is available, Settings can show the connection now.
@@ -141,6 +145,23 @@ export class StudioBridge extends McpConnection<StudioBridgeOptions> {
       return { body: { status: 'unavailable', message: messageOf(e) }, isError: true };
     }
     if (call.cancelled) return { body: {} };
+    const key = args.key === undefined ? undefined : retryKey.safeParse(args.key).data;
+    if (key !== undefined) {
+      const previous = this.keys.get(key);
+      if (previous !== undefined && previous !== this.generation)
+        return {
+          isError: true,
+          body: {
+            status: 'refused',
+            changed: 'unknown',
+            repeated: true,
+            message: 'This key belonged to an earlier connection. Check the project and the destination before making any new change.'
+          }
+        };
+      if (previous === undefined && this.keys.size >= MAX_RETRY_KEYS)
+        return { isError: true, body: { status: 'refused', changed: false, message: RETRY_KEYS_FULL } };
+      this.keys.set(key, this.generation);
+    }
     const id = ++this.asked;
     return new Promise<Reply>((done) => {
       call.stop = () => link.socket.write(`${JSON.stringify({ cancel: id })}\n`);
@@ -151,7 +172,7 @@ export class StudioBridge extends McpConnection<StudioBridgeOptions> {
             body: {
               status: 'unknown',
               message:
-                'Studio closed the connection before answering, so a change may or may not have been made. Read studio_context to see before trying again. A call sent with a key can be sent again if Studio kept running with agents still allowed: it is not made twice.'
+                'Studio closed the connection before answering, so a change may or may not have been made. Read studio_context to see before trying again. Retry a keyed call only with the same key and arguments on this bridge. If Studio lost its record, the bridge will refuse the retry.'
             },
             isError: true
           })
@@ -211,7 +232,7 @@ export class StudioBridge extends McpConnection<StudioBridgeOptions> {
         oversized: () => socket.destroy(),
         end: () => undefined,
         line: (line) => {
-          let message: { welcome?: string; refused?: string; id?: number; reply?: Reply };
+          let message: { welcome?: string; resumed?: boolean; refused?: string; id?: number; reply?: Reply };
           try {
             message = JSON.parse(line) as typeof message;
           } catch {
@@ -223,9 +244,14 @@ export class StudioBridge extends McpConnection<StudioBridgeOptions> {
               failed(new Unreachable(message.refused ?? closed));
               return void socket.destroy();
             }
+            if (!message.resumed) this.generation++;
             welcomed = true;
             this.log(`connected to SiteOrigin Studio ${message.welcome}`);
             return done({ socket, waiting });
+          }
+          if (message.refused) {
+            this.log(message.refused);
+            return void socket.destroy();
           }
           const w = message.id === undefined ? undefined : waiting.get(message.id);
           if (!w || !message.reply) return;

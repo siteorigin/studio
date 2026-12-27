@@ -7,7 +7,12 @@ import { z } from 'zod';
 
 export const GATEWAY_FILE = 'agent-gateway.json';
 /** Raised when the messages below change: a bridge from another release is told to use the app's own. */
-export const GATEWAY_PROTOCOL = 1;
+export const GATEWAY_PROTOCOL = 2;
+
+/** Never recycle an old key to make room for a new one. Bound the bridge and Studio separately. */
+export const MAX_RETRY_KEYS = 10_000;
+export const RETRY_KEYS_FULL =
+  'This connection has reached its limit of 10,000 different keys. Check the project and destination, then restart the agent for new changes.';
 
 /** The file's own shape. `socket` is null while the app is closed or connecting is turned off. */
 export const GATEWAY_FILE_SCHEMA = z.object({
@@ -25,8 +30,8 @@ export const HELLO = z.object({
   session: z.string().min(8).max(100),
   client: z.string().max(200)
 });
-export const CALL = z.object({ id: z.number().int(), tool: z.string(), args: z.unknown() });
-export const CANCEL = z.object({ cancel: z.number().int() });
+export const CALL = z.strictObject({ id: z.number().int(), tool: z.string(), args: z.unknown() });
+export const CANCEL = z.strictObject({ cancel: z.number().int() });
 
 /** The longest line either end takes. */
 export const MAX_LINE = 64 * 1024 * 1024;

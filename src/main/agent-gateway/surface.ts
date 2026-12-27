@@ -5,7 +5,8 @@
  */
 import { z } from 'zod';
 
-const key = z.string().min(1).max(100).optional().describe('Retry with the same key, call and connection.');
+export const retryKey = z.string().min(1).max(100);
+const key = retryKey.optional().describe('Retry with the same key, call and connection.');
 const projectId = z.string().min(1).describe('Changes on reopening.');
 const proposalVersion = z.number().int().positive().describe('Version you reviewed.');
 const proposal = z.string().min(1).optional().describe('An open proposal ID.');

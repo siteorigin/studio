@@ -15,7 +15,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
 import type { LiveNote } from '@shared/live/notes';
 import { GATEWAY_FILE, GATEWAY_PROTOCOL, type GatewayFile } from '../../src/main/agent-gateway/protocol';
-import { Gateway } from '../../src/main/agent-gateway/gateway';
+import * as gateways from '../../src/main/agent-gateway/gateway';
+import { readLines } from '../../src/main/project-cli/mcp-connection';
 import { GatewayServer } from '../../src/main/agent-gateway/server';
 import { DeviceModels } from '../../src/main/on-device';
 import { runMcp } from '../../src/main/project-cli/mcp';
@@ -43,6 +44,11 @@ function serving(r: Rig, userData: string) {
   const server = new GatewayServer({ studio: r.studio, userData, changed });
   ends.push(() => server.close());
   return { server, changed };
+}
+
+async function dropConnections(server: GatewayServer) {
+  for (const socket of (server as unknown as { sockets: Set<{ destroy(): void }> }).sockets) socket.destroy();
+  await vi.waitFor(() => expect(server.connections()).toEqual([]));
 }
 
 /** The bridge as an agent's program runs it, with the SDK's client on its standard input and output. */
@@ -85,6 +91,130 @@ async function agent(name = 'Test agent', title?: string) {
 const rigged = (answers?: Answering) => rig(answers ? { answers } : {});
 
 describe('connecting', () => {
+  it('opens the tools on demand and can recover after a gateway fails to load', async () => {
+    const dir = folder();
+    const { server } = serving(await rigged(), dir);
+    await server.allow(true);
+    const a = await agent();
+    await vi.waitFor(() => expect(server.connections()).toHaveLength(1));
+    const make = vi.spyOn(gateways, 'Gateway').mockImplementationOnce(function () {
+      throw new Error('Could not load the tools.');
+    });
+    try {
+      expect(await a.call('studio_context')).toMatchObject({
+        isError: true,
+        body: { status: 'failed', message: 'Could not load the tools.' }
+      });
+      expect((await a.call('studio_context')).body.project).toMatchObject({ siteName: 'Coast' });
+      expect((await a.call('studio_context')).body.project).toMatchObject({ siteName: 'Coast' });
+      expect(make).toHaveBeenCalledTimes(2);
+    } finally {
+      make.mockRestore();
+    }
+  });
+
+  it('keeps one answer for the original call and explains invalid calls without reusing an ID', async () => {
+    const dir = folder();
+    const { server } = serving(await rigged(), dir);
+    await server.allow(true);
+    const { socket, token } = fileIn(dir);
+    const peer = connect(socket!);
+    ends.push(() => peer.destroy());
+    const messages: unknown[] = [];
+    readLines(peer, 1024 * 1024, {
+      line: (line) => messages.push(JSON.parse(line)),
+      oversized: () => peer.destroy(),
+      end: () => undefined
+    });
+    // All four arrive in one write, before the first call can settle.
+    peer.write(
+      [
+        { hello: GATEWAY_PROTOCOL, token, session: 'test-client', client: 'Test' },
+        { id: 1, tool: 'studio_context', args: {} },
+        { id: 1, tool: 'studio_context', args: {} },
+        { id: 2, tool: 42, args: {} },
+        { tool: 'studio_context', args: {} }
+      ]
+        .map((message) => JSON.stringify(message) + '\n')
+        .join('')
+    );
+    await vi.waitFor(() => expect(messages).toHaveLength(5));
+    expect(messages).toEqual([
+      { welcome: expect.any(String), resumed: false },
+      { refused: expect.stringMatching(/already in use/) },
+      { id: 2, reply: { isError: true, body: { status: 'refused', message: expect.stringMatching(/tool/) } } },
+      { refused: expect.stringMatching(/ID/) },
+      { id: 1, reply: expect.objectContaining({ body: expect.objectContaining({ project: expect.any(Object) }) }) }
+    ]);
+  });
+
+  it('recovers a result after a brief drop and refuses that key once Studio has forgotten it', async () => {
+    const dir = folder();
+    const r = await rigged({ 'project:saveVersion': () => ({ ok: true, id: 'v1' }) });
+    const { server } = serving(r, dir);
+    await server.allow(true);
+    const a = await agent();
+    let { projectId } = (await a.call('studio_context')).body;
+    const save = (key: string) => a.call('studio_act', { projectId, operation: 'save_version', input: { name: 'First version' }, key });
+    expect((await save('first')).body).toMatchObject({ status: 'done', id: 'v1' });
+    await dropConnections(server);
+    expect((await save('first')).body).toMatchObject({ status: 'done', repeated: true });
+    await server.close();
+    await server.allow(true);
+    ({ projectId } = (await a.call('studio_context')).body);
+    expect(await save('first')).toMatchObject({
+      isError: true,
+      body: { changed: 'unknown', repeated: true, message: expect.stringMatching(/earlier connection/) }
+    });
+    expect(r.requests).toHaveLength(1);
+    expect((await save('second')).body.status).toBe('done');
+    expect(r.requests).toHaveLength(2);
+  });
+
+  it('keeps at most sixteen dropped connections and calls off the oldest without disturbing the connected agents', async () => {
+    const dir = folder();
+    const { server } = serving(await rigged(), dir);
+    await server.allow(true);
+    const active = await agent('Active');
+    const peers = await Promise.all(Array.from({ length: 15 }, (_, i) => agent('First ' + i)));
+    await vi.waitFor(() => expect(server.connections()).toHaveLength(16));
+    const sessions = (server as unknown as { sessions: Map<string, { client: string; ended: AbortController }> }).sessions;
+    const oldest = [...sessions.values()].find((s) => s.client === 'First 0')!.ended.signal;
+    await peers[0].client.close();
+    await vi.waitFor(() => expect(server.connections()).toHaveLength(15));
+    await Promise.all(peers.slice(1).map((a) => a.client.close()));
+    await vi.waitFor(() => expect(server.connections()).toHaveLength(1));
+    const more = [await agent('Another'), await agent('One more')];
+    await vi.waitFor(() => expect(server.connections()).toHaveLength(3));
+    await more[0].client.close();
+    await vi.waitFor(() => expect(server.connections()).toHaveLength(2));
+    expect(oldest.aborted).toBe(false);
+    await more[1].client.close();
+    await vi.waitFor(() => expect(server.connections()).toHaveLength(1));
+    expect(oldest.aborted).toBe(true);
+    expect(sessions.size).toBe(17);
+    expect((await active.call('studio_context')).body.project).toMatchObject({ siteName: 'Coast' });
+  });
+
+  it('waits for a free place before resuming a disconnected agent', async () => {
+    const dir = folder();
+    const { server } = serving(await rigged(), dir);
+    await server.allow(true);
+    const a = await agent('Dropped');
+    await a.call('studio_context');
+    await dropConnections(server);
+    const peers = await Promise.all(Array.from({ length: 16 }, (_, i) => agent('Also active ' + i)));
+    await vi.waitFor(() => expect(server.connections()).toHaveLength(16));
+    expect(await a.call('studio_context')).toMatchObject({
+      isError: true,
+      body: { status: 'unavailable', message: expect.stringMatching(/Too many agents/) }
+    });
+    expect(server.connections()).toHaveLength(16);
+    await peers[0].client.close();
+    await vi.waitFor(() => expect(server.connections()).toHaveLength(15));
+    expect((await a.call('studio_context')).body.project).toMatchObject({ siteName: 'Coast' });
+  });
+
   it('waits for a pending start on quit and clears its connection before the next launch', async () => {
     const userData = folder();
     const { server } = serving(await rigged(), userData);
@@ -289,8 +419,7 @@ describe('calls', () => {
     });
     const { proposal, proposalVersion } = made.body;
     expect((await b.call('studio_finish', { proposal, proposalVersion, action: 'apply' })).isError).toBe(true);
-    for (const s of (server as unknown as { sockets: Set<{ destroy(): void }> }).sockets) s.destroy();
-    await vi.waitFor(() => expect(server.connections()).toEqual([]));
+    await dropConnections(server);
     expect((await a.call('studio_finish', { proposal, proposalVersion, action: 'apply' })).body.status).toBe('applied');
     expect(r.session.state.pages[page.id].title).toBe('Welcome');
   });
@@ -301,9 +430,9 @@ describe('calls', () => {
     const r = await rigged({ 'project:saveVersion': () => new Promise((d) => (free = d)) });
     const { server } = serving(r, userData);
     const seen: AbortSignal[] = [];
-    const inApp: ReturnType<Gateway['call']>[] = [];
-    const call = Gateway.prototype.call;
-    vi.spyOn(Gateway.prototype, 'call').mockImplementation(function (this: Gateway, name, args, signal) {
+    const inApp: ReturnType<gateways.Gateway['call']>[] = [];
+    const call = gateways.Gateway.prototype.call;
+    vi.spyOn(gateways.Gateway.prototype, 'call').mockImplementation(function (this: gateways.Gateway, name, args, signal) {
       seen.push(signal);
       const running = call.call(this, name, args, signal);
       inApp.push(running);
@@ -826,9 +955,14 @@ describe('preparing guidance on the open project', () => {
   it('stops a deferred guide through the same bridge without exposing Studio actions to the guide', async () => {
     const { a, r, ask, title, pin, context } = await feedback();
     pin('Change “' + title + '” to “Shore studio”.');
-    const call = Gateway.prototype.call;
+    const call = gateways.Gateway.prototype.call;
     const canceled = vi.fn();
-    const slow = vi.spyOn(Gateway.prototype, 'call').mockImplementation(async function (this: Gateway, name, args, signal) {
+    const slow = vi.spyOn(gateways.Gateway.prototype, 'call').mockImplementation(async function (
+      this: gateways.Gateway,
+      name,
+      args,
+      signal
+    ) {
       const { operation, input } = args as { operation?: string; input?: { job?: string } };
       if (name === 'studio_read' && operation === 'prepare_guide')
         return { body: { status: 'running', job: 'j_local', waitingFor: 'the user', queued: true } };
@@ -872,10 +1006,15 @@ describe('preparing guidance on the open project', () => {
     const { a, r, ask, title, pin, fetch, server } = await feedback();
     pin('Change “' + title + '” to “Shore studio”.');
     const state = structuredClone(r.session.state);
-    const call = Gateway.prototype.call;
-    const delayed = new Map<string, Awaited<ReturnType<Gateway['call']>>>();
+    const call = gateways.Gateway.prototype.call;
+    const delayed = new Map<string, Awaited<ReturnType<gateways.Gateway['call']>>>();
     let edits = 0;
-    const slow = vi.spyOn(Gateway.prototype, 'call').mockImplementation(async function (this: Gateway, name, args, signal) {
+    const slow = vi.spyOn(gateways.Gateway.prototype, 'call').mockImplementation(async function (
+      this: gateways.Gateway,
+      name,
+      args,
+      signal
+    ) {
       const { operation, input } = args as { operation?: string; input?: { job?: string } };
       if (operation === 'check_job' && input?.job && delayed.has(input.job)) return delayed.get(input.job)!;
       const reply = await call.call(this, name, args, signal);
