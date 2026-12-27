@@ -39,7 +39,7 @@ import { copyDrafts, prepareCopy, reviewCopySources, writerSources, keepCopySour
 import { CopyReviews, reviseDrafts } from './copy-review';
 import { Answers, Declined, NeedsLive, type Question } from './signals';
 import type { Studio } from './studio';
-import { lookProblem, SURFACE, type SurfaceTool } from './surface';
+import { cancellation, lookProblem, SURFACE, type SurfaceTool } from './surface';
 import { Proposal, proposalHost, refusedNow, runLive, runStep, type CallContext, type Step, type StepResult } from './work';
 
 export interface Reply {
@@ -132,7 +132,7 @@ interface Job {
   what: string;
   reply?: Reply;
   done: Promise<Reply>;
-  signal: AbortSignal;
+  controller: AbortController;
 }
 
 export class Gateway {
@@ -160,6 +160,8 @@ export class Gateway {
   /** Told when a call begins to wait for the author, so the agent can say so at once. */
   private readonly bells = new Map<AbortSignal, () => void>();
   private changes: Promise<unknown> = Promise.resolve();
+  private changing?: AbortSignal;
+  private readonly queued = new Set<AbortSignal>();
   private readonly studio: Studio;
   private readonly patience: number;
   private readonly askFor: number;
@@ -239,14 +241,18 @@ export class Gateway {
     signal.addEventListener('abort', stop, { once: true });
     if (this.ended.aborted) stop();
     this.ended.addEventListener('abort', stop, { once: true });
+    // Returning a job ID changes how the answer is collected. The request
+    // and the connection can both still cancel it until the work settles.
     const done = this.run(tool, args, own)
       .catch((e: unknown) => refused(text(e)))
-      .finally(() => this.ended.removeEventListener('abort', stop));
+      .finally(() => {
+        this.ended.removeEventListener('abort', stop);
+        signal.removeEventListener('abort', stop);
+      });
     let timer: NodeJS.Timeout | undefined;
-    // check_job already has its own timeout. Nesting one job inside another loses the original job and its waitingFor.
-    if (tool === 'studio_read' && (args as { operation: string }).operation === 'check_job') {
-      return done.finally(() => signal.removeEventListener('abort', stop));
-    }
+    // A poll has its own timeout. Never nest one job inside another.
+    const operation = (args as { operation?: string }).operation;
+    if ((tool === 'studio_read' && operation === 'check_job') || (tool === 'studio_act' && operation === 'cancel_job')) return done;
     const late = new Promise<null>((r) => {
       timer = setTimeout(() => r(null), this.patience);
       this.bells.set(own.signal, () => r(null));
@@ -254,14 +260,8 @@ export class Gateway {
     const first = await Promise.race([done, late]);
     clearTimeout(timer);
     this.bells.delete(own.signal);
-    if (first) {
-      signal.removeEventListener('abort', stop);
-      return first;
-    }
-    // Its caller has been answered, so the caller's going away no longer calls it off.
-    signal.removeEventListener('abort', stop);
-    const what = (args as { operation?: string }).operation ?? tool;
-    const job: Job = { id: `j_${randomUUID().slice(0, 8)}`, what, done, signal: own.signal };
+    if (first) return first;
+    const job: Job = { id: `j_${randomUUID()}`, what: operation ?? tool, done, controller: own };
     this.jobs.set(job.id, job);
     void done.then((result) => {
       job.reply = result;
@@ -274,29 +274,67 @@ export class Gateway {
     return this.running(job);
   }
 
+  private waitingOn(signal: AbortSignal) {
+    return this.waiting.has(signal) || (this.queued.has(signal) && this.changing !== undefined && this.waiting.has(this.changing));
+  }
+
   private running(job: Job): Reply {
-    const ask = `Ask with studio_read, operation "check_job", input {"job": "${job.id}"}. Don’t send the call again.`;
+    const { signal } = job.controller;
+    const queued = this.queued.has(signal);
+    const user = this.waitingOn(signal);
+    const ask = `Use studio_read check_job with {"job":"${job.id}"} for the result. Don’t repeat the call.`;
+    const why = signal.aborted
+      ? 'Studio was asked to stop this job.'
+      : user
+        ? queued
+          ? 'This call is queued. An earlier change needs the user’s answer in Studio.'
+          : `Studio is asking the user about ${job.what} in its own window. Tell them to answer there.`
+        : queued
+          ? 'Waiting for an earlier change to finish.'
+          : `${job.what} is still running.`;
     return {
-      body: this.waiting.has(job.signal)
-        ? {
-            status: 'running',
-            job: job.id,
-            waitingFor: 'the user',
-            message: `Studio is asking the user about ${job.what} in its own window. Tell them to answer there. ${ask}`
-          }
-        : { status: 'running', job: job.id, message: `${job.what} is still running. ${ask}` }
+      body: {
+        status: 'running',
+        job: job.id,
+        ...(signal.aborted
+          ? { cancellationRequested: true }
+          : { ...(queued ? { queued: true } : {}), ...(user ? { waitingFor: 'the user' } : {}) }),
+        message: `${why} ${ask}`
+      }
     };
   }
 
-  /** The job's answer, waited for a while. */
-  async job(id: string): Promise<Reply> {
+  /** Acknowledging a stop request says nothing about what was already
+   * committed. check_job retains the outcome, including a late success. */
+  cancelJob(id: string): Reply {
+    const job = this.jobs.get(id);
+    if (!job) return refused('There is no such job on this connection. Check the project before retrying.');
+    const requested = !job.reply && !job.controller.signal.aborted;
+    if (requested) job.controller.abort();
+    return { body: cancellation(id, requested) };
+  }
+
+  /** Polling can itself be canceled. This leaves the original call running. */
+  async job(id: string, signal: AbortSignal): Promise<Reply> {
     const job = this.jobs.get(id);
     if (!job) return refused(`There is no job ${id}. Its result may have expired. Check the project before retrying.`);
+    if (signal.aborted) return refused('Stopped waiting. The job continues unless you use cancel_job.');
+    if (job.reply) return job.reply;
     let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), this.patience)));
-    const reply = await Promise.race([job.done, late]);
-    clearTimeout(timer);
-    return reply ?? this.running(job);
+    const wait = this.waitingOn(job.controller.signal) ? Math.min(this.patience, BELL_MS) : this.patience;
+    let wake!: () => void;
+    const late = new Promise<null>((r) => {
+      wake = () => r(null);
+      timer = setTimeout(wake, wait);
+      signal.addEventListener('abort', wake, { once: true });
+    });
+    try {
+      const reply = await Promise.race([job.done, late]);
+      return signal.aborted ? refused('Stopped waiting. The job continues unless you use cancel_job.') : (reply ?? this.running(job));
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', wake);
+    }
   }
 
   private async run(tool: SurfaceTool, args: unknown, call: AbortController): Promise<Reply> {
@@ -318,8 +356,12 @@ export class Gateway {
         return this.inTurn(signal, meant, () => this.edit(args as z.infer<typeof SURFACE.studio_edit.schema>, call));
       case 'studio_finish':
         return this.inTurn(signal, meant, () => this.finish(args as z.infer<typeof SURFACE.studio_finish.schema>, signal));
-      case 'studio_act':
-        return this.inTurn(signal, meant, () => this.act(args as z.infer<typeof SURFACE.studio_act.schema>, signal));
+      case 'studio_act': {
+        const action = args as z.infer<typeof SURFACE.studio_act.schema>;
+        // Never queue a cancellation behind the change it needs to stop.
+        if (action.operation === 'cancel_job') return this.act(action, signal);
+        return this.inTurn(signal, meant, () => this.act(action, signal));
+      }
     }
   }
 
@@ -331,14 +373,39 @@ export class Gateway {
 
   /** Changes one after another, each only while it is still wanted and the project it was sent for is still open. */
   private inTurn(signal: AbortSignal, meant: string | null | undefined, work: () => Promise<Reply>): Promise<Reply> {
+    const canceled = () => refused('The call was canceled before anything was changed.', { changed: false });
+    if (signal.aborted) return Promise.resolve(canceled());
+    this.queued.add(signal);
+    // If Studio is already showing a question when the edit arrives, it
+    // may have rung the first call's bell already.
+    const bell = this.waitingOn(signal) ? setTimeout(() => this.bells.get(signal)?.(), Math.min(this.patience, BELL_MS)) : undefined;
+    let drop!: () => void;
+    const stopped = new Promise<Reply>((resolve) => {
+      drop = () => {
+        if (!this.queued.delete(signal)) return;
+        clearTimeout(bell);
+        resolve(canceled());
+      };
+      signal.addEventListener('abort', drop, { once: true });
+    });
     const due = async () => {
-      if (signal.aborted) return refused('The call was canceled before anything was changed.', { changed: false });
+      clearTimeout(bell);
+      this.queued.delete(signal);
+      signal.removeEventListener('abort', drop);
+      if (signal.aborted) return canceled();
       if (meant !== undefined && meant !== this.studio.opening()) return refused(MOVED, { changed: false });
-      return work();
+      this.changing = signal;
+      try {
+        return await work();
+      } finally {
+        this.changing = undefined;
+      }
     };
+    // A canceled queued caller gets its reply immediately. Leave its empty
+    // place in the chain so the next change still waits for the one before.
     const turn = this.changes.then(due, due);
     this.changes = turn.catch(() => undefined);
-    return turn;
+    return Promise.race([turn, stopped]);
   }
 
   private ownStep(id?: string): void {
@@ -403,7 +470,13 @@ export class Gateway {
   private async askAuthor(q: Question, signal: AbortSignal, opening: string | null): Promise<string> {
     const late = AbortSignal.timeout(this.askFor);
     this.waiting.add(signal);
-    const bell = setTimeout(() => this.bells.get(signal)?.(), Math.min(this.patience, BELL_MS));
+    const bell = setTimeout(
+      () => {
+        this.bells.get(signal)?.();
+        if (signal === this.changing) for (const later of this.queued) this.bells.get(later)?.();
+      },
+      Math.min(this.patience, BELL_MS)
+    );
     let answer: string | null;
     try {
       answer = signal.aborted

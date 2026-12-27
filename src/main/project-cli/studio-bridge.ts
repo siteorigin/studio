@@ -64,7 +64,11 @@ interface Link {
 
 export class StudioBridge extends McpConnection<StudioBridgeOptions> {
   private readonly runbook = runbookService(process.env);
-  private readonly jobs = new RunbookJobs();
+  // Only this bridge can stop the job ID returned by Studio. A guide's
+  // Read callback never gains access to studio_act.
+  private readonly jobs = new RunbookJobs(undefined, (job) =>
+    this.send('studio_act', { operation: 'cancel_job', input: { job } }, { cancelled: false })
+  );
   protected readonly about: ServerAbout = {
     name: 'siteorigin-studio',
     title: 'SiteOrigin Studio',
@@ -97,19 +101,15 @@ export class StudioBridge extends McpConnection<StudioBridgeOptions> {
     this.calls.set(idKey(id), call);
     try {
       const read = (tool: string, input: Record<string, unknown>) => this.send(tool, input, call);
-      const job =
-        name === 'studio_read' &&
-        args.operation === 'check_job' &&
-        isRecord(args.input) &&
-        Object.keys(args).length === 2 &&
-        Object.keys(args.input).length === 1
-          ? args.input.job
-          : undefined;
+      const check = name === 'studio_read' && args.operation === 'check_job' && Object.keys(args).length === 2;
+      const stop = name === 'studio_act' && args.operation === 'cancel_job' && SURFACE.studio_act.schema.safeParse(args).success;
+      const job = (check || stop) && isRecord(args.input) && Object.keys(args.input).length === 1 ? args.input.job : undefined;
       const preview = name === 'studio_edit' && typeof args.changes === 'string' && this.runbook;
       let reply: Reply;
       if (lookup) reply = await this.jobs.run(call, read, (next) => lookup.run(args, call, next));
       else if (preview) reply = await this.jobs.run(call, read, (next) => preview.preview(args, next));
-      else if (this.runbook && typeof job === 'string' && job.startsWith('rj_')) reply = await this.jobs.check(job);
+      else if (this.runbook && typeof job === 'string' && job.startsWith('rj_'))
+        reply = stop ? this.jobs.cancel(job) : await this.jobs.check(job);
       else reply = await read(name, args);
       return call.cancelled ? null : ok(id, result(reply));
     } finally {

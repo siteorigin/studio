@@ -530,7 +530,19 @@ Read `status` for the Studio action, `httpStatus` for the server response and `m
 
 Use `check_launch` on the saved project. By default it samples up to six public pages, entries and archives in total at phone and desktop widths. To select up to twelve, give `pages` a list of IDs or public addresses. Read `notChecked`, including any missing measurements. An export supplies the speed measurements. Publishing or pushing to Git requires the reviewed revision as `checked` and the author's confirmation in Studio.
 
-When a call returns `running`, poll `check_job` through `studio_read` with the job ID. A unique `key` lets a client recover a result by repeating the identical call on that connection. Studio keeps the last 200 completed keyed results and refuses to repeat older actions. After a restart, lost connection or uncertain outcome, check what actually happened before retrying.
+### Wait for or stop a call
+
+When a call returns `running`, poll `check_job` through `studio_read` with the job ID on the same connection. If it says `waitingFor: "the user"`, ask the author to answer in Studio. With `queued: true`, an earlier change needs that answer.
+
+To stop one job, even while it waits behind another change, send this to `studio_act` on the same connection.
+
+```json
+{ "operation": "cancel_job", "input": { "job": "JOB_ID" } }
+```
+
+`requested` tells you whether Studio sent a new stop request. Read `check_job` for the outcome. A completed change or draft stays in place. Canceling a poll only stops that wait. This also works with a job ID from `studio_runbook` or its preview.
+
+A unique `key` lets a client recover a result by repeating the identical call on that connection. Studio keeps the last 200 completed keyed results and refuses to repeat older actions. After a restart, lost connection or uncertain outcome, check what actually happened before retrying.
 
 ### Keep the editor and agents in step
 

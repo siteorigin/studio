@@ -319,7 +319,9 @@ describe('calls', () => {
     stop.abort();
     expect(await canceled).toBe('canceled');
     await vi.waitFor(() => expect(seen.map((s) => s.aborted)).toEqual([false, true, false]));
-    await server.allow(false);
+    const revoking = server.allow(false);
+    expect(seen.every((s) => s.aborted)).toBe(true);
+    await revoking;
     expect((await cutOff).body.status).toBe('unknown');
     free({ ok: true });
     await first;
@@ -333,6 +335,44 @@ describe('calls', () => {
     await vi.waitFor(() => expect(seen.every((s) => s.aborted)).toBe(true));
     expect(r.session.state.pages[page.id].title).toBe(page.title);
     expect(r.session.revision).toBe(revision);
+  });
+
+  it('lets an SDK client stop a long question and its queued edit, then continue on the same connection', async () => {
+    const dir = folder();
+    const remove = vi.fn(() => ({ ok: true }));
+    const r = await rigged({ 'project:deleteVersion': remove });
+    const { id } = await r.session.saveVersion('Keep');
+    let question!: AbortSignal;
+    r.author.answer = (_q, signal) =>
+      new Promise((resolve) => {
+        question = signal;
+        signal.addEventListener('abort', () => resolve('Delete'), { once: true });
+      });
+    const { server } = serving(r, dir);
+    await server.allow(true);
+    const a = await agent();
+    const page = Object.values(r.session.state.pages)[0];
+    const { projectId, revision } = (await a.call('studio_context')).body;
+    const check = (job: unknown) => a.call('studio_read', { operation: 'check_job', input: { job } });
+    const cancel = (job: unknown) => a.call('studio_act', { operation: 'cancel_job', input: { job } });
+    const update = (title: string) =>
+      a.call('studio_edit', { projectId, revision, changes: [{ operation: 'page.update', input: { pageId: page.id, title } }] });
+    const action = a.call('studio_act', { projectId, operation: 'delete_version', input: { id } });
+    await vi.waitFor(() => expect(question).toBeDefined());
+    const [first, queued] = await Promise.all([action, update('Canceled')]);
+    expect(first.body).toMatchObject({ status: 'running', waitingFor: 'the user' });
+    expect(queued.body).toMatchObject({ status: 'running', queued: true, waitingFor: 'the user' });
+    expect((await cancel(queued.body.job)).body.requested).toBe(true);
+    expect((await check(queued.body.job)).body).toMatchObject({ status: 'refused', changed: false });
+    expect(question.aborted).toBe(false);
+    expect((await cancel(first.body.job)).body.requested).toBe(true);
+    expect((await check(first.body.job)).isError).toBe(true);
+    expect(question.aborted).toBe(true);
+    expect(remove).not.toHaveBeenCalled();
+    expect(r.session.revision).toBe(revision);
+    expect(r.session.state.pages[page.id].title).toBe(page.title);
+    expect((await update('New')).isError).toBeUndefined();
+    expect(r.session.state.pages[page.id].title).toBe('New');
   });
 
   it('withdraws a background question with access, before a late choice can act', async () => {
@@ -660,6 +700,50 @@ describe('preparing guidance on the open project', () => {
       env.a.call('studio_runbook', { task: pins.goal, local: true, prepare: { projectId, revision, reuse: true, values, ...opts } });
     return { ...env, home, other, node, title, notes, pin, ask };
   }
+
+  it('stops a deferred guide through the same bridge without exposing Studio actions to the guide', async () => {
+    const { a, r, ask, title, pin, context } = await feedback();
+    pin('Change “' + title + '” to “Shore studio”.');
+    const call = Gateway.prototype.call;
+    const canceled = vi.fn();
+    const slow = vi.spyOn(Gateway.prototype, 'call').mockImplementation(async function (this: Gateway, name, args, signal) {
+      const { operation, input } = args as { operation?: string; input?: { job?: string } };
+      if (name === 'studio_edit') return { body: { status: 'running', job: 'j_local', waitingFor: 'the user', queued: true } };
+      if (input?.job === 'j_local' && operation === 'cancel_job') {
+        canceled(name);
+        return { body: { status: 'done', requested: true } };
+      }
+      if (input?.job === 'j_local' && operation === 'check_job')
+        return new Promise((resolve) => {
+          signal.addEventListener('abort', () => resolve({ body: { status: 'refused' }, isError: true }), { once: true });
+        });
+      return call.call(this, name, args, signal);
+    });
+    try {
+      const state = structuredClone(r.session.state);
+      const start = await ask({ feedback: 'open', briefReview: true });
+      const job = start.body.job;
+      expect(start.body).toMatchObject({ status: 'running', queued: true, waitingFor: 'the user' });
+      const stop = { operation: 'cancel_job', input: { job } };
+      expect((await (await agent()).call('studio_act', stop)).isError).toBe(true);
+      expect((await a.call('studio_act', { ...stop, input: { job, extra: true } })).isError).toBe(true);
+      expect((await a.call('studio_act', { ...stop, other: true })).isError).toBe(true);
+      expect((await a.call('studio_read', stop)).isError).toBe(true);
+      expect(canceled).not.toHaveBeenCalled();
+      const poll = a.call('studio_read', { operation: 'check_job', input: { job } });
+      expect((await a.call('studio_act', { projectId: context.projectId, ...stop })).body).toMatchObject({
+        status: 'done',
+        job,
+        requested: true
+      });
+      expect((await poll).body.status).toBe('canceled');
+      expect((await a.call('studio_act', stop)).body.requested).toBe(false);
+      expect(canceled.mock.calls).toEqual([['studio_act']]);
+      expect(r.session.state).toEqual(state);
+    } finally {
+      slow.mockRestore();
+    }
+  });
 
   it('keeps a complete local review and preview when the underlying Studio operation becomes a job', async () => {
     const { a, r, ask, title, pin, fetch, server } = await feedback();

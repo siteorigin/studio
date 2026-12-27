@@ -55,7 +55,21 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
     area: 'app',
     anywhere: true,
     schema: z.object({ job: z.string() }).strict(),
-    run: (c, i) => c.gateway.job(i.job)
+    related: ['cancel_job'],
+    run: (c, i) => c.gateway.job(i.job, c.ctx.signal)
+  }),
+  own({
+    id: 'cancel_job',
+    title: 'Stop a long call',
+    summary:
+      'Request cancellation of a running or queued job on this connection. Work already completed is kept. Use check_job for the final outcome.',
+    effect: 'act',
+    area: 'app',
+    anywhere: true,
+    keywords: ['cancel', 'stop', 'running', 'waiting', 'pending', 'queued', 'abort'],
+    related: ['check_job'],
+    schema: z.strictObject({ job: z.string().min(1) }),
+    run: async (c, i) => c.gateway.cancelJob(i.job)
   }),
   own({
     id: 'view_asset',

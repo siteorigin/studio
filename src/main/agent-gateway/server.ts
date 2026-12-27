@@ -28,7 +28,7 @@ interface Session {
   since: number;
   socket: Socket | null;
   /** Calls off all it has under way, a job its caller no longer waits for included. */
-  end(): void;
+  ended: AbortController;
   forget?: NodeJS.Timeout;
 }
 
@@ -72,7 +72,7 @@ export class GatewayServer {
     for (const s of this.sessions.values()) {
       clearTimeout(s.forget);
       s.socket = null;
-      s.end();
+      s.ended.abort();
     }
     const hadAgents = this.sessions.size > 0;
     this.sessions.clear();
@@ -222,8 +222,11 @@ export class GatewayServer {
           });
         const stop = new AbortController();
         calls.set(id, stop);
+        // Revoking access must reach even a queued call synchronously.
+        // Its refusal can settle before socket.close calls off the rest.
+        const signal = AbortSignal.any([stop.signal, session.ended.signal]);
         void session.gateway
-          .then((gateway) => gateway.call(tool, args, stop.signal))
+          .then((gateway) => gateway.call(tool, args, signal))
           .catch((e: unknown): Reply => ({ body: { status: 'failed', message: messageOf(e) }, isError: true }))
           .then((reply) => {
             calls.delete(id);
@@ -253,7 +256,7 @@ export class GatewayServer {
     const ended = new AbortController();
     const session: Session = {
       gateway: import('./gateway').then((m) => new m.Gateway(this.opts.studio, { ended: ended.signal, client })),
-      end: () => ended.abort(),
+      ended,
       client,
       since: Date.now(),
       socket
@@ -267,7 +270,7 @@ export class GatewayServer {
   private dropped(session: Session): void {
     session.socket = null;
     session.forget = setTimeout(() => {
-      session.end();
+      session.ended.abort();
       for (const [id, s] of this.sessions) if (s === session) this.sessions.delete(id);
     }, KEPT_MS);
     session.forget.unref();

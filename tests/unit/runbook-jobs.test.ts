@@ -106,6 +106,92 @@ describe('multi-step guide jobs', () => {
     expect(await jobs.run(call(), send, () => Promise.resolve(review))).toMatchObject(unavailable);
   });
 
+  it('stops the inner job once, wakes both callers, and skips further steps', async () => {
+    const cancelInner = vi.fn().mockResolvedValue({ body: { status: 'done', requested: true } });
+    const jobs = new RunbookJobs(20, cancelInner);
+    const active = call(),
+      stop = active.stop;
+    const poll = later();
+    const send = vi
+      .fn<Read>()
+      .mockResolvedValueOnce({ body: { status: 'running', job: 'j_blocked', queued: true, waitingFor: 'the user' } })
+      .mockReturnValueOnce(poll.result);
+    const task = await jobs.run(active, send, async (read) => {
+      await read('studio_context', {});
+      return read('studio_edit', { mode: 'preview' });
+    });
+    const id = String(task.body.job);
+    expect(task.body).toMatchObject({ queued: true, waitingFor: 'the user' });
+    const waiting = jobs.check(id);
+    expect(new RunbookJobs().cancel(id)).toMatchObject(unavailable);
+    expect(jobs.cancel(id).body).toMatchObject({ job: id, requested: true });
+    expect(jobs.cancel(id).body).toMatchObject({ job: id, requested: false });
+    expect(cancelInner.mock.calls).toEqual([['j_blocked']]);
+    expect(active.cancelled).toBe(true);
+    expect(stop).toHaveBeenCalledOnce();
+    poll.finish({ body: { status: 'running', job: 'j_blocked' } });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await waiting).toMatchObject({ body: { status: 'canceled', saved: false }, isError: true });
+    expect(await jobs.check(id)).toEqual(await waiting);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(cancelInner).toHaveBeenCalledOnce();
+    jobs.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('stops an inner job announced just after a cancellation, even if the app has gone away', async () => {
+    const cancelInner = vi.fn().mockRejectedValue(Error('closed'));
+    const jobs = new RunbookJobs(20, cancelInner);
+    const handle = later();
+    const start = jobs.run(
+      call(),
+      () => handle.result,
+      (read) => read('studio_edit', { mode: 'preview' })
+    );
+    await vi.advanceTimersByTimeAsync(20);
+    const id = String((await start).body.job);
+    expect(jobs.cancel(id).body.requested).toBe(true);
+    handle.finish({ body: { status: 'running', job: 'j_delayed' } });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(cancelInner.mock.calls).toEqual([['j_delayed']]);
+    expect((await jobs.check(id)).body.message).toContain('studio_context');
+  });
+
+  it('stops a provider lookup with no Studio work and keeps the final answer available', async () => {
+    const jobs = new RunbookJobs(20);
+    const handle = later();
+    const active = { cancelled: false, stop: vi.fn(() => handle.finish(unavailable)) };
+    const stop = active.stop;
+    const start = jobs.run(active, vi.fn(), () => handle.result);
+    await vi.advanceTimersByTimeAsync(20);
+    const id = String((await start).body.job);
+    const poll = jobs.check(id);
+    expect(jobs.cancel(id).body.requested).toBe(true);
+    expect(stop).toHaveBeenCalledOnce();
+    expect((await poll).body.status).toBe('canceled');
+    expect((await jobs.check(id)).body.status).toBe('canceled');
+    expect(jobs.cancel(id).body.requested).toBe(false);
+    await vi.advanceTimersByTimeAsync(300001);
+    expect(jobs.cancel(id)).toMatchObject(unavailable);
+  });
+
+  it('reports a preview that finished as its cancellation arrived', async () => {
+    const jobs = new RunbookJobs(20);
+    const handle = later();
+    const start = jobs.run(
+      call(),
+      () => handle.result,
+      (read) => read('studio_edit', { mode: 'preview' })
+    );
+    await vi.advanceTimersByTimeAsync(20);
+    const id = String((await start).body.job);
+    const proposed = { body: { status: 'proposed', saved: false, proposal: 'p_done' } };
+    handle.finish(proposed);
+    expect(jobs.cancel(id).body.requested).toBe(true);
+    expect(await jobs.check(id)).toEqual(proposed);
+    expect(jobs.cancel(id).body.requested).toBe(false);
+  });
+
   it('expires only completed jobs, newest completion last', async () => {
     const jobs = new RunbookJobs(20);
     const pending = Array.from({ length: 10 }, later);
