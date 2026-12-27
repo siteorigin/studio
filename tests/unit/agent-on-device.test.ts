@@ -721,15 +721,12 @@ describe('SiteOrigin Studio’s own model loader', () => {
   }
 
   describe('on-device component checks', () => {
-    it('only offers phone edits tested together, checks both widths again and undoes them as one step', async () => {
+    it.each([
+      'Fix both phone issues, then check the design again.',
+      'Check desktop and phone. Correct anything that does not fit or is not readable on mobile.'
+    ])('offers the measured phone edits together, checks again and undoes one step for %s', async (text) => {
       const { session, send, definitionId, context, inspect, check, call, width, color, before } = await studioCard();
-      const turn = await send(
-        'Fix both phone issues, then check the design again.',
-        context,
-        [inspect, call(width, color), check],
-        'completed',
-        'I changed all the desktop widths too.'
-      );
+      const turn = await send(text, context, [inspect, call(width, color), check], 'completed', 'I changed all the desktop widths too.');
       try {
         const menus = turn.bodies.map((b) => b.tools.map((t) => t.function.name));
         expect(menus).toHaveLength(3);
@@ -756,6 +753,8 @@ describe('SiteOrigin Studio’s own model loader', () => {
     });
 
     it.each([
+      'Fix the mobile width. On second thought, leave it alone.',
+      'The phone notice does not fit. Please repair it tomorrow.',
       'How would you fix the phone contrast?',
       'Check mobile and tell me what to fix. Do not change anything.',
       'Fix both phone problems when I approve.'
@@ -777,6 +776,8 @@ describe('SiteOrigin Studio’s own model loader', () => {
     });
 
     it.each([
+      ['width', 'It will not fit on a phone. Can you repair just that?', 'low text contrast'],
+      ['color', 'The words are not visible on mobile. Fix just that.', 'content wider than the screen'],
       ['width', 'Fix the mobile overflow, leaving the text colour alone. Check both widths again.', 'low text contrast'],
       ['color', 'Do not fix the overflow. Please fix just the text contrast on mobile.', 'content wider than the screen']
     ] as const)('only tests and offers %s when the author wants to keep the other problem', async (which, text, remaining) => {
