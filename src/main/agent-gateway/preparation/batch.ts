@@ -2,7 +2,7 @@
  * generic request. Only the caller can supply answers, on this revision. */
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import type { Reply } from '../agent-gateway/gateway';
+import type { Reply } from '../gateway';
 
 const request = z.strictObject({ request: z.record(z.string(), z.json()), sources: z.boolean().optional() });
 const change = z.object({

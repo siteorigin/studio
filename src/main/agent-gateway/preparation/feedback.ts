@@ -3,11 +3,12 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { MAX_NOTES, NOTE_ID_RE, NOTE_SCHEMA, type LiveNote } from '@shared/live/notes';
-import type { Reply } from '../agent-gateway/gateway';
-import { reviewPath } from '../agent-gateway/review-args';
-import { notesVersionSchema } from '../agent-gateway/notes';
-import { textRevisions } from '../agent-gateway/text-revision-args';
-import type { checkPlan, prepare, Read } from './runbook-inputs';
+import type { Reply } from '../gateway';
+import { reviewPath } from '../review-args';
+import { notesVersionSchema } from '../notes';
+import { textRevisions } from '../text-revision-args';
+import type { checkPlan, Read } from './bind';
+import type { prepare } from './args';
 
 // Resolve only this exact pair of steps. An online service cannot supply a
 // note, choose a page or decide which requests to include or leave out.

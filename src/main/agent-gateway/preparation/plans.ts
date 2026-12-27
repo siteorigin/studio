@@ -6,25 +6,21 @@
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import type { Reply } from '../agent-gateway/gateway';
-import { proposalReview } from '../agent-gateway/review-args';
-import { textRevisions } from '../agent-gateway/text-revision-args';
-import { SURFACE } from '../agent-gateway/surface';
-import { briefRows } from './runbook-feedback';
-import { preparedId, type guide, type prepare, type Read } from './runbook-inputs';
-import type { changeList } from './runbook-list';
+import type { Reply } from '../gateway';
+import { proposalReview } from '../review-args';
+import { textRevisions } from '../text-revision-args';
+import { SURFACE } from '../surface';
+import { briefRows } from './feedback';
+import type { Read } from './bind';
+import { preparedId, pick, type fillList, type guide, type prepare, type changeList } from './args';
 
 const edit = SURFACE.studio_edit.schema;
-export const guidedEdit = edit.extend({
-  changes: z.union([edit.shape.changes, preparedId.describe('Use the exact preview from studio_runbook.')])
-});
 type Options = z.infer<typeof prepare>;
 type Guide = z.infer<typeof guide>;
 const missingRows = z
   .array(z.object({ row: z.number().int().min(1).max(8), fields: z.array(z.string()).min(1) }))
   .min(1)
   .max(8);
-const pick = z.strictObject({ matchId: z.string().min(1).max(1000) });
 const rowChoices = z
   .array(
     z.object({
@@ -35,21 +31,6 @@ const rowChoices = z
   )
   .min(1)
   .max(12);
-export const fillList = z
-  .strictObject({
-    prepared: preparedId,
-    inspect: z.literal(true).optional(),
-    keep: z.array(z.number().int().min(1).max(12)).min(1).max(12).optional(),
-    // A task list has eight rows. Copy changes can ask for up to twelve
-    // locations, each a single match ID.
-    rows: z
-      .record(z.string().regex(/^(?:[1-9]|1[0-2])$/), z.record(z.string(), z.unknown()))
-      .refine(
-        (rows) => Object.keys(rows).every((row) => Number(row) <= 8) || Object.values(rows).every((row) => pick.safeParse(row).success)
-      )
-      .optional()
-  })
-  .refine((a) => [a.keep, a.rows, a.inspect].filter((v) => v !== undefined).length === 1);
 type Entry = {
   task: string | string[];
   context: Options;

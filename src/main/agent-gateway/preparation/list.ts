@@ -2,17 +2,10 @@
  * service never chooses a page, node or item ID. Only the local editor can
  * tell whether two different requests would write the same field. */
 import { z } from 'zod';
-import type { Reply } from '../agent-gateway/gateway';
-import { bindGuide, checkPlan, guide, type prepare, type Read } from './runbook-inputs';
-import { slotName, type InputSource } from './runbook-sources';
-
-export const changeList = z.strictObject({
-  status: z.literal('list'),
-  items: z
-    .array(z.strictObject({ task: z.string().min(1).max(500), guide }))
-    .min(2)
-    .max(8)
-});
+import type { Reply } from '../gateway';
+import { bindGuide, checkPlan, type Read } from './bind';
+import { slotName, type changeList, type guide, type prepare } from './args';
+import type { InputSource } from './sources';
 
 type Guide = z.infer<typeof guide>;
 type Change = { operation: string; input: Record<string, unknown> };

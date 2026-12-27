@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { inputSources } from '../../src/main/project-cli/runbook-sources';
+import { inputSources } from '../../src/main/agent-gateway/preparation/sources';
 
 function describeInputs(input: Record<string, string | { [key: string]: string } | { label: string }[]>, values: Record<string, unknown>) {
   return inputSources(

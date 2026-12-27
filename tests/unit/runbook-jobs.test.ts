@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Reply } from '../../src/main/agent-gateway/gateway';
-import type { Read } from '../../src/main/project-cli/runbook-inputs';
+import type { Read } from '../../src/main/agent-gateway/preparation/bind';
 import { RunbookJobs } from '../../src/main/project-cli/runbook-jobs';
 
 const review = { body: { status: 'review', saved: false, preview: { changes: 'ready' } } };

@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { jsonSchema } from '../../src/main/agent-gateway/catalogue';
-import { briefRows } from '../../src/main/project-cli/runbook-feedback';
+import { briefRows } from '../../src/main/agent-gateway/preparation/feedback';
 import { runbookTool } from '../../src/main/project-cli/runbook';
-import { guidedEdit, RunbookMemory } from '../../src/main/project-cli/runbook-memory';
+import { RunbookMemory } from '../../src/main/agent-gateway/preparation/plans';
+import { guidedEdit } from '../../src/main/agent-gateway/preparation/args';
 
 const context = { projectId: 'test', revision: 4, reuse: true as const, values: { name: 'Local' } };
 const step = { tool: 'studio_edit' as const, operation: 'update_site_brand', input: { siteName: '$name' } };

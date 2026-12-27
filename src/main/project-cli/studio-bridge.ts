@@ -15,7 +15,7 @@ import { INSTRUCTIONS, SURFACE } from '../agent-gateway/surface';
 import type { Reply } from '../agent-gateway/gateway';
 import { runbookService, runbookTool } from './runbook';
 import { RunbookJobs } from './runbook-jobs';
-import { guidedEdit } from './runbook-memory';
+import { guidedEdit } from '../agent-gateway/preparation/args';
 import {
   fail,
   idKey,

@@ -4,9 +4,10 @@
  */
 import { z } from 'zod';
 import { lookupTimeout, postRunbook, responseLimit as limit, runbookSettings, statusMessage } from './runbook-http';
-import { guide, prepare, prepareGuide, type Read } from './runbook-inputs';
-import { changeList, prepareList } from './runbook-list';
-import { RunbookMemory, fillList } from './runbook-memory';
+import { prepareGuide, type Read } from '../agent-gateway/preparation/bind';
+import { prepareList } from '../agent-gateway/preparation/list';
+import { RunbookMemory } from '../agent-gateway/preparation/plans';
+import { guide, prepare, changeList, fillList } from '../agent-gateway/preparation/args';
 import { jsonSchema } from '../agent-gateway/catalogue';
 import type { Reply } from '../agent-gateway/gateway';
 import type { Call } from './mcp-connection';

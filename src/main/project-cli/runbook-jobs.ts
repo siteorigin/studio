@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { Reply } from '../agent-gateway/gateway';
 import { cancellation } from '../agent-gateway/surface';
 import type { Call } from './mcp-connection';
-import type { Read } from './runbook-inputs';
+import type { Read } from '../agent-gateway/preparation/bind';
 
 const kept = 8;
 const lifetime = 5 * 60_000;

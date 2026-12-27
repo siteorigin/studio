@@ -2,10 +2,9 @@
  * JSON pointers into the change input. A caller-supplied object is one
  * value, even if a string inside it looks like a placeholder. */
 import type { z } from 'zod';
-import type { guide } from './runbook-inputs';
+import { slotName, type guide } from './args';
 
 type Guide = z.infer<typeof guide>;
-export const slotName = (value: unknown) => (typeof value === 'string' && /^\$[a-zA-Z]\w*$/.test(value) ? value.slice(1) : undefined);
 export const resolved = (bindings: Map<string, unknown>, slot: string, key: string) =>
   bindings.has(slot) && (slot !== 'heading' || key === 'target');
 
