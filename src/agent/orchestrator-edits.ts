@@ -28,6 +28,7 @@ import { READ_ONLY_REFUSAL, batchChecks } from './orchestrator-prompts';
 import { approveRouting, askUser } from './orchestrator-questions';
 import { componentLineChoices, misplacedComponentText } from './local-component-text';
 import { groupedChoices } from './item-choice';
+import { listTitleEdit } from './local-list-edit';
 import { NO_SPAN } from './orchestrator-shared';
 
 /** The author asked for a picture to be decorative, in their request or an answer to the run's question. */
@@ -144,16 +145,17 @@ export async function chooseGroupedText(attempt: RunAttempt) {
 
 async function applyChosenText(
   attempt: RunAttempt,
-  operation: EditOperation,
+  change: EditOperation | EditOperation[],
   revision: number,
   label: string,
   summary: string,
   grants?: AuthorityGrants
 ) {
+  const operations = Array.isArray(change) ? change : [change];
   attempt.callRevision = revision;
   let result;
   try {
-    result = await applyChange(attempt, [operation], revision, label, 'chosen-text', { grants, requireOriginalRequest: true });
+    result = await applyChange(attempt, operations, revision, label, 'chosen-text', { grants, requireOriginalRequest: true });
   } finally {
     attempt.callRevision = null;
   }
@@ -162,42 +164,95 @@ async function applyChosenText(
     return { status: 'no-changes' as const, summary: 'The request changed before the edit was saved. Nothing changed.' };
   if (!result.ok)
     return { status: 'failed' as const, summary: result.error?.author ?? 'Studio could not save that change. Select the item again.' };
-  attempt.executedOps.push(operation);
-  attempt.opResults.push(result.results?.[0] ?? {});
+  attempt.executedOps.push(...operations);
+  attempt.opResults.push(...operations.map((_, i) => result.results?.[i] ?? {}));
   return { status: 'completed' as const, summary };
+}
+
+/** A local shortcut can use the author's message alone only on a fresh
+ * direct edit with no extra instructions, files or outstanding questions. */
+function directLocalText(attempt: RunAttempt) {
+  const { run, session, msg, userMsg } = attempt;
+  const ctx = userMsg.context;
+  return !!(
+    attempt.ad.onDevice &&
+    attempt.minimal &&
+    !attempt.ask &&
+    !attempt.teacher &&
+    !attempt.delegation &&
+    !attempt.rebuild &&
+    !attempt.ctl.carried &&
+    !attempt.mutated &&
+    !session.readOnly &&
+    !run.learn &&
+    !run.deviceAdvice &&
+    run.target !== 'draft' &&
+    ctx &&
+    !ctx.additionalSelections?.length &&
+    !ctx.task &&
+    !ctx.copiedComponent &&
+    !ctx.assetIds?.length &&
+    !ctx.textFiles?.length &&
+    !ctx.screenshots?.length &&
+    !ctx.pins?.length &&
+    !ctx.mentions?.length &&
+    !msg.questions?.length &&
+    !turnSteers(msg).length
+  );
+}
+
+/** A request for one row can also name a new row. Hold both until
+ * the author has reviewed any inferred or duplicate title. */
+export async function chooseListText(attempt: RunAttempt) {
+  const { userMsg, selected, current, session, msg } = attempt;
+  const ctx = userMsg.context;
+  if (
+    !directLocalText(attempt) ||
+    !ctx?.selection ||
+    ctx.selection.instancePath.length ||
+    ctx.selection.itemPath?.length ||
+    ctx.selectionText ||
+    !selected ||
+    selected.itemId ||
+    selected.partId ||
+    selected.texts ||
+    !current.tools.some((t) => t.name === 'edit_selected_list')
+  )
+    return;
+  const plan = listTitleEdit(session.state, attempt.authority, userMsg.text);
+  if (!plan) return;
+  const unchanged = (summary: string) => ({ status: 'no-changes' as const, summary });
+  if (!plan.operations) return unchanged(plan.notice + ' Nothing changed.');
+  const revision = session.revision;
+  if (plan.confirm) {
+    const answer = await askUser(
+      attempt,
+      'Apply these changes to the list?',
+      ['Keep the original', 'Apply changes'],
+      false,
+      undefined,
+      'running',
+      undefined,
+      { detail: plan.details }
+    );
+    if (attempt.signal.aborted || attempt.keepAsked) throw new Error('Canceled');
+    if (revision !== session.revision || turnSteers(msg).length)
+      return unchanged('The request or list changed. Check the items again. Nothing changed.');
+    if (answer !== 'Apply changes') return unchanged('The list is unchanged.');
+  }
+  return applyChosenText(attempt, plan.operations, revision, 'Edit list', plan.details);
 }
 
 /** The owner named the entire replacement. Match it against the current
  * component, never the page behind it. A duplicate needs a visible choice. */
 export async function chooseComponentText(attempt: RunAttempt) {
-  const { run, session, authority, msg, current, userMsg } = attempt;
+  const { session, authority, msg, current, userMsg } = attempt;
   const ctx = userMsg.context;
   if (
-    !attempt.ad.onDevice ||
-    !attempt.minimal ||
-    attempt.ask ||
-    attempt.teacher ||
-    attempt.delegation ||
-    attempt.rebuild ||
-    attempt.ctl.carried ||
-    attempt.mutated ||
-    session.readOnly ||
-    run.learn ||
-    run.deviceAdvice ||
-    run.target === 'draft' ||
+    !directLocalText(attempt) ||
     authority.kind !== 'component' ||
     ctx?.component?.id !== authority.definitionId ||
     ctx.selection ||
-    ctx.additionalSelections?.length ||
-    ctx.task ||
-    ctx.copiedComponent ||
-    ctx.assetIds?.length ||
-    ctx.textFiles?.length ||
-    ctx.screenshots?.length ||
-    ctx.pins?.length ||
-    ctx.mentions?.length ||
-    msg.questions?.length ||
-    turnSteers(msg).length ||
     current.mode !== 'definition' ||
     !current.tools.some((t) => t.name === 'edit_definition_node')
   )

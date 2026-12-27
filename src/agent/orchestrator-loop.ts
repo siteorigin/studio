@@ -3,7 +3,7 @@ import { newId } from '@shared/ids';
 import { answerQuestion, judgeEdit } from './orchestrator-answers';
 import type { RunAttempt } from './orchestrator-attempt';
 import { runCalls } from './orchestrator-calls';
-import { chooseGroupedText, chooseComponentText } from './orchestrator-edits';
+import { chooseGroupedText, chooseComponentText, chooseListText } from './orchestrator-edits';
 import { hearSteers, readSteerBranches } from './orchestrator-context';
 import { type Round, concludeAfterSteers, ended, endUnusedRun, leave, nextStep, revertAndFinish, stopAsAsked } from './orchestrator-ending';
 import { routeFirstStep } from './orchestrator-groups';
@@ -65,6 +65,10 @@ async function runStep(attempt: RunAttempt): Promise<Round> {
 
   const fitted = fitStep(attempt);
   if (!fitted) return nextStep(attempt);
+  if (attempt.turns === 1 && attempt.current.mode === 'selection') {
+    const chosen = await chooseListText(attempt);
+    if (chosen) return finishChoice(attempt, chosen);
+  }
   if (attempt.turns === 1 && attempt.current.mode === 'definition') {
     const chosen = await chooseComponentText(attempt);
     if (chosen) return finishChoice(attempt, chosen);

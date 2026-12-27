@@ -40,6 +40,7 @@ import { PreviewCheck, requestedWidths } from './preview-check';
 import { layoutLabel } from './scope';
 import { messagePins, messageScreenshots, screenshotImages } from './screenshots';
 import { selectionTarget } from './selection';
+import { wantsSelectedList } from './local-list-edit';
 import { asksAboutTasks, taskWriteIntent } from './task-tools';
 import {
   asksAboutStopping,
@@ -236,6 +237,8 @@ function readModel(attempt: RunAttempt) {
     attempt.selected.texts = partTexts;
     if (partTexts.pickedItem) attempt.selected.itemId = partTexts.pickedItem;
   }
+  if (attempt.ad.onDevice && !attempt.teacher && wantsSelectedList(session.state, attempt.authority, gateText))
+    attempt.groupAsked.selection_fields = true;
   attempt.startDefinition = definitionTarget(attempt.authority);
   attempt.capabilities = adCaps(attempt);
   attempt.nativeMenu = attempt.capabilities.toolSelection === 'compact' && attempt.capabilities.toolCalling === 'native';

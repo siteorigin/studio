@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { MockOpenAIServer, textReply, toolCallReply } from '../unit/mock-openai-server.ts';
 import { headingChat } from './fixtures/heading-chat.mjs';
 import { launchDevice } from './fixtures/device-app.mjs';
-import { eventually, scratch, step } from './harness.mjs';
+import { clickPreview, eventually, scratch, step } from './harness.mjs';
 
 const { WORK, SHOTS, cleanup } = scratch('ai-on-device');
 const server = await new MockOpenAIServer().start();
@@ -180,6 +180,37 @@ try {
   await eventually(async () => assert.equal(await heading.innerText(), 'Find your garden'));
   await win.locator('.msg-ai').last().getByRole('button', { name: 'Undo all', exact: true }).click();
   await eventually(async () => assert.deepEqual(await snapshot(), renamed));
+  step('confirm a new card and a rename together, without changing the heading or asking for new copy');
+  await install('local-2b', 'set_selected_text', { field: 'heading', text: 'Wrong field' });
+  const pageId = renamed.site.homePageId;
+  const services = Object.values(renamed.pages[pageId].nodes).find(
+    (n) => n.kind === 'instance' && n.definitionId === 'foundation.features.grid'
+  );
+  const layers = win.locator('.rail [aria-label="Layers"]');
+  if ((await layers.getAttribute('aria-pressed')) !== 'true') await layers.click();
+  await win.locator('.layers-tree [role="treeitem"][data-node="' + services.id + '"]').click();
+  const chat = win.locator('.rail-right [data-rail="ai"]');
+  if ((await chat.getAttribute('aria-pressed')) !== 'true') await chat.click();
+  const pendingCards = send('Rename the first card to “Kitchen layouts” and add a card about colour matching.');
+  const approval = win.locator('.question-card');
+  await approval.getByText(/Colour matching.*no description/).waitFor({ timeout: 15000 });
+  assert.deepEqual(await snapshot(), renamed);
+  await approval.getByRole('button', { name: 'Apply changes', exact: true }).click();
+  const cards = await pendingCards;
+  assert.equal(cards.status, 'completed', cards.summary);
+  assert.equal(cards.canUndo, true);
+  assert.deepEqual(await app.evaluate(() => globalThis.studentRequests), []);
+  const saved = (await snapshot()).pages[pageId].nodes[services.id];
+  const [first, ...others] = services.props.items;
+  assert.deepEqual(saved.props.items.slice(0, -1), [{ ...first, title: 'Kitchen layouts' }, ...others]);
+  assert.equal(saved.props.items.at(-1).title, 'Colour matching');
+  assert.equal(saved.props.items.at(-1).description, '');
+  assert.deepEqual(saved, { ...services, props: { ...services.props, items: saved.props.items } });
+  await win.locator('.msg-ai').last().getByRole('button', { name: 'Undo all', exact: true }).click();
+  await eventually(async () => assert.deepEqual(await snapshot(), renamed));
+  if ((await layers.getAttribute('aria-pressed')) === 'true') await layers.click();
+  await clickPreview(win, heading);
+  if ((await chat.getAttribute('aria-pressed')) !== 'true') await chat.click();
   step('unload the pinned weights during generation and recover on the same model');
   await install('local-2b', null, null);
   const pending = send('Change this heading to "A different garden".');
