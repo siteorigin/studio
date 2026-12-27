@@ -69,6 +69,8 @@ export interface HistoryEntry {
   kept?: string[];
   /** The live-session guest who made this change, by the name the host let them in under (#765); on an AI step, the guest the AI ran for (#769). */
   guestName?: string;
+  /** Display name of a connected agent. Never used to authorize changes. */
+  agentName?: string;
   /**
    * The View as preview the author made this change in (#5206), by the editor's name for it: while that preview is on,
    * only its own steps are undone or redone, and none of them ever joins a step made outside it.
@@ -322,6 +324,8 @@ export interface CommitOptions {
   revertsItems?: { runId: string; keys: string[] };
   /** The live-session guest the change is from (see HistoryEntry.guestName), and their admission (HistoryEntry.guestGrant). */
   guestName?: string;
+  /** Display name of a connected agent. Never used to authorize changes. */
+  agentName?: string;
   guestGrant?: string;
   /** What that admission let the guest do (HistoryEntry.guestAccess), and the edit of theirs this change undoes or redoes (HistoryEntry.guestStep). */
   guestAccess?: GuestAccess;

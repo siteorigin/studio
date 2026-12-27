@@ -27,6 +27,15 @@ export const INVALID_PARAMS = -32602;
 export const INTERNAL_ERROR = -32603;
 export const RESOURCE_NOT_FOUND = -32002;
 
+/** A display name from the client, never an identity. Keep the same short, single line in the log, Settings, questions and History. */
+export function clientName(title: string): string {
+  return (
+    Array.from(title.replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu, ' ').trim())
+      .slice(0, 100)
+      .join('') || 'Agent'
+  );
+}
+
 /**
  * Split a stream into lines, holding at most `max` characters of any one: a longer line is dropped through its
  * newline, unread, and reported once. Ends (once) when the stream ends, closes or fails.
@@ -248,9 +257,7 @@ export abstract class McpConnection<O extends ConnectionOptions = ConnectionOpti
       return fail(id, INVALID_PARAMS, '"clientInfo" is { "name", "version" }: the client\'s own.');
     this.initialized = true;
     const title = typeof info.title === 'string' && info.title.trim() ? info.title : info.name;
-    this.client = Array.from(title.replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu, ' ').trim())
-      .slice(0, 100)
-      .join('');
+    this.client = clientName(title);
     this.onInitialize?.();
     const version = (MCP_VERSIONS as readonly string[]).includes(asked) ? asked : MCP_VERSIONS[0];
     this.log(`${this.client} connected (MCP ${version}) to ${this.about.to}`);

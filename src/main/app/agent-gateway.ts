@@ -91,7 +91,7 @@ const studio: Studio = {
     controller.broadcast();
     if (id === null) controller.aiEnded();
   },
-  async askAuthor({ question, choices, detail }, signal) {
+  async askAuthor({ question, choices, detail, client }, signal) {
     if (!win || win.isDestroyed()) throw new Error('Studio has no window open to ask the user in. Ask them to open it.');
     const buttons = choices.includes('Cancel') ? choices : [...choices, 'Cancel'];
     const no = buttons.indexOf('Cancel');
@@ -103,7 +103,12 @@ const studio: Studio = {
     const { response } = await dialog.showMessageBox(win, {
       type: 'question',
       message: oneLine(question),
-      detail: [detail && inBrief(detail), 'An AI agent connected to SiteOrigin Studio asked for this.'].filter(Boolean).join('\n\n'),
+      detail: [
+        client ? `The connected AI agent “${client}” asked for this.` : 'An AI agent connected to SiteOrigin Studio asked for this.',
+        detail && inBrief(detail)
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
       buttons,
       cancelId: no,
       defaultId: no,

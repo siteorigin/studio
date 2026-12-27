@@ -10,6 +10,7 @@ import sharp from 'sharp';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import {
+  MOD,
   answerChoosers,
   chooseMenu,
   choosersShown,
@@ -1093,7 +1094,8 @@ try {
   const config = await win.evaluate(async () => (await window.builder.app.agentAccess()).config);
   const setup = JSON.parse(config.json).mcpServers['siteorigin-studio'];
   const transport = new StdioClientTransport({ command: setup.command, args: setup.args, env: setup.env, stderr: 'inherit' });
-  client = new Client({ name: 'trial-client', title: 'Trial agent', version: '1.0.0' });
+  const clientName = 'Trial agent ' + 'X'.repeat(88);
+  client = new Client({ name: 'trial-client', title: clientName, version: '1.0.0' });
   await client.connect(transport);
   const { tools } = await client.listTools();
   assert.equal(tools.length, 8);
@@ -1108,8 +1110,9 @@ try {
   step('the same agent connects without being restarted, and Settings names it');
   const welcome = await ok('studio_context');
   assert.equal(welcome.body.project, null);
-  await win.getByTestId('agent-status').getByText('Connected: Trial agent.').waitFor();
+  await win.getByTestId('agent-status').getByText(`Connected: ${clientName}.`).waitFor();
   const panel = win.locator('.settings-agents');
+  assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth), 'long agent names wrap in Settings');
   for (const [label, format] of [
     ['Codex', 'codex'],
     ['JSON', 'json'],
@@ -1854,6 +1857,19 @@ try {
   const history = (await ok('studio_read', { operation: 'list_history', input: { limit: 1 } })).body;
   assert.equal(history.steps[0].by, 'ai');
   assert.equal(history.steps[0].label, create.label);
+  step('History identifies the agent without hiding the name of its edit');
+  await win.keyboard.press(`${MOD}+k`);
+  await win.getByRole('combobox', { name: 'Search pages, sections, content and commands' }).fill('Change history');
+  await win.locator('[role="option"][aria-selected="true"]', { hasText: 'Change history…' }).click();
+  const changes = win.getByRole('dialog', { name: 'History' });
+  const current = changes.locator('.history-step[aria-current="step"]');
+  await current.waitFor();
+  assert.equal(await current.locator('.history-step-label').textContent(), create.label);
+  assert.ok((await current.locator('.sr-only').innerText()).includes(clientName));
+  assert.ok(await current.evaluate((el) => el.scrollWidth <= el.clientWidth && el.querySelector('.history-step-label').clientWidth > 40));
+  if (SHOTS) await changes.screenshot({ path: join(SHOTS, 'agent-history.png') });
+  await win.keyboard.press('Escape');
+  await changes.waitFor({ state: 'hidden' });
   await ok('studio_act', { projectId, operation: 'undo', input: { revision: history.revision } });
   assert.equal(Object.keys((await snapshot()).collections.news.entries).length, 0);
   const about = context.pages.find((p) => p.route === '/about/');
@@ -1933,7 +1949,7 @@ try {
     questions.map((q) => q.outcome),
     ['unanswered', 'chosen']
   );
-  assert.match(questions[0].detail, /An AI agent connected/);
+  assert.ok(questions[0].detail.includes(`The connected AI agent “${clientName}”`));
   await componentRoundTrip(projectId, pricing.id, snapshot);
   step('select the middle of three identical prices and edit only the clicked item');
   await pickListField(projectId, pricing.id, snapshot, {

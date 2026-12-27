@@ -5,6 +5,8 @@
 
 /** A question Studio puts to the author itself, in its own window: no agent answers for them. */
 export interface Question {
+  /** Name supplied by the connected client, for display only. */
+  client?: string;
   question: string;
   choices: string[];
   detail?: string;

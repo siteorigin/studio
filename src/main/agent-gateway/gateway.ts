@@ -165,19 +165,22 @@ export class Gateway {
   private readonly askFor: number;
   /** Aborted once the agent may no longer connect, or won't come back: nothing it asked for goes on. */
   private readonly ended: AbortSignal;
+  private readonly client?: string;
 
   constructor(
     studio: Studio,
     {
       patience = PATIENCE_MS,
       askFor = ASK_MS,
+      client,
       ended = new AbortController().signal
-    }: { patience?: number; askFor?: number; ended?: AbortSignal } = {}
+    }: { patience?: number; askFor?: number; ended?: AbortSignal; client?: string } = {}
   ) {
     this.studio = studio;
     this.patience = patience;
     this.askFor = askFor;
     this.ended = ended;
+    this.client = client;
   }
 
   /** Answer one call. Never throws: what went wrong is the answer. */
@@ -388,6 +391,7 @@ export class Gateway {
     const opening = this.studio.opening();
     return {
       studio: this.studio,
+      client: this.client,
       signal,
       answers: new Answers((q) => this.askAuthor(q, signal, opening)),
       opening,
@@ -402,7 +406,9 @@ export class Gateway {
     const bell = setTimeout(() => this.bells.get(signal)?.(), Math.min(this.patience, BELL_MS));
     let answer: string | null;
     try {
-      answer = signal.aborted ? null : await this.studio.askAuthor(q, AbortSignal.any([signal, late]));
+      answer = signal.aborted
+        ? null
+        : await this.studio.askAuthor(this.client ? { ...q, client: this.client } : q, AbortSignal.any([signal, late]));
     } finally {
       clearTimeout(bell);
       this.waiting.delete(signal);
@@ -996,7 +1002,7 @@ export class Gateway {
         }
       };
     }
-    p.label = a.label ?? (p.label || labelForOps(p.operations, p.state));
+    p.label = a.label ?? (p.label || labelForOps(p.operations, p.state, entries[0]?.title));
 
     if (mode === 'preview') {
       if (signal.aborted) return refused('The call was canceled.', { changed: false });
@@ -1071,7 +1077,7 @@ export class Gateway {
         if (last?.kind === 'operations' && last.collection === e.collection) {
           last.operations.push(toOperation(e, input));
           if (!last.id.split(', ').includes(e.id)) last.id += `, ${e.id}`;
-        } else steps.push({ kind: 'operations', id: e.id, operations: [toOperation(e, input)], collection: e.collection });
+        } else steps.push({ kind: 'operations', id: e.id, title: e.title, operations: [toOperation(e, input)], collection: e.collection });
         continue;
       }
       if (e.tool === 'edit_entry_text') {
@@ -1123,6 +1129,7 @@ export class Gateway {
     const projectId = this.projectId;
     let report: Record<string, unknown> = {};
     const r = await p.session.landProposal(p.base, p.state, p.label, {
+      agentName: this.client,
       replay: async (live) => p.replay(live, await this.studio.developerMode(), signal),
       review: (live, after) => {
         if (live !== p.base) {

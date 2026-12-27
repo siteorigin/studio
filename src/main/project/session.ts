@@ -4685,13 +4685,8 @@ export class ProjectSession extends EventEmitter {
   ): Promise<{ ok: true } | { ok: false; message: string; conflict?: string; written?: string[] }> {
     return aiRuns.writeRunFiles(this.host, runId, changes, allowed, refused);
   }
-  completeRun(
-    label: string,
-    guest?: { name: string; grant: string },
-    stillWanted?: () => boolean,
-    notes: NoteChange[] = []
-  ): Promise<boolean> {
-    return aiRuns.completeRun(this.host, label, guest, stillWanted, notes);
+  completeRun(label: string, by?: aiRuns.RunAuthor, stillWanted?: () => boolean, notes: NoteChange[] = []): Promise<boolean> {
+    return aiRuns.completeRun(this.host, label, by, stillWanted, notes);
   }
   completeRunWithVersions(
     label: string,
@@ -4702,13 +4697,8 @@ export class ProjectSession extends EventEmitter {
   ): Promise<{ committed: boolean; versions: Array<{ name: string; ok: boolean; message?: string; id?: string; missing?: string[] }> }> {
     return aiRuns.completeRunWithVersions(this.host, label, names, stillWanted, stopped, notes);
   }
-  private commitRun(
-    label: string,
-    guest?: { name: string; grant: string },
-    stillWanted?: () => boolean,
-    notes: NoteChange[] = []
-  ): Promise<boolean> {
-    return aiRuns.commitRun(this.host, label, guest, stillWanted, notes);
+  private commitRun(label: string, by?: aiRuns.RunAuthor, stillWanted?: () => boolean, notes: NoteChange[] = []): Promise<boolean> {
+    return aiRuns.commitRun(this.host, label, by, stillWanted, notes);
   }
   abortRun(restart?: string, wanted?: () => boolean): ReturnType<typeof aiRuns.abortRun> {
     return aiRuns.abortRun(this.host, restart, wanted);

@@ -31,9 +31,9 @@ function refersToNewPage(ops: EditOperation[], message: string): boolean {
   );
 }
 
-export function labelForOps(ops: EditOperation[], state: ProjectState): string {
+export function labelForOps(ops: EditOperation[], state: ProjectState, action?: string): string {
   const first = ops[0];
-  if (!first) return 'Edit';
+  if (!first) return action ?? 'Edit';
   const page = (id: string) => state.pages[id]?.title ?? 'page';
   switch (first.type) {
     case 'page.create':
@@ -53,7 +53,7 @@ export function labelForOps(ops: EditOperation[], state: ProjectState): string {
     case 'component.removePartVariable':
       return `Remove a layout control`;
     default:
-      return first.type.replace('.', ' ');
+      return action ?? first.type.replace('.', ' ');
   }
 }
 

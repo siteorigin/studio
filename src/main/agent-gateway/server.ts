@@ -9,7 +9,7 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentConnection } from '@shared/api';
-import { messageOf, readLines } from '../project-cli/mcp-connection';
+import { clientName, messageOf, readLines } from '../project-cli/mcp-connection';
 import type { Gateway, Reply } from './gateway';
 import { CALL, CANCEL, GATEWAY_FILE, GATEWAY_PROTOCOL, HELLO, MAX_LINE, type GatewayFile } from './protocol';
 import type { Studio } from './studio';
@@ -249,9 +249,10 @@ export class GatewayServer {
       return back;
     }
     if (this.connections().length >= MAX_AGENTS) return null;
+    client = clientName(client);
     const ended = new AbortController();
     const session: Session = {
-      gateway: import('./gateway').then((m) => new m.Gateway(this.opts.studio, { ended: ended.signal })),
+      gateway: import('./gateway').then((m) => new m.Gateway(this.opts.studio, { ended: ended.signal, client })),
       end: () => ended.abort(),
       client,
       since: Date.now(),

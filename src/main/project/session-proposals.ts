@@ -174,6 +174,8 @@ export function mergeProposal(
 const CALLED_OFF = 'The call was canceled before anything was changed.';
 
 export interface LandOptions {
+  /** Name to display in History. */
+  agentName?: string;
   /** Reapply the proposal as a checked, non-writing edit of the current
    * project. Required if it changed while the proposal was open. */
   replay?: (live: ProjectState) => Promise<ProjectState | string>;
@@ -195,7 +197,7 @@ export function landProposal(
   base: ProjectState,
   next: ProjectState,
   label: string,
-  { stillWanted = () => true, refusal, review, replay }: LandOptions = {}
+  { stillWanted = () => true, refusal, review, replay, agentName }: LandOptions = {}
 ): Promise<LandProposalResult> {
   return session.serialize(async (): Promise<LandProposalResult> => {
     const refuse = (message: string, reason: 'blocked' | 'refused' = 'refused'): LandProposalResult => ({ ok: false, reason, message });
@@ -278,7 +280,7 @@ export function landProposal(
       );
     try {
       const guard = () => (stillWanted() ? null : { code: 'CANCELLED' as const, message: CALLED_OFF, recoverable: false });
-      const ev = await session.persist(after, { label, source: 'ai', wholeProject: true, guard });
+      const ev = await session.persist(after, { label, source: 'ai', agentName, wholeProject: true, guard });
       return {
         ok: true,
         revision: session.revision,

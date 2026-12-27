@@ -49,7 +49,7 @@ export type Step =
       target?: SelectionTarget;
       article?: { collectionId: string; entryId: string; macros: MacroMemory };
     }
-  | { kind: 'operations'; id: string; operations: EditOperation[]; collection?: boolean };
+  | { kind: 'operations'; id: string; title: string; operations: EditOperation[]; collection?: boolean };
 
 export interface StepResult {
   ok: boolean;
@@ -59,6 +59,7 @@ export interface StepResult {
 
 /** What the call is given to work with. */
 export interface CallContext {
+  client?: string;
   studio: Studio;
   signal: AbortSignal;
   answers: Answers;
@@ -360,7 +361,13 @@ export async function runStep(host: ToolHost, step: Step): Promise<StepResult> {
     const grants: AuthorityGrants | undefined = step.collection
       ? { collectionWrite: { kind: 'gateway', operations: step.operations } }
       : undefined;
-    const r = await host.apply(step.operations, host.revision(), labelForOps(step.operations, host.state()), randomUUID(), grants);
+    const r = await host.apply(
+      step.operations,
+      host.revision(),
+      labelForOps(step.operations, host.state(), step.title),
+      randomUUID(),
+      grants
+    );
     return r.ok
       ? { ok: true, content: { results: r.results ?? [], ...(r.codeWarnings ? { codeWarnings: r.codeWarnings } : {}) } }
       : { ok: false, content: { error: r.error } };
@@ -554,7 +561,7 @@ export async function runLive(
       }
     }
     const state = session.state;
-    const kept = await session.completeRun(label, undefined, () => !signal.aborted);
+    const kept = await session.completeRun(label, ctx.client ? { agentName: ctx.client } : undefined, () => !signal.aborted);
     settled = true;
     if (!kept) {
       const restored = session.activeRun?.id === runId ? await undo() : true;

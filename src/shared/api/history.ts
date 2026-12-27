@@ -60,6 +60,8 @@ export interface HistoryInfo {
     kept?: string[];
     /** The live-session guest who made this step, by the name the host let them in under (#765). */
     guestName?: string;
+    /** Display name of a connected agent. Never used to authorize changes. */
+    agentName?: string;
     /** The View as preview this step was made in (#5206): while it is on, only its own steps are undone or redone. */
     preview?: string;
     /** On an AI run's step, how many components it changed in place: each pictured before and after it (#3477). */

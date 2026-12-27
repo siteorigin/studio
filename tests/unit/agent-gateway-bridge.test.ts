@@ -170,6 +170,45 @@ describe('connecting', () => {
     await vi.waitFor(() => expect(server.connections()).toEqual([]));
   });
 
+  it('names the client in questions and in History for a proposal and a live change', async () => {
+    const userData = folder();
+    const r = await rigged();
+    const { server } = serving(r, userData);
+    await server.allow(true);
+    const a = await agent('layout-review', 'Layout Review');
+    const { projectId, revision } = (await a.call('studio_context')).body;
+    const draft = await a.call('studio_edit', {
+      projectId,
+      revision,
+      mode: 'preview',
+      changes: [{ operation: 'site.update', input: { name: 'Clay classes' } }]
+    });
+    expect(draft.body.status).toBe('proposed');
+    const saved = await a.call('studio_finish', {
+      proposal: draft.body.proposal,
+      proposalVersion: draft.body.proposalVersion,
+      action: 'apply'
+    });
+    expect(saved.body.status).toBe('applied');
+    expect(r.session.historyInfo().entries.at(-1)).toMatchObject({
+      agentName: 'Layout Review',
+      source: 'ai',
+      label: 'Change site settings'
+    });
+    r.settings.developerMode = true;
+    r.author.answer = (q) => q.choices[1];
+    const live = await a.call('studio_edit', {
+      projectId,
+      revision: saved.body.revision,
+      changes: [{ operation: 'site.update', input: { headCode: '<meta name="trial" content="studio">' } }]
+    });
+    expect(live.body.status, JSON.stringify(live.body)).toBe('applied');
+    expect(r.asked.at(-1)).toMatchObject({ client: 'Layout Review' });
+    expect(r.session.historyInfo().entries.at(-1)).toMatchObject({ agentName: 'Layout Review', source: 'ai' });
+    expect(r.session.historyInfo().entries).toHaveLength(2);
+    expect(Object.hasOwn(r.session.historyInfo().entries[0], 'guestName')).toBe(false);
+  });
+
   it('names who is connected, and turned off disconnects them and leaves nothing listening', async () => {
     const userData = folder();
     const { server, changed } = serving(await rigged(), userData);
