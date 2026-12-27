@@ -1131,3 +1131,69 @@ it('compares an open control with the same disclosure at rest and refuses missin
   expect(partial.body.message).toMatch(/group/);
   expect(partial.body).not.toHaveProperty('changes');
 });
+
+it('compares native Tab order with accessible controls at the same width and keeps control locators', async () => {
+  const { r, home } = await camera();
+  const controls = [
+    { role: 'button', name: 'Print', occurrence: 1, disabled: true },
+    { role: 'button', name: 'Print', occurrence: 2 }
+  ];
+  const orders: string[] = [];
+  r.studio.outline = async (_url, width, _signal, request) => {
+    expect(width).toBe(390);
+    expect(request).toMatchObject({ orderOnly: true, group: 'controls', openDisclosure: 'Options', compareReading: true });
+    const order = request.order ?? 'reading';
+    orders.push(order);
+    const outline = (items: typeof controls) => ({
+      counts: { headings: 1, links: 0, controls: items.length, landmarks: 0, images: 0 },
+      total: items.length,
+      items
+    });
+    return {
+      ok: true,
+      outline: { ...outline(controls.slice(1)), reading: outline(controls) }
+    };
+  };
+  const input = { pageId: home.id, viewport: 390, group: 'controls', order: 'tab', compare: 'reading', openDisclosure: 'Options' };
+  const result = await r.call('studio_read', { operation: 'inspect_outline', input });
+  expect(orders).toEqual(['tab']);
+  expect(result.body).toMatchObject({
+    order: 'tab',
+    total: 1,
+    before: { order: 'reading', total: 2, width: 390 },
+    added: 0,
+    removed: 1,
+    changes: [{ op: 'removed', offset: 0, name: 'Print', occurrence: 1, disabled: true }]
+  });
+  expect(result.body.notChecked).not.toContain('keyboard order');
+  expect(result.body.notChecked).toContain('page keyboard handlers');
+});
+
+it('sends Tab order to both views and rejects simulated styles and ambiguous comparisons before capture', async () => {
+  const { r, home } = await camera();
+  const orders: unknown[] = [];
+  r.studio.outline = async (_url, width, _signal, request) => {
+    orders.push([width, request.order]);
+    return { ok: true, outline: { counts: { headings: 0, links: 0, controls: 0, landmarks: 0, images: 0 }, total: 0, items: [] } };
+  };
+  const input = { pageId: home.id, viewport: 767, order: 'tab', compare: { viewport: 768 } };
+  const inspect = (extra: object = {}) => r.call('studio_read', { operation: 'inspect_outline', input: { ...input, ...extra } });
+  const control = { state: 'focus-visible', name: 'Details' };
+  for (const extra of [
+    { control },
+    { compare: { viewport: 768, control } },
+    { compare: 'reading' },
+    { compare: 'reading', order: 'reading', group: 'links' },
+    { compare: 'reading', group: 'images' },
+    { order: 'press' }
+  ]) {
+    expect((await inspect(extra)).isError).toBe(true);
+  }
+  expect(orders).toEqual([]);
+  const diff = await inspect();
+  expect(diff.body).toMatchObject({ order: 'tab', total: 0, before: { width: 768, order: 'tab' }, changes: [] });
+  expect(orders).toEqual([
+    [767, 'tab'],
+    [768, 'tab']
+  ]);
+});

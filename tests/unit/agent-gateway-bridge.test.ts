@@ -525,6 +525,15 @@ describe('preparing guidance on the open project', () => {
     };
     const view = { pageId: '$page', viewport: 390 };
     const row = { tool: 'studio_read', operation: 'inspect_outline', proposal: '$proposal', input: { ...view, compare: 'saved' } };
+    const tab = { ...row, input: { ...view, order: 'tab', group: 'links', compare: 'reading' } };
+    expect(await check([tab])).toMatchObject({ status: 'ready', steps: [{ ...tab, proposal, input: { ...tab.input, pageId: home.id } }] });
+    for (const invalid of [
+      { group: 'headings' },
+      { control: { name: 'Join', state: 'hover' } },
+      { compare: { viewport: 1280, control: { name: 'Join', state: 'focus-visible' } } }
+    ]) {
+      expect(await check([{ ...tab, input: { ...tab.input, ...invalid } }])).toMatchObject({ status: 'unavailable' });
+    }
     const layout = { tool: 'studio_read', operation: 'inspect_layout', proposal: '$proposal', input: view };
     const refs = [{ owner: { kind: 'page', id: home.id }, nodeId: node.id }];
     const boxes = {

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { isFocusValue } from '@shared/focus';
 import { box, captureArea, descriptor, type ControlPreview } from './capture-area';
 import { forceControlStyle } from './review-control';
+import { tabOrder } from './review-tab';
 import type { CdpPage } from './review-shot';
 
 const groups = {
@@ -32,6 +33,8 @@ const groups = {
 export type OutlineGroup = keyof typeof groups;
 export interface OutlineRequest {
   group?: OutlineGroup;
+  order?: 'reading' | 'tab';
+  compareReading?: boolean;
   /** For internal comparisons only. Keep full names until after matching and skip geometry. */
   orderOnly?: boolean;
   openDisclosure?: string;
@@ -41,7 +44,7 @@ export interface OutlineRequest {
 }
 const byRole = new Map((Object.keys(groups) as OutlineGroup[]).flatMap((group) => groups[group].map((role) => [role, group] as const)));
 
-interface AXNode {
+export interface AXNode {
   nodeId: string;
   childIds?: string[];
   ignored: boolean;
@@ -228,44 +231,77 @@ export async function verifyDisclosure(page: CdpPage, name: string) {
     throw new Error('The disclosure closed while the preview was loading.');
 }
 
-export async function readOutline(page: CdpPage, url: string, width: number, height: number, request: OutlineRequest) {
-  const counts = { headings: 0, links: 0, controls: 0, landmarks: 0, images: 0 };
-  const picked: Array<{ node: AXNode; occurrence?: number }> = [];
+export async function readOutline(
+  page: CdpPage,
+  url: string,
+  width: number,
+  height: number,
+  request: OutlineRequest,
+  signal?: AbortSignal
+) {
+  const reading = await readingOrder(page);
+  // Name occurrences belong to the page at rest, including controls
+  // skipped by the keyboard. A screenshot starts with that same page.
   const seen = new Map<string, number>();
-  let total = 0;
-  for (const node of await readingOrder(page)) {
+  const controls = new Map<number, { name: string; occurrence: number }>();
+  for (const node of reading) {
     const name = controlName(node);
-    // Count before filtering or paging. A link and a button can share
-    // their name even when only one of them appears in this reply.
-    if (name) seen.set(name, (seen.get(name) ?? 0) + 1);
-    const group = byRole.get(node.role!.value)!;
-    counts[group]++;
-    if (request.group && request.group !== group) continue;
-    if (total++ >= request.offset && picked.length < request.limit) picked.push({ node, occurrence: name ? seen.get(name) : undefined });
+    if (!name) continue;
+    const occurrence = (seen.get(name) ?? 0) + 1;
+    seen.set(name, occurrence);
+    if (node.backendDOMNodeId) controls.set(node.backendDOMNodeId, { name, occurrence });
   }
-  const items = await Promise.all(
-    picked.map(async ({ node, occurrence }) => {
-      const property = (name: string) => node.properties?.find((p) => p.name === name)?.value.value;
-      const role = node.role!.value;
-      const name = outlineName(node);
-      const level = property('level');
-      const expanded = property('expanded');
-      const to = role === 'link' ? destination(property('url'), url) : undefined;
-      return {
-        role: role === disclosure ? 'disclosure' : role,
-        name: request.orderOnly ? (node.name?.value?.trim() ?? '') : name,
-        ...(occurrence && (seen.get(name) ?? 0) > 1 ? { occurrence } : {}),
-        ...(role === 'heading' && typeof level === 'number' ? { level } : {}),
-        ...(typeof expanded === 'boolean' ? { expanded } : {}),
-        ...(property('disabled') === true ? { disabled: true } : {}),
-        ...(property('required') === true ? { required: true } : {}),
-        ...(to ? { destination: to } : {}),
-        ...(request.orderOnly ? {} : await locate(page, node.backendDOMNodeId, width, height, request.group === 'images'))
-      };
-    })
-  );
-  const next = request.offset + items.length;
-  return { counts, total, items, ...(next < total ? { nextOffset: next } : {}) };
+
+  function addressAtRest(node: AXNode): { occurrence?: number; controlAtRest?: { name: string; occurrence?: number } | null } {
+    const name = controlName(node);
+    const initial = node.backendDOMNodeId ? controls.get(node.backendDOMNodeId) : undefined;
+    if (!initial) return request.order === 'tab' && name ? { controlAtRest: null } : {};
+    const occurrence = (seen.get(initial.name) ?? 0) > 1 ? { occurrence: initial.occurrence } : {};
+    if (initial.name !== name) return { controlAtRest: { name: initial.name, ...occurrence } };
+    return occurrence;
+  }
+
+  async function select(nodes: AXNode[]) {
+    const counts = { headings: 0, links: 0, controls: 0, landmarks: 0, images: 0 };
+    let other = 0;
+    const picked: AXNode[] = [];
+    let total = 0;
+    for (const node of nodes) {
+      const group = byRole.get(node.role!.value);
+      if (group) counts[group]++;
+      else other++;
+      if (request.group && request.group !== group) continue;
+      if (total++ >= request.offset && picked.length < request.limit) picked.push(node);
+    }
+    const items = await Promise.all(
+      picked.map(async (node) => {
+        const property = (name: string) => node.properties?.find((p) => p.name === name)?.value.value;
+        const role = node.role!.value;
+        const level = property('level');
+        const expanded = property('expanded');
+        const to = role === 'link' ? destination(property('url'), url) : undefined;
+        return {
+          role: role === disclosure ? 'disclosure' : role,
+          name: request.orderOnly ? (node.name?.value?.trim() ?? '') : outlineName(node),
+          ...addressAtRest(node),
+          ...(role === 'heading' && typeof level === 'number' ? { level } : {}),
+          ...(typeof expanded === 'boolean' ? { expanded } : {}),
+          ...(property('disabled') === true ? { disabled: true } : {}),
+          ...(property('required') === true ? { required: true } : {}),
+          ...(to ? { destination: to } : {}),
+          ...(request.orderOnly ? {} : await locate(page, node.backendDOMNodeId, width, height, request.group === 'images'))
+        };
+      })
+    );
+    const next = request.offset + items.length;
+    return { counts: other ? { ...counts, other } : counts, total, items, ...(next < total ? { nextOffset: next } : {}) };
+  }
+
+  // A live region might change on a second load. Use the very tree we
+  // consulted before pressing Tab to compare the two orders.
+  const before = request.compareReading ? await select(reading) : undefined;
+  const result = await select(request.order === 'tab' ? await tabOrder(page, signal) : reading);
+  return { ...result, ...(before ? { reading: before } : {}) };
 }
 
 export type PageOutline = Awaited<ReturnType<typeof readOutline>>;

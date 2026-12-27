@@ -458,6 +458,32 @@ describe.skipIf(!browserInstalled)('a review page pictured in Chromium', () => {
     expect(await at('More dates', 'Next')).toContainEqual(expect.objectContaining({ role: 'button', name: 'More dates' }));
   });
 
+  it('limits Tab to isolated previews and measures both orders of the same open disclosure', async () => {
+    const url = new URL('states/', server).href;
+    const query = {
+      order: 'tab' as const,
+      openDisclosure: 'Next',
+      offset: 0,
+      limit: 30,
+      orderOnly: true,
+      compareReading: true,
+      group: 'controls' as const
+    };
+    const { cdp, close } = await session();
+    try {
+      const refused = await shootReviewPage(cdp, url, 390, {}, { ...query, openDisclosure: undefined });
+      expect(refused).toMatchObject({ ok: false, detail: expect.stringMatching(/isolated preview/) });
+      const result = await shootReviewPage(cdp, url, 390, { mounts: true }, query);
+      if (!result.ok) throw new Error(result.detail);
+      const { items, reading } = result.outline;
+      expect(items.map((i) => i.name)).toEqual(['See dates', 'Before hover', 'Replace me', 'Next', 'More dates']);
+      expect(reading?.items.map((i) => i.name)).toEqual(['Closed', 'See dates', 'Before hover', 'Replace me', 'Next', 'More dates']);
+      expect(items.find((i) => i.name === 'Next')).toMatchObject({ expanded: true });
+    } finally {
+      await close();
+    }
+  });
+
   it.each(['hover', 'focus-visible'] as const)(
     'compares %s and rest inside the same open disclosure at their own page heights',
     async (state) => {

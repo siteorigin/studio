@@ -40,12 +40,13 @@ Ask for a screenshot of the whole page, one section or a single item. A wirefram
 - “Show the same section as a wireframe at 767 and 768 pixels wide.”
 - “Measure the price cards on both sides of the phone breakpoint. Which cards moved? Check that the desktop positions stayed the same.”
 - “List the headings and links in reading order. Flag any buttons without an accessible name.”
+- “Open the phone menu and compare the links I can reach with Tab to the links in reading order.”
 - “Show the phone menu open and tell me which pages I can reach from it.”
 - “Show me how the booking link looks on hover and when it has keyboard focus.”
 - “Select the price in Studio so I can finish editing it myself.”
 - “Select the heading and open Studio’s assistant so I can work on the wording there.”
 
-Your agent can open a menu or FAQ built with the browser’s disclosure control in a temporary preview. It can also show hover and focus styles without activating a link or button. Ask it to compare the two states and zoom in on what changed. Test the links, buttons and keyboard navigation yourself before publishing.
+Your agent can open a menu or FAQ built with the browser’s disclosure control in a temporary preview. It can also show hover and focus styles without activating a link or button. Ask it to compare the two states and zoom in on what changed. For a Tab check Studio pauses the page’s scripts and follows the browser’s built-in keyboard navigation. A disabled button can be skipped by design. Test the full site in a browser before publishing, including any keyboard shortcuts you added.
 
 When your agent opens Studio’s assistant, you choose what to ask. Opening the panel leaves your draft in place and sends no message.
 

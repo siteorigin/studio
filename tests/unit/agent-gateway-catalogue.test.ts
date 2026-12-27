@@ -189,6 +189,8 @@ describe('finding an operation', () => {
     ['which style wins on mobile', 'inspect_styles'],
     ['show generated CSS', 'read_generated_css'],
     ['read the headings in order', 'inspect_outline'],
+    ['tab order of a page', 'inspect_outline'],
+    ['which controls are reachable with the keyboard', 'inspect_outline'],
     ['check accessible names of links and buttons', 'inspect_outline'],
     ['find images missing an alternative', 'inspect_outline'],
     ['how much of the photo is cropped', 'inspect_outline'],

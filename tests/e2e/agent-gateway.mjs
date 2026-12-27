@@ -544,6 +544,27 @@ try {
   assert.ok(wide.before.total > 0);
   assert.equal(wide.total, revealed.total);
   assert.equal(wide.items, undefined);
+  step('trace native Tab stops in the open phone menu without activating a destination');
+  const keyboard = async (compare) =>
+    (
+      await ok('studio_read', {
+        operation: 'inspect_outline',
+        input: { ...openedLinks, order: 'tab', compare }
+      })
+    ).body;
+  const reachable = await keyboard();
+  assert.equal(reachable.order, 'tab');
+  assert.ok(reachable.notChecked.includes('page keyboard handlers'));
+  assert.ok(reachable.items.some((item) => item.name === added.name && item.destination === added.destination));
+  const skips = await keyboard('reading');
+  assert.equal(skips.before.order, 'reading');
+  assert.equal(skips.before.total, revealed.total);
+  assert.equal(skips.total, reachable.total);
+  assert.deepEqual(skips.changes, []);
+  const openedByTab = await keyboard('rest');
+  assert.equal(openedByTab.before.order, 'tab');
+  assert.ok(openedByTab.changes.some((item) => item.op === 'added' && item.name === added.name));
+  assert.equal((await controls()).find((item) => item.name === menu.name)?.expanded, false);
   step('preview control styles in a disposable page without operating the phone menu');
   for (const state of ['hover', 'focus-visible']) {
     const control = { name: menu.name, state };

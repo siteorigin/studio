@@ -688,7 +688,8 @@ export async function shootReviewPage(
     };
     const height = await settle(true);
     if (outline) {
-      const result = await race(readOutline(page, url, width, height, outline));
+      if (outline.order === 'tab' && !opts.mounts) throw new Stop('failed', 'Tab checks require an isolated preview.');
+      const result = await race(readOutline(page, url, width, height, outline, opts.signal));
       if (disclosure) await race(verifyDisclosure(page, disclosure));
       if (styled) await race(styled.verify());
       await shown();
