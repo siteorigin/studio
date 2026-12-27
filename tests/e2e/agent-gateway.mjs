@@ -33,6 +33,20 @@ let client;
 const start = async () => {
   ({ app, win } = await launch(WORK, { SITEORIGIN_TEST_DEVICE: '1' }));
 };
+async function atAppZoom(factor, read) {
+  const native = await app.browserWindow(win);
+  const get = () => native.evaluate((b) => b.webContents.getZoomFactor());
+  const set = (f) => native.evaluate((b, v) => b.webContents.setZoomFactor(v), f);
+  const before = await get();
+  try {
+    await set(factor);
+    const result = await read();
+    assert.ok(Math.abs((await get()) - factor) < 0.001, 'The check left app zoom alone');
+    return result;
+  } finally {
+    await set(before);
+  }
+}
 const send = async (name, args = {}) => {
   const r = await client.callTool({ name, arguments: args }, undefined, { timeout: 300_000 });
   assert.deepEqual(r.structuredContent, JSON.parse(r.content[0].text), name);
@@ -821,7 +835,7 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
   });
   const preview = (await ok('studio_edit', { projectId, revision, mode: 'preview', changes: [width('790px')] })).body;
   const savedReport = await measure();
-  const firstReport = await measure(preview.proposal);
+  const firstReport = await atAppZoom(0.76, () => measure(preview.proposal));
   const overflow = (r) => (r.findings ?? []).filter((f) => f.kind === 'horizontal-overflow' || f.kind === 'element-overflow');
   assert.deepEqual(overflow(savedReport), []);
   assert.equal(firstReport.proposalVersion, 1);
@@ -1572,7 +1586,9 @@ try {
   assert.equal(proposedStyle.proposalVersion, proposalVersion);
   assert.deepEqual(proposedStyle.styles.columns.winning, [{ source: 'placement', property: 'columns', scope: 'phone', value: 1 }]);
   assert.deepEqual(await trace(), original);
-  const responsive = await ok('studio_read', { operation: 'check_responsive', proposal, input: { pageId: pricing.id } });
+  const responsive = await atAppZoom(0.76, () =>
+    ok('studio_read', { operation: 'check_responsive', proposal, input: { pageId: pricing.id } })
+  );
   assert.equal(responsive.body.proposalVersion, proposalVersion);
   assert.equal(responsive.body.complete, true, JSON.stringify(responsive.body));
   assert.equal(dryRun.body.rendered.complete, true);
@@ -1646,17 +1662,19 @@ try {
   }
   step('compare the same cards across the phone breakpoint in one geometry report');
   const refs = [{ ...placement, partId: card }, change.input.target];
-  const geometry = await ok('studio_read', {
-    operation: 'compare_layout',
-    proposal,
-    input: {
-      pageId: pricing.id,
-      widths: [390, 767, 768, 1280],
-      refs,
-      styles: ['display', 'gridTemplateColumns', 'columnGap'],
-      compare: 'saved'
-    }
-  });
+  const geometry = await atAppZoom(0.91, () =>
+    ok('studio_read', {
+      operation: 'compare_layout',
+      proposal,
+      input: {
+        pageId: pricing.id,
+        widths: [390, 767, 768, 1280],
+        refs,
+        styles: ['display', 'gridTemplateColumns', 'columnGap'],
+        compare: 'saved'
+      }
+    })
+  );
   assert.equal(geometry.images.length, 0);
   assert.equal(geometry.body.comparedWithRevision, inspected.revision);
   assert.deepEqual(geometry.body.refs, refs);

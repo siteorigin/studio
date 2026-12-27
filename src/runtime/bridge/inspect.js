@@ -295,6 +295,11 @@ function computedStyles(s) {
   return result;
 }
 
+// A frame under app zoom can hand back 395.49997 for a centred 395.5px
+// edge. Remove only the sub-thousandth pixel noise before rounding the
+// location or size to the whole CSS pixels the inspector reports.
+const boxPixel = (n) => Math.round(Math.round(n * 1024) / 1024);
+
 /**
  * What a narrowed inspection says about one element asked for: each place it rendered, with the box it fills (in
  * CSS pixels from the top left of the page, null when it lays out no box), the size of its content (scrollWidth and
@@ -333,10 +338,10 @@ function targetReport(els, { markup, computed }, spacing) {
       const r = rectOf(el);
       const box = r
         ? {
-            x: Math.round(r.x + window.scrollX),
-            y: Math.round(r.y + window.scrollY),
-            width: Math.round(r.width),
-            height: Math.round(r.height)
+            x: boxPixel(r.x + window.scrollX),
+            y: boxPixel(r.y + window.scrollY),
+            width: boxPixel(r.width),
+            height: boxPixel(r.height)
           }
         : null;
       const style = getComputedStyle(el);

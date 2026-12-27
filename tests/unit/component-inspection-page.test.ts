@@ -56,12 +56,15 @@ describe('the frame of a component inspection', () => {
       'Page.enable',
       'Runtime.enable',
       'Page.navigate',
+      'Emulation.setDeviceMetricsOverride',
       'Runtime.addBinding',
       'Page.createIsolatedWorld',
       'Runtime.evaluate'
     ]);
     expect(f.sent[2].params).toEqual({ url: 'app://editor/measure.html' });
+    expect(f.sent[3].params).toEqual({ width: 0, height: 0, deviceScaleFactor: 1, mobile: false });
     const made = f.evaluated()[0];
+    expect(made).toContain('frame.style.zoom = (1 + 2 ** -23) / scale;');
     expect(made).toContain('frame.name = "so-measure-a"');
     expect(made).toContain("frame.setAttribute('sandbox', 'allow-scripts allow-same-origin')");
     expect(made).toContain('"width":"390px"');

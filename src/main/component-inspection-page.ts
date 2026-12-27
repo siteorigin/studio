@@ -13,7 +13,7 @@
  */
 import type { CdpPage } from './review-shot';
 import { MAX_MESSAGE_CHARS } from '@shared/bridge';
-import { measuringFrameStyle } from '@shared/measuring-frame';
+import { measuringFrame, setMeasurementScale } from './measuring-host';
 import type { PaletteScheme } from '@shared/color-scheme';
 
 /** How long the window gets to show its empty page and make the frame. */
@@ -68,15 +68,8 @@ function mediaOf(opts: ComponentSurfaceOptions): Array<{ name: string; value: st
 
 /** What runs in WORLD on the window's page to make the frame, with no page in it yet, and pass on its messages. */
 function hostScript(opts: ComponentSurfaceOptions): string {
-  const style = measuringFrameStyle(opts.width, opts.scheme);
   return `(() => {
-  const frame = document.createElement('iframe');
-  frame.name = ${JSON.stringify(opts.sessionId)};
-  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
-  frame.setAttribute('aria-hidden', 'true');
-  frame.tabIndex = -1;
-  frame.inert = true;
-  Object.assign(frame.style, ${JSON.stringify(style)});
+  ${measuringFrame(opts)}
   const relay = ${RELAY};
   const passedOn = ${JSON.stringify(PASSED_ON)};
   addEventListener('message', (e) => {
@@ -176,6 +169,7 @@ export async function openComponentSurface(page: CdpPage, opts: ComponentSurface
     if (nav.errorText || typeof nav.frameId !== 'string')
       throw new Error(`its window could not open its page (${nav.errorText ?? 'no frame'})`);
     await opened;
+    await setMeasurementScale(page);
     // A world of this process's own on the window's page, made once it has loaded: only it has the binding, so no
     // script of a page can pass anything on as the frame's.
     await page.send('Runtime.addBinding', { name: RELAY, executionContextName: WORLD });

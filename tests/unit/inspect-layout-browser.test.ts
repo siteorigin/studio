@@ -698,6 +698,13 @@ describe('text over a background image', () => {
 
 describe('layout inspection of chosen elements (#743)', () => {
   const at = (node: string, items = '') => ({ ctx: 'page:p', node, items });
+  it.skipIf(!browserInstalled)('rounds a centred edge consistently across the float precision of a zoomed frame', async () => {
+    const body = [395.5, 395.49997, 395.49]
+      .map((x, i) => `<div ${so('card' + i)} style="width:300px;height:100px;transform:translateX(${x}px)"></div>`)
+      .join('');
+    const { targets } = await inspect(body, 767, { targets: [at('card0'), at('card1'), at('card2')] });
+    expect(targets?.map((t) => t.elements[0].box?.x)).toEqual([396, 396, 395]);
+  });
   it.skipIf(!browserInstalled)('measures occupied text lines across inline markup and a breakpoint without changing the page', async () => {
     const body = `<style>
       .copy { font:20px/23px monospace; width:10.2ch; }

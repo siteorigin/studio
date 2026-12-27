@@ -15,7 +15,8 @@
  */
 import type { CdpPage } from './review-shot';
 import { acceptMessage, MAX_MESSAGE_CHARS, PROTOCOL, viewAfter, type FrameView } from '@shared/bridge';
-import { measuringFrameStyle, withMeasuredScheme } from '@shared/measuring-frame';
+import { measuringFrame, setMeasurementScale } from './measuring-host';
+import { withMeasuredScheme } from '@shared/measuring-frame';
 import type { PaletteScheme } from '@shared/color-scheme';
 
 /** How long the page gets to load and say it is ready, and then to settle and be measured (as in the editor). */
@@ -75,15 +76,8 @@ const FRAME = { contentWindow: { postMessage() {} } };
 
 /** What runs in WORLD on the window's page to show `url` in its frame, passing the frame's messages on. */
 function hostScript(load: LayoutPageLoad, url: string, origin: string): string {
-  const style = measuringFrameStyle(load.width, load.scheme);
   return `(() => {
-  const frame = document.createElement('iframe');
-  frame.name = ${JSON.stringify(load.sessionId)};
-  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
-  frame.setAttribute('aria-hidden', 'true');
-  frame.tabIndex = -1;
-  frame.inert = true;
-  Object.assign(frame.style, ${JSON.stringify(style)});
+  ${measuringFrame(load)}
   const origin = ${JSON.stringify(origin)};
   const relay = ${RELAY};
   addEventListener('message', (e) => {
@@ -236,6 +230,8 @@ export async function measureLayoutPage(page: CdpPage, load: LayoutPageLoad, sig
     if (finished) return;
     // The empty host can run in a different process from the initial blank page. Tell the host once it has
     // loaded, and start following its child frames before we create the one that will show the preview.
+    await setMeasurementScale(page);
+    if (finished) return;
     if (media.features.length) {
       await page.send('Emulation.setEmulatedMedia', media);
       if (finished) return;
