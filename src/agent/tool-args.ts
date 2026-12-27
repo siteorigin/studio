@@ -243,7 +243,26 @@ export const TOOL_ARGS = {
     scope: REQUESTED_SCOPE.optional().describe(SCOPE_NOTE),
     operations: z.array(EditOperationSchema).min(1).max(MAX_BATCH_OPERATIONS)
   }),
-  read_source: z.object({ definitionId: z.string(), startLine: z.number().int().min(1).optional(), endLine: z.number().int().optional() }),
+  read_source: z.object({
+    definitionId: z.string(),
+    startLine: z.number().int().min(1).optional(),
+    endLine: z.number().int().min(1).optional(),
+    find: z
+      .string()
+      .min(1)
+      .max(240)
+      .optional()
+      .describe(
+        'Exact case-sensitive text. Instead of a line range, return up to eight matches with nearby code, line and column starting at 1, and the whole source hash. Read line 1 separately for editable properties.'
+      ),
+    offset: z
+      .number()
+      .int()
+      .nonnegative()
+      .optional()
+      .describe('With find only. Skip this many matches. Continue at nextOffset with the same text and hash.'),
+    hash: z.string().min(1).optional().describe('Require the source hash from a previous read.')
+  }),
   apply_source_patch: z.object({
     definitionId: z.string(),
     expectedRevision: z.number().int().describe('The revision read_source returned. On a mismatch, read it again.'),

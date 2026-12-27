@@ -155,7 +155,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     effect: 'read',
     area: 'code',
     code: true,
-    keywords: 'svelte',
+    keywords: 'svelte find search exact selector lines',
     related: ['apply_source_patch']
   },
   list_shopify_catalogue: { title: 'List the shop’s products', effect: 'read', area: 'shop', keywords: 'shopify collections' },
@@ -266,6 +266,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
   update_project_tasks: { title: 'Change the to-do list', effect: 'edit', area: 'project', keywords: 'tasks todo' },
   apply_source_patch: {
     title: 'Change a component’s code',
+    summary: 'Patch project code using expectedHash from read_source. Give revision on studio_edit once for the whole batch.',
     effect: 'edit',
     area: 'code',
     keywords: 'svelte patch',

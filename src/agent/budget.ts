@@ -119,7 +119,7 @@ interface ReadInfo {
   deviceLookup?: boolean;
   /** One chunk of a long post's body. Whole posts and custom fields stay together. */
   postChunk?: boolean;
-  /** inspect_layout: the elements it was narrowed to (see layoutScope), absent for a check of the whole page. */
+  /** The elements of a narrowed layout check, or the exact search and page of a source read. */
   scope?: string;
   /** read_attached_file and a part of a web page: what of it was returned, from the first character or item to just past the last. */
   range?: [number, number];
@@ -267,10 +267,17 @@ function describeRead(item: Extract<CanonicalItem, { kind: 'tool_result' }>, ind
   }
   if (item.name === 'read_source') {
     const definitionId = String(body?.definitionId ?? args.definitionId ?? '');
+    if (definitionId && typeof args.find === 'string' && (partial || Array.isArray(body?.matches)))
+      return {
+        ...base,
+        target: `source:${definitionId}`,
+        definitionId,
+        scope: JSON.stringify([args.find, args.offset ?? 0]),
+        ...(partial ? {} : { hash: String(body!.hash) })
+      };
     // A managed component's answer is a one-line note with no source to collapse.
     if (!definitionId || (!partial && typeof body?.source !== 'string')) return null;
-    // The lines actually shown. An end before the start (which the tool accepts) does not say what came back: a
-    // negative one counts from the end of the file, and a cut result shows an unknown share of what it asked for.
+    // A cut result shows an unknown share of the lines requested.
     const start = Number(partial ? (args.startLine ?? 1) : body!.startLine);
     const asked = Number(args.endLine ?? start + 399);
     const shown = body?.source === '' ? 0 : String(body?.source).split('\n').length;
@@ -440,6 +447,9 @@ function replaces(newer: ReadInfo, older: ReadInfo): boolean {
     return !newer.partial && newer.range![0] <= older.range![0] && newer.range![1] >= older.range![1];
   if ((newer.name === 'fetch_web_page' || newer.name === 'map_website') && newer.range && older.range)
     return !newer.partial && newer.range[0] <= older.range[0] && newer.range[1] >= older.range[1];
+  // Search snippets never stand in for a range of lines or a different page of results.
+  if (newer.name === 'read_source' && (newer.scope !== undefined || older.scope !== undefined))
+    return !newer.partial && newer.scope === older.scope;
   // Only a complete read is known to show every line it covers.
   if (newer.name === 'read_source') return !newer.partial && newer.lines![0] <= older.lines![0] && newer.lines![1] >= older.lines![1];
   return true;

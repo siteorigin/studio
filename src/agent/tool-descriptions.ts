@@ -139,7 +139,7 @@ export const DESCRIPTIONS: Record<ToolName, string> = {
   apply_operations:
     'Apply a batch of typed edit operations atomically. Every operation is validated; on error nothing in the batch is applied and you get the exact problem. Operations refer to pages by ID: to fill a page you create, use the pageId this call returns in your next step. Call it at most once per step (one response of yours); the request carries on in your next step without the user replying.',
   read_source:
-    "Read a component's Svelte source, with the properties of one that can be patched. Generated managed sources are read-only; a theme's code is patched on a project copy (component.fork); project code components can be patched.",
+    'Read a component’s Svelte source by line, or use find for exact text and nearby code. Read from line 1 for editable properties. Patch a theme component on a project copy (component.fork).',
   apply_source_patch:
     'Change the source of a project code component (never generated files, config or dependencies), and its properties with it. Requires the revision and hash read_source returned with it.',
   inspect_layout:
@@ -267,8 +267,7 @@ export const BRIEFS: Partial<Record<ToolName, string>> = {
   search_assets: 'Media, fonts and documents (link as document:<assetId>) by assetId (names can repeat). You cannot see images.',
   search_site_content: SEARCH_CONTENT_BRIEF,
   replace_site_text: REPLACE_TEXT_BRIEF,
-  read_source:
-    "A component's Svelte source. Only project code components can be patched: a theme's code on a project copy (component.fork).",
+  read_source: 'Read Svelte lines or find exact text. Patch project code only. Copy theme code first (component.fork).',
   apply_source_patch:
     'Change a project code component (never generated files, config or dependencies) and its properties, with the revision and hash from read_source.',
   inspect_layout:

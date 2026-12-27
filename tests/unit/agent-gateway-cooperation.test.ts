@@ -89,6 +89,90 @@ it('blocks an outside write while chat owns the edit, and detects an overlapping
   expect(props()).toEqual({ ...original, heading: 'Oak cabinets in Bath' });
 });
 
+it('returns short literal source matches that can be patched after review, including on lines longer than a tool result', async () => {
+  const { r } = await connected();
+  r.settings.developerMode = true;
+  const script = '<script>let amount = 35; /*' + 'x'.repeat(160) + '*/</script>';
+  const source = [
+    script,
+    '<p>Cost $&amp; {amount}</p>',
+    '<!--' + 'a'.repeat(25000) + '🧭' + ' '.repeat(119) + 'min-height:36px' + ' '.repeat(119) + '🧭' + 'b'.repeat(11000) + '-->',
+    '<style>',
+    '  p { min-height:36px; }',
+    '</style>'
+  ].join('\n');
+  const definitionId = 'code.charge-b1a2t';
+  const created = await r.call('studio_edit', {
+    changes: [{ operation: 'component.createCode', input: { name: 'Charge', definitionId, source } }]
+  });
+  expect(created.body.status).toBe('applied');
+  const search = (find: string, extra = {}, proposal?: unknown) =>
+    r.call('studio_read', { operation: 'read_source', input: { definitionId, find, ...extra }, proposal });
+  const { body } = await search('min-height:36px');
+  expect(body).toMatchObject({
+    definitionId,
+    editable: true,
+    totalLines: 6,
+    total: 2,
+    offset: 0,
+    hash: expect.any(String),
+    matches: [
+      { line: 3, clippedStart: true, clippedEnd: true, text: expect.stringContaining('min-height:36px') },
+      { line: 5, column: 7, text: '  p { min-height:36px; }' }
+    ]
+  });
+  if (!Array.isArray(body.matches)) throw new Error('Expected source matches');
+  expect(body.matches[0].text).not.toMatch(/[\ud800-\udfff]/u);
+  expect(JSON.stringify(body).length).toBeLessThan(1400);
+  for (const key of ['source', 'properties', 'propertiesHash', 'nextOffset']) expect(body).not.toHaveProperty(key);
+  for (const phrase of ['<script>', '</script>'])
+    expect((await search(phrase)).body.matches).toEqual([{ line: 1, column: script.indexOf(phrase) + 1, text: script }]);
+  expect((await search('MIN-height')).body).toMatchObject({ total: 0, matches: [] });
+  expect((await search('$&amp;')).body).toMatchObject({ total: 1, matches: [{ line: 2, text: '<p>Cost $&amp; {amount}</p>' }] });
+  expect((await search('36px; }\n</style>')).body).toMatchObject({
+    total: 1,
+    matches: [{ line: 5, text: '  p { min-height:36px; }\n</style>' }]
+  });
+  expect((await search('aaaaa')).body).toMatchObject({ total: 5000, nextOffset: 8 });
+  const { body: last } = await search('aaaaa', { offset: 4999, hash: body.hash });
+  expect(last).toMatchObject({ offset: 4999, total: 5000, matches: [{ line: 3, column: 25000 }] });
+  expect(last).not.toHaveProperty('nextOffset');
+  expect((await search('aaaaa', { offset: 5000 })).body).toMatchObject({ total: 5000, matches: [] });
+  const change = {
+    operation: 'apply_source_patch',
+    input: { definitionId, expectedHash: body.hash, edits: [{ find: body.matches[1].text, replace: '  p { min-height:44px; }' }] }
+  };
+  const { body: pending } = await r.call('studio_edit', { mode: 'preview', changes: [change] });
+  expect(pending.status).toBe('proposed');
+  const edit = await search('44px', {}, pending.proposal);
+  expect(edit.body).toMatchObject({ proposalVersion: pending.proposalVersion, total: 1, matches: [{ line: 5, column: 18 }] });
+  expect(edit.body.hash).not.toBe(body.hash);
+  expect((await search('44px')).body.total).toBe(0);
+  expect(
+    (await r.call('studio_finish', { action: 'apply', proposal: pending.proposal, proposalVersion: pending.proposalVersion })).body.status
+  ).toBe('applied');
+  expect((await search('44px')).body.hash).toBe(edit.body.hash);
+  expect(await search('aaaaa', { offset: 8, hash: body.hash })).toMatchObject({
+    isError: true,
+    body: { error: { code: 'STALE_REVISION', recoverable: true } }
+  });
+  expect((await search('aaaaa', { offset: 8, hash: edit.body.hash })).body).toMatchObject({ offset: 8, nextOffset: 16, total: 5000 });
+  expect(await r.call('studio_edit', { changes: [change] })).toMatchObject({ isError: true, body: { changed: false } });
+  for (const invalid of [
+    { find: '' },
+    { find: 'x'.repeat(241) },
+    { find: 'height', startLine: 2 },
+    { find: 'p', endLine: 2 },
+    { offset: 10 },
+    { find: 'p', offset: -1 },
+    { startLine: 4, endLine: 3 },
+    { endLine: -1 }
+  ])
+    expect((await r.call('studio_read', { operation: 'read_source', input: { definitionId, ...invalid } })).isError).toBe(true);
+  r.settings.developerMode = false;
+  expect((await search('44px')).isError).toBe(true);
+});
+
 it('keeps an open code review across its own file notifications and protects an overlapping outside edit', async () => {
   const { r, props, set } = await connected();
   r.settings.developerMode = true;

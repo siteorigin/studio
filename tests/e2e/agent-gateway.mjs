@@ -440,13 +440,39 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
   };
   assert.equal(await inspectHours(), undefined);
   assert.equal((await inspectHours(proposal)).level, 2);
+  step('find and patch a single tag inside the uncommitted source');
+  const findTag = async (find, hash) =>
+    (await ok('studio_read', { proposal, operation: 'read_source', input: { definitionId: chosen, find, hash } })).body;
+  const find = '<section class={className}>';
+  const tag = await findTag(find);
+  assert.equal(tag.proposalVersion, proposalVersion);
+  assert.equal(tag.total, 1);
+  assert.equal(tag.matches[0].line, 2);
+  assert.equal(tag.matches[0].text, create.input.source.split('\n')[1]);
+  assert.equal(tag.source, undefined);
+  const replace = '<section class={className} aria-label="Opening hours">';
+  const amended = (
+    await ok('studio_edit', {
+      proposal,
+      proposalVersion,
+      changes: [{ operation: 'apply_source_patch', input: { definitionId: chosen, expectedHash: tag.hash, edits: [{ find, replace }] } }]
+    })
+  ).body;
+  assert.equal(amended.proposal, proposal);
+  assert.ok(amended.proposalVersion > proposalVersion);
+  const amendedTag = await findTag(replace);
+  assert.equal(amendedTag.total, 1);
+  assert.notEqual(amendedTag.hash, tag.hash);
+  assert.equal((await findTag(find, amendedTag.hash)).total, 0);
   const detail = await ok('studio_look', { proposal, pageId, target: { owner, nodeId }, widths: [390, 1280], measure: false });
   assert.equal(detail.images.length, 2);
   assert.equal(detail.body.saved, false);
   assert.deepEqual(await snapshot(), before);
-  const kept = (await ok('studio_finish', { proposal, proposalVersion, action: 'apply' })).body;
+  assert.equal(detail.body.proposalVersion, amended.proposalVersion);
+  const kept = (await ok('studio_finish', { proposal, proposalVersion: amended.proposalVersion, action: 'apply' })).body;
   assert.equal(kept.undo.steps, 1);
   assert.equal((await inspectHours()).level, 2);
+  assert.equal((await snapshot()).components[chosen].source, create.input.source.replace(find, replace));
   assert.equal((await snapshot()).pages[pageId].nodes[nodeId].definitionId, chosen);
   await act('undo', { revision: kept.revision });
   assert.deepEqual(await snapshot(), before);

@@ -4810,6 +4810,29 @@ describe('context budget', () => {
       for (const id of ['c2', 'c3', 't1', 't2', 'd1', 'd2', 'p1']) expect(at(items, id), id).toBe(at(kept, id));
     });
 
+    it('compacts repeated source searches without dropping other matches or a full line range', () => {
+      const hit = (id: string, find: string, offset: number) =>
+        read(
+          id,
+          { definitionId: 'def_a', find, offset },
+          JSON.stringify({ definitionId: 'def_a', revision: 3, hash: 'sha_one', matches: [{ line: 1, column: 1, text: pad }] }),
+          'read_source'
+        );
+      const items: CanonicalItem[] = [
+        ...hit('first', 'price', 0),
+        ...hit('other', 'plan', 0),
+        ...hit('more', 'price', 8),
+        ...read('lines', { definitionId: 'def_a', startLine: 1, endLine: 80 }, src('def_a', 1, 80, 'sha_one'), 'read_source'),
+        ...hit('again', 'price', 0),
+        ...filler('f1'),
+        ...filler('f2')
+      ];
+      const kept = structuredClone(items);
+      expect(applyContextBudget(items, optsWith(10000)).tombstoned).toBe(1);
+      expect(at(items, 'first')).toContain('[Superseded read_source def_a');
+      for (const id of ['more', 'lines', 'other', 'again']) expect(at(items, id), id).toBe(at(kept, id));
+    });
+
     it('collapses a read another read of the same thing replaced, and nothing it did not', () => {
       const items: CanonicalItem[] = [
         ...read('s1', { definitionId: 'def_a', startLine: 1, endLine: 80 }, src('def_a', 1, 80, 'sha_one'), 'read_source'),

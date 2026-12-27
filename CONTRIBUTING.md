@@ -243,7 +243,11 @@ In Developer mode, `read_generated_css` reads the stylesheet the generator produ
 
 With Developer mode on, describe `component.createCode` and `node.insert`. In a single `studio_edit` preview, give the component a fresh `definitionId` such as `code.print-schedule-x3j9p`, then use it in each placement. Start with `code.`, use a lowercase slug and end with a hyphen and five lowercase letters or digits. If you omit the ID, use the assigned ID from the result in a later edit.
 
-Give each placement a distinct `newNodeId`. Use its owner and node ID with `studio_look` to check the proposal at phone and desktop widths. You can revise the proposed source with `read_source` and `apply_source_patch` before saving. Discarding the proposal leaves the project unchanged. Applying it makes the shared source and all placements one Undo step.
+Give each placement a distinct `newNodeId` such as `n_schedule`. The `n_` prefix takes 4 to 32 lowercase letters or digits. Use its owner and node ID with `studio_look` to check the proposal at phone and desktop widths. You can revise the proposed source with `read_source` and `apply_source_patch` before saving. Discarding the proposal leaves the project unchanged. Applying it makes the shared source and all placements one Undo step.
+
+For a focused fix, call `read_source` with `definitionId` and `find` set to an exact string like `min-height:`. Each match has a line, column and the nearby source text. Clipped edges are marked separately. `total` counts non-overlapping matches. Continue with the same query, the returned `hash` and `nextOffset` as `offset`. Use `startLine` and `endLine` without `find` for more context. Include line 1 to read editable properties.
+
+Send `apply_source_patch` with `definitionId`, `expectedHash` and `edits` containing a unique `find` and its `replace`. The revision belongs on `studio_edit` once for the whole batch. Inspect every affected placement, including those on other pages.
 
 ### Read a picture
 
