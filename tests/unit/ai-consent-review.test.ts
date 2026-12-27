@@ -142,6 +142,26 @@ describe('an AI batch that stops the site asking for consent', () => {
     await s.close();
   });
 
+  it('checks what the whole turn releases and asks only when that changes', async () => {
+    const s = await ProjectSession.create(temp('session'), asking([{ type: 'site.update', integrations: FATHOM }]));
+    const turn = { label: 'Edit analytics', runId: 'analytics' };
+    expect(await s.beginRun(turn.runId)).toBeNull();
+    const edit = (...operations: EditOperation[]) => s.apply({ operations }, turn);
+    expect((await edit({ type: 'site.update', integrations: { fathom: null } })).ok).toBe(true);
+    expect((await edit(OFF)).ok).toBe(true);
+    const restore: EditOperation = { type: 'site.update', integrations: FATHOM };
+    const refused = await edit(restore);
+    expect(refused.ok).toBe(false);
+    const review = formRoutingReview(refused.error)!;
+    expect(review.consent).toEqual({ loads: ['Fathom Analytics'] });
+    expect((await s.apply({ operations: [restore] }, { ...turn, formRouting: s.grantFormRouting(review.id)! })).ok).toBe(true);
+    expect((await edit({ type: 'site.update', name: 'Workshop and kiln' })).ok).toBe(true);
+    expect(await s.completeRun(turn.label)).toBeTruthy();
+    expect(s.state.site.integrations).toEqual(FATHOM);
+    expect(s.state.site.privacyConsent).toBeUndefined();
+    await s.close();
+  });
+
   it('commits without asking when nothing waits, or the batch removes everything that did', async () => {
     const bare = await ProjectSession.create(temp('session'), asking([{ type: 'site.update', headCode: META }]));
     expect((await bare.apply({ operations: [OFF] }, AI)).ok).toBe(true);

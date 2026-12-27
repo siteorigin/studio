@@ -9,13 +9,8 @@
  */
 import type { ProjectState } from '@shared/types';
 import { newAuthorReferencesProblem } from '@shared/authors';
-import { commentHostChange } from '@engine/comment-review';
-import { formRoutingChanges } from '@engine/form-routing';
-import { headCodeChange } from '@engine/head-code-review';
+import { needsAuthor } from './author-review';
 import { lockedChange } from '@engine/locks';
-import { searchServiceChange } from '@engine/search-review';
-import { widgetChange } from '@engine/widgets';
-import { consentChange } from '@pipeline/consent-review';
 import { sameValue } from '@shared/same';
 import { themePinProblem } from '@catalogue/index';
 import { introducedDiagnostics, refusalText } from '@pipeline/validate';
@@ -176,14 +171,12 @@ export function mergeProposal(
   return { state: unchanged ? live : docsToState(out, live), merged: true, unchanged };
 }
 
-/** Whether a change is one the project asks its author about (FormRoutingReview), whoever makes it. */
-const needsAuthor = (before: ProjectState, after: ProjectState): boolean =>
-  formRoutingChanges(before, after).length > 0 ||
-  [headCodeChange, searchServiceChange, consentChange, widgetChange, commentHostChange].some((review) => !!review(before, after));
-
 const CALLED_OFF = 'The call was canceled before anything was changed.';
 
 export interface LandOptions {
+  /** Reapply the proposal as a checked, non-writing edit of the current
+   * project. Required if it changed while the proposal was open. */
+  replay?: (live: ProjectState) => Promise<ProjectState | string>;
   /** Check the impact of the actual merge, including references added after the proposal began. */
   review?: (live: ProjectState, after: ProjectState) => string | null;
   /** Asked again as it is about to be saved. */
@@ -202,7 +195,7 @@ export function landProposal(
   base: ProjectState,
   next: ProjectState,
   label: string,
-  { stillWanted = () => true, refusal, review }: LandOptions = {}
+  { stillWanted = () => true, refusal, review, replay }: LandOptions = {}
 ): Promise<LandProposalResult> {
   return session.serialize(async (): Promise<LandProposalResult> => {
     const refuse = (message: string, reason: 'blocked' | 'refused' = 'refused'): LandProposalResult => ({ ok: false, reason, message });
@@ -228,7 +221,7 @@ export function landProposal(
       };
     }
     if (merge.unchanged) return { ok: true, unchanged: true, revision: session.revision };
-    const after = merge.state;
+    let after = merge.state;
     // Each edit was held to the locks of the project it began from: what was locked, or moved into a lock, since is held here.
     const lock = merge.merged ? lockedChange(live, after) : null;
     if (lock)
@@ -236,11 +229,33 @@ export function landProposal(
         `Nothing was applied: it would change “${lock.name}”, which is locked now. Start again from the project as it is, or ask the author to unlock it.`
       );
     // What the author allows by name is asked about in a change of its own: two that ask nothing can still add up to one.
-    if (merge.merged && needsAuthor(live, after))
+    if (needsAuthor(live, after))
       return refuse(
-        'Nothing was applied: together with what changed since, it would change where visitors’ messages or searches go, or what code runs for them, which only the author can allow. Start again from the project as it is.'
+        'Nothing was applied. Together these edits would change where visitor messages or searches go, visitor consent or what code runs. This needs a change only the author can allow. Make it separately in Studio.'
       );
     const docs = { before: stateToDocs(live), after: stateToDocs(after) };
+    if (merge.merged) {
+      // A field-by-field merge cannot see, for example, that an image
+      // being removed was just made the site icon. Conversely, replay alone
+      // can change new placements or overwrite a more recent author edit.
+      // Require both paths to agree on every document before saving.
+      const changed =
+        'Nothing was applied. This edit would now change different content. Review the current project and make a fresh proposal.';
+      if (!replay) return refuse(changed);
+      let checked: ProjectState | string;
+      try {
+        checked = await replay(live);
+      } catch (e) {
+        return refuse('Nothing was applied. ' + (e as Error).message);
+      }
+      if (typeof checked === 'string') return refuse('Nothing was applied. ' + checked);
+      const verified = stateToDocs(checked);
+      if (verified.size !== docs.after.size || [...verified].some(([path, value]) => docs.after.get(path) !== value))
+        return refuse(changed);
+      // Replay shares untouched documents with live. Do not retain all
+      // the documents parsed again by the three-way merge.
+      after = checked;
+    }
     const problem =
       themePinProblem(after) ??
       caseOnlyFile(live, after, docs) ??

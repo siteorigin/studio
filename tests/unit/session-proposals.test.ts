@@ -112,7 +112,10 @@ describe('landing', () => {
   it('is one History step over newer work, which Undo leaves', async () => {
     const { session, base, a, b, first, heading } = await setup();
     await session.apply({ operations: [heading(b.id, 'Theirs')] } as never, { label: 'By hand', source: 'user' });
-    const r = await session.landProposal(base, edited(base, heading(a.id, 'Mine')), 'From an agent');
+    const mine = heading(a.id, 'Mine');
+    const next = edited(base, mine);
+    expect(await session.landProposal(base, next, 'Unchecked')).toMatchObject({ ok: false, reason: 'refused' });
+    const r = await session.landProposal(base, next, 'From an agent', { replay: async (live) => edited(live, mine) });
     expect(r).toMatchObject({ ok: true });
     expect(session.historyInfo()).toMatchObject({ undoLabel: 'From an agent' });
     await session.undo();

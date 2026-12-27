@@ -182,7 +182,7 @@ export class Proposal {
   operations: EditOperation[] = [];
   results: unknown[] = [];
   /** Each batch of them, with the copy as it found it. */
-  batches: Array<{ before: ProjectState; operations: EditOperation[] }> = [];
+  batches: Array<{ before: ProjectState; operations: EditOperation[]; ids: string[]; grants: ReturnType<typeof grantsOf> }> = [];
   label = '';
   /** What a refused page or component call keeps for a retry that sends only what was wrong: the whole connection's. */
   readonly macros: MacroMemory;
@@ -193,6 +193,26 @@ export class Proposal {
     this.opening = opening;
     this.base = this.state = base;
     this.baseRevision = this.revision = baseRevision;
+  }
+
+  /** Run only the already resolved operations. No model, tool, or author
+   * question runs again. Draft application performs the normal operation,
+   * schema and code checks without writing anything to the project. */
+  async replay(live: ProjectState, code: boolean, signal: AbortSignal): Promise<ProjectState | string> {
+    let state = live;
+    let revision = this.session.revision;
+    for (const batch of this.batches) {
+      if (signal.aborted) return 'The call was canceled.';
+      const draft: DraftBase = { state, revision, ids: { replay: batch.ids } };
+      const r = await this.session.apply(
+        { operations: batch.operations },
+        { ...batch.grants, label: this.label, source: 'ai', codeAllowed: code, draft }
+      );
+      if (!r.ok || !draft.landed) return r.error?.message ?? 'The change could not be applied to the current project.';
+      state = draft.landed.state;
+      revision = r.revision;
+    }
+    return state;
   }
 
   get changed() {
@@ -307,15 +327,14 @@ export function proposalHost(ctx: CallContext, p: Proposal, step?: Step): ToolHo
       if (signal.aborted) return refusal(p.revision, 'CANCELLED', 'The call was canceled.');
       const held = heldBack(p.state, operations, ctx.code, step);
       if (held) return refusal(p.revision, 'SCOPE_MISMATCH', held);
-      const draft: DraftBase = { state: p.state, revision: p.revision };
-      const r = await p.session.apply(
-        { operations, expectedRevision },
-        { label, source: 'ai', draft, codeAllowed: ctx.code, ...grantsOf(grants) }
-      );
+      const ids: string[] = [];
+      const granted = grantsOf(grants);
+      const draft: DraftBase = { state: p.state, revision: p.revision, ids: { record: ids } };
+      const r = await p.session.apply({ operations, expectedRevision }, { label, source: 'ai', draft, codeAllowed: ctx.code, ...granted });
       // Where a form sends, the site's head code and the like are allowed by the author, on the project itself.
       if (!r.ok && r.error?.message === DRAFT_FORM_ROUTING) answers.needLive('it changes something only the author can allow');
       if (!r.ok || !draft.landed) return { ...r, ok: false as const };
-      p.batches = [...p.batches, { before: p.state, operations }];
+      p.batches = [...p.batches, { before: p.state, operations, grants: granted, ids }];
       p.state = draft.landed.state;
       p.revision = r.revision;
       p.operations = [...p.operations, ...operations];

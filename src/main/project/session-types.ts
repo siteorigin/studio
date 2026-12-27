@@ -3,6 +3,7 @@
  * the publication journal, conflicts, and how a change is saved. Types only, so any of them can import it.
  */
 import type { NoteChange } from '@shared/live/notes';
+import type { DraftIds } from '@shared/ids';
 import type { ProjectState } from '@shared/types';
 import type { EditOperation, ToolError } from '@shared/ops';
 import type { GuestRole } from '@shared/live/limits';
@@ -297,6 +298,7 @@ export interface GeneratedManifest {
  * and, once a batch lands, the state it leaves and the batch's results, for the draft to take.
  */
 export interface DraftBase {
+  readonly ids?: DraftIds;
   readonly state: ProjectState;
   readonly revision: number;
   landed?: { state: ProjectState; results: unknown[] };

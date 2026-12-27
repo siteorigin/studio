@@ -1081,6 +1081,7 @@ export class Gateway {
     const projectId = this.projectId;
     let report: Record<string, unknown> = {};
     const r = await p.session.landProposal(p.base, p.state, p.label, {
+      replay: async (live) => p.replay(live, await this.studio.developerMode(), signal),
       review: (live, after) => {
         if (live !== p.base) {
           const sources = reviewCopySources(p.copySources, p.state, after);

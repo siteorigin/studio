@@ -1,3 +1,4 @@
+import { withDraftIds } from '@shared/ids';
 import { EventEmitter } from 'node:events';
 import type { LiveNote, NoteChange } from '@shared/live/notes';
 import { existsSync, promises as fs } from 'node:fs';
@@ -53,13 +54,9 @@ import { departedDetails } from '@engine/business-details';
 import { madeRequiredBy } from '@engine/required';
 import { type SourceSyncGrant, sourceSyncRefusal } from '@engine/sources';
 import { type EditorialSyncGrant, editorialSyncRefusal } from '@engine/editorial-sync';
-import { formRoutingChanges, type FormRoutingGrant, formRoutingRefusal, type FormRoutingReview } from '@engine/form-routing';
+import { type FormRoutingGrant, formRoutingRefusal, type FormRoutingReview } from '@engine/form-routing';
 import { admits, FormRoutingGrants, reviewed } from './form-routing-grants';
-import { headCodeChange } from '@engine/head-code-review';
-import { widgetChange } from '@engine/widgets';
-import { commentHostChange } from '@engine/comment-review';
-import { searchServiceChange } from '@engine/search-review';
-import { consentChange } from '@pipeline/consent-review';
+import { authorChanges } from './author-review';
 import { filledSlots } from '@engine/definitions';
 import { controlLoss } from '@engine/layout-controls';
 import { type AdviceValidation, type CoreValidation, type Diagnostic, introducedDiagnostics, refusalText } from '@pipeline/validate';
@@ -3299,7 +3296,9 @@ export class ProjectSession extends EventEmitter {
             } else
               ({ state: next, results } = allowed
                 ? { state: allowed.state, results: allowed.results }
-                : applyOperations(base(), ops, context));
+                : draft?.ids
+                  ? withDraftIds(draft.ids, () => applyOperations(base(), ops, context))
+                  : applyOperations(base(), ops, context));
           } catch (e) {
             applying({ ok: false });
             if (e instanceof EngineError)
@@ -3627,14 +3626,7 @@ export class ProjectSession extends EventEmitter {
           // visitor's browser (#5511), and a collection's comments coming to load from an address of the author's own (#5768):
           // the same review asks about all of them, so one answer allows the whole batch.
           if (ai) {
-            const routing = formRoutingChanges(base(), next);
-            const site = {
-              headCode: headCodeChange(base(), next),
-              search: searchServiceChange(base(), next),
-              consent: consentChange(base(), next),
-              widgets: widgetChange(base(), next),
-              comments: commentHostChange(base(), next)
-            };
+            const { routing, site } = authorChanges(base(), next, draft ? undefined : this.activeRun?.beforeState);
             if (!admits(routingGrant, rev(), run, fingerprint, routing, site)) {
               // A draft is never reviewed: the author allows such a change only on the site they are looking at.
               if (draft)
