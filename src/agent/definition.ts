@@ -190,6 +190,7 @@ export const DEFINITION_ARGS = {
         .array(
           z
             .object({
+              nodeId: z.string().optional(),
               property: z.string(),
               value: z.union([
                 z.string(),
@@ -347,7 +348,7 @@ export function definitionTools(state: ProjectState, target: DefinitionTarget): 
   const { def, tree } = s;
   const tools: ToolDefinition[] = [];
   const describe = (name: DefinitionToolName) => ({ name, description: DEFINITION_DESCRIPTIONS[name], brief: DEFINITION_BRIEFS[name] });
-  const styleProps = {
+  const styleProps = (rowTargets?: string[], value: JsonSchema = STYLE_VALUE) => ({
     scope: { type: 'string', enum: [...STYLE_SCOPES], description: CONTAINER_SCOPE_HELP },
     state: {
       type: 'string',
@@ -359,17 +360,31 @@ export function definitionTools(state: ProjectState, target: DefinitionTarget): 
       type: 'array',
       minItems: 0,
       maxItems: 12,
-      items: closed({ property: { type: 'string', enum: STYLE_PROPS.map((p) => p.id) }, value: STYLE_VALUE }, ['property', 'value'])
+      items: closed(
+        {
+          ...(rowTargets
+            ? {
+                nodeId: idSchema(
+                  rowTargets,
+                  'To style several elements together, name a nodeId on every row. Send only scope and styles at the top level.'
+                )
+              }
+            : {}),
+          property: { type: 'string', enum: STYLE_PROPS.map((p) => p.id) },
+          value
+        },
+        ['property', 'value']
+      )
     },
     hoverPreset: hoverPresetParam()
-  };
+  });
   if (s.part) {
     const partId = styledPart(s);
     if (partId)
       tools.push({
         ...describe('style_definition_element'),
         parameters: closed(
-          { partId: { type: 'string', enum: [partId], description: 'The selected part of the component placed here.' }, ...styleProps },
+          { partId: { type: 'string', enum: [partId], description: 'The selected part of the component placed here.' }, ...styleProps() },
           ['scope', 'styles']
         )
       });
@@ -654,21 +669,7 @@ export function definitionTools(state: ProjectState, target: DefinitionTarget): 
     ['$prop']
   );
   const values = STYLE_VALUE.anyOf as JsonSchema[];
-  const nodeStyles = tokenProps.length
-    ? {
-        ...styleProps,
-        styles: {
-          ...styleProps.styles,
-          items: closed(
-            {
-              property: { type: 'string', enum: STYLE_PROPS.map((p) => p.id) },
-              value: { anyOf: [...values.slice(0, -1), followed, values[values.length - 1]] }
-            },
-            ['property', 'value']
-          )
-        }
-      }
-    : styleProps;
+  const value = tokenProps.length ? { anyOf: [...values.slice(0, -1), followed, values[values.length - 1]] } : STYLE_VALUE;
   if (styled.length)
     tools.push({
       ...describe('style_definition_element'),
@@ -696,7 +697,7 @@ export function definitionTools(state: ProjectState, target: DefinitionTarget): 
                 }
               }
             : {}),
-          ...nodeStyles
+          ...styleProps(whole ? styled : undefined, value)
         },
         ['scope', 'styles']
       )
@@ -1324,6 +1325,32 @@ export async function runDefinitionTool(name: DefinitionToolName, args: unknown,
     else if (a.state !== undefined && st.value !== null && !isStateStyleProp(st.property, a.state))
       issues.push({ field: `styles[${i}].property`, message: stateStyleError(st.property, a.state)! });
   });
+  // A group addresses each element explicitly. No row can inherit a target
+  // from the selection, another row or the root of the design.
+  if (a.styles.some((row) => row.nodeId !== undefined)) {
+    if (s.part || target.nodeId !== undefined || a.nodeId !== undefined || a.partId !== undefined || a.variant || a.state || a.hoverPreset)
+      return fieldError(
+        [{ field: 'styles', message: 'Per-row node IDs need the whole design. Send only scope and styles.' }],
+        NOTHING_APPLIED
+      );
+    const styled = s.nodes.filter((id) => rendered(tree.nodes[id]));
+    const seen = new Set<string>();
+    const ops: EditOperation[] = [];
+    a.styles.forEach(({ nodeId, property, value }, i) => {
+      const field = `styles[${i}].nodeId`;
+      if (!nodeId) {
+        issues.push({ field, message: 'name a node on every row' });
+        return;
+      }
+      if (!namedNode(s, nodeId, styled, issues, field, 'renders no element of its own')) return;
+      const key = JSON.stringify([nodeId, property]);
+      if (seen.has(key)) issues.push({ field: `styles[${i}].property`, message: 'set each property once per element' });
+      seen.add(key);
+      ops.push({ type: 'node.setStyle', owner, nodeId, scope: a.scope, property, value });
+    });
+    if (issues.length) return fieldError(issues, NOTHING_APPLIED);
+    return applySelected(ops, host, `Style ${def.name}`, callId);
+  }
   let nodeId: string;
   let partId: string | undefined;
   const part = styledPart(s);
