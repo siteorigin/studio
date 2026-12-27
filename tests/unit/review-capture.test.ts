@@ -87,6 +87,7 @@ vi.mock('electron', () => {
               return { frameId: 'main' };
             }
             case 'Runtime.evaluate':
+              if (String(params.expression).includes('p?.mounted')) return { result: { value: null } };
               return {
                 result: {
                   value: String(params.expression).includes('backgrounds') ? { broken: [], fontErrors: [], fonts: 'loaded', held: 0 } : true
@@ -171,6 +172,32 @@ describe('the review capture window', () => {
     expect(env.windows).toHaveLength(2);
     expect(env.windows[0].destroyed && env.windows[1].destroyed).toBe(true);
     expect(env.cleared).toBe(2);
+  });
+
+  it('limits hidden cameras and starts the author’s waiting review before more agent pictures', async () => {
+    const shooter = createReviewShooter();
+    const url = 'http://127.0.0.1:1/about/';
+    const agent = (width: number, signal?: AbortSignal) => shooter.shoot(url, width, signal, { mounts: true, frame: { view: 'page' } });
+    const cancel = new AbortController();
+    const replies = [agent(390), agent(834), agent(1280), agent(320, cancel.signal), shooter.shoot(url, 960)];
+    cancel.abort();
+    const results = await Promise.all(replies);
+    expect(results.map((r) => r.ok)).toEqual([true, true, true, false, true]);
+    expect(env.windows.map((w) => w.options.width)).toEqual([390, 834, 960, 1280]);
+    expect(env.windows.every((w) => w.destroyed)).toBe(true);
+    expect(env.cleared).toBe(4);
+    expect(env.overlapped).toBe(false);
+  });
+
+  it('stops the entire waiting line at disposal and accepts a fresh visit', async () => {
+    const shooter = createReviewShooter();
+    const take = () => shooter.shoot('http://127.0.0.1:1/', 390, undefined, { mounts: true });
+    const shots = Array.from({ length: 12 }, take);
+    shooter.dispose();
+    expect((await Promise.all(shots)).every((r) => !r.ok && r.detail === 'The capture was stopped.')).toBe(true);
+    expect(env.windows).toHaveLength(0);
+    expect(env.cleared).toBe(2);
+    expect((await take()).ok).toBe(true);
   });
 
   it('takes no picture once the capture is called off', async () => {

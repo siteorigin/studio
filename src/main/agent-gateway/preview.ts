@@ -9,6 +9,7 @@ import { previewPage, type PreviewPage } from '@shared/inspect-target';
 import { scopeForWidth } from '@shared/responsive-scopes';
 import { VIEWPORT_PRESETS } from '@shared/styles';
 import type { ProjectState } from '@shared/types';
+import { CaptureQueue } from '../capture-queue';
 import { captureAnchor, controlCrop, hasCaptureRegion, type Box, type CaptureTarget } from '../capture-area';
 import { sameFrame, type ReviewShot } from '../review-shot';
 import type { LayoutOptions } from '../layout-inspection';
@@ -74,6 +75,14 @@ export async function withPage<T>(ctx: CallContext, state: ProjectState, pageId:
   } finally {
     await studio.releasePage(made.key).catch(() => undefined);
   }
+}
+
+// A picture can involve two mounted pages, several widths and multiple
+// passes through Chromium. Admit the whole comparison before mounting
+// either side. The shared camera separately prioritizes author reviews.
+const pictures = new CaptureQueue();
+export function withPicturePage<T>(ctx: CallContext, state: ProjectState, pageId: string, use: (page: Page) => Promise<T>) {
+  return pictures.run('agent', ctx.signal, () => withPage(ctx, state, pageId, use));
 }
 
 export function inspectProposal(ctx: CallContext, p: Proposal, pageId: string, width: number, options?: InspectLayoutOptions) {
@@ -261,7 +270,7 @@ export async function renderViews(
       }
     }
   };
-  await withPage(ctx, p.state, pageId, (page) => {
+  await withPicturePage(ctx, p.state, pageId, (page) => {
     if (!a.compare || 'error' in page) return capture(page);
     if (rest) return capture(page, page);
     if (!originalPage(p.base, target)) return capture(page, { error: 'The page is new.' });

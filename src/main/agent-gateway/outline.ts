@@ -8,7 +8,7 @@ import type { ProjectState } from '@shared/types';
 import { diffSequence } from '@shared/editorial/diff';
 import { renderedTarget } from './drawing';
 import { shortOutlineName, type PageOutline } from '../review-outline';
-import { originalPage, withPage } from './preview';
+import { originalPage, withPage, withPicturePage } from './preview';
 import { OUTLINE_ARGS, outlineProblem, type OutlineView } from './outline-args';
 import type { QueryContext } from './queries';
 
@@ -88,7 +88,7 @@ async function read(state: ProjectState, input: z.infer<typeof OUTLINE_ARGS>, ct
     );
   const notChecked = [order === 'tab' ? 'page keyboard handlers' : 'keyboard order', 'interactions', 'embedded documents'];
   const info = { page, ...current, scheme, group, offset, order };
-  return withPage(ctx, state, page.id, async (visit) => {
+  return withPicturePage(ctx, state, page.id, async (visit) => {
     if ('error' in visit) return visit.error;
     const result = await inspect(visit.url, current);
     if (!result.ok) return result.detail;

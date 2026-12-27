@@ -11,7 +11,7 @@ import { VIEWPORT_PRESETS } from '@shared/styles';
 import type { ProjectState } from '@shared/types';
 import { isOutlineControl, shortOutlineName, type PageOutline } from '../review-outline';
 import { JOURNEY_ARGS, type JourneyArgs } from './journey-args';
-import { withPage } from './preview';
+import { withPicturePage } from './preview';
 import type { QueryContext } from './queries';
 
 type Target = { name: string; occurrence?: number };
@@ -123,7 +123,7 @@ async function read(state: ProjectState, input: JourneyArgs, ctx: QueryContext) 
     ctx.signal.throwIfAborted();
     const step = input.steps[i];
     const at = { ...evidence, at: i + 1, page: page.route };
-    const visit = await withPage(ctx, state, page.id, async (mount) => {
+    const visit = await withPicturePage(ctx, state, page.id, async (mount) => {
       if ('error' in mount) return { failure: { status: 'incomplete', message: mount.error } };
       const inspect = async (link?: JourneyArgs['steps'][number]) => {
         ctx.signal.throwIfAborted();
