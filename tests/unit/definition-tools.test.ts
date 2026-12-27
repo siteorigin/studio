@@ -145,6 +145,41 @@ describe('choosing the definition tools', () => {
     expect(errorOf(outside).code).toBe('SCOPE_MISMATCH');
   });
 
+  it.each(['minimal', 'full'] as const)('describes only the available component reads and runs the %s text read', async (prompt) => {
+    const { session, id } = await hero();
+    const state = structuredClone(session.state);
+    const menu = (definitionId: string) =>
+      tool(
+        toolsForRun({
+          state,
+          selection: null,
+          definition: true,
+          definitionTarget: { definitionId },
+          definitionOps: true,
+          codeEnabled: false,
+          capabilities: { ...local, prompt }
+        }).tools,
+        'read_component'
+      );
+    const read = menu(id);
+    expect(prop(read, 'section')?.enum).toEqual(['text']);
+    expect(read.description).toContain('section "text"');
+    expect(JSON.stringify(read)).not.toContain('componentIds');
+    const args = { definitionId: id, structure: true, section: 'text' };
+    const validate = new Ajv({ strict: false }).compile(read.parameters);
+    expect(validate(args)).toBe(true);
+    expect(validate({ ...args, section: 'css' })).toBe(false);
+    const result = await run(hostFor(session, authorityOf(state, id, null)), 'read_component', args);
+    expect(result.content).toMatchObject({ structure: { nodes: expect.arrayContaining([expect.objectContaining({ field: 'text' })]) } });
+    const customId = 'proj.custom';
+    const code = Object.values(state.components).find((d) => d.kind === 'code' && d.owner === 'theme');
+    if (!code) throw Error('No theme code in fixture');
+    // Both kinds of code component use their own source menu.
+    expect(menu(code.id)).toBeUndefined();
+    state.components[customId] = { ...code, id: customId, owner: 'project' };
+    expect(menu(customId)).toBeUndefined();
+  });
+
   it('starts native students with component content and brings in just the requested design tools', async () => {
     const { session, id } = await hero();
     const state = session.state;

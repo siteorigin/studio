@@ -789,10 +789,7 @@ function runTools(opts: {
     return {
       tools: [
         ...micro,
-        definitionRead(
-          opts.definitionTarget.definitionId,
-          capabilities.prompt === 'minimal' && !!state.components[opts.definitionTarget.definitionId]?.tree
-        ),
+        definitionRead(opts.definitionTarget.definitionId),
         ...reads,
         plainTool('search_assets'),
         plainTool('request_clarification')

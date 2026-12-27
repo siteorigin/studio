@@ -26,7 +26,7 @@ import {
   openViewText,
   openCollectionText
 } from './tool-args';
-import { ASK_FOCUSED_INSPECT_BRIEF, describe, openDescription, openBrief, DESCRIPTIONS, BRIEFS } from './tool-descriptions';
+import { ASK_FOCUSED_INSPECT_BRIEF, describe, openDescription, openBrief } from './tool-descriptions';
 import { CONTENT_TOOLS, ASK_TOOLS, SOURCE_CHANGE_TOOLS, LAYOUT_READS, COMPONENT_CHECK } from './tool-names';
 import { FOCUSED_LAYOUT_OPERATIONS, LAYOUT_OPERATIONS, offeredOperations } from './tool-operations';
 import { plainTool, toolDefinitions } from './tool-definitions';
@@ -392,25 +392,24 @@ export function definitionInspection(definitionId: string, minimal?: { palette: 
 }
 
 /** read_component for the one design a run edits, with its structure read a part at a time. */
-export function definitionRead(definitionId: string, managed = false): ToolDefinition {
+export function definitionRead(definitionId: string): ToolDefinition {
   const schema = z.toJSONSchema(TOOL_ARGS.read_component.omit({ componentId: true, componentIds: true, packId: true }), {
     unrepresentable: 'any',
     io: 'input'
   }) as { properties: Record<string, unknown> };
-  if (managed) {
-    delete schema.properties.section;
-    schema.properties.placement = {
-      type: 'string',
-      description: 'A placed instance node ID with structure true. For screen widths use inspect_component.'
-    };
-  }
+  // Code components use sourceTools instead. This focused reader can
+  // page through text, never a theme’s markup, CSS or tokens.
+  schema.properties.section = { type: 'string', enum: ['text'] };
+  schema.properties.placement = {
+    type: 'string',
+    description: 'A placed instance node ID with structure true. For screen widths use inspect_component.'
+  };
+  const brief =
+    'Read this component’s properties. Set structure true for details or placement overrides. Use section "text" with structure true for text layers and bindings.';
   return {
     name: 'read_component',
-    ...describe('read_component'),
-    description: `${DESCRIPTIONS.read_component.replace(' componentIds: up to 8 contracts in one call.', '')}`,
-    ...(BRIEFS.read_component !== undefined
-      ? { brief: BRIEFS.read_component.replace(' componentIds: up to 8 contracts in one call.', '') }
-      : {}),
+    description: brief + ' For more, use offset from the last read.',
+    brief,
     parameters: {
       type: 'object',
       properties: { ...schema.properties, definitionId: { type: 'string', enum: [definitionId] } },
