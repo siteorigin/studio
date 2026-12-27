@@ -53,6 +53,47 @@ const save = (name, image) => {
   writeFileSync(join(SHOTS, name), Buffer.from(image.data, 'base64'));
 };
 
+async function reviewPin(projectId, hero, owner) {
+  step('keep a correction on the pinned heading and stop if the note changes before approval');
+  const act = async (operation, input) => (await ok('studio_act', { projectId, operation, input })).body;
+  const notes = async () => (await ok('studio_read', { operation: 'list_notes', input: { status: 'open', pageId: owner.id } })).body;
+  const saved = await win.evaluate(async () => (await window.builder.project.snapshot()).state);
+  const revision = (await ok('studio_context')).body.revision;
+  const from = hero.props.heading;
+  const to = 'Stay on the north shore';
+  const pin = { owner, instancePath: [hero.id], nodeId: 'heading', partId: 'heading' };
+  const added = await act('add_note', {
+    pageId: owner.id,
+    target: pin,
+    text: 'Change “' + from + '” to “' + to + '”.',
+    viewportWidth: 390
+  });
+  assert.deepEqual(added.note.target, pin);
+  const id = added.note.id;
+  const rows = await notes();
+  assert.equal(rows.notesVersion, added.notesVersion);
+  assert.equal(rows.revision, revision);
+  assert.deepEqual(rows.notes, [added.note]);
+  const changes = [{ operation: 'revise_site_text', input: { notesVersion: rows.notesVersion, items: [{ noteId: id, from, to }] } }];
+  const proposal = (await ok('studio_edit', { projectId, revision, mode: 'preview', changes })).body;
+  assert.equal(proposal.status, 'proposed');
+  assert.equal(proposal.revisions[0].noteId, id);
+  assert.equal(proposal.revisions[0].prop, 'heading');
+  const changed = await act('edit_note', { id, text: 'Keep the heading until we confirm the new name.' });
+  assert.notEqual(changed.notesVersion, rows.notesVersion);
+  assert.equal((await ok('studio_context')).body.revision, revision);
+  const finish = { proposal: proposal.proposal, proposalVersion: proposal.proposalVersion };
+  const stale = await call('studio_finish', { ...finish, action: 'apply' });
+  assert.equal(stale.isError, true);
+  assert.match(stale.body.message, /notes changed/i);
+  assert.equal(stale.body.changed, false);
+  assert.deepEqual((await notes()).notes, [changed.note]);
+  await ok('studio_finish', { ...finish, action: 'discard' });
+  await act('resolve_note', { id });
+  assert.deepEqual((await notes()).notes, []);
+  assert.deepEqual(await win.evaluate(async () => (await window.builder.project.snapshot()).state), saved);
+}
+
 async function reviewRepeatedQuestions(projectId, pageId) {
   step('open either of two matching FAQ questions inside one unsaved draft');
   const revision = (await ok('studio_context')).body.revision;
@@ -1129,6 +1170,7 @@ try {
   await ok('studio_act', { projectId, operation: 'undo', input: { revision: edit.body.revision } });
   assert.equal(heroOf(await read()).props.heading, before.props.heading);
 
+  await reviewPin(projectId, before, target.owner);
   step('stack the cards on phones, shown before it is decided');
   // Give the author a pricing page with matching two-column phone and tablet overrides. From here the agent finds its own target over MCP.
   const seeded = await win.evaluate(() => {

@@ -32,6 +32,7 @@ import { renderEdit } from './responsive-report';
 import { selectedNow } from './targets';
 import { localStatus } from './local-assistant';
 import { prepareRevisions, reviseText } from './text-revisions';
+import { notesChanged, notesVersion } from './notes';
 import { copyDrafts, prepareCopy, reviewCopySources } from './copy-drafts';
 import { CopyReviews, reviseDrafts } from './copy-review';
 import { Answers, Declined, NeedsLive, type Question } from './signals';
@@ -752,6 +753,11 @@ export class Gateway {
     };
   }
 
+  private async currentNotes(opening: string, version: string) {
+    const all = await this.studio.request('notes:list', opening);
+    return all && this.studio.opening() === opening && notesVersion(all.notes) === version ? all.notes : undefined;
+  }
+
   private async edit(a: z.infer<typeof SURFACE.studio_edit.schema>, call: AbortController): Promise<Reply> {
     const { signal } = call;
     const ctx = { ...(await this.ctx(signal)), stop: () => call.abort() };
@@ -810,7 +816,14 @@ export class Gateway {
         return refused('The project changed. Check the current wording before preparing revisions.', { changed: false });
       const input = reviseText.schema.safeParse(a.changes[0].input);
       if (!input.success) return refused('The input doesn’t fit revise_site_text: ' + issues(input.error), { changed: false });
-      const plan = prepareRevisions(p.state, input.data);
+      if (p.notesVersion && input.data.notesVersion && p.notesVersion !== input.data.notesVersion)
+        return refused(notesChanged, { changed: false });
+      p.notesVersion ??= input.data.notesVersion;
+      const notes = p.notesVersion ? await this.currentNotes(opening, p.notesVersion) : [];
+      if (!notes) return refused(notesChanged, { changed: false });
+      if (session.revision !== at)
+        return refused('The project changed while reading feedback. Read studio_context again.', { changed: false });
+      const plan = await prepareRevisions(p.state, input.data, notes);
       if (plan.unresolved)
         return {
           body: this.fit({
@@ -839,6 +852,7 @@ export class Gateway {
         const revised = this.copyReviews.revise(base, input.data);
         if (typeof revised === 'string') return refused(revised, { changed: false });
         p = revised.p;
+        p.notesVersion ??= base.notesVersion;
         review = revised.review;
         a = { ...a, changes: revised.changes };
       } else {
@@ -939,6 +953,7 @@ export class Gateway {
       if (beyond) return refused(beyond, { changed: false });
       if (opening !== this.studio.opening()) return refused(MOVED, { changed: false });
       const rendered = a.render ? await renderEdit(p.state, a.render, ctx) : undefined;
+      if (p.notesVersion && !(await this.currentNotes(opening, p.notesVersion))) return refused(notesChanged, { changed: false });
       if (opening !== this.studio.opening() || ((checking || wording) && session.revision !== at))
         return refused('The project changed during the check. Read studio_context again.', { changed: false });
       const report = {
@@ -1059,7 +1074,12 @@ export class Gateway {
         return null;
       },
       stillWanted: () => !signal.aborted && this.studio.opening() === p.opening,
-      refusal: async (live) => refusedNow(p, live, await this.studio.developerMode())
+      refusal: async (live) => {
+        const blocked = refusedNow(p, live, await this.studio.developerMode());
+        if (blocked) return blocked;
+        if (p.notesVersion && !(await this.currentNotes(p.opening, p.notesVersion))) return notesChanged;
+        return null;
+      }
     });
     if (!r.ok)
       return {

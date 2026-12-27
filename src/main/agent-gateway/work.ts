@@ -170,6 +170,8 @@ export class Proposal {
   readonly baseRevision: number;
   version = 1;
   onlyPages?: string[];
+  /** Open feedback has its own lifetime outside the project's revision. */
+  notesVersion?: string;
   /** Documents the approved descriptions and excerpts depend on, across all batches. */
   copySources: readonly CopySource[] = [];
   state: ProjectState;

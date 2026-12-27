@@ -5,6 +5,7 @@ import {
   changesContactLabel,
   contentFields,
   contentRun,
+  contentTarget,
   findContent,
   planReplace,
   itemKeyOf,
@@ -12,8 +13,12 @@ import {
 } from '@shared/find-content';
 import { pageAtAddress } from '@shared/former-pages';
 import { MAX_RESULT_CHARS } from '@agent/result';
-import type { ProjectState } from '@shared/types';
+import { sameRef, type ProjectState } from '@shared/types';
+import type { LiveNote } from '@shared/live/notes';
+import { noteTargetShown } from '@shared/noteHandoff';
 import { contentLocation } from '@agent/content-tools';
+import { selectionTarget } from '@agent/selection';
+import { textAt } from './targets';
 
 export const reviseText = {
   id: 'revise_site_text',
@@ -41,7 +46,7 @@ export const reviseText = {
     'across',
     'pages'
   ],
-  related: ['search_site_content', 'replace_site_text', 'inspect_outline'],
+  related: ['list_notes', 'search_site_content', 'replace_site_text', 'inspect_outline'],
   schema: textRevisions
 } as const;
 
@@ -70,24 +75,78 @@ function address(state: ProjectState, m: ContentMatch) {
   return { pageId, page: state.pages[pageId].route, ...whereInPage };
 }
 
-function resolve(state: ProjectState, fields: ReturnType<typeof contentFields>, item: TextRevision, row: number): Issue | Resolved {
+const noteProblem = {
+  reason: 'note',
+  message: 'Use an open note attached to this page or element. Read list_notes again to check its location.'
+};
+
+async function pinnedTo(state: ProjectState, note: LiveNote): Promise<(m: ContentMatch) => boolean> {
+  const ref = note.target;
+  if (!ref) return () => true;
+  // A section includes its own fields. A note on a part addresses that
+  // exact part and repeated item, never a sibling or a different placement.
+  if (!ref.instancePath.length && !ref.partId && !ref.itemPath?.length && ref.slot === undefined)
+    return (m) => ref.nodeId === m.field.nodeId;
+  const part = selectionTarget(ref);
+  const page = note.pageId && state.pages[note.pageId];
+  const node = page && part ? page.nodes[part.nodeId] : undefined;
+  if (node?.kind === 'instance' && state.components[node.definitionId]?.kind === 'code') {
+    // A code placement has no design tree. Ask the same source-backed
+    // selection reader used for a direct edit instead of guessing prop names.
+    if (!part?.partId || part.nested || ref.slot !== undefined || (ref.itemPath?.length ?? 0) > 1) return () => false;
+    const words = await textAt(state, part);
+    return ({ field }) => {
+      const s = field.source;
+      return (
+        typeof words !== 'string' &&
+        field.nodeId === part.nodeId &&
+        s?.kind === 'prop' &&
+        s.itemId === part.itemId &&
+        Object.hasOwn(words, s.field === undefined ? s.prop : s.prop + '.' + s.field)
+      );
+    };
+  }
+  return (m) => {
+    const field = contentTarget(state, m.field, note.pageId ?? null);
+    return !!field && sameRef(ref, field.selection) && (!ref.partId || ref.partId === field.selection.partId);
+  };
+}
+
+async function resolve(
+  state: ProjectState,
+  fields: ReturnType<typeof contentFields>,
+  item: TextRevision,
+  row: number,
+  notes: readonly LiveNote[]
+): Promise<Issue | Resolved> {
   const { from, to, page, matchId, beside } = item;
   if (!from.trim() || !to.trim() || from.trim() !== from || to.trim() !== to || from === to)
     return { reason: 'wording', message: 'Use two different phrases without surrounding spaces.' };
+  const note = item.noteId ? notes.find((n) => n.id === item.noteId) : undefined;
+  if (
+    item.noteId &&
+    (!note?.pageId ||
+      note.resolved ||
+      !Object.hasOwn(state.pages, note.pageId) ||
+      (note.target && (note.target.owner.kind !== 'page' || note.target.owner.id !== note.pageId || !noteTargetShown(state, note))))
+  )
+    return noteProblem;
   const pageId =
     page === undefined
-      ? undefined
+      ? note?.pageId
       : Object.hasOwn(state.pages, page)
         ? page
         : page.startsWith('/')
           ? pageAtAddress(state, page.endsWith('/') ? page : page + '/')
           : undefined;
   if (page !== undefined && !pageId) return { reason: 'page', message: 'Supply an existing page ID or route.' };
+  if (note && pageId !== note.pageId) return noteProblem;
   const scope = pageId ? fields.filter((f) => f.owner.id === pageId) : fields;
   const options = { matchCase: true, wholeWord: true, limit: 1001 };
   const matches = findContent(state, from, options, scope);
   if (matches.length > 1000) return { reason: 'common', message: 'Use a longer phrase or a page.' };
-  let hits = matches.filter((m) => m.kind === 'text' && (!matchId || matchId === m.id));
+  const atPin = note ? await pinnedTo(state, note) : undefined;
+  let hits = matches.filter((m) => m.kind === 'text' && (!matchId || matchId === m.id) && (!atPin || atPin(m)));
   if (beside !== undefined) {
     const context = findContent(state, beside, options, scope);
     if (context.length > 1000) return { reason: 'common', message: 'Use a more specific list item label.' };
@@ -145,14 +204,14 @@ function resolve(state: ProjectState, fields: ReturnType<typeof contentFields>, 
   return { row, target, to, expected: run.before + to + run.after, change: { operation, input } };
 }
 
-export function prepareRevisions(state: ProjectState, { items }: { items: TextRevision[] }) {
+export async function prepareRevisions(state: ProjectState, { items }: { items: TextRevision[] }, notes: readonly LiveNote[] = []) {
   const fields = contentFields(state).filter((f) => f.owner.kind === 'page' && !f.setting && !f.alt);
   const found: Resolved[] = [];
   const issues = new Map<number, Issue>();
   const seen = new Map<string, number>();
   for (const [i, item] of items.entries()) {
     const row = i + 1;
-    const result = resolve(state, fields, item, row);
+    const result = await resolve(state, fields, item, row, notes);
     if ('reason' in result) {
       issues.set(row, result);
       continue;
@@ -186,6 +245,7 @@ export function prepareRevisions(state: ProjectState, { items }: { items: TextRe
     revisions: found.map(({ row, target, to }) => ({
       row,
       ...address(state, target),
+      ...(items[row - 1].noteId ? { noteId: items[row - 1].noteId } : {}),
       from: items[row - 1].from,
       ...(target.before ? { before: target.before } : {}),
       ...(target.after ? { after: target.after } : {}),
