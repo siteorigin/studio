@@ -192,6 +192,8 @@ A `needs_input` result lists the missing fields by row, starting at 1. Check eac
 }
 ```
 
+When the result includes `unmatched`, those task numbers do not fit a change list. No row has been prepared. Look up each unresolved task separately with `search: true` or `studio_find`. Recheck the goals before retrying the complete list.
+
 If a page repeats a section, `needs_input` can ask for `node` and list up to eight choices in `sections` in page order. Headings can be shortened. Check `read_page` when `moreSections` is present and use `inspect_element` for the complete text. Choose the matching section ID or ask the author. Studio checks supplied current text against the full value even after you choose the ID.
 
 Studio resolves the list item against the whole list and checks the combined edit on one disposable copy. It stops if a target is ambiguous, two rows write the same field or an effect reaches other pages without `reviewShared`. For a different section or item, start a new request. No change list needs a model.

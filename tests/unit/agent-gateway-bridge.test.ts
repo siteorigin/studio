@@ -1058,6 +1058,33 @@ describe('preparing guidance on the open project', () => {
     items: guides.map((g) => ({ task: g.goal, guide: g }))
   });
 
+  it('identifies every unsupported row in a client change list without checking a partial edit', async () => {
+    const { a, r, fetch, context } = await prepare();
+    const before = r.session.state;
+    const { projectId, revision } = context;
+    const tasks = [heading.goal, 'Inspect a phone preview', metadata.goal, 'Check keyboard focus'];
+    const targets = tasks.map(() => ({ page: '/', values: { text: 'Local only' } }));
+    const request = { task: tasks, prepare: { projectId, revision, reuse: true, targets } };
+    const call = async (unmatched: unknown, extra = {}) => {
+      fetch.mockResolvedValueOnce(Response.json({ status: 'unavailable', unmatched, ...extra }));
+      const { body } = await a.call('studio_runbook', request);
+      expect(body).toMatchObject({ status: 'unavailable' });
+      expect(body).not.toHaveProperty('prepared');
+      expect(body).not.toHaveProperty('preview');
+      expect(body).not.toHaveProperty('changes');
+      return body;
+    };
+    expect(await call([2, 4])).toMatchObject({ unmatched: [2, 4], next: expect.stringContaining('search') });
+    for (const malformed of [[], [0], [2.5], [2, 2], [4, 2], [5], ['4'], [{ row: 4 }]])
+      expect(await call(malformed)).not.toHaveProperty('unmatched');
+    const unexpected = await call([3], { guide: heading, message: 'Bad advice' });
+    expect(unexpected).not.toHaveProperty('unmatched');
+    expect(JSON.stringify(unexpected)).not.toContain('Bad advice');
+    for (const [, call] of fetch.mock.calls) expect(JSON.parse(String(call.body))).toEqual({ task: tasks, list: true, local: false });
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.session.state).toBe(before);
+  });
+
   it('checks a client change list on two pages and reviews it in a single undoable proposal', async () => {
     const { r, a, fetch, context } = await prepare();
     const before = structuredClone(r.session.state);

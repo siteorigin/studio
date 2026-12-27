@@ -11,6 +11,17 @@ import type { Reply } from '../agent-gateway/gateway';
 import type { Call } from './mcp-connection';
 
 const short = z.string().trim().min(1).max(500);
+const listReply = z.union([
+  changeList,
+  z.strictObject({
+    status: z.literal('unavailable'),
+    unmatched: z
+      .array(z.number().int().min(1).max(8))
+      .min(1)
+      .max(8)
+      .refine((rows) => rows.every((row, i) => !i || rows[i - 1] < row))
+  })
+]);
 const choices = z.strictObject({
   status: z.literal('choices'),
   choices: z
@@ -147,7 +158,7 @@ export function runbookService(env: NodeJS.ProcessEnv) {
           bytes.set(value, size);
           size += value.byteLength;
         }
-        const schema = search ? choices : targets ? changeList : guide;
+        const schema = search ? choices : targets ? listReply : guide;
         const body = schema.safeParse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, size))));
         if (!body.success || JSON.stringify(body.data).includes(token)) return;
         return body.data;
@@ -171,6 +182,13 @@ export function runbookService(env: NodeJS.ProcessEnv) {
     }
     if (context?.targets && Array.isArray(task)) {
       const found = await fetchGuide(false);
+      if (found?.status === 'unavailable' && found.unmatched.every((row) => row <= task.length))
+        return {
+          body: {
+            ...found,
+            next: 'No edits checked. Revisit the unmatched rows, starting at 1. Use search for one task at a time or studio_find. Retry the complete list only if every goal fits.'
+          }
+        };
       if (found?.status !== 'list' || found.items.length !== task.length || found.items.some((entry, i) => entry.task !== task[i]))
         return unavailable;
       return checkList(task, found, context, local);
