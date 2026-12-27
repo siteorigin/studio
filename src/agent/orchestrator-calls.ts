@@ -98,6 +98,7 @@ import {
   repeatedProjectReads,
   repeatedRejections,
   repeatsProjectReadCycle,
+  revisitedProjectReads,
   repeatsValidationTail,
   repeatedStyleWrites
 } from './read-guard';
@@ -1002,6 +1003,9 @@ export async function runCalls(
   }
   if (!ask && reads && repeatedProjectReads(reads) >= 4) {
     return stopRepeating(attempt, 'four identical project reads', 'repeated project read');
+  }
+  if (!ask && reads && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && revisitedProjectReads(reads)) {
+    return stopRepeating(attempt, 'repeating earlier project reads', 'repeated project read');
   }
   if (!ask && reads && repeatsProjectReadCycle(reads)) {
     return stopRepeating(attempt, 'repeating the same sequence of project checks', 'repeated project read');

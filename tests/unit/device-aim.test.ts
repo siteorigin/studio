@@ -290,6 +290,50 @@ describe('a run that only repeats itself', () => {
     expect(run.message.text).toContain('The links are as they were');
   });
 
+  it.each(['same lookups', 'new lookup', 'author instruction'])(
+    'checks what changed when a local model rearranges reads across replies, %s',
+    async (reason) => {
+      const session = await deviceProject(start());
+      const pageId = session.state.site.homePageId;
+      const roots = session.state.pages[pageId].rootIds;
+      expect(roots.length).toBeGreaterThanOrEqual(3);
+      const batch = (...indices: number[]) => indices.map((i) => ({ name: 'read_page', args: { pageId, nodeId: roots[i] } }));
+      const before = structuredClone(session.state);
+      const run = await deviceRun(
+        session,
+        'Check the existing homepage sections and add a page about workshops.',
+        { scope: 'site' },
+        [
+          batch(0, 1, 2),
+          batch(2, 0, 1),
+          batch(1, 2, 0),
+          batch(1),
+          batch(2, 0),
+          reason === 'new lookup' ? [{ name: 'read_page', args: { pageId } }] : batch(0, 2),
+          { say: 'I have only checked the existing sections.' }
+        ],
+        {
+          onStep: (step, orch, id) => {
+            if (reason === 'author instruction' && step === 5) expect(orch.steer(id, 'Just report what you found so far.').ok).toBe(true);
+          }
+        }
+      );
+      expect(JSON.stringify(run.inputs[4].messages)).toContain('same result twice');
+      if (reason !== 'same lookups') {
+        expect(run.inputs).toHaveLength(7);
+        if (reason === 'author instruction') expect(JSON.stringify(run.inputs[6].messages)).toContain('Just report what you found so far.');
+        expect(session.state).toEqual(before);
+        return;
+      }
+      expect(run.inputs).toHaveLength(6);
+      expect(run.result.status).toBe('failed');
+      expect(run.result.summary).toBe(
+        'The assistant kept checking the same content without making any changes. Try asking for one change to one page at a time.'
+      );
+      expect(session.state).toEqual(before);
+    }
+  );
+
   it('hears what the author says before it is stopped for repeating a read', async () => {
     const session = await deviceProject(start());
     const read = [{ name: 'read_page', args: { pageId: session.state.site.homePageId } }];

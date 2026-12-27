@@ -208,6 +208,36 @@ export function projectReadWindow(
  */
 export const repeatsProjectReadCycle = (items: readonly CanonicalItem[], passes: 2 | 3 = 3) => repeatsBatches(items, false, passes);
 
+/** A device can keep revisiting the same pages while changing the order and
+ * grouping of the reads. Require every lookup in the last few replies to have
+ * been answered identically on as many earlier passes. A turn counts towards
+ * one pass only. Leave single reads and preview checks to their own limits. */
+export function revisitedProjectReads(items: readonly CanonicalItem[], passes: 2 | 3 = 3): boolean {
+  // Each of the recent replies and each earlier pass needs at least a call and its result.
+  if (items.length < 4 * passes) return false;
+  const latest = new Map<string, string>();
+  let missing = new Set<string>();
+  let turns = 0;
+  let completed = 0;
+  for (const reads of recentReads(items)) {
+    for (const { name, args, result } of reads) {
+      if (!projectReads.has(name) || result.isError) return false;
+      const key = name + ':' + canonicalJson(args);
+      const known = latest.get(key);
+      if (known !== undefined && known !== result.content) return false;
+      if (turns < passes) latest.set(key, result.content);
+      else missing.delete(key);
+    }
+    turns++;
+    if (turns < passes || missing.size) continue;
+    if (latest.size < 2) return false;
+    if (turns > passes) completed++;
+    if (completed === passes) return true;
+    missing = new Set(latest.keys());
+  }
+  return false;
+}
+
 /** Count consecutive single reads of the same project data or the same invalid arguments.
  * Only a deterministic rejection at the same revision counts. Never stop on a transient error. */
 export function repeatedProjectReads(items: readonly CanonicalItem[]): number {

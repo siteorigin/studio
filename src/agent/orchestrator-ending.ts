@@ -784,9 +784,14 @@ export async function stopAtLimit(attempt: RunAttempt, what: string, error: stri
     // A History step the run took is a change, which the card names (see revertAndFinish).
     let summary = `Stopped after ${what} without making any changes.`;
     if (attempt.stepped || attempt.restored) summary = `Stopped after ${what}.`;
-    else if (attempt.ad.onDevice && error === 'repeated project read')
-      summary = `The assistant kept checking the same content without making any changes. ${manualRoute(attempt.ctx) ?? 'Select the text or item in Layers and ask for one change.'}`;
-    else if (error === 'invalid clarification')
+    else if (attempt.ad.onDevice && error === 'repeated project read') {
+      const next =
+        manualRoute(attempt.ctx) ??
+        (attempt.authority.kind === 'site' && !attempt.ctx?.selection && !attempt.ctx?.component && !attempt.componentTask
+          ? 'Try asking for one change to one page at a time.'
+          : 'Select the text or item in Layers and ask for one change.');
+      summary = `The assistant kept checking the same content without making any changes. ${next}`;
+    } else if (error === 'invalid clarification')
       summary =
         'The assistant couldn’t ask for clarification. Nothing changed. Select the item you want to edit and describe one change at a time.';
     await revertAndFinish(attempt, 'failed', summary, error);

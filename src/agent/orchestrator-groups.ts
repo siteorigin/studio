@@ -8,7 +8,7 @@ import { itemPositionHint, listRewrite, namedList, quotedItem } from './local-it
 import { copyOnly, requestedCopy, requestedOpening, starterRewrite } from './paragraph';
 import { quotedPassages, quotedReplacement } from './quoted-text';
 import { buttonRequest, phoneStackRequest } from './selection';
-import { projectReadWindow, repeatedProjectReads, repeatsProjectReadCycle } from './read-guard';
+import { projectReadWindow, repeatedProjectReads, repeatsProjectReadCycle, revisitedProjectReads } from './read-guard';
 import {
   headingEdit,
   latestSectionRead,
@@ -857,7 +857,12 @@ export function runTools(attempt: RunAttempt): RunTools {
     attempt.recentReadResults.size >= 2
   ) {
     const reads = projectReadWindow(attempt.items, new Map(attempt.recentReadResults), attempt.recentReadResults.size);
-    if (repeatedProjectReads(reads) >= 2 || repeatsProjectReadCycle(reads, 2)) actual.repeatedRead = true;
+    if (
+      repeatedProjectReads(reads) >= 2 ||
+      repeatsProjectReadCycle(reads, 2) ||
+      (attempt.ad.onDevice && !attempt.teacher && revisitedProjectReads(reads, 2))
+    )
+      actual.repeatedRead = true;
   }
   if (
     attempt.toolCaps.pageEvidence &&

@@ -4,6 +4,7 @@ import {
   projectReadWindow,
   rejectedLookups,
   repeatsProjectReadCycle,
+  revisitedProjectReads,
   repeatedChecks,
   repeatedProjectReads,
   repeatsValidationTail
@@ -115,6 +116,47 @@ describe('Project read guard', () => {
       expect(repeatsProjectReadCycle(recent)).toBe(offset + size === 3 * count);
       for (const item of history) if (item.kind === 'tool_result') item.content = 'shortened';
     }
+  });
+
+  it('requires complete earlier passes over every repeated read even if later batches differ', () => {
+    const batch = (ids: string, revision = 3, value = 'current', name = 'read_page'): CanonicalItem[] => {
+      const toolCalls = [...ids].map((nodeId, i) => ({
+        name,
+        id: String(i),
+        arguments: JSON.stringify(i % 2 ? { nodeId, offset: 0 } : { offset: 0, nodeId })
+      }));
+      return [
+        { kind: 'assistant', text: '', toolCalls },
+        ...toolCalls.map(({ id }): CanonicalItem => ({
+          kind: 'tool_result',
+          name,
+          callId: id,
+          content: JSON.stringify({ ok: true, revision, value })
+        }))
+      ];
+    };
+    const prior = [...batch('abc'), ...batch('bc'), ...batch('a'), ...batch('cab')];
+    const later = [...batch('b'), ...batch('ac')];
+    const all = [...prior, ...later, ...batch('cb')];
+    expect(repeatsProjectReadCycle(all)).toBe(false);
+    expect(revisitedProjectReads(all)).toBe(true);
+    expect(revisitedProjectReads([...prior, ...later], 2)).toBe(true);
+    expect(revisitedProjectReads([...prior, ...later])).toBe(false);
+    expect(revisitedProjectReads([...batch('abcabcabc'), ...later, ...batch('cb')])).toBe(false);
+    for (const changed of [
+      batch('abd'),
+      batch('ca', 4),
+      batch('cb', 3, 'changed'),
+      batch('cb', 3, 'inspect_component'),
+      batch('cb', 3, 'edit_section'),
+      batch('cb').slice(0, -1),
+      batch('cb').map((r) =>
+        r.kind === 'tool_result' ? { ...r, isError: true, content: '{"ok":false,"revision":3,"error":{"code":"INVALID_ARGUMENT"}}' } : r
+      )
+    ])
+      expect(revisitedProjectReads([...prior, ...later, ...changed])).toBe(false);
+    expect(revisitedProjectReads([...prior, { kind: 'user', text: 'Try again' }, ...later, ...batch('cb')])).toBe(false);
+    expect(revisitedProjectReads([...batch('abc'), ...batch('bac', 3, 'older'), ...batch('bca'), ...later, ...batch('cb')])).toBe(false);
   });
 
   it('keeps the same text budget for a long edit with large receipts', () => {
