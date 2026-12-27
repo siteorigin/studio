@@ -87,7 +87,17 @@ function newItem(list: ListProp, field: string, title: string, description?: str
   return item;
 }
 
-export function listTitleEdit(state: ProjectState, authority: Authority, request: string) {
+/** A topic is not business copy. During review the author can add the
+ * exact line to the same batch instead of accepting a title alone. */
+export function listDescription(answer: string) {
+  const text = answer.trim();
+  if (text.length > 162 || text !== maskCode(text)) return;
+  const [line, other] = fieldQuotes(text);
+  if (!line || other || line.start || line.end !== text.length || !plain(line.value) || line.value !== text.slice(1, -1)) return;
+  return line.value;
+}
+
+export function listTitleEdit(state: ProjectState, authority: Authority, request: string, description?: string) {
   if (authority.kind !== 'selection' || authority.part || authority.others?.length || authority.owner.kind !== 'page') return;
   const parsed = instruction(request);
   if (!parsed) return;
@@ -127,6 +137,7 @@ export function listTitleEdit(state: ProjectState, authority: Authority, request
   const details: string[] = [];
   const same = (other: unknown, value: string) => typeof other === 'string' && other.trim().toLowerCase() === value.toLowerCase();
   let duplicate = false;
+  let offerDescription = false;
   if (previous !== title) {
     operations.push({ type: 'instance.setProp', ...base, itemId: row.id, value: { [field]: title } });
     details.push('Item ' + (index + 1) + ' changes from “' + previous + '” to “' + title + '”.');
@@ -140,8 +151,9 @@ export function listTitleEdit(state: ProjectState, authority: Authority, request
     if (visible.length !== rows.length || isMenuSection(def))
       return { notice: 'This list groups or hides some items. Select where the new item belongs first.' };
     if (list.max !== undefined && rows.length >= list.max) return { notice: 'This list is full.' };
-    const item = newItem(list, field, insert.title, insert.description);
+    const item = newItem(list, field, insert.title, insert.description ?? description);
     if (!item) return;
+    offerDescription = insert.suggest && Object.hasOwn(item, 'description') && !item.description;
     operations.push({ type: 'instance.listInsert', ...base, index: at, item });
     details.push(
       'Item ' +
@@ -155,5 +167,5 @@ export function listTitleEdit(state: ProjectState, authority: Authority, request
   }
   if (!operations.length) return { notice: 'That item already has this title.' };
   if (duplicate) details.push('Two items will have the same title.');
-  return { operations, details: details.join(' '), confirm: duplicate || !!insert?.suggest };
+  return { operations, details: details.join(' '), confirm: duplicate || !!insert?.suggest, offerDescription };
 }

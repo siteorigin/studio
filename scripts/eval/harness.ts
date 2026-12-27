@@ -46,10 +46,8 @@ export type ScriptTurn = (req: CanonicalModelRequest) => ModelEvent[];
 export type ReplayProfile = 'frontier' | TeacherTarget;
 
 /** Only scripted device replays can confirm these exact changes to the starter. */
-export interface ScriptedReview {
-  kind: 'link' | 'remove';
-  detail: string;
-}
+export type ScriptedReview =
+  { kind: 'link' | 'remove'; detail: string } | { kind: 'list-description'; detail: string; description: string };
 
 export interface EvalCase {
   /** Stable forever: reports are compared by this ID. Change `version` when the prompt or grading changes. */
@@ -323,12 +321,18 @@ export interface RunOptions {
 
 const errorsOf = (list: Array<{ severity: string; message: string }>) => list.filter((d) => d.severity === 'error').map((d) => d.message);
 
-/** A generic text answer declines the editor's review. Recognise only these two dialogs,
+/** A generic text answer declines the editor's review. Recognise only these dialogs,
  * in order, with the same full change list that the scripted author agreed to. */
 export function answerReview(q: ChatQuestion, expected?: ScriptedReview): string | undefined {
   if (!q.own || q.widen || q.formRouting || q.proposedCopy || !q.detail || q.choices.length !== 2) return;
   const [keep, allow] = q.choices;
   const approved = (kind: ScriptedReview['kind']) => (expected?.kind === kind && expected.detail === q.detail ? allow : keep);
+  if (
+    q.text === 'To include a description, reply with its exact words in quotes. Choose Apply changes for the title alone.' &&
+    keep === 'Keep the original' &&
+    allow === 'Apply changes'
+  )
+    return expected?.kind === 'list-description' && expected.detail === q.detail ? '“' + expected.description + '”' : keep;
   if (q.text === 'Change where this link goes?' && keep === 'Keep the link' && allow === 'Change the link') return approved('link');
   if (q.text === 'Remove this content from the site?' && keep === 'Keep the content' && allow === 'Remove content')
     return approved('remove');

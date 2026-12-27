@@ -48,6 +48,50 @@ describe('an exact list edit with the whole section selected', () => {
     expect(session.state).toEqual(before);
   });
 
+  it.each([
+    '“We check the bike and adjust the gears after your first ride.”',
+    '"We check the bike and adjust the gears after your first ride."'
+  ])('can include the author’s description in the same reviewed change, %s', async (answer) => {
+    const session = await deviceProject(start());
+    const before = structuredClone(session.state);
+    const { rows, context } = cards(before);
+    const run = await deviceRun(session, 'Rename the first card to “Repairs” and add a fourth card about aftercare.', context, wrong, {
+      answer: () => answer
+    });
+    expect(run.inputs).toHaveLength(0);
+    expect(run.questions).toHaveLength(1);
+    expect(run.questions[0].text).toContain('in quotes');
+    expect(run.result).toMatchObject({ status: 'completed', canUndo: true });
+    const saved = cards(session.state).rows;
+    expect(saved.slice(0, 3)).toEqual([{ ...rows[0], title: 'Repairs' }, rows[1], rows[2]]);
+    expect(saved[3]).toMatchObject({ title: 'Aftercare', description: answer.slice(1, -1) });
+    expect(run.result.summary).toContain(answer.slice(1, -1));
+    expect(run.result.summary).not.toContain('no description');
+    expect((await run.undo()).ok).toBe(true);
+    expect(session.state).toEqual(before);
+  });
+
+  it.each([
+    'Use your best judgement.',
+    '“Use this” and add another card',
+    '“<p>Staged</p>”',
+    '“Yes” “No”',
+    '“ ”',
+    '“' + 'z'.repeat(161) + '”'
+  ])('keeps the whole list on an ambiguous description, %s', async (answer) => {
+    const session = await deviceProject(start());
+    const before = structuredClone(session.state);
+    const run = await deviceRun(
+      session,
+      'Rename the first card to “Repairs” and add a fourth card about aftercare.',
+      cards(before).context,
+      wrong,
+      { answer: () => answer }
+    );
+    expect(run.result.status).toBe('no-changes');
+    expect(session.state).toEqual(before);
+  });
+
   it.each([false, true])('shows a proposed title and a duplicate before either change, accept %s', async (accept) => {
     const session = await deviceProject(start());
     const before = structuredClone(session.state);

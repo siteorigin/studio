@@ -28,7 +28,7 @@ import { READ_ONLY_REFUSAL, batchChecks } from './orchestrator-prompts';
 import { approveRouting, askUser } from './orchestrator-questions';
 import { componentLineChoices, misplacedComponentText } from './local-component-text';
 import { groupedChoices } from './item-choice';
-import { listTitleEdit } from './local-list-edit';
+import { listDescription, listTitleEdit } from './local-list-edit';
 import { NO_SPAN } from './orchestrator-shared';
 
 /** The author asked for a picture to be decorative, in their request or an answer to the run's question. */
@@ -235,7 +235,9 @@ export async function chooseListText(attempt: RunAttempt) {
   if (plan.confirm) {
     const answer = await askUser(
       attempt,
-      'Apply these changes to the list?',
+      plan.offerDescription
+        ? 'To include a description, reply with its exact words in quotes. Choose Apply changes for the title alone.'
+        : 'Apply these changes to the list?',
       ['Keep the original', 'Apply changes'],
       false,
       undefined,
@@ -246,7 +248,12 @@ export async function chooseListText(attempt: RunAttempt) {
     if (attempt.signal.aborted || attempt.keepAsked) throw new Error('Canceled');
     if (revision !== session.revision || turnSteers(msg).length)
       return unchanged('The request or list changed. Check the items again. Nothing changed.');
-    if (answer !== 'Apply changes') return unchanged('The list is unchanged.');
+    if (answer !== 'Apply changes') {
+      const line = plan.offerDescription && listDescription(answer);
+      const filled = line ? listTitleEdit(session.state, attempt.authority, userMsg.text, line) : undefined;
+      if (!filled?.operations) return unchanged('The list is unchanged.');
+      return applyChosenText(attempt, filled.operations, revision, 'Edit list', filled.details);
+    }
   }
   return applyChosenText(attempt, plan.operations, revision, 'Edit list', plan.details);
 }

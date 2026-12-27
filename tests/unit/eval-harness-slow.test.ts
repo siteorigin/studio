@@ -72,6 +72,18 @@ describe('agent benchmark', () => {
     expect(trace.reviews?.map((r) => r.answer)).toEqual(choices);
   });
 
+  it('keeps the author’s proposed aftercare description in the compact list replay', async () => {
+    const { options } = scriptedRun('local-2b');
+    const example = byId('edit-list-items');
+    const { result, trace } = await runCase(example, options);
+    expect(result).toMatchObject({ pass: true, scopeViolations: 0, invalidOps: 0, validateClean: true, compileClean: true });
+    expect(trace.reviews).toEqual([{ question: expect.stringContaining('in quotes'), answer: '“We check in after handover.”' }]);
+    expect(result.checks).toContainEqual(expect.objectContaining({ id: 'aftercare-description', pass: true }));
+    const mismatch = await runCase({ ...example, scriptedReviews: [] }, options);
+    expect(mismatch.result.pass).toBe(false);
+    expect(mismatch.result.status).toBe('no-changes');
+  });
+
   it('replays a phone repair as the single batch the editor actually measured', async () => {
     const { options } = scriptedRun('local-2b');
     const { result, trace } = await runCase(byId('repair-component-on-phones'), options);
@@ -560,7 +572,8 @@ describe('agent benchmark', () => {
     };
 
     it('adds eight component cases in a new suite, played by both a cloud and a constrained local model', () => {
-      expect(SUITE_VERSION).toBe(4);
+      expect(SUITE_VERSION).toBe(5);
+      expect(byId('edit-list-items').version).toBe(2);
       const cases = COMPONENT_CASES.map(byId);
       expect(cases.map((c) => `${c?.id}@${c?.version}:${c?.category}`)).toEqual(COMPONENT_CASES.map((id) => `${id}@1:component`));
       expect(cases.map((c) => c.scriptedProfile)).toEqual([

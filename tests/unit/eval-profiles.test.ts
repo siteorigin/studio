@@ -49,6 +49,22 @@ describe('offline profile evaluation', () => {
     expect(answerReview({ ...q, text: 'Change this form?' }, review)).toBeUndefined();
   });
 
+  it('supplies the list description only for a matching title, position and choice set', () => {
+    const review = EVAL_CASES.find((c) => c.id === 'edit-list-items')!.scriptedReviews![0];
+    const q = {
+      own: true as const,
+      text: 'To include a description, reply with its exact words in quotes. Choose Apply changes for the title alone.',
+      detail: review.detail,
+      choices: ['Keep the original', 'Apply changes']
+    };
+    expect(answerReview(q, review)).toEqual('“We check in after handover.”');
+    expect(answerReview(q)).toBe('Keep the original');
+    expect(answerReview({ ...q, detail: q.detail.replace('Item 4', 'Item 3') }, review)).toBe('Keep the original');
+    expect(answerReview({ ...q, detail: q.detail + ' A new price.' }, review)).toBe('Keep the original');
+    expect(answerReview({ ...q, choices: q.choices.toReversed() }, review)).toBeUndefined();
+    expect(answerReview({ ...q, own: undefined }, review)).toBeUndefined();
+  });
+
   it.each(TEACHER_TARGETS)('replays %s with the same model ID and capabilities as the teacher target', (profile) => {
     const { options, capabilities } = scriptedRun(profile);
     expect(options.provider).toBe(profile === 'siteorigin' ? 'siteorigin' : 'local');

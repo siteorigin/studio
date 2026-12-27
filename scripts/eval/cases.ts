@@ -19,7 +19,7 @@ import { measureComponent } from './component-diagnostics';
 import type { Check, EvalCase, ReplayProfile, ScriptTurn } from './harness';
 
 /** Bump when cases are added, removed or re-graded. */
-export const SUITE_VERSION = 4;
+export const SUITE_VERSION = 5;
 
 let nextCall = 0;
 const call = (name: string, args: unknown): ModelEvent => ({
@@ -1058,7 +1058,14 @@ export const EVAL_CASES: EvalCase[] = [
   },
   {
     id: 'edit-list-items',
-    version: 1,
+    version: 2,
+    scriptedReviews: [
+      {
+        kind: 'list-description',
+        detail: 'Item 1 changes from “Planning & layout” to “Space planning”. Item 4 is “Aftercare” with no description.',
+        description: 'We check in after handover.'
+      }
+    ],
     category: 'copy',
     prompt: 'Rename the first card to "Space planning" and add a fourth card about aftercare.',
     selection: selectRoot(2, 'Features'),
@@ -1072,6 +1079,10 @@ export const EVAL_CASES: EvalCase[] = [
         check(
           'aftercare',
           items.some((i) => /aftercare/i.test(`${i.title} ${String(i.description)}`))
+        ),
+        check(
+          'aftercare-description',
+          typeof items[3]?.description === 'string' && !!items[3].description.trim() && items[3].description !== items[3].title
         ),
         check('others-kept', same(items[1], was[1]) && same(items[2], was[2])),
         check('other-sections-untouched', otherSectionsUntouched(before, after, 2))
