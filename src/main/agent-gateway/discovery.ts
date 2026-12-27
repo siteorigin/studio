@@ -116,6 +116,12 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   [/\b(?:main|primary) color\b/g, ' brand palette '],
   [/\bcall (?:the |this )?page\b|\bpage (?:itself )?should be titled\b/g, ' rename page '],
   [/\brestore point\b/g, ' checkpoint '],
+  [/\bhand[- ]?(?:off|over)\b/g, ' handoff '],
+  // "Give me the source of a component" is a read. "Give a developer
+  // the source project" calls for a handoff, even with no mention of export.
+  [/^(?:give (?:me|us)|share|show) (?:an? |the |this )?(?=(?:source|code)\b.{0,48}\b(?:component|widget)\b)/g, ' read '],
+  [/\b(?:send|share) (?:an? |the |our |this )?(?=(?:source|project|editable)\b)/g, ' handoff '],
+  [/\bgive (?:an? |the |our |my )?(?:client|colleague|developer|designer|team)\b(?=.{0,40}\b(?:source|project|editable)\b)/g, ' handoff '],
   [/^how (?:do|can|would) (?:i|we)\b/g, ' documentation '],
   [/\bgo live\b|\bput (?:it |the site )?live\b|\bput (?:it )?online\b/g, ' publish '],
   [/\b(?:alt|alternative) text\b/g, ' image alt wording '],

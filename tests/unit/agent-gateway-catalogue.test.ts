@@ -147,6 +147,35 @@ describe('finding an operation', () => {
   const top = (query: string, n = 3) => discovery.search(query, { limit: n }).map((f) => f.id);
 
   it.each([
+    ['give a colleague the source project', 'export_project'],
+    ['share the editable site with my team', 'export_project'],
+    ['hand off as SvelteKit source', 'export_project'],
+    ['give a developer the source', 'export_project'],
+    ['hand over the Studio project for editing', 'export_project'],
+    ['give me the source code of this component', 'read_source'],
+    ['give us the code for the selected component', 'read_source'],
+    ['share the source of the custom component', 'read_source'],
+    ['download the project code', 'export_project'],
+    ['zip up the static files', 'export_website'],
+    ['download the HTML website', 'export_website'],
+    ['export HTML to send a client', 'export_website'],
+    ['export the website for my team', 'export_website'],
+    ['send the statically rendered site to the client', 'export_website'],
+    ['save a round of screenshots for client approval', 'capture_review_edition'],
+    ['hand off the selection to the assistant', 'show_in_editor'],
+    ['find a selector in the code', 'read_source'],
+    ['find the exact CSS in a custom component', 'read_source'],
+    ['fix the component code', 'apply_source_patch'],
+    ['patch the Svelte file', 'apply_source_patch']
+  ])('distinguishes handoff, static export and code work for “%s”', (query, id) => {
+    expect(top(query, 1)).toEqual([id]);
+  });
+
+  it('does not treat a question about Developer mode as a request to export the project', () => {
+    expect(top('developer mode')).not.toContain('export_project');
+  });
+
+  it.each([
     ['rename the website to “Bell Street Auctions”', 'update_site_brand'],
     ['change the shared business email and its mail links', 'update_site_brand'],
     ['give visitors a switch between light and dark', 'update_site_brand'],

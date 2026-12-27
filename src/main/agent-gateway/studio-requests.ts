@@ -1092,7 +1092,7 @@ export const REQUESTS: RequestEntry[] = [
     effect: 'act',
     area: 'publish',
     channels: ['project:exportStatic'],
-    keywords: 'build download static files zip html launch',
+    keywords: 'build download static rendered files zip html launch send client',
     related: ['check_launch', 'publish_website'],
     schema: z
       .object({
@@ -1105,11 +1105,11 @@ export const REQUESTS: RequestEntry[] = [
   request({
     id: 'export_project',
     title: 'Export the editable project',
-    summary: 'Save the project itself, to open in Studio elsewhere or work on as SvelteKit code, to a new folder or ZIP file.',
+    summary: 'Save the editable source to a new folder or ZIP. A colleague can open the project in Studio or work on the SvelteKit code.',
     effect: 'act',
     area: 'publish',
     channels: ['project:exportSource'],
-    keywords: 'source code backup handover client send zip',
+    keywords: 'source code sveltekit backup handoff client editable send zip',
     schema: z
       .object({
         path: path.describe('Where to make it: a path with nothing there yet.'),
