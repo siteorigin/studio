@@ -20,6 +20,7 @@ import type { Diagnostic } from '@pipeline/validate';
 import type { PaletteScheme } from '@shared/color-scheme';
 import type { PerformanceStatus } from '@shared/performance';
 import type { MacroMemory } from './macros';
+import type { ToolConfirmation } from './tool-confirmation';
 import type { EndpointToolHost } from './endpoint-tools';
 import type { ShopifyToolHost } from './shopify-tools';
 import type { SourceToolHost } from './source-tools';
@@ -133,7 +134,7 @@ export interface ToolHost extends DescribeToolHost, VariationToolHost, CodeWrite
    * answer: the choice they picked, or what they typed. `detail` (what an endpoint save or test would write or send) is
    * shown whole beneath it. Their held edits are not saved while it waits. Without it an endpoint tool asks with `ask`.
    */
-  confirm?(question: string, choices: string[], detail?: string): Promise<string>;
+  confirm?(question: string, choices: string[], detail: string | undefined, facts: ToolConfirmation): Promise<string>;
   /** On-device edits review the actual replacement plan before applying it. */
   reviewReplacement?(detail: string): Promise<boolean>;
   /** The project as this run started (#2838): where a library file it deletes was used before the run changed anything. */

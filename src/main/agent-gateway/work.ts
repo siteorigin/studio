@@ -7,6 +7,7 @@
  * where a form sends) is made on the project itself as an assistant's run is: held, and either kept whole or put back.
  */
 import { randomUUID } from 'node:crypto';
+import { confirmTool } from './tool-question';
 import { siteQuestion } from './site-question';
 import { formRoutingReview, type FormRoutingGrant } from '@engine/form-routing';
 import { contentModeOn } from '@shared/content-mode';
@@ -271,7 +272,7 @@ function sharedHost(ctx: CallContext, session: ProjectSession, draft?: ProjectSt
       briefWrite: () => ({ actions: BRIEF_ACTIONS }),
       taskWrite: () => ({ actions: TASK_ACTIONS, queueAdds: true }),
       ask: (question, choices) => answers.ask(question, choices),
-      confirm: (question, choices, detail) => answers.ask(question, choices, detail),
+      confirm: (question, choices, detail, facts) => confirmTool(answers, question, choices, detail, facts),
       ...(run.fileDiagnostics ? { fileDiagnostics: () => run.fileDiagnostics!() } : {}),
       ...(run.keptSampleContacts ? { keptSampleContacts: () => run.keptSampleContacts!() } : {}),
       performance: () => run.performance?.() ?? null,

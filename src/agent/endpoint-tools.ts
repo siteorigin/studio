@@ -24,6 +24,7 @@ import {
 import { envNameProblem, type EndpointEnvironment } from '@shared/endpoint-env';
 import { runsOnNode } from '@shared/deploy-target';
 import type { EndpointReads } from '@shared/endpoint-reads';
+import type { ToolConfirmation } from './tool-confirmation';
 import type { ToolHost, ToolOutcome } from './tools';
 import { toolError } from './result';
 
@@ -316,12 +317,17 @@ const CONTENT_TYPE_NAMES = {
 } as const;
 
 /** The app's question before an endpoint is saved: what it is, where it sends requests, what it reads. */
-export function saveQuestion(path: string, route: string, before: string | null, after: string, { names, unnamed }: EndpointReads): string {
+export function saveQuestion(path: string, route: string, before: string | null, after: string, reads: EndpointReads): string {
+  return saveReview(path, route, before, after, reads).question;
+}
+
+function saveReview(path: string, route: string, before: string | null, after: string, { names, unnamed }: EndpointReads) {
+  const delta = before === null ? null : lineChange(before, after);
   const change =
     before === null
       ? `new endpoint ${path} (${route}, ${lines(after)} lines)`
       : (() => {
-          const { added, removed } = lineChange(before, after);
+          const { added, removed } = delta!;
           return `change to ${path} (${route}: ${added} line${added === 1 ? '' : 's'} in, ${removed} out)`;
         })();
   const had = new Set(before === null ? [] : endpointOrigins(before));
@@ -330,12 +336,13 @@ export function saveQuestion(path: string, route: string, before: string | null,
   const sends = origins.length
     ? `It names ${origins.map((o) => (fresh.includes(o) ? `${o} (new)` : o)).join(', ')}.`
     : 'It names no outside address.';
-  const elsewhere = fetchesElsewhere(after)
-    ? ' It also calls fetch with an address this file does not spell out (one from a variable, say).'
-    : '';
+  const dynamic = fetchesElsewhere(after);
+  const elsewhere = dynamic ? ' It also calls fetch with an address this file does not spell out (one from a variable, say).' : '';
   const reads = names.length ? ` It reads ${names.join(', ')} from this computer's variables.` : '';
   const others = unnamed ? ` It may ${names.length ? 'also ' : ''}read variables on this computer that its code does not name.` : '';
-  return `Save the AI's ${change}? ${sends}${elsewhere}${reads}${others} Endpoint code runs on this computer, with its variable values, whenever a request reaches it: read the code below before you allow it.`;
+  const question = `Save the AI's ${change}? ${sends}${elsewhere}${reads}${others} Endpoint code runs on this computer, with its variable values, whenever a request reaches it: read the code below before you allow it.`;
+  const facts: ToolConfirmation = { kind: 'saveEndpoint', path, route, change: delta, origins, fresh, elsewhere: dynamic, names, unnamed };
+  return { question, facts };
 }
 
 /** The app's question before an endpoint is deleted: its route and its file, and what deleting it does. */
@@ -427,12 +434,12 @@ export async function runReadEndpoint(a: z.infer<typeof READ_ENDPOINT_ARGS>, hos
 }
 
 /** The app's own question, with what it would do shown beneath it (ToolHost.confirm). */
-const confirm = (host: ToolHost, question: string, choices: string[], detail: string) =>
-  host.confirm ? host.confirm(question, choices, detail) : host.ask(question, choices);
+const confirm = (host: ToolHost, question: string, choices: string[], detail: string, facts: ToolConfirmation) =>
+  host.confirm ? host.confirm(question, choices, detail, facts) : host.ask(question, choices);
 
 /** Ask the author to allow a save, as the app words it, with the code shown. Null when allowed; otherwise the outcome that says not. */
-async function allowSave(host: ToolHost, question: string, detail: string): Promise<ToolOutcome | null> {
-  const answer = await confirm(host, question, [ALLOW_SAVE, KEEP], detail);
+async function allowSave(host: ToolHost, { question, facts }: ReturnType<typeof saveReview>, detail: string): Promise<ToolOutcome | null> {
+  const answer = await confirm(host, question, [ALLOW_SAVE, KEEP], detail, facts);
   if (host.signal?.aborted) return toolError('CANCELLED', 'Canceled', { recoverable: false });
   return allows(answer, ALLOW_SAVE)
     ? null
@@ -489,7 +496,7 @@ export async function runCreateEndpoint(a: z.infer<typeof CREATE_ENDPOINT_ARGS>,
   if ('refused' in fit) return fit.refused;
   const detail = saveDetail(null, text);
   if (detail.length > MAX_REVIEW_CHARS) return TOO_LARGE('This endpoint');
-  const refused = await allowSave(host, saveQuestion(path, route, null, text, fit.reads), detail);
+  const refused = await allowSave(host, saveReview(path, route, null, text, fit.reads), detail);
   if (refused) return refused;
   const r = await ep.create(route, a.language, text);
   if (!r.ok) return toolError(r.conflict ? 'CONFLICT' : 'INVALID_ARGUMENT', r.message);
@@ -522,7 +529,7 @@ export async function runUpdateEndpoint(a: z.infer<typeof UPDATE_ENDPOINT_ARGS>,
   const detail = saveDetail(r.text, next);
   if (detail.length > MAX_REVIEW_CHARS) return TOO_LARGE('This change');
   const route = (await ep.list().then((l) => (l.ok ? l.endpoints.find((e) => e.file === a.file)?.route : undefined))) ?? a.file;
-  const refused = await allowSave(host, saveQuestion(a.file, route, r.text, next, fit.reads), detail);
+  const refused = await allowSave(host, saveReview(a.file, route, r.text, next, fit.reads), detail);
   if (refused) return refused;
   const saved = await ep.save(a.file, next, a.expectedHash);
   if (!saved.ok) return toolError(saved.conflict ? 'STALE_REVISION' : 'INVALID_ARGUMENT', saved.message);
@@ -543,7 +550,11 @@ export async function runDeleteEndpoint(a: z.infer<typeof DELETE_ENDPOINT_ARGS>,
       'INVALID_ARGUMENT',
       listed.ok ? `${a.file} is not one of the site's endpoints: name it as list_endpoints gives it.` : listed.message
     );
-  const answer = await confirm(host, deleteQuestion(a.file, route), [ALLOW_DELETE, KEEP_ENDPOINT], deleteDetail(a.file, r.text));
+  const answer = await confirm(host, deleteQuestion(a.file, route), [ALLOW_DELETE, KEEP_ENDPOINT], deleteDetail(a.file, r.text), {
+    kind: 'deleteEndpoint',
+    path: a.file,
+    route
+  });
   if (host.signal?.aborted) return toolError('CANCELLED', 'Canceled', { recoverable: false });
   if (!allows(answer, ALLOW_DELETE))
     return toolError('SCOPE_MISMATCH', 'The author kept the endpoint: nothing was deleted. Do not delete it again unless they ask.', {
@@ -611,7 +622,11 @@ export async function runTestEndpoint(a: z.infer<typeof TEST_ENDPOINT_ARGS>, hos
   };
   const detail = testDetail(req);
   if (detail.length > MAX_REVIEW_CHARS) return TOO_LARGE('This test request');
-  const answer = await confirm(host, testQuestion(req), [ALLOW_TEST, SKIP_TEST], detail);
+  const answer = await confirm(host, testQuestion(req), [ALLOW_TEST, SKIP_TEST], detail, {
+    kind: 'testEndpoint',
+    method: req.method,
+    path: req.path
+  });
   if (host.signal?.aborted) return toolError('CANCELLED', 'Canceled', { recoverable: false });
   if (!allows(answer, ALLOW_TEST))
     return toolError('SCOPE_MISMATCH', 'The author did not send this test request. Do not send it again unless they ask.', {

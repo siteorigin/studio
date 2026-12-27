@@ -748,6 +748,11 @@ async function workspaceRoundTrip(projectId, snapshot) {
   await developerMode(false);
 }
 
+const changeLanguage = async (language, tag = language) => {
+  await win.evaluate((language) => window.builder.app.setSettings({ language }), language);
+  await eventually(async () => assert.equal(await win.evaluate(() => document.documentElement.lang), tag));
+};
+
 async function componentRoundTrip(projectId, pageId, snapshot) {
   const act = async (operation, input) => (await ok('studio_act', { projectId, operation, input })).body;
   const edit = async (operation, input) =>
@@ -1048,6 +1053,20 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
   });
   assert.equal(madeEndpoint.status, 'applied');
   assert.ok((await endpoints()).some((row) => row.route === route));
+  const originalLanguage = await win.evaluate(async () => (await window.builder.app.getSettings()).language);
+  await changeLanguage('zh-TW');
+  const probe = { projectId, operation: 'test_endpoint', input: { method: 'POST', path: route, body: '{"tone":"blue"}' } };
+  await answerChoosers(app, [{ dialog: 'message', button: '不傳送' }]);
+  const refused = await call('studio_act', probe);
+  assert.ok(refused.isError, JSON.stringify(refused.body));
+  const question = (await choosersShown(app)).at(-1);
+  assert.ok(question.message.includes('POST ' + route));
+  assert.ok(question.detail.includes('實際服務'));
+  assert.ok(question.detail.includes(probe.input.body));
+  assert.deepEqual(question.buttons, ['傳送', '不傳送', '取消']);
+  await answerChoosers(app, [{ dialog: 'message', button: '傳送' }]);
+  assert.equal((await ok('studio_act', probe)).body.httpStatus, 201);
+  await changeLanguage(originalLanguage, 'en');
   await answerChoosers(app, [{ dialog: 'message', button: 'Send it' }]);
   const test = await act('test_endpoint', {
     method: 'POST',
@@ -1131,10 +1150,6 @@ try {
     await win.screenshot({ path: join(SHOTS, 'settings.png'), clip: { ...box, height: config.y - box.y - 2 } });
   }
   const editorLanguage = await win.evaluate(async () => (await window.builder.app.getSettings()).language);
-  const changeLanguage = async (language, tag = language) => {
-    await win.evaluate((language) => window.builder.app.setSettings({ language }), language);
-    await eventually(async () => assert.equal(await win.evaluate(() => document.documentElement.lang), tag));
-  };
   step('the same setup works in all editor languages and the configuration stays left to right');
   for (const locale of ['ar', 'zh-CN', 'zh-TW']) {
     await changeLanguage(locale);

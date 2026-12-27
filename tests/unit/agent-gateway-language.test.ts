@@ -1,3 +1,6 @@
+import type { ToolConfirmation } from '../../src/agent/tool-confirmation';
+import { Answers } from '../../src/main/agent-gateway/signals';
+import { confirmTool } from '../../src/main/agent-gateway/tool-question';
 import { askInStudio } from '../../src/main/agent-gateway/author-dialog';
 import { siteQuestion } from '../../src/main/agent-gateway/site-question';
 import { join } from 'node:path';
@@ -118,4 +121,100 @@ it('drops an answer after the agent has disconnected, including on another page'
       throw new Error('Already closed');
     })
   ).resolves.toBeNull();
+});
+
+const scenarios: [ToolConfirmation, string[], string][] = [
+  [{ kind: 'testEndpoint', method: 'POST', path: '/api/trade' }, ['发送', '不发送'], 'POST /api/trade'],
+  [
+    {
+      kind: 'saveEndpoint',
+      path: 'src/routes/api/trade/+server.js',
+      route: '/api/trade',
+      change: { added: 3, removed: 1 },
+      origins: ['https://orders.example'],
+      fresh: ['https://orders.example'],
+      elsewhere: true,
+      names: ['ORDER_ID'],
+      unnamed: true
+    },
+    ['保存', '不保存'],
+    'https://orders.example'
+  ],
+  [{ kind: 'deleteEndpoint', path: 'order.js', route: '/api/trade' }, ['删除', '保留'], '/api/trade'],
+  [{ kind: 'demo', from: 'Spring', name: 'Autumn', domain: 'mock.shop' }, ['连接', '不连接'], 'Spring'],
+  [{ kind: 'install', domain: 'sample.test', files: ['+server.js'], variables: ['ORDER_ID'] }, ['安装', '不安装'], 'ORDER_ID'],
+  [
+    {
+      kind: 'connect',
+      review: {
+        collection: 'Orders',
+        kind: 'json',
+        created: true,
+        after: { host: 'orders.example', where: 'https://orders.example/api' },
+        secrets: ['ORDER_ID'],
+        missing: ['ORDER_ID'],
+        changes: []
+      }
+    },
+    ['连接', '不连接'],
+    'https://orders.example/api'
+  ],
+  [
+    {
+      kind: 'withdraw',
+      source: 'Head office',
+      collection: 'Orders',
+      withdrawal: { removal: 'unpublish', entries: 10, published: 8, titles: ['Caligo'], token: 'private name' }
+    },
+    ['保留记录', '转为草稿'],
+    'Caligo'
+  ],
+  [
+    { kind: 'removeFiles', files: [{ name: 'Road.pdf', count: 4, labels: ['Map'], lost: false }] },
+    ['保留文件和引用', '先替换再删除', '删除文件并移除引用'],
+    'Road.pdf'
+  ],
+  [
+    { kind: 'removeFiles', files: [{ name: 'Plan.jpg', count: 2, labels: ['Projects'], lost: true }] },
+    ['保留文件和引用', '删除文件并移除引用'],
+    'Projects'
+  ],
+  [
+    { kind: 'clearControls', controls: [{ name: 'Width', component: 'Heading', places: ['Contact'], placements: 1 }] },
+    ['保留这些值', '清除'],
+    'Contact'
+  ]
+];
+
+it.each(scenarios)('maps every translated button back to its original decision for %j', async (facts, expected, fact) => {
+  await setNativeLocale('zh-CN');
+  const ids = expected.map((_, index) => 'choice ' + index);
+  for (const [i, label] of expected.entries()) {
+    const answers = new Answers(async (q) => {
+      expect(q.choices).toEqual(expected);
+      expect(q.question).toMatch(/[一-鿿]/);
+      expect(q.question + ' ' + q.detail).toContain(fact);
+      expect(q.detail).not.toContain('private name');
+      if (facts.kind === 'saveEndpoint') {
+        expect(q.detail).toContain('order calculation');
+        expect(q.detail).toContain('ORDER_ID');
+      }
+      return label;
+    });
+    expect(await confirmTool(answers, 'request', ids, 'order calculation', facts)).toBe(ids[i]);
+  }
+});
+
+it('does not guess if labels or the language change before an answer comes back', async () => {
+  await setNativeLocale('ar');
+  const [facts] = scenarios[0];
+  const answers = new Answers(async (q) => {
+    expect(q.question).toMatch(/[\u0600-\u06ff]/);
+    await setNativeLocale('en');
+    return q.choices[1];
+  });
+  await expect(confirmTool(answers, 'test', ['yes'], undefined, facts)).rejects.toThrow(/all the choices/);
+  expect(await confirmTool(answers, 'test', ['yes', 'no'], undefined, facts)).toBe('no');
+  await setNativeLocale('zh-TW');
+  await expect(confirmTool(new Answers(async () => 'yes'), 'test', ['yes', 'no'], undefined, facts)).rejects.toThrow(/receive a choice/);
 });
