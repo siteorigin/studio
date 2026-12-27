@@ -286,6 +286,15 @@ beforeAll(async () => {
     )
   );
   put('bridge.js', bridge);
+  put(
+    'rtl-overflow/index.html',
+    page(
+      'English translation',
+      'html{direction:rtl}article{width:800px;height:250px;background:#00f}#card{background:#f00;position:absolute;left:10px;top:30px;width:40px;height:40px}',
+      '<article></article><div id="card" data-so-ctx="page:p" data-so-node="card"></div>' +
+        '<script>window.__siteoriginPreview={key:"preview",mounted:true}</script><script type="module" src="../bridge.js"></script>'
+    )
+  );
   for (const order of ['start', 'moved', 'duplicate', 'rebound']) {
     const red = '<details class="so-oi-first" data-so-part="row"><summary>Times</summary><div style="background:red"></div></details>';
     const blue =
@@ -511,6 +520,39 @@ async function pixel(image: Buffer, x: number, y: number) {
 }
 
 describe.skipIf(!browserInstalled)('a review page pictured in Chromium', () => {
+  it.each([true, false])('aligns right-to-left overflow in the image and the returned page coordinates (full raster %s)', async (whole) => {
+    const target = { ctx: 'page:p', node: 'card', items: '' };
+    const shot = await shoot('rtl-overflow/', 390, { mounts: true, frame: { view: 'page', target, preferPageRaster: whole } });
+    if (!shot.ok) throw new Error(shot.detail);
+    const card = { x: 10, y: 30, width: 40, height: 40 };
+    expect(shot.geometry).toMatchObject({ matches: [card] });
+    expect(shot.clip).toEqual(whole ? undefined : card);
+    expect(await pixel(shot.png, whole ? 30 : 20, whole ? 50 : 20)).toEqual([255, 0, 0]);
+    if (whole) expect(await pixel(shot.png, 51, 50)).toEqual([0, 0, 255]);
+  });
+
+  it.each(['page', 'annotated', 'wireframe'] as const)(
+    'rejects a %s crop whose element moves between measurement and paint',
+    async (view) => {
+      const { cdp, close } = await session();
+      const page: CdpPage = {
+        listen: cdp.listen,
+        async send(method, ...args) {
+          if (method === 'Page.captureScreenshot')
+            await cdp.send('Runtime.evaluate', { expression: "document.querySelector('#card').style.top='100px'" });
+          return cdp.send(method, ...args);
+        }
+      };
+      try {
+        const frame = { view, target: { ctx: 'page:p', node: 'card', items: '' } };
+        const shot = await shootReviewPage(page, new URL('rtl-overflow/', server).href, 390, { mounts: true, frame });
+        expect(shot).toMatchObject({ ok: false, detail: expect.stringMatching(/moved|changed|stable/) });
+      } finally {
+        await close();
+      }
+    }
+  );
+
   it('opens only the requested native summary and keeps the next capture closed', async () => {
     for (const occurrence of [1, 2, undefined]) {
       const frame = { view: 'page' as const, ...(occurrence ? { openDisclosure: { name: 'Hours', occurrence } } : {}) };

@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import sharp from 'sharp';
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openDisclosure, readOutline, styleControl, type OutlineRequest } from '../../src/main/review-outline';
@@ -106,6 +107,28 @@ describe.skipIf(!existsSync(chromium.executablePath()))('the visitor’s reading
       }
     ]);
     expect(JSON.stringify(items)).not.toContain('data:image');
+  });
+
+  it.each(['800w', '2x'])('distinguishes selected pixels from density-adjusted CSS size (%s)', async (descriptor) => {
+    const png = await sharp({ create: { width: 800, height: 600, channels: 3, background: 'red' } })
+      .png()
+      .toBuffer();
+    const src = 'data:image/png;base64,' + png.toString('base64');
+    const { items } = await read(
+      { group: 'images' },
+      390,
+      `<img alt="Coast" width="200" height="200" sizes="400px" srcset="${src} ${descriptor}" style="object-fit:cover">`
+    );
+    const image = items.find((item) => item.name === 'Coast');
+    expect(image).toMatchObject({
+      picture: {
+        naturalWidth: 400,
+        naturalHeight: 300,
+        sourcePixels: { width: 800, height: 600 },
+        sourceCropPercent: { x: 12.5, y: 0, width: 75, height: 100 }
+      }
+    });
+    expect(JSON.stringify(image)).not.toContain('data:image');
   });
 
   it('keeps the addresses of same-name links distinct through pagination and responsive changes', async () => {

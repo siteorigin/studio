@@ -58,6 +58,7 @@ export interface AXNode {
 
 const percent = z.number().min(0).max(100);
 const picture = z.object({
+  sourcePixels: z.object({ width: z.number().int().positive(), height: z.number().int().positive() }).nullable(),
   naturalWidth: z.number().int().positive(),
   naturalHeight: z.number().int().positive(),
   pixelRatio: z.number().positive(),

@@ -22,7 +22,7 @@ export const OUTLINE_ARGS = z.strictObject({
   group: z
     .enum(['headings', 'links', 'controls', 'landmarks', 'images'])
     .optional()
-    .describe('Choose images for intrinsic sizes, object fit and the visible source rectangle of cover photos.'),
+    .describe('Choose images for decoded and CSS sizes, object fit and the visible source rectangle of cover photos.'),
   offset: z.number().int().nonnegative().default(0),
   limit: z.number().int().min(1).max(30).default(20)
 });

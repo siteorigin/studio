@@ -703,20 +703,31 @@ export async function shootReviewPage(
     const styled = requestedControl && (await race(styleControl(page, requestedControl)));
     const frame = opts.frame;
     const paired = styled && frame?.withRest && frame.view !== 'wireframe';
+    const dimensions = async () => {
+      const metrics = (await race(page.send('Page.getLayoutMetrics'))) as {
+        cssContentSize: { height: number; width: number };
+        cssLayoutViewport?: { pageX: number };
+      };
+      const height = Math.ceil(metrics.cssContentSize.height);
+      if (height < 1) throw new Stop('failed', 'The page shows nothing to capture.');
+      // The bridge and Studio measure from the left of the initial viewport.
+      // Chromium's image starts at the left of the entire scrollable page,
+      // which can be further left for a right-to-left document.
+      const offset =
+        metrics.cssContentSize.width > width && metrics.cssLayoutViewport
+          ? Math.round(metrics.cssLayoutViewport.pageX - (await evaluate<number>('window.scrollX')))
+          : 0;
+      return { height, offset };
+    };
     const settle = async (first: boolean) => {
       if (!first || !deferred || disclosure || styled) await layout(first && !deferred);
       await shown();
       if (paired) await evaluate<boolean>(REPAINT);
       assetsOk();
-      const metrics = (await race(page.send('Page.getLayoutMetrics'))) as {
-        cssContentSize?: { height: number };
-        contentSize: { height: number };
-      };
-      const height = Math.ceil((metrics.cssContentSize ?? metrics.contentSize).height);
-      if (height < 1) throw new Stop('failed', 'The page shows nothing to capture.');
-      return height;
+      return dimensions();
     };
-    const height = await settle(true);
+    const size = await settle(true);
+    const { height } = size;
     if (outline) {
       if (outline.order === 'tab' && !opts.mounts) throw new Stop('failed', 'Tab checks require an isolated preview.');
       const result = await race(readOutline(page, url, width, height, outline, opts.signal));
@@ -729,11 +740,16 @@ export async function shootReviewPage(
     // Hover and focus can grow or shrink a page. Once either state
     // requires a direct crop, take every remaining sample the same way.
     let tallest = height;
-    const capture = async (height: number, enabled: boolean, anchor?: Box): Promise<CapturedFrame> => {
+    const capture = async (
+      { height, offset }: Awaited<ReturnType<typeof dimensions>>,
+      enabled: boolean,
+      anchor?: Box
+    ): Promise<CapturedFrame> => {
       tallest = Math.max(tallest, height);
       const control = enabled && styled ? await race(styled.measure(width, height)) : undefined;
       const disclosure = opened ? await race(opened.measure(width, height)) : undefined;
       const focus = enabled ? (frame?.restAnchor ?? captureAnchor(frame, { control, disclosure })) : anchor;
+      let geometryScript: string | undefined;
       let geometry: unknown;
       if (frame && opts.mounts && (frame.target || frame.view !== 'page')) {
         // The bridge walks only the requested rectangle. Resolve named and
@@ -742,7 +758,8 @@ export async function shootReviewPage(
         const region = target ? undefined : captureArea({ ...frame, view: 'page' }, width, height, undefined, focus);
         if (typeof region === 'string') throw new Stop('failed', region);
         const query = { view, target, padding, area: region?.bounds };
-        geometry = await evaluate<unknown>(`window.__siteoriginPreview?.geometry?.(${JSON.stringify(query)})`);
+        geometryScript = `window.__siteoriginPreview?.geometry?.(${JSON.stringify(query)})`;
+        geometry = await evaluate<unknown>(geometryScript);
       }
       const crop = frame ? captureArea(frame, width, height, geometry, focus) : undefined;
       if (typeof crop === 'string') throw new Stop('failed', crop);
@@ -759,12 +776,20 @@ export async function shootReviewPage(
           format: 'png',
           captureBeyondViewport: true,
           fromSurface: true,
-          clip: { ...clip, scale: 1 }
+          clip: { ...clip, x: clip.x + offset, scale: 1 }
         })
       )) as { data: string };
       const png = Buffer.from(shot.data, 'base64');
       if (opened) await race(opened.verify());
       if (styled) await race(styled.verify(enabled));
+      if (frame && (geometryScript || styled || opened || offset)) {
+        const moved =
+          !isDeepStrictEqual({ height, offset }, await dimensions()) ||
+          (geometryScript && !isDeepStrictEqual(geometry, await evaluate<unknown>(geometryScript))) ||
+          (styled && enabled && !isDeepStrictEqual(control, await race(styled.measure(width, height)))) ||
+          (opened && !isDeepStrictEqual(disclosure, await race(opened.measure(width, height))));
+        if (moved) throw new Stop('failed', 'The page layout changed during capture. Wait for the page to settle and try again.');
+      }
       const size = pngSize(png);
       if (!size || size.width !== clip.width || size.height !== clip.height)
         throw new Stop(
@@ -807,7 +832,7 @@ export async function shootReviewPage(
         ...(cropped ? { clip: cropped } : {})
       };
     };
-    let shownFrame = await capture(height, true);
+    let shownFrame = await capture(size, true);
     if (!paired || (shownFrame.clip?.height ?? height) * (shownFrame.clip?.width ?? width) > MAX_DIFF_PIXELS) return shownFrame;
 
     // Compare a CSS interaction in one document. Rerendering a fresh
