@@ -151,6 +151,22 @@ describe('a width’s report as the check lists it', () => {
     expect(responsiveWidthResult('tablet', null).error).toBe('The page could not be measured.');
   });
 
+  it('keeps the total before filtering and counts an omitted issue or runtime error only once', () => {
+    const report = {
+      issues: [{ kind: 'heading-structure' }, { kind: 'text-overflow', message: 'Too long' }],
+      issueCount: 6,
+      omittedIssues: 4,
+      runtimeErrors: ['Unavailable'],
+      runtimeErrorCount: 3
+    };
+    expect(responsiveWidthResult('phone', report)).toMatchObject({
+      findings: [{ kind: 'text-overflow' }],
+      omittedIssues: 4,
+      runtimeErrors: 3
+    });
+    expect(responsiveWidthResult('tablet', { issues: [], omittedIssues: 5 })).toMatchObject({ omittedIssues: 5 });
+  });
+
   it('lists the page scrolling sideways once, with what each width measured', () => {
     const at = (viewport: 'phone' | 'tablet', px: number): ResponsiveWidthResult =>
       responsiveWidthResult(viewport, { issues: [{ kind: 'horizontal-overflow', message: `The page is ${px}px wide.` }] });

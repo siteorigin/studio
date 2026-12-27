@@ -82,6 +82,9 @@ it.each([
   'changed scheme',
   'switched palette midway',
   'another contrast failure omitted from the findings',
+  'unlisted layout finding',
+  'explicitly omitted issue',
+  'unlisted script error',
   'new defect',
   'same',
   'failed'
@@ -128,6 +131,15 @@ it.each([
       case 'another contrast failure omitted from the findings':
         replace({ checks: { overflow: { checked: 2 }, contrast: { checked: 2, failed: 1 } } });
         break;
+      case 'unlisted layout finding':
+        replace({ issueCount: 3 });
+        break;
+      case 'explicitly omitted issue':
+        replace({ omittedIssues: 2 });
+        break;
+      case 'unlisted script error':
+        replace({ runtimeErrorCount: 1, runtimeErrors: [] });
+        break;
       case 'new defect':
         replace({ issues: [{ kind: 'clipped-text', message: 'Now clipped.' }] });
         break;
@@ -142,6 +154,28 @@ it.each([
   expect(result.content).not.toHaveProperty('repair');
   expect(result.content).toHaveProperty('repairUnavailable', expect.stringContaining('could not verify'));
 });
+
+it.each([{ issueCount: 20 }, { omittedIssues: 1 }, { runtimeErrorCount: 1, runtimeErrors: [] }])(
+  'keeps the first component report but never treats missing preview details as a complete check, %o',
+  async (missing) => {
+    const { state, inspect, read, measure } = fixture();
+    inspect.mockImplementationOnce(async (steps, scheme) => {
+      const results = await measure(steps, undefined, scheme, state);
+      const desktop = results[1];
+      desktop.report = { ...(desktop.report as object), ...missing };
+      return results;
+    });
+    const result = await read();
+    expect(result.ok).toBe(true);
+    expect(result.content).toMatchObject({
+      incomplete: true,
+      findings: [{ kind: 'element-overflow' }, { kind: 'low-contrast' }],
+      summary: expect.stringContaining('incomplete')
+    });
+    expect(inspect).toHaveBeenCalledOnce();
+    expect(result.content).not.toHaveProperty('repair');
+  }
+);
 
 it('rejects placement and continuation requests before trying a repair', async () => {
   const { state, definitionId, inspect } = fixture();

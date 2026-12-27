@@ -6,7 +6,7 @@
  */
 import { VIEWPORT_PRESETS, VIEWPORT_PRESET_NAMES } from './styles';
 import type { ElementRef } from './types';
-import type { InspectionChecks, InspectionIssue, InspectionRef } from './inspection';
+import { inspectionTotals, type InspectionChecks, type InspectionIssue, type InspectionRef } from './inspection';
 
 /** The widths a check measures, narrowest first. */
 export const RESPONSIVE_VIEWPORTS = ['phone', 'tablet', 'desktop'] as const;
@@ -107,9 +107,6 @@ export function responsiveWidthResult(viewport: ResponsiveViewport, report: unkn
   const r = report as {
     error?: unknown;
     issues?: unknown;
-    issueCount?: unknown;
-    runtimeErrors?: unknown;
-    runtimeErrorCount?: unknown;
     viewportWidth?: unknown;
     checks?: unknown;
     previewRevision?: unknown;
@@ -118,11 +115,7 @@ export function responsiveWidthResult(viewport: ResponsiveViewport, report: unkn
   if (r.viewportWidth !== undefined && r.viewportWidth !== width)
     return { viewport, width, findings: [], error: `The preview did not load at ${width} px.` };
   const issues = Array.isArray(r.issues) ? (r.issues as InspectionIssue[]) : [];
-  const omitted = typeof r.issueCount === 'number' ? r.issueCount - issues.length : 0;
-  const errors = Math.max(
-    typeof r.runtimeErrorCount === 'number' ? r.runtimeErrorCount : 0,
-    Array.isArray(r.runtimeErrors) ? r.runtimeErrors.length : 0
-  );
+  const { omittedIssues: omitted, runtimeErrors: errors } = inspectionTotals(r);
   const findings: ResponsiveFinding[] = [];
   for (const i of issues) {
     if (!i || typeof i !== 'object' || !isResponsiveKind(i.kind)) continue;

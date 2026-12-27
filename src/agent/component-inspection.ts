@@ -15,7 +15,7 @@ import {
 import type { ComponentDefinition, Condition, GraphNode, ListItem, OwnerRef, ProjectState, ScalarPropSchema } from '@shared/types';
 import { conditionRef, isBinding, isBindingRef, isComparison, parseStyleScopeKey } from '@shared/types';
 import { axesOf } from '@shared/variants';
-import { CHECK_KINDS } from '@shared/inspection';
+import { CHECK_KINDS, inspectionTotals } from '@shared/inspection';
 import { catalogueComponent } from '@catalogue/index';
 import { defaultProps } from '@engine/install';
 import { declaredState } from '@engine/schema';
@@ -653,7 +653,7 @@ export function digestComponentInspection(
   };
   const where = (seen: Map<string, Set<Viewport>>) =>
     [...seen].map(([label, vs]) => `${label}: ${VIEWPORTS.filter((v) => vs.has(v)).join(', ')}`);
-  const totals = { unverified: 0, incomplete: false };
+  const totals = { unverified: 0, incomplete: false, omitted: false };
   let measured = 0;
   let reached = 0;
   const steps = cases.length * VIEWPORTS.length;
@@ -702,6 +702,8 @@ export function digestComponentInspection(
     }
     measured++;
     note(widthsMeasured, c.label, v);
+    const { omittedIssues, omittedErrors } = inspectionTotals(report!);
+    if (omittedIssues || omittedErrors) totals.omitted = true;
     // Only the component's own nodes, at the actual width measured. A nested placement's
     // internal grid cannot stand in for its parent. Missing samples imply no column count.
     if (def.tree && r.width === INSPECT_WIDTHS[v] && report?.viewportWidth === r.width && Array.isArray(report.gridColumns)) {
@@ -823,7 +825,7 @@ export function digestComponentInspection(
   const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
   const widths = `phone (${INSPECT_WIDTHS.phone}px) and desktop (${INSPECT_WIDTHS.desktop}px) width${scheme ? ` in ${scheme} mode` : ''}`;
   const problems = all.length + errors.length;
-  const clean = !problems && !failed.length && !unchecked.length && !totals.incomplete;
+  const clean = !problems && !failed.length && !unchecked.length && !totals.incomplete && !totals.omitted;
   parts.push(
     `${def.name}: ${clean ? 'no problems found' : `${plural(problems, 'problem')} found`} in ${plural(done.length, 'case')} at ${widths}.`
   );
@@ -834,6 +836,7 @@ export function digestComponentInspection(
     parts.push(`The spacing with content left empty could not be fully compared at ${[...new Set(unchecked)].join(' and ')} width.`);
   if (totals.unverified) parts.push(`${plural(totals.unverified, 'text contrast check')} could not be measured without pixels.`);
   if (totals.incomplete) parts.push('Some checks ran out of time, so they are incomplete.');
+  if (totals.omitted) parts.push('The preview left out some issues or script errors, so this check is incomplete.');
   if (remaining > 0)
     parts.push(
       `${plural(remaining, 'more case')} to measure: call again with offset ${nextOffset}${scheme ? ` and scheme "${scheme}"` : ''}.`
@@ -862,7 +865,9 @@ export function digestComponentInspection(
     ...(target.notes.length ? { notes: target.notes } : {}),
     ...(remaining > 0 ? { next: { offset: nextOffset, remaining } } : {}),
     // Something in this window was not checked: a later check of fewer cases never stands in for this one.
-    ...(failed.length || unchecked.length || halves.length || totals.incomplete || reached < steps ? { incomplete: true } : {})
+    ...(failed.length || unchecked.length || halves.length || totals.incomplete || totals.omitted || reached < steps
+      ? { incomplete: true }
+      : {})
   };
   const paired =
     !window.offset &&
