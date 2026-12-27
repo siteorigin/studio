@@ -62,6 +62,7 @@ const studio: Studio = {
     compileProject(state, undefined, { cache: compileCacheFor(session), offload: (files) => compileWorkers.compile(files) }),
   preparePage: (state, pageId, opening) => controller.prepareDraftPage(state, pageId, opening),
   releasePage: (key) => controller.releaseComponentPreview(key).catch(() => undefined),
+  keepPreview: () => controller.keepPreview(),
   previewUrl: () => controller.previewServerUrl(),
   inspectComponent,
   inspectPage: (request, signal, target) =>

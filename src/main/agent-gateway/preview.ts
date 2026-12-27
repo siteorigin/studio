@@ -23,9 +23,12 @@ import type { CallContext, Proposal } from './work';
 
 type Page = { error: string } | { url: string; inspect(width: number, options?: LayoutOptions): Promise<unknown> };
 
-export async function readyPreview({ studio, signal, opening }: CallContext): Promise<{ url: string } | { error: string }> {
+export async function readyPreview({ studio, signal, opening, keepPreview }: CallContext): Promise<{ url: string } | { error: string }> {
   // A fast client can finish editing a new site before the preview server has a URL.
   // Wait only while startup is in progress. Never follow a different project opening.
+  signal.throwIfAborted();
+  if (!opening || studio.opening() !== opening) throw new Error('The project closed. Read studio_context again.');
+  keepPreview();
   let preview = studio.previewUrl();
   for (let attempts = 0; !preview && attempts < 80; attempts++) {
     if (!opening || studio.opening() !== opening) throw new Error('The project closed. Read studio_context again.');
@@ -40,7 +43,9 @@ export async function readyPreview({ studio, signal, opening }: CallContext): Pr
       error:
         runtime.state === 'error' || runtime.state === 'unavailable'
           ? `The preview isn’t running: ${runtime.message}`
-          : 'The preview is still starting. Try again in a moment.'
+          : runtime.state === 'idle'
+            ? 'The preview is stopped. Open the project in Studio and try again.'
+            : 'The preview is still starting. Try again in a moment.'
     };
   }
   signal.throwIfAborted();

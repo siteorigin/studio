@@ -141,6 +141,36 @@ async function opened(state = 'ready', withWindow = false) {
 }
 
 describe('an open project with no window', () => {
+  it('shares a temporary preview for two agent requests, releasing only the last one', async () => {
+    const c = await opened();
+    c.windowClosed();
+    await until(() => servers[0].stopped);
+    const first = c.keepPreview();
+    expect(c.snapshot()?.runtime.state).toBe('starting');
+    const second = c.keepPreview();
+    await until(() => servers.length === 2 && c.snapshot()?.runtime.state === 'ready');
+    first();
+    first();
+    await queued();
+    expect(servers[1].stopped).toBe(false);
+    second();
+    await until(() => servers[1].stopped);
+    expect(c.snapshot()?.runtime.state).toBe('idle');
+    expect(servers).toHaveLength(2);
+  });
+
+  it('keeps an in-flight capture when the author closes a window and hands the preview to the next window', async () => {
+    const c = await opened();
+    const release = c.keepPreview();
+    c.windowClosed();
+    await queued();
+    expect(servers[0].stopped).toBe(false);
+    c.windowOpened();
+    release();
+    await queued();
+    expect(servers[0].stopped).toBe(false);
+    expect(servers).toHaveLength(1);
+  });
   it('stops its preview when the last window closes, keeps the project open and locked, and starts it again for the next window', async () => {
     const c = await opened();
     const session = c.session!;
@@ -160,6 +190,26 @@ describe('an open project with no window', () => {
     c.windowOpened();
     await queued();
     expect(servers).toHaveLength(2);
+  });
+
+  it('never points a follow-up read at the address of the server already stopping', async () => {
+    const c = await opened();
+    expect(c.previewServerUrl()).toBe('http://127.0.0.1:9');
+    let finish!: () => void;
+    behaviour.stopping = new Promise<void>((resolve) => {
+      finish = behaviour.finish = resolve;
+    });
+    c.windowClosed();
+    await until(() => servers[0].stopped);
+    const release = c.keepPreview();
+    expect(c.snapshot()?.runtime.state).toBe('starting');
+    expect(c.previewServerUrl()).toBeNull();
+    finish();
+    behaviour.stopping = null;
+    await until(() => servers.length === 2 && c.snapshot()?.runtime.state === 'ready');
+    expect(c.previewServerUrl()).toBe('http://127.0.0.1:9');
+    release();
+    await until(() => servers[1].stopped);
   });
 
   it('starts the preview for a window brought up while the stop is still under way', async () => {

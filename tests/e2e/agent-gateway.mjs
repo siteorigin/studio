@@ -2128,6 +2128,31 @@ try {
   );
   for (const q of historyQuestions) assert.match(q.detail, /Name the calendar/);
   assert.ok((await versions()).some((v) => v.name === 'Before the agent undid changes'));
+  if (process.platform === 'darwin') {
+    step('take a picture with the last editor window closed, without bringing it back');
+    const open = await ok('studio_context');
+    const native = await app.browserWindow(win);
+    await native.evaluate((window) => window.close());
+    await eventually(() => assert.equal(win.isClosed(), true));
+    const without = (await ok('studio_context')).body;
+    assert.equal(without.projectId, open.body.projectId);
+    assert.ok(without.editor.unavailable);
+    const shot = await ok('studio_look', { pageId: home.id, widths: [390], measure: false, height: 640 });
+    assert.equal(shot.images.length, 1);
+    assert.equal(shot.body.views[0].picture.imageWidth, 390);
+    const layout = await ok('studio_read', { operation: 'check_responsive', input: { pageId: home.id } });
+    assert.equal(layout.body.complete, true, JSON.stringify(layout.body));
+    assert.deepEqual(
+      layout.body.widths.map(({ width }) => width),
+      [390, 834, 1280]
+    );
+
+    assert.equal((await ok('studio_context')).body.revision, open.body.revision);
+    assert.equal(
+      app.windows().some((page) => page.url().includes('index.html')),
+      false
+    );
+  }
   step('the app is closed and opened again under the agent');
   await app.close();
   const left = JSON.parse(readFileSync(file, 'utf8'));

@@ -60,6 +60,8 @@ export interface StepResult {
 
 /** What the call is given to work with. */
 export interface CallContext {
+  /** Acquired only on a rendered read, once for all its pages, even as a background job. */
+  keepPreview(): void;
   client?: string;
   studio: Studio;
   signal: AbortSignal;

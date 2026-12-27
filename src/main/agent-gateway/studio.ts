@@ -42,6 +42,8 @@ export interface Studio {
   ): Promise<{ ok: true; key: string; path: string } | { ok: false; message: string }>;
   releasePage(key: string): Promise<unknown>;
   previewUrl(): string | null;
+  /** Hold the preview while an agent reads it, even if the last window closes. */
+  keepPreview(): () => void;
   inspectPage(request: LayoutRequest, signal: AbortSignal, target: InspectTarget): Promise<unknown>;
   /** Measure an isolated component, using the proposal's definitions and styles when supplied. */
   inspectComponent(

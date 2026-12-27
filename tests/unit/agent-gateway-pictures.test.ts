@@ -65,6 +65,33 @@ it.each([true, false])(
   }
 );
 
+it('holds the preview for the lifetime of the comparison, releasing even after an error', async () => {
+  const { r, look, propose } = await camera();
+  const proposal = await propose();
+  const history: string[] = [];
+  r.studio.keepPreview = () => {
+    history.push('hold');
+    return () => {
+      history.push('release');
+    };
+  };
+  const shoot = r.studio.shoot;
+  r.studio.shoot = async (...args) => {
+    history.push('shoot');
+    return shoot(...args);
+  };
+  await r.call('studio_context', {});
+  expect(history).toEqual([]);
+  expect((await look(proposal)).isError).toBeFalsy();
+  expect(history).toEqual(['hold', 'shoot', 'shoot', 'release']);
+  history.length = 0;
+  r.studio.shoot = async () => {
+    throw new Error('Capture failed');
+  };
+  expect((await look()).isError).toBe(true);
+  expect(history).toEqual(['hold', 'release']);
+});
+
 it('waits for a starting preview in the same opening and reports a failed start without mounting', async () => {
   const { r, look } = await camera();
   const mount = vi.spyOn(r.studio, 'preparePage');

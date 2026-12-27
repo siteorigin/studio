@@ -1379,6 +1379,10 @@ export class Controller {
     return this.assets.fileDiagnostics();
   }
 
+  keepPreview() {
+    return this.runtime.keepPreview();
+  }
+
   windowClosed() {
     return this.runtime.windowClosed();
   }

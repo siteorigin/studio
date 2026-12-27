@@ -160,6 +160,7 @@ export class Gateway {
   private readonly completed: string[] = [];
   private readonly retired = new Set<string>();
   private readonly jobs = new Map<string, Job>();
+  private readonly previews = new WeakMap<AbortSignal, () => void>();
   /** What each package change worked out would do, by its token, for the question asked before it is made. */
   private readonly packageReviews = new Map<string, string>();
   /** The calls waiting for the author to answer in Studio's window. */
@@ -256,6 +257,8 @@ export class Gateway {
       .finally(() => {
         this.ended.removeEventListener('abort', stop);
         signal.removeEventListener('abort', stop);
+        this.previews.get(own.signal)?.();
+        this.previews.delete(own.signal);
       });
     let timer: NodeJS.Timeout | undefined;
     // A poll has its own timeout. Never nest one job inside another.
@@ -474,6 +477,9 @@ export class Gateway {
       client: this.client,
       signal,
       answers: new Answers((q) => this.askAuthor(q, signal, opening)),
+      keepPreview: () => {
+        if (!this.previews.has(signal)) this.previews.set(signal, this.studio.keepPreview());
+      },
       opening,
       code: await this.studio.developerMode()
     };

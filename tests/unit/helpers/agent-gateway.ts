@@ -68,6 +68,7 @@ export async function rig(opts: { answers?: Answering; patience?: number; askFor
       return { ok: true, key, path: `/${key}` };
     },
     releasePage: async (key) => prepared.delete(key),
+    keepPreview: () => () => {},
     previewUrl: () => 'http://preview',
     previewScheme: () => undefined,
     inspectPage: async () => ({ issues: [] }),
