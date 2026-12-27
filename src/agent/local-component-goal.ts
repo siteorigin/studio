@@ -12,6 +12,18 @@ const measurement =
 const unrelated = /\b(?:phones? (?:number|icon|link|support|contact|image)|in (?:this|the) (?:picture|photo)|mobile (?:app|number))\b/;
 const custom =
   /#|[0-9]\s*(?:px|%|rem)|\b(?:set|replace|change the|change my|write|rewrite|rename|delete|add|insert|move|copy this|create|reword|redesign|update|rebuild|larger|smaller font|button styles?|font size|margin|spacing|padding|gap|bold)\b/;
+
+// Polite edit requests and statements of the desired layout use the usual
+// definition tools. A modal on its own doesn't imply a request for advice.
+// Keep instructions inside a question about the design read-only.
+const advice =
+  /\b(?:is it possible|give (?:me|us) (?:some |an? )?(?:example|advice|recommendations?|suggestions?|ideas?)|show me how|tell me (?:how|if|whether)|explain how|what (?:if|would|should)|how (?:would|could|can|do|should)|would (?:it|you recommend)|do you (?:think|recommend)|should (?:i|we|you|the)|does that sound)\b/;
+const direct =
+  /\b(?:can|could|would|will) you (?:please )?(?:also |just )?(?:cent(?:er|re)|align|put|pin|hide|show(?! me)|stack|swap|resize|reduce|increase|wrap|switch|collapse|expand|remove|move|give|use|place|reorder|turn|add|replace)\b/;
+const layoutInstruction =
+  /\b(?:cent(?:er|re)|align|hide|stack|pin|turn|use|reorder|(?:one|two|\d+) columns?|full[- ]width|background|brand colou?r|accent)\b/;
+const customPaint = /\b(?:make|give|paint|turn)\b[^.!?;]*\bcolou?r\b/;
+
 const defer = [
   /\b(?:never ?mind|changed my mind|cancel that|forget that|ignore my (?:last|previous) request)\b/,
   /\bleave (?:it|this|everything) (?:alone|untouched|as it is|unchanged)\b(?! (?:on|for) (?:the )?desktop(?=$|[.!?]))/,
@@ -24,7 +36,7 @@ const defer = [
   /\b(?:how (?:can|could|would|should|do)|fix nothing|leave everything (?:as|exactly)|let me decide|still deciding|if (?:i|we|you|the client) (?:decide|ask|say|approve|choose))\b/
 ];
 const command =
-  /(?:^|[.,!?;:] |\b(?:can you|could you|i want to|i want you to|please|then|and|only|just|now) )(?:only |just )?(?:fix|correct|repair|restore|fit|stop|make(?! (?:sure|a recommendation))|sort out|get rid of|resolve|address)\b/;
+  /(?:^|[.,!?;:] |\b(?:can you|could you|would you|i want to|i want you to|please|then|and|only|just|now) )(?:only |just )?(?:fix|correct|repair|restore|fit|stop|make(?! (?:sure|a recommendation))|sort out|get rid of|resolve|address)\b/;
 const only = /\b(?:nothing (?:changed )?except|change (?:only|just))\b/;
 const fit = /\b(?:widths?|layout|fit|fits|overflow|overflows|spills?|wide|wider|scroll(?:s|ing)?|sideways|off the edge|sizing)\b/;
 const contrast =
@@ -50,9 +62,16 @@ export function phoneRequest(text: string): PhoneRequest | undefined {
   const mobile = viewport.test(words);
   if (unrelated.test(words) || (!mobile && !/\b(?:contrast|overflow|sideways)\b/.test(words))) return;
   if (defer.some((rule) => rule.test(words))) return 'review';
+  const repair = command.test(words);
+  if (!repair && advice.test(words)) return 'review';
   if (custom.test(words)) return;
-  if (!command.test(words) && !only.test(words))
-    return measurement.test(words) || /\b(?:don't|do not|never)\b/.test(words) ? 'review' : undefined;
+  if (!repair && !only.test(words)) {
+    if (/\b(?:don't|do not|never)\b/.test(words)) return 'review';
+    const desired = /\bshould\b/.test(words) && !words.includes('?') && !/\b(?:check|explain|review|suggest)\b/.test(words);
+    if (desired || direct.test(words)) return;
+    return measurement.test(words) ? 'review' : undefined;
+  }
+  if (layoutInstruction.test(words) || customPaint.test(words)) return;
   if (!mobile || /\b(?:on|for) (?:the )?desktop only\b/.test(words)) return;
 
   // The author's order need not be the order of findings.

@@ -946,6 +946,28 @@ describe('SiteOrigin Studio’s own model loader', () => {
 
   describe('on-device component checks', () => {
     it.each([
+      ['Could you center the caption on phones?', 'textAlign', 'center'],
+      ['Make the caption colour dark blue on phones.', 'color', '#00008b']
+    ])('keeps an explicit design change on the normal editing path for %s', async (text, property, value) => {
+      const { session, send, definitionId, context, call, before } = await studioCard();
+      const row = { nodeId: 'time', property, value };
+      const read = { id: 'read', name: 'read_component', args: { definitionId } };
+      const tools = { id: 'tools', name: 'request_tools', args: { groups: ['advanced_styles'] } };
+      const turn = await send(text, context, [read, tools, call(row)]);
+      try {
+        expect(turn.bodies[0].tools.some((t) => t.function.name === 'read_component')).toBe(true);
+        expect(turn.bodies[2].tools.some((t) => t.function.name === 'style_definition_element')).toBe(true);
+        expect(session.state).toEqual(
+          applyOperations(before, [{ type: 'node.setStyle', owner: { kind: 'component', id: definitionId }, scope: 'phone', ...row }]).state
+        );
+        expect(turn.message?.result?.canUndo).toBe(true);
+        await turn.undo();
+        expect(session.state).toEqual(before);
+      } finally {
+        await turn.close();
+      }
+    });
+    it.each([
       'Fix both phone issues, then check the design again.',
       'Check desktop and phone. Correct anything that does not fit or is not readable on mobile.'
     ])('offers the measured phone edits together, checks again and undoes one step for %s', async (text) => {
