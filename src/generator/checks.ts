@@ -3913,19 +3913,12 @@ export function treeParents(tree: NodeTree): Map<string, string> {
 
 /** How many images on the site's pages and shell render as placeholders because no image is chosen yet. */
 export function placeholderImageCount(state: ProjectState): number {
-  let count = 0;
   const pages = state.site.pageOrder.map((id) => state.pages[id]).filter(Boolean);
   // The header and footer each render only when at least one page shows it.
   const shell = SHELL_PARTS.filter((part) => pages.some((p) => showsPart(p, part))).map((part) => state.site.shell[part]);
-  const trees = [...shell, ...pages];
-  for (const tree of trees)
-    walkRendered(state, tree, {
-      image: (n, scope) => {
-        const img = evaluate(n.image, scope) as ImageValue | undefined;
-        if (!img?.assetId || !state.assets.assets[img.assetId]) count++;
-      }
-    });
-  return count;
+  // Project health already distinguishes empty images from optional
+  // portraits, wordmarks, missing files and conditional code placements.
+  return [...shell, ...pages].reduce((count, tree) => count + unfilledImages(state, tree).length, 0);
 }
 
 /** Where one use of an image is stored, as an edit names it: the tree's own image node, or a field of a placement in it. */
