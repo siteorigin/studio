@@ -410,6 +410,28 @@ it('refuses a disposable report if the project changes while a page is rendering
   expect((await r.call('studio_context', {})).body.proposals).toEqual([]);
 });
 
+it('does not retain a client wording proposal if a manual edit arrives during rendering', async () => {
+  const { r, target, home } = await camera();
+  const from = 'Book a hillside class';
+  const change = await r.call('studio_edit', { changes: [{ operation: 'set_text', input: { target, field: 'heading', text: from } }] });
+  expect(change.body.status).toBe('applied');
+  const release = vi.spyOn(r.studio, 'releasePage');
+  r.studio.inspectPage = async ({ width }) => {
+    if (width === 390)
+      await r.session.apply(
+        { operations: [{ type: 'page.update', pageId: home.id, title: 'By hand' }] },
+        { label: 'By hand', source: 'user', codeAllowed: true }
+      );
+    return { issues: [], checks };
+  };
+  const changes = [{ operation: 'revise_site_text', input: { items: [{ from, to: 'Join the hillside class' }] } }];
+  const reply = await r.call('studio_edit', { mode: 'preview', changes, render: ['/'] });
+  expect(reply).toMatchObject({ isError: true, body: { changed: false, message: expect.stringContaining('changed') } });
+  expect(release).toHaveBeenCalledOnce();
+  expect(r.session.state.pages[home.id].title).toBe('By hand');
+  expect((await r.call('studio_context', {})).body.proposals).toEqual([]);
+});
+
 it('reports partial checks even if every width loaded without a finding', async () => {
   const { r, home } = await camera();
   r.studio.inspectPage = async ({ width }) => ({

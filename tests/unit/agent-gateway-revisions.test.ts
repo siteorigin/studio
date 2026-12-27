@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { createStarterState } from '@catalogue/starters';
 import { toRichText } from '@shared/richtext';
 import { closeRigs, rig, type Rig } from './helpers/agent-gateway';
 
@@ -194,6 +195,146 @@ describe('client text revisions', () => {
     values(home, expected)[0].question = 'Who can board?';
     values(home, expected)[2].question = 'Who can enter?';
     expect(r.session.state).toEqual(expected);
+  });
+
+  it('reports exactly which occurrence will change, including surrounding words in the same field', async () => {
+    const { r, home, values, apply } = await setup();
+    const entry = { from: 'pm', to: 'o’clock' };
+    const { body } = await revise(r, [entry]);
+    expect(body).toMatchObject({
+      status: 'proposed',
+      revisions: [{ row: 1, from: 'pm', to: entry.to, before: 'After 4 ', after: ' on Fridays' }]
+    });
+    expect((await apply(body)).body.status).toBe('applied');
+    expect(values(home)[0].answer).toEqual(toRichText('After 4 o’clock on Fridays'));
+  });
+
+  it('keeps the whole list back for a new number or address with an old contact link', async () => {
+    const state = createStarterState('business', 'Bookshop', false);
+    const home = state.pages[state.site.homePageId];
+    home.nodes.n_call = {
+      id: 'n_call',
+      kind: 'link',
+      appearance: 'primary',
+      label: 'Call (555) 010-0142',
+      link: { type: 'tel', target: '+15550100142' }
+    };
+    home.nodes.n_mail = {
+      id: 'n_mail',
+      kind: 'text',
+      rich: true,
+      tag: 'p',
+      text: [
+        {
+          type: 'p',
+          spans: [{ text: 'Write to ' }, { text: 'desk@arts.example', link: { type: 'email', target: 'desk@arts.example?subject=Class' } }]
+        }
+      ]
+    };
+    home.rootIds.push('n_call', 'n_mail');
+    const r = await rig({ state });
+    const before = structuredClone(r.session.state);
+    const items = [
+      { from: '(555) 010-0142', to: '+1 202 555 0138' },
+      { from: 'desk@arts.example', to: 'tickets@arts.example' }
+    ];
+    expect((await revise(r, items)).body).toMatchObject({
+      status: 'needs_input',
+      saved: false,
+      unresolved: [
+        { row: 1, reason: 'contact' },
+        { row: 2, reason: 'contact' }
+      ]
+    });
+    expect((await r.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.session.state).toEqual(before);
+    const reformatted = await revise(r, [
+      { from: '(555) 010-0142', to: '+1 555 010 0142' },
+      { from: 'Write to', to: 'Email' }
+    ]);
+    expect(reformatted.body).toMatchObject({ status: 'proposed', saved: false });
+  });
+
+  it('treats dates, localised prices and significant spaces as written', async () => {
+    const state = createStarterState('business', 'Paper', false);
+    const home = state.pages[state.site.homePageId];
+    const cases = ['Dates 2027-11-18', 'R1\u202f250 for the course', 'Reserve  two seats', 'Costs £75 per day', 'Visit ١٢:٣٠'];
+    for (const [i, text] of cases.entries()) {
+      const id = 'n_sample' + i;
+      home.nodes[id] = { id, kind: 'text', tag: 'p', text };
+      home.rootIds.push(id);
+    }
+    const r = await rig({ state });
+    const items = [
+      { from: '2027', to: '2028' },
+      { from: 'R1', to: 'R2' },
+      { from: 'Reserve two seats', to: 'Reserve both seats' },
+      { from: '75', to: '£82' },
+      { from: '١٢', to: '١١' }
+    ];
+    const reply = await revise(r, items);
+    expect(reply.body).toMatchObject({ status: 'needs_input', unresolved: items.map((_, i) => ({ row: i + 1, reason: 'partial' })) });
+    expect((await r.call('studio_context')).body.proposals).toEqual([]);
+    const proposal = await revise(r, [
+      { from: '2027-11-18', to: '2028-11-18' },
+      { from: 'R1\u202f250', to: 'R1\u202f300' },
+      { from: 'Reserve  two seats', to: 'Reserve both seats' },
+      { from: '£75', to: '£82' },
+      { from: '١٢:٣٠', to: '١١:٣٠' }
+    ]);
+    expect(proposal.body).toMatchObject({ status: 'proposed', saved: false });
+    expect(proposal.body.revisions).toHaveLength(5);
+  });
+
+  it('verifies the exact replacement even if part of it also occurs before the original phrase', async () => {
+    const state = createStarterState('business', 'Coast', false);
+    const home = state.pages[state.site.homePageId];
+    home.nodes.n_art = { id: 'n_art', kind: 'text', tag: 'p', text: 'art art turquoise' };
+    home.rootIds.push('n_art');
+    const r = await rig({ state });
+    const { body } = await revise(r, [{ from: 'turquoise', to: 'art art art' }]);
+    expect(body.status, JSON.stringify(body).slice(0, 300)).toBe('proposed');
+    const { proposal, proposalVersion } = body;
+    expect((await r.call('studio_finish', { action: 'apply', proposal, proposalVersion })).body.status).toBe('applied');
+    expect(r.session.state.pages[home.id].nodes.n_art).toMatchObject({ text: 'art art art art art' });
+  });
+
+  it('never retains a proposal if any row of the review would be cut off', async () => {
+    const { r, home } = await setup();
+    const items = Array.from({ length: 12 }, (_, i) => ({
+      from: 'Studio ' + i + ' ' + '\\'.repeat(183),
+      to: 'Class ' + i + ' ' + '\\'.repeat(589),
+      beside: 'Choose ' + i + ' ' + '\\'.repeat(184)
+    }));
+    const input = {
+      owner: { kind: 'page', id: home },
+      componentId: 'faq.list',
+      newNodeId: 'n_long',
+      props: { items: items.map(({ from, beside }) => ({ question: beside, answer: toRichText(from) })) }
+    };
+    expect((await r.call('studio_edit', { changes: [{ operation: 'node.insert', input }] })).body.status).toBe('applied');
+    const before = structuredClone(r.session.state);
+    for (const mode of ['check', 'preview']) {
+      const reply = await revise(r, items, { mode });
+      expect(reply, JSON.stringify(reply.body).slice(0, 225)).toMatchObject({
+        isError: true,
+        body: { changed: false, message: expect.stringContaining('shorter') }
+      });
+      expect(reply.body.truncated).toBeUndefined();
+    }
+    expect((await r.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.session.state).toEqual(before);
+    const { body: short } = await revise(r, items.slice(0, 3));
+    expect(short.status).toBe('proposed');
+    const { body: separate } = await revise(r, [{ from: 'After 4 pm', to: 'After 6 pm' }]);
+    expect(separate.status).toBe('proposed');
+    const { proposal, proposalVersion } = separate;
+    const tooLong = await revise(r, items, { proposal, proposalVersion });
+    expect(tooLong).toMatchObject({ isError: true, body: { changed: false, message: expect.stringContaining('shorter') } });
+    // The failed extension must not replace the earlier proposal or change its version.
+    const extend = await revise(r, [{ from: 'After 6 pm', to: 'After 8 pm' }], { proposal, proposalVersion });
+    expect(extend.body).toMatchObject({ status: 'proposed', proposal, proposalVersion: Number(proposalVersion) + 1 });
+    expect(r.session.state).toEqual(before);
   });
 
   it('rejects collisions, stale requests, out-of-scope pages, direct application and partial prices', async () => {

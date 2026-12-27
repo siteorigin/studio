@@ -735,6 +735,10 @@ export class Gateway {
   private proposalInfo(p: Proposal) {
     // A picture, measurement or local answer can finish after the agent changes or discards the draft.
     this.proposal(p.id, p.version);
+    return this.proposalReceipt(p);
+  }
+
+  private proposalReceipt(p: Proposal) {
     return {
       projectId: this.projectId,
       proposal: p.id,
@@ -935,18 +939,23 @@ export class Gateway {
       if (beyond) return refused(beyond, { changed: false });
       if (opening !== this.studio.opening()) return refused(MOVED, { changed: false });
       const rendered = a.render ? await renderEdit(p.state, a.render, ctx) : undefined;
-      if (rendered && (opening !== this.studio.opening() || (checking && session.revision !== at)))
+      if (opening !== this.studio.opening() || ((checking || wording) && session.revision !== at))
         return refused('The project changed during the check. Read studio_context again.', { changed: false });
       const report = {
         ...(wording ? { revisions: wording.revisions } : {}),
         ...impact.report(checking),
         ...(rendered ? { rendered } : {})
       };
-      if (checking) return { body: this.fit({ status: 'checked', projectId, revision: at, saved: false, ...report }) };
-      this.proposals.set(p.id, p);
+      // Confirm every row before retaining a proposal. If this is an extension,
+      // leave the previous proposal intact until the review fits in its reply.
+      const oversized = () => refused('The complete wording review does not fit in one reply. Try a shorter list.', { changed: false });
+      if (checking) {
+        const body = this.fit({ status: 'checked', projectId, revision: at, saved: false, ...report });
+        return wording && body.truncated ? oversized() : { body };
+      }
       const preview = {
         status: 'proposed',
-        ...this.proposalInfo(p),
+        ...this.proposalReceipt(p),
         label: p.label,
         ...report,
         ...(review ? { review } : wording ? {} : { results: outcomes }),
@@ -956,11 +965,11 @@ export class Gateway {
       };
       // Optional lists must never displace the edit receipt or item numbers.
       // A large render can occupy the space we left for the sources.
-      if (withChoices) {
-        const body = this.fit({ ...preview, review: withChoices });
-        if (!body.truncated) return { body };
-      }
-      return { body: this.fit(preview) };
+      const full = withChoices ? this.fit({ ...preview, review: withChoices }) : undefined;
+      const body = full && !full.truncated ? full : this.fit(preview);
+      if (wording && body.truncated) return oversized();
+      this.proposals.set(p.id, p);
+      return { body };
     }
     const landed = await this.land(p, signal);
     // A proposal that could not land stays open for another look.

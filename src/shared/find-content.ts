@@ -58,6 +58,7 @@ import {
 import {
   contactInLink,
   contactKey,
+  contactMismatch,
   dialString,
   followText,
   numbersInText,
@@ -2989,6 +2990,39 @@ function labelsOf(
   if (!names.size) names.add(labelKeyFor(name));
   const named = beside.filter((w) => w.field.source?.kind === 'prop' && names.has(w.field.source.field ?? w.field.source.prop));
   return { labels: words(named.length ? named : beside), its: named.length > 0 };
+}
+
+/** The exact stored text behind a search hit, without display whitespace
+ * normalisation or clipping. Part paths survive edits within a paragraph. */
+export function contentRun(state: ProjectState, field: ContentField, path: string): string | undefined {
+  return partsOf(state, field).find((p) => p.kind === 'text' && p.path === path)?.text;
+}
+
+/** Would changing these words leave their own link dialling or emailing
+ * somewhere else? Only compare a label we can pair with a destination.
+ * An unrelated address in the same section is not a reason to stop. */
+export function changesContactLabel(state: ProjectState, fields: ContentField[], m: ContentMatch, replacement: string): boolean {
+  const word = partsOf(state, m.field).find((p) => p.kind === 'text' && p.path === m.part);
+  if (!word || !/[@\d]/.test(word.text + replacement)) return false;
+  const key = labelledWith(m.field);
+  for (const f of fields) {
+    if ((f.kind !== 'link' && f !== m.field) || f.nodeId !== m.field.nodeId || labelledWith(f) !== key) continue;
+    for (const part of partsOf(state, f)) {
+      if (part.kind !== 'link') continue;
+      const link = part.span !== undefined ? part.spans?.[part.span]?.link : f.value;
+      if (!isLink(link) || (link.type !== 'tel' && link.type !== 'email')) continue;
+      const { its, labels, run } = labelsOf(state, f, part, [{ field: m.field, part: word }]);
+      if (!its || !labels.some((l) => l.key === m.field.key && l.path === m.part)) continue;
+      if (run && (m.start < run.start || m.end > run.end)) continue;
+      const after = word.text.slice(run?.start ?? 0, m.start) + replacement + word.text.slice(m.end, run?.end);
+      if (contactMismatch(after, link)) return true;
+      const opens = contactInLink(link);
+      // contactMismatch accepts an email on its own. The linked words
+      // can also read "Email desk@example.org" or span several styles.
+      if (opens?.kind === 'email' && after.includes('@') && !after.toLowerCase().includes(opens.address.toLowerCase())) return true;
+    }
+  }
+  return false;
 }
 
 /**

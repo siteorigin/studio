@@ -1,7 +1,15 @@
 /** Client copy changes are different from a project-wide rename. Resolve each
  * phrase once on the same snapshot. An ambiguous row holds back the whole list. */
 import { textRevisions, type TextRevision } from './text-revision-args';
-import { contentFields, findContent, planReplace, itemKeyOf, type ContentMatch } from '@shared/find-content';
+import {
+  changesContactLabel,
+  contentFields,
+  contentRun,
+  findContent,
+  planReplace,
+  itemKeyOf,
+  type ContentMatch
+} from '@shared/find-content';
 import { pageAtAddress } from '@shared/former-pages';
 import { MAX_RESULT_CHARS } from '@agent/result';
 import type { ProjectState } from '@shared/types';
@@ -39,12 +47,21 @@ export const reviseText = {
 
 type Change = { operation: string; input: Record<string, unknown> };
 type Issue = { reason: string; message?: string; total?: number; choices?: Record<string, unknown>[] };
-type Resolved = { row: number; target: ContentMatch; to: string; change: Change };
+type Resolved = { row: number; target: ContentMatch; to: string; expected: string; change: Change };
 
-// A word boundary can cut a number in two. "£9" must not pick the
-// first digits of "£9.50", or "9" the last digit of "8:09".
-function splitsNumber(m: ContentMatch) {
-  return (/\d$/u.test(m.match) && /^[.,:/]\d/u.test(m.after)) || (/^\d/u.test(m.match) && /\d[.,:/]$/u.test(m.before));
+// A word boundary can cut a price, measurement, time or date in two.
+// Test the underlying run. Search collapses spaces for display and clips context.
+function exactRun(state: ProjectState, m: ContentMatch, phrase: string, to?: string) {
+  const text = contentRun(state, m.field, m.part);
+  if (text === undefined || text.slice(m.start, m.end) !== phrase) return;
+  const before = text.slice(0, m.start);
+  const after = text.slice(m.end);
+  if (/\p{Nd}$/u.test(phrase) && /^(?:[.,:/\u066b\u066c\u2010\u2011–-]\p{Nd}|[ \u00a0\u2009\u202f]\p{Nd}{3}(?!\p{Nd}))/u.test(after))
+    return;
+  if (/^\p{Nd}/u.test(phrase) && /\p{Nd}[.,:/\u066b\u066c\u2010\u2011–\u00a0\u2009\u202f-]$/u.test(before)) return;
+  if (/^\p{Nd}{3}(?!\p{Nd})/u.test(phrase) && /\p{Nd} $/u.test(before)) return;
+  if (to !== undefined && ((/\p{Sc}$/u.test(before) && /^\p{Sc}/u.test(to)) || (/^\p{Sc}/u.test(after) && /\p{Sc}$/u.test(to)))) return;
+  return { before, after };
 }
 
 function address(state: ProjectState, m: ContentMatch) {
@@ -77,7 +94,7 @@ function resolve(state: ProjectState, fields: ReturnType<typeof contentFields>, 
     const siblings = new Map<string, Set<string>>();
     for (const m of context) {
       const key = itemKeyOf(m.field);
-      if (!key || m.kind !== 'text' || m.match !== beside || splitsNumber(m)) continue;
+      if (!key || m.kind !== 'text' || !exactRun(state, m, beside)) continue;
       const set = siblings.get(key) ?? new Set<string>();
       set.add(m.field.key);
       siblings.set(key, set);
@@ -102,8 +119,13 @@ function resolve(state: ProjectState, fields: ReturnType<typeof contentFields>, 
     };
   const [target] = hits;
   if (target.blocked) return { reason: 'blocked', message: target.blocked };
-  if (target.match !== from || splitsNumber(target))
-    return { reason: 'partial', message: 'Use the exact wording, including any complete numbers.' };
+  const run = exactRun(state, target, from, to);
+  if (!run) return { reason: 'partial', message: 'Use the exact wording, including any complete numbers.' };
+  if (changesContactLabel(state, scope, target, to))
+    return {
+      reason: 'contact',
+      message: 'The displayed contact would disagree with its link. Review the text and destination together in a separate edit.'
+    };
   const plan = planReplace(state, [target], to);
   const [op] = plan.operations;
   const [result] = plan.changes;
@@ -120,7 +142,7 @@ function resolve(state: ProjectState, fields: ReturnType<typeof contentFields>, 
   )
     return { reason: 'blocked', message: plan.error ?? 'This change needs a separate review.' };
   const { type: operation, ...input } = op;
-  return { row, target, to, change: { operation, input } };
+  return { row, target, to, expected: run.before + to + run.after, change: { operation, input } };
 }
 
 export function prepareRevisions(state: ProjectState, { items }: { items: TextRevision[] }) {
@@ -164,7 +186,9 @@ export function prepareRevisions(state: ProjectState, { items }: { items: TextRe
     revisions: found.map(({ row, target, to }) => ({
       row,
       ...address(state, target),
-      from: target.match,
+      from: items[row - 1].from,
+      ...(target.before ? { before: target.before } : {}),
+      ...(target.after ? { after: target.after } : {}),
       to,
       ...(items[row - 1].beside ? { beside: items[row - 1].beside } : {})
     })),
@@ -172,9 +196,9 @@ export function prepareRevisions(state: ProjectState, { items }: { items: TextRe
     // property can affect a condition, and a field may no longer be present.
     verify(after: ProjectState) {
       const fields = new Map(contentFields(after).map((f) => [f.key, f]));
-      return found.every(({ target, to }) => {
+      return found.every(({ target, expected }) => {
         const current = fields.get(target.field.key);
-        return current && findContent(after, to, { matchCase: true }, [current]).some((m) => m.id === target.id && m.match === to);
+        return current && contentRun(after, current, target.part) === expected;
       });
     }
   };
