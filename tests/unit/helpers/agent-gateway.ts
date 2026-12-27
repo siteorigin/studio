@@ -1,5 +1,6 @@
 /** A real project session behind a stand-in for the app, for the agent gateway's tests. */
 import { mkdtempSync, rmSync } from 'node:fs';
+import type { LiveNotes } from '@shared/live/notes';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
@@ -131,7 +132,10 @@ export async function rig(opts: { answers?: Answering; patience?: number; askFor
       if (channel === 'project:restoreVersion' && !answer)
         return session.restoreVersion(...(args.slice(0, 3) as Parameters<typeof session.restoreVersion>));
       if (!answer) throw new Error(`Not answered in this test: ${channel}`);
-      return answer(...(args as never[]));
+      const result = await answer(...(args as never[]));
+      // Match the controller's synchronous view of the notes it just read.
+      if (channel === 'notes:list') session.notesKnown = () => (result as LiveNotes | null)?.notes ?? null;
+      return result;
     }) as Studio['request']
   };
   const gateway = new Gateway(studio, {

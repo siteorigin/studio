@@ -264,6 +264,123 @@ describe('wording from pinned feedback', () => {
     expect(files).toBe(2);
   });
 
+  it('keeps reviewed wording available when an unrelated comment is added, edited or deleted', async () => {
+    const { open, item, add, notes, home } = site();
+    const old = add('Can we add a map?');
+    const r = await open();
+    const before = structuredClone(r.session.state);
+    const { notesVersion } = (await list(r)).body;
+    const { body } = await edit(r, notesVersion, [item]);
+    expect(body.status).toBe('proposed');
+    old.text = 'Could we add directions too?';
+    const more = add('We have a new photo.');
+    const { proposal, proposalVersion } = body;
+    const revised = await edit(r, undefined, [{ from: item.to, to: 'Meet the artists' }], { proposal, proposalVersion });
+    expect(revised.body, JSON.stringify(revised.body)).toMatchObject({ status: 'proposed', proposal, proposalVersion: 2 });
+    notes.splice(notes.indexOf(old), 1);
+    more.resolved = true;
+    expect((await apply(r, revised.body)).body.status).toBe('applied');
+    expect(r.session.state.pages[home.id].nodes.n_new).toMatchObject({ text: 'Meet the artists' });
+    await r.session.undo();
+    expect(r.session.state).toEqual(before);
+    expect(more.resolved).toBe(true);
+  });
+
+  it.each(['first', 'second'])(
+    'keeps both dependencies when an extension uses another pinned note and the %s is changed',
+    async (which) => {
+      const { open, item, note, add, other } = site();
+      const r = await open();
+      const before = r.session.state;
+      const first = await edit(r, (await list(r)).body.notesVersion, [item]);
+      expect(first.body.status).toBe('proposed');
+      const second = add('Call it an exhibition', { pageId: other.id });
+      const extension = await edit(r, (await list(r)).body.notesVersion, [{ from: item.from, to: 'Exhibition', noteId: second.id }], {
+        proposal: first.body.proposal,
+        proposalVersion: first.body.proposalVersion
+      });
+      expect(extension.body, JSON.stringify(extension.body)).toMatchObject({ status: 'proposed', proposalVersion: 2 });
+      (which === 'first' ? note : second).text = 'Leave it alone.';
+      expect(await apply(r, extension.body)).toMatchObject({ isError: true, body: { message: expect.stringMatching(/notes changed/i) } });
+      expect(r.session.state).toBe(before);
+      expect(r.session.historyInfo().canUndo).toBe(false);
+    }
+  );
+
+  it('catches a withdrawal after the last note read, before the project is committed', async () => {
+    const { open, item, note } = site();
+    const r = await open();
+    const before = r.session.state;
+    const { body } = await edit(r, (await list(r)).body.notesVersion, [item]);
+    expect(body.status).toBe('proposed');
+    const land = r.session.landProposal.bind(r.session);
+    r.session.landProposal = (a, b, label, opts) =>
+      land(a, b, label, {
+        ...opts,
+        refusal: async (live) => {
+          const result = await opts?.refusal?.(live);
+          expect(result).toBeNull();
+          note.resolved = true;
+          return result ?? null;
+        }
+      });
+    expect(await apply(r, body)).toMatchObject({
+      isError: true,
+      body: { changed: false, message: expect.stringMatching(/notes changed/i) }
+    });
+    expect(note.resolved).toBe(true);
+    expect(r.session.state).toBe(before);
+    expect(r.session.historyInfo().canUndo).toBe(false);
+  });
+
+  it('sees a pending resolution of the selected note while History is draining', async () => {
+    const { open, item, note } = site();
+    const r = await open();
+    const before = r.session.state;
+    const { body } = await edit(r, (await list(r)).body.notesVersion, [item]);
+    expect(body.status).toBe('proposed');
+    r.session.notesPending = () => [{ id: 'next', direction: 'forward', changes: [{ kind: 'resolve', id: note.id, resolved: true }] }];
+    expect(await apply(r, body)).toMatchObject({
+      isError: true,
+      body: { changed: false, message: expect.stringMatching(/notes changed/i) }
+    });
+    expect(r.session.state).toBe(before);
+  });
+
+  it('checks the requested comment at the last file check after the review has been rendered', async () => {
+    const { open, item, note, home, add } = site();
+    const r = await open();
+    const { body } = await edit(r, (await list(r)).body.notesVersion, [item], { onlyPages: [home.id] });
+    expect(body.status).toBe('proposed');
+    let saved = false;
+    let checked = false;
+    r.studio.files.saveProposalReview = async (_path, chunks, active) => {
+      let size = 0;
+      for await (const part of chunks) size += part.length;
+      expect(size).toBeGreaterThan(0);
+      add('An unrelated comment.');
+      expect(active()).toBe(true);
+      checked = true;
+      note.text = 'Do not use these words.';
+      if (!active()) return 'closed';
+      saved = true;
+      return 'written';
+    };
+    const result = await r.call('studio_act', {
+      operation: 'export_proposal_review',
+      input: {
+        path: join(tmpdir(), 'gallery.html'),
+        proposal: body.proposal,
+        proposalVersion: body.proposalVersion,
+        pages: [home.id],
+        widths: [390]
+      }
+    });
+    expect(checked).toBe(true);
+    expect(saved).toBe(false);
+    expect(result).toMatchObject({ isError: true, body: { message: expect.stringMatching(/notes changed/i) } });
+  });
+
   it('checks the notes when preparing, extending and applying even without a document revision change', async () => {
     const { open, item, note } = site();
     const r = await open();

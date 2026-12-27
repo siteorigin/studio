@@ -183,6 +183,8 @@ export interface LandOptions {
   review?: (live: ProjectState, after: ProjectState) => string | null;
   /** Asked again as it is about to be saved. */
   stillWanted?: () => boolean;
+  /** Synchronous approval at the journal boundary for inputs outside the document revision. */
+  beforeCommit?: () => string | null;
   /** Why the author's settings, as they are now, no longer allow it. */
   refusal?: (live: ProjectState) => Promise<string | null>;
 }
@@ -197,7 +199,7 @@ export function landProposal(
   base: ProjectState,
   next: ProjectState,
   label: string,
-  { stillWanted = () => true, refusal, review, replay, agentName }: LandOptions = {}
+  { stillWanted = () => true, beforeCommit, refusal, review, replay, agentName }: LandOptions = {}
 ): Promise<LandProposalResult> {
   return session.serialize(async (): Promise<LandProposalResult> => {
     const refuse = (message: string, reason: 'blocked' | 'refused' = 'refused'): LandProposalResult => ({ ok: false, reason, message });
@@ -279,7 +281,10 @@ export function landProposal(
         'blocked'
       );
     try {
-      const guard = () => (stillWanted() ? null : { code: 'CANCELLED' as const, message: CALLED_OFF, recoverable: false });
+      const guard = () => {
+        const message = stillWanted() ? beforeCommit?.() : CALLED_OFF;
+        return message ? { code: 'CANCELLED' as const, message, recoverable: false } : null;
+      };
       const ev = await session.persist(after, { label, source: 'ai', agentName, wholeProject: true, guard });
       return {
         ok: true,
@@ -288,7 +293,7 @@ export function landProposal(
         ...(merge.merged ? { merged: true } : {})
       };
     } catch (e) {
-      if (e instanceof GuardRefusal) return refuse(CALLED_OFF, 'blocked');
+      if (e instanceof GuardRefusal) return refuse(e.refusal.message, 'blocked');
       if (e instanceof DiskConflictError && !session.unsettled) return refuse(session.diskConflict(e).message, 'blocked');
       throw e;
     }

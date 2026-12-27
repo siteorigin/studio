@@ -21,6 +21,32 @@ export function notesVersion(notes: readonly LiveNote[]) {
   return createHash('sha256').update(JSON.stringify(notes)).digest('hex');
 }
 
+/** The inbox version keeps pagination and the initial choice consistent.
+ * A prepared change depends on the selected comments alone. Store their
+ * fingerprints so an edit made in place cannot change the reviewed copy. */
+export type ReviewedNotes = ReadonlyMap<string, string>;
+
+export function includeNotes(previous: ReviewedNotes, notes: readonly LiveNote[], items: readonly { noteId?: string }[]): ReviewedNotes {
+  const selected = new Set(items.map((item) => item.noteId));
+  const result = new Map(previous);
+  for (const note of notes) if (selected.has(note.id)) result.set(note.id, notesVersion([note]));
+  return result;
+}
+
+export function notesMatch(reviewed: ReviewedNotes, notes: readonly LiveNote[] | null) {
+  if (!reviewed.size) return true;
+  if (!notes) return false;
+  const seen = new Set<string>();
+  for (const n of notes) {
+    const expected = reviewed.get(n.id);
+    if (expected === undefined) continue;
+    if (notesVersion([n]) !== expected) return false;
+    if (seen.has(n.id)) return false;
+    seen.add(n.id);
+  }
+  return seen.size === reviewed.size;
+}
+
 export const notesChanged = 'The notes changed. Read list_notes again and review the current feedback.';
 
 export function notePage(

@@ -6,6 +6,7 @@
  * A change that can't be worked out on a copy (it brings a file, writes an endpoint, or needs the author's say about
  * where a form sends) is made on the project itself as an assistant's run is: held, and either kept whole or put back.
  */
+import type { ReviewedNotes } from './notes';
 import { randomUUID } from 'node:crypto';
 import { confirmTool } from './tool-question';
 import { siteQuestion } from './site-question';
@@ -176,8 +177,8 @@ export class Proposal {
   readonly baseRevision: number;
   version = 1;
   onlyPages?: string[];
-  /** Open feedback has its own lifetime outside the project's revision. */
-  notesVersion?: string;
+  /** The exact feedback behind the changes in this proposal, including previous batches. */
+  reviewedNotes: ReviewedNotes = new Map();
   /** Documents the approved descriptions and excerpts depend on, across all batches. */
   copySources: readonly CopySource[] = [];
   state: ProjectState;

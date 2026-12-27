@@ -36,7 +36,7 @@ import { selectedNow } from './targets';
 import { localStatus } from './local-assistant';
 import { editPageFields, planPageFields } from './page-fields';
 import { prepareRevisions, reviseText } from './text-revisions';
-import { notesChanged, notesVersion } from './notes';
+import { includeNotes, notesChanged, notesMatch, notesVersion } from './notes';
 import { copyDrafts, prepareCopy, reviewCopySources, writerSources, keepCopySources } from './copy-drafts';
 import { CopyReviews, reviseDrafts } from './copy-review';
 import { Answers, Declined, NeedsLive, type Question } from './signals';
@@ -920,21 +920,42 @@ export class Gateway {
 
   async exportProposalReview(ctx: CallContext, input: ProposalReview): Promise<Reply> {
     const p = this.proposal(input.proposal, input.proposalVersion);
-    const active = () =>
-      !ctx.signal.aborted &&
-      this.studio.opening() === p.opening &&
-      this.studio.session() === p.session &&
-      p.session.revision === p.baseRevision &&
-      this.proposals.get(p.id) === p;
+    const active = () => {
+      if (
+        ctx.signal.aborted ||
+        this.studio.opening() !== p.opening ||
+        this.studio.session() !== p.session ||
+        p.session.revision !== p.baseRevision ||
+        this.proposals.get(p.id) !== p
+      )
+        return false;
+      // Also called by the writer after flushing, just before installing the file.
+      if (!this.feedbackCurrent(p)) throw new Error(notesChanged);
+      return true;
+    };
     const file = await saveProposalReview(ctx, p, input, active, async () => {
-      if (p.notesVersion && !(await this.currentNotes(p.opening, p.notesVersion))) throw new Error(notesChanged);
+      if (p.reviewedNotes.size && !(await this.currentNotes(p))) throw new Error(notesChanged);
     });
     return { body: { ...this.proposalReceipt(p), ...file } };
   }
 
-  private async currentNotes(opening: string, version: string) {
-    const all = await this.studio.request('notes:list', opening);
-    return all && this.studio.opening() === opening && notesVersion(all.notes) === version ? all.notes : undefined;
+  private async currentNotes(p: Proposal, version?: string) {
+    const all = await this.studio.request('notes:list', p.opening);
+    if (!all || this.studio.opening() !== p.opening || (version !== undefined && notesVersion(all.notes) !== version)) return;
+    return notesMatch(p.reviewedNotes, all.notes) ? all.notes : undefined;
+  }
+
+  /** Synchronous so this can run at the last point a file or journal can be withheld.
+   * A pending History move can already supersede the store's last completed write. */
+  private feedbackCurrent(p: Proposal) {
+    const { reviewedNotes, session } = p;
+    return (
+      !reviewedNotes.size ||
+      (notesMatch(reviewedNotes, session.notesKnown()) &&
+        !session
+          .notesPending()
+          .some(({ changes }) => changes.some((change) => reviewedNotes.has(change.kind === 'pin' ? change.note.id : change.id))))
+    );
   }
 
   private async edit(a: z.infer<typeof directEdit>, call: AbortController): Promise<Reply> {
@@ -1027,13 +1048,12 @@ export class Gateway {
         return refused('The project changed. Check the current wording before preparing revisions.', { changed: false });
       const input = reviseText.schema.safeParse(a.changes[0].input);
       if (!input.success) return refused('The input doesn’t fit revise_site_text: ' + issues(input.error), { changed: false });
-      if (p.notesVersion && input.data.notesVersion && p.notesVersion !== input.data.notesVersion)
-        return refused(notesChanged, { changed: false });
-      p.notesVersion ??= input.data.notesVersion;
-      const notes = p.notesVersion ? await this.currentNotes(opening, p.notesVersion) : [];
+      const version = input.data.notesVersion;
+      const notes = version || p.reviewedNotes.size ? await this.currentNotes(p, version) : [];
       if (!notes) return refused(notesChanged, { changed: false });
       if (session.revision !== at)
         return refused('The project changed while reading feedback. Read studio_context again.', { changed: false });
+      if (version) p.reviewedNotes = includeNotes(p.reviewedNotes, notes, input.data.items);
       const plan = await prepareRevisions(p.state, input.data, notes);
       if (plan.unresolved)
         return {
@@ -1064,7 +1084,7 @@ export class Gateway {
         const revised = this.copyReviews.revise(base, input.data);
         if (typeof revised === 'string') return refused(revised, { changed: false });
         p = revised.p;
-        p.notesVersion ??= base.notesVersion;
+        p.reviewedNotes = base.reviewedNotes;
         review = revised.review;
         a = { ...a, changes: revised.changes };
       } else {
@@ -1183,7 +1203,8 @@ export class Gateway {
       if (beyond) return refused(beyond, { changed: false });
       if (opening !== this.studio.opening()) return refused(MOVED, { changed: false });
       const rendered = a.render ? await renderEdit(p.state, a.render, ctx) : undefined;
-      if (p.notesVersion && !(await this.currentNotes(opening, p.notesVersion))) return refused(notesChanged, { changed: false });
+      if (p.reviewedNotes.size && (!(await this.currentNotes(p)) || !this.feedbackCurrent(p)))
+        return refused(notesChanged, { changed: false });
       if (opening !== this.studio.opening() || ((checking || wording || fields) && session.revision !== at))
         return refused('The project changed during the check. Read studio_context again.', { changed: false });
       const report = {
@@ -1314,10 +1335,11 @@ export class Gateway {
         return null;
       },
       stillWanted: () => !signal.aborted && this.studio.opening() === p.opening,
+      beforeCommit: () => (this.feedbackCurrent(p) ? null : notesChanged),
       refusal: async (live) => {
         const blocked = refusedNow(p, live, await this.studio.developerMode());
         if (blocked) return blocked;
-        if (p.notesVersion && !(await this.currentNotes(p.opening, p.notesVersion))) return notesChanged;
+        if (p.reviewedNotes.size && !(await this.currentNotes(p))) return notesChanged;
         return null;
       }
     });

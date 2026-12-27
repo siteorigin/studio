@@ -127,6 +127,9 @@ async function reviewPin(projectId, hero, owner) {
   assert.equal(inside.isError, true);
   assert.match(inside.body.message, /outside the project/);
   assert.equal(existsSync(internal), false);
+  step('keep the reviewed correction available while another comment arrives');
+  const other = await act('add_note', { pageId: owner.id, text: 'Ask the photographer for another picture.' });
+  assert.notEqual(other.notesVersion, rows.notesVersion);
   const report = await act('export_proposal_review', proof);
   assert.equal(report.saved, false);
   assert.equal(report.path, path);
@@ -144,6 +147,9 @@ async function reviewPin(projectId, hero, owner) {
   assert.ok(pictures.length > 4 && html.includes('more areas'));
   assert.ok(html.includes(to) && html.includes(report.reference));
   assert.ok(!html.includes(id) && !html.includes(proposal.proposal) && !html.includes(WORK));
+  assert.ok(!html.includes(other.note.id) && !html.includes(other.note.text));
+  await act('resolve_note', { id: other.note.id });
+  assert.deepEqual((await notes()).notes, [added.note]);
   assert.equal((await show(path)).isError, true);
   assert.equal(readFileSync(path, 'utf8'), html);
   assert.equal((await choosersShown(app)).length, answers);
