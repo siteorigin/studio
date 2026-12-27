@@ -16,6 +16,7 @@ import {
   sourceSentences,
   summaryPrompt
 } from '@agent/copy-draft';
+import { MAX_RESULT_CHARS } from '@agent/result';
 import { publishedState } from '@engine/published-state';
 import { getTree } from '@engine/tree';
 import { pageText } from '@generator/search';
@@ -42,7 +43,11 @@ const instruction = z.string().trim().min(1).max(500);
 const field = z.string().trim().min(1).max(200);
 const pagination = {
   offset: z.number().int().nonnegative().optional().describe('Continue at nextOffset.'),
-  limit: size.optional().describe('How many items to consider in order, by default six.')
+  limit: size
+    .optional()
+    .describe(
+      'Up to this many items. Defaults to all named pages or fields, otherwise six. Long sources can return a smaller window with nextOffset.'
+    )
 };
 const common = {
   model: localModel,
@@ -100,6 +105,7 @@ const schema = z.discriminatedUnion('task', [
         .min(1)
         .max(maxCopyItems)
         .describe('The exact set_text targets and plain text fields, one per item.'),
+      ...pagination,
       instruction,
       ...common
     })
@@ -252,8 +258,7 @@ function documents(site: ProjectState, input: Exclude<Request, Rewrite>): Plan |
   const items: Item[] = [];
   const seen = new Set<string>();
   const { pages, collectionId } = input;
-  if (pages && (collectionId || input.offset !== undefined || input.limit !== undefined))
-    return 'Choose pages or a window of the site or collection.';
+  if (pages && collectionId) return 'Choose pages or a collection.';
   if (passwordProtected(site.site)) return 'This site is password protected. Choose specific text fields to rewrite.';
   if (collectionId && !Object.hasOwn(site.collections, collectionId)) return 'Unknown collection. Check studio_context.';
   const excerpts = input.task === 'excerpts';
@@ -357,7 +362,14 @@ async function copyPlan(state: ProjectState, input: Request) {
   if (typeof plan === 'string') return plan;
   const { task } = input;
   const limit = input.maxCharacters ?? (task === 'search_descriptions' ? 160 : task === 'excerpts' ? 220 : 300);
-  const rows = plan.items.map((item, index) => {
+  // Validate the entire explicit list above, including duplicate addresses
+  // across windows. A collection or repeated list was sliced at its source.
+  const { offset = 0 } = input;
+  const named = input.task === 'rewrite' || ('pages' in input && input.pages !== undefined);
+  const { selected, nextOffset } = named
+    ? slice(plan.items, { offset, limit: input.limit ?? plan.items.length })
+    : { selected: plan.items, nextOffset: plan.nextOffset };
+  const rows = selected.map((item, index) => {
     let skip = item.skip;
     if (!skip && !rewriting && !input.replaceExisting && item.before?.trim()) skip = 'already written';
     if (!skip && !item.source.trim()) skip = 'no source text';
@@ -380,7 +392,22 @@ async function copyPlan(state: ProjectState, input: Request) {
     }
     return { item, where, source, skip, choices };
   });
-  return { rows, limit, rewriting, nextOffset: plan.nextOffset };
+  // Even without sources in this call, leave room to inspect all choices
+  // later. Use JSON lengths so escaped characters count towards the cap.
+  // Reserve space for the envelope, skip reasons and replacement operations.
+  let room = MAX_RESULT_CHARS - 2000;
+  for (const [i, { item, where, choices, source, skip }] of rows.entries()) {
+    room -= JSON.stringify(where).length + 100;
+    if (!skip) {
+      room -= JSON.stringify(choices ?? source).length;
+      const replacement = choices ? Math.max(...choices.map((line) => JSON.stringify(line).length)) : limit * 2;
+      room -= JSON.stringify(item.change('')).length + replacement;
+    }
+    if (room >= 0) continue;
+    if (!i) return 'This source is too long to review. Choose a shorter field or narrow the sentence filter.';
+    return { rows: rows.slice(0, i), limit, rewriting, nextOffset: offset + i };
+  }
+  return { rows, limit, rewriting, nextOffset };
 }
 
 export const batchSchema = z.strictObject({

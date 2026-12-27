@@ -1462,3 +1462,87 @@ it('can follow an explicit literal rule across articles with the same meeting po
   });
   expect(inputs).toEqual([]);
 });
+
+it.each(['pages', 'collection'])(
+  'keeps a long %s batch readable with the same window for inspection, selection and review',
+  async (scope) => {
+    const { r, attach, inputs } = await connected(async function* () {
+      yield done('{"pick":2}');
+    });
+    attach();
+    const posts = Array.from({ length: 12 }, (_, i) =>
+      Array.from(
+        { length: 15 },
+        (_, j) => 'The trail ' + i + ' has a sign numbered ' + j + ' with the words "' + 'Blue lagoon '.repeat(11).trim() + '".'
+      )
+    );
+    const job = await quotedPosts(r, posts);
+    const initial = r.session.state;
+    const seen: string[] = [];
+    let offset = 0;
+    do {
+      const request =
+        scope === 'pages'
+          ? { ...job, offset: offset || undefined }
+          : { task: 'excerpts', collectionId: 'reports', verbatim: true, limit: 12, offset };
+      const inspect = (extra = {}) => r.call('studio_read', { operation: 'inspect_copy_batch', input: { request, ...extra } });
+      const { body: sources } = await inspect({ sources: true });
+      expect(sources.truncated).toBeUndefined();
+      const items = sources.items as { item: number; entryId: string; sentences: string[] }[];
+      expect(items.length).toBeGreaterThan(0);
+      if (offset === 0) expect(items.length).toBeLessThan(posts.length);
+      for (const [i, item] of items.entries()) {
+        expect(item.item).toBe(i + 1);
+        expect(item.sentences).toEqual(posts[job.pages.indexOf(item.entryId)]);
+        seen.push(item.entryId);
+      }
+      const preflight = await inspect();
+      expect(preflight.body.items).toEqual(items.map(({ sentences: _, ...address }) => address));
+      expect(preflight.body.nextOffset).toBe(sources.nextOffset);
+      const replacements = items.map(({ item }) => ({ item, sentence: 2 }));
+      const direct = await inspect({ sources: true, replacements });
+      expect(direct.body.truncated).toBeUndefined();
+      expect(direct.body.changes).toMatchObject(items.map(({ entryId, sentences }) => ({ input: { entryId, excerpt: sentences[1] } })));
+      const { body: preview } = await r.call('studio_edit', { changes: batch(request) });
+      expect(preview.status).toBe('proposed');
+      expect(preview.review).toMatchObject({
+        requests: items.length,
+        drafts: items.map(({ item, entryId, sentences }) => ({ item, entryId, text: sentences[1] }))
+      });
+      expect((preview.review as { nextOffset?: number }).nextOffset).toBe(sources.nextOffset);
+      const { proposal, proposalVersion } = preview;
+      const choices = await r.call('studio_read', {
+        operation: 'inspect_copy_choices',
+        proposal,
+        input: { items: items.map((r) => r.item) }
+      });
+      expect(choices.body.choices).toEqual(items.map(({ item, entryId: id, sentences }) => ({ item, id, sentences })));
+      expect((await r.call('studio_finish', { proposal, proposalVersion, action: 'discard' })).body.status).toBe('discarded');
+      offset += items.length;
+      expect(sources.nextOffset).toBe(offset === posts.length ? undefined : offset);
+    } while (offset < posts.length);
+    expect([...seen].sort()).toEqual([...job.pages].sort());
+    expect(inputs).toHaveLength(12);
+    expect(r.session.state).toBe(initial);
+  }
+);
+
+it('pages explicit fields while checking duplicates across every window', async () => {
+  const { r, target, inputs } = await connected();
+  const fields = ['heading', 'lead'].map((field) => ({ target: { ...target, partId: field }, field }));
+  const request = { task: 'rewrite', instruction: 'Use these words.', fields, limit: 1 };
+  const inspect = (extra = {}) =>
+    r.call('studio_read', {
+      operation: 'inspect_copy_batch',
+      input: { request: { ...request, ...extra }, replacements: [{ item: 1, text: draft }] }
+    });
+  const first = await inspect();
+  expect(first.body).toMatchObject({ nextOffset: 1, changes: [{ operation: 'set_text', input: { field: 'heading', text: draft } }] });
+  const second = await inspect({ offset: first.body.nextOffset });
+  expect(second.body).not.toHaveProperty('nextOffset');
+  expect(second.body.changes).toMatchObject([{ operation: 'set_text', input: { field: 'lead', text: draft } }]);
+  const duplicate = await inspect({ fields: [...fields, fields[0]] });
+  expect(duplicate.isError).toBe(true);
+  expect(duplicate.body.message).toMatch(/each field only once/);
+  expect(inputs).toEqual([]);
+});
