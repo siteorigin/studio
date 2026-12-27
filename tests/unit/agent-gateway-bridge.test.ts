@@ -1294,6 +1294,100 @@ describe('preparing guidance on the open project', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('fills exactly the missing values of a client change list locally on the original connection', async () => {
+    const { a, r, fetch, context } = await prepare();
+    const { projectId, revision } = context;
+    const home = r.session.state.site.homePageId;
+    const before = r.session.state;
+    const tasks = [heading.goal, metadata.goal];
+    const targets = [{ page: '/' }, { page: home }];
+    fetch.mockResolvedValueOnce(Response.json(rows(heading, metadata)));
+    const need = await a.call('studio_runbook', { task: tasks, local: true, prepare: { projectId, revision, targets, reuse: true } });
+    expect(need.body).toMatchObject({
+      status: 'needs_input',
+      missing: [
+        { row: 1, fields: ['text'] },
+        { row: 2, fields: ['title'] }
+      ],
+      prepared: expect.any(String)
+    });
+    const prepared = need.body.prepared;
+    const first = { text: 'Clay pots and bowls' };
+    const second = { title: 'Weekend ceramics' };
+    const fill = { prepared, rows: { 1: first, 2: second } };
+    const stranger = await agent('Different client');
+    expect((await stranger.call('studio_runbook', { fill })).body.status).toBe('unavailable');
+    for (const invalid of [
+      { task: tasks },
+      { search: false },
+      { local: false },
+      { prepare: { projectId, revision } },
+      { fill: { ...fill, local: true } },
+      { fill: { prepared, rows: [first, second] } },
+      { fill: { prepared, rows: { 0: first, 1: second } } },
+      { fill: { prepared, rows: { 1: { text: 'one' }, 9: second } } }
+    ])
+      expect((await a.call('studio_runbook', { fill, ...invalid })).body.status).toBe('invalid');
+    for (const bad of [
+      {},
+      { 1: first },
+      { 1: second, 2: first },
+      { 1: first, 2: second, 3: first },
+      { 1: { ...first, page: home }, 2: second },
+      { 1: { ...first, node: 'other' }, 2: second },
+      { 1: { ...first, item: 'other' }, 2: second }
+    ])
+      expect((await a.call('studio_runbook', { fill: { prepared, rows: bad } })).body.status).toBe('unavailable');
+    const reply = await a.call('studio_runbook', { fill });
+    expect(reply.body, JSON.stringify(reply.body)).toMatchObject({
+      status: 'ready',
+      saved: false,
+      helper: { mode: 'direct' },
+      prepared: expect.any(String),
+      preview: { mode: 'preview', projectId, revision, onlyPages: [home], changes: reply.body.prepared },
+      changes: [{ input: { props: { heading: first.text } } }, { input: { seoTitle: second.title } }]
+    });
+    expect(reply.body.prepared).not.toBe(prepared);
+    for (const id of [prepared, reply.body.prepared])
+      expect((await a.call('studio_runbook', { fill: { ...fill, prepared: id } })).body.status).toBe('unavailable');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ task: tasks, local: false, list: true });
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.session.state).toBe(before);
+    const preview = await a.call('studio_edit', reply.body.preview as Record<string, unknown>);
+    expect(preview.body).toMatchObject({ status: 'proposed', saved: false });
+    expect(r.session.state).toBe(before);
+  });
+
+  it('cannot fill a client change list across a revision or overwrite values already provided', async () => {
+    const { a, r, fetch, context } = await prepare();
+    const { projectId, revision } = context;
+    const tasks = [heading.goal, metadata.goal];
+    const targets = [{ page: '/', values: { text: 'Winter classes' } }, { page: '/' }];
+    fetch.mockResolvedValueOnce(Response.json(rows(heading, metadata)));
+    const need = await a.call('studio_runbook', { task: tasks, prepare: { projectId, revision, targets, reuse: true } });
+    const fill = { prepared: need.body.prepared, rows: { 2: { title: 'Clay classes' } } };
+    const changed = { ...fill, rows: { ...fill.rows, 1: { text: 'Different' } } };
+    expect((await a.call('studio_runbook', { fill: changed })).body.status).toBe('unavailable');
+    expect(
+      (
+        await a.call('studio_edit', {
+          projectId,
+          revision,
+          changes: [{ operation: 'update_site_brand', input: { tagline: 'Separate change' } }]
+        })
+      ).body.status
+    ).toBe('applied');
+    const after = r.session.state;
+    expect((await a.call('studio_runbook', { fill })).body).toMatchObject({
+      status: 'unavailable',
+      message: expect.stringMatching(/revision/)
+    });
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(r.session.state).toBe(after);
+  });
+
   it('declines a client change list if a suggestion drops a constraint or an approved value', async () => {
     const { r, a, fetch, context } = await prepare();
     const before = r.session.state;

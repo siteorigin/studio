@@ -17,12 +17,21 @@ export const guidedEdit = edit.extend({
 });
 type Options = z.infer<typeof prepare>;
 type Guide = z.infer<typeof guide>;
+const missingRows = z
+  .array(z.object({ row: z.number().int().min(1).max(8), fields: z.array(z.string()).min(1) }))
+  .min(1)
+  .max(8);
+export const fillList = z.strictObject({
+  prepared: z.uuid(),
+  rows: z.record(z.string().regex(/^[1-8]$/), z.record(z.string(), z.unknown()))
+});
 type Entry = {
   task: string | string[];
   context: Options;
   guide: Guide | z.infer<typeof changeList>;
   local: boolean;
   preview?: z.infer<typeof edit>;
+  missing?: z.infer<typeof missingRows>;
 };
 const expired = (): Reply => ({
   isError: true,
@@ -50,6 +59,21 @@ export class RunbookMemory {
     const entry = this.entries.get(id);
     if (entry) clearTimeout(entry.timer);
     this.entries.delete(id);
+  }
+
+  /** Complete a list without retransmitting the tasks, targets or any
+   * previous values. Only the exact unanswered fields can be supplied. */
+  fill({ prepared, rows }: z.infer<typeof fillList>) {
+    const plan = this.entries.get(prepared)?.plan;
+    if (!plan?.missing || plan.guide.status !== 'list' || !plan.context.targets || !Array.isArray(plan.task)) return;
+    if (Object.keys(rows).length !== plan.missing.length) return;
+    for (const { row, fields } of plan.missing) {
+      const values = rows[row];
+      if (!values || Object.keys(values).length !== fields.length || !fields.every((key) => Object.hasOwn(values, key))) return;
+    }
+    this.forget(prepared);
+    const targets = plan.context.targets.map(({ page, values }, i) => ({ page, values: { ...values, ...rows[i + 1] } }));
+    return { task: plan.task, guide: plan.guide, context: { ...plan.context, targets }, local: plan.local };
   }
 
   resume(id: string, task: Entry['task'], context: Options, local: boolean) {
@@ -89,6 +113,11 @@ export class RunbookMemory {
     )
       return result;
     if (!isError && body.status !== 'needs_input' && !body.preview) return result;
+    if (!isError && plan.guide.status === 'list' && body.status === 'needs_input') {
+      const missing = missingRows.safeParse(body.missing);
+      if (!missing.success) return result;
+      plan.missing = missing.data;
+    }
     const checked = body.preview && !isError ? edit.safeParse(body.preview) : undefined;
     if (checked?.success && checked.data.mode === 'preview' && body.checked) plan.preview = checked.data;
     if (Buffer.byteLength(JSON.stringify(plan)) > 256 * 1024) return result;
@@ -102,6 +131,9 @@ export class RunbookMemory {
       body: {
         ...body,
         prepared: id,
+        ...(plan.missing
+          ? { next: 'Send only fill with this prepared ID and rows keyed by row number. Include exactly the missing fields.' }
+          : {}),
         ...(plan.preview
           ? {
               changes: plan.preview.changes,
