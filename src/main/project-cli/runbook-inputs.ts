@@ -6,6 +6,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { COMPARE_LAYOUT_ARGS, compareLayoutProblem, PREVIEW_LAYOUT_ARGS } from '@agent/layout-args';
+import { READ_SOURCE_ARGS, sourceReadProblem } from '@agent/source-args';
 import { normalizeRoute, validateRoute } from '@shared/routes';
 import type { Reply } from '../agent-gateway/gateway';
 import { OUTLINE_ARGS, outlineProblem } from '../agent-gateway/outline-args';
@@ -23,7 +24,7 @@ const step = z.union([
   }),
   z.strictObject({
     tool: z.literal('studio_read'),
-    operation: z.enum(['inspect_outline', 'inspect_layout', 'compare_layout']),
+    operation: z.enum(['inspect_outline', 'inspect_layout', 'compare_layout', 'read_source']),
     proposal: z.literal('$proposal'),
     input
   }),
@@ -77,7 +78,11 @@ export const prepare = z.strictObject({
 const project = z.object({
   projectId: key,
   revision: z.number(),
-  can: z.object({ edit: z.boolean(), localAssistant: z.object({ ready: z.boolean(), model: key.optional() }) }),
+  can: z.object({
+    edit: z.boolean(),
+    developerMode: z.boolean().optional(),
+    localAssistant: z.object({ ready: z.boolean(), model: key.optional() })
+  }),
   pages: z.array(z.object({ id: key, route: key })),
   proposals: z.array(z.object({ id: key, proposalVersion: z.number().int().positive() })),
   editor: z.object({ selected: z.object({ target: SURFACE.studio_look.schema.shape.target }).nullish() }).optional()
@@ -197,6 +202,12 @@ export async function prepareGuide(
     }
   }
   const { goal, focus, steps, verify, requires, fields: hints } = found;
+  // A source review returns steps for the client. Never fetch code or
+  // prepare a change on the assumption that the caller reviewed it.
+  const source = steps.some((s) => s.tool === 'studio_read' && s.operation === 'read_source');
+  const codeUnavailable = () => unavailable('Reading component source requires Developer mode. Use read_component for the design.');
+  if (source && !can.developerMode) return codeUnavailable();
+  if (source && steps.some((s) => s.tool === 'studio_edit')) return unavailable('Review the source before planning edits locally.');
   const builds = steps.filter((s) => s.tool === 'studio_edit' && s.operation === 'upsert_page_with_sections');
   if (builds.length > 1 && !requires)
     return unavailable('Review multi-page edits with studio_describe before building on an existing site.');
@@ -342,6 +353,12 @@ export async function prepareGuide(
       if (!proposal || id !== values.proposal) return unavailable('Choose an open proposal from studio_context as values.proposal.');
     }
     if (step.tool === 'studio_read') {
+      if (step.operation === 'read_source') {
+        const args = READ_SOURCE_ARGS.strict().safeParse(step.input);
+        if (!args.success) return unavailable('Check the read_source inputs and supplied values for this step.');
+        const problem = sourceReadProblem(args.data);
+        if (problem) return unavailable('Check read_source. ' + problem);
+      }
       if (step.operation === 'inspect_outline') {
         const args = OUTLINE_ARGS.safeParse(step.input);
         if (!args.success) return unavailable('Check the inspect_outline inputs and supplied values for this step.');
@@ -398,6 +415,7 @@ export async function prepareGuide(
   if (!changes.length) {
     const current = await fresh();
     if (!current) return stale();
+    if (source && !current.can.developerMode) return codeUnavailable();
     if (proposal && !current.proposals.some((p) => p.id === proposal.id && p.proposalVersion === proposal.proposalVersion))
       return unavailable('The proposal changed. Read studio_context again.');
     return {

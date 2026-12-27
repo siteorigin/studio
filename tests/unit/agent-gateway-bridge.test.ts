@@ -498,6 +498,82 @@ describe('preparing guidance on the open project', () => {
     return { r, a, fetch, context };
   }
 
+  it('keeps code search values local, checks the proposal and leaves the read to the caller', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const goal = 'Find a rule in a proposed component';
+    const step = {
+      tool: 'studio_read',
+      operation: 'read_source',
+      proposal: '$proposal',
+      input: { definitionId: '$definition', find: '$selector' }
+    };
+    const reply = (steps: unknown[]) => Response.json({ status: 'guide', goal, verify: 'Check the rule.', steps });
+    const request = (values: object) => a.call('studio_runbook', { task: goal, local: true, prepare: { ...context, values } });
+    async function check(steps: unknown[], values: object) {
+      fetch.mockResolvedValueOnce(reply(steps));
+      return (await request(values)).body;
+    }
+    const definition = 'code.event-tickets-a14fg';
+    const selector = '.ticket {';
+    const input = { definitionId: definition, find: selector };
+    const saved = { ...step, proposal: undefined };
+    expect(await check([saved], { definition, selector })).toMatchObject({
+      status: 'unavailable',
+      message: expect.stringContaining('Developer mode')
+    });
+    r.settings.developerMode = true;
+    const before = r.session.state;
+    const source = '<p class="ticket">Tickets</p>\n<style>.ticket { min-height: 38px }</style>';
+    const created = await a.call('studio_edit', {
+      projectId: context.projectId,
+      revision: context.revision,
+      mode: 'preview',
+      changes: [{ operation: 'component.createCode', input: { definitionId: definition, name: 'Tickets', source } }]
+    });
+    expect(created.body.status).toBe('proposed');
+    const { proposal, proposalVersion } = created.body;
+    const values = { definition, selector, proposal };
+    expect(await check([step], { proposal, definition })).toMatchObject({ status: 'needs_input', fields: ['selector'] });
+    const prepared = await check([step], values);
+    const read = { operation: 'read_source', proposal, input };
+    expect(prepared).toMatchObject({
+      status: 'ready',
+      proposal,
+      proposalVersion,
+      steps: [{ tool: 'studio_read', ...read }],
+      helper: { mode: 'direct' }
+    });
+    expect(JSON.stringify(prepared)).not.toContain('38px');
+    expect((await a.call('studio_read', read)).body).toMatchObject({
+      proposalVersion,
+      total: 1,
+      matches: [{ line: 2, text: expect.stringContaining('38px') }]
+    });
+    for (const extra of [{ startLine: 1 }, { offset: -1 }, { hash: '' }, { find: '' }, { unexpected: true }]) {
+      expect(await check([{ ...step, input: { ...step.input, ...extra } }], values)).toMatchObject({ status: 'unavailable' });
+    }
+    expect(await check([{ ...step, proposal }], values)).toMatchObject({ status: 'unavailable' });
+    expect(await check([step], { ...values, proposal: 'unknown' })).toMatchObject({ status: 'unavailable' });
+    expect(await check([step, { tool: 'studio_edit', operation: 'apply_source_patch', input: {} }], values)).toMatchObject({
+      status: 'unavailable'
+    });
+    const query = { definition, selector: '$private' };
+    expect(await check([saved], query)).toMatchObject({
+      status: 'ready',
+      steps: [{ input: { definitionId: definition, find: '$private' } }]
+    });
+    fetch.mockImplementationOnce(async () => {
+      r.settings.developerMode = false;
+      return reply([step]);
+    });
+    expect((await request(values)).body).toMatchObject({ status: 'unavailable' });
+    r.settings.developerMode = true;
+    await a.call('studio_finish', { action: 'discard', proposal, proposalVersion });
+    expect(await check([step], values)).toMatchObject({ status: 'unavailable' });
+    expect(r.session.state).toEqual(before);
+    for (const [, init] of fetch.mock.calls) expect(JSON.parse(String(init.body))).toEqual({ task: goal, local: false });
+  });
+
   it('prepares outline and layout comparisons only for an open proposal named locally', async () => {
     const { r, a, fetch, context } = await prepare();
     const before = r.session.state;

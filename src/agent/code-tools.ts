@@ -10,6 +10,7 @@ import { handleOf } from '@engine/layout-controls';
 import { applyFailure, toolError, type ResultOutcome, type ToolOutcome } from './result';
 import type { TOOL_ARGS } from './tool-args';
 import type { ToolHost } from './tool-host';
+import { sourceReadProblem } from './source-args';
 
 /**
  * Send warnings with the result that saved the code so the next step can address them.
@@ -123,12 +124,8 @@ export function readSource(
   state: ProjectState,
   host: ToolHost
 ): ToolOutcome | ResultOutcome {
-  if (a.find !== undefined && (!a.find || a.startLine !== undefined || a.endLine !== undefined))
-    return toolError('INVALID_ARGUMENT', 'Give nonempty text in find without startLine or endLine.');
-  if (a.find === undefined && a.offset !== undefined)
-    return toolError('INVALID_ARGUMENT', 'Use offset only with find. For a range of lines, give startLine and endLine.');
-  if (a.endLine !== undefined && a.endLine < (a.startLine ?? 1))
-    return toolError('INVALID_ARGUMENT', 'endLine must be at least startLine.');
+  const problem = sourceReadProblem(a);
+  if (problem) return toolError('INVALID_ARGUMENT', problem);
   const def = Object.hasOwn(state.components, a.definitionId) ? state.components[a.definitionId] : undefined;
   if (!def) return toolError('INVALID_ARGUMENT', 'Unknown component.');
   if (def.kind !== 'code')

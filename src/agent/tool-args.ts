@@ -57,6 +57,7 @@ import { UPDATE_TASKS_ARGS } from './task-tools';
 import { READ_AUTHORS_ARGS, UPDATE_AUTHORS_ARGS } from './author-tools';
 import { NOTE_TOOL_ARGS } from './note-tools';
 import { LAYOUT_ARGS } from './layout-args';
+import { READ_SOURCE_ARGS } from './source-args';
 import { MAX_REVIEW_WIDTH, MIN_REVIEW_WIDTH } from '@shared/review-edition';
 import { DEFAULT_FILE_PAGE, MAX_FILE_PAGE } from './attached-files';
 import { FETCH_WEB_PAGE_ARGS } from './web-page-tool';
@@ -243,26 +244,7 @@ export const TOOL_ARGS = {
     scope: REQUESTED_SCOPE.optional().describe(SCOPE_NOTE),
     operations: z.array(EditOperationSchema).min(1).max(MAX_BATCH_OPERATIONS)
   }),
-  read_source: z.object({
-    definitionId: z.string(),
-    startLine: z.number().int().min(1).optional(),
-    endLine: z.number().int().min(1).optional(),
-    find: z
-      .string()
-      .min(1)
-      .max(240)
-      .optional()
-      .describe(
-        'Exact case-sensitive text. Instead of a line range, return up to eight matches with nearby code, line and column starting at 1, and the whole source hash. Read line 1 separately for editable properties.'
-      ),
-    offset: z
-      .number()
-      .int()
-      .nonnegative()
-      .optional()
-      .describe('With find only. Skip this many matches. Continue at nextOffset with the same text and hash.'),
-    hash: z.string().min(1).optional().describe('Require the source hash from a previous read.')
-  }),
+  read_source: READ_SOURCE_ARGS,
   apply_source_patch: z.object({
     definitionId: z.string(),
     expectedRevision: z.number().int().describe('The revision read_source returned. On a mismatch, read it again.'),
