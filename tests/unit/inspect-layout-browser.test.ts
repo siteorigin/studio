@@ -697,6 +697,33 @@ describe('text over a background image', () => {
 
 describe('layout inspection of chosen elements (#743)', () => {
   const at = (node: string, items = '') => ({ ctx: 'page:p', node, items });
+  it.skipIf(!browserInstalled)(
+    'measures the painted markers of one row, excluding its siblings and an identical binding elsewhere',
+    async () => {
+      const body = `<section ${so('schedule')} data-so-code>
+      <span data-so-text="items.title#a" style="position:absolute;left:12.25px;top:157.25px;width:120px;height:20px">Glazing</span>
+      <span data-so-text="items.time#a" style="position:absolute;left:255px;top:190px;width:57.75px;height:20.25px">9 am</span>
+      <span data-so-text="items.details#a" hidden>Hidden</span>
+      <span data-so-text="items.title#b" style="position:absolute;left:0;top:70px">Other item</span>
+    </section>
+    <section ${so('other')} data-so-code><span data-so-text="items.title#a">Other timetable</span></section>`;
+      const item = (...fields: string[]) => ({ list: 'items', members: fields.map((bind) => ({ ...at('schedule'), bind })) });
+      const targets = [
+        item('items.title#a', 'items.time#a', 'items.details#a', 'items.time#a'),
+        item('items.details#a'),
+        item('items.title#c'),
+        at('title')
+      ];
+      const result = await inspect(body, 390, { targets });
+      expect(result.targets).toMatchObject([
+        { visible: true, elements: [{ visible: true, box: { x: 12, y: 157, width: 301, height: 54 } }] },
+        { visible: false, elements: [{ visible: false, box: null }] },
+        { visible: false, elements: [] },
+        { visible: true }
+      ]);
+      expect(result.leftovers).toBe(0);
+    }
+  );
   it.skipIf(!browserInstalled)('measures the source crop of an image against its own content box at each width', async () => {
     const body = `<style>
       img { width:220px; height:120px; padding:8px; border:2px solid; box-sizing:border-box; object-fit:cover; object-position:20% 10%; transform:scaleX(0.5) }

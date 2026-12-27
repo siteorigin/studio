@@ -4,7 +4,7 @@ import { codeTextField, codeTextValue } from '@shared/code-text';
 import { placementItems, repeatedPartList } from '@shared/item-styles';
 import { descOf, resolveRef } from '@shared/model';
 import type { ElementRef, ProjectState } from '@shared/types';
-import type { CaptureTarget } from '../capture-area';
+import type { CaptureTarget, MarkedRow } from '../capture-area';
 import type { Look } from './picture';
 
 /** An item ID alone must resolve in exactly one local list, including after a move. */
@@ -40,9 +40,13 @@ export function pictureTarget(state: ProjectState, pageId: string, target: Look[
   const resolved = resolveLayoutTargets(state, pageId, [{ owner, nodeId, partId, itemId: partId ? itemId : undefined }]);
   if (!resolved.ok) return resolved.message.replace('refs[0]', 'target');
   const placement = resolved.targets[0];
-  const desc = descOf(state, placement);
-  if (!itemId || partId) return desc;
+  if (!itemId || partId) return descOf(state, placement);
+  return rowTarget(state, pageId, placement, itemId);
+}
 
+export function rowTarget(state: ProjectState, pageId: string, placement: ElementRef, itemId: string): MarkedRow | string {
+  const { owner, nodeId } = placement;
+  const desc = descOf(state, placement);
   // An edit_list target names a row even when its component exposes only
   // text markers (a timetable), or several independent parts (a gallery).
   // Never infer the rendered order from the list index.

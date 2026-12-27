@@ -12,6 +12,7 @@ import { MAX_REPORT_CHARS, rhythm } from './rhythm.js';
 import { errors } from './reporting.js';
 import { spaceAround, spaceReader } from './space-around.js';
 import { visibleGridColumns } from './spacing.js';
+import { rowReport, targetElements } from './capture-geometry.js';
 
 /**
  * Measure the page. Images get until `deadline` to be requested again; the readability checks stop at
@@ -166,7 +167,9 @@ export async function inspect(deadline, readableBy = deadline + 1500, opts = {})
     ...(notes ? { rhythm: notes } : {}),
     runtimeErrors: errors.slice(-10),
     runtimeErrorCount: errors.length,
-    ...(found ? { targets: found.map((els) => targetReport(els, opts, spacing)) } : {}),
+    ...(found
+      ? { targets: found.map((els, i) => (Array.isArray(opts.targets[i]?.members) ? rowReport(els) : targetReport(els, opts, spacing))) }
+      : {}),
     ...(preview ? { preview } : {}),
     ...(opts.gaps ? stackReport(readableBy + 500) : {})
   };
@@ -249,6 +252,9 @@ export function* textsUnder(sources) {
 
 /** The elements a descriptor finds, or none when it cannot be looked up (a malformed part or slot name). */
 function safeFindAll(desc) {
+  // A row is an exact group. If its markers cannot be checked, fail
+  // the measurement instead of reporting a row with no matches.
+  if (Array.isArray(desc.members)) return [...targetElements(desc)];
   try {
     return findAll(desc);
   } catch {

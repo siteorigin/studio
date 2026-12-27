@@ -817,10 +817,36 @@ try {
     assert.ok(box.width > 0 && box.height > 0 && box.x >= 0 && box.x + box.width <= 390);
     if (i) assert.ok(box.y >= cards[i - 1].y + cards[i - 1].height);
   }
+  step('compare the same cards across the phone breakpoint in one geometry report');
+  const refs = [{ ...placement, partId: card }, change.input.target];
+  const geometry = await ok('studio_read', {
+    operation: 'compare_layout',
+    proposal,
+    input: { pageId: pricing.id, widths: [390, 767, 768, 1280], refs, compare: 'saved' }
+  });
+  assert.equal(geometry.images.length, 0);
+  assert.equal(geometry.body.comparedWithRevision, inspected.revision);
+  assert.deepEqual(geometry.body.refs, refs);
+  const positionsOf = (rows) => rows.map(({ x, y, width, height }) => [x, y, width, height]);
+  const views = geometry.body.views;
+  assert.deepEqual(
+    views.map(({ width }) => width),
+    [390, 767, 768, 1280]
+  );
+  assert.deepEqual(views[0].targets[0].boxes, positionsOf(cards));
+  assert.deepEqual(
+    views.map(({ changedRefs }) => changedRefs),
+    [[1, 2], [1, 2], [], []]
+  );
   for (const width of [767, 768]) {
-    const input = { pageId: pricing.id, viewport: width, refs: [{ ...placement, partId: card }, change.input.target], computed: true };
+    const input = { pageId: pricing.id, viewport: width, refs, computed: true };
     const savedLayout = await ok('studio_read', { operation: 'inspect_layout', input });
     const measured = await ok('studio_read', { operation: 'inspect_layout', proposal, input });
+    const view = views.find((v) => v.width === width);
+    for (const [i, row] of view.targets.entries()) {
+      assert.deepEqual(row.boxes, positionsOf(measured.body.report.targets[i].elements.map((e) => e.box)));
+      assert.deepEqual(row.before ?? row.boxes, positionsOf(savedLayout.body.report.targets[i].elements.map((e) => e.box)));
+    }
     const columns = (layout) => {
       const { computed } = layout.body.report.targets[1].elements[0];
       assert.equal(computed.display, 'grid');

@@ -195,6 +195,8 @@ describe('finding an operation', () => {
     ['adjust the focal point of the photo', 'style_element'],
     ['add alternative text for a photograph', 'set_text'],
     ['which grid tracks does the browser render', 'inspect_layout'],
+    ['compare card positions across widths', 'compare_layout'],
+    ['did the boxes move at the phone breakpoint', 'compare_layout'],
     ['find the box that makes the page scroll sideways', 'inspect_layout'],
     ['is the phone page wider than the display', 'inspect_layout'],
     ['where was this website last published', 'publishing_status'],

@@ -1,0 +1,230 @@
+/** Geometry comparisons share the targets, mounts and measurements of inspect_layout. */
+import { afterEach, expect, it, vi } from 'vitest';
+import { closeRigs, rig } from './helpers/agent-gateway';
+
+afterEach(closeRigs);
+
+const operation = 'compare_layout';
+const element = (x = 0, y = 0) => ({ visible: true, box: { x, y, width: 220, height: 80 } });
+const hidden = { visible: false, box: null };
+const report = (width: number, elements = [element()]) => ({
+  viewportWidth: width,
+  documentWidth: width,
+  documentHeight: 1600,
+  targets: [{ visible: true, elements }]
+});
+
+async function project() {
+  const r = await rig();
+  const pageId = r.session.state.site.homePageId;
+  const nodeId = r.session.state.pages[pageId].rootIds[0];
+  const ref = { owner: { kind: 'page' as const, id: pageId }, nodeId };
+  const input = { pageId: '/', refs: [ref], widths: [390, 767, 768, 1280] };
+  const inspect = (options = {}, proposal?: unknown, signal?: AbortSignal) =>
+    r.call('studio_read', { operation, proposal, input: { ...input, ...options } }, signal);
+  const preview = async () => {
+    const answer = await r.call('studio_edit', {
+      mode: 'preview',
+      changes: [{ operation: 'set_text', input: { target: ref, field: 'heading', text: 'Coastal walks from the pier' } }]
+    });
+    expect(answer.body.status).toBe('proposed');
+    return answer.body.proposal;
+  };
+  const mount = vi.spyOn(r.studio, 'preparePage');
+  const release = vi.spyOn(r.studio, 'releasePage');
+  return { r, ref, pageId, input, inspect, preview, mount, release };
+}
+
+it('measures each snapshot once per width and reports only the prior boxes that differ', async () => {
+  const { r, ref, pageId, inspect, preview, mount, release } = await project();
+  const { state, revision } = r.session;
+  const proposal = await preview();
+  const saved: number[] = [];
+  const proposed: number[] = [];
+  r.studio.inspectPage = async ({ targets, width, pageId: id }, _signal, target) => {
+    expect(id).toBe(pageId);
+    expect(targets).toMatchObject([ref]);
+    const base = target.state() === state;
+    (base ? saved : proposed).push(width);
+    const stacked = !base && width < 768;
+    const row = report(width, [element(), stacked ? element(0, 96) : element(240)]);
+    if (stacked) row.documentHeight += 96;
+    if (width === 390 && !stacked) row.documentWidth = 460;
+    return row;
+  };
+  const response = await inspect({ compare: 'saved' }, proposal);
+  expect(response.body).toMatchObject({ pageId, proposal, proposalVersion: 1, comparedWithRevision: revision, refs: [ref] });
+  const before = [
+    [0, 0, 220, 80],
+    [240, 0, 220, 80]
+  ];
+  const after = [
+    [0, 0, 220, 80],
+    [0, 96, 220, 80]
+  ];
+  expect(response.body.views).toEqual(
+    [390, 767, 768, 1280].map((width) => ({
+      width,
+      documentWidth: width,
+      viewport: width < 768 ? 'phone' : width === 768 ? 'tablet' : 'desktop',
+      documentHeight: width < 768 ? 1696 : 1600,
+      targets: width < 768 ? [{ ref: 1, boxes: after, before }] : [{ ref: 1, boxes: before }],
+      changedRefs: width < 768 ? [1] : [],
+      ...(width < 768 ? { heightBefore: 1600 } : {}),
+      ...(width === 390 ? { widthBefore: 460 } : {})
+    }))
+  );
+  expect(response.images).toBeUndefined();
+  expect(saved).toEqual([390, 767, 768, 1280]);
+  expect(proposed).toEqual(saved);
+  expect(mount).toHaveBeenCalledTimes(2);
+  expect(release).toHaveBeenCalledTimes(2);
+  expect(r.session.state).toBe(state);
+});
+
+it('keeps hidden matches distinct from missing nodes and measures each requested width in order', async () => {
+  const { r, ref, inspect, mount, release } = await project();
+  const heading = { ...ref, partId: 'heading' };
+  const frames = vi.fn(async ({ width }: { width: number }) => ({
+    ...report(width),
+    targets: [
+      { visible: false, elements: [] },
+      { visible: true, elements: [hidden, element(16, 200), hidden] }
+    ]
+  }));
+  r.studio.inspectPage = frames;
+  const { body } = await inspect({ refs: [ref, heading], widths: [1280, 390] });
+  expect(body.refs).toEqual([ref, heading]);
+  expect(body.views).toEqual(
+    [1280, 390].map((width) => ({
+      width,
+      documentWidth: width,
+      documentHeight: 1600,
+      viewport: width === 390 ? 'phone' : 'desktop',
+      targets: [
+        { ref: 1, boxes: [] },
+        { ref: 2, boxes: [null, [16, 200, 220, 80], null] }
+      ]
+    }))
+  );
+  expect(body).not.toHaveProperty('comparedWithRevision');
+  expect(mount).toHaveBeenCalledTimes(1);
+  expect(release).toHaveBeenCalledTimes(1);
+  expect(frames).toHaveBeenCalledTimes(2);
+});
+
+it('refuses invalid widths, unknown addresses, wrong targets or absent proposals before starting a measurement', async () => {
+  const { inspect, ref, mount } = await project();
+  for (const invalid of [
+    { refs: [] },
+    { refs: [{ ...ref, nodeId: 'n_missing' }] },
+    { refs: [{ ...ref, owner: { kind: 'page', id: 'pg_other' } }] },
+    { refs: [{ ...ref, itemId: 'it_unknown' }] },
+    { refs: [ref, ref] },
+    { pageId: '/not-found/' },
+    { compare: 'saved' },
+    { widths: [] },
+    { widths: [239] },
+    { widths: [2561] },
+    { widths: [390, 390] },
+    { widths: [300, 400, 500, 600, 700] }
+  ])
+    expect((await inspect(invalid)).isError, JSON.stringify(invalid)).toBe(true);
+  expect(mount).not.toHaveBeenCalled();
+});
+
+it('rejects incomplete measurements instead of reporting unchanged bounds', async () => {
+  const { r, inspect, preview, release } = await project();
+  const proposal = await preview();
+  const { state } = r.session;
+  const wrong = [
+    { error: 'This page went away.' },
+    null,
+    report(400),
+    { ...report(390), targets: [] },
+    { ...report(390), targets: [{ visible: true, elements: [{ ...element(), measured: false }] }] },
+    { ...report(390), targets: [{ visible: true, elements: [{ ...hidden, visible: true }] }] },
+    { ...report(390), targets: [{ visible: false, elements: [element()] }] },
+    { ...report(390), targets: [{ visible: true, elements: [element()], omittedElements: 1 }] }
+  ];
+  for (const missing of wrong) {
+    r.studio.inspectPage = async ({ width }, _signal, target) => (target.state() === state ? missing : report(width));
+    const response = await inspect({ widths: [390], compare: 'saved' }, proposal);
+    expect(response.isError, JSON.stringify(missing)).toBe(true);
+    expect(response.body.message).toMatch(/starting revision.*390/i);
+    expect(response.body).not.toHaveProperty('views');
+  }
+  expect(release).toHaveBeenCalledTimes(wrong.length * 2);
+  expect(r.session.state).toBe(state);
+});
+
+it('releases the isolated page on cancellation without calling later widths', async () => {
+  const { r, inspect, release } = await project();
+  const stop = new AbortController();
+  let count = 0;
+  r.studio.inspectPage = async ({ width }) => {
+    if (++count === 2) stop.abort();
+    return report(width);
+  };
+  const response = await inspect({}, undefined, stop.signal);
+  expect(response.isError).toBe(true);
+  expect(response.body).not.toHaveProperty('views');
+  expect(count).toBe(2);
+  expect(release).toHaveBeenCalledTimes(1);
+});
+
+it('does not use a new page as evidence of its own earlier layout', async () => {
+  const { r, inspect, mount } = await project();
+  const pageId = 'pg_open';
+  const owner = { kind: 'page', id: pageId };
+  const opened = await r.call('studio_edit', {
+    mode: 'preview',
+    changes: [
+      { operation: 'page.create', input: { pageId, title: 'Open day', route: '/open/' } },
+      { operation: 'node.insert', input: { owner, newNodeId: 'n_plans', componentId: 'pricing.plans' } }
+    ]
+  });
+  expect(opened.body.status, JSON.stringify(opened.body)).toBe('proposed');
+  const options = { pageId: '/open/', refs: [{ owner, nodeId: 'n_plans' }], widths: [390] };
+  expect((await inspect({ ...options, compare: 'saved' }, opened.body.proposal)).body.message).toMatch(/starting revision/);
+  expect(mount).not.toHaveBeenCalled();
+  r.studio.inspectPage = async ({ width }) => report(width);
+  const current = await inspect(options, opened.body.proposal);
+  expect(current.body).toMatchObject({ pageId, views: [{ width: 390 }] });
+  expect(current.body).not.toHaveProperty('comparedWithRevision');
+});
+
+it('follows a specific timetable entry by the same markers as its screenshot', async () => {
+  const { r, pageId, inspect, ref } = await project();
+  const owner = ref.owner;
+  const nodeId = 'n_timetable';
+  const inserted = await r.call('studio_edit', {
+    changes: [{ operation: 'node.insert', input: { owner, componentId: 'content.schedule', newNodeId: nodeId } }]
+  });
+  expect(inserted.body.status).toBe('applied');
+  const { state } = r.session;
+  const row = state.pages[pageId].nodes[nodeId];
+  if (row.kind !== 'instance') throw new Error('Missing timetable');
+  const list = state.components[row.definitionId].properties.items;
+  if (list.type !== 'list') throw new Error('Not a list');
+  const itemId = ((row.props.items ?? list.default) as { id: string }[])[0].id;
+  const item = { owner, nodeId, itemId };
+  const capture = vi.spyOn(r.studio, 'shoot');
+  await r.call('studio_look', { pageId, target: item, widths: [390], measure: false });
+  const target = capture.mock.calls[0][4]?.target;
+  expect(target).toMatchObject({
+    list: 'items',
+    members: expect.arrayContaining([expect.objectContaining({ bind: 'items.title#' + itemId })])
+  });
+  const measured = vi.spyOn(r.studio, 'inspectPage').mockResolvedValue(report(390));
+  expect((await inspect({ refs: [item], widths: [390] })).body).toMatchObject({ refs: [item], views: [{ width: 390 }] });
+  expect(measured.mock.calls[0][0].targets).toEqual([target]);
+  for (const wrong of [
+    { ...item, itemId: 'some-other-id' },
+    { ...item, itemId: '' },
+    { ...item, partId: 'time' }
+  ])
+    expect((await inspect({ refs: [wrong], widths: [390] })).isError).toBe(true);
+  expect(measured).toHaveBeenCalledTimes(1);
+  expect(capture).toHaveBeenCalledTimes(1);
+});

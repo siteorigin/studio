@@ -56,6 +56,14 @@ describe('a layout check of a page', () => {
     expect(loads[1].command()).not.toHaveProperty('markup');
   });
 
+  it('keeps a resolved row beside ordinary element references on a layout check', async () => {
+    const { d, loads } = deps([{ sections }]);
+    const ref = { owner: { kind: 'page' as const, id: home }, nodeId: state.pages[home].rootIds[0], instancePath: [] };
+    const row = { list: 'items', members: [{ ctx: 'page:' + home, node: ref.nodeId, items: '', bind: 'items.title#first' }] };
+    await inspectLayoutPage({ requestId: 'row', pageId: home, width: 390, targets: [row, ref] }, d);
+    expect(loads[0].command()).toMatchObject({ targets: [row, { node: ref.nodeId }] });
+  });
+
   it('only requests computed styles for named elements', async () => {
     const { d, loads } = deps([{ sections }, { sections }]);
     const req = { requestId: 'styles', pageId: home, width: 390, computed: true };

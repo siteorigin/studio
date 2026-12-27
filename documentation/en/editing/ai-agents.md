@@ -38,6 +38,7 @@ Ask for a screenshot of the whole page, one section or a single item. A wirefram
 
 - “Show me just the second price card on a phone with a little space around it.”
 - “Show the same section as a wireframe at 767 and 768 pixels wide.”
+- “Measure the price cards on both sides of the phone breakpoint. Which cards moved? Check that the desktop positions stayed the same.”
 - “List the headings and links in reading order. Flag any buttons without an accessible name.”
 - “Show the phone menu open and tell me which pages I can reach from it.”
 - “Show me how the booking link looks on hover and when it has keyboard focus.”
@@ -53,6 +54,8 @@ Before you publish, ask the agent to check the site and list what it couldn't ch
 For a precise extraction, try “In my published walks, preview the sentence containing ‘meeting point’ as the excerpt. Only fill empty excerpts where the phrase occurs once. Skip anything uncertain.” Studio can do this without a local model. Check the sentences and skipped articles before you approve the batch.
 
 ## Get a second opinion from Studio One {#studio-one}
+
+Your agent can choose exact sentences for excerpts or search descriptions even without Studio One. Ask it to show you the original words and leave out articles that don’t answer your question.
 
 If Studio One is running on your computer, your agent can ask it for advice or a draft. For example, select a heading and say “Ask Studio One for a short heading inviting beginners to pottery classes in Muizenberg. Show me the draft on a phone before saving.”
 

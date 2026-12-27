@@ -6,7 +6,8 @@
  * pixels leave the app. Pure but for what `deps` gives, so it is tested without Electron.
  */
 import type { InspectLayoutOptions } from '@shared/api';
-import type { ProjectState } from '@shared/types';
+import type { ElementRef, ProjectState } from '@shared/types';
+import type { MarkedRow } from './capture-area';
 import type { PaletteScheme } from '@shared/color-scheme';
 import { descOf } from '@shared/model';
 import {
@@ -24,7 +25,8 @@ import {
  * `pageId`: a page's or an entry's ID, or a published entry's or a collection index's address (see measuredTree).
  * `targets`: only these elements are measured; `focus`: only findings on these elements are listed.
  */
-export type LayoutRequest = { requestId: string; pageId: string; width: number } & InspectLayoutOptions;
+export type LayoutOptions = Omit<InspectLayoutOptions, 'targets'> & { targets?: Array<ElementRef | MarkedRow> };
+export type LayoutRequest = { requestId: string; pageId: string; width: number } & LayoutOptions;
 
 /**
  * What a page is measured as when it is not the open project's page in the preview (#5176): a variation's draft, its
@@ -250,7 +252,7 @@ function measure(req: LayoutRequest, attempt: number, deps: LayoutDeps, at?: (ro
       command: () => {
         // Elements asked for are found as the canvas finds a selection, against the project as it is now.
         const now = deps.state();
-        const targets = Array.isArray(req.targets) && now ? req.targets.map((t) => descOf(now, t)) : undefined;
+        const targets = Array.isArray(req.targets) && now ? req.targets.map((t) => ('members' in t ? t : descOf(now, t))) : undefined;
         // `focus`: only findings on these elements are listed (validate_project narrowed to them).
         const focus = Array.isArray(req.focus) ? req.focus : undefined;
         // `animations`: an entrance under way is let end, so a box part way in is not measured as overflow.

@@ -30,6 +30,7 @@ import { batchSchema, inspectCopyBatch } from './copy-drafts';
 import { choicesSchema } from './copy-review';
 import { generatedCss } from './generated-css';
 import { outline } from './outline';
+import { layoutBoxes } from './layout-boxes';
 
 type Result = Record<string, unknown> | string;
 export type QueryContext = CallContext & {
@@ -347,4 +348,14 @@ const copyChoices = query({
   read: (_state, { items }, ctx) => ctx.copyChoices?.(items) ?? 'Give the proposal from a verbatim draft_site_copy batch.'
 });
 
-export const QUERIES = [styles, references, query(localAdvice), copyBatch, copyChoices, query(generatedCss), query(outline), responsive];
+export const QUERIES = [
+  styles,
+  references,
+  query(localAdvice),
+  copyBatch,
+  copyChoices,
+  query(generatedCss),
+  query(outline),
+  query(layoutBoxes),
+  responsive
+];

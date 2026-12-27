@@ -526,6 +526,25 @@ describe('preparing guidance on the open project', () => {
     const view = { pageId: '$page', viewport: 390 };
     const row = { tool: 'studio_read', operation: 'inspect_outline', proposal: '$proposal', input: { ...view, compare: 'saved' } };
     const layout = { tool: 'studio_read', operation: 'inspect_layout', proposal: '$proposal', input: view };
+    const refs = [{ owner: { kind: 'page', id: home.id }, nodeId: node.id }];
+    const boxes = {
+      tool: 'studio_read',
+      operation: 'compare_layout',
+      proposal: '$proposal',
+      input: { pageId: '$page', widths: [767, 768], refs: '$refs', compare: 'saved' }
+    };
+    expect(await check([boxes], { proposal, refs })).toMatchObject({
+      status: 'ready',
+      proposal,
+      proposalVersion,
+      steps: [{ ...boxes, proposal, input: { ...boxes.input, pageId: home.id, refs } }]
+    });
+    for (const invalid of [{ widths: [390, 390] }, { widths: [199] }, { refs: [] }, { viewport: 390 }]) {
+      expect(await check([{ ...boxes, input: { ...boxes.input, ...invalid } }], { proposal, refs })).toMatchObject({
+        status: 'unavailable'
+      });
+    }
+    expect(await check([{ ...boxes, proposal: undefined }], { refs })).toMatchObject({ status: 'unavailable' });
     const photo = { tool: 'studio_look', input: { pageId: '$page', proposal: '$proposal', widths: [390], compare: 'summary' } };
     expect(await check([row], {})).toMatchObject({ status: 'needs_input', fields: ['proposal'] });
     const ready = await check([row, layout, photo]);

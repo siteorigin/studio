@@ -10,6 +10,7 @@ import { VIEWPORT_PRESETS } from '@shared/styles';
 import type { ProjectState } from '@shared/types';
 import { controlCrop, hasCaptureRegion, type Box, type CaptureTarget } from '../capture-area';
 import type { ReviewShot } from '../review-shot';
+import type { LayoutOptions } from '../layout-inspection';
 import type { Legend } from './drawing';
 import type { Reply } from './gateway';
 import { comparePictures, pagePicture, type Look } from './picture';
@@ -17,7 +18,7 @@ import { pictureTarget } from './picture-target';
 import { layoutSummary } from './reports';
 import type { CallContext, Proposal } from './work';
 
-type Page = { error: string } | { url: string; inspect(width: number, options?: InspectLayoutOptions): Promise<unknown> };
+type Page = { error: string } | { url: string; inspect(width: number, options?: LayoutOptions): Promise<unknown> };
 
 export async function readyPreview({ studio, signal, opening }: CallContext): Promise<{ url: string } | { error: string }> {
   // A fast client can finish editing a new site before the preview server has a URL.

@@ -37,3 +37,24 @@ export const LAYOUT_ARGS = z.object({
 export const PREVIEW_LAYOUT_ARGS = LAYOUT_ARGS.extend({
   viewport: LAYOUT_ARGS.shape.viewport.or(z.number().int().min(240).max(2560))
 });
+
+/** Exact breakpoint checks reuse inspect_layout's elements on each snapshot. */
+export const COMPARE_LAYOUT_ARGS = z.strictObject({
+  pageId: z.string().min(1).describe('Page or entry ID, or a public route.'),
+  refs: LAYOUT_ARGS.shape.refs
+    .unwrap()
+    .describe('One to ten distinct inspect_layout refs. Give itemId without partId for the bounds of all visible markers of that row.'),
+  widths: z
+    .array(z.number().int().min(240).max(2560))
+    .min(1)
+    .max(4)
+    .describe('Distinct widths in CSS pixels, for example [390,767,768,1280].'),
+  scheme: LAYOUT_ARGS.shape.scheme,
+  compare: z.literal('saved').optional().describe('With a proposal, include changed bounds from its starting revision.')
+});
+
+export function compareLayoutProblem({ widths, refs, compare }: z.infer<typeof COMPARE_LAYOUT_ARGS>, proposal: boolean) {
+  if (new Set(widths).size !== widths.length || new Set(refs.map((ref) => JSON.stringify(ref))).size !== refs.length)
+    return 'Give each ref and each width only once.';
+  if (compare && !proposal) return 'Give a proposal to compare it with its starting revision.';
+}

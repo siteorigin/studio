@@ -216,7 +216,24 @@ Send this shape to `studio_edit`, substituting the IDs and revision from Studio.
 }
 ```
 
-Pass the returned `proposal` to `studio_look` with `pageId`, `compare: true` and `widths: [390, 767, 768, 1440]`. For card positions, call `inspect_layout` on the proposal with the repeated part in `refs` and an exact CSS width or a preset in `viewport`. Check the measured widths, failures and any stale notice before describing the result.
+For card positions, pass the proposal to `studio_read`. Use the repeated part from `inspect_element`. A single measurement covers the requested widths in both snapshots.
+
+```json
+{
+  "operation": "compare_layout",
+  "proposal": "<proposal>",
+  "input": {
+    "pageId": "pg_pricing",
+    "widths": [390, 767, 768, 1440],
+    "compare": "saved",
+    "refs": [{ "owner": { "kind": "page", "id": "pg_pricing" }, "nodeId": "n_prices", "partId": "plan" }]
+  }
+}
+```
+
+Each view reports the document size and one list of boxes per ref. The numbers in `changedRefs` start at 1 and refer to the input order. A changed target includes `before` from the proposal’s starting revision. Compare x positions and widths to check for one column, then check that each card starts below the previous one. A null box marks a hidden match. An empty list means the marker was absent. For an item that might move within the list, use its `itemId` with the placement. Omit `partId` to include all its visible parts and text in one box.
+
+Omit `compare` to measure one snapshot, including a brand new section. Use `inspect_layout` for spacing and computed styles at one exact width or preset. To check appearance, pass the proposal to `studio_look` with `pageId`, `compare: true` and the same `widths`. Check the measured widths, failures and any stale notice before describing the result.
 
 To revise the proposal, give `studio_edit` the `proposal` and `proposalVersion` instead of the saved revision. A successful extension advances the version. After review, send `studio_finish` the pair just reviewed and the user's choice of `apply` or `discard`.
 

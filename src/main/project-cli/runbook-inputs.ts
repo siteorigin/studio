@@ -5,7 +5,7 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { PREVIEW_LAYOUT_ARGS } from '@agent/layout-args';
+import { COMPARE_LAYOUT_ARGS, compareLayoutProblem, PREVIEW_LAYOUT_ARGS } from '@agent/layout-args';
 import { normalizeRoute, validateRoute } from '@shared/routes';
 import type { Reply } from '../agent-gateway/gateway';
 import { OUTLINE_ARGS, outlineProblem } from '../agent-gateway/outline-args';
@@ -23,7 +23,7 @@ const step = z.union([
   }),
   z.strictObject({
     tool: z.literal('studio_read'),
-    operation: z.enum(['inspect_outline', 'inspect_layout']),
+    operation: z.enum(['inspect_outline', 'inspect_layout', 'compare_layout']),
     proposal: z.literal('$proposal'),
     input
   }),
@@ -350,6 +350,12 @@ export async function prepareGuide(
       }
       if (step.operation === 'inspect_layout' && !PREVIEW_LAYOUT_ARGS.strict().safeParse(step.input).success)
         return unavailable('Check the inspect_layout inputs and supplied values for this step.');
+      if (step.operation === 'compare_layout') {
+        const args = COMPARE_LAYOUT_ARGS.safeParse(step.input);
+        if (!args.success) return unavailable('Check the compare_layout inputs and supplied values for this step.');
+        const problem = compareLayoutProblem(args.data, id !== undefined);
+        if (problem) return unavailable('Check compare_layout. ' + problem);
+      }
     }
     if (step.tool !== 'studio_look') continue;
     const parsed = SURFACE.studio_look.schema.safeParse(step.input);

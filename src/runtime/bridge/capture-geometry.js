@@ -37,21 +37,47 @@ export function captureAddress(el, picture = false) {
   return { desc: findingDesc(el), box, ...(picture && box ? { picture: pictureOf(el) } : {}) };
 }
 
+// A price can carry both a part and a text marker. Count each element
+// once and never widen a missing item to the entire placement.
+export function* targetElements(target) {
+  const seen = new Set();
+  for (const desc of target.members ?? [target]) {
+    for (const el of findAll(desc)) {
+      if (seen.has(el)) continue;
+      seen.add(el);
+      yield el;
+    }
+  }
+}
+
+/** A row's visible markers are one region, rounded outwards as for a picture crop. */
+export function rowReport(els) {
+  if (!els.length) return { visible: false, elements: [] };
+  let left = Infinity,
+    top = Infinity,
+    right = -Infinity,
+    bottom = -Infinity;
+  for (const el of els) {
+    const b = pageBox(rectOf(el, 'painted'));
+    if (!b) continue;
+    left = Math.min(left, Math.floor(b.x));
+    top = Math.min(top, Math.floor(b.y));
+    right = Math.max(right, Math.ceil(b.x + b.width));
+    bottom = Math.max(bottom, Math.ceil(b.y + b.height));
+  }
+  const visible = left !== Infinity;
+  const box = visible ? { x: left, y: top, width: right - left, height: bottom - top } : null;
+  return { visible, elements: [{ visible, box }] };
+}
+
 export function captureGeometry({ target, view, area, from, height, padding = 0 }) {
   const matches = [];
   const blocks = [];
   if (target) {
-    // A price can carry both a part marker and a text marker. Count the
-    // actual element once and never widen a missing item to its placement.
-    const seen = new Set();
-    for (const desc of target.members ?? [target]) {
-      for (const el of findAll(desc)) {
-        if (seen.has(el)) continue;
-        seen.add(el);
-        const box = pageBox(rectOf(el, 'painted'));
-        if (box) matches.push(box);
-        if (matches.length > MAX_BLOCKS) return { error: 'Too many matches. Name one item with itemId.' };
-      }
+    for (const el of targetElements(target)) {
+      const box = pageBox(rectOf(el, 'painted'));
+      if (box) matches.push(box);
+      if (matches.length > MAX_BLOCKS) return { error: 'Too many matches. Name one item with itemId.' };
     }
   }
   if (view === 'page' || (target && !matches.length)) return { matches, blocks };

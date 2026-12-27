@@ -40,7 +40,8 @@ export function crop(box: Box, width: number, height: number) {
 }
 
 /** One element, or all the marked parts and text of one list item. */
-export type CaptureTarget = InspectionDesc | { list: string; members: (InspectionDesc & { bind?: string })[] };
+export type MarkedRow = { list: string; members: (InspectionDesc & { bind?: string })[] };
+export type CaptureTarget = InspectionDesc | MarkedRow;
 
 export interface ControlPreview {
   name: string;

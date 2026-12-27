@@ -121,7 +121,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     area: 'check',
     keywords:
       'overflow clipping text contrast readability tap target width responsive gap bounds bounding box position computed CSS resolved font size line height browser grid tracks',
-    related: ['studio_look', 'validate_project']
+    related: ['compare_layout', 'studio_look', 'validate_project']
   },
   inspect_component: { title: 'Stress-test a component', effect: 'read', area: 'check', keywords: 'long empty content variants' },
   validate_project: {
