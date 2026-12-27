@@ -13,7 +13,7 @@ import type { changeList } from './runbook-list';
 
 const edit = SURFACE.studio_edit.schema;
 export const guidedEdit = edit.extend({
-  changes: z.union([edit.shape.changes, preparedId.describe('One prepared ID from studio_runbook. Use its exact preview request.')])
+  changes: z.union([edit.shape.changes, preparedId.describe('Use the exact preview from studio_runbook.')])
 });
 type Options = z.infer<typeof prepare>;
 type Guide = z.infer<typeof guide>;

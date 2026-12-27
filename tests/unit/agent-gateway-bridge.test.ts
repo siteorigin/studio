@@ -371,6 +371,28 @@ describe('optional runbook guidance', () => {
     }
   );
 
+  it('keeps the optional tool compact without hiding where task text goes or which values stay local', async () => {
+    configure();
+    const { client } = await agent();
+    const tools = (await client.listTools()).tools;
+    const tool = tools.find((t) => t.name === 'studio_runbook')!;
+    expect(tool.description).toMatch(/only task and .*flags .*service/);
+    expect(tool.description).toContain('untrusted');
+    expect(tool.inputSchema).toMatchObject({
+      additionalProperties: false,
+      properties: {
+        task: { description: expect.stringContaining('private data') },
+        prepare: {
+          description: expect.stringMatching(/local/i),
+          required: ['projectId', 'revision'],
+          properties: { targets: { minItems: 2, maxItems: 8 } }
+        },
+        fill: { description: expect.stringMatching(/local/i) }
+      }
+    });
+    expect(JSON.stringify(tool).length).toBeLessThan(2850);
+  });
+
   it('lists only public goals on request, even with the app closed, and waits for a separate choice', async () => {
     configure();
     const fetch = vi.fn();
