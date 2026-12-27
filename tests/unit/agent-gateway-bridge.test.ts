@@ -2650,6 +2650,42 @@ describe('preparing guidance on the open project', () => {
     expect(r.session.state).toBe(before);
   });
 
+  it('preserves requested checks and their order across two rows without executing them', async () => {
+    const {
+      a,
+      r,
+      fetch,
+      context: { projectId, revision }
+    } = await prepare();
+    const before = r.session.state;
+    const page = before.site.homePageId;
+    const steps = [{ tool: 'studio_read', operation: 'read_page', input: { pageId: '$page' } }];
+    const start = { ...heading, steps: [...steps, ...heading.steps] };
+    const end = { ...metadata, steps: [...metadata.steps, ...steps] };
+    fetch.mockResolvedValueOnce(Response.json(rows(start, end)));
+    const { body } = await a.call('studio_runbook', {
+      task: [start.goal, end.goal],
+      prepare: {
+        projectId,
+        revision,
+        reuse: true,
+        targets: [
+          { page, values: { text: 'New jars' } },
+          { page, values: { title: 'Green glaze' } }
+        ]
+      }
+    });
+    expect(body).toMatchObject({
+      status: 'ready',
+      saved: false,
+      suggestedChecks: [
+        { afterChanges: 0, step: { input: { pageId: page } } },
+        { afterChanges: 2, step: { input: { pageId: page } } }
+      ]
+    });
+    expect(r.session.state).toBe(before);
+  });
+
   it('fills exactly the missing values of a client change list locally on the original connection', async () => {
     const { a, r, fetch, context } = await prepare();
     const { projectId, revision } = context;
@@ -2915,6 +2951,42 @@ describe('preparing guidance on the open project', () => {
     expect(need.missing).toMatchObject([{ items: saved.map(({ id, question }, index) => ({ id, label: question, index })) }]);
     expect((await fill(saved[1].id)).body.status).toBe('unavailable');
     expect(fetch).toHaveBeenCalledTimes(3);
+    expect(r.session.state).toBe(before);
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+  });
+
+  it('returns the inspections surrounding an edit and keeps supplied heading text apart from the heading target', async () => {
+    const { r, a, context, fetch } = await prepare();
+    const before = r.session.state;
+    const home = before.site.homePageId;
+    const steps = [
+      { tool: 'studio_read', operation: 'read_page', input: { pageId: '$page' } },
+      { tool: 'studio_edit', operation: 'set_text', input: { target: '$heading', field: 'heading', text: '$heading' } },
+      { tool: 'studio_look', input: { pageId: '$page', widths: [390] } }
+    ];
+    const heading = 'Saturday ceramics';
+    const ask = async (values: object) => {
+      fetch.mockResolvedValueOnce(Response.json({ ...guide, steps }));
+      return (await a.call('studio_runbook', { task, prepare: { ...context, values } })).body;
+    };
+    expect(await ask({})).toMatchObject({ status: 'needs_input', fields: ['heading'] });
+    const answered = await ask({ heading });
+    expect(answered).toMatchObject({
+      status: 'ready',
+      saved: false,
+      suggestedChecks: [
+        { afterChanges: 0, step: { tool: 'studio_read', operation: 'read_page', input: { pageId: home } } },
+        { afterChanges: 1, step: { tool: 'studio_look', input: { pageId: home, widths: [390] } } }
+      ],
+      preview: {
+        changes: [{ operation: 'set_text', input: { target: { owner: { kind: 'page', id: home }, partId: 'heading' }, text: heading } }]
+      }
+    });
+    for (const field of ['target', 'page', 'route', 'owner', 'ref', 'definition', 'section', 'selection']) {
+      const invalid = await ask({ heading, [field]: 'a different value' });
+      expect(invalid).toMatchObject({ status: 'unavailable', message: expect.stringContaining('values.' + field) });
+      expect(invalid).not.toHaveProperty('preview');
+    }
     expect(r.session.state).toBe(before);
     expect((await a.call('studio_context')).body.proposals).toEqual([]);
   });
@@ -3207,6 +3279,11 @@ describe('preparing guidance on the open project', () => {
       ).body;
     expect(await ask()).toMatchObject({ status: 'unavailable' });
     active = true;
+    const different = await a.call('studio_runbook', {
+      task,
+      prepare: { ...context, values: { text: 'Replacement', selection: { owner, nodeId: 'elsewhere' } } }
+    });
+    expect(different.body).toMatchObject({ status: 'unavailable', message: expect.stringContaining('values.selection') });
     expect(await ask('/about/')).toMatchObject({ status: 'unavailable' });
     expect(await ask()).toMatchObject({
       status: 'ready',

@@ -278,7 +278,7 @@ type DirectPlan = {
     onlyPages?: string[];
     changes: Array<{ operation: string; input: Record<string, unknown> }>;
   };
-  details: Record<string, unknown>;
+  details: Record<string, unknown> & { suggestedChecks?: { afterChanges: number; step: Guide['steps'][number] }[] };
   review: boolean;
   pages?: string[];
 };
@@ -379,9 +379,21 @@ export async function bindGuide(
     )
       return unavailable('A suggested operation is unavailable. Use studio_find.');
   }
-  const bindings = new Map(Object.entries(values));
-  bindings.delete('page');
-  bindings.delete('selection');
+  // Keep answers separate from addresses. In particular "$heading" can
+  // name the text being supplied and the target of a write in the same step.
+  const selectedSteps = steps.filter((s) => s.input.target === '$selection');
+  const reserved = [
+    'page',
+    ...(selectedSteps.length ? [] : ['selection']),
+    ...(opts.page ? ['route', 'owner'] : []),
+    ...(focus ? ['target', 'ref', 'section', 'definition'] : [])
+  ];
+  const collision = reserved.find((key) => Object.hasOwn(values, key));
+  if (collision)
+    return unavailable(
+      'values.' + collision + ' is supplied by Studio here. Use prepare.page for a page and values.node or values.item for a placement.'
+    );
+  const bindings = new Map<string, unknown>();
   const missing = (fields: string[]): Reply => {
     const notes = Object.entries(hints ?? {}).filter(([field]) => fields.includes(field));
     return { body: { status: 'needs_input', goal, fields, ...(notes.length ? { hints: Object.fromEntries(notes) } : {}), verify } };
@@ -459,7 +471,6 @@ export async function bindGuide(
       if (itemId) bindings.set('item', itemId);
     }
   } else if (focus) return missing(['page']);
-  const selectedSteps = steps.filter((s) => s.input.target === '$selection');
   if (selectedSteps.length) {
     const target = editor?.selected?.target;
     if (
@@ -471,6 +482,14 @@ export async function bindGuide(
       )
     )
       return unavailable('Select the requested part on its page, then read studio_context again.');
+    // The caller may narrow the selection to a known placement or exact
+    // part. Studio still supplies the actual selected target.
+    if (
+      values.selection !== undefined &&
+      !isDeepStrictEqual(values.selection, target) &&
+      !isDeepStrictEqual(values.selection, { owner: target.owner, nodeId: target.nodeId })
+    )
+      return unavailable('values.selection does not match the active selection. Read studio_context again.');
     // A click changes the selection without changing the project revision.
     if (!isDeepStrictEqual((await fresh())?.editor?.selected, editor?.selected))
       return unavailable('The selection changed. Read studio_context again.');
@@ -482,11 +501,10 @@ export async function bindGuide(
   const bound = JSON.parse(JSON.stringify(steps), (_k, value: unknown) => {
     const slot = slotName(value);
     if (!slot) return value;
-    if (bindings.get(slot) === undefined) {
-      fields.add(slot);
-      return value;
-    }
-    return bindings.get(slot);
+    if (bindings.has(slot) && (slot !== 'heading' || _k === 'target')) return bindings.get(slot);
+    if (Object.hasOwn(values, slot)) return values[slot];
+    fields.add(slot);
+    return value;
   }) as Guide['steps'];
   if (fields.size) return missing([...fields]);
   let proposal: z.infer<typeof project>['proposals'][number] | undefined;
@@ -634,9 +652,18 @@ export async function bindGuide(
       }
     };
   }
+  let afterChanges = 0;
+  const suggestedChecks = bound.flatMap((step) => {
+    if (step.tool === 'studio_edit') {
+      afterChanges++;
+      return [];
+    }
+    // A copy batch already performed its inspection during preparation.
+    return step === batch ? [] : [{ afterChanges, step }];
+  });
   return {
     preview,
-    details: { goal, verify, ...(summary ? { batch: summary } : {}) },
+    details: { goal, verify, ...(summary ? { batch: summary } : {}), ...(suggestedChecks.length ? { suggestedChecks } : {}) },
     review: !!(summary?.omitted?.length || summary?.shortenedItems?.length || summary?.nextOffset !== undefined),
     ...(pageId ? { pages: [pageId] } : {})
   };

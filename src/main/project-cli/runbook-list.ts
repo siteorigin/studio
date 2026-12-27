@@ -47,10 +47,10 @@ function requestedFields({ focus, steps }: Guide) {
   const required = new Set<string>();
   if (focus?.item) required.add('item');
   if (focus?.equals) required.add(focus.equals.value);
-  const collect = (value: unknown) => {
-    if (value && typeof value === 'object') Object.values(value).forEach(collect);
+  const collect = (value: unknown, field?: string) => {
+    if (value && typeof value === 'object') Object.entries(value).forEach(([key, v]) => collect(v, key));
     const slot = slotName(value);
-    if (slot && !internal.has(slot)) required.add(slot);
+    if (slot && (!internal.has(slot) || (slot === 'heading' && field !== 'target'))) required.add(slot);
   };
   for (const step of steps) if (step.tool === 'studio_edit') collect(step.input);
   return required;
@@ -185,6 +185,7 @@ export async function prepareList(opts: z.infer<typeof prepare>, list: z.infer<t
     return cache.get(key)!;
   };
   const changes: Change[] = [];
+  const suggestedChecks: { afterChanges: number; step: Guide['steps'][number] }[] = [];
   const missing: Missing[] = [];
   const selected = new Set<string>();
   const written: Array<{ path: string[]; row: number }> = [];
@@ -221,6 +222,8 @@ export async function prepareList(opts: z.infer<typeof prepare>, list: z.infer<t
       written.push({ path, row });
     }
     selected.add(page);
+    for (const check of plan.details.suggestedChecks ?? [])
+      suggestedChecks.push({ ...check, afterChanges: check.afterChanges + changes.length });
     changes.push(change);
   }
   if (missing.length)
@@ -237,6 +240,7 @@ export async function prepareList(opts: z.infer<typeof prepare>, list: z.infer<t
       preview: { projectId, revision, mode: 'preview', ...(opts.reviewShared ? {} : { onlyPages: pages }), changes },
       details: {
         goals: items.map((item) => item.guide.goal),
+        ...(suggestedChecks.length ? { suggestedChecks } : {}),
         verify: 'Review each change in order. Check the affected pages at phone and desktop widths before saving together.'
       },
       pages,
