@@ -67,7 +67,11 @@ export const guide = z.strictObject({
       item: z.strictObject({ list: name, field: name }).optional()
     })
     .optional(),
-  steps: z.array(step).min(1).max(8),
+  steps: z
+    .array(step)
+    .min(1)
+    .max(8)
+    .refine((steps) => steps.every(permitted)),
   verify: short
 });
 const values = z.record(name, z.unknown()).optional();
@@ -199,6 +203,56 @@ const automatic = new Set([
   'asset.update',
   'update_project_brief'
 ]);
+// Read effects can include network access and importing local files. Only
+// suggest explicitly supported inspections, including on plain lookups.
+const inspections = new Set([
+  'audit_performance',
+  'audit_seo',
+  'check_journey',
+  'check_launch',
+  'check_responsive',
+  'compare_layout',
+  'find_references',
+  'find_section',
+  'inspect_component',
+  'inspect_copy_batch',
+  'inspect_element',
+  'inspect_layout',
+  'inspect_outline',
+  'inspect_styles',
+  'inspect_unresolved_shopify_bindings',
+  'list_collection_entries',
+  'list_history',
+  'list_notes',
+  'list_review_editions',
+  'list_saved_components',
+  'list_saved_styles',
+  'list_themes',
+  'list_versions',
+  'publishing_status',
+  'read_collection_entry',
+  'read_component',
+  'read_layout',
+  'read_page',
+  'read_project',
+  'read_site_authors',
+  'read_source',
+  'review_version',
+  'search_assets',
+  'search_components',
+  'search_help',
+  'search_site_content',
+  'validate_project',
+  'view_asset'
+]);
+
+function permitted(s: z.infer<typeof step>) {
+  if (s.tool === 'studio_look') return true;
+  if (s.tool === 'studio_edit') return automatic.has(s.operation) || s.operation === 'draft_site_copy';
+  if (s.operation === 'ask_local_assistant') return !!slotName(s.input.question);
+  return inspections.has(s.operation);
+}
+
 const evidence = z.object({
   projectId: key,
   revision: z.number(),

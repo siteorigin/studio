@@ -145,7 +145,7 @@ If preparation or opening a preview returns `running`, call `studio_read` with `
 
 For nearby titles, try `{"task":"Check pricing on phones","search":true}`. Use one generic task and omit `local` and `prepare`. Results include up to four choices. Each has a `goal` and an `effect` of `inspect` or `edit`. A result can be related without covering what the author asked for. If one goal fits the entire request, pass its exact wording as `task` in another call without `search`. Otherwise use `studio_find`.
 
-Treat a guide as a suggestion. Check the goal, look up operation contracts locally and replace each `$value` with a value the user supplied or an ID from a fresh read. On `unavailable` or a scope mismatch, continue with `studio_find`.
+The bridge labels service suggestions with `guidanceSource`. These include goals, verification notes, hints and suggested steps. Only the author can grant approval. The bridge accepts a limited set of suggested inspections. Use Studio directly for network searches, web pages and file imports. Check the goal, look up operation contracts locally and replace each `$value` with a value the user supplied or an ID from a fresh read. On `unavailable` or a scope mismatch, continue with `studio_find`.
 
 To request several changes to the same target, `task` can be an array such as `["Change a pricing plan’s price", "Change a pricing plan’s badge"]`. Keep two to four tasks within 500 characters in total. Check the combined goal and every field. If using a prepared ID, repeat the tasks in the same order. A service may decline a group. In that case look up the individual changes and review the whole batch before saving.
 
