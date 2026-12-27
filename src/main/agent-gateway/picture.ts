@@ -85,7 +85,8 @@ export async function pagePicture(
         ? {
             numbers: drawing.numbers,
             ...(drawing.omitted ? { omittedLabels: drawing.omitted } : {}),
-            ...(geometry?.truncated ? { truncated: true } : {})
+            ...(geometry?.truncated ? { truncated: true } : {}),
+            ...(geometry?.shadowContent ? { shadowContent: true } : {})
           }
         : {}),
       ...(a.compare ? { compares: wire ? 'visible layout' : region ? 'region and position' : 'whole page' } : {})
@@ -146,6 +147,8 @@ async function verifiedDifference(shown: Frame, was: Frame, repeat: Repeat, area
 }
 
 export async function comparePictures(shown: Frame, was: Frame, repeat: Repeat, mode: Look['compare'], areas?: Box[]) {
+  if (shown.comparison.wire && (shown.details.truncated || was.details.truncated))
+    return { unavailable: 'A wireframe is incomplete. Compare the page pictures instead.' };
   const result = await verifiedDifference(shown, was, repeat, areas);
   if (mode !== 'changes' || !result.difference) return result;
   const { changedArea } = result.difference;

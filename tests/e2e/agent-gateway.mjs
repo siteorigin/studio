@@ -279,6 +279,10 @@ async function reviewRepeatedQuestions(projectId, pageId) {
     assert.deepEqual(row.body.views[0].picture.disclosure, disclosure);
     assert.deepEqual(row.body.views[0].picture.bounds, bounds);
     assert.equal(row.images[0].data, close.images[0].data);
+    const hidden = await call('studio_look', { pageId, proposal, widths: [390], target: { ...target, field: 'answer' } });
+    assert.equal(hidden.isError, true);
+    assert.match(hidden.body.views[0].picture.unavailable, /visible box/);
+    assert.deepEqual(hidden.images, []);
     const answer = await ok('studio_look', {
       pageId,
       proposal,

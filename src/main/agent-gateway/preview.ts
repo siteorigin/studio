@@ -270,11 +270,15 @@ export async function renderViews(
       }
     }
   };
+  const newPage = a.compare && !rest && !originalPage(p.base, target);
   await withPicturePage(ctx, p.state, pageId, (page) => {
     if (!a.compare || 'error' in page) return capture(page);
     if (rest) return capture(page, page);
-    if (!originalPage(p.base, target)) return capture(page, { error: 'The page is new.' });
+    if (newPage) return capture(page, { error: 'The page is new.' });
     return withPage(ctx, p.base, pageId, (before) => capture(page, before));
   });
-  return { images, views, legend, reviews, ok: typeof a.compare === 'string' ? compared === widths.length : images.length > 0 };
+  // With pictures requested, a new page has just its first image.
+  // A changes-only result always needs both sides at every width.
+  const both = a.compare && !(newPage && a.compare === true);
+  return { images, views, legend, reviews, ok: both ? compared === widths.length : images.length > 0 };
 }

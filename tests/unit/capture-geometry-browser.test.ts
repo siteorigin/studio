@@ -35,6 +35,67 @@ describe.skipIf(!existsSync(chromium.executablePath()))('boxes on an isolated pr
       matches: { x: number; y: number; width: number; height: number }[];
       blocks: Array<{ kind: string; desc?: { node: string } }>;
     }>(`window.__siteoriginPreview.geometry(${JSON.stringify({ view, target: node ? { ctx: 'page:p', node, items: '' } : undefined })})`);
+  it('only crops the part painted through a closed disclosure, a hidden label or a scroller', async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    try {
+      await page.setContent(`<style>
+        body{margin:0}
+        section{width:200px;height:50px;overflow:hidden;display:flex;position:relative}
+        article{width:140px;height:50px;flex:none}
+        .cut{position:absolute;clip-path:inset(50%)}
+        .answer{height:0;overflow:clip}
+        .through{overflow:hidden;height:0}
+        .popup{position:absolute;top:200px;left:15px;width:60px;height:40px}
+        </style>
+        <section>
+          <article data-so-ctx="page:p" data-so-node="first">First</article>
+          <article data-so-ctx="page:p" data-so-node="second">Second</article>
+          <article data-so-ctx="page:p" data-so-node="third">Third</article>
+        </section>
+        <div class="answer"><article data-so-ctx="page:p" data-so-node="answer">The door opens at eight</article></div>
+        <div class="cut"><article data-so-ctx="page:p" data-so-node="label">Screen readers</article></div>
+        <div class="through"><article class="popup" data-so-ctx="page:p" data-so-node="popup">Menu</article></div>
+        <div style="height:2000px">This is what visitors actually see</div>
+        <article data-so-ctx="page:p" data-so-node="final">At the end</article>
+        <script>window.__siteoriginPreview={key:'preview',mounted:true}</script>`);
+      await page.addScriptTag({ content: bridge, type: 'module' });
+      const geometry = (node?: string) =>
+        page.evaluate<{ matches: Box[]; blocks: Block[] }>(
+          'window.__siteoriginPreview.geometry(' +
+            JSON.stringify({ view: 'wireframe', height: 'full', target: node ? { ctx: 'page:p', node, items: '' } : undefined }) +
+            ')'
+        );
+      for (const node of ['answer', 'label', 'third']) expect((await geometry(node)).matches, node).toEqual([]);
+      expect((await geometry('second')).matches).toEqual([{ x: 140, y: 0, width: 60, height: 50 }]);
+      expect((await geometry('popup')).matches).toEqual([{ x: 15, y: 200, width: 60, height: 40 }]);
+      expect((await geometry('final')).matches).toEqual([{ x: 0, y: 2050, width: 140, height: 50 }]);
+      const wire = await geometry();
+      expect(wire.blocks.map((b) => 'desc' in b && b.desc?.node).filter(Boolean)).toEqual(['first', 'second', 'final', 'popup']);
+      expect(wire.blocks.filter((b) => b.kind === 'text').every((b) => b.box.y >= 50 || b.box.x + b.box.width <= 200)).toBe(true);
+      await page.evaluate("document.querySelector('section').scrollLeft = 220");
+      expect((await geometry('first')).matches).toEqual([]);
+      expect((await geometry('second')).matches).toEqual([{ x: 0, y: 0, width: 60, height: 50 }]);
+      expect((await geometry('third')).matches).toEqual([{ x: 60, y: 0, width: 140, height: 50 }]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('reports a partial wireframe when a visible component draws inside a shadow root', async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    try {
+      await page.setContent(`<div id="booking"></div><script>window.__siteoriginPreview={key:'preview',mounted:true};
+        document.querySelector('#booking').attachShadow({mode:'open'}).innerHTML = '<button>Private row</button>'</script>`);
+      await page.addScriptTag({ content: bridge, type: 'module' });
+      const result = await page.evaluate("window.__siteoriginPreview.geometry({view:'wireframe'})");
+      expect(result).toMatchObject({ truncated: true, shadowContent: true });
+      expect(JSON.stringify(result)).not.toContain('Private');
+      await page.evaluate("document.querySelector('#booking').hidden = true");
+      expect(await page.evaluate("window.__siteoriginPreview.geometry({view:'wireframe'})")).toEqual({ matches: [], blocks: [] });
+    } finally {
+      await page.close();
+    }
+  });
   it('finds real lines, media and controls, retaining their IDs without collecting the page text', async () => {
     const report = await inspect('title');
     expect(report.matches).toEqual([{ x: 0, y: 950, width: 158, height: 70 }]);

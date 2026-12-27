@@ -1042,6 +1042,44 @@ it('unites fractional matches, ignores unknown markup, and maps a real marker to
   expect(clean.images![0].image.data).not.toBe(result.images![0].image.data);
 });
 
+it('returns the first picture of a new page and reports the missing baseline', async () => {
+  const { r, look } = await camera();
+  const pageId = 'pg_first';
+  const made = await r.call('studio_edit', {
+    mode: 'preview',
+    changes: [{ operation: 'page.create', input: { pageId, title: 'Open day', route: '/open/' } }]
+  });
+  expect(made.body.status).toBe('proposed');
+  const shot = await look({ pageId, proposal: made.body.proposal, compare: true });
+  expect(shot.isError).toBeFalsy();
+  expect(shot.images).toHaveLength(1);
+  expect(shot.body.views).toMatchObject([{ compared: { unavailable: 'The page is new.' } }]);
+  const summary = await look({ pageId, proposal: made.body.proposal, compare: 'summary' });
+  expect(summary.isError).toBe(true);
+});
+
+it('identifies missing shadow content and never calls two incomplete wireframes identical', async () => {
+  const { r, look, propose } = await camera();
+  const proposal = await propose();
+  const png = await sharp({ create: { width: 390, height: 1000, channels: 3, background: 'white' } })
+    .png()
+    .toBuffer();
+  r.studio.shoot = async () => ({
+    ok: true,
+    height: 1000,
+    copy: null,
+    png,
+    geometry: { matches: [], blocks: [], truncated: true, shadowContent: true }
+  });
+  const incomplete = await look({ view: 'wireframe', ...proposal });
+  expect(incomplete.body.views).toMatchObject([
+    { picture: { truncated: true, shadowContent: true }, compared: { unavailable: expect.stringMatching(/incomplete/i) } }
+  ]);
+  expect(incomplete.isError).toBe(true);
+  const full = await look({ view: 'annotated', ...proposal });
+  expect(full.body.views).toMatchObject([{ picture: { truncated: true, shadowContent: true }, compared: 'identical' }]);
+});
+
 it('crops a list item by its edit target when only its text carries the item ID', async () => {
   const {
     r,

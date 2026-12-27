@@ -5,6 +5,7 @@
 
 import { hasCommandModifier } from '../../shared/shortcuts';
 import { bridge, parentWin, PROTOCOL, sessionId } from './state.js';
+import { paintedRect } from './clipping.js';
 import { shownPath } from './navigation.js';
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -747,9 +748,7 @@ export function rectOf(el, shown = false) {
   if (!r.width && !r.height) return null;
   if (shown === 'painted') {
     if (Element.prototype.checkVisibility?.call(el, { checkOpacity: true, checkVisibilityCSS: true }) === false) return null;
-    // A visually hidden label can have a box even when the page clips it to nothing.
-    const style = getComputedStyle(el);
-    if (style.clip === 'rect(0px, 0px, 0px, 0px)' || style.clipPath === 'inset(50%)') return null;
+    return paintedRect(el, r);
   } else if (shown && Element.prototype.checkVisibility?.call(el) === false) return null;
   return { x: r.left, y: r.top, width: r.width, height: r.height };
 }

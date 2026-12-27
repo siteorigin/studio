@@ -17,7 +17,8 @@ const block = z.discriminatedUnion('kind', [
 const geometrySchema = z.object({
   matches: z.array(box).max(4000),
   blocks: z.array(block).max(4000),
-  truncated: z.boolean().optional()
+  truncated: z.boolean().optional(),
+  shadowContent: z.boolean().optional()
 });
 export type Box = z.infer<typeof box>;
 export type Block = z.infer<typeof block>;

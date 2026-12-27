@@ -1,6 +1,7 @@
 // Read the same settled page the hidden window is about to photograph. No text or markup leaves the page here.
 // The bridge already knows which rendered box belongs to a placement, part or individual list item.
 import { CODE_ROOT_CLASS, descOf, findAll, ITEM_CLASS, PARENT, partDesc, partOwner, rectOf, TEXT_ATTR } from './dom.js';
+import { paintedRect } from './clipping.js';
 import { findingDesc } from './readability.js';
 import { pictureOf } from './picture.js';
 
@@ -8,6 +9,7 @@ const PAGE_SECTIONS = new Set(['MAIN', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER',
 const MEDIA = new Set(['IMG', 'VIDEO', 'IFRAME', 'CANVAS', 'SVG', 'OBJECT', 'EMBED']);
 const CONTROLS = new Set(['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA']);
 const MAX_BLOCKS = 4000;
+const shadow = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot').get;
 
 // Floating menus and sticky headers paint over later sections. Keep their children together even if
 // the header itself is outside the crop. Don't offer numbers for items hidden under an opaque panel.
@@ -115,7 +117,13 @@ export function captureGeometry({ target, view, area, from, height, padding = 0 
   const range = document.createRange();
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
   const layers = new WeakMap();
-  const finish = (truncated = false) => ({ matches, blocks: paintOrder(blocks), ...(truncated ? { truncated } : {}) });
+  let shadowContent = false;
+  const finish = (truncated = false) => ({
+    matches,
+    blocks: paintOrder(blocks),
+    ...(truncated || shadowContent ? { truncated: true } : {}),
+    ...(shadowContent ? { shadowContent } : {})
+  });
   let count = 0;
   for (let el = walker.nextNode(); el; el = walker.nextNode()) {
     if (++count > 12000 || blocks.length >= MAX_BLOCKS) return finish(true);
@@ -127,6 +135,7 @@ export function captureGeometry({ target, view, area, from, height, padding = 0 
     if (layer) layers.set(el, layer);
     const box = pageBox(rectOf(el, 'painted'));
     if (!inView(box)) continue;
+    if (shadow.call(el)) shadowContent = true;
     const desc = Element.prototype.hasAttribute.call(el, 'data-so-node') ? descOf(el) : partDesc(el);
     // A menu or schedule may expose its rows only through text bindings. Keep the
     // marker separate from the painted shapes so it never counts as a layout change.
@@ -153,7 +162,7 @@ export function captureGeometry({ target, view, area, from, height, padding = 0 
       range.selectNodeContents(node);
       for (const rect of range.getClientRects()) {
         if (blocks.length >= MAX_BLOCKS) return finish(true);
-        const line = pageBox(rect);
+        const line = pageBox(paintedRect(el, rect, true));
         if (inView(line))
           blocks.push({ layer, kind: /^H[1-6]$/.test(tag) || parseFloat(style.fontSize) >= 24 ? 'heading' : 'text', box: line });
       }
