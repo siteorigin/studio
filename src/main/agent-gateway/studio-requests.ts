@@ -5,7 +5,8 @@
  * offered; a test holds the two to the whole contract.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { isAbsolute, posix } from 'node:path';
+import { posix } from 'node:path';
+import { absolutePath as path, reviewPath } from './review-args';
 import { z } from 'zod';
 import { startersFor } from '@catalogue/starter-options';
 import type { IpcArgs, IpcChannel, IpcResult } from '@shared/ipc-contract';
@@ -76,13 +77,6 @@ function request<const C extends IpcChannel, S extends z.ZodType>(e: {
 }
 
 const none = z.object({}).strict();
-const path = z
-  .string()
-  .refine((p) => isAbsolute(p) && !p.includes('\0'), 'Give an absolute path.')
-  .describe('An absolute path on this computer.');
-export const reviewPath = path
-  .refine((p) => /\.html?$/i.test(p), 'Choose a new HTML file.')
-  .describe('An unused absolute .html path outside the project.');
 const mode = z.enum(['static', 'full']).describe('"static": plain files. "full": with the site’s own server code.');
 const provider = z.enum(['cloudflare', 'vercel', 'netlify', 'web-server']);
 const bindingId = z.string().describe('The target’s bindingId, from publishing_status.');

@@ -1,7 +1,7 @@
 /** The catalogue's own operations: what neither the assistant's tools nor the editor's requests answer whole. */
 import { z } from 'zod';
 import { TARGET } from './surface';
-import { proposalReview } from './proposal-review';
+import { proposalReview } from './review-args';
 import { libraryImage } from '@agent/asset-tools';
 import { TOOL_ARGS } from '@agent/tool-args';
 import { selectionOf } from './agent-tools';

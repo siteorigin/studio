@@ -180,6 +180,7 @@ With runbooks enabled, ask `studio_runbook` to prepare a draft. Keep the task ge
 - A note like `Change “Saturday” to “Sunday”.` can supply a correction when the phrase occurs once at the pin. Questions, additional conditions, unsupported locations, missing words and conflicting suggestions need a decision. Check the authors in `feedback.sources` against the numbered `revisions`. Each row gives the page, field, source note ID and old and new wording. Inspect `feedback.pending`. Read the remaining notes with `list_notes` if `morePending` is present.
 - With `open`, Studio can prepare only the clear suggestions. Pass an array of up to twelve open note IDs instead to require every selected change. Use `prepare.page` to limit the review to a page. A draft holds up to twelve corrections. `checkLayout` measures up to three changed pages at phone, tablet and desktop widths. For a bigger review, choose a smaller set or specify `prepare.render` instead.
 - To keep just two suggestions from an open review, for example, send `{ "fill": { "prepared": "PREPARED_ID", "keep": [1, 3] } }` to `studio_runbook`. Use the row numbers in `revisions`. Studio consumes the previous reference, checks the selected corrections together on the same version of the notes, and measures the smaller set of pages if requested. No additional lookup is needed. The remaining notes stay open.
+- For an offline review, put a new absolute HTML path in `prepare.values.reviewFile` and set `prepare.reuse` to `true`. The path stays on this computer. After a matching preview, check the path and selected pages in `exportReview`. To write the file, send just that object to `studio_act`. Narrowing the review first also narrows the export. Nothing is sent or applied.
 - A draft always needs review. If there is a `preview`, send it unchanged to `studio_edit`. With a reusable review, `confirmedRows` gives the count only when every location, before and after value, affected document and check still matches. If the draft differs, read the full result again. Saving an approved proposal uses one Undo step. No note is automatically resolved.
 
 Without a runbook, call `studio_read` with `operation: "list_notes"` and `input: { "status": "open" }`. To read another page of results, pass `nextOffset` as `offset` and repeat the returned `notesVersion`. In the `revise_site_text` input below, supply `notesVersion` and add the corresponding `noteId` to each correction that comes from a note. Studio checks the page and element, including the exact item in a repeating list. Notes can change without advancing the project revision. If the discussion changes, read the notes again and prepare a fresh draft.
@@ -431,7 +432,7 @@ For an open proposal, use `studio_act` with the exact version returned by `studi
     "proposal": "<proposal>",
     "proposalVersion": 1,
     "pages": ["/", "/contact/"],
-    "path": "/Users/author/Downloads/June review.html"
+    "path": "/home/author/Downloads/June review.html"
   }
 }
 ```

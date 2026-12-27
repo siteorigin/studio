@@ -640,6 +640,59 @@ describe('preparing guidance on the open project', () => {
     expect(r.session.state).toEqual(before);
   });
 
+  it('prepares a client comparison locally, follows a narrower selection, and requires a separate file action', async () => {
+    const { r, a, ask, pin, title, home, other, fetch, context } = await feedback();
+    pin('Replace "' + title + '" with "Our studio".');
+    pin('Change “' + title + '” to “Saturday classes”.', { pageId: other.id });
+    const reviewFile = join(tmpdir(), 'client-name-and-project.html');
+    const original = structuredClone(r.session.state);
+    let result = '';
+    const write = vi.fn<typeof r.studio.files.saveProposalReview>(async (_path, chunks, active) => {
+      for await (const part of chunks) result += part;
+      return active() ? 'written' : 'closed';
+    });
+    r.studio.files.saveProposalReview = write;
+    const { body } = await ask({ feedback: 'open', reviewFile });
+    expect(body).toMatchObject({ status: 'review', prepared: expect.any(String), feedback: { proposed: 2 } });
+    expect(body).not.toHaveProperty('exportReview');
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ task: pins.goal, local: false });
+    const chosen = await a.call('studio_runbook', { fill: { prepared: body.prepared, keep: [2] } });
+    expect(chosen.body.feedback).toMatchObject({ proposed: 1 });
+    const draft = await a.call('studio_edit', chosen.body.preview as Record<string, unknown>);
+    const action = {
+      projectId: context.projectId,
+      operation: 'export_proposal_review',
+      input: { path: reviewFile, pages: [home.id], proposal: draft.body.proposal, proposalVersion: 1 }
+    };
+    expect(draft.body).toMatchObject({ confirmedRows: 1, saved: false, exportReview: action });
+    expect(draft.body.exportReview).toEqual(action);
+    expect(write).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(JSON.stringify(fetch.mock.calls)).not.toContain(reviewFile);
+    const proof = await a.call('studio_act', action);
+    expect(proof.body).toMatchObject({ status: 'done', path: reviewFile, saved: false, pages: [{ route: home.route, wording: 1 }] });
+    expect(result).toContain('Our studio');
+    expect(result).not.toContain('Saturday classes');
+    expect(write).toHaveBeenCalledOnce();
+    expect(r.session.state).toEqual(original);
+  });
+  it('requires an explicit destination and a retained plan for a client comparison', async () => {
+    const { r, a, ask, pin, title } = await feedback();
+    pin('Replace "' + title + '" with "The shore".');
+    const values = { feedback: 'open', reviewFile: join(tmpdir(), 'private.html') };
+    for (const reviewFile of ['file.html', join(tmpdir(), 'private.json'), true, null]) {
+      expect((await ask({ ...values, reviewFile })).body).toMatchObject({
+        status: 'unavailable',
+        message: expect.stringMatching(/absolute HTML path/)
+      });
+    }
+    expect((await ask(values, { reuse: undefined })).body.status).toBe('unavailable');
+    expect(r.requests.filter((q) => q.channel === 'notes:list')).toEqual([]);
+    const { body } = await ask({ feedback: 'open' });
+    expect((await a.call('studio_edit', body.preview as Record<string, unknown>)).body).not.toHaveProperty('exportReview');
+  });
+
   it('keeps notes opt-in, rejects authored writes, and binds the prepared review to the source version', async () => {
     const { r, a, ask, pin, title, home, other, fetch } = await feedback();
     const first = pin('“' + title + '” → “Studio by the sea”');

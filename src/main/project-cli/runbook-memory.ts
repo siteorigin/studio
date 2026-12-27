@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { Reply } from '../agent-gateway/gateway';
+import { proposalReview } from '../agent-gateway/review-args';
 import { textRevisions } from '../agent-gateway/text-revision-args';
 import { SURFACE } from '../agent-gateway/surface';
 import { preparedId, type guide, type prepare, type Read } from './runbook-inputs';
@@ -276,6 +277,16 @@ export class RunbookMemory {
         body: { ...reply.body, next: 'The draft differs from the feedback review. Check the draft again before applying.' }
       };
     }
-    return { ...reply, body: { ...body, confirmedRows: plan.feedback.revisions.length } };
+    // Only a caller-supplied destination and the pages actually confirmed
+    // can form an export. The caller still has to send the action.
+    const path = plan.context.values?.reviewFile;
+    const request =
+      path === undefined
+        ? undefined
+        : proposalReview.safeParse({ proposal: body.proposal, proposalVersion: body.proposalVersion, pages: body.onlyPages, path });
+    const exportReview = request?.success
+      ? { projectId: body.projectId, operation: 'export_proposal_review', input: request.data }
+      : undefined;
+    return { ...reply, body: { ...body, confirmedRows: plan.feedback.revisions.length, ...(exportReview && { exportReview }) } };
   }
 }

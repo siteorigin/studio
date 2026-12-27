@@ -7,22 +7,8 @@ import { hasDarkPalette } from '@shared/color-scheme';
 import { previewPage } from '@shared/inspect-target';
 import { proposalSheet, type ReviewPage } from '../review-changes';
 import { renderViews } from './preview';
-import { reviewPath } from './studio-requests';
+import type { ProposalReview } from './review-args';
 import type { CallContext, Proposal } from './work';
-
-export const proposalReview = z.strictObject({
-  proposal: z.string().min(1).describe('Open proposal ID from studio_edit.'),
-  proposalVersion: z.number().int().positive().describe('The exact draft version to review.'),
-  pages: z.array(z.string().trim().min(1).max(500)).min(1).max(3).describe('IDs or routes of existing pages to compare.'),
-  widths: z
-    .array(z.number().int().min(240).max(2560))
-    .min(1)
-    .max(3)
-    .optional()
-    .describe('Screen widths in CSS pixels. Defaults to 390 and 1280.'),
-  path: reviewPath
-});
-export type ProposalReview = z.infer<typeof proposalReview>;
 
 async function pictures(ctx: CallContext, p: Proposal, { page }: ReviewPage, widths: number[], scheme: 'light' | 'dark') {
   // With no crop the comparison covers the entire page, beyond the normal thumbnail.

@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { MAX_NOTES, NOTE_ID_RE, NOTE_SCHEMA, type LiveNote } from '@shared/live/notes';
 import type { Reply } from '../agent-gateway/gateway';
+import { reviewPath } from '../agent-gateway/review-args';
 import { notesVersionSchema } from '../agent-gateway/notes';
 import { textRevisions } from '../agent-gateway/text-revision-args';
 import type { checkPlan, prepare, Read } from './runbook-inputs';
@@ -19,6 +20,7 @@ export function isFeedback(steps: unknown) {
 
 const options = z.strictObject({
   feedback: z.union([z.literal('open'), z.array(z.string().regex(NOTE_ID_RE)).min(1).max(12)]),
+  reviewFile: reviewPath.optional(),
   checkLayout: z.boolean().optional(),
   notesVersion: notesVersionSchema.optional()
 });
@@ -115,9 +117,13 @@ export async function prepareFeedback(
 ): Promise<Reply> {
   const { projectId, revision } = opts;
   const parsed = options.safeParse(opts.values);
+  if (!parsed.success && parsed.error.issues.some((issue) => issue.path[0] === 'reviewFile'))
+    return unavailable('Use a new absolute HTML path outside the project for reviewFile.');
   if (!parsed.success || opts.reviewShared || opts.targets || (parsed.data.checkLayout && opts.render))
     return unavailable('Choose open feedback or up to 12 open note IDs. Use checkLayout or a render list.');
-  const { feedback, checkLayout } = parsed.data;
+  const { feedback, reviewFile, checkLayout } = parsed.data;
+  if (reviewFile && opts.reuse !== true)
+    return unavailable('To prepare a separate comparison, use reuse true with a new absolute HTML path in reviewFile.');
   const all = await openNotes(read, revision, pageId, parsed.data.notesVersion);
   if (!all) return unavailable('Cannot verify the current notes. Read studio_context and list_notes again.');
   const { notes, notesVersion } = all;
@@ -152,7 +158,7 @@ export async function prepareFeedback(
   if (!groups || (held.length && named)) return narrow(suggestions, fewer);
   if (!suggestions.length) return stop('review', 'No exact edits to propose. Review any remaining feedback. All notes are unchanged.');
   const pageIds = (rows: Suggestion[]) => [...new Set(rows.map((s) => s.note.pageId!))];
-  const large = (rows: Suggestion[]) => checkLayout && pageIds(rows).length > 3;
+  const large = (rows: Suggestion[]) => (checkLayout || reviewFile) && pageIds(rows).length > 3;
 
   function inspect(rows: Suggestion[], measure: boolean) {
     const pages = pageIds(rows);
@@ -196,7 +202,7 @@ export async function prepareFeedback(
   });
   if (!ready.length) return stop(named ? 'needs_input' : 'review', 'Review the remaining notes. No changes were prepared.');
   if (ready.length > 12) return narrow(ready, fewer);
-  if (large(ready)) return narrow(ready, 'Choose up to three pages to check with render, or fewer feedback notes.');
+  if (large(ready)) return narrow(ready, 'Choose notes on up to three pages for a layout check or comparison.');
   result ??= await inspect(ready, true);
   if (!result.body.preview) return result;
   const clean = result.body.status === 'ready';
@@ -205,5 +211,6 @@ export async function prepareFeedback(
   result.body.feedback = summary(ready);
   const next = 'Check every suggestion and pending note. Send preview to studio_edit for review. No note was resolved.';
   result.body.next = clean ? next : result.body.next + ' ' + next;
+  if (reviewFile) result.body.next += ' Check exportReview after preview. Send it to studio_act separately to write the file.';
   return result;
 }

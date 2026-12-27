@@ -240,7 +240,8 @@ export async function bindGuide(
   // phrase, page or match ID. The caller must supply the complete list.
   const revisions = steps.some((s) => s.tool === 'studio_edit' && s.operation === 'revise_site_text');
   const feedback = revisions && !focus && !requires && isFeedback(steps);
-  if (Object.hasOwn(values, 'feedback') && !feedback) return unavailable('Choose a feedback guide to review notes.');
+  if ((Object.hasOwn(values, 'feedback') || Object.hasOwn(values, 'reviewFile')) && !feedback)
+    return unavailable('Choose a feedback guide to review notes.');
   if (!feedback && revisions && (steps.length !== 1 || focus || requires || !isDeepStrictEqual(steps[0].input, { items: '$items' })))
     return unavailable('Use one revise_site_text step with the local items.');
   // A source review returns steps for the client. Never fetch code or
