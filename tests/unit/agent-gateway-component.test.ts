@@ -1,6 +1,6 @@
 /** A component can be checked on its own before it even has a placement. */
 import { afterEach, expect, it, vi } from 'vitest';
-import type { ComponentPreviewResult, ComponentPreviewStep } from '@shared/component-preview';
+import { previewCtx, PREVIEW_NODE_ID, type ComponentPreviewResult, type ComponentPreviewStep } from '@shared/component-preview';
 import { closeRigs, rig, type Rig } from './helpers/agent-gateway';
 
 afterEach(closeRigs);
@@ -67,6 +67,59 @@ it('checks unsaved components against the right version and leaves the editor al
   expect(inspect.mock.calls[2][3]).toBeUndefined();
   expect((await measure()).isError).toBe(true);
   expect(inspect).toHaveBeenCalledTimes(3);
+});
+
+it('rehearses phone fixes in an isolated copy of the requested proposal and returns a separate edit', async () => {
+  const r = await rig();
+  const original = r.session.state;
+  const { draft, definitionId, rootNodeId, measure, extend } = await start(r);
+  await extend();
+  const inspect = vi.fn<typeof r.studio.inspectComponent>(async (steps, _signal, _scheme, state) => {
+    const size = state?.components[definitionId].tree?.nodes[rootNodeId].styles?.phone?.width;
+    return ready(steps).map((row) => ({
+      ...row,
+      report: {
+        ...(row.report as object),
+        checks: { overflow: { checked: 1 }, contrast: { checked: 1, failed: 0, unverified: 0 } },
+        issues:
+          row.width === 390 && size === '640px'
+            ? [
+                {
+                  kind: 'element-overflow',
+                  message: 'Too wide.',
+                  desc: { ctx: previewCtx(definitionId) + '|' + PREVIEW_NODE_ID, node: rootNodeId, items: '' }
+                }
+              ]
+            : []
+      }
+    }));
+  });
+  r.studio.inspectComponent = inspect;
+  const input = { definitionId, suggestRepairs: true };
+  const plain = await measure();
+  expect(plain.body).not.toHaveProperty('repair');
+  expect(inspect).toHaveBeenCalledTimes(1);
+  const advised = await r.call('studio_read', { operation: 'inspect_component', proposal: draft.proposal, input });
+  const changes = [
+    {
+      operation: 'node.setStyle',
+      input: { owner: { kind: 'component', id: definitionId }, nodeId: rootNodeId, scope: 'phone', property: 'width', value: 'fill' }
+    }
+  ];
+  expect(advised.body, JSON.stringify(advised.body)).toMatchObject({
+    proposalVersion: 2,
+    saved: false,
+    findings: plain.body.findings,
+    repair: { changes, checked: expect.any(Number), remaining: 0 }
+  });
+  expect(inspect).toHaveBeenCalledTimes(3);
+  expect(inspect.mock.calls[1][0]).toEqual(inspect.mock.calls[2][0]);
+  expect(inspect.mock.calls[1][3]?.components[definitionId].tree?.nodes[rootNodeId].styles?.phone?.width).toBe('640px');
+  expect(inspect.mock.calls[2][3]?.components[definitionId].tree?.nodes[rootNodeId].styles?.phone?.width).toBe('fill');
+  expect((await measure()).body).toMatchObject({ proposalVersion: 2, findings: plain.body.findings });
+  expect((await r.call('studio_edit', { ...draft, proposalVersion: 2, changes })).body).toMatchObject({ proposalVersion: 3, saved: false });
+  expect((await measure()).body).not.toHaveProperty('findings');
+  expect(r.session.state).toBe(original);
 });
 
 it.each(['extend', 'discard'])('drops an in-flight component report when the agent chooses to %s', async (action) => {

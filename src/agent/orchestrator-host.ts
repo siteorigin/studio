@@ -7,6 +7,7 @@ import type { DownloadFormat } from '@shared/chat-downloads';
 import { maskCode, maskMentions } from '@shared/chat-mentions';
 import type { PaletteScheme } from '@shared/color-scheme';
 import type { ComponentPreviewStep } from '@shared/component-preview';
+import type { ProjectState } from '@shared/types';
 import { checkEditBatch } from '@shared/live/capabilities';
 import type { EditOperation } from '@shared/ops';
 import type { PreviewControlSettings } from '@shared/preview-control';
@@ -705,7 +706,8 @@ function readingHost(attempt: RunAttempt) {
 
     ...(runHost.inspectComponent
       ? {
-          inspectComponent: (steps: ComponentPreviewStep[], scheme?: PaletteScheme) => runHost.inspectComponent!(steps, work, scheme)
+          inspectComponent: (steps: ComponentPreviewStep[], scheme?: PaletteScheme, draft?: ProjectState) =>
+            runHost.inspectComponent!(steps, work, scheme, draft)
         }
       : {}),
     // A collaborator's request never reaches the project's external sources, whose settings name the host's secrets.

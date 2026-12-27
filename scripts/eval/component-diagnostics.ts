@@ -424,5 +424,7 @@ function report(state: ProjectState, step: ComponentPreviewStep): ComponentPrevi
   };
 }
 
-/** inspect_component's measurements, read from the project as it is when they are asked for. */
-export const staticInspector = (state: () => ProjectState) => async (steps: ComponentPreviewStep[]) => steps.map((s) => report(state(), s));
+/** A temporary design can be measured without changing the project being graded. */
+export const staticInspector =
+  (state: () => ProjectState) => async (steps: ComponentPreviewStep[], _signal?: AbortSignal, _scheme?: unknown, draft?: ProjectState) =>
+    steps.map((s) => report(draft ?? state(), s));

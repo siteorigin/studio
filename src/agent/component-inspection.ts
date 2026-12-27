@@ -15,6 +15,7 @@ import {
 import type { ComponentDefinition, Condition, GraphNode, ListItem, OwnerRef, ProjectState, ScalarPropSchema } from '@shared/types';
 import { conditionRef, isBinding, isBindingRef, isComparison, parseStyleScopeKey } from '@shared/types';
 import { axesOf } from '@shared/variants';
+import { CHECK_KINDS } from '@shared/inspection';
 import { catalogueComponent } from '@catalogue/index';
 import { defaultProps } from '@engine/install';
 import { declaredState } from '@engine/schema';
@@ -516,7 +517,40 @@ export interface ComponentFinding {
 export interface ComponentDigest {
   /** Measurements that came back (a case at one width). */
   measured: number;
+  /** Only a complete sweep with no desktop findings can support phone repairs. */
+  comparison?: { phoneFindings: ComponentFinding[]; checks: Map<string, number>[] };
   content: Record<string, unknown>;
+}
+
+// Check the measurements themselves. The labels in the reader-facing
+// report come from the requested cases, not from the rendered preview.
+function measuredChecks(results: ComponentPreviewResult[], definitionId: string, scheme?: string) {
+  const checks: Map<string, number>[] = [];
+  for (const [i, result] of results.entries()) {
+    const r = result.report;
+    if (
+      result.definitionId !== definitionId ||
+      result.width !== INSPECT_WIDTHS[VIEWPORTS[i % VIEWPORTS.length]] ||
+      !isRecord(r) ||
+      r.scheme !== scheme ||
+      r.viewportWidth !== result.width ||
+      !isRecord(r.checks) ||
+      !isRecord(r.checks.contrast) ||
+      !Array.isArray(r.issues)
+    )
+      return;
+    const counts = new Map<string, number>();
+    for (const [key, check] of Object.entries(r.checks)) {
+      if (!isRecord(check) || typeof check.checked !== 'number' || !Number.isSafeInteger(check.checked) || check.checked < 0) return;
+      counts.set(key, check.checked);
+      // The browser can cap a long list of findings. A missing finding
+      // in such a report is not evidence of a successful repair.
+      const kind = Object.hasOwn(CHECK_KINDS, key) ? CHECK_KINDS[key as keyof typeof CHECK_KINDS].failed : undefined;
+      if (kind && check.failed !== undefined && check.failed !== r.issues.filter((issue) => issue?.kind === kind).length) return;
+    }
+    checks.push(counts);
+  }
+  return checks;
 }
 
 const cut = (s: unknown, max = MAX_TEXT) => {
@@ -830,5 +864,18 @@ export function digestComponentInspection(
     // Something in this window was not checked: a later check of fewer cases never stands in for this one.
     ...(failed.length || unchecked.length || halves.length || totals.incomplete || reached < steps ? { incomplete: true } : {})
   };
-  return { measured, content };
+  const paired =
+    !window.offset &&
+    !remaining &&
+    !target.placement &&
+    !target.notes.length &&
+    !content.incomplete &&
+    !totals.unverified &&
+    !errors.length &&
+    all.length === findings.length &&
+    steps === measured &&
+    results.length === steps &&
+    [...groups.values()].every((group) => [...group.seen.values()].every((widths) => widths.size === 1 && widths.has('phone')));
+  const checks = paired && measuredChecks(results, def.id, scheme);
+  return { measured, content, ...(checks ? { comparison: { phoneFindings: findings, checks } } : {}) };
 }

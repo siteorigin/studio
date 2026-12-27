@@ -249,10 +249,10 @@ function sharedHost(ctx: CallContext, session: ProjectSession, draft?: ProjectSt
       ...(run.fileDiagnostics ? { fileDiagnostics: () => run.fileDiagnostics!() } : {}),
       ...(run.keptSampleContacts ? { keptSampleContacts: () => run.keptSampleContacts!() } : {}),
       performance: () => run.performance?.() ?? null,
-      inspectComponent: async (steps, scheme) => {
+      inspectComponent: async (steps, scheme, trial) => {
         const error = previewProblem(await readyPreview(ctx));
         if (error) throw new Error(error);
-        return studio.inspectComponent(steps, signal, scheme, draft);
+        return studio.inspectComponent(steps, signal, scheme, trial ?? draft);
       },
       ...(library
         ? {

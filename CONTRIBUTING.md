@@ -298,6 +298,10 @@ Pass a proposal ID to `studio_read` with `inspect_component` and the component I
 
 The check renders the proposed design at 390 and 1280 pixels with sample content and variant choices. A finding's `at.nodeId` identifies a node inside the design. For an existing placement, use its `owner` and `nodeId` together in place of `definitionId` to include its content. Follow `next.offset` if present, keeping the same proposal version. Report incomplete checks. After extending a proposal, check the new version from the beginning. Use `inspect_layout` to see how the component fits with its neighbors on a page.
 
+For a managed design, add `"suggestRepairs": true` beside `definitionId` on the first check. Studio can try fitting a fixed-width panel on phones and removing a phone text color override. It renders the same cases again on a temporary copy. A `repair` gives the changes tested together, the number of measurements and how many findings remain. The original findings describe the unchanged design. If the check is incomplete or Studio cannot verify a fix, use the findings to investigate.
+
+Review `repair.changes` against the request. To try them, pass the changes to `studio_edit` in a preview. For an existing proposal include its ID and current version. Check the new preview and the pages that use the design before saving. An isolated component check cannot tell you whether its surroundings still work.
+
 ### Preview a custom component in place
 
 With Developer mode on, describe `component.createCode` and `node.insert`. In a single `studio_edit` preview, give the component a fresh `definitionId` such as `code.print-schedule-x3j9p`, then use it in each placement. Start with `code.`, use a lowercase slug and end with a hyphen and five lowercase letters or digits. If you omit the ID, use the assigned ID from the result in a later edit.

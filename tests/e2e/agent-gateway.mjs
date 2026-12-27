@@ -558,7 +558,7 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
   step('create a component, place its personal library copy and undo that placement');
   const made = await edit('component.create', { name: 'Visiting hours' });
   const { definitionId, rootNodeId } = made.results[0].results[0];
-  await edit('node.insert', {
+  const heading = await edit('node.insert', {
     owner: { kind: 'component', id: definitionId },
     parentId: rootNodeId,
     primitive: 'heading',
@@ -599,7 +599,15 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
     overflow(firstReport).some((f) => f.in.some((s) => s.endsWith(': phone'))),
     JSON.stringify(firstReport)
   );
-  const fixed = (await ok('studio_edit', { proposal: preview.proposal, proposalVersion: 1, changes: [width('fill')] })).body;
+  assert.equal(firstReport.repair, undefined);
+  const checked = (await ok('studio_read', { operation, proposal: preview.proposal, input: { ...input, suggestRepairs: true } })).body;
+  assert.deepEqual(checked.repair?.changes, [width('fill')], JSON.stringify(checked));
+  assert.equal(checked.repair.checked, firstReport.cases.length * 2);
+  assert.equal(checked.repair.remaining, 0);
+  assert.equal(checked.proposalVersion, 1);
+  assert.deepEqual(overflow(await measure(preview.proposal)), overflow(firstReport));
+  assert.deepEqual(await snapshot(), before);
+  const fixed = (await ok('studio_edit', { proposal: preview.proposal, proposalVersion: 1, changes: checked.repair.changes })).body;
   const secondReport = await measure(preview.proposal);
   assert.equal(secondReport.proposalVersion, 2);
   for (const checked of [savedReport, firstReport, secondReport]) {
@@ -609,6 +617,39 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
   }
   assert.deepEqual(overflow(secondReport), []);
   await ok('studio_finish', { proposal: preview.proposal, proposalVersion: fixed.proposalVersion, action: 'discard' });
+  assert.equal((await ok('studio_context')).body.revision, revision);
+  assert.deepEqual(await snapshot(), before);
+
+  step('verify text contrast and width repairs together against the same preview');
+  const textId = heading.results[0].results[0].nodeId;
+  const style = (nodeId, scope, property, value) => ({
+    operation: 'node.setStyle',
+    input: { owner: { kind: 'component', id: definitionId }, nodeId, scope, property, value }
+  });
+  const combined = (
+    await ok('studio_edit', {
+      projectId,
+      revision,
+      mode: 'preview',
+      changes: [
+        style(rootNodeId, 'base', 'background', '#ffffff'),
+        style(textId, 'base', 'color', '#121212'),
+        style(textId, 'phone', 'color', '#dddddd'),
+        width('725px')
+      ]
+    })
+  ).body;
+  const trial = (await ok('studio_read', { operation, input: { ...input, suggestRepairs: true }, proposal: combined.proposal })).body;
+  assert.deepEqual(trial.repair?.changes, [width('fill'), style(textId, 'phone', 'color', null)], JSON.stringify(trial));
+  assert.equal(trial.repair.remaining, 0);
+  assert.equal(trial.proposalVersion, 1);
+  const revised = (
+    await ok('studio_edit', { proposal: combined.proposal, proposalVersion: trial.proposalVersion, changes: trial.repair.changes })
+  ).body;
+  const afterRepair = await measure(combined.proposal);
+  assert.equal(afterRepair.proposalVersion, 2);
+  assert.ok(!afterRepair.incomplete && !afterRepair.findings && !afterRepair.unverifiedContrast, JSON.stringify(afterRepair));
+  await ok('studio_finish', { proposal: combined.proposal, proposalVersion: revised.proposalVersion, action: 'discard' });
   assert.equal((await ok('studio_context')).body.revision, revision);
   assert.deepEqual(await snapshot(), before);
 

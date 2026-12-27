@@ -8,6 +8,7 @@ import { VIEWPORT_PRESETS } from '@shared/styles';
 import { previewedEntry } from '@shared/inspect-target';
 import { hasDarkPalette, type PaletteScheme } from '@shared/color-scheme';
 import { previewTargetFor } from './context';
+import { checkPhoneStyles } from './component-repairs';
 import {
   digestComponentInspection,
   inspectionSteps,
@@ -352,5 +353,30 @@ export async function inspectComponent(
     return failed(
       String((digest.content.failed as Array<{ error: string }> | undefined)?.[0]?.error ?? 'the preview gave no measurements.')
     );
-  return { ok: true, content: fitComponentCheck({ revision, ...digest.content }) };
+  const content = fitComponentCheck({ revision, ...digest.content });
+  const roomFor = (extra: object) => JSON.stringify({ ...content, ...extra }).length <= MAX_RESULT_CHARS - 200;
+  if (a.suggestRepairs && !dualPalette && !content.omittedFindings) {
+    const inspect = host.inspectComponent;
+    try {
+      const repair = await checkPhoneStyles(state, target.def, digest, async (trial) => {
+        const reports = await inspect(inspectionSteps(target, window), a.scheme, trial);
+        return digestComponentInspection(target, window, reports, { offset, total: cases.length, all: cases });
+      });
+      if (repair && roomFor({ repair })) content.repair = repair;
+    } catch {
+      // A failed second measurement never invalidates the original findings.
+    }
+    if (host.revision() !== revision)
+      return toolError('STALE_REVISION', 'The project changed while the repair was checked. Inspect it again.', {
+        details: which,
+        revision: host.revision()
+      });
+  }
+  if (a.suggestRepairs && !content.repair && content.findings) {
+    const repairUnavailable = dualPalette
+      ? 'This design uses two palettes. Check the findings in both before editing.'
+      : 'Studio could not verify a phone fix for these findings. Review the design and its placements.';
+    if (roomFor({ repairUnavailable })) content.repairUnavailable = repairUnavailable;
+  }
+  return { ok: true, content };
 }

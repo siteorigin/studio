@@ -47,6 +47,12 @@ export const INSPECT_COMPONENT_ARGS = z.object({
     .describe('Or, with nodeId, a placement: its own content and variant choices are the starting point.'),
   nodeId: z.string().min(1).optional(),
   offset: z.number().int().min(0).optional().describe('Continue a sweep: the offset a previous call returned in next.'),
+  suggestRepairs: z
+    .boolean()
+    .optional()
+    .describe(
+      'With definitionId, try phone width and text contrast fixes on a temporary copy of a managed design. Review the returned changes before editing.'
+    ),
   scheme: LAYOUT_ARGS.shape.scheme
 });
 
@@ -55,11 +61,15 @@ export function componentInspectionTarget({
   definitionId,
   componentId,
   owner,
-  nodeId
+  nodeId,
+  suggestRepairs,
+  offset
 }: ComponentInspectionArgs):
   { definitionId: string } | { componentId: string } | Pick<LayoutTarget, 'owner' | 'nodeId'> | { error: string } {
   const named = [definitionId !== undefined, componentId !== undefined, owner !== undefined || nodeId !== undefined].filter(Boolean).length;
   if (named !== 1) return { error: 'Name one component: definitionId, componentId, or a placement (owner and nodeId).' };
+  if (suggestRepairs && (!definitionId || offset))
+    return { error: 'To check repairs, inspect the whole design with definitionId from the first case.' };
   if (definitionId !== undefined) return { definitionId };
   if (componentId !== undefined) return { componentId };
   if (!owner || !nodeId) return { error: 'A placement needs both owner and nodeId.' };

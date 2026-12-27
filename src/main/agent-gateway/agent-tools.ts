@@ -127,10 +127,10 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Stress-test a component',
     effect: 'read',
     area: 'check',
-    keywords: 'long empty content variants unplaced proposal',
+    keywords: 'long empty content variants unplaced proposal fix overflow contrast repair',
     summary:
-      'Check a component on phones and desktop with different content and variants. Pass proposal to test unsaved designs, even before placing them.',
-    related: ['read_component', 'inspect_layout']
+      'Check a component on phones and desktop with different content and variants. Pass proposal to test unsaved designs. Use suggestRepairs for tested phone style suggestions.',
+    related: ['read_component', 'inspect_layout', 'node.setStyle']
   },
   validate_project: {
     title: 'Check the project',

@@ -84,7 +84,7 @@ export interface ToolHost extends DescribeToolHost, VariationToolHost, CodeWrite
   /** This host can render isolated previews, including draft entries by ID and widths between presets. */
   isolatedLayouts?: boolean;
   /** Show and measure a component in isolated previews, step by step (see inspect_component). */
-  inspectComponent?(steps: ComponentPreviewStep[], scheme?: PaletteScheme): Promise<ComponentPreviewResult[]>;
+  inspectComponent?(steps: ComponentPreviewStep[], scheme?: PaletteScheme, draft?: ProjectState): Promise<ComponentPreviewResult[]>;
   /** A design edit stays on that component until the author widens its scope. */
   inspectionDefinition?(): string | undefined;
   /**

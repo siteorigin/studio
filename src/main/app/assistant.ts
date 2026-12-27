@@ -153,7 +153,7 @@ export function liveRunHost(session: NonNullable<typeof controller.session>): Ru
     reviewEditions: () => controller.reviewEditions(),
     captureReviewEdition: (runId, request, signal) => controller.captureReviewEdition(request, { runId, signal }),
     notes: { list: () => controller.notesForAi(), make: (draft) => controller.noteForAi(draft) },
-    inspectComponent: (steps, signal, scheme) => (live() ? inspectComponent(steps, signal, scheme) : Promise.resolve([])),
+    inspectComponent: (steps, signal, scheme, draft) => (live() ? inspectComponent(steps, signal, scheme, draft) : Promise.resolve([])),
     checkMotion: async (at, signal) => {
       if (!win || win.isDestroyed()) return { status: 'unchecked', why: 'The editor is closed.' };
       if (!live()) return { status: 'unchecked', why: RUN_PROJECT_GONE };

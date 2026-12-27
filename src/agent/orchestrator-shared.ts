@@ -642,7 +642,12 @@ export interface OrchestratorDeps {
   /** What the last website export measured of each page's first visit (#1488), for audit_performance; without it the tool says nothing is measured. */
   performance?(): PerformanceStatus | null;
   /** Show and measure a component in isolated previews (see inspect_component); without it the tool says it cannot run. */
-  inspectComponent?(steps: ComponentPreviewStep[], signal?: AbortSignal, scheme?: PaletteScheme): Promise<ComponentPreviewResult[]>;
+  inspectComponent?(
+    steps: ComponentPreviewStep[],
+    signal?: AbortSignal,
+    scheme?: PaletteScheme,
+    draft?: ProjectState
+  ): Promise<ComponentPreviewResult[]>;
   /**
    * Load a page of the preview with motion welcome and with reduced motion, and say whether the content of the
    * placements `targets` shows in each once its motion settles (#3512), ended with `signal`. Without it, a run that
