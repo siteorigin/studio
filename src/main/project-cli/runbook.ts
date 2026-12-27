@@ -3,6 +3,7 @@
  * flags cross the network. Project preparation uses the existing local socket.
  */
 import { z } from 'zod';
+import { lookupTimeout, postRunbook, responseLimit as limit, runbookSettings, statusMessage } from './runbook-http';
 import { guide, prepare, prepareGuide, type Read } from './runbook-inputs';
 import { changeList, prepareList } from './runbook-list';
 import { RunbookMemory, fillList } from './runbook-memory';
@@ -66,24 +67,35 @@ export const runbookTool = {
   annotations: { title, readOnlyHint: true, openWorldHint: true }
 };
 
-const limit = 12_000;
+/** Point back to schema keys only. A value, row label or service error can contain private text. */
+function invalidRequest(problem: z.ZodError) {
+  const [field, child] = problem.issues[0]?.path ?? [];
+  if (field === 'prepare') {
+    const where = typeof child === 'string' && Object.hasOwn(prepare.shape, child) ? 'prepare.' + child : 'prepare';
+    return 'Check ' + where + ' against the tool schema. Use projectId and revision from studio_context.';
+  }
+  if (field === 'fill') return 'Check fill.prepared and supply the requested rows, keep or inspect option.';
+  if (field === 'task') return 'Use up to 500 characters of generic tasks. Keep site content in local values.';
+  if (field === 'local' || field === 'search') return 'Use true or false for ' + field + '.';
+  return 'Send a task with optional settings, or fill by itself. Check the tool schema for allowed fields.';
+}
 
-export function runbookService(env: NodeJS.ProcessEnv) {
-  const { SITEORIGIN_RUNBOOK_URL: address, SITEORIGIN_RUNBOOK_TOKEN: token } = env;
-  if (!address || !token || !/^[\w.-]{32,256}$/.test(token)) return;
-  const url = URL.parse(address);
-  if (!url || url.username || url.password || url.search || url.hash) return;
-  const loopback = ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
-  if (url.protocol !== 'https:' && !(loopback && url.protocol === 'http:')) return;
+export function runbookService(env: NodeJS.ProcessEnv, warn: (message: string) => void) {
+  const settings = runbookSettings(env, warn);
+  if (!settings) return;
+  const { url, token } = settings;
   const memory = new RunbookMemory();
   const run = async (args: Record<string, unknown>, call: Call, read: Read): Promise<Reply> => {
     const parsed = request.safeParse(args);
-    if (!parsed.success)
-      return {
-        body: { status: 'invalid', message: 'Use up to 500 characters of generic tasks with optional settings, or fill a prepared list.' },
-        isError: true
-      };
-    const unavailable = { body: { status: 'unavailable', next: 'Continue with studio_find and studio_describe.' } };
+    if (!parsed.success) return { body: { status: 'invalid', message: invalidRequest(parsed.error) }, isError: true };
+    let issue: string | undefined;
+    const unavailable = () => ({
+      body: { status: 'unavailable', next: (issue ? issue + ' ' : '') + 'Continue with studio_find and studio_describe.' }
+    });
+    function failed(message: string): undefined {
+      issue = message;
+      return undefined;
+    }
     const { task, local = false, prepare: requested, search, fill } = parsed.data;
     const checkList = async (
       task: string | string[],
@@ -134,23 +146,19 @@ export function runbookService(env: NodeJS.ProcessEnv) {
       if (resumed) return resumed.guide;
       const controller = new AbortController();
       call.stop = () => controller.abort();
-      const timer = setTimeout(call.stop, 10_000);
+      const timer = setTimeout(call.stop, lookupTimeout);
       try {
-        const response = await fetch(url, {
+        const response = await postRunbook(url, {
           method: 'POST',
           headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
           body: JSON.stringify({ task, local: ready, ...(search ? { search: true } : {}), ...(targets ? { list: true } : {}) }),
           redirect: 'error',
           signal: controller.signal
         });
-        if (
-          response.status !== 200 ||
-          !response.body ||
-          !/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '') ||
-          Number(response.headers.get('content-length')) > limit
-        )
-          return;
-
+        if (response.status !== 200) return failed(statusMessage(response.status));
+        if (!response.body || !/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') ?? ''))
+          return failed('The service did not return JSON. Check the endpoint address.');
+        if (Number(response.headers.get('content-length')) > limit) return failed('The service response was too large.');
         // Also bound decoded bytes for compressed or chunked responses.
         const reader = response.body.getReader();
         const bytes = new Uint8Array(limit);
@@ -158,7 +166,7 @@ export function runbookService(env: NodeJS.ProcessEnv) {
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
-          if (size + value.byteLength > limit) return;
+          if (size + value.byteLength > limit) return failed('The service response was too large.');
           bytes.set(value, size);
           size += value.byteLength;
         }
@@ -166,9 +174,11 @@ export function runbookService(env: NodeJS.ProcessEnv) {
         const body = schema.safeParse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, size))));
         if (!body.success || JSON.stringify(body.data).includes(token)) return;
         return body.data;
-      } catch {
-        // Never return service errors, addresses, credentials or request data.
-        return;
+      } catch (error) {
+        if (controller.signal.aborted || (error instanceof Error && error.name === 'TimeoutError'))
+          return failed('The runbook lookup timed out.');
+        if (error instanceof SyntaxError) return failed('The service returned invalid JSON.');
+        return failed('Could not connect to the runbook service.');
       } finally {
         clearTimeout(timer);
         controller.abort();
@@ -176,7 +186,7 @@ export function runbookService(env: NodeJS.ProcessEnv) {
     };
     if (search) {
       const found = await fetchGuide(false);
-      if (found?.status !== 'choices') return unavailable;
+      if (found?.status !== 'choices') return unavailable();
       return {
         body: {
           ...found,
@@ -194,7 +204,7 @@ export function runbookService(env: NodeJS.ProcessEnv) {
           }
         };
       if (found?.status !== 'list' || found.items.length !== task.length || found.items.some((entry, i) => entry.task !== task[i]))
-        return unavailable;
+        return unavailable();
       return checkList(task, found, context, local);
     }
     const lookup = async (ready: boolean) => {
@@ -223,7 +233,10 @@ export function runbookService(env: NodeJS.ProcessEnv) {
       selected = found;
       return found;
     };
-    const result: Reply = context ? await prepareGuide(context, local, lookup, read) : { body: (await lookup(local)) ?? unavailable.body };
+    const result: Reply = context
+      ? await prepareGuide(context, local, lookup, read)
+      : { body: (await lookup(local)) ?? unavailable().body };
+    if (result.body.status === 'unavailable' && issue) return unavailable();
     if (helper && !result.isError && result.body.status !== 'unavailable') result.body.helper = helper;
     return selected && context?.reuse && !call.cancelled ? memory.retain({ task, guide: selected, context, local }, result) : result;
   };

@@ -286,7 +286,15 @@ export class RunbookMemory {
 
   async preview(input: Record<string, unknown>, read: Read): Promise<Reply> {
     const id = input.changes;
-    if (typeof id !== 'string') return expired();
+    if (typeof id !== 'string' || !preparedId.safeParse(id).success)
+      return {
+        isError: true,
+        body: {
+          status: 'invalid',
+          changed: false,
+          message: 'Send changes as an array of edits or use the exact preview from studio_runbook. Do not encode the array as a string.'
+        }
+      };
     const plan = this.entries.get(id)?.plan;
     if (!plan?.preview || !isDeepStrictEqual(input, { ...plan.preview, changes: id })) return expired();
     this.forget(id);

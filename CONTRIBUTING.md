@@ -135,7 +135,7 @@ The page list in `studio_context` is a sample. Follow `nextPages` with `studio_r
 
 ### Optional guidance
 
-To use a trusted runbook service, set `SITEORIGIN_RUNBOOK_URL` to its full HTTPS endpoint and `SITEORIGIN_RUNBOOK_TOKEN` to its bearer credential in the bridge's private environment. Keep the credential out of project files. HTTP is accepted for loopback development. Restart the bridge. Without both settings the eight local tools work as usual.
+To use a trusted runbook service, set `SITEORIGIN_RUNBOOK_URL` to its full HTTPS endpoint and `SITEORIGIN_RUNBOOK_TOKEN` to its bearer credential in the bridge's private environment. Keep the credential out of project files. HTTP is accepted for loopback development. These requests go directly to the local service. Use a 32 to 256 character bearer token without the `Bearer` prefix. Restart the bridge. Without both settings the eight local tools work as usual. With a missing or invalid setting the bridge reports the setting name on stderr. During use, `unavailable` includes a next step for an HTTP failure, invalid response or timeout. Use `studio_find` to continue locally.
 
 The additional `studio_runbook` tool sends the supplied `task` (up to 500 characters total) and lookup flags for local help, title search or a list of edits to that service. Describe the job in general terms and keep private data out of the task. Set `local` to true only when the author wants on-device help and `can.localAssistant.ready` is true. The bridge attaches no project files, screenshots or context.
 

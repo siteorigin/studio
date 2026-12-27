@@ -4,6 +4,7 @@
  */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -18,6 +19,7 @@ import { Gateway } from '../../src/main/agent-gateway/gateway';
 import { GatewayServer } from '../../src/main/agent-gateway/server';
 import { DeviceModels } from '../../src/main/on-device';
 import { runMcp } from '../../src/main/project-cli/mcp';
+import * as service from '../../src/main/project-cli/runbook-http';
 import { closeRigs, rig, type Answering, type Rig } from './helpers/agent-gateway';
 
 const ends: Array<() => unknown> = [];
@@ -47,7 +49,11 @@ function serving(r: Rig, userData: string) {
 async function agent(name = 'Test agent', title?: string) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
-  const stderr = new PassThrough().resume();
+  const stderr = new PassThrough();
+  let log = '';
+  stderr.setEncoding('utf8').on('data', (s: string) => {
+    log += s;
+  });
   const code = runMcp(['--studio'], { stdin, stdout, stderr, signals: new EventEmitter() }, { version: '1.2.3' });
   const transport: Transport = {
     async start() {
@@ -74,7 +80,7 @@ async function agent(name = 'Test agent', title?: string) {
     expect(r.structuredContent).toEqual(body);
     return { body, content, isError: r.isError };
   };
-  return { client, call, code, stdin };
+  return { client, call, code, stdin, messages: () => log };
 }
 const rigged = (answers?: Answering) => rig(answers ? { answers } : {});
 
@@ -456,6 +462,75 @@ describe('optional runbook guidance', () => {
     vi.stubEnv('SITEORIGIN_RUNBOOK_TOKEN', secret);
   }
   const decline = { body: { status: 'unavailable', next: expect.stringContaining('studio_find') } };
+
+  it('reports incomplete settings to the operator without printing values, then continues with eight tools', async () => {
+    for (const [endpoint, secret, kind] of [
+      [url, '', 'SITEORIGIN_RUNBOOK_TOKEN'],
+      ['http://nonlocal.example/site', token, 'SITEORIGIN_RUNBOOK_URL'],
+      [url, 'private-sample', 'SITEORIGIN_RUNBOOK_TOKEN'],
+      ['', token, 'SITEORIGIN_RUNBOOK_URL']
+    ]) {
+      configure(endpoint, secret);
+      const { client, messages } = await agent();
+      expect((await client.listTools()).tools).toHaveLength(8);
+      const line = messages()
+        .split('\n')
+        .find((s) => s.includes(kind));
+      expect(line).toContain('runbooks');
+      expect(line).not.toMatch(/\.example|private-sample|only-for-the-test/);
+    }
+  });
+
+  it('accepts a bearer with base64 punctuation and reports failures without publishing private details', async () => {
+    const secret = 'aB0+/123456789012345678901234567890==';
+    configure(url, secret);
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const { client, call, messages } = await agent();
+    expect((await client.listTools()).tools).toHaveLength(9);
+    for (const [status, match] of [
+      [401, /401.*credential/i],
+      [403, /403.*credential/i],
+      [404, /404.*address/i],
+      [429, /429.*limit/i],
+      [500, /500.*service/i]
+    ] as const) {
+      fetch.mockResolvedValueOnce(Response.json({ message: secret + url }, { status }));
+      const reply = await call('studio_runbook', { task: 'Find a saved style' });
+      expect(reply.body).toEqual({ status: 'unavailable', next: expect.stringMatching(match) });
+      expect(reply.body.next).toContain('studio_find');
+      expect(fetch.mock.calls.at(-1)![1].headers.Authorization).toBe('Bearer ' + secret);
+      expect(JSON.stringify(reply) + messages()).not.toContain(secret);
+      expect(JSON.stringify(reply) + messages()).not.toContain(url);
+    }
+  });
+
+  it('tells an invalid response from a connection error, timeout or malformed local input', async () => {
+    configure();
+    const fetch = vi.fn().mockResolvedValueOnce(new Response('<html>unavailable</html>')).mockRejectedValueOnce(new Error(token));
+    vi.stubGlobal('fetch', fetch);
+    const { call } = await agent();
+    const query = () => call('studio_runbook', { task: 'Add an FAQ' });
+    expect((await query()).body.next).toMatch(/JSON/);
+    expect((await query()).body.next).toMatch(/connect/i);
+    const answer = await call('studio_runbook', { task: 'Add an FAQ', prepare: { projectId: 'private', revision: 'bad-revision' } });
+    expect(answer).toMatchObject({ isError: true, body: { status: 'invalid', message: expect.stringContaining('prepare.revision') } });
+    expect(JSON.stringify(answer)).not.toContain('bad-revision');
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fetch.mockImplementationOnce(
+      (_url: URL, { signal }: RequestInit) =>
+        new Promise((_resolve, reject) => signal!.addEventListener('abort', () => reject(signal!.reason), { once: true }))
+    );
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const waiting = query();
+      await vi.advanceTimersByTimeAsync(10_010);
+      expect((await waiting).body.next).toMatch(/timed out/i);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   afterEach(() => vi.unstubAllGlobals());
 
   it.each([
@@ -479,13 +554,59 @@ describe('optional runbook guidance', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('distinguishes JSON text in changes from an expired local reference', async () => {
+    configure();
+    const { call } = await agent();
+    const typed = await call('studio_edit', { changes: '[{"operation":"set_text","input":{}}]' });
+    expect(typed).toMatchObject({ isError: true, body: { status: 'invalid', message: expect.stringMatching(/array.*preview/i) } });
+    expect(JSON.stringify(typed)).not.toContain('set_text');
+    const missing = await call('studio_edit', { changes: 'r_' + 'a'.repeat(22) });
+    expect(missing).toMatchObject({ isError: true, body: { message: expect.stringMatching(/expired/i) } });
+  });
+
+  it('sends a development request directly to the local service and refuses a redirect', async () => {
+    const requests: { path?: string; auth?: string; body: string }[] = [];
+    const server = createServer((req, res) => {
+      let body = '';
+      req
+        .setEncoding('utf8')
+        .on('data', (chunk: string) => {
+          body += chunk;
+        })
+        .on('end', () => {
+          requests.push({ path: req.url, auth: req.headers.authorization, body });
+          if (requests.length === 2) res.writeHead(302, { Location: '/moved' });
+          else res.writeHead(requests.length === 3 ? 429 : 200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(guide));
+        });
+    });
+    await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+    ends.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw Error('expected a local port');
+    configure('http://127.0.0.1:' + address.port + '/v1/runbooks');
+    const networkFetch = vi.fn();
+    vi.stubGlobal('fetch', networkFetch);
+    const { call } = await agent();
+    const task = 'Check the phone layout';
+    const lookup = () => call('studio_runbook', { task });
+    expect((await lookup()).body).toEqual(guide);
+    expect((await lookup()).body.status).toBe('unavailable');
+    expect((await lookup()).body.next).toMatch(/429/);
+    expect(requests).toEqual(
+      Array(3).fill({ path: '/v1/runbooks', auth: 'Bearer ' + token, body: JSON.stringify({ task, local: false }) })
+    );
+    expect(networkFetch).not.toHaveBeenCalled();
+  });
+
   it.each([url, 'http://127.0.0.1:8800/v1/runbooks', 'http://[::1]:8787/v1/runbooks'])(
     'sends only the explicit request to %s',
     async (address) => {
       folder();
       configure(address);
       const fetch = vi.fn(async (_url: URL, _init: RequestInit) => Response.json(guide));
-      vi.stubGlobal('fetch', fetch);
+      const post = vi.spyOn(service, 'postRunbook').mockImplementation(fetch);
+      ends.push(() => post.mockRestore());
       const { client, call } = await agent();
       const listing = await client.listTools();
       expect(listing.tools.map((t) => t.name)).toHaveLength(9);

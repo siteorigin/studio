@@ -63,7 +63,7 @@ interface Link {
 }
 
 export class StudioBridge extends McpConnection<StudioBridgeOptions> {
-  private readonly runbook = runbookService(process.env);
+  private readonly runbook = runbookService(process.env, (message) => this.log(message));
   // Only this bridge can stop the job ID returned by Studio. A guide's
   // Read callback never gains access to studio_act.
   private readonly jobs = new RunbookJobs(undefined, (job) =>
