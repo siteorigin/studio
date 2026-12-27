@@ -108,6 +108,21 @@ export function needs(attempt: RunAttempt, text: string, unchanged = false): { n
  * can make. A narrower request never is; what it leaves is listed on the result.
  */
 export function canFix(attempt: RunAttempt, d: Diagnostic) {
+  // A longer line can turn a fixed label into a reusability warning. Show it
+  // on the result, but don't turn a wording edit into a change of contract.
+  if (
+    d.code === 'COMPONENT_UNBOUND_CONTENT' &&
+    attempt.executedOps.length &&
+    attempt.executedOps.every((op) => {
+      if (op.type !== 'node.setContent' || op.owner.kind !== 'component') return false;
+      const node = attempt.startState.components[op.owner.id]?.tree?.nodes[op.nodeId];
+      return (
+        (op.field === 'text' && node?.kind === 'text' && !node.rich && typeof node.text === 'string') ||
+        (op.field === 'label' && node?.kind === 'link' && typeof node.label === 'string')
+      );
+    })
+  )
+    return false;
   return (
     d.owner?.kind === 'component' &&
     (attempt.authority.kind === 'site' || (attempt.authority.kind === 'component' && attempt.authority.definitionId === d.owner.id))
