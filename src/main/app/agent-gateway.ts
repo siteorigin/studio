@@ -14,6 +14,8 @@ import { chatDevice } from '../on-device';
 import { createWebPageHost } from '../web-page/host';
 import { GatewayServer } from '../agent-gateway/server';
 import type { Studio } from '../agent-gateway/studio';
+import { writeReviewSheet } from '../review-sheet';
+import { isInside } from '../controller/shared';
 import { compileCacheFor, compileWorkers, liveRunHost, webPageParser } from './assistant';
 import { inspectionScheme, layoutInspector, reviewShooter, websiteInspector } from './inspection';
 import { handle } from './ipc/handle';
@@ -119,6 +121,17 @@ const studio: Studio = {
     async exportProject(path, format, { publishedOnly }) {
       nothingThere(path);
       return controller.exportSourceTo(path, format, undefined, { publishedOnly, fresh: true });
+    },
+    async saveProposalReview(path, chunks, active) {
+      const session = controller.session;
+      if (!session || !active()) return 'closed';
+      if (isInside(session.dir, path)) throw new Error('Choose a location outside the project folder.');
+      nothingThere(path);
+      return writeReviewSheet(path, chunks, { fresh: true, stillOpen: active });
+    },
+    async exportReviewSheet(editionId, path, signal) {
+      nothingThere(path);
+      return controller.exportReviewSheet(editionId, path, { fresh: true, signal });
     },
     async exportComponent(definitionId, path) {
       nothingThere(path);

@@ -95,13 +95,13 @@ export async function pagePicture(
 
 type Comparison = { png: Buffer; bounds: Box; wire: boolean; control?: Box };
 type Picture = Awaited<ReturnType<typeof pagePicture>>;
-type Frame = Extract<Picture, { comparison: Comparison }>;
+export type Frame = Extract<Picture, { comparison: Comparison }>;
 
 /** Work from the verified pixels, including anything below the first screen.
  * Preserve context on each side without expanding a caller's explicit crop. */
-async function detail(frame: Frame, changed: Box): Promise<Frame> {
+export async function detail(frame: Frame, changed: Box, padding = 24) {
   const { png, bounds: source } = frame.comparison;
-  const area = union([changed], 24);
+  const area = union([changed], padding);
   const local = crop({ ...area, x: area.x - source.x, y: area.y - source.y }, source.width, source.height);
   const bounds = { ...local, x: local.x + source.x, y: local.y + source.y };
   const size = imageSize(bounds);
@@ -133,20 +133,20 @@ async function confirm(first: Frame, repeat: () => Promise<Picture>) {
 
 type Repeat = 'verified' | { proposed: () => Promise<Picture>; saved: () => Promise<Picture> };
 
-async function verifiedDifference(shown: Frame, was: Frame, repeat: Repeat) {
+async function verifiedDifference(shown: Frame, was: Frame, repeat: Repeat, areas?: Box[]) {
   // A control pair from the same document already repeated both captures.
-  if (repeat === 'verified') return { shown, was, difference: await pixelDifference(was.comparison, shown.comparison) };
+  if (repeat === 'verified') return { shown, was, difference: await pixelDifference(was.comparison, shown.comparison, areas) };
   let verify = false;
-  const difference = await pixelDifference(was.comparison, shown.comparison, () => (verify = true));
+  const difference = await pixelDifference(was.comparison, shown.comparison, areas, () => (verify = true));
   if (!verify) return { shown, was, difference };
   const after = await confirm(shown, repeat.proposed);
   const before = after && (await confirm(was, repeat.saved));
   if (!before || !after) return { unavailable: 'The page did not produce stable pictures for comparison.' };
-  return { shown: after, was: before, difference: await pixelDifference(before.comparison, after.comparison) };
+  return { shown: after, was: before, difference: await pixelDifference(before.comparison, after.comparison, areas) };
 }
 
-export async function comparePictures(shown: Frame, was: Frame, repeat: Repeat, mode: Look['compare']) {
-  const result = await verifiedDifference(shown, was, repeat);
+export async function comparePictures(shown: Frame, was: Frame, repeat: Repeat, mode: Look['compare'], areas?: Box[]) {
+  const result = await verifiedDifference(shown, was, repeat, areas);
   if (mode !== 'changes' || !result.difference) return result;
   const { changedArea } = result.difference;
   if (!changedArea || changedArea.width * changedArea.height > MAX_DIFF_PIXELS)
@@ -163,7 +163,9 @@ function closeShades(a: number, b: number) {
 
 /** The smallest rectangle around changed pixels can be passed straight back as area. Count added or
  * removed rows in a page whose height changed. Plain and annotated views always compare the original pixels. */
-async function pixelDifference(before: Comparison, after: Comparison, confirmFaint?: () => void) {
+async function pixelDifference(before: Comparison, after: Comparison, areas?: Box[], confirmFaint?: () => void) {
+  // If faint pixels triggered another comparison, only keep the verified areas.
+  if (areas) areas.length = 0;
   const a = before.bounds;
   const b = after.bounds;
   if (a.x !== b.x || a.y !== b.y || a.width !== b.width) return { changed: true, movedOrResized: true, changedArea: union([a, b], 0) };
@@ -200,6 +202,8 @@ async function pixelDifference(before: Comparison, after: Comparison, confirmFai
     const now = new Uint32Array(bStrip.buffer, bStrip.byteOffset, bStrip.byteLength / 4);
     for (let y = first; y < first + height; y++) {
       const start = (y - first) * w;
+      let rowLeft = w;
+      let rowRight = 0;
       const row = control && y >= control.y && y < control.y + control.height ? control : undefined;
       for (let x = 0; x < w; x++) {
         if (old[start + x] === now[start + x]) continue;
@@ -213,13 +217,18 @@ async function pixelDifference(before: Comparison, after: Comparison, confirmFai
         }
         changedPixels++;
         if (row && x >= row.x && x < row.x + row.width) inside++;
-        left = Math.min(left, x);
-        right = Math.max(right, x + 1);
-        top = Math.min(top, y);
-        end = Math.max(end, y + 1);
+        rowLeft = Math.min(rowLeft, x);
+        rowRight = x + 1;
       }
+      if (!rowRight) continue;
+      left = Math.min(left, rowLeft);
+      right = Math.max(right, rowRight);
+      top = Math.min(top, y);
+      end = Math.max(end, y + 1);
+      if (areas) addRow(areas, a.x + rowLeft, a.y + y, rowRight - rowLeft);
     }
   }
+  if (areas) for (let y = h; y < bottom; y++) addRow(areas, a.x, a.y + y, w);
   if (tiles && faint >= 256) {
     let clustered = 0;
     for (let i = 0; i < tiles.length; i += 2) if (tiles[i + 1] * 2 >= tiles[i]) clustered += tiles[i + 1];
@@ -233,4 +242,18 @@ async function pixelDifference(before: Comparison, after: Comparison, confirmFai
         changedArea: { x: a.x + left, y: a.y + top, width: right - left, height: end - top }
       }
     : null;
+}
+
+/** Keep nearby marks together. A second edit across the page or a long
+ * reflow must not squash a single changed line into a tall thumbnail. */
+function addRow(areas: Box[], x: number, y: number, width: number) {
+  const last = areas.at(-1);
+  if (!last || y - (last.y + last.height) > 160 || y - last.y >= 1200) {
+    areas.push({ x, y, width, height: 1 });
+    return;
+  }
+  const right = Math.max(last.x + last.width, x + width);
+  last.x = Math.min(last.x, x);
+  last.width = right - last.x;
+  last.height = y - last.y + 1;
 }

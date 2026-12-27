@@ -2487,8 +2487,8 @@ export class Controller {
     return this.exports.publicationStatus();
   }
 
-  exportReviewSheet(editionId: unknown, dest?: string): Promise<ReviewSheetResult> {
-    return this.exports.exportReviewSheet(editionId, dest);
+  exportReviewSheet(editionId: unknown, dest?: string, opts?: { fresh?: boolean; signal?: AbortSignal }): Promise<ReviewSheetResult> {
+    return this.exports.exportReviewSheet(editionId, dest, opts);
   }
 
   recheckExportPages(id: string): Promise<RecheckExportResult> {

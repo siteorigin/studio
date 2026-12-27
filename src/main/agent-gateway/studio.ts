@@ -76,6 +76,8 @@ export interface Studio {
 export interface ExportFiles {
   exportWebsite(path: string, format: 'folder' | 'zip'): Promise<unknown>;
   exportProject(path: string, format: 'folder' | 'zip', opts: { publishedOnly: boolean }): Promise<unknown>;
+  saveProposalReview(path: string, chunks: AsyncIterable<string>, active: () => boolean): Promise<'written' | 'closed' | 'taken'>;
+  exportReviewSheet(editionId: string, path: string, signal: AbortSignal): Promise<unknown>;
   exportComponent(definitionId: string, path: string): Promise<unknown>;
   /** `trust` hears what the file holds before anything of it is used, and says why it is refused, or null. */
   importComponent(path: string, trust: (pkg: ComponentPackage) => Promise<string | null>): Promise<unknown>;

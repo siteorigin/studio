@@ -2076,7 +2076,11 @@ export class ExportCoordinator {
    * `dest` is given. Only reads the project, so it works read-only too; a picture that is gone or no longer matches
    * the edition stops it, and nothing is written.
    */
-  async exportReviewSheet(editionId: unknown, dest?: string): Promise<ReviewSheetResult> {
+  async exportReviewSheet(
+    editionId: unknown,
+    dest?: string,
+    opts: { fresh?: boolean; signal?: AbortSignal } = {}
+  ): Promise<ReviewSheetResult> {
     const s = this.context.session;
     if (!s) return { ok: false, message: 'Open a project to save its review pages.' };
     const gone = 'That review edition is no longer in this project.';
@@ -2097,9 +2101,10 @@ export class ExportCoordinator {
       file = r.filePath;
       if (!/\.html?$/i.test(file)) typed = file;
     }
-    const closed = 'The project was closed before the review pages were saved.';
-    const open = () => this.context.session === s && !this.context.closing;
-    if (!open()) return { ok: false, message: closed };
+    const closed = () =>
+      opts.signal?.aborted ? 'The export was cancelled.' : 'The project was closed before the review pages were saved.';
+    const open = () => this.context.session === s && !this.context.closing && !opts.signal?.aborted;
+    if (!open()) return { ok: false, message: closed() };
     // A file written into the project would be one of its own, outside its history.
     if (isInside(s.dir, typed ? `${typed}.html` : file)) return { ok: false, message: 'Choose a location outside the project folder.' };
     const named = (i: number) => `${typed}${i > 1 ? `-${i}` : ''}.html`;
@@ -2118,11 +2123,12 @@ export class ExportCoordinator {
           file = named(i);
         }
         const r = await writeReviewSheet(file, reviewSheet(edition.manifest, edition.picture, edition.copy), {
-          fresh: !!typed,
+          fresh: !!typed || !!opts.fresh,
           stillOpen: open
         });
-        if (r === 'closed') return { ok: false, message: closed };
+        if (r === 'closed') return { ok: false, message: closed() };
         if (r === 'written') break;
+        if (!typed) return { ok: false, message: 'That file already exists. Choose a new file name.' };
       }
       this.context.allowReveal(file);
       return { ok: true, path: file, message: 'Saved the review pages as one file.' };

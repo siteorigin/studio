@@ -116,6 +116,10 @@ export async function rig(opts: { answers?: Answering; patience?: number; askFor
     files: {
       exportWebsite: async () => ({ ok: true }),
       exportProject: async () => ({ ok: true }),
+      saveProposalReview: async () => {
+        throw new Error('Unexpected review file in this test.');
+      },
+      exportReviewSheet: async () => ({ ok: true }),
       exportComponent: async () => ({ ok: true }),
       importComponent: async () => ({ ok: true })
     },

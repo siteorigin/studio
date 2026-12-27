@@ -80,6 +80,9 @@ const path = z
   .string()
   .refine((p) => isAbsolute(p) && !p.includes('\0'), 'Give an absolute path.')
   .describe('An absolute path on this computer.');
+export const reviewPath = path
+  .refine((p) => /\.html?$/i.test(p), 'Choose a new HTML file.')
+  .describe('An unused absolute .html path outside the project.');
 const mode = z.enum(['static', 'full']).describe('"static": plain files. "full": with the site’s own server code.');
 const provider = z.enum(['cloudflare', 'vercel', 'netlify', 'web-server']);
 const bindingId = z.string().describe('The target’s bindingId, from publishing_status.');
@@ -868,7 +871,7 @@ export const REQUESTS: RequestEntry[] = [
     effect: 'read',
     area: 'publish',
     channels: ['project:reviewEditions'],
-    related: ['capture_review_edition'],
+    related: ['capture_review_edition', 'export_review_sheet'],
     schema: none,
     run: (c) => c.request('project:reviewEditions')
   }),
@@ -881,6 +884,7 @@ export const REQUESTS: RequestEntry[] = [
     area: 'publish',
     channels: ['project:captureReviewEdition'],
     keywords: 'client approval screenshots proof',
+    related: ['export_review_sheet'],
     schema: z
       .object({
         routes: z.array(z.string()).min(1).describe('Page addresses, such as "/" and "/pricing/".'),
@@ -890,6 +894,22 @@ export const REQUESTS: RequestEntry[] = [
       })
       .strict(),
     run: (c, i) => c.request('project:captureReviewEdition', i)
+  }),
+
+  request({
+    id: 'export_review_sheet',
+    title: 'Save a client review as one file',
+    summary: 'Save a captured review edition with its pictures and text as one offline HTML file. Nothing is sent or published.',
+    area: 'publish',
+    effect: 'act',
+    keywords: 'client approval save offline html feedback sheet pictures',
+    related: ['list_review_editions', 'capture_review_edition'],
+    channels: ['project:exportReviewSheet'],
+    schema: z.strictObject({
+      editionId: z.string().min(1).describe('From list_review_editions or capture_review_edition.'),
+      path: reviewPath
+    }),
+    run: (c, i) => c.files.exportReviewSheet(i.editionId, i.path, c.signal)
   }),
 
   // Checks
@@ -1596,7 +1616,6 @@ export const CHANNELS_LEFT_OUT: Readonly<Record<string, string>> = {
   'project:gitPublicationAuthor': APP,
   'project:gitSetPublicationAuthor': APP,
   'project:stopReviewCapture': CANCEL,
-  'project:exportReviewSheet': CHOOSER,
   'project:deleteReviewEdition': 'What a client reviewed is deleted by the user.',
   'project:prepareComponentPreview': UI,
   'project:releaseComponentPreview': UI,

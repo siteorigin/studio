@@ -163,6 +163,8 @@ export function refusedNow(p: Proposal, live: ProjectState, code: boolean): stri
 
 /** A copy of the project with an agent's changes on it, beside the project it was taken from. */
 export class Proposal {
+  /** Exact text pairs from one verified revision batch. Never carry them over an extension. */
+  reviewWords?: Array<{ pageId: string; from: string; to: string }>;
   readonly id = `p_${randomUUID().slice(0, 8)}`;
   readonly opening: string;
   readonly session: ProjectSession;
@@ -200,6 +202,7 @@ export class Proposal {
   /** Steps replace the state and arrays. Readers keep seeing the reviewed version until the entire addition succeeds. */
   extend(): Proposal {
     return Object.assign(new Proposal(this.session, this.opening, this.base, this.baseRevision, this.macros), this, {
+      reviewWords: undefined,
       version: this.version + 1
     });
   }

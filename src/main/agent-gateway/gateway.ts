@@ -26,6 +26,7 @@ import { REQUESTS, type RequestEntry } from './studio-requests';
 import { GATEWAY_ENTRIES, type GatewayEntry } from './own-operations';
 import { pictureTarget } from './picture-target';
 import { renderViews } from './preview';
+import { saveProposalReview, type ProposalReview } from './proposal-review';
 import { previewPage } from '@shared/inspect-target';
 import { QUERIES, type Query } from './queries';
 import { renderEdit } from './responsive-report';
@@ -753,6 +754,20 @@ export class Gateway {
     };
   }
 
+  async exportProposalReview(ctx: CallContext, input: ProposalReview): Promise<Reply> {
+    const p = this.proposal(input.proposal, input.proposalVersion);
+    const active = () =>
+      !ctx.signal.aborted &&
+      this.studio.opening() === p.opening &&
+      this.studio.session() === p.session &&
+      p.session.revision === p.baseRevision &&
+      this.proposals.get(p.id) === p;
+    const file = await saveProposalReview(ctx, p, input, active, async () => {
+      if (p.notesVersion && !(await this.currentNotes(p.opening, p.notesVersion))) throw new Error(notesChanged);
+    });
+    return { body: { ...this.proposalReceipt(p), ...file } };
+  }
+
   private async currentNotes(opening: string, version: string) {
     const all = await this.studio.request('notes:list', opening);
     return all && this.studio.opening() === opening && notesVersion(all.notes) === version ? all.notes : undefined;
@@ -838,6 +853,7 @@ export class Gateway {
           })
         };
       wording = plan;
+      if (!base) p.reviewWords = plan.revisions.map(({ pageId, from, to }) => ({ pageId, from, to }));
       a = { ...a, changes: plan.changes };
     }
     if (drafting) {

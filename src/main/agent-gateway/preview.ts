@@ -15,6 +15,8 @@ import type { LayoutOptions } from '../layout-inspection';
 import type { Legend } from './drawing';
 import type { Reply } from './gateway';
 import { comparePictures, pagePicture, type Look } from './picture';
+import { reviewDetails } from './review-details';
+import type { ReviewView } from '../review-changes';
 import { pictureTarget } from './picture-target';
 import { layoutSummary } from './reports';
 import type { CallContext, Proposal } from './work';
@@ -96,11 +98,18 @@ function disclosureFor(a: Look, element?: CaptureTarget) {
   return { item: { ctx, node, items, partItem: encodeItemId(a.target.itemId), ...(part && { part }) } };
 }
 
-export async function renderViews(ctx: CallContext, p: Proposal, target: PreviewPage, a: Look, element?: CaptureTarget) {
+export async function renderViews(
+  ctx: CallContext,
+  p: Proposal,
+  target: PreviewPage,
+  a: Look & { review?: true },
+  element?: CaptureTarget
+) {
   const pageId = target.id;
   // Pin the preference for both snapshots and every width, even if the author switches palettes during the call.
   const scheme = a.scheme ?? (hasDarkPalette(p.state.tokens) ? (ctx.studio.previewScheme() ?? 'light') : undefined);
   const images: NonNullable<Reply['images']> = [];
+  const reviews: ReviewView[] = [];
   let compared = 0;
   const views: Array<Record<string, unknown>> = [];
   const widths = [...new Set(a.widths ?? [VIEWPORT_PRESETS.desktop, VIEWPORT_PRESETS.phone])];
@@ -178,6 +187,7 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
           const was = await previous(legend, paired);
           if (!was.comparison) view.compared = { unavailable: was.unavailable };
           else {
+            const areas: Box[] | undefined = a.review ? [] : undefined;
             comparison = await comparePictures(
               shown,
               was,
@@ -188,8 +198,13 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
                       pagePicture(await shoot(page.url, width, element), width, a, p.state, pageId, legend.slice(0, startLabels)),
                     saved: () => previous(legend.slice(0, proposedLabels))
                   },
-              a.compare
+              a.compare,
+              areas
             );
+            if (areas && comparison.shown) {
+              if (comparison.difference && !areas.length) throw new Error('Could not locate the changes for review.');
+              reviews.push(await reviewDetails(width, comparison.was, comparison.shown, areas, ctx.signal));
+            }
             if (comparison.shown) shown = comparison.shown;
             if (!comparison.difference) legend.length = proposedLabels;
           }
@@ -235,5 +250,5 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
     if (!originalPage(p.base, target)) return capture(page, { error: 'The page is new.' });
     return withPage(ctx, p.base, pageId, (before) => capture(page, before));
   });
-  return { images, views, legend, ok: typeof a.compare === 'string' ? compared === widths.length : images.length > 0 };
+  return { images, views, legend, reviews, ok: typeof a.compare === 'string' ? compared === widths.length : images.length > 0 };
 }

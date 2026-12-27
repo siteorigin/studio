@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, it, expect } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
 import type { LiveNote } from '@shared/live/notes';
@@ -202,6 +204,56 @@ describe('wording from pinned feedback', () => {
     expect(r.session.state.pages[home.id].nodes[node.id]).toMatchObject({
       props: { eyebrow: 'On the promenade', heading: 'Gallery on the promenade' }
     });
+  });
+
+  it('includes only selected changes from the exact proposal and refuses a withdrawn note during capture', async () => {
+    const { open, home, other, item, note } = site();
+    const r = await open();
+    const { notesVersion } = (await list(r)).body;
+    const { body } = await edit(r, notesVersion, [item], { onlyPages: [home.id] });
+    const { proposal, proposalVersion } = body;
+    expect(body.status).toBe('proposed');
+    if (proposalVersion !== 1) throw new Error('Expected a new proposal');
+    let files = 0;
+    let html = '';
+    r.studio.files.saveProposalReview = async (_path, chunks, active) => {
+      let output = '';
+      for await (const part of chunks) output += part;
+      if (!active()) return 'closed';
+      files++;
+      html = output;
+      return 'written';
+    };
+    const save = (version: number, page = home.id) =>
+      r.call('studio_act', {
+        operation: 'export_proposal_review',
+        input: {
+          path: join(tmpdir(), 'opening.html'),
+          proposal,
+          proposalVersion: version,
+          pages: [page],
+          widths: [390]
+        }
+      });
+    expect((await save(proposalVersion, other.id)).body.message).toMatch(/scope/);
+    expect((await save(proposalVersion)).body).toMatchObject({ pages: [{ wording: 1 }] });
+    expect(html).toContain(item.from);
+    expect(html).toContain(item.to);
+    for (const privateValue of [note.id, note.authorName, note.text, notesVersion, proposal]) expect(html).not.toContain(privateValue);
+    const second = await edit(r, undefined, [{ from: item.to, to: 'Gallery open evening' }], { proposal, proposalVersion });
+    expect(second.body.proposalVersion).toBe(2);
+    expect((await save(proposalVersion)).isError).toBe(true);
+    expect((await save(2)).body).toMatchObject({ pages: [{ wording: 0 }] });
+    expect(html).not.toContain(item.to);
+    expect(files).toBe(2);
+    const original = r.studio.shoot;
+    r.studio.shoot = async (...args) => {
+      const result = await original(...args);
+      note.text = 'Please leave the date as it is.';
+      return result;
+    };
+    expect(await save(2)).toMatchObject({ isError: true, body: { message: expect.stringMatching(/notes changed/i) } });
+    expect(files).toBe(2);
   });
 
   it('checks the notes when preparing, extending and applying even without a document revision change', async () => {

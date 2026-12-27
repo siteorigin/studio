@@ -63,6 +63,8 @@ function madeAt(iso: string): string {
   return `${madeOn(iso)}, ${time} UTC`;
 }
 
+export { STYLE as REVIEW_SHEET_STYLE, madeOn as reviewDay };
+
 /**
  * The sheet's look, in its own file and nowhere else. A neutral, low-saturation canvas the pictures sit on directly, so
  * each keeps its own colours and its edge shows against the sheet (`--edge` keeps 3:1 against the canvas); one ink,
@@ -414,7 +416,7 @@ export async function* reviewSheet(
 }
 
 /**
- * Write the sheet to `file` through a temporary file beside it, so a reader never sees half of one. `fresh` means the
+ * Assemble the entire sheet beside the destination before placing it there. `fresh` means the
  * name was chosen here, not confirmed in the chooser: the file is then put in place only if nothing has that name by
  * then ('taken' otherwise, with nothing replaced). Nothing is put in place once `stillOpen` says no ('closed'); a
  * picture that fails its check stops the write with nothing put in place.
@@ -429,7 +431,7 @@ export async function writeReviewSheet(
   // Removed at the end only once it is this write's own (a name taken by something else is left alone).
   let made = false;
   try {
-    const handle = await fs.open(tmp, 'wx');
+    const handle = await fs.open(tmp, 'wx', 0o600);
     made = true;
     try {
       // writeFile writes the whole chunk, from where the last one ended.
@@ -445,16 +447,15 @@ export async function writeReviewSheet(
         await fs.link(tmp, file);
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === 'EEXIST') return 'taken';
-        // A drive with no second names for a file (FAT, exFAT, some shares): the name is looked at once more, then taken.
-        if (
-          await fs.lstat(file).then(
-            () => true,
-            () => false
-          )
-        )
-          return 'taken';
+        // FAT, exFAT and some shares cannot link the finished file. A
+        // check followed by rename can replace a concurrent export.
         if (!opts.stillOpen()) return 'closed';
-        await fs.rename(tmp, file);
+        try {
+          await fs.copyFile(tmp, file, fs.constants.COPYFILE_EXCL);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === 'EEXIST') return 'taken';
+          throw err;
+        }
       }
     } else {
       const closed = new Error('closed');

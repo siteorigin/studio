@@ -409,7 +409,7 @@ Send `apply_source_patch` with `definitionId`, `expectedHash` and `edits` contai
 - To review a link or control's CSS, pass `control: { name: "Join", state: "hover" }` or use `state: "focus-visible"` on `studio_look` or `inspect_outline`. Copy the exact name and any one-based `occurrence` from the outline at the same width. It counts links and controls together in reading order. You can combine this with `openDisclosure` to preview a link inside an open menu. Omit `measure`. The default picture includes the styled control, while an explicit crop can show an effect elsewhere on the page. The preview forces CSS styles without moving the pointer or keyboard focus. Test actual keyboard navigation and event handlers in a browser.
 - To zoom in on a named control, use `area: "control"` with `control`. This includes 12 CSS pixels around the control for its focus ring. Set `padding: 0` for the exact box. With `baseline: "rest"` and `compare: true`, the resting image uses the same coordinates. Omit `area` to check for changes elsewhere, such as a photograph that appears when a link is hovered.
 - For a text-only check of a focus ring, add `baseline: "rest"` and `compare: "summary"` to the styled picture request. If the whole page changes, `compared.outsideControlPixels` counts changed pixels outside the styled `picture.control.area`, including shadows, focus rings and nearby content. An `identical` comparison has no changes. A crop, wireframe or comparison without pixel counts cannot establish this. Reuse `changedArea` as `area` with `compare: true` for a close-up. Both pictures use the same saved or proposed version. With a control in a disclosure, the disclosure stays open on both sides. With just `openDisclosure`, the baseline is the initial page. Without `baseline`, a comparison requires a proposal and compares it with its starting revision.
-- To see just the differences in one call, use `compare: "changes"` in the page view. Each changed width returns two close-ups, current first, with up to 24 CSS pixels of context. `comparedBounds` gives the area checked and `bounds` the part shown. The default check covers the full page, including below the fold. An explicit crop limits both the check and the pictures. Identical widths return text only. If the comparison is too large to locate changes, narrow it to a band, target or area.
+- To see just the differences in one call, use `compare: "changes"` in the page view. Each changed width returns two close-ups, current first, with up to 24 CSS pixels of context. `comparedBounds` gives the area checked and `bounds` the part shown. The default check covers the full page, including below the fold. An explicit crop limits both the check and the pictures. Identical widths return text only. On long pages the comparison runs in strips. If the changed area itself exceeds six million pixels, ask for a summary and choose a smaller band, target or area.
 - Use `view: "annotated"` for numbered screenshots or `view: "wireframe"` for the layout alone. Add `labels: false` for a clean wireframe. Numbers are local to the reply. Reuse the corresponding `legend[].target` for a crop, as an `inspect_layout` reference, or with `show_in_editor` to select the saved element for the author. Keep any `partId` and `itemId` to identify one item.
 - Choose one crop per call. Use `target` with optional `padding`, an `area` with `x`, `y`, `width` and `height` measured from the page's top left, or `from` and `height`. The default picture shows the first 1800 CSS pixels. Use `height: "full"` for up to 16,384 pixels or request slices of a taller page.
 - To isolate one marked text field of a local list, use `{ owner, nodeId, itemId, field: "title" }` in `studio_look.target` or `compare_layout.refs`. Use the key from `edit_list`. Omit `partId`. This targets the text even if one style controls the entire column. A field without a visible marker has no measurable crop. The read does not grant per-item styling.
@@ -418,6 +418,29 @@ Send `apply_source_patch` with `definitionId`, `expectedHash` and `edits` contai
 - A comparison uses the proposal's starting revision. Ordinary and annotated screenshots compare the whole page unless a crop is requested. A crop compares its pixels and position. Wireframes compare the visible layout. Read each view's `compared` result and pass any `changedArea` back as `area` to inspect it.
 
 To hand a saved selection back, call `show_in_editor` through `studio_act` with its `target`. The default opens the Inspector. Set `panel: "assistant"` to open chat with the element selected. The author keeps their existing draft and choice of Ask or Edit. No message is sent. Check `shows.panel` and `shows.selected` for the result.
+
+### Give a client an offline review
+
+For an open proposal, use `studio_act` with the exact version returned by `studio_edit`. Choose a new absolute HTML filename outside the project. For example, to compare the home and contact pages, send the following request with the project's own IDs and path.
+
+```json
+{
+  "projectId": "<projectId>",
+  "operation": "export_proposal_review",
+  "input": {
+    "proposal": "<proposal>",
+    "proposalVersion": 1,
+    "pages": ["/", "/contact/"],
+    "path": "/Users/author/Downloads/June review.html"
+  }
+}
+```
+
+Choose up to three pages, using IDs or routes that exist in both versions. The default widths are 390 and 1280 CSS pixels. Set `widths` to one to three distinct integers from 240 to 2560 to change them. The file pairs the changed areas, shows how much taller or shorter the page became and calls out widths with no visible change. It lists exact wording pairs for a single `revise_site_text` batch. Extending the proposal clears that list so superseded wording stays out of the review. The file contains the selected content, including drafts. Check it before sharing.
+
+Keep the returned reference with the proposal ID, version and selected pages so a reply can be matched to what the client saw. A sheet covers only the requested views. Check the remaining impact before seeking approval. The call leaves the proposal open and comments unresolved. If the site, proposal or its source notes change, review again. Use `studio_finish` only after approval of the current work.
+
+For a saved edition, get an edition ID with `studio_read` and `list_review_editions` or use `studio_act` and `capture_review_edition` to make one. Call `studio_act` with `operation: "export_review_sheet"` and `input: { editionId, path }`. This file includes the edition's pictures, text and review note. Both exports work offline once created and leave existing files alone. Neither sends anything to the client.
 
 ### Ask for local help
 

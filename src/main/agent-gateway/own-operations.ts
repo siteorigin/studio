@@ -1,6 +1,7 @@
 /** The catalogue's own operations: what neither the assistant's tools nor the editor's requests answer whole. */
 import { z } from 'zod';
 import { TARGET } from './surface';
+import { proposalReview } from './proposal-review';
 import { libraryImage } from '@agent/asset-tools';
 import { TOOL_ARGS } from '@agent/tool-args';
 import { selectionOf } from './agent-tools';
@@ -34,6 +35,18 @@ const own = <S extends z.ZodType>(
 });
 
 export const GATEWAY_ENTRIES: GatewayEntry[] = [
+  own({
+    id: 'export_proposal_review',
+    title: 'Compare a draft for client review',
+    summary:
+      'Save current and proposed changes side by side in a new offline HTML file. Only selected pages are compared. No edits are applied and nothing is sent.',
+    effect: 'act',
+    area: 'publish',
+    keywords: ['export', 'compare', 'proposal', 'before', 'after', 'draft', 'approval', 'offline', 'html', 'client', 'feedback', 'proof'],
+    related: ['export_review_sheet', 'capture_review_edition'],
+    schema: proposalReview,
+    run: (c, i) => c.gateway.exportProposalReview(c.ctx, i)
+  }),
   own({
     id: 'check_job',
     title: 'Ask about a long call',

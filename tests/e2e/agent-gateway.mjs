@@ -79,8 +79,49 @@ async function reviewPin(projectId, hero, owner) {
   assert.equal(proposal.status, 'proposed');
   assert.equal(proposal.revisions[0].noteId, id);
   assert.equal(proposal.revisions[0].prop, 'heading');
+  step('save the change for a client to review without sharing the note or accepting the proposal');
+  const path = join(WORK, 'home-proposal.html');
+  const proof = { proposal: proposal.proposal, proposalVersion: proposal.proposalVersion, pages: [owner.id], path };
+  const show = async (path) => call('studio_act', { projectId, operation: 'export_proposal_review', input: { ...proof, path } });
+  const answers = (await choosersShown(app)).length;
+  const internal = join(WORK, 'coast', 'review.html');
+  assert.ok(existsSync(join(WORK, 'coast', 'siteorigin')));
+  const inside = await show(internal);
+  assert.equal(inside.isError, true);
+  assert.match(inside.body.message, /outside the project/);
+  assert.equal(existsSync(internal), false);
+  const report = await act('export_proposal_review', proof);
+  assert.equal(report.saved, false);
+  assert.equal(report.path, path);
+  assert.deepEqual(report.pages, [{ route: '/', changed: [390, 1280], identical: [], wording: 1 }]);
+  const html = readFileSync(path, 'utf8');
+  const pictures = [...html.matchAll(/<img alt="([^"]+)" width="(\d+)" height="(\d+)" src="data:image\/jpeg;base64,/g)];
+  for (const width of [390, 1280]) {
+    for (const side of ['Current', 'Proposed']) {
+      const image = pictures.find(([, alt]) => alt.startsWith(side + ' detail of ') && alt.endsWith('at ' + width + ' px'));
+      assert.ok(image, side + ' is missing at ' + width + ' px');
+      assert.ok(Number(image[2]) >= 360 && Number(image[3]) > 100, 'the headline needs to be legible');
+    }
+  }
+  assert.match(html, /proposed page is \d+ px shorter/);
+  assert.ok(pictures.length > 4 && html.includes('more areas'));
+  assert.ok(html.includes(to) && html.includes(report.reference));
+  assert.ok(!html.includes(id) && !html.includes(proposal.proposal) && !html.includes(WORK));
+  assert.equal((await show(path)).isError, true);
+  assert.equal(readFileSync(path, 'utf8'), html);
+  assert.equal((await choosersShown(app)).length, answers);
+  assert.deepEqual(await win.evaluate(async () => (await window.builder.project.snapshot()).state), saved);
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true });
+    writeFileSync(join(SHOTS, 'home-proposal.html'), html);
+  }
   const changed = await act('edit_note', { id, text: 'Keep the heading until we confirm the new name.' });
   assert.notEqual(changed.notesVersion, rows.notesVersion);
+  const stalePath = join(WORK, 'withdrawn.html');
+  const withdrawn = await show(stalePath);
+  assert.equal(withdrawn.isError, true);
+  assert.match(withdrawn.body.message, /notes changed/i);
+  assert.equal(existsSync(stalePath), false);
   assert.equal((await ok('studio_context')).body.revision, revision);
   const finish = { proposal: proposal.proposal, proposalVersion: proposal.proposalVersion };
   const stale = await call('studio_finish', { ...finish, action: 'apply' });
@@ -91,6 +132,23 @@ async function reviewPin(projectId, hero, owner) {
   await ok('studio_finish', { ...finish, action: 'discard' });
   await act('resolve_note', { id });
   assert.deepEqual((await notes()).notes, []);
+  step('export the saved edition as a portable sheet and never replace an earlier client file');
+  const round = await act('capture_review_edition', { routes: ['/'], widths: [{ label: 'Phone', width: 390 }], round: 'Front page' });
+  const editionId = round.edition.editionId;
+  const editionPath = join(WORK, 'home-edition.html');
+  const request = { path: editionPath, editionId };
+  const unsafe = await call('studio_act', { projectId, operation: 'export_review_sheet', input: { ...request, path: internal } });
+  assert.equal(unsafe.isError, true);
+  assert.match(unsafe.body.message, /outside the project/);
+  assert.equal(existsSync(internal), false);
+  const sheet = await act('export_review_sheet', request);
+  assert.equal(sheet.path, editionPath);
+  const page = readFileSync(editionPath, 'utf8');
+  assert.ok(page.includes(editionId) && page.includes('data:image/png;base64,'));
+  assert.equal((await call('studio_act', { projectId, operation: 'export_review_sheet', input: request })).isError, true);
+  assert.equal(readFileSync(editionPath, 'utf8'), page);
+  assert.equal((await choosersShown(app)).length, answers);
+
   assert.deepEqual(await win.evaluate(async () => (await window.builder.project.snapshot()).state), saved);
 }
 
