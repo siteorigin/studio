@@ -1524,7 +1524,6 @@ try {
         }
       }
     ],
-    mode: 'preview',
     render: [pricing.id]
   });
   assert.equal(batch.body.status, 'proposed');

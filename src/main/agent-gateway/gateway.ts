@@ -935,11 +935,10 @@ export class Gateway {
     const fields = a.changes.some((c) => c.operation === editPageFields.id);
     const revising = a.changes.some((c) => c.operation === reviseText.id);
     const checking = a.mode === 'check';
-    if (a.render && !checking && a.mode !== 'preview')
-      return refused('Set mode to check or preview to render without saving.', { changed: false });
     // A check takes the isolated preview path, including every refusal to run
     // a live operation. Nothing is retained and the author is never prompted.
     const mode = checking ? 'preview' : (a.mode ?? (a.proposal || drafting || revising || fields ? 'preview' : 'apply'));
+    if (a.render && mode !== 'preview') return refused('Set mode to check or preview to render without saving.', { changed: false });
     if (checking) {
       if (a.proposal !== undefined || drafting)
         return refused('Use preview for copy drafts or to work with an existing proposal.', { changed: false });

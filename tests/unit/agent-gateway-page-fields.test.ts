@@ -58,7 +58,8 @@ it('checks mixed rows at one revision, proposes, applies and undoes them in one 
     checked: { structure: 'passed', newProblems: [] }
   });
   expect((await r.call('studio_context')).body.proposals).toEqual([]);
-  const draft = await preview(r, rows);
+  const draft = await preview(r, rows, { render: [page.id] });
+  expect(draft.body.rendered).toMatchObject({ pages: [{ page: page.id, widths: [390, 834, 1280] }] });
   expect(draft.body, JSON.stringify(draft.body)).toMatchObject({
     status: 'proposed',
     saved: false,
