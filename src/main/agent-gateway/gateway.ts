@@ -587,9 +587,11 @@ export class Gateway {
     };
   }
 
-  private describe({ operations }: z.infer<typeof SURFACE.studio_describe.schema>): Reply {
+  private describe({ operations, fields }: z.infer<typeof SURFACE.studio_describe.schema>): Reply {
     const missing = operations.filter((id) => !this.catalogue.get(id));
-    const contracts = operations.flatMap((id) => this.catalogue.describe(id) ?? []);
+    const contracts = fields
+      ? operations.flatMap((id) => this.catalogue.describeFields(id, fields) ?? [])
+      : operations.flatMap((id) => this.catalogue.describe(id) ?? []);
     return {
       body: { operations: contracts, ...(missing.length ? { notFound: missing.map((id) => ({ id, why: this.unknown(id) })) } : {}) },
       ...(contracts.length ? {} : { isError: true })

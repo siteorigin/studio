@@ -111,6 +111,49 @@ export function jsonSchema(schema: z.ZodType): unknown {
   return JSON.stringify(shared).length < JSON.stringify(whole).length ? shared : whole;
 }
 
+/** An input is one object or a choice of objects. Keep each branch's required fields with that branch. */
+type ObjectInput = { properties?: Record<string, unknown>; required?: string[] };
+
+function inputFields(input: unknown, fields: readonly string[]) {
+  const schema = input as ObjectInput & { anyOf?: ObjectInput[]; oneOf?: ObjectInput[]; $defs?: Record<string, unknown> };
+  const requested = new Set(fields);
+  const missing = new Set(fields);
+  // Large schemas share shapes through local $refs. Copy only the definitions a selected field
+  // needs, including their dependencies. The selected objects keep their original reference paths.
+  const defs = new Map<string, unknown>();
+  function includeReferences(value: unknown): void {
+    if (!value || typeof value !== 'object' || !schema.$defs) return;
+    for (const [key, nested] of Object.entries(value)) {
+      if (key === '$ref' && typeof nested === 'string' && nested.startsWith('#/$defs/')) {
+        const name = nested.slice('#/$defs/'.length);
+        if (defs.has(name) || !Object.hasOwn(schema.$defs, name)) continue;
+        const definition = schema.$defs[name];
+        defs.set(name, definition);
+        includeReferences(definition);
+      } else includeReferences(nested);
+    }
+  }
+  function pick({ properties = {}, required }: ObjectInput) {
+    const names = Object.keys(properties);
+    const selected = names.filter((name) => requested.has(name));
+    for (const name of selected) {
+      missing.delete(name);
+      includeReferences(properties[name]);
+    }
+    return {
+      names,
+      ...(required ? { required } : {}),
+      ...(selected.length ? { properties: Object.fromEntries(selected.map((name) => [name, properties[name]])) } : {})
+    };
+  }
+  const result = schema.oneOf ? { oneOf: schema.oneOf.map(pick) } : schema.anyOf ? { anyOf: schema.anyOf.map(pick) } : pick(schema);
+  return {
+    ...result,
+    ...(defs.size ? { $defs: Object.fromEntries(defs) } : {}),
+    ...(missing.size ? { notFound: [...missing] } : {})
+  };
+}
+
 export class Catalogue {
   private readonly entries = new Map<string, Entry>();
 
@@ -127,6 +170,14 @@ export class Catalogue {
 
   get(id: string): Entry | undefined {
     return this.entries.get(id);
+  }
+
+  /** Omit the full operation guide and schema only when the caller explicitly asks for a subset. */
+  describeFields(id: string, fields: readonly string[]) {
+    const contract = this.describe(id);
+    if (!contract) return undefined;
+    const { input, ...rest } = contract;
+    return { ...rest, description: this.entries.get(id)!.summary, partial: true, inputFields: inputFields(input, fields) };
   }
 
   describe(id: string): Described | undefined {

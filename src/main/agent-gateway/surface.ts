@@ -63,7 +63,16 @@ export const SURFACE = {
   studio_describe: {
     title: 'Read an operation’s contract',
     description: 'Get purpose, input schema and tool before first use. Batch related IDs.',
-    schema: z.object({ operations: z.array(z.string()).min(1).max(12) }).strict(),
+    schema: z
+      .object({
+        operations: z.array(z.string()).min(1).max(12),
+        fields: z
+          .array(z.string().min(1).max(100))
+          .max(64)
+          .optional()
+          .describe('Top-level fields only. [] lists names. Omit for full contracts.')
+      })
+      .strict(),
     annotations: { readOnlyHint: true, openWorldHint: false }
   },
   studio_read: {

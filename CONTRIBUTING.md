@@ -129,6 +129,8 @@ For a project folder with the app closed, use `siteorigin mcp --project <folder>
 | `studio_finish`                  | Apply or discard a proposal                                                             |
 | `studio_act`                     | Open projects, select an element, manage notes and versions, export, use Git or publish |
 
+To see just a few settings, send `studio_describe` a request such as `{"operations":["site.update"],"fields":["privacyConsent"]}`. Use `"fields":[]` to list top-level names and required fields. Each partial result has `inputFields` in place of `input`. It lists unknown names under `notFound` and keeps alternatives separate. Omit `fields` for the complete contract and usage notes.
+
 The page list in `studio_context` is a sample. Follow `nextPages` with `studio_read` or request `read_project` with `{"sections":["pageIndex"],"pageQuery":"/rooms/"}`. Exact page IDs and routes come first. More results may match part of a title or route. Omit `pageQuery` for all ordinary pages in site order and pass each `nextOffset` as `offset`. Read collection entries separately. Runbooks can target a page outside the sample by exact ID or route.
 
 ### Optional guidance

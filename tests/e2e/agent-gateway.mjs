@@ -1445,6 +1445,12 @@ try {
     operations: ['read_page', 'inspect_element', 'find_references', 'inspect_styles', 'style_element']
   });
   assert.equal(contracts.body.operations.length, 5);
+  const [style] = (await ok('studio_describe', { operations: ['style_element'], fields: ['scope'] })).body.operations;
+  assert.equal(style.partial, true);
+  assert.ok(!Object.hasOwn(style, 'input'));
+  assert.deepEqual(Object.keys(style.inputFields.properties), ['scope']);
+  assert.deepEqual(style.inputFields.properties.scope, contracts.body.operations.at(-1).input.properties.scope);
+  assert.ok(style.inputFields.required.includes('target'));
   const page = await readPage(pricing.id);
   const grid = page.sections.find((s) => s.componentId === 'pricing.plans');
   const placement = { owner: page.owner, nodeId: grid.id };
