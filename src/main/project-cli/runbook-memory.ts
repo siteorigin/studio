@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { Reply } from '../agent-gateway/gateway';
+import { textRevisions } from '../agent-gateway/text-revision-args';
 import { SURFACE } from '../agent-gateway/surface';
 import { preparedId, type guide, type prepare, type Read } from './runbook-inputs';
 import type { changeList } from './runbook-list';
@@ -21,9 +22,24 @@ const missingRows = z
   .array(z.object({ row: z.number().int().min(1).max(8), fields: z.array(z.string()).min(1) }))
   .min(1)
   .max(8);
+const pick = z.strictObject({ matchId: z.string().min(1).max(1000) });
+const rowChoices = z
+  .array(
+    z.object({
+      row: z.number().int().min(1).max(12),
+      reason: z.literal('ambiguous'),
+      choices: z.array(z.object(pick.shape)).min(1)
+    })
+  )
+  .min(1)
+  .max(12);
 export const fillList = z.strictObject({
   prepared: preparedId,
-  rows: z.record(z.string().regex(/^[1-8]$/), z.record(z.string(), z.unknown()))
+  // A task list has eight rows. Copy changes can ask for up to twelve
+  // locations, each a single match ID.
+  rows: z
+    .record(z.string().regex(/^(?:[1-9]|1[0-2])$/), z.record(z.string(), z.unknown()))
+    .refine((rows) => Object.keys(rows).every((row) => Number(row) <= 8) || Object.values(rows).every((row) => pick.safeParse(row).success))
 });
 type Entry = {
   task: string | string[];
@@ -32,6 +48,7 @@ type Entry = {
   local: boolean;
   preview?: z.infer<typeof edit>;
   missing?: z.infer<typeof missingRows>;
+  choices?: z.infer<typeof rowChoices>;
   reviewedBatch?: boolean;
 };
 const expired = (): Reply => ({
@@ -66,6 +83,20 @@ export class RunbookMemory {
    * previous values. Only the exact unanswered fields can be supplied. */
   fill({ prepared, rows }: z.infer<typeof fillList>) {
     const plan = this.entries.get(prepared)?.plan;
+    if (plan?.choices && plan.guide.status === 'guide' && typeof plan.task === 'string') {
+      if (Object.keys(rows).length !== plan.choices.length) return;
+      const parsed = textRevisions.safeParse({ items: plan.context.values?.items });
+      if (!parsed.success) return;
+      const { items } = parsed.data;
+      for (const { row, choices } of plan.choices) {
+        const choice = pick.safeParse(rows[row]);
+        if (!choice.success || !items[row - 1] || !choices.some((c) => c.matchId === choice.data.matchId)) return;
+        items[row - 1].matchId = choice.data.matchId;
+      }
+      this.forget(prepared);
+      const context = { ...plan.context, values: { ...plan.context.values, items } };
+      return { task: plan.task, guide: plan.guide, context, local: plan.local };
+    }
     if (!plan?.missing || plan.guide.status !== 'list' || !plan.context.targets || !Array.isArray(plan.task)) return;
     if (Object.keys(rows).length !== plan.missing.length) return;
     for (const { row, fields } of plan.missing) {
@@ -129,6 +160,13 @@ export class RunbookMemory {
       if (!missing.success) return result;
       plan.missing = missing.data;
     }
+    if (!isError && plan.guide.status === 'guide' && body.status === 'needs_input' && plan.guide.steps.length === 1) {
+      const [step] = plan.guide.steps;
+      if (step.tool === 'studio_edit' && step.operation === 'revise_site_text') {
+        const choices = rowChoices.safeParse(body.unresolved);
+        if (choices.success) plan.choices = choices.data;
+      }
+    }
     const checked = body.preview && !isError ? edit.safeParse(body.preview) : undefined;
     if (checked?.success && checked.data.mode === 'preview' && body.checked) plan.preview = checked.data;
     if (Buffer.byteLength(JSON.stringify(plan)) > 256 * 1024) return result;
@@ -142,6 +180,11 @@ export class RunbookMemory {
       body: {
         ...body,
         prepared: id,
+        ...(plan.choices
+          ? {
+              next: 'Use fill with this prepared ID. For each unresolved row supply only one listed matchId in rows. Ask the author when uncertain.'
+            }
+          : {}),
         ...(plan.missing
           ? { next: 'Send only fill with this prepared ID and rows keyed by row number. Include exactly the missing fields.' }
           : {}),

@@ -159,6 +159,37 @@ For a long direct batch, set `prepare.reuse` to `true`. The bridge can keep up t
 
 When `preview.changes` is a short reference, inspect the full `changes` alongside it. Send the exact `preview` to `studio_edit` once. No other session, mode or scope can use it. A stopped connection, expired reference or newer revision calls for a fresh `studio_context` and preparation. Live selection and model requests always use explicit inputs.
 
+### Check several wording changes at once
+
+For approved changes to page content, use `revise_site_text`. It searches each phrase on the same revision and prepares one proposal. A client could be changing the fee for a class and the time in an answer on a different page. Send a single `studio_edit` request with the current project and revision.
+
+```json
+{
+  "projectId": "PROJECT_ID",
+  "revision": 17,
+  "mode": "preview",
+  "changes": [
+    {
+      "operation": "revise_site_text",
+      "input": {
+        "items": [
+          { "from": "£35", "to": "£39", "beside": "Wheel lesson" },
+          { "from": "Arrive at ten", "to": "Arrive at 10:30", "page": "/visit/" }
+        ]
+      }
+    }
+  ],
+  "render": ["/workshops/", "/visit/"]
+}
+```
+
+- Use one to twelve exact, case-sensitive replacements in different fields. Each must match once. A page ID or route limits the search. `beside` must match another field of the same list item. Include a complete price, date or time. Use `replace_site_text` for a single rename everywhere.
+- Match the client's request against the actual site. Keep questions, instructions about the layout and anything still awaiting approval separate. Report them alongside the edits. Shared layouts, metadata, image descriptions and link destinations need their own review.
+- With `needs_input`, nothing in the list has changed. Check `unresolved` for each row number starting at 1. Use a more specific phrase or add the chosen `matchId` to that row and retry the list on the same revision. Ask the author when uncertain. A conflict needs a single replacement for that field.
+- Check `revisions` against the request. Review the rendered pages, open any changed disclosures and verify the links. Use `studio_finish` after review. To try changes on an existing proposal, pass its ID and version in place of the project ID and revision. To test a new list without opening a proposal use `mode: "check"`.
+
+With a runbook service, ask for a generic list of exact text replacements. Keep all wording in `prepare.values.items` and use `prepare.reuse: true`. When the only missing information is which matches to use, send `fill` with the prepared ID and a `rows` entry containing only `matchId` for each unresolved row. Review the returned changes and send the exact `preview` once. The site search, choices and preview stay local.
+
 ### Review a client change list
 
 For two to eight independent page edits, give `studio_runbook` one generic task per row (500 characters total). Pair each with a page ID or route in `prepare.targets`, in the same order. Omit the top-level `prepare.page` and `prepare.values`. The bridge sends the generic tasks and lookup flags to the service. It keeps the project, pages, measurements and field values local.

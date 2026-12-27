@@ -31,6 +31,7 @@ import { QUERIES, type Query } from './queries';
 import { renderEdit } from './responsive-report';
 import { selectedNow } from './targets';
 import { localStatus } from './local-assistant';
+import { prepareRevisions, reviseText } from './text-revisions';
 import { copyDrafts, prepareCopy, reviewCopySources } from './copy-drafts';
 import { CopyReviews, reviseDrafts } from './copy-review';
 import { Answers, Declined, NeedsLive, type Question } from './signals';
@@ -67,7 +68,16 @@ const refused = (message: string, more: Record<string, unknown> = {}): Reply => 
 });
 
 export const makeCatalogue = () =>
-  new Catalogue([...GATEWAY_ENTRIES, ...QUERIES, copyDrafts, reviseDrafts, ...agentToolEntries(), ...operationEntries(), ...REQUESTS]);
+  new Catalogue([
+    ...GATEWAY_ENTRIES,
+    ...QUERIES,
+    copyDrafts,
+    reviseDrafts,
+    reviseText,
+    ...agentToolEntries(),
+    ...operationEntries(),
+    ...REQUESTS
+  ]);
 
 /** studio_look is a tool of its own, and still what someone after a screenshot is looking for. */
 const LOOK: Entry = {
@@ -744,12 +754,13 @@ export class Gateway {
     const { session, opening } = this.open(ctx);
     const projectId = this.projectId;
     const drafting = a.changes.some((c) => c.operation === copyDrafts.id || c.operation === reviseDrafts.id);
+    const revising = a.changes.some((c) => c.operation === reviseText.id);
     const checking = a.mode === 'check';
     if (a.render && !checking && a.mode !== 'preview')
       return refused('Set mode to check or preview to render without saving.', { changed: false });
     // A check takes the isolated preview path, including every refusal to run
     // a live operation. Nothing is retained and the author is never prompted.
-    const mode = checking ? 'preview' : (a.mode ?? (a.proposal || drafting ? 'preview' : 'apply'));
+    const mode = checking ? 'preview' : (a.mode ?? (a.proposal || drafting || revising ? 'preview' : 'apply'));
     if (checking) {
       if (a.proposal !== undefined || drafting)
         return refused('Use preview for copy drafts or to work with an existing proposal.', { changed: false });
@@ -785,6 +796,33 @@ export class Gateway {
     let p = base ? base.extend() : new Proposal(session, opening, from!, at, checking ? newMacroMemory() : this.macros);
     let review: Record<string, unknown> | undefined;
     let withChoices: Record<string, unknown> | undefined;
+    let wording: { revisions: Record<string, unknown>[]; verify(state: ProjectState): boolean } | undefined;
+    if (revising) {
+      if (mode !== 'preview' || a.changes.length !== 1)
+        return refused('Send revise_site_text alone in check or preview mode. Review the proposal before using studio_finish.', {
+          changed: false
+        });
+      if (p.baseRevision !== session.revision)
+        return refused('The project changed. Check the current wording before preparing revisions.', { changed: false });
+      const input = reviseText.schema.safeParse(a.changes[0].input);
+      if (!input.success) return refused('The input doesn’t fit revise_site_text: ' + issues(input.error), { changed: false });
+      const plan = prepareRevisions(p.state, input.data);
+      if (plan.unresolved)
+        return {
+          body: this.fit({
+            status: 'needs_input',
+            projectId,
+            revision: at,
+            ...(base ? this.proposalInfo(base) : {}),
+            saved: false,
+            changed: false,
+            unresolved: plan.unresolved,
+            next: 'No changes made. Check each unresolved row. Retry the full list with an exact phrase, a page or a matchId from this revision.'
+          })
+        };
+      wording = plan;
+      a = { ...a, changes: plan.changes };
+    }
     if (drafting) {
       if (mode !== 'preview' || a.changes.length !== 1)
         return refused('Send one copy draft or correction alone in preview mode. Review before applying it with studio_finish.');
@@ -888,6 +926,10 @@ export class Gateway {
         if (typeof sources === 'string') return refused(sources, { changed: false });
         p.copySources = sources;
       }
+      if (wording && !wording.verify(p.state))
+        return refused('The revised words could not be verified in the same fields. Check the page text and try separate edits.', {
+          changed: false
+        });
       const impact = impactOf(session, p.base, p.state, p.operations, p.results);
       const beyond = impact.beyond(p.onlyPages);
       if (beyond) return refused(beyond, { changed: false });
@@ -895,7 +937,11 @@ export class Gateway {
       const rendered = a.render ? await renderEdit(p.state, a.render, ctx) : undefined;
       if (rendered && (opening !== this.studio.opening() || (checking && session.revision !== at)))
         return refused('The project changed during the check. Read studio_context again.', { changed: false });
-      const report = { ...impact.report(checking), ...(rendered ? { rendered } : {}) };
+      const report = {
+        ...(wording ? { revisions: wording.revisions } : {}),
+        ...impact.report(checking),
+        ...(rendered ? { rendered } : {})
+      };
       if (checking) return { body: this.fit({ status: 'checked', projectId, revision: at, saved: false, ...report }) };
       this.proposals.set(p.id, p);
       const preview = {
@@ -903,7 +949,7 @@ export class Gateway {
         ...this.proposalInfo(p),
         label: p.label,
         ...report,
-        ...(review ? { review } : { results: outcomes }),
+        ...(review ? { review } : wording ? {} : { results: outcomes }),
         next: review
           ? 'Check wording and facts. Use revise_copy_drafts on this version for exceptions, or studio_finish to apply or discard.'
           : 'Nothing is saved. studio_look with this proposal shows it; studio_finish applies or discards it.'

@@ -88,11 +88,17 @@ export function runbookService(env: NodeJS.ProcessEnv) {
       };
     const unavailable = { body: { status: 'unavailable', next: 'Continue with studio_find and studio_describe.' } };
     const { task, local = false, prepare: requested, search, fill } = parsed.data;
-    const checkList = async (task: string[], guide: z.infer<typeof changeList>, context: z.infer<typeof prepare>, local: boolean) => {
-      const result = await prepareList(context, guide, read);
+    const checkList = async (
+      task: string | string[],
+      plan: z.infer<typeof changeList> | z.infer<typeof guide>,
+      context: z.infer<typeof prepare>,
+      local: boolean
+    ) => {
+      const result =
+        plan.status === 'list' ? await prepareList(context, plan, read) : await prepareGuide(context, local, async () => plan, read);
       if (local && !result.isError && result.body.status !== 'unavailable')
         result.body.helper = { mode: 'direct', reason: 'This list needs no local model.' };
-      return context.reuse && !call.cancelled ? memory.retain({ task, guide, context, local }, result) : result;
+      return context.reuse && !call.cancelled ? memory.retain({ task, guide: plan, context, local }, result) : result;
     };
     if (fill || !task) {
       if (!fill || Object.keys(parsed.data).length !== 1)

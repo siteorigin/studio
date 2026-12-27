@@ -88,7 +88,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     effect: 'read',
     area: 'content',
     keywords: 'text across pages occurrences search',
-    related: ['replace_site_text'],
+    related: ['replace_site_text', 'revise_site_text'],
     summary: 'Find words on the site: every page, post, component, the header and footer and SEO fields that hold them, with where each is.'
   },
   locate_field: { title: 'Where something is set', effect: 'read', area: 'app', keywords: 'inspector label setting tell the author' },
@@ -185,7 +185,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     effect: 'edit',
     area: 'content',
     keywords: 'rename everywhere email phone',
-    related: ['search_site_content']
+    related: ['search_site_content', 'revise_site_text']
   },
   upsert_page_with_sections: {
     title: 'Build or change a page',

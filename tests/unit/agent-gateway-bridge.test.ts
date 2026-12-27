@@ -520,6 +520,64 @@ describe('preparing guidance on the open project', () => {
     return { r, a, fetch, context };
   }
 
+  it('limits wording guides to the local list and asks once for every uncertain match', async () => {
+    const state = createStarterState('business', 'Camps', false);
+    const home = state.pages[state.site.homePageId];
+    const heading = Object.values(home.nodes).find((n) => n.kind === 'instance' && n.definitionId === 'foundation.hero.split');
+    if (heading?.kind !== 'instance') throw new Error('no hero');
+    heading.props.heading = 'Open early. Open until late.';
+    const { r, a, context, fetch } = await prepare(state);
+    const before = r.session.state;
+    const goal = 'Prepare a client list of wording changes';
+    const step = { tool: 'studio_edit', operation: 'revise_site_text', input: { items: '$items' } };
+    const suggest = (steps: unknown[]) => Response.json({ status: 'guide', goal, verify: 'Compare the proposed words.', steps });
+    fetch.mockImplementation(async () => suggest([step]));
+    const items = [{ from: 'Open', to: 'Gather' }];
+    const request = (reuse: unknown = true) =>
+      a.call('studio_runbook', { task: goal, local: true, prepare: { ...context, reuse, values: { items } } });
+    const first = (await request()).body;
+    expect(first).toMatchObject({
+      status: 'needs_input',
+      helper: { mode: 'direct' },
+      unresolved: [{ row: 1, reason: 'ambiguous', total: 2 }],
+      saved: false
+    });
+    const [{ choices }] = first.unresolved as { choices: { matchId: string; before: string }[] }[];
+    expect(choices).toHaveLength(2);
+    const choice = choices.find((c) => !c.before)!;
+    const fill = (patch: object, prepared = first.prepared) => a.call('studio_runbook', { fill: { prepared, rows: { '1': patch } } });
+    expect((await fill({ matchId: 'somewhere-else' })).body.status).toBe('unavailable');
+    expect((await fill({ ...choice, to: 'unapproved' })).body.status).toBe('unavailable');
+    const plan = (await fill({ matchId: choice.matchId })).body;
+    expect((await fill({ matchId: choice.matchId })).body.status).toBe('unavailable');
+    expect(plan).toMatchObject({
+      status: 'ready',
+      revisions: [{ row: 1, pageId: home.id, nodeId: heading.id, from: 'Open', to: 'Gather' }],
+      saved: false
+    });
+    expect(plan.changes).toEqual([
+      { operation: 'revise_site_text', input: { items: [{ ...items[0], page: home.id, matchId: choice.matchId }] } }
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ task: goal, local: false });
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    const preview = plan.preview as Record<string, unknown>;
+    expect(preview.changes).toBe(plan.prepared);
+    const { body } = await a.call('studio_edit', preview);
+    expect(body).toMatchObject({ status: 'proposed', revisions: plan.revisions, saved: false });
+    expect((await a.call('studio_edit', preview)).isError).toBe(true);
+    expect(r.session.state).toBe(before);
+    for (const steps of [
+      [{ ...step, input: { items: [{ from: 'Open', to: 'unapproved' }] } }],
+      [{ ...step, input: { items: '$wrong' } }],
+      [step, step]
+    ]) {
+      fetch.mockImplementationOnce(async () => suggest(steps));
+      expect((await request()).body.status).toBe('unavailable');
+    }
+    expect((await a.call('studio_context')).body.proposals).toHaveLength(1);
+  });
+
   it('keeps code search values local, checks the proposal and leaves the read to the caller', async () => {
     const { r, a, fetch, context } = await prepare();
     const goal = 'Find a rule in a proposed component';

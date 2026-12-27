@@ -147,6 +147,9 @@ describe('finding an operation', () => {
   const top = (query: string, n = 3) => discovery.search(query, { limit: n }).map((f) => f.id);
 
   it.each([
+    ['prepare the client’s list of text changes', 'revise_site_text'],
+    ['preview several copy corrections across pages', 'revise_site_text'],
+    ['apply the wording revisions from a client email', 'revise_site_text'],
     ['give a colleague the source project', 'export_project'],
     ['share the editable site with my team', 'export_project'],
     ['hand off as SvelteKit source', 'export_project'],

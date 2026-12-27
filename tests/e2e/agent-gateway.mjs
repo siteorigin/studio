@@ -151,7 +151,55 @@ async function reviewRepeatedQuestions(projectId, pageId) {
     (await questions()).map((item) => item.expanded),
     [false, false]
   );
-  await ok('studio_finish', { proposal, proposalVersion, action: 'discard' });
+  step('resolve a client’s edits against the unsaved version and inspect the correct answer on phone and desktop');
+  const wording = { from: name, to: 'When does the evening class start?' };
+  const firstAnswer = { from: 'Please arrive at ten.', to: 'Meet at the front desk at ten.' };
+  const lastAnswer = { from: 'Please arrive at six.', to: 'Doors open at 5:45 pm for the evening class.' };
+  const revise = (items) =>
+    ok('studio_edit', { proposal, proposalVersion, changes: [{ operation: 'revise_site_text', input: { items } }] });
+  const review = (await revise([firstAnswer, wording, lastAnswer])).body;
+  assert.equal(review.status, 'needs_input');
+  assert.equal(review.proposalVersion, proposalVersion);
+  assert.equal(review.unresolved.length, 1);
+  const [unresolved] = review.unresolved;
+  assert.equal(unresolved.row, 2);
+  assert.equal(unresolved.reason, 'ambiguous');
+  assert.equal(unresolved.total, 2);
+  const { nodeId, itemId } = controls[1].container;
+  const choice = unresolved.choices.find((c) => c.nodeId === nodeId && c.itemId === itemId);
+  assert.ok(choice?.matchId);
+  const proposed = (await revise([firstAnswer, { ...wording, matchId: choice.matchId }, lastAnswer])).body;
+  assert.equal(proposed.status, 'proposed');
+  assert.equal(proposed.proposal, proposal);
+  assert.equal(proposed.proposalVersion, proposalVersion + 1);
+  assert.deepEqual(
+    proposed.revisions.map((r) => [r.nodeId, r.itemId, r.field, r.to]),
+    [
+      [controls[0].container.nodeId, controls[0].container.itemId, 'answer', firstAnswer.to],
+      [nodeId, itemId, 'question', wording.to],
+      [nodeId, itemId, 'answer', lastAnswer.to]
+    ]
+  );
+  const both = await ok('studio_look', {
+    pageId,
+    proposal,
+    widths: [390, 1280],
+    target: { owner, nodeId, itemId, field: 'answer' },
+    openDisclosure: true
+  });
+  assert.equal(both.body.proposalVersion, proposed.proposalVersion);
+  assert.deepEqual(
+    both.body.views.map((view) => view.width),
+    [390, 1280]
+  );
+  assert.equal(both.images.length, 2);
+  for (const view of both.body.views) {
+    const { bounds, disclosure } = view.picture;
+    assert.ok(bounds.height > 0 && bounds.width > 0 && disclosure.height > bounds.height);
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= view.width);
+  }
+  assert.equal((await questions()).length, 1);
+  await ok('studio_finish', { proposal, proposalVersion: proposed.proposalVersion, action: 'discard' });
   assert.equal((await ok('studio_context')).body.revision, revision);
 }
 

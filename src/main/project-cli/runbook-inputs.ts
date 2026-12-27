@@ -15,6 +15,7 @@ import {
 import { READ_COMPONENT_ARGS, componentReadProblem } from '@agent/component-args';
 import { READ_SOURCE_ARGS, sourceReadProblem } from '@agent/source-args';
 import { normalizeRoute, validateRoute } from '@shared/routes';
+import { textRevisions } from '../agent-gateway/text-revision-args';
 import type { Reply } from '../agent-gateway/gateway';
 import { OUTLINE_ARGS, outlineProblem } from '../agent-gateway/outline-args';
 import { RESPONSIVE_ARGS } from '../agent-gateway/responsive-args';
@@ -151,6 +152,7 @@ const stale = () => unavailable('The project or revision changed. Read studio_co
 // never start a model, fetch resources, edit code or run an action on lookup.
 const automatic = new Set([
   'set_text',
+  'revise_site_text',
   'set_content',
   'style_element',
   'edit_list',
@@ -177,6 +179,7 @@ const evidence = z.object({
   revision: z.number(),
   status: z.literal('checked'),
   saved: z.literal(false),
+  revisions: z.array(z.looseObject({ row: z.number().int(), from: z.string(), to: z.string(), pageId: key, nodeId: key })).optional(),
   checked: z.object({ structure: z.literal('passed'), newProblems: z.array(z.unknown()) }),
   rendered: z
     .looseObject({
@@ -232,6 +235,11 @@ export async function bindGuide(
     }
   }
   const { goal, focus, steps, verify, requires, fields: hints } = found;
+  // A service can suggest checking replacements but cannot supply a
+  // phrase, page or match ID. The caller must supply the complete list.
+  const revisions = steps.some((s) => s.tool === 'studio_edit' && s.operation === 'revise_site_text');
+  if (revisions && (steps.length !== 1 || focus || requires || !isDeepStrictEqual(steps[0].input, { items: '$items' })))
+    return unavailable('Use one revise_site_text step with the local items.');
   // A source review returns steps for the client. Never fetch code or
   // prepare a change on the assumption that the caller reviewed it.
   const source = steps.some((s) => s.tool === 'studio_read' && s.operation === 'read_source');
@@ -453,6 +461,11 @@ export async function bindGuide(
     step.input = parsed.data;
   }
   const changes = bound.flatMap((s) => (s.tool === 'studio_edit' ? [{ operation: s.operation, input: s.input }] : []));
+  if (revisions) {
+    const input = textRevisions.safeParse(changes[0].input);
+    if (!input.success) return unavailable('Supply each requested replacement with from, to and an optional page or matchId.');
+    if (pageId && !opts.reviewShared) changes[0].input.items = input.data.items.map((item) => ({ page: pageId, ...item }));
+  }
   if (values.proposal !== undefined && !proposal)
     return unavailable('This guide does not inspect the selected proposal. Use studio_read or studio_look with its ID.');
   if (proposal && changes.length) return unavailable('Review a proposal separately from preparing edits.');
@@ -554,10 +567,30 @@ export async function checkPlan(plan: DirectPlan, render: Prepare['render'], rea
   const { projectId, revision } = preview;
   const result = await read('studio_edit', { ...preview, mode: 'check', ...(render ? { render } : {}) });
   if (result.isError || result.body.status === 'unchanged' || result.body.status === 'running') return result;
+  const editing = preview.changes[0]?.operation === 'revise_site_text';
+  if (editing && result.body.status === 'needs_input') {
+    if (
+      result.body.projectId !== projectId ||
+      result.body.revision !== revision ||
+      result.body.saved !== false ||
+      !Array.isArray(result.body.unresolved)
+    )
+      return unavailable('Check the wording on the current revision.');
+    return { body: { ...plan.details, ...result.body } };
+  }
   const parsed = evidence.safeParse(result.body);
   if (!parsed.success || parsed.data.projectId !== projectId || parsed.data.revision !== revision)
     return unavailable('Could not verify the edit. Read studio_context again.');
-  const { checked, affected, rendered } = parsed.data;
+  const { checked, affected, rendered, revisions } = parsed.data;
+  if (editing) {
+    const input = textRevisions.parse(preview.changes[0].input);
+    if (
+      !revisions ||
+      revisions.length !== input.items.length ||
+      revisions.some((r, i) => r.row !== i + 1 || r.from !== input.items[i].from || r.to !== input.items[i].to)
+    )
+      return unavailable('Could not verify each replacement. Try a shorter list.');
+  }
   if (
     render &&
     !isDeepStrictEqual(
@@ -576,6 +609,7 @@ export async function checkPlan(plan: DirectPlan, render: Prepare['render'], rea
           ? 'review'
           : 'ready',
       ...plan.details,
+      ...(editing ? { revisions } : {}),
       preview,
       checked,
       affected,

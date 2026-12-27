@@ -2054,7 +2054,7 @@ const sampleAlone = (kind: SampleContactKind, { type, target }: LinkValue): bool
 const itemKey = (e: Pick<ContactEntry, 'owner' | 'nodeId' | 'prop' | 'itemId'>): string =>
   JSON.stringify([e.owner.kind, e.owner.id, e.nodeId, e.prop, e.itemId]);
 /** The list item a field is in, as itemKey names it. */
-const itemKeyOf = ({ owner, nodeId, source: s }: ContentField): string | undefined =>
+export const itemKeyOf = ({ owner, nodeId, source: s }: ContentField): string | undefined =>
   s?.kind === 'prop' && s.itemId && owner.kind !== 'site' && owner.kind !== 'entry'
     ? itemKey({ owner, nodeId, prop: s.prop, itemId: s.itemId })
     : undefined;

@@ -64,7 +64,7 @@ export const REPLACE_TEXT_BRIEF =
 type Located = Record<string, unknown>;
 
 /** Where a field is, as the other tools name it: a node's field, an entry's field, or a site or page setting. */
-function located(f: ContentField): Located {
+export function contentLocation(f: ContentField): Located {
   const out: Located = {
     where: clip(f.where, 80),
     ...(f.section !== f.where ? { section: clip(f.section, 80) } : {}),
@@ -103,13 +103,13 @@ const clip = (t: string, max = 160) => (t.length > max ? `${t.slice(0, max)}…`
 const hit = (m: ContentMatch) => ({
   id: m.id,
   kind: m.kind,
-  ...located(m.field),
+  ...contentLocation(m.field),
   before: clip(m.before, 60),
   match: clip(m.match, 200),
   after: clip(m.after, 80),
   ...(m.blocked ? { blocked: clip(m.blocked, 200) } : {})
 });
-const changeRow = (c: ContentChange) => ({ ...located(c.field), kind: c.kind, before: clip(c.before), after: clip(c.after) });
+const changeRow = (c: ContentChange) => ({ ...contentLocation(c.field), kind: c.kind, before: clip(c.before), after: clip(c.after) });
 const size = (v: unknown) => JSON.stringify(v).length;
 
 /** As many rows as fit in `room` characters, at least one: a result never grows past what one tool result holds. */
@@ -354,7 +354,7 @@ export async function runReplaceText(args: z.infer<typeof REPLACE_TEXT_ARGS>, ho
   const examples = fitting(
     notReplaced
       .slice(0, MAX_NOT_REPLACED)
-      .map(({ m, reason }) => ({ id: m.id, ...located(m.field), match: clip(m.match, 120), reason: clip(reason, 240) })),
+      .map(({ m, reason }) => ({ id: m.id, ...contentLocation(m.field), match: clip(m.match, 120), reason: clip(reason, 240) })),
     ROWS_ROOM / 3
   );
   const left = {
