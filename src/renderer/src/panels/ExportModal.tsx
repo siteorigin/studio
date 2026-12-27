@@ -18,7 +18,6 @@ import {
   CircleAlert,
   CircleCheck,
   Copy,
-  FileImage,
   FolderCode,
   GitBranch,
   Globe,
@@ -64,18 +63,7 @@ import {
 import { useOffline } from '../lib/connection';
 import { contentMode } from '../lib/content-mode';
 import { authorSnapshot } from '../lib/view-as-snapshot';
-import {
-  Facts,
-  Modal,
-  Segmented,
-  Spinner,
-  SwitchRow,
-  Tabs,
-  claimDialogFocus,
-  dialogOpener,
-  ignoreHeldKey,
-  openSection
-} from '../components/ui';
+import { Facts, Modal, Segmented, Spinner, SwitchRow, Tabs, claimDialogFocus, ignoreHeldKey, openSection } from '../components/ui';
 import { Disclosure, DisclosureMark } from '../components/Disclosure';
 import { ExportPath, splitExportPath } from './ExportPath';
 import { ExportFile, exportFileDescription } from './ExportFile';
@@ -1707,8 +1695,7 @@ export function ExportModal() {
       api.on('export:progress', ({ id, ...p }: ExportProgress) => void (id && id === siteRun.current?.id && setStage(p as ExportStage))),
     []
   );
-  // Client review pages (#1134) work on their own, in their own section; nothing else starts while they do.
-  // Publishing to a Git repository (#2289) works in its own section too, and likewise holds everything else back.
+  // Publishing to a Git repository (#2289) works in its own section, and holds everything else back meanwhile.
   const [gitBusy, setGitBusy] = useState<GitBusy | null>(null);
   const sideBusy = !!gitBusy;
   // Why a change can't be saved (#6842), known before anything is started: text a field's check refused, text too long, or
@@ -1923,7 +1910,7 @@ export function ExportModal() {
   const firstControl = () =>
     [
       ...[...(rootRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled):not([aria-disabled="true"])') ?? [])].filter(
-        (b) => !b.closest('.export-history, .export-client-review, .git-publish, .publish-panel, .publish-checks, [role="tablist"]')
+        (b) => !b.closest('.export-history, .git-publish, .publish-panel, .publish-checks, [role="tablist"]')
       ),
       ...(choiceRef.current?.querySelectorAll<HTMLElement>('[role="radio"][aria-checked="true"]:not(:disabled)') ?? []),
       ...(rootRef.current?.querySelectorAll<HTMLElement>('[role="tab"][aria-selected="true"]') ?? []),
@@ -1933,8 +1920,7 @@ export function ExportModal() {
   // Opened by Publish changes at what stopped it, or at what its publish came to (#2650): focus goes there once it shows.
   const focusAsked = useRef<PublishFocus | null>(asked?.kind === 'export' ? (asked.focus ?? null) : null);
   // Handed over from another dialog (Settings › Hosting, #5249): focus goes back to what opened that one.
-  // What opened Publish, read before the dialog takes focus: Client review, handed over to from here, returns there too.
-  const [opener] = useState(() => (asked?.kind === 'export' && asked.opener ? asked.opener : dialogOpener()));
+  const [opener] = useState(() => (asked?.kind === 'export' ? asked.opener : undefined));
   // A forked conversation's design on the canvas (#5406): what is published or exported is that branch, said first.
   const branch = useCanvasBranch();
   // Main names a conversation whose lineage isn't known here yet: it may be a branch, and is said to be unknown.
@@ -2012,7 +1998,7 @@ export function ExportModal() {
   }, [askedNow]);
   useEffect(() => {
     // The tab shown is where the dialog lands only when nothing above it or in it is a better start (firstControl).
-    if (!document.activeElement?.closest('.export-history, .export-client-review, .git-publish, .publish-checks, [role="tablist"]')) return;
+    if (!document.activeElement?.closest('.export-history, .git-publish, .publish-checks, [role="tablist"]')) return;
     firstControl()?.focus();
     rootRef.current?.parentElement?.scrollTo({ top: 0 });
   }, []);
@@ -3341,7 +3327,7 @@ export function ExportModal() {
     </div>
   );
 
-  // Export files (#2497): the two exports' results and history, and Client review pages, as they were before the tabs.
+  // Export files (#2497): the two exports' results and history, as they were before the tabs.
   const filesPanel = () => (
     <div className="export-files-panel">
       {/* Always mounted, so a canceled export is announced (#1891); the options below are as they were, to export again. */}
@@ -3594,24 +3580,6 @@ export function ExportModal() {
               the tabs: the tab strip stays where it is on both tabs. */}
           {tab === 'files' && !targetFirst && !succeeded && <div className="publish-readiness export-files-after">{afterTarget}</div>}
           {history}
-          {/* Client review has a dialog of its own (#5931): pointed to here, among the ways to hand the site over. */}
-          {workspaceKey && (
-            <div className="export-client-review">
-              <FileImage aria-hidden="true" />
-              <span className="grow">
-                <strong>Client review</strong>
-                <span>Pictures of chosen pages in one file, for a client without SiteOrigin Studio</span>
-              </span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                aria-disabled={locked || undefined}
-                onClick={() => !locked && setState({ modal: { kind: 'client-review', opening: workspaceKey, opener } })}
-              >
-                Open Client review
-              </button>
-            </div>
-          )}
         </>
       )}
     </div>

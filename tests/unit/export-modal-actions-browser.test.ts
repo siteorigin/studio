@@ -1948,7 +1948,10 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     await samples.getByTestId('export-sample-phone').getByRole('button', { name: 'Keep +1 555 0134', exact: true }).click();
     await expect.poll(() => samples.getByRole('button', { name: /^Keep / }).count()).toBe(1);
     expect(await checks.getByTestId('publish-checks-review').innerText()).toBe('1 to review');
-    await samples.getByTestId('export-sample-address').getByRole('button', { name: /^Keep / }).click();
+    await samples
+      .getByTestId('export-sample-address')
+      .getByRole('button', { name: /^Keep / })
+      .click();
     await expect.poll(() => checks.getByTestId('publish-checks-review').count()).toBe(0);
     // Search and sharing are counted, and fixed in Project health.
     const health = page.getByTestId('export-health-summary');
@@ -3213,17 +3216,13 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     expect(await page.evaluate<number>(`document.querySelector('.modal-body').scrollTop`)).toBe(0);
   });
 
-  it('points Export files to Client review, which opens as a dialog of its own for the project open (#5931)', async () => {
-    await open(1100, 900, { quiet: true });
-    const row = page.locator('.export-client-review');
-    expect(await row.count()).toBe(1);
-    expect(await row.locator('strong').innerText()).toBe('Client review');
-    // The section it replaced is gone: nothing of a round is chosen or captured here.
-    expect(await page.locator('.client-review, .client-review-pages').count()).toBe(0);
-    await row.getByRole('button', { name: 'Open Client review' }).click();
-    await expect
-      .poll(() => page.evaluate(`window.__modal && { kind: window.__modal.kind, opening: window.__modal.opening }`))
-      .toEqual({ kind: 'client-review', opening: 'w1' });
+  it('ends Export files at Website checks, with no row for Client review (#7074)', async () => {
+    await open(1100, 900);
+    const dialog = page.getByRole('dialog', { name: 'Publish your website' });
+    expect(await dialog.getByText('Client review').count()).toBe(0);
+    const last = page.locator('.export-files-panel > :last-child');
+    expect(await last.getAttribute('class')).toContain('export-files-after');
+    expect(await last.innerText()).toContain('Website checks');
   });
 
   it('says each stage of a website export and calls it off with Escape or Cancel export, back on the options as they were (#1891)', async () => {

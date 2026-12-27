@@ -290,9 +290,6 @@ await openDialog();
 await modal.getByTestId('export-unexported').waitFor();
 await shot('unexported', '.modal [data-testid="export-unexported"]', LIGHT, { reveal: true });
 
-// ---- Client review: its own dialog (#5931), captured by client-review.mjs; here, only the row that leads to it ----
-await modal.locator('.export-client-review').scrollIntoViewIfNeeded();
-await shot('client-review-row', '.modal .export-client-review', LIGHT);
 await closeDialog();
 
 // ---- Stress: many pages and drafts with long titles, and a small window ----

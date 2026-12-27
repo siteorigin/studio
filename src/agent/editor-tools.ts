@@ -65,7 +65,7 @@ const VIEW_LABELS: Record<EditorView, string> = {
   versions: 'History, Versions',
   project_brief: 'the Project brief',
   export: 'the Publish dialog',
-  client_review: 'Client review pages, in Publish › Export files',
+  client_review: 'Client review pages, in Share › Client review',
   share: 'the Share menu',
   redirects: 'Redirects, in Site settings',
   api_endpoints: 'API endpoints, in Site settings > Deployment and API endpoints',
