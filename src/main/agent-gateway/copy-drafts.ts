@@ -2,6 +2,7 @@
  * Only short pieces of text come back from the writer. The normal edit pipeline previews them together. */
 import { z } from 'zod';
 import {
+  answerPrompt,
   draftText,
   maxDraftSource,
   rewritePrompt,
@@ -70,7 +71,7 @@ const schema = z.discriminatedUnion('task', [
         .boolean()
         .optional()
         .describe(
-          'Choose an exact sentence from the page or article body by number. An instruction asks for a specific fact and triggers a second local check on each selection. Check relevance before saving.'
+          'Choose an exact sentence from the body. With an instruction, check the fact in isolation and require the same answer with the list reversed. Review relevance before saving.'
         ),
       contains: z
         .string()
@@ -465,6 +466,7 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
   const used = new Set<string>();
   let requests = 0;
   let checks = 0;
+  let orderChecks = 0;
   for (const { item, where, source, skip: reason, choices } of plan.rows) {
     ctx.signal.throwIfAborted();
     if (!current()) return 'The project changed during drafting. Read studio_context again.';
@@ -488,7 +490,7 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
       let request;
       if ('field' in item.prompt) request = rewritePrompt(item.prompt.field, source, item.prompt.instruction);
       else if (choices && item.prompt.quoteTitle !== undefined) {
-        request = sentencePrompt(item.prompt.quoteTitle, choices, instruction);
+        request = instruction ? answerPrompt(instruction, choices) : sentencePrompt(item.prompt.quoteTitle, choices);
       } else request = summaryPrompt(item.prompt.task, source, item.prompt.language, instruction, limit);
       requests++;
       const result = await device.answer(request.system, request.prompt);
@@ -510,6 +512,22 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
       if (!/^yes[.!]?$/i.test(checked.reply)) {
         skip('unconfirmed sentence', true);
         continue;
+      }
+      if (choices.length > 1) {
+        // A positional guess can pass the relevance check. Require the same
+        // words in both orders, retaining the original numbers for review.
+        ctx.signal.throwIfAborted();
+        if (!current()) return 'The project changed during drafting. Read studio_context again.';
+        const reversed = choices.toReversed();
+        const retry = answerPrompt(instruction, reversed);
+        requests++;
+        orderChecks++;
+        const second = await device.answer(retry.system, retry.prompt);
+        if ('error' in second) return second.error;
+        if (selectSentence(reversed, second.reply) !== text) {
+          skip('inconsistent selection', true);
+          continue;
+        }
       }
     }
     if (text.length > limit) {
@@ -543,6 +561,7 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
     ...(device ? { model: device.model } : { onlyMatch: true }),
     requests,
     ...(checks ? { checks } : {}),
+    ...(orderChecks ? { orderChecks } : {}),
     drafts,
     skipped,
     ...(changes.length && gaps.size

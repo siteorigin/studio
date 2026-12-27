@@ -500,7 +500,7 @@ it('expands one FAQ part to its item IDs, pages through a proposal and leaves ev
 });
 
 it('lets the model select an exact sentence from the article without supplying any of the words', async () => {
-  const replies = ['{"pick":2}', 'YES', '{"pick":0}', '{"pick":1,"text":"Other words"}', '{"pick":100}'];
+  const replies = ['{"pick":2}', 'YES', '{"pick":1}', '{"pick":0}', '{"pick":1,"text":"Other words"}', '{"pick":100}'];
   const { r, attach, inputs } = await connected(async function* () {
     yield done(replies.shift()!);
   });
@@ -535,8 +535,9 @@ it('lets the model select an exact sentence from the article without supplying a
   expect(preview.body, JSON.stringify(preview.body)).toMatchObject({
     status: 'proposed',
     review: {
-      requests: 5,
+      requests: 6,
       checks: 1,
+      orderChecks: 1,
       drafts: [{ item: 1, entryId: 'en_first', text: sentence, verbatim: true }],
       skipped: [
         { item: 2, reason: 'no matching sentence', canRevise: true },
@@ -546,12 +547,19 @@ it('lets the model select an exact sentence from the article without supplying a
       ]
     }
   });
-  expect(inputs).toHaveLength(5);
+  expect(inputs).toHaveLength(6);
   expect(JSON.stringify(inputs)).not.toContain('old excerpt');
   expect(JSON.stringify(inputs[0])).toContain('When is collection?');
   expect(JSON.stringify(inputs[1])).toContain('When is collection?');
   expect(JSON.stringify(inputs[1])).toContain(sentence);
   expect(JSON.stringify(inputs[1])).not.toContain('Our workshop faces the sea.');
+  const choices = (index: number) => JSON.parse(String(inputs[index].messages.at(-1)?.content)).sentences;
+  expect(choices(2)).toEqual([
+    { number: 0, text: expect.any(String) },
+    { number: 1, text: sentence },
+    { number: 2, text: 'Our workshop faces the sea.' }
+  ]);
+  expect(choices(0)[2].text).toBe(sentence);
   expect(r.session.state).toBe(initial);
   const invented = await r.call('studio_edit', {
     proposal: preview.body.proposal,
@@ -559,7 +567,7 @@ it('lets the model select an exact sentence from the article without supplying a
     changes: correct({ item: 1, text: 'Collection is on Monday.' })
   });
   expect(invented).toMatchObject({ isError: true, body: { message: expect.stringMatching(/exact sentence/) } });
-  expect(inputs).toHaveLength(5);
+  expect(inputs).toHaveLength(6);
   const applied = await r.call('studio_finish', { proposal: preview.body.proposal, proposalVersion: 1, action: 'apply' });
   expect(applied.body.status).toBe('applied');
   const expected = structuredClone(initial);
@@ -670,8 +678,51 @@ it('requires an explicit confirmation only when selecting a specific fact, and s
   expect(r.session.state).toBe(initial);
 });
 
+it.each(['{"pick":1}', '{"pick":0}', '{"pick":42}', 'a second thought'])(
+  'leaves the original source intact if the local selection changes when reversed (%s)',
+  async (recheck) => {
+    const replies = ['{"pick":1}', 'YES', recheck];
+    const { r, attach, inputs } = await connected(async function* () {
+      yield done(replies.shift()!);
+    });
+    attach();
+    const collectionId = 'notes';
+    const sentences = ['The loft seats forty guests.', 'The garden seats ninety guests.'];
+    const setup = await r.call('studio_edit', {
+      changes: [
+        { operation: 'collection.create', input: { collectionId, name: 'Notes', kind: 'editorial' } },
+        {
+          operation: 'entry.create',
+          input: {
+            collectionId,
+            entryId: 'en_room',
+            slug: 'room',
+            title: 'Room hire',
+            draft: false,
+            body: sentences.map((text) => ({ type: 'p', spans: [{ text }] }))
+          }
+        }
+      ]
+    });
+    expect(setup.body.status).toBe('applied');
+    const start = r.session.state;
+    const request = { task: 'excerpts', pages: ['en_room'], verbatim: true, instruction: 'How many guests can sit in the loft?' };
+    const answer = await r.call('studio_edit', { changes: batch(request) });
+    expect(answer.body).toMatchObject({
+      status: 'unchanged',
+      review: { requests: 3, checks: 1, orderChecks: 1, drafts: [], skipped: [{ item: 1, reason: 'inconsistent selection' }] }
+    });
+    expect(inputs).toHaveLength(3);
+    expect(r.session.state).toBe(start);
+    expect((await r.call('studio_context')).body.proposals).toEqual([]);
+    const read = await r.call('studio_read', { operation: 'inspect_copy_batch', input: { request, sources: true } });
+    expect(read.body.items).toMatchObject([{ item: 1, sentences }]);
+    expect(inputs).toHaveLength(3);
+  }
+);
+
 it('keeps sentence numbers tied to the original proposal when checking and replacing just the uncertain suggestions', async () => {
-  const replies = ['{"pick":1}', 'Yes', '{"pick":2}', 'No'];
+  const replies = ['{"pick":1}', 'Yes', '{"pick":2}', '{"pick":2}', 'No'];
   const { r, attach, inputs } = await connected(async function* () {
     yield done(replies.shift()!);
   });
@@ -705,7 +756,13 @@ it('keeps sentence numbers tied to the original proposal when checking and repla
   });
   expect(draft).toMatchObject({
     status: 'proposed',
-    review: { requests: 4, checks: 2, drafts: [{ item: 1, text: sentences[0][0] }], skipped: [{ item: 2, canRevise: true }] }
+    review: {
+      requests: 5,
+      checks: 2,
+      orderChecks: 1,
+      drafts: [{ item: 1, text: sentences[0][0] }],
+      skipped: [{ item: 2, canRevise: true }]
+    }
   });
   expect(draft).toHaveProperty('review.next', expect.stringContaining('inspect_copy_choices'));
   detach();
@@ -744,7 +801,7 @@ it('keeps sentence numbers tied to the original proposal when checking and repla
   expected.collections.notes.entries[ids[0]].excerpt = sentences[0][1];
   expected.collections.notes.entries[ids[1]].excerpt = sentences[1][0];
   expect(r.session.state).toEqual(expected);
-  expect(inputs).toHaveLength(4);
+  expect(inputs).toHaveLength(5);
 });
 
 it('corrects a skipped verbatim choice only from its own article, without sending either article back to the model', async () => {
