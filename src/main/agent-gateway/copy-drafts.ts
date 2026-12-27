@@ -463,11 +463,12 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
   // number without another read of the whole placement or another call to the model.
   const gaps = new Map<number, Change>();
   const sentences = new Map<number, string[]>();
-  const used = new Set<string>();
+  const selections: Array<{ row: (typeof plan.rows)[number]; text: string }> = [];
   let requests = 0;
   let checks = 0;
   let orderChecks = 0;
-  for (const { item, where, source, skip: reason, choices } of plan.rows) {
+  for (const row of plan.rows) {
+    const { item, where, source, skip: reason, choices } = row;
     ctx.signal.throwIfAborted();
     if (!current()) return 'The project changed during drafting. Read studio_context again.';
     const skip = (reason: string, retry = false) => {
@@ -538,15 +539,24 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
       skip('unchanged', true);
       continue;
     }
-    if (!rewriting && used.has(text.toLowerCase())) {
-      skip('duplicate suggestion', !!choices);
-      continue;
-    }
     if (!sameFigures(source, text, rewriting)) {
       skip('check the numbers');
       continue;
     }
-    used.add(text.toLowerCase());
+    selections.push({ row, text });
+  }
+  // A question can match the same boilerplate in many articles. Flag the
+  // first match too, so a different article order cannot make it a fact.
+  // Explicit literal rules are evaluated independently in each document.
+  const answers = selections.map(({ text }) => text.normalize().toLowerCase());
+  for (const [i, { row, text }] of selections.entries()) {
+    const { item, where, source, choices } = row;
+    const duplicate = answers.indexOf(answers[i]) < i || (choices && instruction && answers.lastIndexOf(answers[i]) > i);
+    if (device && !rewriting && duplicate) {
+      if (choices) gaps.set(where.item, item.change(choices[0]));
+      skipped.push({ ...where, reason: 'duplicate suggestion' });
+      continue;
+    }
     const evidence = rewriting
       ? { before: clipText(source, reviewCharacters), ...(source.length > reviewCharacters ? { shortenedBefore: true } : {}) }
       : sourceEvidence(source, text);
@@ -554,6 +564,7 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
     changes.push(item.change(text));
   }
   if (!current()) return 'The project changed during drafting. Read studio_context again.';
+  skipped.sort((a, b) => a.item - b.item);
   // An all-skipped batch creates no proposal. Its numbers cannot address an earlier batch.
   if (changes.length) for (const row of skipped) if (gaps.has(row.item)) row.canRevise = true;
   const review = {

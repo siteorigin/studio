@@ -1390,3 +1390,75 @@ it('can quote a single literal match with no device, rejects ambiguity and keeps
   expect(stale.body.message).toMatch(/source/i);
   expect(r.session.state).toBe(after);
 });
+
+async function quotedPosts(r: Awaited<ReturnType<typeof rig>>, posts: string[][]) {
+  const collectionId = 'reports';
+  const pages = posts.map((_, i) => 'en_report' + i);
+  const made = await r.call('studio_edit', {
+    changes: [
+      { operation: 'collection.create', input: { collectionId, name: 'Reports', kind: 'editorial' } },
+      ...posts.map((lines, i) => ({
+        operation: 'entry.create',
+        input: {
+          collectionId,
+          entryId: pages[i],
+          slug: 'report-' + i,
+          draft: false,
+          title: 'Report ' + i,
+          body: lines.map((text) => ({ type: 'p', spans: [{ text }] }))
+        }
+      }))
+    ]
+  });
+  expect(made.body.status).toBe('applied');
+  return { task: 'excerpts', pages, verbatim: true };
+}
+
+it('flags all repeated answers for review instead of accepting whichever article came first', async () => {
+  const { r, attach, inputs } = await connected(async function* () {
+    yield done('YES');
+  });
+  attach();
+  const repeated = 'Family visits cost six pounds.';
+  const answer = 'School visits cost four pounds.';
+  const request = await quotedPosts(r, [[repeated], [answer], [repeated], [repeated]]);
+  const initial = r.session.state;
+  const instruction = 'How much does a school visit cost?';
+  const { body } = await r.call('studio_edit', { changes: batch({ ...request, instruction }) });
+  expect(body).toMatchObject({
+    status: 'proposed',
+    review: {
+      drafts: [{ item: 2, text: answer }],
+      skipped: [1, 3, 4].map((item) => ({ item, reason: 'duplicate suggestion', canRevise: true })),
+      checks: 4,
+      requests: 4
+    }
+  });
+  const { proposal, proposalVersion } = body;
+  const read = await r.call('studio_read', { operation: 'inspect_copy_choices', proposal, input: { items: [1, 3, 4] } });
+  expect(read.body.choices).toMatchObject([1, 3, 4].map((item) => ({ item, sentences: [repeated] })));
+  const saved = await r.call('studio_finish', { proposal, proposalVersion, action: 'apply' });
+  expect(saved.body.status).toBe('applied');
+  const expected = structuredClone(initial);
+  expected.collections.reports.entries.en_report1.excerpt = answer;
+  expect(r.session.state).toEqual(expected);
+  expect(inputs).toHaveLength(4);
+});
+
+it('can follow an explicit literal rule across articles with the same meeting point, without a model', async () => {
+  const { r, inputs } = await connected();
+  const text = 'The meeting point is the north gate.';
+  const request = await quotedPosts(r, [[text], [text], [text, 'The meeting point can change.']]);
+  const { body } = await r.call('studio_edit', { changes: batch({ ...request, contains: 'meeting point', onlyMatch: true }) });
+  expect(body).toMatchObject({
+    review: {
+      drafts: [
+        { item: 1, text },
+        { item: 2, text }
+      ],
+      skipped: [{ item: 3, reason: 'multiple matches' }],
+      requests: 0
+    }
+  });
+  expect(inputs).toEqual([]);
+});
