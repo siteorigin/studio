@@ -693,15 +693,21 @@ function pageRef(state: ProjectState, id: string) {
   return { id, title: p.title, route: p.route, ...(isDraftPage(state, p) ? { draft: true } : {}) };
 }
 
-/** Read on by offset, or find a page the model knows by title or route without reading the intervening pages. */
+/** Exact IDs and routes come first. Otherwise keep site order, including
+ * for pages below a matching parent. Apply the offset after ranking. */
 export function pageIndex(state: ProjectState, offset = 0, query = '') {
-  const q = query.trim().toLowerCase();
-  const ids = q
-    ? state.site.pageOrder.filter((id) => {
-        const page = state.pages[id];
-        return page.title.toLowerCase().includes(q) || page.route.toLowerCase().includes(q);
-      })
-    : state.site.pageOrder;
+  const exact = query.trim();
+  const q = exact.toLowerCase();
+  let ids = state.site.pageOrder;
+  if (q) {
+    const matches: string[] = [];
+    for (const id of ids) {
+      const page = state.pages[id];
+      if (id === exact || page.route === exact) matches.unshift(id);
+      else if (page.title.toLowerCase().includes(q) || page.route.toLowerCase().includes(q)) matches.push(id);
+    }
+    ids = matches;
+  }
   const items: ReturnType<typeof pageRef>[] = [];
   let room = 6000;
   for (const id of ids.slice(offset, offset + 30)) {

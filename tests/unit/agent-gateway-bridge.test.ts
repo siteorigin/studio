@@ -1583,6 +1583,115 @@ describe('preparing guidance on the open project', () => {
     items: guides.map((g) => ({ task: g.goal, guide: g }))
   });
 
+  it('prepares edits beyond the context sample by exact route or ID and never accepts a partial match', async () => {
+    const state = createStarterState('business', 'Venues', false);
+    const home = state.pages[state.site.homePageId];
+    for (let i = 0; i <= 40; i++) {
+      const id = 'pg_venue' + i;
+      state.pages[id] = {
+        ...structuredClone(home),
+        id,
+        title: 'Venue ' + i,
+        route: i === 40 ? '/rooms/' : '/rooms/' + i + '/',
+        nodes: {},
+        rootIds: []
+      };
+      state.site.pageOrder.push(id);
+    }
+    const { a, r, context, fetch } = await prepare(state);
+    const { projectId, revision } = context;
+    const before = structuredClone(r.session.state);
+    const summary = await a.call('studio_context');
+    expect(summary.body.morePages).toBeGreaterThan(0);
+    expect(summary.body.pages).not.toContainEqual(expect.objectContaining({ id: 'pg_venue40' }));
+
+    const ask = async (page: string, reviewShared?: true) => {
+      fetch.mockResolvedValueOnce(Response.json(rename));
+      return (
+        await a.call('studio_runbook', {
+          task: rename.goal,
+          prepare: { projectId, revision, page, reviewShared, values: { title: 'Guest rooms' } }
+        })
+      ).body;
+    };
+    for (const page of ['/rooms/', 'pg_venue40']) {
+      const scoped = await ask(page);
+      expect(scoped).toMatchObject({ status: 'refused', message: expect.stringContaining('onlyPages'), changed: false });
+      const result = await ask(page, true);
+      expect(result, JSON.stringify(result)).toMatchObject({
+        status: 'review',
+        saved: false,
+        affected: { pages: 'All ' + before.site.pageOrder.length + ' pages' },
+        preview: { changes: [{ operation: 'page.update', input: { pageId: 'pg_venue40', title: 'Guest rooms' } }] }
+      });
+    }
+    for (const page of ['/rooms', 'Venue 40', 'pg_venue400']) {
+      const missing = await ask(page);
+      expect(missing).toMatchObject({ status: 'unavailable' });
+      expect(missing).not.toHaveProperty('preview');
+    }
+    const tasks = [metadata.goal, metadata.goal];
+    fetch.mockResolvedValueOnce(Response.json(rows(metadata, metadata)));
+    const list = await a.call('studio_runbook', {
+      task: tasks,
+      prepare: {
+        projectId,
+        revision,
+        targets: [
+          { page: '/rooms/', values: { title: 'Guest rooms' } },
+          { page: 'pg_venue39', values: { title: 'Training room' } }
+        ]
+      }
+    });
+    expect(list.body, JSON.stringify(list.body)).toMatchObject({
+      status: 'ready',
+      saved: false,
+      preview: {
+        onlyPages: ['pg_venue40', 'pg_venue39'],
+        changes: [
+          { operation: 'update_page_seo', input: { pageId: 'pg_venue40', seoTitle: 'Guest rooms' } },
+          { operation: 'update_page_seo', input: { pageId: 'pg_venue39', seoTitle: 'Training room' } }
+        ]
+      }
+    });
+    expect(fetch).toHaveBeenCalledTimes(8);
+    for (const [, call] of fetch.mock.calls.slice(0, 7)) expect(JSON.parse(String(call.body))).toEqual({ task: rename.goal, local: false });
+    expect(JSON.parse(String(fetch.mock.calls.at(-1)![1].body))).toEqual({ task: tasks, list: true, local: false });
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.session.state).toEqual(before);
+    const preview = await a.call('studio_edit', list.body.preview as Record<string, unknown>);
+    expect(preview.body).toMatchObject({ status: 'proposed', saved: false });
+    const { proposal, proposalVersion } = preview.body;
+    const saved = await a.call('studio_finish', { action: 'apply', proposal, proposalVersion });
+    expect(saved.body).toMatchObject({ status: 'applied', saved: true });
+    const after = structuredClone(before);
+    after.pages.pg_venue40.seo.title = 'Guest rooms';
+    after.pages.pg_venue39.seo.title = 'Training room';
+    expect(r.session.state).toEqual(after);
+    expect((await r.session.undo()).ok).toBe(true);
+    expect(r.session.state).toEqual(before);
+    fetch.mockResolvedValueOnce(Response.json(rename));
+    const current = (await a.call('studio_context')).body;
+    const wider = await a.call('studio_runbook', {
+      task: rename.goal,
+      prepare: { projectId, revision: current.revision, page: '/rooms/', reviewShared: true, values: { title: 'Guest rooms' } }
+    });
+    expect(wider.body).toMatchObject({ status: 'review', saved: false });
+    const draft = await a.call('studio_edit', wider.body.preview as Record<string, unknown>);
+    expect(draft.body).toMatchObject({ status: 'proposed', saved: false });
+    const applied = await a.call('studio_finish', {
+      action: 'apply',
+      proposal: draft.body.proposal,
+      proposalVersion: draft.body.proposalVersion
+    });
+    expect(applied.body).toMatchObject({ status: 'applied', saved: true });
+    const renamed = structuredClone(before);
+    renamed.pages.pg_venue40.title = 'Guest rooms';
+    expect(r.session.state).toEqual(renamed);
+    expect((await r.session.undo()).ok).toBe(true);
+    expect(r.session.state).toEqual(before);
+  });
+
   it('identifies every unsupported row in a client change list without checking a partial edit', async () => {
     const { a, r, fetch, context } = await prepare();
     const before = r.session.state;

@@ -92,6 +92,12 @@ export const prepare = z.strictObject({
   )
 });
 
+const pageRef = z.object({ id: key, route: key });
+const pageSearch = z.object({
+  projectId: key,
+  revision: z.number(),
+  pageIndex: z.object({ offset: z.literal(0), items: z.array(pageRef) })
+});
 const project = z.object({
   projectId: key,
   revision: z.number(),
@@ -100,7 +106,8 @@ const project = z.object({
     developerMode: z.boolean().optional(),
     localAssistant: z.object({ ready: z.boolean(), model: key.optional() })
   }),
-  pages: z.array(z.object({ id: key, route: key })),
+  pages: z.array(pageRef),
+  morePages: z.number().int().nonnegative().optional(),
   proposals: z.array(z.object({ id: key, proposalVersion: z.number().int().positive() })),
   editor: z.object({ selected: z.object({ target: SURFACE.studio_look.schema.shape.target }).nullish() }).optional()
 });
@@ -205,6 +212,21 @@ type DirectPlan = {
   pages?: string[];
 };
 
+async function lookupPage(ctx: z.infer<typeof project>, selector: string, read: Read) {
+  const exact = (p: z.infer<typeof pageRef>) => p.id === selector || p.route === selector;
+  let matches = ctx.pages.filter(exact);
+  if (!matches.length && ctx.morePages) {
+    // pageIndex returns exact IDs and routes ahead of partial matches. One
+    // local read is enough even if the page has hundreds of descendants.
+    const reply = await read('studio_read', { operation: 'read_project', input: { sections: ['pageIndex'], pageQuery: selector } });
+    if (reply.isError) return reply;
+    const found = pageSearch.safeParse(reply.body);
+    if (!found.success || found.data.projectId !== ctx.projectId || found.data.revision !== ctx.revision) return stale();
+    matches = found.data.pageIndex.items.filter(exact);
+  }
+  return matches.length === 1 ? matches[0] : unavailable('Give an exact page ID or route from read_project with sections ["pageIndex"].');
+}
+
 export async function bindGuide(
   opts: Prepare,
   allowLocal: boolean,
@@ -216,7 +238,7 @@ export async function bindGuide(
   if (start.isError) return start;
   const ctx = project.safeParse(start.body);
   if (!ctx.success || ctx.data.projectId !== projectId || ctx.data.revision !== revision) return stale();
-  const { can, pages, editor } = ctx.data;
+  const { can, editor } = ctx.data;
   const fresh = async () => {
     const latest = project.safeParse((await read('studio_context', {})).body);
     return latest.success && latest.data.projectId === projectId && latest.data.revision === revision ? latest.data : undefined;
@@ -293,15 +315,13 @@ export async function bindGuide(
   if (feedback) {
     if (!Object.hasOwn(values, 'feedback')) return missing(['feedback']);
     if (!can.edit) return unavailable('Editing is disabled for this project.');
-    const page = opts.page ? pages.find((p) => p.id === opts.page || p.route === opts.page) : undefined;
-    if (opts.page && !page) return unavailable('Choose one page from studio_context.');
-    return prepareFeedback(opts, page?.id, { goal, verify }, read, checkPlan);
   }
+  const requested = opts.page ? await lookupPage(ctx.data, opts.page, read) : undefined;
+  if (requested && 'body' in requested) return requested;
+  if (feedback) return prepareFeedback(opts, requested?.id, { goal, verify }, read, checkPlan);
   let pageId: string | undefined;
-  if (opts.page) {
-    const matches = pages.filter((p) => p.id === opts.page || p.route === opts.page);
-    if (matches.length !== 1) return unavailable('Choose one page from studio_context.');
-    const { id, route } = matches[0];
+  if (requested) {
+    const { id, route } = requested;
     if (focus?.route && route !== focus.route) return unavailable('The selected page does not match this guide.');
     pageId = id;
     const owner = { kind: 'page', id };

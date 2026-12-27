@@ -129,6 +129,8 @@ For a project folder with the app closed, use `siteorigin mcp --project <folder>
 | `studio_finish`                  | Apply or discard a proposal                                                             |
 | `studio_act`                     | Open projects, select an element, manage notes and versions, export, use Git or publish |
 
+The page list in `studio_context` is a sample. Follow `nextPages` with `studio_read` or request `read_project` with `{"sections":["pageIndex"],"pageQuery":"/rooms/"}`. Exact page IDs and routes come first. More results may match part of a title or route. Omit `pageQuery` for all ordinary pages in site order and pass each `nextOffset` as `offset`. Read collection entries separately. Runbooks can target a page outside the sample by exact ID or route.
+
 ### Optional guidance
 
 To use a trusted runbook service, set `SITEORIGIN_RUNBOOK_URL` to its full HTTPS endpoint and `SITEORIGIN_RUNBOOK_TOKEN` to its bearer credential in the bridge's private environment. Keep the credential out of project files. HTTP is accepted for loopback development. Restart the bridge. Without both settings the eight local tools work as usual.

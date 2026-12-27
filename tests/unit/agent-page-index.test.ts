@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compactProjectSummary, projectSummary, tokensSummary } from '@agent/context';
+import { compactProjectSummary, pageIndex, projectSummary, tokensSummary } from '@agent/context';
 import { executeTool, serializeResult, type ToolHost } from '@agent/tools';
 import { createStarterState } from '@catalogue/starters';
 import { siteTheme } from '@catalogue/index';
@@ -156,6 +156,27 @@ describe('Navigating large projects without exhausting the first turn', () => {
     expect(next.tools.some((t) => t.name === 'read_project')).toBe(true);
     expect(found.items.at(-1)).toMatchObject({ kind: 'tool_result', isError: false });
     expect(JSON.stringify(found.items.at(-1))).toContain('/venues/112/');
+  });
+
+  it('keeps the exact page ahead of partial title and route matches, including at later offsets', async () => {
+    const state = addPages(createStarterState('business', 'Venues', false));
+    const target = state.pages.pg_listing_159;
+    target.route = '/venues/';
+    state.pages.pg_listing_0.title = 'About ' + target.id;
+    for (const pageQuery of [target.id, target.route]) {
+      const args = { sections: ['pageIndex'], pageQuery };
+      const index = async (offset = 0) => {
+        const expected = pageIndex(state, offset, pageQuery);
+        expect((await read(state, { ...args, offset })).content).toMatchObject({ ok: true, pageIndex: expected });
+        return expected;
+      };
+      const first = await index();
+      expect(first.items[0]?.id).toBe(target.id);
+      expect(first.total).toBe(pageQuery === target.id ? 2 : 160);
+      const rest = await index(1);
+      expect(rest.items[0]?.id).toBe('pg_listing_0');
+      expect(rest.items.map((p) => p.id)).not.toContain(target.id);
+    }
   });
 
   it('can find a page by title or route without guessing the ID, and rejects misplaced arguments', async () => {
