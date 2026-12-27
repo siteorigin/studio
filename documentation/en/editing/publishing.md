@@ -44,7 +44,7 @@ If you turned on **Publish the site with each post**, publishing a post or movin
 ## Hand over an editable project to another person {#handoff}
 
 1. Open the command menu and choose **Open Export files…**. Under **Save as**, choose **ZIP file**.
-2. Choose **Editable project**. Check what to include before you save. A full project can include drafts and original pictures with location data. **Published content only** omits drafts, scheduled entries, unused files, cropped originals and the website’s password, removes location data and disconnects synced collections from their sources.
+2. Choose **Editable project**. Check what to include before you save. A full project can include drafts and original pictures with location data. **Published content only** omits drafts, scheduled entries, unused library files, cropped originals and the website’s password, removes location data and disconnects synced collections from their sources.
 3. Send the ZIP privately. In Studio the recipient chooses **Open project…**, selects the ZIP, chooses a location and selects **Save here**. Studio makes a new project folder. Only trust projects from a source you know. If the required theme release is missing, the project can open read-only until the recipient installs it.
 
 The project copy leaves behind the previous version history and hosting connection. To publish to the same site, give the recipient access through your hosting provider. They connect their own account in Studio and choose the existing site. Sending the ZIP does not transfer ownership of a hosting account or domain.

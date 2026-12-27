@@ -1199,19 +1199,15 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     await open(1440, 900, { quiet: true });
     const choice = page.getByRole('switch', { name: 'Published content only' });
     const row = page.locator('.export-source-options .switch-row', { has: choice });
-    expect(await row.locator('.field-hint').innerText()).toBe('Leaves out drafts, unused files and photo locations.');
-    await row.locator('.info-tip').click();
-    const tip = page.locator('.info-bubble');
-    for (const left of [
-      'draft pages and entries',
-      'scheduled for later',
-      'unused library files',
-      'originals of cropped',
-      'password',
-      'Synced collections',
-      'device details'
-    ])
-      expect(await tip.innerText()).toContain(left);
+    expect(await row.locator('.field-hint').innerText()).toBe('Leaves out drafts, unused library files and photo locations.');
+    const all =
+      'The copy leaves out draft pages and entries, entries scheduled for later, unused library files, the originals of cropped or rotated images, and the website’s password. Synced collections keep their published entries but are disconnected from their sources. Photos, videos and recordings lose their location, camera and device details.';
+    // The switch is described by both, for whoever never opens it.
+    const ids = (await choice.getAttribute('aria-describedby'))!.split(' ');
+    const described = await Promise.all(ids.map((id) => page.locator(`[id="${id}"]`).textContent()));
+    expect(described).toEqual(['Leaves out drafts, unused library files and photo locations.', all]);
+    await row.getByRole('button', { name: /Published content only/ }).click();
+    expect(await page.locator('.info-bubble').innerText()).toBe(all);
     // Reading it changes nothing.
     expect(await choice.isChecked()).toBe(false);
     // The format is said to a screen reader for either choice, and takes no room on screen.
@@ -1232,18 +1228,30 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     await open(width, height, { state: withNotes('business'), quiet: true });
     const group = page.getByRole('group', { name: 'Options for the editable project' });
     expect(await group.count()).toBe(1);
-    const at = await page.evaluate<{ text: number; rows: number[]; heading: number; line: string }>(`(() => {
+    const at = await page.evaluate<{
+      text: number;
+      rows: number[];
+      heading: number;
+      line: string;
+      width: number;
+      card: number;
+      both: number;
+    }>(`(() => {
       const left = (el) => el.getBoundingClientRect().left;
       const options = document.querySelector('.export-source-options');
       return {
         text: left(document.querySelector('.export-card.secondary strong')),
         rows: [...options.children].filter((el) => el.tagName !== 'H4').map(left),
         heading: options.querySelector('h4').getBoundingClientRect().height,
-        line: getComputedStyle(options).borderTopWidth
+        line: getComputedStyle(options).borderTopWidth,
+        width: options.getBoundingClientRect().width,
+        card: document.querySelector('.export-card.secondary').getBoundingClientRect().width,
+        both: document.querySelector('.export-choice').getBoundingClientRect().width
       };
     })()`);
     expect(at.line).toBe('0px');
     expect(at.rows).toHaveLength(3);
+    expect(Math.abs(at.width - (inside ? at.card : at.both))).toBeLessThan(1);
     if (inside) {
       for (const row of at.rows) expect(Math.abs(row - at.text)).toBeLessThan(1);
       expect(at.heading).toBeLessThanOrEqual(1);

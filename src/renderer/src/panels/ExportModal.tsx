@@ -3298,7 +3298,7 @@ export function ExportModal() {
             checked={publishedOnly}
             onChange={setPublishedOnly}
             label="Published content only"
-            hint="Leaves out drafts, unused files and photo locations."
+            hint="Leaves out drafts, unused library files and photo locations."
             info="The copy leaves out draft pages and entries, entries scheduled for later, unused library files, the originals of cropped or rotated images, and the website’s password. Synced collections keep their published entries but are disconnected from their sources. Photos, videos and recordings lose their location, camera and device details."
             disabled={!!busy || sideBusy || blocked}
           />
