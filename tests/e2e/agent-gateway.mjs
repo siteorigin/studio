@@ -1669,20 +1669,15 @@ try {
   const entry = await ok('studio_describe', { operations: ['edit_page_fields'] });
   assert.equal(entry.body.operations[0].input.properties.rows.maxItems, 24);
   const row = { pageId: '/pricing', componentId: 'pricing.plans' };
+  const rows = [
+    { ...row, props: { heading: 'Class fees for the spring term' } },
+    { ...row, partId: 'grid', scope: 'phone', styles: { columns: 1 } }
+  ];
+  const operation = 'edit_page_fields';
   const batch = await ok('studio_edit', {
     projectId,
     revision: inspected.revision,
-    changes: [
-      {
-        operation: 'edit_page_fields',
-        input: {
-          rows: [
-            { ...row, props: { heading: 'Class fees for the spring term' } },
-            { ...row, partId: 'grid', scope: 'phone', styles: { columns: 1 } }
-          ]
-        }
-      }
-    ],
+    changes: [{ operation, input: { rows } }],
     render: [pricing.id]
   });
   assert.equal(batch.body.status, 'proposed');
@@ -1694,6 +1689,42 @@ try {
   assert.deepEqual(await trace(), original);
   assert.deepEqual(await snapshot(), saved);
   await ok('studio_finish', { action: 'discard', proposal: batch.body.proposal, proposalVersion: batch.body.proposalVersion });
+
+  const task = 'Prepare a list of known component fields';
+  const prepared = (
+    await ok('studio_read', {
+      operation: 'prepare_guide',
+      input: {
+        task,
+        local: true,
+        template: {
+          status: 'guide',
+          goal: task,
+          steps: [{ tool: 'studio_edit', operation, input: { rows: '$rows' } }],
+          verify: 'Check each affected page on phones and desktop.'
+        },
+        prepare: { projectId, revision: inspected.revision, values: { rows }, reuse: true, render: [pricing.id] }
+      }
+    })
+  ).body;
+  assert.equal(prepared.status, 'ready', JSON.stringify(prepared));
+  assert.equal(prepared.helper.mode, 'direct');
+  assert.equal(prepared.operation, operation);
+  assert.equal(prepared.rowCount, rows.length);
+  assert.equal(prepared.changes, undefined);
+  assert.equal(prepared.preview.changes, prepared.prepared);
+  assert.deepEqual(prepared.rendered, batch.body.rendered);
+  assert.deepEqual((await ok('studio_context')).body.proposals, []);
+  const fieldPreview = (await ok('studio_edit', prepared.preview)).body;
+  assert.equal(fieldPreview.status, 'proposed');
+  assert.deepEqual(fieldPreview.onlyPages, [pricing.id]);
+  assert.deepEqual(fieldPreview.changes, batch.body.changes);
+  assert.deepEqual((await trace(fieldPreview.proposal)).styles.columns.winning, [
+    { source: 'placement', property: 'columns', scope: 'phone', value: 1 }
+  ]);
+  await ok('studio_finish', { action: 'discard', proposal: fieldPreview.proposal, proposalVersion: fieldPreview.proposalVersion });
+  assert.deepEqual(await trace(), original);
+  assert.deepEqual(await snapshot(), saved);
 
   const layoutEdit = {
     projectId,

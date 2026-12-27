@@ -252,8 +252,17 @@ export class PreparedEdits {
     if (this.entries.size >= 8) this.forget(this.entries.keys().next().value!);
     const timer = setTimeout(() => this.forget(id), 5 * 60_000).unref();
     this.entries.set(id, { plan, timer });
-    // The full inputs remain visible in changes. For a clean wording
-    // check, send the field-by-field receipt once, on the actual preview.
+    // Omit an echo only for an exact match to the caller's own rows.
+    // Show the full plan whenever scope widened or any review is pending.
+    const rows = plan.context.values?.rows;
+    const fields =
+      body.status === 'ready' &&
+      Array.isArray(rows) &&
+      isDeepStrictEqual(plan.preview?.changes, [{ operation: 'edit_page_fields', input: { rows } }])
+        ? { operation: 'edit_page_fields', rowCount: rows.length }
+        : undefined;
+    // For a clean wording check, send the field-by-field receipt once,
+    // on the actual preview.
     // A warning still needs its locations now, before taking another step.
     const brief = plan.feedback && plan.context.values?.briefReview ? briefRows(plan.feedback.revisions) : undefined;
     const { revisions, ...details } = body;
@@ -289,7 +298,7 @@ export class PreparedEdits {
           : {}),
         ...(plan.preview
           ? {
-              ...(plan.feedback ? { operation: 'revise_site_text' } : { changes: plan.preview.changes }),
+              ...(plan.feedback ? { operation: 'revise_site_text' } : (fields ?? { changes: plan.preview.changes })),
               preview: { ...plan.preview, changes: id }
             }
           : {})

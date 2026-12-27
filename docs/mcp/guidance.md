@@ -52,7 +52,13 @@ To check a template you already have without calling a service, use `studio_read
 
 For a long direct batch, set `prepare.reuse` to `true`. Studio can keep up to eight plans of at most 256 KiB each in this connection’s memory for five minutes. If a response includes `prepared`, repeat the same task, project, revision, page, shared review setting and local preference with that ID in `prepare.reuse`. Supply just the missing or corrected values. When Studio asks for a missing page, put its exact ID or route in `prepare.page`. If a rejected list row returns the same `prepared` ID, correct the row and repeat `fill` with every requested field. The original time limit still applies. Corrections keep the requested render checks unless you supply a new `render` list. Each key replaces the whole value, including a list. Studio rechecks the plan locally. A retry consumes the previous ID.
 
-When `preview.changes` is a short reference, review the full `changes` alongside it. For pinned feedback, Studio shows the exact fields in `revisions` instead. Send the exact `preview` to `studio_edit` once. No other session, mode or scope can use it. A stopped connection, expired reference or newer revision calls for a fresh `studio_context` and preparation. Live selection and model requests always use explicit inputs.
+When `preview.changes` is a short reference, review the full `changes` alongside it. For pinned feedback, Studio shows the exact fields in `revisions`. For an exact batch of caller-supplied page fields, check the `operation` and `rowCount` against your list. Send the exact `preview` to `studio_edit` once. No other session, mode or scope can use it. A stopped connection, expired reference or newer revision calls for a fresh `studio_context` and preparation. Live selection and model requests always use explicit inputs.
+
+## Check known fields together
+
+If you know the [fields and components](content.md#change-known-fields-on-several-pages), you can send the batch directly to `studio_edit`. For a checked plan, ask for “Prepare a batch of mixed page fields” and give the same rows in `prepare.values.rows`. Each row includes its own page. A guide for this job can request only `{"rows":"$rows"}` in a single `edit_page_fields` step. Studio binds the list locally. If any match is missing or ambiguous, check `unresolved` and resend all rows together with the corrections.
+
+With `reuse: true`, a ready plan can report `operation: "edit_page_fields"` and `rowCount` when the rows match your input exactly. Review the affected pages and the measurements before opening the preview. A warning brings back the full changes. Include `prepare.page` for a one-page limit. If the author explicitly wants to review wider effects, omit `prepare.page` and set `prepare.reviewShared` to true. Read those changes in full.
 
 ## Review a client change list
 

@@ -1528,6 +1528,152 @@ describe('preparing guidance on the open project', () => {
     expect((await ask({ feedback: [one.id, one.id] })).body.status).toBe('unavailable');
   });
 
+  const fieldStep = { tool: 'studio_edit', operation: 'edit_page_fields', input: { rows: '$rows' } };
+  const fieldGuide = {
+    status: 'guide',
+    goal: 'Check a list of component fields across pages',
+    verify: 'Review every edited page.',
+    fields: { rows: 'Provide each page and its revised fields.' },
+    steps: [fieldStep]
+  };
+
+  it('prepares mixed page fields from the local rows alone, checks the render and opens the exact preview once', async () => {
+    const { r, a, context, fetch } = await prepare(createStarterState('business', 'Day camp', false));
+    const before = r.session.state;
+    const home = before.site.homePageId;
+    fetch.mockImplementation(async () => Response.json(fieldGuide));
+    const task = fieldGuide.goal;
+    const count = { checked: 4, failed: 0, unverified: 0 };
+    const checks = { contrast: count, overlaps: count, clippedText: count, tapTargets: count };
+    r.studio.inspectPage = async () => ({ checks, issues: [] });
+    const section = { pageId: '/', componentId: 'hero.split' };
+    const rows = [
+      { ...section, props: { heading: 'Overnight trips cost $price' } },
+      { ...section, scope: 'phone', partId: 'heading', styles: { textAlign: 'center' } }
+    ];
+    const first = (await a.call('studio_runbook', { task, prepare: { ...context, reuse: true, render: ['/'] } })).body;
+    expect(first).toMatchObject({ status: 'needs_input', fields: ['rows'], hints: fieldGuide.fields, prepared: expect.any(String) });
+    const plan = (await a.call('studio_runbook', { task, prepare: { ...context, reuse: first.prepared, values: { rows } } })).body;
+    expect(plan, JSON.stringify(plan)).toMatchObject({
+      status: 'ready',
+      saved: false,
+      operation: fieldStep.operation,
+      rowCount: 2,
+      prepared: expect.any(String),
+      preview: { mode: 'preview', onlyPages: [home], changes: plan.prepared },
+      sources: [{ inputs: { '/rows': '$rows' } }],
+      checked: { structure: 'passed' },
+      rendered: { complete: true, review: false, pages: [{ page: '/', widths: [390, 834, 1280] }] }
+    });
+    expect(plan).not.toHaveProperty('changes');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ task, local: false });
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    const preview = plan.preview as Record<string, unknown>;
+    const draft = (await a.call('studio_edit', preview)).body;
+    expect(draft).toMatchObject({ status: 'proposed', saved: false, onlyPages: [home] });
+    expect((await a.call('studio_edit', preview)).isError).toBe(true);
+    expect(r.session.state).toEqual(before);
+    const ordinary = (await a.call('studio_runbook', { task, prepare: { ...context, values: { rows } } })).body;
+    expect(ordinary.preview).toMatchObject({ changes: [{ operation: fieldStep.operation, input: { rows } }] });
+    expect(ordinary.prepared).toBeUndefined();
+    r.studio.inspectPage = async () => ({ issues: [] });
+    const incomplete = await a.call('studio_runbook', { task, prepare: { ...context, values: { rows }, render: ['/'], reuse: true } });
+    expect(incomplete.body).toMatchObject({
+      status: 'review',
+      rendered: { complete: false, review: true },
+      changes: [{ operation: fieldStep.operation, input: { rows } }]
+    });
+    expect(incomplete.body.rowCount).toBeUndefined();
+    expect(
+      (await a.call('studio_finish', { proposal: draft.proposal, proposalVersion: draft.proposalVersion, action: 'apply' })).body.status
+    ).toBe('applied');
+    const changed = Object.values(r.session.state.pages[home].nodes).find(
+      (n) => n.kind === 'instance' && n.definitionId === 'foundation.hero.split'
+    );
+    expect(changed).toMatchObject({ props: { heading: 'Overnight trips cost $price' } });
+  });
+
+  it('returns unresolved page fields together, keeps the rest unapplied and checks the corrected list locally', async () => {
+    const {
+      r,
+      a,
+      context: { projectId, revision },
+      fetch
+    } = await prepare(createStarterState('business', 'River tours', false));
+    const before = r.session.state;
+    fetch.mockImplementation(async () => Response.json(fieldGuide));
+    const change = { pageId: '/', componentId: 'hero.split', props: { heading: 'Meet us at noon' } };
+    const ask = (rows: unknown[], reuse: unknown = true) =>
+      a.call('studio_runbook', { task: fieldGuide.goal, prepare: { projectId, revision, reuse, values: { rows } } });
+    const first = (await ask([change, { ...change, pageId: '/missing' }, { ...change, nodeId: 'gone' }])).body;
+    expect(first).toMatchObject({
+      status: 'needs_input',
+      saved: false,
+      unresolved: [{ row: 2 }, { row: 3 }],
+      prepared: expect.any(String)
+    });
+    expect(first.preview).toBeUndefined();
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect((await ask([change], first.prepared)).body).toMatchObject({ status: 'ready', rowCount: 1 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(r.session.state).toEqual(before);
+  });
+
+  it('keeps shared page fields explicit, preserves page limits and displays the full input for review', async () => {
+    const {
+      r,
+      a,
+      context: { projectId, revision },
+      fetch
+    } = await prepare(createStarterState('business', 'River tours', false));
+    const before = r.session.state;
+    fetch.mockImplementation(async () => Response.json(fieldGuide));
+    const task = fieldGuide.goal;
+    const change = { pageId: '/', componentId: 'hero.split', props: { heading: 'Meet on the west bank' } };
+    const rows = [change, { pageId: '/', seo: { description: 'Meet the guides on the west bank.' } }];
+    const other = Object.keys(before.pages).find((id) => id !== before.site.homePageId);
+    expect(other).toBeTruthy();
+    const ask = (opts: object) =>
+      a.call('studio_runbook', { task, prepare: { projectId, revision, reuse: true, values: { rows }, ...opts } });
+    expect((await ask({})).isError).toBe(true);
+    expect((await ask({ page: other, values: { rows: [change] } })).isError).toBe(true);
+    expect((await ask({ page: other, reviewShared: true })).body.status).toBe('unavailable');
+    const plan = (await ask({ reviewShared: true })).body;
+    expect(plan, JSON.stringify(plan)).toMatchObject({
+      status: 'review',
+      saved: false,
+      changes: [{ operation: fieldStep.operation, input: { rows, reviewShared: true } }],
+      sources: [{ inputs: { '/rows': '$rows', '/reviewShared': 'prepare.reviewShared' }, siteWide: true }]
+    });
+    expect(plan.rowCount).toBeUndefined();
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.session.state).toEqual(before);
+  });
+
+  it('only accepts a single page fields guide with a local rows placeholder', async () => {
+    const { a, context, fetch } = await prepare();
+    const rows = [{ pageId: '/', componentId: 'hero.split', props: { heading: 'Short walk' } }];
+    const task = fieldGuide.goal;
+    for (const patch of [
+      { steps: [{ ...fieldStep, input: { rows } }] },
+      { steps: [{ ...fieldStep, input: { rows: '$other' } }] },
+      { steps: [{ ...fieldStep, input: { rows: '$rows', reviewShared: true } }] },
+      { steps: [fieldStep, fieldStep] },
+      { steps: [{ tool: 'studio_read', operation: 'read_project', input: {} }, fieldStep] },
+      { focus: { componentId: 'hero.split' } },
+      { requires: { blank: true, theme: 'foundation' } }
+    ]) {
+      fetch.mockImplementation(async () => Response.json({ ...fieldGuide, ...patch }));
+      for (const extra of [{}, { prepare: { ...context, values: { rows, other: rows } } }]) {
+        const reply = (await a.call('studio_runbook', { task, ...extra })).body;
+        expect(reply.status, JSON.stringify(patch)).toBe('unavailable');
+        expect(reply.preview).toBeUndefined();
+      }
+    }
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+  });
+
   it('limits wording guides to the local list and asks once for every uncertain match', async () => {
     const state = createStarterState('business', 'Camps', false);
     const home = state.pages[state.site.homePageId];

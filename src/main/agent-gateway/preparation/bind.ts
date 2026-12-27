@@ -194,6 +194,9 @@ export async function bindGuide(
   // A service can suggest checking replacements but cannot supply a
   // phrase, page or match ID. The caller must supply the complete list.
   const revisions = steps.some((s) => s.tool === 'studio_edit' && s.operation === 'revise_site_text');
+  const pageFields = steps[0].tool === 'studio_edit' && steps[0].operation === 'edit_page_fields';
+  if (pageFields && opts.page && opts.reviewShared)
+    return unavailable('Keep the page limit or omit prepare.page to review wider effects across pages.');
   const feedback = revisions && !focus && !requires && isFeedback(steps);
   if (['feedback', 'reviewFile', 'briefReview'].some((field) => Object.hasOwn(values, field)) && !feedback)
     return unavailable('Choose a feedback guide to review notes.');
@@ -488,6 +491,13 @@ export async function bindGuide(
     changes
   };
   const origins = batch ? undefined : inputSources(found, bindings, values);
+  if (pageFields && opts.reviewShared && origins) {
+    changes[0].input.reviewShared = true;
+    const source = origins.details.sources[0];
+    source.inputs['/reviewShared'] = 'prepare.reviewShared';
+    source.siteWide = true;
+    origins.review = true;
+  }
   let afterChanges = 0;
   const suggestedChecks = bound.flatMap((step) => {
     if (step.tool === 'studio_edit') {
@@ -556,14 +566,15 @@ export async function checkPlan(plan: DirectPlan, render: Prepare['render'], rea
   if (result.isError || result.body.status === 'running') return result;
   if (result.body.status === 'unchanged') return plan.review ? { body: { ...plan.details, ...result.body } } : result;
   const editing = preview.changes[0]?.operation === 'revise_site_text';
-  if (editing && result.body.status === 'needs_input') {
+  const fields = preview.changes[0]?.operation === 'edit_page_fields';
+  if ((editing || fields) && result.body.status === 'needs_input') {
     if (
       result.body.projectId !== projectId ||
       result.body.revision !== revision ||
       result.body.saved !== false ||
       !Array.isArray(result.body.unresolved)
     )
-      return unavailable('Check the wording on the current revision.');
+      return unavailable(fields ? 'Check the fields on the current revision.' : 'Check the wording on the current revision.');
     return { body: { ...plan.details, ...result.body } };
   }
   const parsed = evidence.safeParse(result.body);

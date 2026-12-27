@@ -35,26 +35,35 @@ const step = z.union([
     .strictObject({ tool: z.enum(['studio_read', 'studio_edit']), operation: name, input })
     .refine(({ operation, input }) => operation !== 'draft_site_copy' || (input.task !== 'quotes' && !('picks' in input)))
 ]);
-export const guide = z.strictObject({
-  status: z.literal('guide'),
-  goal: short,
-  requires: z.strictObject({ blank: z.literal(true), theme: z.string().regex(/^[a-z0-9][\w.-]{0,79}$/i) }).optional(),
-  fields: z.record(name, short).optional(),
-  focus: z
-    .strictObject({
-      componentId: name,
-      route: short.optional(),
-      equals: z.strictObject({ field: name, value: name }).optional(),
-      item: z.strictObject({ list: name, field: name }).optional()
-    })
-    .optional(),
-  steps: z
-    .array(step)
-    .min(1)
-    .max(8)
-    .refine((steps) => steps.every(permitted)),
-  verify: short
-});
+export const guide = z
+  .strictObject({
+    status: z.literal('guide'),
+    goal: short,
+    requires: z.strictObject({ blank: z.literal(true), theme: z.string().regex(/^[a-z0-9][\w.-]{0,79}$/i) }).optional(),
+    fields: z.record(name, short).optional(),
+    focus: z
+      .strictObject({
+        componentId: name,
+        route: short.optional(),
+        equals: z.strictObject({ field: name, value: name }).optional(),
+        item: z.strictObject({ list: name, field: name }).optional()
+      })
+      .optional(),
+    steps: z
+      .array(step)
+      .min(1)
+      .max(8)
+      .refine((steps) => steps.every(permitted)),
+    verify: short
+  })
+  .refine(({ steps, focus, requires }) => {
+    // The caller supplies every row, including its page and selectors.
+    // Never accept a second change or a wider scope in this template.
+    const fields = steps.find((s) => s.tool === 'studio_edit' && s.operation === 'edit_page_fields');
+    return (
+      !fields || (steps.length === 1 && !focus && !requires && Object.keys(fields.input).length === 1 && fields.input.rows === '$rows')
+    );
+  });
 const values = z.record(name, z.unknown()).optional();
 export const prepare = z.strictObject({
   projectId: key,
@@ -80,6 +89,7 @@ export const prepare = z.strictObject({
 export const automatic = new Set([
   'set_text',
   'revise_site_text',
+  'edit_page_fields',
   'set_content',
   'style_element',
   'edit_list',
