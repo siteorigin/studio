@@ -141,9 +141,13 @@ interface Job {
   controller: AbortController;
 }
 
+/** Share the exact index with browsing and ranking checks. Even a single extra entry
+ * changes how much weight discovery gives its words. */
+export const discoverableEntries = (catalogue: Catalogue) => [...catalogue.all(), LOOK];
+
 export class Gateway {
   readonly catalogue = makeCatalogue();
-  private readonly discovery = new Discovery([...this.catalogue.all(), LOOK]);
+  private readonly discovery = new Discovery(discoverableEntries(this.catalogue));
   private readonly proposals = new Map<string, Proposal>();
   private readonly copyReviews = new CopyReviews();
   private readonly plans = new PreparedEdits();
@@ -585,7 +589,7 @@ export class Gateway {
     if (area !== undefined && !(AREAS as readonly string[]).includes(area))
       return refused(`There is no area "${area}". The areas are ${AREAS.join(', ')}.`);
     if (!query.trim() && !area) {
-      const all = [...this.catalogue.all(), LOOK].filter((e) => !effect || e.effect === effect);
+      const all = discoverableEntries(this.catalogue).filter((e) => !effect || e.effect === effect);
       return {
         body: { areas: AREAS.map((a) => ({ area: a, operations: all.filter((e) => e.area === a).length })).filter((a) => a.operations) }
       };

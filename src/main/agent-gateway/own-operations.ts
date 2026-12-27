@@ -40,12 +40,12 @@ const own = <S extends z.ZodType>(
 export const GATEWAY_ENTRIES: GatewayEntry[] = [
   own({
     id: 'prepare_feedback',
-    title: 'Review edits requested in pinned comments',
+    title: 'Review requested edits in pinned feedback',
     summary:
-      'Check exact wording requests in open notes. Returns suggested changes and pending decisions. No model or runbook service needed.',
+      'Check open comments for exact wording requests. Returns suggested changes and pending decisions. No model or runbook service needed.',
     effect: 'read',
     area: 'review',
-    keywords: ['feedback', 'client', 'comments', 'pin', 'reviewer', 'wording', 'corrections'],
+    keywords: ['feedback', 'pinned', 'notes', 'pin', 'reviewer', 'replacements', 'decisions'],
     related: ['list_notes', 'revise_site_text', 'export_proposal_review'],
     schema: feedbackRequest,
     run: (c, i) => reviewFeedback(c.gateway.preparation(c.ctx), i)
@@ -76,7 +76,8 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
   }),
   own({
     id: 'check_job',
-    title: 'Ask about a long call',
+    title: 'Check a running job',
+    keywords: ['pending', 'progress', 'request', 'status', 'result', 'long', 'waiting', 'poll'],
     summary: 'The result of a call that answered "running", waited for up to 40 seconds.',
     effect: 'read',
     area: 'app',

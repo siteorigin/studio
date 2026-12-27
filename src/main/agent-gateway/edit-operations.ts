@@ -94,7 +94,10 @@ type Offered = readonly [title: string, keywords?: string];
 /** What each operation is called, or `{ out }`: why an agent isn't offered it. */
 const OPERATIONS: Record<OperationType, Offered | { out: string }> = {
   'page.create': ['Create a page', 'blank empty draft unpublished'],
-  'page.update': ['Change a page’s title, default menu label or settings', 'rename url address route draft seo password header footer'],
+  'page.update': [
+    'Change a page’s title, URL, default menu label or settings',
+    'rename url address route draft seo password header footer'
+  ],
   'page.duplicate': ['Duplicate a page', 'draft copy clone unpublished'],
   'page.reorder': ['Reorder pages'],
   'page.remove': ['Delete a page', 'links replacement'],

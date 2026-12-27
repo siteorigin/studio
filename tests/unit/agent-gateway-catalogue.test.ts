@@ -11,7 +11,7 @@ import { AREAS, jsonSchema } from '../../src/main/agent-gateway/catalogue';
 import { Discovery } from '../../src/main/agent-gateway/discovery';
 import { agentToolEntries, TOOLS_LEFT_OUT } from '../../src/main/agent-gateway/agent-tools';
 import { operationEntries, OPERATIONS_LEFT_OUT } from '../../src/main/agent-gateway/edit-operations';
-import { makeCatalogue } from '../../src/main/agent-gateway/gateway';
+import { discoverableEntries, makeCatalogue } from '../../src/main/agent-gateway/gateway';
 import { CHANNELS_LEFT_OUT, REQUESTS } from '../../src/main/agent-gateway/studio-requests';
 import { INSTRUCTIONS, SURFACE } from '../../src/main/agent-gateway/surface';
 
@@ -143,9 +143,40 @@ describe('contracts', () => {
 });
 
 describe('finding an operation', () => {
-  const discovery = new Discovery(entries);
+  const discovery = new Discovery(discoverableEntries(catalogue));
   const top = (query: string, n = 3) => discovery.search(query, { limit: n }).map((f) => f.id);
 
+  it.each([
+    ['List the text fields on this component', 'read_component'],
+    ['Which properties can I set on this widget?', 'read_component'],
+    ['Read this component’s text fields', 'read_component'],
+    ['Batch edit fields across pages', 'edit_page_fields'],
+    ['Check a client’s requested edits in pinned comments', 'prepare_feedback'],
+    ['Prepare the edits from our pinned notes', 'prepare_feedback'],
+    ['Leave a comment for a colleague', 'add_note'],
+    ['Add a comment to this page', 'add_note'],
+    ['What comments did the client leave?', 'list_notes'],
+    ['Which comments have not been resolved?', 'list_notes'],
+    ['List the review notes', 'list_notes'],
+    ['Prepare a list of changes to the wording', 'revise_site_text'],
+    ['Preview these copy corrections from review notes', 'revise_site_text'],
+    ['Add alternative text for a photograph', 'set_text'],
+    ['Set alt text on this image', 'set_text'],
+    ['Compress a photo for the web', 'make_web_copy'],
+    ['Rename the current page to “Studio”', 'page.update'],
+    ['Rename a saved component', 'rename_saved_component'],
+    ['Check on a pending job', 'check_job'],
+    ['What happened to my long running request', 'check_job'],
+    ['Stop the running job', 'cancel_job'],
+    ['Cancel the pending request', 'cancel_job'],
+    ['Rename this page', 'page.update'],
+    ['Rename my page', 'page.update'],
+    ['Retitle the selected page', 'page.update'],
+    ['Change the title and URL of this page', 'page.update'],
+    ['Show the page titles', 'read_project']
+  ])('ranks the requested action first for “%s”', (query, id) => {
+    expect(top(query, 1)).toEqual([id]);
+  });
   it('has something to discover in every advertised area', () => {
     for (const area of AREAS) expect(discovery.search('', { area }), area).not.toHaveLength(0);
     expect(discovery.search('documentation', { area: 'help' })[0]?.id).toBe('search_help');

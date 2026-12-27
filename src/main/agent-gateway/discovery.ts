@@ -176,6 +176,7 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   [/\b(?:opening|banner) (?:photo|image|button)\b/g, ' hero $& '],
   [/\b(?:main|primary) color\b/g, ' brand palette '],
   [/\bcall (?:the |this )?page\b|\bpage (?:itself )?should be titled\b/g, ' rename page '],
+  [/\b(?:rename|retitle) (?:(?:the|a|this|current|selected|home) ){0,2}page\b/g, ' rename page '],
   [/\brestore point\b/g, ' checkpoint '],
   [/\bhand[- ]?(?:off|over)\b/g, ' handoff '],
   // "Give me the source of a component" is a read. "Give a developer
@@ -185,7 +186,7 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   [/\bgive (?:an? |the |our |my )?(?:client|colleague|developer|designer|team)\b(?=.{0,40}\b(?:source|project|editable)\b)/g, ' handoff '],
   [/^how (?:do|can|would) (?:i|we)\b/g, ' documentation '],
   [/\bgo live\b|\bput (?:it |the site )?live\b|\bput (?:it )?online\b/g, ' publish '],
-  [/\b(?:alt|alternative) text\b/g, ' image alt wording '],
+  [/\b(?:alt|alternative) text\b/g, ' alt alternative wording '],
   [/\b(?:last|previously) (?:published|deployed)\b/g, ' publishing status '],
   [/\broll(?:ing)? back\b|\bgo back to\b/g, ' undo version '],
   [/\bhead code\b|\btracking code\b|\banalytics\b/g, ' site head code '],
@@ -217,6 +218,23 @@ function addIntentWords(surrounding: string[], intent: string) {
   ) {
     surrounding.push('style', 'element');
   }
+  // A page's address belongs to the page. Its canonical address and
+  // the title in a search result can be set separately.
+  if (
+    /\bpage\b/i.test(intent) &&
+    /\b(?:url|address|slug|path)\b/i.test(intent) &&
+    /\b(?:change|edit|rename|set|update|move)\b/i.test(intent) &&
+    !/\b(?:seo|canonical|preview|social|redirect|link|email|public|domain|site|website)\b/i.test(intent)
+  )
+    surrounding.push('route', 'settings');
+  if (
+    /^(?:list|show|get|give|read|enumerate|what|which)\b/i.test(intent) &&
+    /\b(?:page (?:names|titles|routes|urls)|(?:names?|titles?|urls?|routes?) of (?:each|every|all|the)(?: my| our| the)? pages?)\b/i.test(
+      intent
+    ) &&
+    !/\b(?:seo|browser|social|sharing|headings?)\b/i.test(intent)
+  )
+    surrounding.push('inventory', 'index');
   if (/\b(?:last|past|recent|since|today|yesterday)\b/i.test(intent) && /\b(?:changes?|changed|edits?|edited|updates?)\b/i.test(intent))
     surrounding.push('history', 'recent');
   if (
@@ -328,7 +346,7 @@ export class Discovery {
       !changing &&
       (/^(?:is|are|what|when|where|which|who|why|how (?:many|much))\b/.test(exact) ||
         ['read', 'view', 'measure', 'check', 'search'].includes(first) ||
-        (listing && literal.has('show')) ||
+        (listing && ['show', 'list', 'enumerate'].includes(first)) ||
         literal.has('screenshot'));
     const nouns = listing ? [...literal].filter((w) => w.endsWith('s')).flatMap(folded) : [];
     const scored = wanted.map((i) => {
