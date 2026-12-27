@@ -11,7 +11,7 @@ import type { EditOperation } from '@shared/ops';
 import { applyOperations } from '@pipeline/apply';
 import { createStarterState } from '@catalogue/starters';
 import type { InstanceNode, ProjectState } from '@shared/types';
-import { closeRigs, findNode, rig, type Rig } from './helpers/agent-gateway';
+import { closeRigs, findNode, hostingAnswers, rig, type Rig } from './helpers/agent-gateway';
 
 afterEach(closeRigs);
 
@@ -567,7 +567,7 @@ it('never repeats a keyed publish when the host cannot tell whether it landed', 
     let sent = 0;
     const r = await rig({
       answers: {
-        'project:hostingBinding': () => ({ ok: true, binding: { id: 'b1', provider: 'netlify', siteName: 'coast', mode: 'static' } }),
+        ...hostingAnswers(),
         'project:hostingPublish': () => {
           sent++;
           if (lost) throw new Error('Connection lost');
@@ -632,7 +632,7 @@ it('calls off a publish with the call, for as long as the host allows', async ()
   let end!: (v: unknown) => void;
   const r = await rig({
     answers: {
-      'project:hostingBinding': () => ({ ok: true, binding: { id: 'b1', provider: 'netlify', siteName: 'coast', mode: 'static' } }),
+      ...hostingAnswers(),
       'project:hostingPublish': (q: { id: string }) => ((sent = q), new Promise((d) => (end = d))),
       'project:hostingCancel': (id: string) => (canceled.push(id), end({ ok: false, message: 'Canceled' }))
     }

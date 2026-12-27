@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { startersFor } from '@catalogue/starter-options';
 import type { IpcArgs, IpcChannel, IpcResult } from '@shared/ipc-contract';
 import { editSourceOf } from '@shared/image-edit';
+import type { HostingTarget } from '@shared/hosting';
 import { isSharedBranch } from '@shared/git-publish';
 import type { ProjectState } from '@shared/types';
 import { normalizeNoteText } from '@shared/live/note-text';
@@ -179,6 +180,35 @@ const atHost = async <T>(
   } finally {
     c.signal.removeEventListener('abort', stop);
   }
+};
+
+/** The name in the approval prompt comes from the host. A provider can
+ * reuse identifiers across accounts and target kinds, and can have more
+ * than one connection. Bind the choice to the connection that listed it. */
+async function listedTarget(c: RequestContext<'project:hostingListSites'>, target: HostingTarget) {
+  const result = await c.request('project:hostingListSites', target.provider, target.connectionId);
+  if (!result.ok) return result;
+  const account = result.accounts.find((a) => a.id === target.accountId);
+  const site = result.sites.find((s) => s.id === target.siteId && s.accountId === target.accountId && s.kind === target.kind);
+  if (!site || !account || (target.connectionId && target.connectionId !== result.connectionId))
+    return {
+      ok: false as const,
+      message: 'The host does not list this site in the selected account and connection. Run list_hosting_sites again.'
+    };
+  return {
+    ok: true as const,
+    name: site.name,
+    accountName: account.name,
+    connectionId: result.connectionId,
+    detail: [site.url, `Site ID: ${site.id}`, `Account: ${account.name} (${account.id})`].filter(Boolean).join('\n')
+  };
+}
+
+const conflictChoice = {
+  remove: ['Remove the component from', 'This removes the component and every placement of it on the site.'],
+  convert: ['Convert the design in', 'This turns the edited design into a code component. It will be edited as code from now on.'],
+  keep: ['Keep the external changes to', 'The version saved outside Studio takes the place of the one in Studio.'],
+  restore: ['Restore Studio’s version of', 'Studio’s copy replaces the changes made outside the app.']
 };
 
 export const REQUESTS: RequestEntry[] = [
@@ -471,7 +501,7 @@ export const REQUESTS: RequestEntry[] = [
     related: ['compare_conflict'],
     schema: z.object({ path: z.string(), choice: z.enum(['keep', 'remove', 'restore', 'convert']) }).strict(),
     run: async (c, i) =>
-      (await confirmed(c.answers, `Settle ${i.path} with "${i.choice}"?`, 'Go ahead', 'The other copy of the file is replaced.')) ??
+      (await confirmed(c.answers, `${conflictChoice[i.choice][0]} ${i.path}?`, 'Go ahead', conflictChoice[i.choice][1])) ??
       (await c.request('project:resolveConflict', i.path, i.choice, { opening: c.opening }))
   }),
   request({
@@ -1319,7 +1349,7 @@ export const REQUESTS: RequestEntry[] = [
       'Set the site at a host this project publishes to, from what list_hosting_sites gave. The user is asked first. Nothing is published.',
     effect: 'act',
     area: 'publish',
-    channels: ['project:hostingSetBinding'],
+    channels: ['project:hostingSetBinding', 'project:hostingListSites'],
     schema: z
       .object({
         provider,
@@ -1331,13 +1361,22 @@ export const REQUESTS: RequestEntry[] = [
         connectionId: z.string().optional()
       })
       .strict(),
-    run: async (c, i) =>
-      (await confirmed(
+    run: async (c, i) => {
+      if (i.provider === 'web-server') return { ok: false, message: 'Choose the web server in Studio’s deployment settings.' };
+      const site = await listedTarget(c, i);
+      if (!site.ok) return site;
+      if (site.name !== i.siteName)
+        return { ok: false, message: 'The name differs from the host’s. Run list_hosting_sites again before choosing the target.' };
+      const target = { ...i, siteName: site.name, accountName: site.accountName, connectionId: site.connectionId };
+      const no = await confirmed(
         c.answers,
-        `Publish this project to ${i.siteName} at ${i.provider} from now on?`,
+        `Publish this project to ${site.name} at ${i.provider} from now on?`,
         'Use this site',
-        `The next publish replaces what that site shows. The host knows it as ${i.siteId}, in the account ${i.accountId}.`
-      )) ?? (await c.request('project:hostingSetBinding', i as never))
+        'The next publish replaces what that site shows.\n\n' + site.detail,
+        JSON.stringify(target)
+      );
+      return no ?? c.request('project:hostingSetBinding', target);
+    }
   }),
   request({
     id: 'publish_website',
@@ -1346,7 +1385,7 @@ export const REQUESTS: RequestEntry[] = [
       'Put the site online at its publishing target. The user is asked first, and only the revision that was checked is published. This is public and Undo doesn’t take it back.',
     effect: 'act',
     area: 'publish',
-    channels: ['project:hostingPublish', 'project:hostingBinding'],
+    channels: ['project:hostingPublish', 'project:hostingBinding', 'project:hostingListSites'],
     keywords: 'deploy launch go live online netlify vercel cloudflare public',
     related: ['check_launch', 'publishing_status', 'roll_back_publish'],
     schema: z
@@ -1368,12 +1407,25 @@ export const REQUESTS: RequestEntry[] = [
             'This project has no publishing target for that kind of site yet. Use choose_publishing_target, or the user chooses one in Site settings, Deployment.'
         };
       const target = found.binding;
+      // Private web servers are configured in Studio and have no provider listing.
+      if (target.provider === 'web-server' && !target.server)
+        return { ok: false, message: 'Check the web server in Studio’s deployment settings.' };
+      const site =
+        target.provider === 'web-server' && target.server
+          ? {
+              ok: true as const,
+              name: target.server.host,
+              detail: [target.server.publicUrl, target.server.folder, target.siteId].join('\n')
+            }
+          : await listedTarget(c, target);
+      if (!site.ok) return site;
+      if (i.checked !== c.revision()) return stale;
       const pages = Object.values(c.state().pages).filter((p) => !p.draft).length;
       const declined = await confirmed(
         c.answers,
-        `Publish the website to ${target.siteName} at ${target.provider}, as it is at revision ${i.checked}?`,
+        `Publish the website to ${site.name} at ${target.provider}?`,
         'Publish',
-        `It goes online for everyone: ${pages} published pages replace what the site shows now.`,
+        `Visitors will see the current version of the site. The ${pages} published pages replace what the site shows now.\n\n${site.detail}`,
         JSON.stringify(target)
       );
       if (declined) return declined;

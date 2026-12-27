@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import type { InstanceNode, ProjectState } from '@shared/types';
-import { closeRigs, findNode, rig, type Rig } from './helpers/agent-gateway';
+import { closeRigs, findNode, hostingAnswers, rig, type Rig } from './helpers/agent-gateway';
 
 afterEach(closeRigs);
 
@@ -884,13 +884,11 @@ describe('changes made on the project itself', () => {
 });
 
 describe('acting beyond an edit', () => {
-  const binding = { ok: true, binding: { id: 'b1', provider: 'netlify', siteName: 'coast-site', mode: 'static' } };
-
   it('publishes only what was checked, once the user has said so', async () => {
     const published: unknown[] = [];
     const r = await rig({
       answers: {
-        'project:hostingBinding': () => binding,
+        ...hostingAnswers('coast-site'),
         'project:hostingPublish': (q: unknown) => (published.push(q), { ok: true, url: 'https://coast.example' })
       }
     });
@@ -1132,7 +1130,7 @@ describe('discovering and checking what can actually run', () => {
 
   it('refuses an obsolete publish before asking, or if an edit lands while the author answers', async () => {
     const r = await rig({
-      answers: { 'project:hostingBinding': () => ({ ok: true, binding: { id: 'b1', provider: 'netlify', siteName: 'coast' } }) }
+      answers: { ...hostingAnswers() }
     });
     const publish = () => r.call('studio_act', { operation: 'publish_website', input: { mode: 'static', checked: 0 } });
     r.author.answer = async () => {

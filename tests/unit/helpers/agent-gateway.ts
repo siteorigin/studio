@@ -166,3 +166,25 @@ export function findNode(
   const page = state.pages[pageId] as unknown as { nodes: Record<string, { id: string; kind: string } & Record<string, unknown>> };
   return Object.values(page.nodes).find(match);
 }
+
+/** The gateway consults the host, even if the stored binding names the site already. */
+export function hostingAnswers(name = 'coast') {
+  const connectionId = 'hc_' + 'a'.repeat(24);
+  const site = { id: 'coast', name, kind: 'site', accountId: 'team', url: 'https://coast.example' };
+  return {
+    'project:hostingBinding': () => ({
+      ok: true,
+      binding: {
+        id: 'b1',
+        provider: 'netlify',
+        siteId: site.id,
+        siteName: name,
+        mode: 'static',
+        kind: site.kind,
+        accountId: site.accountId,
+        connectionId
+      }
+    }),
+    'project:hostingListSites': () => ({ ok: true, connectionId, accounts: [{ id: site.accountId, name: 'Team' }], sites: [site] })
+  };
+}

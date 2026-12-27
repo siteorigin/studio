@@ -256,10 +256,13 @@ describe('calls', () => {
     const r = await rigged({ 'project:saveVersion': () => new Promise((d) => (free = d)) });
     const { server } = serving(r, userData);
     const seen: AbortSignal[] = [];
+    const inApp: ReturnType<Gateway['call']>[] = [];
     const call = Gateway.prototype.call;
     vi.spyOn(Gateway.prototype, 'call').mockImplementation(function (this: Gateway, name, args, signal) {
       seen.push(signal);
-      return call.call(this, name, args, signal);
+      const running = call.call(this, name, args, signal);
+      inApp.push(running);
+      return running;
     });
     ends.push(() => vi.restoreAllMocks());
     await server.allow(true);
@@ -281,8 +284,46 @@ describe('calls', () => {
     expect((await cutOff).body.status).toBe('unknown');
     free({ ok: true });
     await first;
-    await new Promise((d) => setTimeout(d, 50));
+    // Losing the transport settles the client while the save is still held.
+    // Wait for the actual gateway calls to finish, including queued edits.
+    const replies = await Promise.all(inApp);
+    expect(replies.slice(-2).map((x) => x.body)).toEqual([
+      expect.objectContaining({ status: 'refused', changed: false }),
+      expect.objectContaining({ status: 'refused', changed: false })
+    ]);
+    await vi.waitFor(() => expect(seen.every((s) => s.aborted)).toBe(true));
     expect(r.session.state.pages[page.id].title).toBe(page.title);
+    expect(r.session.revision).toBe(revision);
+  });
+
+  it('withdraws a background question with access, before a late choice can act', async () => {
+    const dir = folder();
+    const remove = vi.fn(() => ({ ok: true }));
+    const r = await rigged({ 'project:deleteVersion': remove });
+    const saved = await r.session.saveVersion('Before launch');
+    let respond!: (choice: string) => void;
+    let question!: AbortSignal;
+    r.author.answer = (_q, signal) => {
+      question = signal;
+      return new Promise((resolve) => (respond = resolve));
+    };
+    const { server } = serving(r, dir);
+    await server.allow(true);
+    const a = await agent();
+    const { projectId } = (await a.call('studio_context')).body;
+    const pending = await a.call('studio_act', { projectId, operation: 'delete_version', input: { id: saved.id } });
+    expect(pending.body).toMatchObject({ status: 'running', waitingFor: 'the user', job: expect.any(String) });
+    expect(question.aborted).toBe(false);
+    expect(remove).not.toHaveBeenCalled();
+    await server.allow(false);
+    // A detached job has no pending call on the socket any more.
+    const withdrawn = question.aborted;
+    respond('Delete');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(withdrawn).toBe(true);
+    expect(remove).not.toHaveBeenCalled();
+    expect(r.session.versionsInfo().list.map((v) => v.id)).toContain(saved.id);
+    expect(server.connections()).toEqual([]);
   });
 
   it('says a call cut off by the app closing may have been made', async () => {
