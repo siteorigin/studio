@@ -62,6 +62,30 @@ beforeAll(async () => {
        </picture>`
     )
   );
+  put(
+    'waiting-photo/index.html',
+    page(
+      'Open collection',
+      'a{display:block;width:40px}a:focus-visible{outline:3px solid #f00}img{display:block;clip-path:inset(0 10px 0 0)}',
+      `<div style="height:4600px"></div>
+       <a href="/client/"><img width="40" height="40" loading="lazy" src="/client/blue.png" alt="View ceramics"></a>
+       <script>
+         window.__siteoriginPreview = {mounted:true};
+         const img = document.images[0];
+         function reached() {
+           const y = img.getBoundingClientRect().top + 20;
+           if (y >= innerHeight || y < 0) return;
+           removeEventListener('scroll',reached);
+           // Opacity alone leaves the photo ready to raster. The server
+           // is still holding its bytes when the walk reaches this link.
+           const uncovered = document.elementFromPoint(20,y) === img;
+           document.body.style.background = uncovered || img.complete ? '#f00' : '#0f0';
+           window.releaseImage();
+         }
+         addEventListener('scroll',reached);
+       </script>`
+    )
+  );
   put('corrupt.png', Buffer.from('not a picture at all'));
   put('index.html', page('Home', '', tall(2600)));
   put('very-tall/index.html', page('Long page', '', tall(22000)));
@@ -587,6 +611,35 @@ describe.skipIf(!browserInstalled)('a review page pictured in Chromium', () => {
       const tall = await shoot('very-tall/', width, { frame: { ...frame, area: small } });
       expect(tall).toMatchObject({ ok: true, height: 22000, clip: small });
     }
+  });
+
+  it('keeps a lazy photo hidden through the first scroll and locates the link by its image name', async () => {
+    const frame = {
+      view: 'page' as const,
+      preferPageRaster: true,
+      withRest: true,
+      control: { name: 'View ceramics', state: 'focus-visible' as const }
+    };
+    let release!: () => void;
+    const reached = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const shot = await shoot('waiting-photo/', 390, { frame, mounts: true }, async (ctx) => {
+      await ctx.exposeFunction('releaseImage', release);
+      await ctx.route('**/client/blue.png', async (route) => {
+        await reached;
+        await route.continue();
+      });
+    });
+    if (!shot.ok || !shot.atRest) throw new Error(shot.ok ? 'Missing resting picture' : shot.detail);
+    expect(shot.control).toMatchObject({ role: 'link', area: { x: 0, y: 4600, width: 40, height: 40 } });
+    for (const frame of [shot, shot.atRest]) {
+      expect(await pixel(frame.png, 20, 4620)).toEqual([0, 0, 255]);
+      // The photo has its own 10px clip. Preserve it on both pictures.
+      expect(await pixel(frame.png, 35, 4620)).toEqual([0, 255, 0]);
+    }
+    expect(await pixel(shot.png, 41, 4620)).toEqual([255, 0, 0]);
+    expect(await pixel(shot.atRest.png, 41, 4620)).toEqual([0, 255, 0]);
   });
 
   it('defers the first paint of a comparison until the isolated page is ready, then restores its own opacity', async () => {

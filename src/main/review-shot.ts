@@ -87,7 +87,7 @@ const STILL_CSS =
 // When a preview paints a scaled photo during mount, Chromium can reuse
 // tiles sampled at different sizes. A focus ring then seems to change an
 // unrelated photo. Lay out both isolated snapshots before painting either
-// of them. Keep the document, the accessibility tree and the viewport intact.
+// of them. Keep layout and the viewport intact, including for lazy photos.
 const HOLD_PAINT = ':root { opacity: 0 !important; }';
 // Hold the actual node. Querying for a marker could remove a style
 // supplied by the page and leave the entire comparison transparent.
@@ -96,10 +96,17 @@ const DEFER_PAINT = `if (window === window.top) {
   document.addEventListener('DOMContentLoaded', () => {
     const style = document.createElement('style');
     ${PAINT_STYLE} = style;
-    style.textContent = ${JSON.stringify(HOLD_PAINT)};
+    style.textContent = ${JSON.stringify(HOLD_PAINT + ' img { visibility: hidden !important; }')};
     document.head.append(style);
   }, {once: true});
 }`;
+
+const REVEAL = `(async () => {
+  ${PAINT_STYLE}?.remove();
+  delete ${PAINT_STYLE};
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  return true;
+})()`;
 
 // A change of pseudo-class can repaint only some of the tiles behind
 // an open menu. Repaint the whole isolated document for each sample,
@@ -121,7 +128,7 @@ const REPAINT = `(async () => {
  * image is decoded as it is drawn (#5825): Chromium may draw a frame without an image it decodes on the side (a lazy
  * one is marked so) until its decode lands. Each picture is one frame of the whole page or the requested crop.
  */
-const SETTLE = (fontMs: number, deferred: boolean, first: boolean) => `(async () => {
+const SETTLE = (fontMs: number, first: boolean) => `(async () => {
   const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
   if (${first}) {
     const style = document.createElement('style');
@@ -132,20 +139,6 @@ const SETTLE = (fontMs: number, deferred: boolean, first: boolean) => `(async ()
   // for the image and its picture sources. Chromium can then swap a
   // correctly sized photo for a full-width source during the capture.
   for (const img of document.images) img.decoding = 'sync';
-  if (${deferred}) {
-    // Prime the chosen sources. CHECK below still verifies the final
-    // images and fonts, including any that change as we scroll.
-    await Promise.race([
-      Promise.allSettled([document.fonts.ready, ...Array.from(document.images, i => i.loading !== 'lazy' || i.complete ? i.decode() : null)]),
-      new Promise(r => setTimeout(r, ${fontMs}))
-    ]);
-    await frame();
-    await frame();
-    ${PAINT_STYLE}?.remove();
-    delete ${PAINT_STYLE};
-    await frame();
-    await frame();
-  }
   // On subsequent control states, reflow before checking for any
   // newly visible lazy pictures. Avoid an unnecessary second scroll.
   if (!${first}) { await frame(); await frame(); }
@@ -661,6 +654,20 @@ export async function shootReviewPage(
       const why = await evaluate<string | null>(MOUNTED);
       if (why !== null) throw new Stop('failed', `The page could not be shown: ${why}`);
     }
+    const layout = async (first: boolean) => {
+      await evaluate<boolean>(SETTLE(opts.fontMs ?? FONT_MS, first));
+      await until(() => pending.size === 0 && Date.now() - lastActivity >= QUIET_MS);
+      assetsOk();
+    };
+    if (deferred) {
+      // Painting before all the bytes arrive can make Chromium use a
+      // different decoder for the same photo on two visits. Opacity alone
+      // still lets the compositor rasterise it. Keep images hidden through
+      // the lazy-loading walk, then restore their accessible names before
+      // looking for a disclosure or a control named by its image.
+      await layout(true);
+      await evaluate<boolean>(REVEAL);
+    }
     const disclosure = outline?.openDisclosure ?? opts.frame?.openDisclosure;
     if (disclosure) {
       if (!opts.mounts) throw new Stop('failed', 'Disclosures can only be opened on an isolated preview.');
@@ -672,9 +679,7 @@ export async function shootReviewPage(
     const frame = opts.frame;
     const paired = styled && frame?.withRest && frame.view !== 'wireframe';
     const settle = async (first: boolean) => {
-      await evaluate<boolean>(SETTLE(opts.fontMs ?? FONT_MS, first && deferred, first));
-      await until(() => pending.size === 0 && Date.now() - lastActivity >= QUIET_MS);
-      assetsOk();
+      if (!first || !deferred || disclosure || styled) await layout(first && !deferred);
       await shown();
       if (paired) await evaluate<boolean>(REPAINT);
       assetsOk();
