@@ -3,9 +3,11 @@
  */
 import { perf } from '../perf';
 import type { InspectLayoutOptions } from '@shared/api';
+import type { ProjectState } from '@shared/types';
+import type { PaletteScheme } from '@shared/color-scheme';
 import type { ComponentPreviewStep, ComponentPreviewMeasure, ComponentPreviewResult } from '@shared/component-preview';
 import type { PreviewControlResult, PreviewControlSettings, PreviewControlRequest } from '@shared/preview-control';
-import { STEP_MS } from '../component-inspection-batch';
+import { INSPECT_COMPONENT_BUDGET_MS, STEP_MS } from '../component-inspection-batch';
 import { measureWhenPublished } from '../layout-inspection';
 import { win } from './state';
 import { controller } from './services';
@@ -133,6 +135,16 @@ export function inspectLayout(
   return answer;
 }
 
+/** Studio and connected agents use the same measurements and time budget. */
+export function inspectComponent(steps: ComponentPreviewStep[], signal?: AbortSignal, scheme?: PaletteScheme, draft?: ProjectState) {
+  return previewComponents(
+    steps,
+    { readability: true, gaps: true, budgetMs: INSPECT_COMPONENT_BUDGET_MS, ...(scheme ? { scheme } : {}) },
+    signal,
+    draft
+  );
+}
+
 /**
  * Show components in isolated preview frames, step by step (see ComponentPreviewStep), each frame in a hidden window of
  * the main process's own (componentInspector, #4297), and give back what each frame reported. `measure` adds checks and
@@ -143,7 +155,8 @@ export function inspectLayout(
 export function previewComponents(
   steps: ComponentPreviewStep[],
   measure?: ComponentPreviewMeasure,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  draft?: ProjectState
 ): Promise<ComponentPreviewResult[]> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return resolve([]);
@@ -198,14 +211,17 @@ export function previewComponents(
         const asked = measure && typeof measure === 'object' ? measure : undefined;
         // One palette for the whole batch, set on its frames before they load (#2001).
         const scheme = inspectionScheme(asked?.scheme);
-        componentInspector.run({ steps, ...(asked || scheme ? { measure: { ...asked, scheme } } : {}) }, stop.signal, current).then(
-          (results) => {
-            if (settle()) resolve(results);
-          },
-          (e: unknown) => {
-            if (settle()) reject(e instanceof Error ? e : new Error(String(e)));
-          }
-        );
+        const prepare = draft ? (spec: ComponentPreviewStep['spec']) => controller.prepareComponentPreview(spec, draft) : undefined;
+        componentInspector
+          .run({ steps, ...(asked || scheme ? { measure: { ...asked, scheme } } : {}) }, stop.signal, current, prepare)
+          .then(
+            (results) => {
+              if (settle()) resolve(results);
+            },
+            (e: unknown) => {
+              if (settle()) reject(e instanceof Error ? e : new Error(String(e)));
+            }
+          );
       },
       () => {
         if (settle()) resolve([]);

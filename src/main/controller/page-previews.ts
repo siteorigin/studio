@@ -100,10 +100,10 @@ export class PagePreviews {
   /** Live previews of conversation branches' designs (#5172), by handle, for the preview server running now. */
   private branchPreviews = new Map<string, BranchPreview>();
   /**
-   * Branch previews' files being written or removed now, each until done: stopping the preview waits for them, so none
+   * Isolated files being written or removed now, each until done. Stopping the preview waits for them, so none
    * writes into a folder it removed, nor is left behind. A preparation not writing yet writes nothing once let go of.
    */
-  branchWrites = new Set<Promise<void>>();
+  readonly previewWrites = new Set<Promise<void>>();
 
   /** Remove the files of every component preview prepared for the preview server running now. */
   async dropComponentPreviews() {
@@ -132,18 +132,15 @@ export class PagePreviews {
     while (p.busy.size) await Promise.allSettled([...p.busy]);
   }
 
-  /**
-   * Mark branch preview `p`'s files as being written or removed until the function returned is called: letting go of
-   * `p`, and stopping the preview, wait for it.
-   */
-  private branchBusy(p: BranchPreview): () => void {
+  /** A branch also waits for its own files to be released when its handle is closed. */
+  private beginPreviewWrite(p?: BranchPreview): () => void {
     let done!: () => void;
     const busy = new Promise<void>((r) => (done = r));
-    p.busy.add(busy);
-    this.branchWrites.add(busy);
+    p?.busy.add(busy);
+    this.previewWrites.add(busy);
     return () => {
-      p.busy.delete(busy);
-      this.branchWrites.delete(busy);
+      p?.busy.delete(busy);
+      this.previewWrites.delete(busy);
       done();
     };
   }
@@ -156,7 +153,7 @@ export class PagePreviews {
     const shown = p.shown;
     p.shown = null;
     if (!shown) return;
-    const done = this.branchBusy(p);
+    const done = this.beginPreviewWrite(p);
     try {
       await removeComponentPreview(shown.root, shown.key).catch(() => undefined);
       p.session.unpinDesign(shown.pin, p.sweep);
@@ -171,19 +168,20 @@ export class PagePreviews {
    * releaseComponentPreview once it is no longer shown.
    */
   async prepareComponentPreview(
-    request: unknown
+    request: unknown,
+    at?: ProjectState
   ): Promise<{ ok: true; key: string; path: string; definitionId: string } | { ok: false; message: string }> {
-    if (!perf.on) return this.preparedComponentPreview(request);
+    if (!perf.on) return this.preparedComponentPreview(request, at);
     // The whole preparation, as the editor waits for it (scripts/perf: the studioEdit scenario).
     const end = perf.span('componentPreview.prepare');
-    const r = await this.preparedComponentPreview(request);
+    const r = await this.preparedComponentPreview(request, at);
     end({ ok: r.ok });
     return r;
   }
 
   /**
    * A component preview's files written for the preview server running now. `at`: a revision of the project other
-   * than the one open now (a picture of how a component looked before an AI turn, #3466), whose own stylesheets and
+   * than the one open now (a component before an AI turn, #3466, or a proposed change), whose own stylesheets and
    * theme fonts the preview then carries, so the files the project has now change nothing of it.
    */
   async preparedComponentPreview(
@@ -192,10 +190,15 @@ export class PagePreviews {
   ): Promise<{ ok: true; key: string; path: string; definitionId: string } | { ok: false; message: string }> {
     const session = this.context.session;
     const dev = this.context.dev;
-    if (!session || !dev || dev.status.state !== 'ready') return { ok: false, message: 'The preview is not running.' };
-    // A project another app took over is previewed from a copy once its preview restarts: nothing is written into its
-    // folder meanwhile.
-    if (!this.peers.previewStage.stage && session.readOnly) return { ok: false, message: 'The preview is not running.' };
+    const stopped = { ok: false, message: 'The preview is not running.' } as const;
+    const stage = this.peers.previewStage.stage;
+    if (!session || !dev || dev.status.state !== 'ready' || (!stage && session.readOnly)) return stopped;
+    const root = stage ?? session.dir;
+    const current = () =>
+      this.context.session === session &&
+      this.context.dev === dev &&
+      dev.status.state === 'ready' &&
+      this.peers.previewStage.stage === stage;
     const spec = previewSpec(request);
     if (!spec) return { ok: false, message: 'That is not a component preview request.' };
     // What one preview costs the main process to make, and what it is made of (scripts/perf: the thumbs scenario).
@@ -213,30 +216,30 @@ export class PagePreviews {
       perf.count('componentPreview.bytes', bytes);
     }
     if ('error' in made) return { ok: false, message: made.error };
-    const root = this.peers.previewStage.stage ?? session.dir;
-    // The lock is read again before writing into the project: a takeover the heartbeat has not seen yet gets nothing.
-    if (!this.peers.previewStage.stage && !(await session.stillOwner())) return { ok: false, message: 'The preview is not running.' };
-    let written: { key: string; path: string };
-    const endWrite = perf.span('componentPreview.write');
+    // The server may have stopped or the project may have moved while fonts
+    // were loading or the project lock was checked. Pin both before writing.
+    if (!stage && (!current() || !(await session.stillOwner()))) return stopped;
+    if (!current()) return stopped;
+    const done = this.beginPreviewWrite();
     try {
-      written = await writeComponentPreview(root, made.files);
-    } catch (e) {
-      endWrite();
-      return { ok: false, message: `The component preview could not be prepared: ${(e as Error).message}` };
+      let written: { key: string; path: string };
+      const endWrite = perf.span('componentPreview.write');
+      try {
+        written = await writeComponentPreview(root, made.files);
+      } catch (e) {
+        return { ok: false, message: `The component preview could not be prepared: ${(e as Error).message}` };
+      } finally {
+        endWrite();
+      }
+      if (!current()) {
+        await removeComponentPreview(root, written.key).catch(() => undefined);
+        return stopped;
+      }
+      this.componentPreviews.set(written.key, root);
+      return { ok: true, ...written, definitionId: made.definitionId };
+    } finally {
+      done();
     }
-    endWrite();
-    // The preview server it was made for stopped (or started stopping) meanwhile: its files go with it.
-    if (
-      this.context.dev !== dev ||
-      dev.status.state !== 'ready' ||
-      this.context.session !== session ||
-      (this.peers.previewStage.stage ?? session.dir) !== root
-    ) {
-      await removeComponentPreview(root, written.key).catch(() => undefined);
-      return { ok: false, message: 'The preview is not running.' };
-    }
-    this.componentPreviews.set(written.key, root);
-    return { ok: true, ...written, definitionId: made.definitionId };
   }
 
   /**
@@ -347,9 +350,7 @@ export class PagePreviews {
     // Looked at again with nothing awaited before the write starts: from here, stopping the preview waits for the write,
     // and for its files to go again if they are no longer wanted.
     if (!stillShown() || (this.peers.previewStage.stage ?? session.dir) !== root) return notRunning;
-    let done!: () => void;
-    const busy = new Promise<void>((r) => (done = r));
-    this.branchWrites.add(busy);
+    const done = this.beginPreviewWrite();
     try {
       let written: { key: string; path: string };
       try {
@@ -366,7 +367,6 @@ export class PagePreviews {
       this.componentPreviews.set(written.key, root);
       return { ok: true, ...written };
     } finally {
-      this.branchWrites.delete(busy);
       done();
     }
   }
@@ -435,9 +435,7 @@ export class PagePreviews {
     // writes, and for their files to go again if they are no longer wanted.
     if (!running()) return stopped;
     if (!unmoved()) return stale;
-    let done!: () => void;
-    const busy = new Promise<void>((r) => (done = r));
-    this.branchWrites.add(busy);
+    const done = this.beginPreviewWrite();
     const written: Array<{ key: string; path: string }> = [];
     let kept = false;
     try {
@@ -451,7 +449,6 @@ export class PagePreviews {
       return notThis(`The page could not be prepared: ${(e as Error).message}`);
     } finally {
       if (!kept) for (const w of written) await removeComponentPreview(root, w.key).catch(() => undefined);
-      this.branchWrites.delete(busy);
       done();
     }
   }
@@ -467,7 +464,12 @@ export class PagePreviews {
     const root = this.componentPreviews.get(key);
     if (!root) return;
     this.componentPreviews.delete(key);
-    await removeComponentPreview(root, key).catch(() => undefined);
+    const done = this.beginPreviewWrite();
+    try {
+      await removeComponentPreview(root, key).catch(() => undefined);
+    } finally {
+      done();
+    }
   }
 
   /**
@@ -577,7 +579,7 @@ export class PagePreviews {
       // Looked at again with nothing awaited before the write starts: from here, letting go of the handle (or stopping
       // the preview) waits for the write, and for its files to go again if it is no longer wanted.
       if (!stillShown() || root() !== at) return stopped();
-      const done = this.branchBusy(p);
+      const done = this.beginPreviewWrite(p);
       try {
         let written: { key: string; path: string };
         try {

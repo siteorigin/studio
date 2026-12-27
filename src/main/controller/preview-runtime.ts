@@ -486,7 +486,7 @@ export class PreviewRuntime {
     // So is one prepared meanwhile. A branch preview's write under way finds its handle gone and removes what it wrote:
     // waited for, so nothing it writes lands after the project's lock goes, nor brings back a private copy removed below.
     await this.peers.pagePreviews.dropBranchPreviews();
-    while (this.peers.pagePreviews.branchWrites.size) await Promise.allSettled([...this.peers.pagePreviews.branchWrites]);
+    while (this.peers.pagePreviews.previewWrites.size) await Promise.allSettled([...this.peers.pagePreviews.previewWrites]);
     if (!stage) return;
     await this.peers.previewStage.stageSync;
     await removePreviewStage(stage).catch(() => undefined);

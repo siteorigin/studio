@@ -10,6 +10,7 @@ import type { IpcArgs, IpcChannel, IpcResult } from '@shared/ipc-contract';
 import type { PreviewControlResult, PreviewControlSettings } from '@shared/preview-control';
 import type { RuntimeState } from '@shared/api/project';
 import type { ComponentPackage } from '@shared/component-package';
+import type { ComponentPreviewStep, ComponentPreviewResult } from '@shared/component-preview';
 import type { ProjectState, AssetRecord } from '@shared/types';
 import type { PaletteScheme } from '@shared/color-scheme';
 import type { ModelCopyResult } from '../project/media-client';
@@ -42,6 +43,13 @@ export interface Studio {
   releasePage(key: string): Promise<unknown>;
   previewUrl(): string | null;
   inspectPage(request: LayoutRequest, signal: AbortSignal, target: InspectTarget): Promise<unknown>;
+  /** Measure an isolated component, using the proposal's definitions and styles when supplied. */
+  inspectComponent(
+    steps: ComponentPreviewStep[],
+    signal: AbortSignal,
+    scheme?: PaletteScheme,
+    draft?: ProjectState
+  ): Promise<ComponentPreviewResult[]>;
   imageCopy(dir: string, record: AssetRecord, signal: AbortSignal): Promise<ModelCopyResult>;
   previewScheme(): PaletteScheme | undefined;
   shoot(url: string, width: number, signal: AbortSignal, scheme?: PaletteScheme, frame?: ShotOptions['frame']): Promise<ReviewShot>;

@@ -462,6 +462,39 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
   assert.equal((await library()).length, 0);
   assert.deepEqual(await snapshot(), before);
 
+  step('measure a proposed component design in isolation, repair its phone width and discard both versions');
+  const operation = 'inspect_component';
+  const input = { definitionId };
+  const revision = (await ok('studio_context')).body.revision;
+  const measure = async (proposal) => (await ok('studio_read', { operation, input, proposal })).body;
+  const width = (value) => ({
+    operation: 'node.setStyle',
+    input: { owner: { kind: 'component', id: definitionId }, nodeId: rootNodeId, scope: 'phone', property: 'width', value }
+  });
+  const preview = (await ok('studio_edit', { projectId, revision, mode: 'preview', changes: [width('790px')] })).body;
+  const savedReport = await measure();
+  const firstReport = await measure(preview.proposal);
+  const overflow = (r) => (r.findings ?? []).filter((f) => f.kind === 'horizontal-overflow' || f.kind === 'element-overflow');
+  assert.deepEqual(overflow(savedReport), []);
+  assert.equal(firstReport.proposalVersion, 1);
+  assert.equal(firstReport.saved, false);
+  assert.ok(
+    overflow(firstReport).some((f) => f.in.some((s) => s.endsWith(': phone'))),
+    JSON.stringify(firstReport)
+  );
+  const fixed = (await ok('studio_edit', { proposal: preview.proposal, proposalVersion: 1, changes: [width('fill')] })).body;
+  const secondReport = await measure(preview.proposal);
+  assert.equal(secondReport.proposalVersion, 2);
+  for (const checked of [savedReport, firstReport, secondReport]) {
+    assert.equal(checked.definitionId, definitionId);
+    assert.ok(checked.cases.length > 0);
+    assert.ok(!checked.incomplete, JSON.stringify(checked));
+  }
+  assert.deepEqual(overflow(secondReport), []);
+  await ok('studio_finish', { proposal: preview.proposal, proposalVersion: fixed.proposalVersion, action: 'discard' });
+  assert.equal((await ok('studio_context')).body.revision, revision);
+  assert.deepEqual(await snapshot(), before);
+
   step('preview a new Svelte section on the page and undo its creation and placement together');
   await developerMode(true);
   const chosen = 'code.weekend-hours-s1h8r';
@@ -488,6 +521,10 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
   ).body;
   const { proposal, proposalVersion } = proposed;
   assert.equal(proposed.saved, false);
+  const alone = (await ok('studio_read', { operation, input: { definitionId: chosen }, proposal })).body;
+  assert.equal(alone.definitionId, chosen);
+  assert.ok(alone.cases.length > 0 && !alone.incomplete, JSON.stringify(alone));
+  assert.equal((await call('studio_read', { operation, input: { definitionId: chosen } })).isError, true);
   const inspectHours = async (proposal) => {
     const { body } = await ok('studio_read', {
       proposal,

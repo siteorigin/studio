@@ -1392,9 +1392,10 @@ export class Controller {
   }
 
   prepareComponentPreview(
-    request: unknown
+    request: unknown,
+    at?: ProjectState
   ): Promise<{ ok: true; key: string; path: string; definitionId: string } | { ok: false; message: string }> {
-    return this.pagePreviews.prepareComponentPreview(request);
+    return this.pagePreviews.prepareComponentPreview(request, at);
   }
 
   componentThumb(definitionId: unknown, opening: unknown, have?: unknown, variants?: unknown): Promise<ComponentThumb> {

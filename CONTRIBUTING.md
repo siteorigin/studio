@@ -241,6 +241,20 @@ To revise the proposal, give `studio_edit` the `proposal` and `proposalVersion` 
 
 In Developer mode, `read_generated_css` reads the stylesheet the generator produces for the saved project or a proposal. Choose `sheet` from `tokens`, `theme`, `components`, `site`, `global` or `route`. For a route, also pass `pageId`. A page, article or archive can have no separate rules. In that case check the shared sheets. Use `find` for a literal selector or value. Pass `nextOffset` as `offset` and keep the returned `hash` to continue searching or reading the same file.
 
+### Check a component before placing it
+
+Pass a proposal ID to `studio_read` with `inspect_component` and the component ID from the edit. This also works for components that have no placements.
+
+```json
+{
+  "operation": "inspect_component",
+  "proposal": "<proposal>",
+  "input": { "definitionId": "<definitionId>" }
+}
+```
+
+The check renders the proposed design at 390 and 1280 pixels with sample content and variant choices. A finding's `at.nodeId` identifies a node inside the design. For an existing placement, use its `owner` and `nodeId` together in place of `definitionId` to include its content. Follow `next.offset` if present, keeping the same proposal version. Report incomplete checks. After extending a proposal, check the new version from the beginning. Use `inspect_layout` to see how the component fits with its neighbors on a page.
+
 ### Preview a custom component in place
 
 With Developer mode on, describe `component.createCode` and `node.insert`. In a single `studio_edit` preview, give the component a fresh `definitionId` such as `code.print-schedule-x3j9p`, then use it in each placement. Start with `code.`, use a lowercase slug and end with a hyphen and five lowercase letters or digits. If you omit the ID, use the assigned ID from the result in a later edit.

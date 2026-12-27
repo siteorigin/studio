@@ -71,6 +71,7 @@ export async function rig(opts: { answers?: Answering; patience?: number; askFor
     previewUrl: () => 'http://preview',
     previewScheme: () => undefined,
     inspectPage: async () => ({ issues: [] }),
+    inspectComponent: async () => [],
     outline: async () => ({ ok: false, reason: 'failed', detail: 'The test page has no outline.' }),
     copiesMade: async () => undefined,
     imageCopy: async () => ({ ok: false, unreadable: false }),

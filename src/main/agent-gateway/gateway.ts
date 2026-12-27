@@ -533,7 +533,7 @@ export class Gateway {
     const { session, opening } = this.open(ctx);
     const args = e.schema.safeParse(input);
     if (!args.success) return refused(`The input doesn’t fit ${e.id}: ${issues(args.error)}`);
-    if (proposal && (operation === 'audit_performance' || operation === 'inspect_component'))
+    if (proposal && operation === 'audit_performance')
       return refused(`${operation} measures the saved project. Use studio_look or inspect_layout to check the proposal on its page.`);
     const p = proposal ? this.proposal(proposal) : new Proposal(session, opening, session.state, session.revision, this.macros);
     const source = () => {

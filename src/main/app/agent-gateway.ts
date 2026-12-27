@@ -18,7 +18,7 @@ import { compileCacheFor, compileWorkers, liveRunHost, webPageParser } from './a
 import { inspectionScheme, layoutInspector, reviewShooter, websiteInspector } from './inspection';
 import { handle } from './ipc/handle';
 import { automated, here } from './launch';
-import { controlPreview } from './preview-requests';
+import { controlPreview, inspectComponent } from './preview-requests';
 import { controller } from './services';
 import { aiFeaturesOn, quitAccepted, quitState, win } from './state';
 import { teacherRecipient } from './recording';
@@ -70,6 +70,7 @@ const studio: Studio = {
   preparePage: (state, pageId, opening) => controller.prepareDraftPage(state, pageId, opening),
   releasePage: (key) => controller.releaseComponentPreview(key).catch(() => undefined),
   previewUrl: () => controller.previewServerUrl(),
+  inspectComponent,
   inspectPage: (request, signal, target) =>
     layoutInspector.inspect({ ...request, scheme: request.scheme ?? inspectionScheme(undefined) }, signal, undefined, target),
   imageCopy: modelCopyOfLibraryImage,

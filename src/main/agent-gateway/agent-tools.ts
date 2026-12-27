@@ -123,7 +123,15 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
       'overflow clipping text contrast readability tap target width responsive gap bounds bounding box position computed CSS resolved font size line height browser grid tracks',
     related: ['compare_layout', 'studio_look', 'validate_project']
   },
-  inspect_component: { title: 'Stress-test a component', effect: 'read', area: 'check', keywords: 'long empty content variants' },
+  inspect_component: {
+    title: 'Stress-test a component',
+    effect: 'read',
+    area: 'check',
+    keywords: 'long empty content variants unplaced proposal',
+    summary:
+      'Check a component on phones and desktop with different content and variants. Pass proposal to test unsaved designs, even before placing them.',
+    related: ['read_component', 'inspect_layout']
+  },
   validate_project: {
     title: 'Check the project',
     effect: 'read',

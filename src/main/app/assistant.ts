@@ -23,7 +23,6 @@ import { codeIntelClient } from '../code-intel/process';
 import { variationRunHost } from '../variation-host';
 import { DraftSession } from '../project/isolated-draft';
 import { stateToDocs } from '../project/documents';
-import { INSPECT_COMPONENT_BUDGET_MS } from '../component-inspection-batch';
 import { createResponsiveChecks } from '../responsive-check';
 import { previewedEntry } from '@shared/inspect-target';
 import type { Diagnostic } from '@pipeline/validate';
@@ -34,7 +33,7 @@ import { siteOriginHelp } from './online-help';
 import { readOnlyReason } from './read-only';
 import { learning, teacherRecipient } from './recording';
 import { motionChecker, layoutInspector, websiteInspector, componentInspector } from './inspection';
-import { inspectLayout, RUN_PROJECT_GONE, controlPreview, previewComponents } from './preview-requests';
+import { inspectComponent, inspectLayout, RUN_PROJECT_GONE, controlPreview } from './preview-requests';
 import {
   disclosedTries,
   imageDescriber,
@@ -154,14 +153,7 @@ export function liveRunHost(session: NonNullable<typeof controller.session>): Ru
     reviewEditions: () => controller.reviewEditions(),
     captureReviewEdition: (runId, request, signal) => controller.captureReviewEdition(request, { runId, signal }),
     notes: { list: () => controller.notesForAi(), make: (draft) => controller.noteForAi(draft) },
-    inspectComponent: (steps, signal, scheme) =>
-      live()
-        ? previewComponents(
-            steps,
-            { readability: true, gaps: true, budgetMs: INSPECT_COMPONENT_BUDGET_MS, ...(scheme ? { scheme } : {}) },
-            signal
-          )
-        : Promise.resolve([]),
+    inspectComponent: (steps, signal, scheme) => (live() ? inspectComponent(steps, signal, scheme) : Promise.resolve([])),
     checkMotion: async (at, signal) => {
       if (!win || win.isDestroyed()) return { status: 'unchecked', why: 'The editor is closed.' };
       if (!live()) return { status: 'unchecked', why: RUN_PROJECT_GONE };

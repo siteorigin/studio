@@ -207,7 +207,7 @@ export class Proposal {
 const READS = 'agent-read';
 
 /** The parts of a host that are the same wherever the change is made. */
-function sharedHost(ctx: CallContext, session: ProjectSession) {
+function sharedHost(ctx: CallContext, session: ProjectSession, draft?: ProjectState) {
   const { studio, signal, answers } = ctx;
   const run = studio.runHost(session);
   const web = newWebRoom(200_000);
@@ -222,13 +222,14 @@ function sharedHost(ctx: CallContext, session: ProjectSession) {
   };
   const room = () => web.left(++turn);
   const library = run.library?.() ?? null;
-  const inspectLayout: typeof run.inspectLayout = async (...args) => {
-    const ready = await readyPreview(ctx);
-    if ('error' in ready) return ready;
+  const previewProblem = (ready: Awaited<ReturnType<typeof readyPreview>>) => {
     signal.throwIfAborted();
-    if (studio.opening() !== ctx.opening || studio.previewUrl() !== ready.url)
-      return { error: 'The preview changed. Read studio_context again.' };
-    return run.inspectLayout(...args);
+    if ('error' in ready) return ready.error;
+    if (studio.opening() !== ctx.opening || studio.previewUrl() !== ready.url) return 'The preview changed. Read studio_context again.';
+  };
+  const inspectLayout: typeof run.inspectLayout = async (...args) => {
+    const error = previewProblem(await readyPreview(ctx));
+    return error ? { error } : run.inspectLayout(...args);
   };
   return {
     run,
@@ -248,7 +249,11 @@ function sharedHost(ctx: CallContext, session: ProjectSession) {
       ...(run.fileDiagnostics ? { fileDiagnostics: () => run.fileDiagnostics!() } : {}),
       ...(run.keptSampleContacts ? { keptSampleContacts: () => run.keptSampleContacts!() } : {}),
       performance: () => run.performance?.() ?? null,
-      ...(run.inspectComponent ? { inspectComponent: (steps, scheme) => run.inspectComponent!(steps, signal, scheme) } : {}),
+      inspectComponent: async (steps, scheme) => {
+        const error = previewProblem(await readyPreview(ctx));
+        if (error) throw new Error(error);
+        return studio.inspectComponent(steps, signal, scheme, draft);
+      },
       ...(library
         ? {
             savedComponents: async () => (await library.list(session.state)).filter((c) => ctx.code || !c.code)
@@ -269,7 +274,10 @@ function sharedHost(ctx: CallContext, session: ProjectSession) {
 /** The host `step` of a change to `p` runs against: the copy alone, whatever it does. */
 export function proposalHost(ctx: CallContext, p: Proposal, step?: Step): ToolHost {
   const { studio, signal, answers } = ctx;
-  const { run, host, inspectLayout } = sharedHost(ctx, p.session);
+  // Saved reads use an empty proposal. Keep a proposed design's own
+  // definitions, stylesheets and fonts even if the author has moved on.
+  const draft = p.changed || p.operations.length ? p.state : undefined;
+  const { run, host, inspectLayout } = sharedHost(ctx, p.session, draft);
   return {
     ...host,
     macros: p.macros,
