@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { measurePage } from '@agent/inspection-tools';
 import type { InspectLayoutOptions } from '@shared/api';
+import { encodeItemId } from '@shared/model';
 import { hasDarkPalette } from '@shared/color-scheme';
 import { previewPage, type PreviewPage } from '@shared/inspect-target';
 import { scopeForWidth } from '@shared/responsive-scopes';
@@ -87,6 +88,14 @@ export function originalPage(state: ProjectState, target: PreviewPage) {
     : undefined;
 }
 
+function disclosureFor(a: Look, element?: CaptureTarget) {
+  if (a.openDisclosure !== true) return a.openDisclosure;
+  if (!element || !a.target?.itemId) throw new Error('Opening an item needs a resolved list target.');
+  const { ctx, node, items } = 'members' in element ? element.members[0] : element;
+  const part = a.target.partId;
+  return { item: { ctx, node, items, partItem: encodeItemId(a.target.itemId), ...(part && { part }) } };
+}
+
 export async function renderViews(ctx: CallContext, p: Proposal, target: PreviewPage, a: Look, element?: CaptureTarget) {
   const pageId = target.id;
   // Pin the preference for both snapshots and every width, even if the author switches palettes during the call.
@@ -104,7 +113,7 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
       target: desc,
       // Compare one thing at a time. To compare a link inside an open
       // menu, keep that same menu open in the resting picture.
-      openDisclosure: rest && !a.control ? undefined : a.openDisclosure,
+      openDisclosure: rest && !a.control ? undefined : disclosureFor(a, desc),
       control: rest ? undefined : a.control,
       withRest: mode === 'pair',
       view: kind,

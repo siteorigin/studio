@@ -11,10 +11,9 @@ const proposalVersion = z.number().int().positive().describe('Version you review
 const proposal = z.string().min(1).optional().describe('An open proposal ID.');
 const controlName = z.string().trim().min(1).max(180);
 const occurrence = z.number().int().positive();
-export const OPEN_DISCLOSURE = z
-  .union([controlName, z.strictObject({ name: controlName, occurrence })])
-  .optional()
-  .describe('Native disclosure. Unique name or name and occurrence from inspect_outline at rest at this width. Skips measurements.');
+const disclosureName = z.strictObject({ name: controlName, occurrence });
+const howToOpen = 'Native disclosure by name or name and occurrence from inspect_outline at rest at this width. Skips measurements.';
+export const OPEN_DISCLOSURE = z.union([controlName, disclosureName]).optional().describe(howToOpen);
 
 export const CONTROL_STYLE = z
   .strictObject({
@@ -82,7 +81,10 @@ export const SURFACE = {
         scheme: z.enum(['light', 'dark']).optional().describe('Defaults to preview palette.'),
         widths: z.array(z.number().int().min(240).max(2560)).min(1).max(4).optional().describe('CSS pixels. Defaults to 1280 and 390.'),
         proposal,
-        openDisclosure: OPEN_DISCLOSURE,
+        openDisclosure: z
+          .union([controlName, disclosureName, z.literal(true)])
+          .optional()
+          .describe(howToOpen + ' Use true for target.itemId.'),
         control: CONTROL_STYLE,
         compare: z
           .union([z.boolean(), z.enum(['summary', 'changes'])])
@@ -193,6 +195,8 @@ export function lookProblem(a: z.infer<typeof SURFACE.studio_look.schema>) {
   if (a.compare && !a.proposal && !a.baseline)
     return 'Give a proposal to compare it with its starting revision. For a control or disclosure use baseline rest.';
   if (a.compare === 'changes' && a.view && a.view !== 'page') return 'For close-ups of changes use the page view.';
+  if (a.openDisclosure === true && !a.target?.itemId)
+    return 'To open by identity, give target with an itemId. Otherwise use the disclosure name from inspect_outline.';
   if (a.openDisclosure && a.measure)
     return 'For an open disclosure omit measure. Use inspect_outline with openDisclosure for names and boxes.';
   if (a.control && a.measure) return 'For a control style omit measure. Use inspect_outline with control for names and boxes.';

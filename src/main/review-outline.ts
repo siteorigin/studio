@@ -1,7 +1,7 @@
 /** Chromium's reading order and accessible names on the page used for visual review. No form values or child documents. */
 import { z } from 'zod';
 import { isFocusValue } from '@shared/focus';
-import { box, captureArea, descriptor, type ControlPreview, type DisclosurePreview } from './capture-area';
+import { box, captureArea, descriptor, type ControlPreview, type DisclosurePreview, type ItemDisclosure } from './capture-area';
 import { forceControlStyle } from './review-control';
 import { tabOrder } from './review-tab';
 import type { CdpPage } from './review-shot';
@@ -232,9 +232,36 @@ function namedDisclosure(nodes: AXNode[], target: DisclosurePreview) {
   return matches[0];
 }
 
+/** The question's nearest marked part must belong to this exact placement and row. */
+async function inItem(page: CdpPage, id: number, item: ItemDisclosure['item']) {
+  const result = address.safeParse(await onNode(page, id, 'address'));
+  const desc = result.success && result.data.desc;
+  return (
+    desc &&
+    desc.ctx === item.ctx &&
+    desc.node === item.node &&
+    desc.items === item.items &&
+    desc.partItem === item.partItem &&
+    (!item.part || desc.part === item.part)
+  );
+}
+
+async function disclosureInItem(page: CdpPage, nodes: AXNode[], { item }: ItemDisclosure) {
+  const summaries = nodes.filter((node) => node.role?.value === disclosure);
+  if (summaries.length > 200) throw new Error('Too many disclosures to check by item. Use the name and occurrence from inspect_outline.');
+  const matches = await Promise.all(
+    summaries.map(async (n) => (n.backendDOMNodeId && (await inItem(page, n.backendDOMNodeId, item)) ? n : undefined))
+  );
+  const found = matches.filter((n) => n !== undefined);
+  if (found.length !== 1) throw new Error('Expected one native disclosure on the item at this width. Check inspect_outline.');
+  return found[0];
+}
+
 /** Only set the open property of a native details element. A matching link, button or form is never activated. */
-export async function openDisclosure(page: CdpPage, target: DisclosurePreview) {
-  const { backendDOMNodeId } = namedDisclosure(await readingOrder(page), target);
+export async function openDisclosure(page: CdpPage, target: DisclosurePreview | ItemDisclosure) {
+  const nodes = await readingOrder(page);
+  const byItem = typeof target === 'object' && 'item' in target;
+  const { backendDOMNodeId } = byItem ? await disclosureInItem(page, nodes, target) : namedDisclosure(nodes, target);
   if (!backendDOMNodeId) throw new Error('The disclosure is no longer available.');
   if ((await onNode(page, backendDOMNodeId, 'open')) !== true) throw new Error('This is not a native disclosure.');
   // Opening it can reveal another summary with the same name, or even
@@ -249,6 +276,7 @@ export async function openDisclosure(page: CdpPage, target: DisclosurePreview) {
     async verify() {
       const node = (await readingOrder(page)).find((n) => n.backendDOMNodeId === backendDOMNodeId);
       if (node?.role?.value !== disclosure) throw new Error('The disclosure changed while the preview was loading.');
+      if (byItem && !(await inItem(page, backendDOMNodeId, target.item))) throw new Error('The disclosure changed item during capture.');
       if (!node.properties?.some((p) => p.name === 'expanded' && p.value.value === true))
         throw new Error('The disclosure closed while the preview was loading.');
     }

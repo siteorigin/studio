@@ -51,10 +51,13 @@ export interface ControlPreview {
 
 export type DisclosurePreview = string | { name: string; occurrence: number };
 
+/** A validated placement on a particular page. The same question can move or be renamed. */
+export type ItemDisclosure = { item: InspectionDesc & { partItem: string } };
+
 export interface CaptureRequest {
   view: 'page' | 'annotated' | 'wireframe';
   target?: CaptureTarget;
-  openDisclosure?: DisclosurePreview;
+  openDisclosure?: DisclosurePreview | ItemDisclosure;
   control?: ControlPreview;
   padding?: number;
   area?: Box | 'control' | 'disclosure';
@@ -99,7 +102,7 @@ export function needsPageRaster(r: Partial<CaptureRequest>, width: number, heigh
 }
 
 export function captureArea(
-  r: Partial<Omit<CaptureRequest, 'target'>> & { target?: unknown },
+  r: Partial<Pick<CaptureRequest, 'area' | 'view' | 'from' | 'height' | 'padding'>> & { target?: unknown },
   width: number,
   height: number,
   raw: unknown,

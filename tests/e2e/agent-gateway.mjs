@@ -127,6 +127,25 @@ async function reviewRepeatedQuestions(projectId, pageId) {
     assert.ok(view.compared.changedPixels > 0 && view.compared.changedPixels < compared.changedPixels);
     assert.equal(close.images.length, 2);
     close.images.forEach((image, i) => save('answer-' + occurrence + '-' + i + '.jpg', image));
+    const { nodeId, itemId } = controls[occurrence - 1].container;
+    assert.ok(nodeId && itemId);
+    const target = { owner, nodeId, itemId };
+    const row = await ok('studio_look', { pageId, proposal, widths: [390], target, padding: 12, openDisclosure: true });
+    assert.equal(row.body.openDisclosure, true);
+    assert.deepEqual(row.body.views[0].picture.disclosure, disclosure);
+    assert.deepEqual(row.body.views[0].picture.bounds, bounds);
+    assert.equal(row.images[0].data, close.images[0].data);
+    const answer = await ok('studio_look', {
+      pageId,
+      proposal,
+      widths: [390],
+      target: { ...target, field: 'answer' },
+      openDisclosure: true
+    });
+    assert.deepEqual(answer.body.views[0].picture.disclosure, disclosure);
+    const text = answer.body.views[0].picture.bounds;
+    assert.ok(text.y > disclosure.y && text.y + text.height <= disclosure.y + disclosure.height);
+    save('answer-text-' + occurrence + '.jpg', answer.images[0]);
   }
   assert.deepEqual(
     (await questions()).map((item) => item.expanded),

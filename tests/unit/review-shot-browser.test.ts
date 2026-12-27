@@ -263,6 +263,30 @@ beforeAll(async () => {
     )
   );
   put('bridge.js', bridge);
+  for (const order of ['start', 'moved', 'duplicate', 'rebound']) {
+    const red = '<details class="so-oi-first" data-so-part="row"><summary>Times</summary><div style="background:red"></div></details>';
+    const blue =
+      '<details class="so-oi-last" data-so-part="row"><summary>' +
+      (order === 'moved' ? 'Hours' : 'Times') +
+      '</summary><div style="background:blue"></div></details>';
+    const panel = (id: string, rows: string) =>
+      '<section data-so-node="' +
+      id +
+      '" data-so-ctx="page:p" data-so-code data-so-part-items=\'{"so-oi-first":["row","red"],"so-oi-last":["row","b,1%"]}\'>' +
+      rows +
+      '</section>';
+    put(
+      'ordered-' + order + '/index.html',
+      page(
+        'Course dates',
+        'summary{height:40px}div{height:40px}',
+        panel('another', blue) +
+          panel('calendar', order === 'moved' ? blue + red : order === 'duplicate' ? blue + red + blue : red + blue) +
+          (order === 'rebound' ? '<script>document.addEventListener("toggle",e=>e.target.className="so-oi-first",true)</script>' : '') +
+          '<script>window.__siteoriginPreview={key:"preview",mounted:true}</script><script type="module" src="../bridge.js"></script>'
+      )
+    );
+  }
   put(
     'open-panel/index.html',
     page(
@@ -516,6 +540,29 @@ describe.skipIf(!browserInstalled)('a review page pictured in Chromium', () => {
       blocks: expect.arrayContaining([expect.objectContaining({ kind: 'group', box: { x: 35, y: 3000, width: 320, height: 41 } })])
     });
     expect(shot.geometry).not.toMatchObject({ blocks: expect.arrayContaining([expect.objectContaining({ kind: 'control' })]) });
+  });
+
+  it('follows one local FAQ item through a rename and reorder without opening another section', async () => {
+    const item = { ctx: 'page:p', node: 'calendar', items: '', partItem: 'b%2C1%25' };
+    const frame = { view: 'page' as const, openDisclosure: { item } };
+    for (const [order, y] of [
+      ['start', 80],
+      ['moved', 40]
+    ] as const) {
+      const shot = await shoot('ordered-' + order + '/', 390, { mounts: true, frame });
+      if (!shot.ok) throw new Error(shot.detail);
+      expect(shot.disclosure).toEqual({ x: 0, y, width: 390, height: 80 });
+      expect(await pixel(shot.png, 200, y + 60)).toEqual([0, 0, 255]);
+    }
+    for (const mismatch of [{ node: 'missing' }, { part: 'price' }, { partItem: 'missing' }, { ctx: 'page:other' }, { items: 'outer' }]) {
+      const openDisclosure = { item: { ...item, ...mismatch } };
+      const shot = await shoot('ordered-start/', 390, { mounts: true, frame: { ...frame, openDisclosure } });
+      expect(shot).toMatchObject({ ok: false, detail: expect.stringMatching(/item/) });
+    }
+    for (const order of ['duplicate', 'rebound']) {
+      const failed = await shoot('ordered-' + order + '/', 390, { mounts: true, frame });
+      expect(failed).toMatchObject({ ok: false, detail: expect.stringMatching(/item/) });
+    }
   });
 
   it('rejects a replacement with the same name and expanded state during capture', async () => {

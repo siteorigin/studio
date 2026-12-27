@@ -526,6 +526,67 @@ it('opens the requested occurrence only on the current side of a rest comparison
   expect(shoot.mock.calls.map((args) => args[4]?.openDisclosure)).toEqual([openDisclosure, undefined]);
 });
 
+it('opens by the item addressed in the same edit target on both sides of a proposal', async () => {
+  const {
+    r,
+    look,
+    target: { owner }
+  } = await camera();
+  const nodeId = 'n_times';
+  const edit = await r.call('studio_edit', {
+    changes: [
+      {
+        operation: 'node.insert',
+        input: {
+          owner,
+          componentId: 'faq.list',
+          newNodeId: nodeId,
+          props: {
+            items: [
+              { question: 'Times', answer: 'Mornings' },
+              { question: 'Times', answer: 'Evenings' }
+            ]
+          }
+        }
+      }
+    ]
+  });
+  expect(edit.body.status).toBe('applied');
+  const node = r.session.state.pages[owner.id].nodes[nodeId];
+  if (node.kind !== 'instance') throw new Error('Expected an FAQ placement');
+  const itemId = (node.props.items as Array<{ id: string }>)[1].id;
+  const target = { owner, nodeId, itemId };
+  const proposal = await r.call('studio_edit', {
+    mode: 'preview',
+    changes: [
+      { operation: 'edit_list', input: { target, prop: 'items', action: 'update', fields: { question: 'When is the evening class?' } } }
+    ]
+  });
+  expect(proposal.body.status).toBe('proposed');
+  const shoot = vi.spyOn(r.studio, 'shoot').mockImplementation(async (_url, width) => ({
+    ok: true,
+    height: 300,
+    copy: null,
+    geometry: { matches: [{ x: 4, y: 5, width: 100, height: 90 }], blocks: [] },
+    png: await sharp({ create: { width, height: 300, channels: 3, background: 'green' } })
+      .png()
+      .toBuffer()
+  }));
+  for (const input of [target, { ...target, field: 'answer' }, { ...target, partId: 'item' }]) {
+    const result = await look({ proposal: proposal.body.proposal, compare: true, target: input, openDisclosure: true });
+    expect(result.isError).toBeFalsy();
+    expect(result.body.openDisclosure).toBe(true);
+    expect(shoot).toHaveBeenCalledTimes(2);
+    for (const request of shoot.mock.calls)
+      expect(request[4]?.openDisclosure).toEqual({
+        item: { ctx: 'page:' + owner.id, node: nodeId, items: '', partItem: itemId, ...('partId' in input ? { part: 'item' } : {}) }
+      });
+    shoot.mockClear();
+  }
+  expect((await look({ target: { ...target, itemId: 'missing' }, openDisclosure: true })).isError).toBe(true);
+  expect(shoot).not.toHaveBeenCalled();
+});
+
 it('compares an expanded question and answer with the same page coordinates at rest', async () => {
   const { r, look } = await camera();
   const openDisclosure = { name: 'Dates', occurrence: 2 };
@@ -562,6 +623,9 @@ it('refuses conflicting, invalid and stale crops before opening a mounted previe
   const area = { x: 0, y: 1, width: 4, height: 2 };
   for (const input of [
     { openDisclosure: ' ' },
+    { openDisclosure: true },
+    { openDisclosure: false, target },
+    { openDisclosure: true, target },
     { openDisclosure: { name: 'Prices' } },
     { openDisclosure: { name: ' ', occurrence: 1 } },
     { openDisclosure: { name: 'Prices', occurrence: 0 } },
