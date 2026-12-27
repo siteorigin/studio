@@ -788,14 +788,14 @@ describe('preparing guidance on the open project', () => {
       { tool: 'studio_edit', operation: 'revise_site_text', input: { notesVersion: '$notesVersion', items: '$corrections' } }
     ]
   };
-  async function feedback() {
+  async function feedback(tag: 'h1' | 'p' = 'p') {
     const state = createStarterState('business', 'Camps', false);
     const home = state.pages[state.site.homePageId];
     const other = Object.values(state.pages).find((p) => p.id !== home.id)!;
     const node = 'n_place';
     const title = 'Studio on the pier';
     for (const page of [home, other]) {
-      page.nodes[node] = { id: node, kind: 'text', tag: 'p', text: title };
+      page.nodes[node] = { id: node, kind: 'text', tag, text: title };
       page.rootIds.push(node);
     }
     const notes: LiveNote[] = [];
@@ -1072,6 +1072,28 @@ describe('preparing guidance on the open project', () => {
     const stale = await read(fresh.body.prepared);
     expect(stale.isError).toBe(true);
     expect(stale.body).not.toHaveProperty('revisions');
+  });
+
+  it('confirms the same warning and its location in the feedback review and the proposed wording', async () => {
+    const { r, a, ask, pin, title, home } = await feedback('h1');
+    const original = r.session.state;
+    pin('Change “' + title + '” to “Saturday classes”.');
+    const reviewFile = join(tmpdir(), 'heading-review.html');
+    const review = await ask({ feedback: 'open', reviewFile });
+    expect(review.body).toMatchObject({
+      status: 'review',
+      checked: { newProblems: [{ severity: 'warning', message: expect.stringContaining('Heading 1') }] },
+      preview: expect.any(Object)
+    });
+    const draft = await a.call('studio_edit', review.body.preview as Record<string, unknown>);
+    expect(draft.body).toMatchObject({
+      status: 'proposed',
+      confirmedRows: 1,
+      exportReview: { operation: 'export_proposal_review', input: { path: reviewFile, pages: [home.id] } }
+    });
+    expect(draft.body.checked).toEqual(review.body.checked);
+    expect(review.body.checked).toMatchObject({ newProblems: [{ owner: { kind: 'page', id: home.id }, nodeId: expect.any(String) }] });
+    expect(r.session.state).toBe(original);
   });
 
   it('prepares a client comparison locally, follows a narrower selection, and requires a separate file action', async () => {

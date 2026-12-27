@@ -1100,7 +1100,9 @@ export class Gateway {
         return refused('The project changed during the check. Read studio_context again.', { changed: false });
       const report = {
         ...(wording ? { revisions: wording.revisions } : {}),
-        ...impact.report(checking),
+        // Wording changes only touch existing fields. Keep those stable
+        // locations on both receipts so warnings can be compared exactly.
+        ...impact.report(checking && !revising),
         ...(rendered ? { rendered } : {})
       };
       // Confirm every row before retaining a proposal. If this is an extension,
