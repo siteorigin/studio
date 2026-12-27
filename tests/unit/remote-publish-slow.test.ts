@@ -571,6 +571,51 @@ function readmeAt(h: GitHost, ref: string) {
 }
 
 describe.skipIf(!HOST_AVAILABLE && !process.env.CI)('publishing to a Git repository from the editor (#2289)', { timeout: 60_000 }, () => {
+  it.each(['deleted', 'rolled back', 'created'])(
+    'does not send an agent publication after the reviewed branch is %s during preparation',
+    async (change) => {
+      const h = await host();
+      const { c } = await open(await project(), h.ca);
+      const ref = 'refs/heads/publication';
+      const connected = await c.gitRemoteConnect({ url: h.url, username: USER, token: TOKEN, branch: 'publication' });
+      if (!connected.ok || !connected.remote) throw new Error('Not connected');
+      const { bindingId } = connected.remote;
+      const push = (expectedTip: string | null) =>
+        c.gitRemotePublish({ opening: c.snapshot()!.workspaceKey, bindingId, checked: c.snapshot()!.revision, expectedTip });
+      const edit = async (title: string) =>
+        expect((await c.apply({ operations: [{ type: 'page.update', pageId: c.snapshot()!.state.site.homePageId, title }] })).ok).toBe(
+          true
+        );
+      const first = await push(null);
+      if (!first.ok) throw new Error(first.message);
+      await edit('Visit the studio');
+      const current = await push(first.commit);
+      if (!current.ok) throw new Error(current.message);
+      expect(current.commit).not.toBe(first.commit);
+      await edit('Visit the studio this Sunday');
+      if (change === 'created') h.git(['update-ref', '-d', ref, current.commit]);
+      const expected = change === 'created' ? null : current.commit;
+      const actual = change === 'deleted' ? null : first.commit;
+      const transport = c.remoteTransport;
+      let sending = false;
+      c.remoteTransport = {
+        ...transport,
+        push: async (root, request) => {
+          sending = true;
+          if (actual === null) h.git(['update-ref', '-d', ref, current.commit]);
+          else h.git(['update-ref', ref, actual]);
+          return transport.push(root, request);
+        }
+      };
+      const before = h.requests.length;
+      const result = await push(expected);
+      expect(sending).toBe(true);
+      expect(result).toMatchObject({ ok: false, code: 'conflict', actual });
+      expect(h.requests.slice(before).filter((r) => r.method === 'POST' && r.path.endsWith('/git-receive-pack'))).toHaveLength(0);
+      expect(h.git(['for-each-ref', '--format=%(objectname)', ref]).trim()).toBe(actual ?? '');
+    }
+  );
+
   it('holds an agent push to its checked snapshot, reviewed branch tip and own cancellation', async () => {
     const h = await host();
     const dir = await project();

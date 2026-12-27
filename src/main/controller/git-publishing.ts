@@ -14,7 +14,16 @@ import { runsOnNode } from '@shared/deploy-target';
 import { isCloudHostingProvider } from '@shared/hosting';
 import { ProjectSession } from '../project/session';
 import { remoteGitClient } from '../git/process';
-import { approveEndpoint, GitError, MIN_REMOTE_TOKEN, OID_RE, PUBLISH_BRANCH, type Oid } from '../git/protocol';
+import {
+  approveEndpoint,
+  GitError,
+  MIN_REMOTE_TOKEN,
+  OID_RE,
+  PUBLISH_BRANCH,
+  pushChecks,
+  type PushChecks,
+  type Oid
+} from '../git/protocol';
 import {
   opaqueOk,
   readRemoteState,
@@ -418,7 +427,7 @@ export class GitPublishing {
    */
   private async pushPublicationNow(
     s: ProjectSession | null,
-    opts: { commit?: Oid; signal?: AbortSignal; binding?: string; sending?: () => Promise<void>; over?: Oid }
+    opts: { commit?: Oid; signal?: AbortSignal; binding?: string; sending?: () => Promise<void> } & PushChecks
   ): Promise<PushPublicationResult> {
     const blocked = await this.remoteBlocked(s);
     if (blocked || !s) return blocked!;
@@ -479,7 +488,7 @@ export class GitPublishing {
         // Only for the binding's own address.
         credentials: async (url) => (url === binding.url ? credential : null),
         secrets: secrets.values,
-        ...(opts.over !== undefined ? { over: opts.over } : {}),
+        ...pushChecks(opts),
         ...(opts.signal ? { signal: opts.signal } : {})
       });
       const at = new Date().toISOString();
@@ -797,7 +806,8 @@ export class GitPublishing {
     const bindingId = r.bindingId;
     if (r.checked !== undefined && (typeof r.checked !== 'number' || !Number.isSafeInteger(r.checked) || r.checked < 0))
       return Promise.resolve({ ok: false, code: 'invalid', message: 'Check the project again before pushing.' });
-    if (r.expectedTip !== undefined && r.expectedTip !== null && (typeof r.expectedTip !== 'string' || !OID_RE.test(r.expectedTip)))
+    const { expectedTip } = r;
+    if (expectedTip !== undefined && expectedTip !== null && (typeof expectedTip !== 'string' || !OID_RE.test(expectedTip)))
       return Promise.resolve({ ok: false, code: 'invalid', message: 'Check the branch again before pushing.' });
     if (r.host !== undefined && !isCloudHostingProvider(r.host))
       return Promise.resolve({
@@ -869,7 +879,7 @@ export class GitPublishing {
         };
         const c = await this.remoteTransport.compare(s.dir, request);
         // Publishing over the host's own history (#3896) is only ever for the commit the author was shown.
-        if ((over !== undefined && c.tip !== over) || (r.expectedTip !== undefined && c.tip !== r.expectedTip))
+        if ((over !== undefined && c.tip !== over) || (expectedTip !== undefined && c.tip !== expectedTip))
           return { ok: false, code: 'conflict', message: HOST_MOVED, actual: c.tip };
         // A shared branch holding commits (#4623) is pushed to only at the author's word, given after it was checked: one
         // that gained them since is refused here, before anything is pulled, prepared or sent.
@@ -936,6 +946,7 @@ export class GitPublishing {
         signal: run.signal,
         binding: bindingId,
         sending,
+        ...(expectedTip !== undefined ? { expectedTip } : {}),
         ...(after?.adopted ? { over: after.commit } : {})
       });
       if (!pushed.ok) {

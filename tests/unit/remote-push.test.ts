@@ -1068,6 +1068,21 @@ describe('settling a push whose reply was lost (#1157)', () => {
     return { git, looks };
   };
 
+  it('keeps a reviewed branch tip separate from permission to publish over another history', async () => {
+    const { git } = lostPush(async () => null);
+    const seen: unknown[] = [];
+    git.push = async (_root, _target, _commit, _secrets, opts) => {
+      seen.push(opts);
+      return { previous: null, uploaded: true };
+    };
+    const service = httpsGitTransport(git);
+    for (const expectedTip of [null, OLD]) await service.push(root, request({ expectedTip }));
+    await service.push(root, request({ over: OLD, expectedTip: OLD }));
+    expect(seen).toEqual([{ expectedTip: null }, { expectedTip: OLD }, { expectedTip: OLD, over: OLD }]);
+    await expect(service.push(root, request({ expectedTip: 'main' }))).rejects.toMatchObject({ code: 'invalid' });
+    expect(seen).toHaveLength(3);
+  });
+
   it('takes the push as landed only when the host’s branch is at the pinned commit', async () => {
     const landed = lostPush(async () => PINNED);
     expect(await httpsGitTransport(landed.git, { lookupMs: 50 }).push(root, request())).toEqual({
