@@ -68,6 +68,36 @@ const save = (name, image) => {
   writeFileSync(join(SHOTS, name), Buffer.from(image.data, 'base64'));
 };
 
+async function firstPreview() {
+  step('follow the MCP guide on the Business starter and discard its phone preview');
+  const guide = readFileSync(new URL('../../docs/mcp.md', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  const examples = [...guide.matchAll(/^\*\*Arguments for `(\w+)`\*\*\n\n```json\n([\s\S]*?)\n```$/gm)];
+  const run = (index, values = {}) => {
+    const [, name, body] = examples[index];
+    return ok(name, { ...JSON.parse(body), ...values });
+  };
+  const state = async () => (await win.evaluate(() => window.builder.project.snapshot())).state;
+  const before = await state();
+  const { projectId, revision } = (await run(0)).body;
+  const section = (await run(1)).body;
+  assert.equal(section.status, 'matched');
+  assert.equal(section.definitionId, 'foundation.hero.split');
+  const draft = (await run(2, { projectId, revision })).body;
+  assert.equal(draft.status, 'proposed');
+  const { proposal, proposalVersion } = draft;
+  const picture = await run(3, { proposal });
+  assert.equal(picture.body.saved, false);
+  assert.equal(picture.body.proposalVersion, proposalVersion);
+  assert.equal(picture.body.views[0].width, 390);
+  assert.equal(picture.images.length, 1);
+  assert.equal(picture.images[0].mimeType, 'image/png');
+  assert.ok(picture.body.legend.some((entry) => entry.target.nodeId === section.target.nodeId));
+  save('first-preview.png', picture.images[0]);
+  assert.equal((await run(4, { proposal, proposalVersion })).body.status, 'discarded');
+  assert.equal((await run(0)).body.revision, revision);
+  assert.deepEqual(await state(), before);
+}
+
 async function exportDelivery(projectId) {
   step('cancel a website export from the SDK during staging, then build to the same path and hand off the editable source');
   const dest = join(WORK, 'site.zip');
@@ -1281,6 +1311,7 @@ try {
   const { projectId } = context;
   const home = context.pages.find((p) => p.route === '/');
 
+  await firstPreview();
   await reviewRepeatedQuestions(projectId, home.id);
 
   step('the simplest edit: one call, one Undo');
