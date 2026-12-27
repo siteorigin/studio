@@ -22,7 +22,15 @@ import {
   type ReviewCopy
 } from '@shared/review-edition';
 import { integrationRequest, posthogScript } from '@shared/integrations';
-import { captureArea, MAX_DIFF_PIXELS, MAX_SHOT_HEIGHT, needsPageRaster, type Box, type CaptureRequest } from './capture-area';
+import {
+  captureAnchor,
+  captureArea,
+  MAX_DIFF_PIXELS,
+  MAX_SHOT_HEIGHT,
+  needsPageRaster,
+  type Box,
+  type CaptureRequest
+} from './capture-area';
 import type { PaletteScheme } from '@shared/color-scheme';
 import { openDisclosure, readOutline, styleControl, type OutlineRequest, type PageOutline } from './review-outline';
 
@@ -46,6 +54,7 @@ interface CapturedFrame {
   geometry?: unknown;
   clip?: Box;
   control?: { role: string; area: Box };
+  disclosure?: Box;
 }
 export type ReviewShot = (CapturedFrame & { atRest?: CapturedFrame }) | ReviewFailure;
 export type ReviewOutline = { ok: true; outline: PageOutline } | ReviewFailure;
@@ -670,7 +679,7 @@ export async function shootReviewPage(
     }
     const disclosure = outline?.openDisclosure ?? opts.frame?.openDisclosure;
     if (disclosure && !opts.mounts) throw new Stop('failed', 'Disclosures can only be opened on an isolated preview.');
-    const verifyDisclosure = disclosure && (await race(openDisclosure(page, disclosure)));
+    const opened = disclosure ? await race(openDisclosure(page, disclosure)) : undefined;
     const requestedControl = outline?.control ?? opts.frame?.control;
     if (requestedControl && !opts.mounts) throw new Stop('failed', 'Control styles can only be shown on an isolated preview.');
     const styled = requestedControl && (await race(styleControl(page, requestedControl)));
@@ -693,19 +702,27 @@ export async function shootReviewPage(
     if (outline) {
       if (outline.order === 'tab' && !opts.mounts) throw new Stop('failed', 'Tab checks require an isolated preview.');
       const result = await race(readOutline(page, url, width, height, outline, opts.signal));
-      if (verifyDisclosure) await race(verifyDisclosure());
+      if (opened) await race(opened.verify());
       if (styled) await race(styled.verify());
       await shown();
       assetsOk();
       return { ok: true, outline: result };
     }
     const capture = async (height: number, enabled: boolean, anchor?: Box): Promise<CapturedFrame> => {
-      const geometry =
-        frame && opts.mounts && (frame.target || frame.view !== 'page')
-          ? await evaluate<unknown>(`window.__siteoriginPreview?.geometry?.(${JSON.stringify(frame)})`)
-          : undefined;
       const control = enabled && styled ? await race(styled.measure(width, height)) : undefined;
-      const crop = frame ? captureArea(frame, width, height, geometry, control?.area ?? anchor) : undefined;
+      const disclosure = opened ? await race(opened.measure(width, height)) : undefined;
+      const focus = enabled ? (frame?.restAnchor ?? captureAnchor(frame, { control, disclosure })) : anchor;
+      let geometry: unknown;
+      if (frame && opts.mounts && (frame.target || frame.view !== 'page')) {
+        // The bridge walks only the requested rectangle. Resolve named and
+        // auto-centred crops before it filters out blocks below the fold.
+        const { view, target, padding } = frame;
+        const region = target ? undefined : captureArea({ ...frame, view: 'page' }, width, height, undefined, focus);
+        if (typeof region === 'string') throw new Stop('failed', region);
+        const query = { view, target, padding, area: region?.bounds };
+        geometry = await evaluate<unknown>(`window.__siteoriginPreview?.geometry?.(${JSON.stringify(query)})`);
+      }
+      const crop = frame ? captureArea(frame, width, height, geometry, focus) : undefined;
       if (typeof crop === 'string') throw new Stop('failed', crop);
       const cropped = frame && !needsPageRaster(frame, width, height) ? crop?.bounds : undefined;
       const clip = cropped ?? { x: 0, y: 0, width, height };
@@ -724,7 +741,7 @@ export async function shootReviewPage(
         })
       )) as { data: string };
       const png = Buffer.from(shot.data, 'base64');
-      if (verifyDisclosure) await race(verifyDisclosure());
+      if (opened) await race(opened.verify());
       if (styled) await race(styled.verify(enabled));
       const size = pngSize(png);
       if (!size || size.width !== clip.width || size.height !== clip.height)
@@ -763,6 +780,7 @@ export async function shootReviewPage(
         height,
         copy,
         ...(control ? { control } : {}),
+        ...(disclosure ? { disclosure } : {}),
         ...(geometry !== undefined ? { geometry } : {}),
         ...(cropped ? { clip: cropped } : {})
       };
@@ -776,7 +794,7 @@ export async function shootReviewPage(
     const sample = async (enabled: boolean) => {
       capturing = false;
       await race(styled.set(enabled));
-      return capture(await settle(false), enabled, shownFrame.control?.area);
+      return capture(await settle(false), enabled, captureAnchor(frame, shownFrame));
     };
     const atRest = await sample(false);
     if (!isDeepStrictEqual(shownFrame, await sample(true)) || !isDeepStrictEqual(atRest, await sample(false))) {

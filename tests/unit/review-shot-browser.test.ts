@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import sharp from 'sharp';
 import { chromium, type Browser, type BrowserContext, type CDPSession } from 'playwright';
+import { bridge } from './bridge-script';
 import { reviewCdp } from './helpers/review-cdp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { StaticPreviews } from '../../src/main/static-preview';
@@ -254,6 +255,24 @@ beforeAll(async () => {
     )
   );
   put(
+    'far/index.html',
+    page(
+      'Hours',
+      'body{background:white;padding-top:17000px}details{margin:0 35px}summary{height:41px}a{display:block;height:42px;background:blue}a:hover{background:red}',
+      '<details><summary>Times</summary><a href="#open">Call</a></details><script>window.__siteoriginPreview={mounted:true}</script>'
+    )
+  );
+  put('bridge.js', bridge);
+  put(
+    'open-panel/index.html',
+    page(
+      'Course dates',
+      'body{padding-top:3000px}details{margin:0 35px}summary{height:41px}button{width:200px;height:42px}',
+      '<details data-so-node="dates" data-so-ctx="page:p"><summary>Dates</summary><button>Reserve a place</button></details>' +
+        '<script>window.__siteoriginPreview={key:"preview",mounted:true}</script><script type="module" src="../bridge.js"></script>'
+    )
+  );
+  put(
     'swapped/index.html',
     page(
       'Places',
@@ -453,6 +472,50 @@ describe.skipIf(!browserInstalled)('a review page pictured in Chromium', () => {
       const colour = occurrence === 1 ? [255, 0, 0] : occurrence === 2 ? [0, 0, 255] : [255, 255, 255];
       expect(await pixel(shot.png, 200, occurrence === 1 ? 50 : 90)).toEqual(colour);
     }
+  });
+
+  it('crops a native disclosure with its full answer even beyond the page capture limit', async () => {
+    const frame = { view: 'page' as const, area: 'disclosure' as const, openDisclosure: 'Times' };
+    const shot = await shoot('far/', 390, { mounts: true, frame });
+    if (!shot.ok) throw new Error(shot.detail);
+    expect(shot.disclosure).toEqual({ x: 35, y: 17000, width: 320, height: 83 });
+    expect(shot.clip).toEqual({ x: 23, y: 16988, width: 344, height: 95 });
+    expect(await pixel(shot.png, 50, 91)).toEqual([0, 0, 255]);
+    const styled = await shoot('far/', 390, {
+      mounts: true,
+      frame: { ...frame, control: { name: 'Call', state: 'hover' }, padding: 0, withRest: true }
+    });
+    if (!styled.ok) throw new Error(styled.detail);
+    expect(styled.clip).toEqual(shot.disclosure);
+    expect(styled.control?.area).toEqual({ x: 35, y: 17041, width: 320, height: 42 });
+    expect(styled.atRest?.clip).toEqual(shot.disclosure);
+    expect(await pixel(styled.png, 50, 61)).toEqual([255, 0, 0]);
+    expect(await pixel(styled.atRest!.png, 50, 61)).toEqual([0, 0, 255]);
+  });
+
+  it.each(['control', 'disclosure', undefined] as const)('draws the actual %s crop of an open panel below the fold', async (area) => {
+    const control = area === 'control' ? { name: 'Reserve a place', state: 'hover' as const } : undefined;
+    const frame = { view: 'wireframe' as const, area, openDisclosure: 'Dates', control };
+    const shot = await shoot('open-panel/', 390, { mounts: true, frame });
+    if (!shot.ok) throw new Error(shot.detail);
+    expect(shot.disclosure).toEqual({ x: 35, y: 3000, width: 320, height: 83 });
+    expect(shot.geometry).toMatchObject({
+      blocks: expect.arrayContaining([
+        expect.objectContaining({ kind: 'group', desc: expect.objectContaining({ node: 'dates' }) }),
+        expect.objectContaining({ kind: 'control', box: { x: 35, y: 3041, width: 200, height: 42 } })
+      ])
+    });
+  });
+
+  it('keeps the same panel in the resting wireframe when it lies below the first screen', async () => {
+    const frame = { view: 'wireframe' as const, restAnchor: { x: 35, y: 3000, width: 320, height: 83 } };
+    const shot = await shoot('open-panel/', 390, { mounts: true, frame });
+    if (!shot.ok) throw new Error(shot.detail);
+    expect(shot.disclosure).toBeUndefined();
+    expect(shot.geometry).toMatchObject({
+      blocks: expect.arrayContaining([expect.objectContaining({ kind: 'group', box: { x: 35, y: 3000, width: 320, height: 41 } })])
+    });
+    expect(shot.geometry).not.toMatchObject({ blocks: expect.arrayContaining([expect.objectContaining({ kind: 'control' })]) });
   });
 
   it('rejects a replacement with the same name and expanded state during capture', async () => {

@@ -526,6 +526,36 @@ it('opens the requested occurrence only on the current side of a rest comparison
   expect(shoot.mock.calls.map((args) => args[4]?.openDisclosure)).toEqual([openDisclosure, undefined]);
 });
 
+it('compares an expanded question and answer with the same page coordinates at rest', async () => {
+  const { r, look } = await camera();
+  const openDisclosure = { name: 'Dates', occurrence: 2 };
+  const box = { x: 25, y: 2051, width: 340, height: 121 };
+  const shoot = vi.spyOn(r.studio, 'shoot').mockImplementation(async (_url, width, _signal, _scheme, frame) => ({
+    ok: true,
+    copy: null,
+    height: 3600,
+    disclosure: frame?.openDisclosure ? box : undefined,
+    png: await sharp({ create: { width, height: 3600, channels: 3, background: frame?.openDisclosure ? 'red' : 'white' } })
+      .png()
+      .toBuffer()
+  }));
+  const paired = await look({ area: 'disclosure', openDisclosure, padding: 0, baseline: 'rest', compare: true });
+  expect(paired.isError).toBeFalsy();
+  expect(paired.images).toHaveLength(2);
+  expect(paired.body.views).toMatchObject([
+    {
+      picture: { bounds: box, disclosure: box, imageHeight: 121, imageWidth: 340 },
+      compared: { changedPixels: 340 * 121, changedArea: box, before: { bounds: box } }
+    }
+  ]);
+  expect(shoot.mock.calls[0][4]).toMatchObject({ area: 'disclosure', openDisclosure });
+  expect(shoot.mock.calls[1][4]).toMatchObject({ area: box, openDisclosure: undefined });
+  const automatic = await look({ openDisclosure });
+  expect(automatic.body.views).toMatchObject([{ picture: { from: 1212, to: 3012 } }]);
+  const band = await look({ openDisclosure, from: 0, height: 600 });
+  expect(band.body.views).toMatchObject([{ picture: { from: 0, to: 600 } }]);
+});
+
 it('refuses conflicting, invalid and stale crops before opening a mounted preview', async () => {
   const { r, look, target } = await camera();
   const mount = vi.spyOn(r.studio, 'preparePage');
@@ -549,6 +579,9 @@ it('refuses conflicting, invalid and stale crops before opening a mounted previe
     { control: { name: 'Classes', state: 'focus-visible', selector: 'a' } },
     { area: 'control' },
     { area: 'control', openDisclosure: 'FAQ' },
+    { area: 'disclosure' },
+    { area: 'disclosure', control: { name: 'Dates', state: 'hover' } },
+    { area: 'disclosure', openDisclosure: 'FAQ', target },
     { area: 'control', control: { name: 'Join', state: 'hover' }, target },
     { area: 'control', control: { name: 'Join', state: 'hover' }, height: 'full' },
     { area, target },

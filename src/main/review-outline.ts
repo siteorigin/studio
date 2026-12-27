@@ -74,6 +74,12 @@ const nodeActions = {
   'focus-visible': 'function () { return this.isConnected && this.matches(":focus:focus-visible"); }',
   address: 'function () { return window.__siteoriginPreview?.address?.(this) }',
   picture: 'function () { return window.__siteoriginPreview?.address?.(this, true) }',
+  disclosureBox: `function () {
+    const details = this.parentElement;
+    if (!(details instanceof HTMLDetailsElement) || !details.open) return;
+    const { x, y, width, height } = details.getBoundingClientRect();
+    return { x: x + scrollX, y: y + scrollY, width, height };
+  }`,
   open: `function () {
     const details = this.parentElement;
     if (this.localName !== 'summary' || !(details instanceof HTMLDetailsElement)) return false;
@@ -233,11 +239,19 @@ export async function openDisclosure(page: CdpPage, target: DisclosurePreview) {
   if ((await onNode(page, backendDOMNodeId, 'open')) !== true) throw new Error('This is not a native disclosure.');
   // Opening it can reveal another summary with the same name, or even
   // rename this one. Verify the original DOM node after the page settles.
-  return async () => {
-    const node = (await readingOrder(page)).find((n) => n.backendDOMNodeId === backendDOMNodeId);
-    if (node?.role?.value !== disclosure) throw new Error('The disclosure changed while the preview was loading.');
-    if (!node.properties?.some((p) => p.name === 'expanded' && p.value.value === true))
-      throw new Error('The disclosure closed while the preview was loading.');
+  return {
+    async measure(width: number, height: number) {
+      const area = box.safeParse(await onNode(page, backendDOMNodeId, 'disclosureBox'));
+      if (!area.success) return;
+      const crop = captureArea({ area: area.data }, width, height, undefined);
+      if (typeof crop !== 'string') return crop.bounds;
+    },
+    async verify() {
+      const node = (await readingOrder(page)).find((n) => n.backendDOMNodeId === backendDOMNodeId);
+      if (node?.role?.value !== disclosure) throw new Error('The disclosure changed while the preview was loading.');
+      if (!node.properties?.some((p) => p.name === 'expanded' && p.value.value === true))
+        throw new Error('The disclosure closed while the preview was loading.');
+    }
   };
 }
 

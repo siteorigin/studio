@@ -49,8 +49,8 @@ describe.skipIf(!existsSync(chromium.executablePath()))('the visitor’s reading
         await styled.verify();
       }
       if (request.openDisclosure) {
-        const verify = await openDisclosure(session, request.openDisclosure);
-        await verify();
+        const opened = await openDisclosure(session, request.openDisclosure);
+        await opened.verify();
       }
       return await readOutline(session, url, width, 900, { offset: 0, limit: 25, ...request });
     } finally {

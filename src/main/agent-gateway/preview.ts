@@ -8,7 +8,7 @@ import { previewPage, type PreviewPage } from '@shared/inspect-target';
 import { scopeForWidth } from '@shared/responsive-scopes';
 import { VIEWPORT_PRESETS } from '@shared/styles';
 import type { ProjectState } from '@shared/types';
-import { controlCrop, hasCaptureRegion, type Box, type CaptureTarget } from '../capture-area';
+import { captureAnchor, controlCrop, hasCaptureRegion, type Box, type CaptureTarget } from '../capture-area';
 import type { ReviewShot } from '../review-shot';
 import type { LayoutOptions } from '../layout-inspection';
 import type { Legend } from './drawing';
@@ -108,9 +108,10 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
       control: rest ? undefined : a.control,
       withRest: mode === 'pair',
       view: kind,
-      // A separately rendered resting view doesn't force the control.
-      // Use the styled box here as well as in the returned image.
-      area: anchor && a.area === 'control' ? controlCrop(anchor, a.padding) : a.area,
+      // At rest the styled link may move or the answer may be hidden.
+      // Use the same coordinates in Chromium and in the returned image.
+      area: anchor && typeof a.area === 'string' ? controlCrop(anchor, a.padding) : a.area,
+      restAnchor: anchor,
       padding: a.padding,
       from: a.from,
       height: a.height,
@@ -153,8 +154,8 @@ export async function renderViews(ctx: CallContext, p: Proposal, target: Preview
         else {
           const proposedLabels = legend.length;
           // Use the same below-fold band in the two images even if the
-          // control is only measurable in the styled picture.
-          const anchor = rest ? shown.details.control?.area : undefined;
+          // control or expanded panel only has a box on one side.
+          const anchor = rest ? captureAnchor(a, shown.details) : undefined;
           const previous = async (labels: Legend, shot?: ReviewShot) =>
             pagePicture(
               shot ?? (await shoot(before.url, width, original, rest ? 'rest' : 'shown', anchor)),

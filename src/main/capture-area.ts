@@ -57,11 +57,13 @@ export interface CaptureRequest {
   openDisclosure?: DisclosurePreview;
   control?: ControlPreview;
   padding?: number;
-  area?: Box | 'control';
+  area?: Box | 'control' | 'disclosure';
   from?: number;
   height?: number | 'full';
   /** Keep named crops, rectangle reads and comparisons on the same pixel grid when possible. */
   preferPageRaster?: boolean;
+  /** Frame both sides of a separate capture at the same point when the resting panel is closed. */
+  restAnchor?: Box;
   /** For a control style comparison on the same revision, also capture the unstyled control. */
   withRest?: boolean;
 }
@@ -73,6 +75,13 @@ export const MAX_SHOT_HEIGHT = 16384;
 
 export function hasCaptureRegion(r: Pick<CaptureRequest, 'area' | 'height' | 'from'> & { target?: unknown }) {
   return !!(r.target || r.area || r.from !== undefined || r.height !== undefined);
+}
+
+/** Keep a styled link and its expanded container independently addressable. */
+export function captureAnchor(request: Pick<CaptureRequest, 'area'> | undefined, frame: { control?: { area: Box }; disclosure?: Box }) {
+  if (request?.area === 'disclosure') return frame.disclosure;
+  if (request?.area === 'control') return frame.control?.area;
+  return frame.control?.area ?? frame.disclosure;
 }
 
 /** Include a focus ring outside the border unless the caller asks for an exact crop. */
@@ -94,22 +103,21 @@ export function captureArea(
   width: number,
   height: number,
   raw: unknown,
-  control?: Box
+  anchor?: Box
 ) {
   const measured = r.target || (r.view && r.view !== 'page') ? geometrySchema.safeParse(raw) : undefined;
   if (measured && !measured.success) return 'The preview could not identify its elements. Try a page screenshot or area instead.';
   const geometry = measured?.data;
   const matches = geometry?.matches ?? [];
   if (r.target && !matches.length) return 'The target has no visible box at this width. Check inspect_layout or try another width.';
-  // Default to a band that includes the styled control, including near
-  // the bottom of a long page. Explicit crops always win.
+  // Include the requested control or answer even near the bottom of a long page.
   const band = r.height === 'full' ? height : (r.height ?? 1800);
-  const center = control && r.height === undefined ? Math.round(control.y + (control.height - band) / 2) : 0;
+  const center = anchor && r.height === undefined ? Math.round(anchor.y + (anchor.height - band) / 2) : 0;
   let wanted: Box;
   if (r.target) wanted = union(matches, r.padding ?? 0);
-  else if (r.area === 'control') {
-    if (!control) return 'The control has no visible box at this width. Check inspect_outline.';
-    wanted = controlCrop(control, r.padding);
+  else if (typeof r.area === 'string') {
+    if (!anchor) return `The ${r.area} has no visible box at this width. Check inspect_outline.`;
+    wanted = controlCrop(anchor, r.padding);
   } else wanted = r.area ?? { x: 0, y: r.from ?? Math.max(0, Math.min(height - band, center)), width, height: band };
   const bounds = crop(wanted, width, height);
   if (bounds.width <= 0 || bounds.height <= 0) return `The requested crop falls outside the ${width} × ${height} px page.`;

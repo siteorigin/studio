@@ -107,6 +107,26 @@ async function reviewRepeatedQuestions(projectId, pageId) {
     previous = compared.changedArea.y;
     assert.equal(images.length, 2);
     images.forEach((image, i) => save('question-' + occurrence + '-' + i + '.jpg', image));
+    const close = await ok('studio_look', {
+      pageId,
+      proposal,
+      widths: [390],
+      openDisclosure,
+      area: 'disclosure',
+      baseline: 'rest',
+      compare: true
+    });
+    const view = close.body.views[0];
+    const { disclosure, bounds, imageWidth, imageHeight } = view.picture;
+    assert.ok(disclosure.y <= previous && disclosure.y + disclosure.height > previous);
+    assert.ok(bounds.y <= disclosure.y && bounds.y + bounds.height >= disclosure.y + disclosure.height);
+    assert.equal(imageWidth, bounds.width);
+    assert.equal(imageHeight, bounds.height);
+    assert.ok(imageWidth > 250 && imageHeight < 400);
+    assert.deepEqual(view.compared.before.bounds, bounds);
+    assert.ok(view.compared.changedPixels > 0 && view.compared.changedPixels < compared.changedPixels);
+    assert.equal(close.images.length, 2);
+    close.images.forEach((image, i) => save('answer-' + occurrence + '-' + i + '.jpg', image));
   }
   assert.deepEqual(
     (await questions()).map((item) => item.expanded),

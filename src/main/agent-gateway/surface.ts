@@ -97,10 +97,10 @@ export const SURFACE = {
         target: TARGET.extend({ field: z.string().min(1).optional() })
           .optional()
           .describe('Crop an element, part, row (itemId) or its marked text (itemId and field).'),
-        padding: z.number().int().min(0).max(300).optional().describe('CSS pixels around target (0) or control (12).'),
+        padding: z.number().int().min(0).max(300).optional().describe('CSS pixels around target (0), control or disclosure (12).'),
         area: z
           .union([
-            z.literal('control'),
+            z.enum(['control', 'disclosure']),
             z
               .object({
                 x: z.number().int().nonnegative(),
@@ -111,7 +111,9 @@ export const SURFACE = {
               .strict()
           ])
           .optional()
-          .describe('CSS pixels from page top left, or "control" for a close-up. Excludes target, from and height.'),
+          .describe(
+            'Page CSS pixels, "control" for a styled control or "disclosure" for the open panel. Excludes target, from and height.'
+          ),
         from: z.number().int().min(0).optional().describe('Top offset in CSS pixels.'),
         height: z
           .union([z.number().int().min(100).max(6000), z.literal('full')])
@@ -198,7 +200,8 @@ export function lookProblem(a: z.infer<typeof SURFACE.studio_look.schema>) {
     return 'Choose one crop. Give target, area, or from and height.';
   if (a.labels !== undefined && a.view !== 'wireframe') return 'labels only applies to a wireframe.';
   if (a.area === 'control' && !a.control) return 'For area "control", specify the control to show.';
-  if (a.padding !== undefined && !a.target && a.area !== 'control') return 'padding needs a target or area "control".';
+  if (a.area === 'disclosure' && !a.openDisclosure) return 'For area "disclosure", give openDisclosure from inspect_outline.';
+  if (a.padding !== undefined && !a.target && typeof a.area !== 'string') return 'padding needs a target, control or disclosure crop.';
   if (a.target?.pageId && a.target.owner) return 'Give either target.pageId or target.owner.';
   if (a.target?.field && (!a.target.itemId || a.target.partId)) return 'A text field needs an itemId and no partId.';
 }
