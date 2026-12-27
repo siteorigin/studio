@@ -3,17 +3,17 @@
  * one field or open a preview without transcribing a long batch. There is no
  * route from an ID to saving. Every preview still goes through Studio.
  */
-import { randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { Reply } from '../agent-gateway/gateway';
 import { SURFACE } from '../agent-gateway/surface';
-import type { guide, prepare, Read } from './runbook-inputs';
+import { preparedId, type guide, type prepare, type Read } from './runbook-inputs';
 import type { changeList } from './runbook-list';
 
 const edit = SURFACE.studio_edit.schema;
 export const guidedEdit = edit.extend({
-  changes: z.union([edit.shape.changes, z.uuid().describe('One prepared ID from studio_runbook. Use its exact preview request.')])
+  changes: z.union([edit.shape.changes, preparedId.describe('One prepared ID from studio_runbook. Use its exact preview request.')])
 });
 type Options = z.infer<typeof prepare>;
 type Guide = z.infer<typeof guide>;
@@ -22,7 +22,7 @@ const missingRows = z
   .min(1)
   .max(8);
 export const fillList = z.strictObject({
-  prepared: z.uuid(),
+  prepared: preparedId,
   rows: z.record(z.string().regex(/^[1-8]$/), z.record(z.string(), z.unknown()))
 });
 type Entry = {
@@ -121,7 +121,7 @@ export class RunbookMemory {
     const checked = body.preview && !isError ? edit.safeParse(body.preview) : undefined;
     if (checked?.success && checked.data.mode === 'preview' && body.checked) plan.preview = checked.data;
     if (Buffer.byteLength(JSON.stringify(plan)) > 256 * 1024) return result;
-    const id = randomUUID();
+    const id = 'r_' + randomBytes(16).toString('base64url');
     if (this.entries.size >= 8) this.forget(this.entries.keys().next().value!);
     const timer = setTimeout(() => this.forget(id), 5 * 60_000).unref();
     this.entries.set(id, { plan, timer });

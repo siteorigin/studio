@@ -57,31 +57,28 @@ export const guide = z.strictObject({
   verify: short
 });
 const values = z.record(name, z.unknown()).optional();
+// A connection-local reference to an unsaved plan, distinct from proposal IDs.
+export const preparedId = z.string().regex(/^r_[\w-]{22}$/);
 export const prepare = z.strictObject({
   projectId: key,
   revision: z.number().int().nonnegative(),
   render: SURFACE.studio_edit.schema.shape.render.describe(
-    'Measure up to three page IDs or routes locally during the dry run. For a local copy draft, measurements wait for your preview.'
+    'Measure page IDs or routes locally during the dry run. Device drafts wait for preview.'
   ),
   reuse: z
-    .union([z.literal(true), z.uuid()])
+    .union([z.literal(true), preparedId])
     .optional()
-    .describe(
-      'True to keep a direct plan in memory for five minutes. Pass its prepared ID here with just the corrected values, or send preview to studio_edit.'
-    ),
-  page: key.optional().describe('Page ID or route. Limits suggested edits to this page by default.'),
+    .describe('True keeps a direct plan for 5 minutes. Pass its prepared ID here for corrections, or send preview to studio_edit.'),
+  page: key.optional().describe('Page ID or route. Restricts edits to this page by default.'),
   targets: z
     .array(z.strictObject({ page: key, values }))
     .min(2)
     .max(8)
     .optional()
-    .describe('For a change list, supply one page and local values per task, in order. Omit top-level page and values.'),
-  reviewShared: z
-    .literal(true)
-    .optional()
-    .describe('With page or targets, also consider effects on other pages. Review their scope before proceeding.'),
+    .describe('One page and optional values per task in order. Omit top-level page and values.'),
+  reviewShared: z.literal(true).optional().describe('Also check effects outside the chosen pages. Review before proceeding.'),
   values: values.describe(
-    'Local values keyed without $. Use node for a section ID, item for a list item ID or exact label. For exact quotes, instruction asks the device for a specific fact. Use contains with onlyMatch true for unique literal matches without a model.'
+    'Keys omit $. Use node for section ID, item for item ID or exact label. For quotes, use instruction for a device search or contains with onlyMatch true for unique literal matches.'
   )
 });
 

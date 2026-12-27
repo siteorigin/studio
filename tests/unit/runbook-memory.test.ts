@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { RunbookMemory } from '../../src/main/project-cli/runbook-memory';
+import Ajv2020 from 'ajv/dist/2020.js';
+import { jsonSchema } from '../../src/main/agent-gateway/catalogue';
+import { runbookTool } from '../../src/main/project-cli/runbook';
+import { guidedEdit, RunbookMemory } from '../../src/main/project-cli/runbook-memory';
 
 const context = { projectId: 'test', revision: 4, reuse: true as const, values: { name: 'Local' } };
 const step = { tool: 'studio_edit' as const, operation: 'update_site_brand', input: { siteName: '$name' } };
@@ -11,6 +14,28 @@ afterEach(() => {
 });
 
 describe('local runbook references', () => {
+  it('advertises the same short opaque reference for corrections, missing values and previews', () => {
+    const memory = new RunbookMemory();
+    const ids = Array.from({ length: 8 }, () => memory.retain({ ...plan }, request).body.prepared as string);
+    expect(new Set(ids).size).toBe(8);
+    const ajv = new Ajv2020({ strict: false, validateFormats: false });
+    const lookup = ajv.compile(runbookTool.inputSchema as object);
+    const edit = ajv.compile(jsonSchema(guidedEdit) as object);
+    for (const id of ids) {
+      expect(id).toMatch(/^r_[\w-]{22}$/);
+      const correction = { task: plan.task, prepare: { ...context, reuse: id } };
+      expect(lookup(correction)).toBe(true);
+      expect(lookup({ fill: { prepared: id, rows: { 1: { text: 'Update' } } } })).toBe(true);
+      expect(edit({ projectId: context.projectId, revision: context.revision, mode: 'preview', changes: id })).toBe(true);
+      for (const bad of [id.slice(1), id + 'x', 'planning notes']) {
+        expect(lookup({ task: plan.task, prepare: { ...context, reuse: bad } })).toBe(false);
+        expect(lookup({ fill: { prepared: bad, rows: { 1: { text: 'Update' } } } })).toBe(false);
+        expect(edit({ projectId: context.projectId, revision: context.revision, mode: 'preview', changes: bad })).toBe(false);
+      }
+    }
+    expect(JSON.stringify(runbookTool).length).toBeLessThan(3200);
+  });
+
   it('only remembers an explicit, bounded direct suggestion', () => {
     vi.useFakeTimers();
     const memory = new RunbookMemory();
