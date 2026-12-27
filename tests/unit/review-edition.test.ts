@@ -1145,6 +1145,7 @@ describe('saving a review edition as its offline sheet (#1134)', () => {
     const save = (path: string) => c.exportReviewSheet(edition.editionId, path, { fresh: true, signal: controller.signal });
     const records = recordFiles(dir);
     expect(await save(file)).toMatchObject({ ok: true, path: file });
+    if (process.platform !== 'win32') expect((await fsp.stat(file)).mode & 0o077).toBe(0);
     expect(readFileSync(file, 'utf8')).toContain(edition.editionId);
     writeFileSync(file, 'client corrections');
     expect(await save(file)).toMatchObject({ ok: false, message: expect.stringMatching(/already|another/i) });
@@ -1156,6 +1157,28 @@ describe('saving a review edition as its offline sheet (#1134)', () => {
     expect(recordFiles(dir)).toEqual(records);
     expect(env.saveDialogs).toEqual([]);
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'uses ordinary file permissions when the author saves a review, respecting a more private replacement',
+    async () => {
+      const { c, edition } = await captured();
+      const out = temp('out');
+      const example = join(out, 'example.html');
+      writeFileSync(example, 'published', { mode: 0o644 });
+      const ordinary = (await fsp.stat(example)).mode & 0o777;
+      for (const name of ['published.html', 'typed']) {
+        env.saveAs = join(out, name);
+        const result = await c.exportReviewSheet(edition.editionId);
+        const path = join(out, name === 'typed' ? 'typed.html' : name);
+        expect(result).toMatchObject({ ok: true, path });
+        expect((await fsp.stat(path)).mode & 0o777).toBe(ordinary);
+      }
+      env.saveAs = example;
+      await fsp.chmod(example, 0o600);
+      expect(await c.exportReviewSheet(edition.editionId)).toMatchObject({ ok: true, path: example });
+      expect((await fsp.stat(example)).mode & 0o777).toBe(0o600);
+    }
+  );
 
   it('writes one HTML file with every picture, title, width and the edition ID, where the chooser says, and can show it', async () => {
     const { c, dir, edition, path } = await captured();
@@ -1243,6 +1266,25 @@ describe('saving a review edition as its offline sheet (#1134)', () => {
     }
     expect(readFileSync(join(out, 'usb.html'), 'utf8')).toBe('<!doctype html>');
     expect(readdirSync(out).sort()).toEqual(['confirmed.html', 'taken.html', 'usb.html']);
+  });
+
+  it('cancels a review if the project closes during the attempt to link the finished sheet', async () => {
+    const out = temp('no-links');
+    const file = join(out, 'never.html');
+    let open = true;
+    const sheet = async function* () {
+      yield 'draft';
+    };
+    const link = vi.spyOn(fsp, 'link').mockImplementationOnce(async () => {
+      open = false;
+      throw Object.assign(new Error('unsupported'), { code: 'ENOTSUP' });
+    });
+    try {
+      expect(await writeReviewSheet(file, sheet(), { fresh: true, stillOpen: () => open })).toBe('closed');
+    } finally {
+      link.mockRestore();
+    }
+    expect(readdirSync(out)).toEqual([]);
   });
 
   it('reserves a new name on a drive without hard links even when its directory listing is stale', async () => {

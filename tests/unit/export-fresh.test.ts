@@ -88,3 +88,14 @@ it('holds for the project and for a component, and says why', async () => {
   expect(await c.exportComponent(id, join(out, 'card.json'), true)).toMatchObject({ ok: true });
   expect(readdirSync(out)).toEqual(['card.json', 'taken']);
 });
+
+it('does not start a second write when a drive reports an I/O failure', async () => {
+  const out = temp();
+  const [tmp, dest] = [join(out, 'temp'), join(out, 'client.zip')];
+  writeFileSync(tmp, 'archive');
+  vi.spyOn(fs, 'link').mockRejectedValueOnce(Object.assign(new Error('drive unavailable'), { code: 'EIO' }));
+  const copy = vi.spyOn(fs, 'copyFile');
+  await expect(placeNew(tmp, dest)).rejects.toMatchObject({ code: 'EIO' });
+  expect(copy).not.toHaveBeenCalled();
+  expect(readdirSync(out)).toEqual(['temp']);
+});

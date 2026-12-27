@@ -2161,6 +2161,7 @@ export class ExportCoordinator {
         }
         const r = await writeReviewSheet(file, reviewSheet(edition.manifest, edition.picture, edition.copy), {
           fresh: !!typed || !!opts.fresh,
+          shared: dest === undefined,
           stillOpen: open
         });
         if (r === 'closed') return { ok: false, message: closed() };

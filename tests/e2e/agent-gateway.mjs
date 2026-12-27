@@ -157,6 +157,7 @@ async function reviewPin(projectId, hero, owner) {
   const report = await act('export_proposal_review', proof);
   assert.equal(report.saved, false);
   assert.equal(report.path, path);
+  if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o077, 0);
   assert.deepEqual(report.pages, [{ route: '/', changed: [390, 1280], identical: [], wording: 1 }]);
   const html = readFileSync(path, 'utf8');
   const pictures = [...html.matchAll(/<img alt="([^"]+)" width="(\d+)" height="(\d+)" src="data:image\/jpeg;base64,/g)];
@@ -218,6 +219,7 @@ async function reviewPin(projectId, hero, owner) {
   assert.equal(existsSync(internal), false);
   const sheet = await act('export_review_sheet', request);
   assert.equal(sheet.path, editionPath);
+  if (process.platform !== 'win32') assert.equal(statSync(editionPath).mode & 0o077, 0);
   const page = readFileSync(editionPath, 'utf8');
   assert.ok(page.includes(editionId) && page.includes('data:image/png;base64,'));
   assert.equal((await call('studio_act', { projectId, operation: 'export_review_sheet', input: request })).isError, true);

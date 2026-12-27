@@ -622,14 +622,19 @@ async function keepOwner(handle: FileHandle, st: BigIntStats, path: string) {
  * Put the finished file `tmp` at `dest`, where nothing may be: one that appeared there, however lately, is left alone and
  * this fails with EEXIST.
  */
-export async function placeNew(tmp: string, dest: string): Promise<void> {
+export async function placeNew(tmp: string, dest: string, beforeCopy?: () => void): Promise<void> {
   try {
     await fs.link(tmp, dest);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw e;
-    // FAT, exFAT and some shares have no hard links. A failed exclusive copy doesn't establish ownership
-    // of anything at dest. Another writer may already have placed a file there, even after an I/O error.
-    await fs.copyFile(tmp, dest, constants.COPYFILE_EXCL);
+    const code = (e as NodeJS.ErrnoException).code;
+    // Only try a copy where links are unavailable. An occupied name, disk fault
+    // or full drive should stop the export without a second attempt to write.
+    if (!code || !['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EACCES', 'EXDEV', 'ENOSYS', 'EMLINK', 'EINVAL'].includes(code)) throw e;
+    beforeCopy?.();
+    // Ask for a clone where possible. On FAT, exFAT and some shares an exclusive
+    // copy still needs room for both files. Never remove dest after a failed copy,
+    // since the name may already belong to a different export.
+    await fs.copyFile(tmp, dest, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
   }
   await fs.rm(tmp, { force: true });
 }
