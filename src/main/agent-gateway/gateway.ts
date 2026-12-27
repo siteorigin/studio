@@ -613,7 +613,9 @@ export class Gateway {
       );
       if ('reply' in r) return r.reply;
       return {
-        body: { status: r.step.ok ? 'done' : 'refused', ...this.fit(r.step.content, r.step.ok, p.revision) },
+        // Report the project that received the request even if the author
+        // changed projects while the endpoint was responding.
+        body: { ...this.fit(r.step.content, r.step.ok, p.revision), projectId, status: r.step.ok ? 'done' : 'refused' },
         ...(r.step.ok ? {} : { isError: true })
       };
     }

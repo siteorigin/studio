@@ -19,8 +19,7 @@ import {
   newEndpointProblem,
   newEndpointRoute,
   type EndpointFile,
-  type EndpointLanguage,
-  type EndpointMethod
+  type EndpointLanguage
 } from '@shared/endpoints';
 import { envNameProblem, type EndpointEnvironment } from '@shared/endpoint-env';
 import { runsOnNode } from '@shared/deploy-target';
@@ -33,13 +32,7 @@ export const JSON_KINDS = ['string', 'number', 'boolean', 'object', 'array', 'nu
 export type JsonKind = (typeof JSON_KINDS)[number];
 
 /** A test request as the assistant sends it: never headers of its own, a body in one of three plain kinds. */
-export interface EndpointTestRequest {
-  method: EndpointMethod;
-  path: string;
-  contentType?: 'json' | 'form' | 'text';
-  body?: string;
-  expect?: { status?: number; json?: Array<{ path: string; type: JsonKind }>; includes?: string[] };
-}
+export type EndpointTestRequest = z.infer<typeof TEST_ENDPOINT_ARGS>;
 
 /** One expectation of a test request, and whether the answer met it. */
 export interface EndpointTestCheck {
@@ -167,6 +160,24 @@ export const DECLARE_ENDPOINT_VARIABLES_ARGS = z
       )
   })
   .strict();
+const responsePath = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(
+    /^(?:[^.[\]]+|\[(?:0|[1-9]\d*)\])(?:\.[^.[\]]+|\[(?:0|[1-9]\d*)\])*$/,
+    'Use a field or zero-based index at each step, as in items[0].unit.'
+  )
+  .describe('A key or a path such as "lead.id" or "items[0].unit".');
+
+const jsonCheck = z.union([
+  z.strictObject({ path: responsePath, type: z.enum(JSON_KINDS) }),
+  z.strictObject({
+    path: responsePath,
+    equals: z.union([z.string().max(200), z.number().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER), z.boolean(), z.null()])
+  })
+]);
+
 export const TEST_ENDPOINT_ARGS = z
   .object({
     method: z.enum(ENDPOINT_METHODS),
@@ -181,17 +192,10 @@ export const TEST_ENDPOINT_ARGS = z
       .object({
         status: z.number().int().min(100).max(599).optional(),
         json: z
-          .array(
-            z
-              .object({
-                path: z.string().min(1).max(200).describe('A key, or a path such as "lead.id" or "items[0].name".'),
-                type: z.enum(JSON_KINDS)
-              })
-              .strict()
-          )
+          .array(jsonCheck)
           .max(20)
           .optional()
-          .describe('Keys the JSON answer should have, each of a kind.'),
+          .describe('Check a field by type or by exact scalar value. Example {"path":"items[0].unit","equals":360}.'),
         includes: z.array(z.string().min(1).max(200)).max(10).optional().describe('Text the answer should contain.')
       })
       .strict()
@@ -225,7 +229,7 @@ export const DECLARE_ENDPOINT_VARIABLES_DESCRIPTION =
 export const DECLARE_ENDPOINT_VARIABLES_BRIEF =
   'Declare variable names the endpoints read (never values; the author types those in Site settings > Deployment and API endpoints > API endpoints).';
 export const TEST_ENDPOINT_DESCRIPTION =
-  "Send one test request to an API endpoint in the site's preview on this computer, after the author allows that exact request: it runs with this computer's variable values and can reach the services the endpoint calls (a real email or record). The answer's text is never shown to you: you get its status, time, size and kind, a JSON answer's kind and how many keys or items it has, and whether it met expect (its status, JSON keys of each kind, text it contains). Allowed once is one request: send another only when a change needs checking.";
+  "Send one test request to an API endpoint in the site's preview on this computer, after the author allows that exact request: it runs with this computer's variable values and can reach the services the endpoint calls (a real email or record). The answer's text is never shown to you: you get httpStatus, time, size and kind, a JSON answer's kind and how many keys or items it has, and met for the expectations (status, JSON field types or exact values, text it contains). Allowed once is one request: send another only when a change needs checking.";
 export const TEST_ENDPOINT_BRIEF =
   'One test request to an /api/ endpoint in the preview, once the author allows it; you get status and whether expect held, never the text.';
 
@@ -615,11 +619,12 @@ export async function runTestEndpoint(a: z.infer<typeof TEST_ENDPOINT_ARGS>, hos
     });
   const r = await ep.test(req);
   if (!r.ok) return toolError(r.retry ? 'BUSY' : 'VALIDATION_FAILED', r.message, { recoverable: !!r.retry });
-  const { ok: _ok, ...answerFound } = r;
+  const { ok: _ok, status: httpStatus, ...answerFound } = r;
   const failed = r.checks.filter((c) => !c.passed).length;
   return {
     ok: true,
     content: {
+      httpStatus,
       ...answerFound,
       ...(r.checks.length ? { met: failed === 0 } : {}),
       note: "The answer's text is never shown to you: check it with expect. Send the same request again only when a change needs checking."

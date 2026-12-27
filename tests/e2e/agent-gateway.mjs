@@ -978,6 +978,45 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
   assert.equal((await snapshot()).components[imported.definitionId].name, 'Hours badge');
   await act('undo', { revision: imported.revision });
   assert.deepEqual(await snapshot(), before);
+
+  step('check exact figures on an approved preview endpoint, then undo the endpoint');
+  const route = '/api/estimate';
+  const endpoints = async () => (await ok('studio_read', { operation: 'list_endpoints' })).body.endpoints;
+  const original = await endpoints();
+  await answerChoosers(app, [{ dialog: 'message', button: 'Save it' }]);
+  const madeEndpoint = await edit('create_endpoint', {
+    route,
+    language: 'js',
+    text: 'export function POST() { return Response.json({ items: [{ amount: 3600 }], draft: true, privateNote: "only for the workshop" }, { status: 201 }); }\n'
+  });
+  assert.equal(madeEndpoint.status, 'applied');
+  assert.ok((await endpoints()).some((row) => row.route === route));
+  await answerChoosers(app, [{ dialog: 'message', button: 'Send it' }]);
+  const test = await act('test_endpoint', {
+    method: 'POST',
+    path: route,
+    body: '{}',
+    expect: {
+      status: 201,
+      json: [
+        { path: 'items[0].amount', equals: 3600 },
+        { path: 'items[0].amount', equals: 360 },
+        { path: 'draft', equals: true }
+      ]
+    }
+  });
+  assert.equal(test.status, 'done', JSON.stringify(test));
+  assert.equal(test.httpStatus, 201);
+  assert.equal(test.projectId, projectId);
+  assert.equal(test.met, false);
+  assert.deepEqual(
+    test.checks.map((check) => check.passed),
+    [true, true, false, true]
+  );
+  assert.doesNotMatch(JSON.stringify(test), /privateNote|only for the workshop/);
+  await act('undo', { revision: madeEndpoint.revision });
+  assert.deepEqual(await endpoints(), original);
+  assert.deepEqual(await snapshot(), before);
   await developerMode(false);
 }
 
