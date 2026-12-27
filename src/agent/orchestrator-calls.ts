@@ -473,7 +473,12 @@ function recordOutcome(attempt: RunAttempt, batch: CallBatch, ran: RanCall): Pro
   if (!outcome.ok && mutatingCall(call) && !NOTE_WRITES.has(call.name)) batch.changeRefused = true;
   // Setting an existing value is successful too. Remember its identity without treating it as a change.
   // A subsequent mutation invalidates the receipt, and a different assignment can still proceed.
-  if (assignmentKey && call.name === 'edit_section' && outcome.content.ok && outcome.content.changed === false)
+  if (
+    assignmentKey &&
+    (call.name === 'edit_section' || call.name === 'edit_definition_node') &&
+    outcome.content.ok &&
+    outcome.content.changed === false
+  )
     attempt.assignment = { key: assignmentKey, revision: readRevision(attempt), unchanged: true };
   // Record a landed edit before honouring Stop, so the stopped result reports the rollback truthfully. A call that failed
   // part way may have left some (fonts added ahead of a refused batch), which are kept or undone with the rest.

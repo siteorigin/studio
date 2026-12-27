@@ -460,6 +460,8 @@ export function assignmentKeyFor(name: string, args: string, revision: number): 
       'set_selected_button',
       'set_selected_colors',
       'stack_selected_grid',
+      'edit_definition_node',
+      'style_definition_element',
       'update_selected_props',
       'style_selected_element',
       'edit_selected_list',
@@ -471,6 +473,8 @@ export function assignmentKeyFor(name: string, args: string, revision: number): 
   try {
     const parsed = JSON.parse(args) as {
       action?: string;
+      exposeAsPart?: unknown;
+      hoverPreset?: unknown;
       expectedRevision?: number;
       operations?: Array<{ type?: string; value?: unknown; field?: string; itemId?: string }>;
     };
@@ -494,6 +498,10 @@ export function assignmentKeyFor(name: string, args: string, revision: number): 
         return null;
       return name + ':' + sortedJson(rest);
     }
+    // The design is fixed for this request. Only repeat assignments,
+    // never adding a part or applying a preset over the current rules.
+    if (name === 'edit_definition_node' && parsed.exposeAsPart !== undefined) return null;
+    if (name === 'style_definition_element' && parsed.hoverPreset !== undefined) return null;
     if (name === 'edit_section' && parsed.action !== 'set') return null;
     if (name === 'edit_selected_list' && parsed.action !== 'update') return null;
     if (name === 'edit_selected_table' && !['setCell', 'renameColumn', 'alignColumn', 'setRowKind'].includes(parsed.action ?? ''))

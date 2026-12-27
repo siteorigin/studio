@@ -19,6 +19,7 @@ import {
   type PropSchema,
   type StateAction
 } from '@shared/types';
+import { propBindingSchema } from '@shared/bindings';
 import { stateEnterClearOps } from '@shared/ui-state';
 import {
   BACKGROUND_IMAGE,
@@ -876,6 +877,29 @@ export async function runDefinitionTool(name: DefinitionToolName, args: unknown,
       else ops.push({ type: 'component.setPart', definitionId: def.id, partId, nodeId: node.id, label });
     }
     if (issues.length) return fieldError(issues, NOTHING_APPLIED);
+    // In a component a text edit can set the property's default. Its current
+    // value is independent of any placement that supplies its own words.
+    const op = ops[0];
+    if (
+      ops.length === 1 &&
+      op.type === 'node.setContent' &&
+      op.field === 'text' &&
+      node.kind === 'text' &&
+      !node.rich &&
+      typeof op.value === 'string'
+    ) {
+      const previous = isBinding(node.text) && '$prop' in node.text ? propBindingSchema(def.properties, node.text)?.default : node.text;
+      if (previous === op.value)
+        return {
+          ok: true,
+          content: {
+            ok: true,
+            changed: false,
+            revision: host.revision(),
+            note: 'The component already has this text. Check the remaining work or finish now.'
+          }
+        };
+    }
     return applySelected(ops, host, a.exposeAsPart && !a.content ? `Expose ${a.exposeAsPart.label}` : `Edit ${def.name}`, callId);
   }
 
