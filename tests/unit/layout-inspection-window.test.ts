@@ -87,7 +87,7 @@ function inspector() {
   const it = createLayoutInspector({
     state: () => state,
     preview: () => 'http://127.0.0.1:5173',
-    scheme: () => undefined,
+    scheme: (value) => (value === 'light' || value === 'dark' ? value : undefined),
     host: () => 'app://editor/measure.html',
     reduceMotion: () => false,
     guard: (wc) => void guarded.push(wc),
@@ -151,6 +151,26 @@ describe('the windows of the AI’s layout checks', () => {
     // Each lane holds its window for its next check, until the project closes.
     expect(open()).toHaveLength(3);
     layout.dispose();
+    expect(open()).toHaveLength(0);
+  });
+
+  it('asks in a fresh session for a palette the page could not confirm and respects cancellation', async ({ onTestFinished }) => {
+    const { inspector: layout } = inspector();
+    onTestFinished(() => layout.dispose());
+    const check = { ...req(1), scheme: 'dark' as const };
+    const admitted = vi.fn(async () => undefined);
+    const stop = new AbortController();
+    const result = layout.inspect(check, stop.signal, admitted);
+    await settle();
+    expect(loads[0].load.scheme).toBe('dark');
+    loads[0].answer({ report: { scheme: 'dark', error: 'Unconfirmed palette', schemeMismatch: true }, answered: true });
+    await settle();
+    expect(loads).toHaveLength(2);
+    expect(loads[1].load).toMatchObject({ scheme: 'dark', requestId: check.requestId, url: loads[0].load.url });
+    expect(loads[1].load.sessionId).not.toBe(loads[0].load.sessionId);
+    expect(admitted).toHaveBeenCalledOnce();
+    stop.abort();
+    expect(await result).toEqual(STOPPED);
     expect(open()).toHaveLength(0);
   });
 

@@ -181,26 +181,24 @@ export async function inspectLayoutPage(req: LayoutRequest, deps: LayoutDeps): P
   const unfound = (r: unknown) =>
     Array.isArray((r as { targets?: unknown } | null)?.targets) &&
     (r as { targets: Array<{ elements?: unknown[] } | null> }).targets.some((t) => !t?.elements?.length);
-  const behind = (r: unknown) =>
-    wrongPage(r) ||
-    indexMismatch(state(), req.pageId, r) ||
-    missingSections(state(), req.pageId, r).length ||
-    missingImages(state(), req.pageId, r).length ||
-    staleImages(state(), req.pageId, r).length ||
-    unfound(r);
-  if (behind(report) || failedImages(report)) {
+  // A cold frame can answer before its palette takes effect. Recheck it once, discarding all evidence from the
+  // unconfirmed palette. An ordinary failure (for example a timeout) does not get a second deadline.
+  const mismatch = (report as { schemeMismatch?: unknown } | null)?.schemeMismatch === true;
+  const unreliable =
+    mismatch ||
+    failedImages(report) ||
+    wrongPage(report) ||
+    indexMismatch(state(), req.pageId, report) ||
+    missingSections(state(), req.pageId, report).length > 0 ||
+    missingImages(state(), req.pageId, report).length > 0 ||
+    staleImages(state(), req.pageId, report).length > 0;
+  if (unreliable || unfound(report)) {
     const first = report;
-    const absentOnly =
-      !failedImages(report) &&
-      !wrongPage(report) &&
-      !indexMismatch(state(), req.pageId, report) &&
-      missingSections(state(), req.pageId, report).length === 0 &&
-      missingImages(state(), req.pageId, report).length === 0 &&
-      staleImages(state(), req.pageId, report).length === 0;
-    await deps.pause(RETRY_MS);
+    // A fresh frame can take the palette immediately. Only a stale preview needs time to catch up.
+    if (!mismatch) await deps.pause(RETRY_MS);
     report = await measure(req, 2, deps);
     // Asked again only because an element rendered nowhere: a second load that fails leaves the first one's answer.
-    if (absentOnly && (!report || typeof report !== 'object' || (report as { error?: unknown }).error)) report = first;
+    if (!unreliable && (!report || typeof report !== 'object' || (report as { error?: unknown }).error)) report = first;
   }
   const missing = missingSections(state(), req.pageId, report);
   const now = measuredTree(state(), req.pageId);

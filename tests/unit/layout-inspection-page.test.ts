@@ -90,6 +90,11 @@ describe('a layout check’s load of a page', () => {
     // Once the window's page has loaded: a world of the session's own on it, which alone has the binding, and the frame
     // made from there.
     const order = f.sent.map((c) => c.method);
+    // Telling the initial about:blank renderer can miss the host that actually creates the frame.
+    expect(order.indexOf('Emulation.setEmulatedMedia')).toBeGreaterThan(order.indexOf('Page.navigate'));
+    expect(order.indexOf('Target.setAutoAttach')).toBeGreaterThan(order.indexOf('Page.navigate'));
+    expect(order.indexOf('Runtime.evaluate')).toBeGreaterThan(order.indexOf('Target.setAutoAttach'));
+    expect(order.indexOf('Runtime.evaluate')).toBeGreaterThan(order.indexOf('Emulation.setEmulatedMedia'));
     expect(order.indexOf('Runtime.addBinding')).toBeGreaterThan(order.indexOf('Page.navigate'));
     expect(order.indexOf('Page.createIsolatedWorld')).toBeGreaterThan(order.indexOf('Runtime.addBinding'));
     expect(f.sent.find((c) => c.method === 'Runtime.addBinding')?.params).toEqual({

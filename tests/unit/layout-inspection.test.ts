@@ -5,6 +5,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
+import { withMeasuredScheme } from '@shared/measuring-frame';
 import {
   INSPECT_DEADLINE_MS,
   NOT_CAUGHT_UP,
@@ -123,6 +124,31 @@ describe('a layout check of a page', () => {
       [2, 'dark']
     ]);
     expect(report).toEqual({ viewportWidth: 390, issues: [], scheme: 'dark' });
+  });
+
+  it.each(['dark', 'light'] as const)('reloads an unconfirmed %s palette once at the requested width and mount', async (scheme) => {
+    const wrong = withMeasuredScheme({ issues: ['wrong palette'], colorScheme: scheme === 'dark' ? 'light' : 'dark' }, scheme);
+    const pageUrl = () => 'http://127.0.0.1:5173/__component/colors/';
+    const request = { requestId: 'colors', pageId: home, width: 834, scheme };
+    const corrected = { viewportWidth: 834, issues: [], path: '/__component/colors/', sections, scheme };
+    const { d, loads, pauses } = deps([wrong, corrected], { pageUrl });
+    const report = await inspectLayoutPage(request, d);
+    expect(report).toMatchObject({ viewportWidth: 834, issues: [], scheme });
+    expect(loads.map((l) => [l.attempt, l.width, l.scheme, l.url])).toEqual([
+      [1, 834, scheme, pageUrl()],
+      [2, 834, scheme, pageUrl()]
+    ]);
+    expect(pauses).toEqual([]);
+
+    const stillWrong = deps([wrong, wrong, corrected]);
+    expect(await inspectLayoutPage(request, stillWrong.d)).toEqual(wrong);
+    expect(stillWrong.loads).toHaveLength(2);
+    const timedOut = { scheme, error: 'Timed out measuring the page.' };
+    const failed = deps([wrong, timedOut]);
+    expect(await inspectLayoutPage(request, failed.d)).toEqual(timedOut);
+    const other = deps([timedOut, corrected]);
+    expect(await inspectLayoutPage(request, other.d)).toEqual(timedOut);
+    expect(other.loads).toHaveLength(1);
   });
 
   it('checks an isolated load against its own address even when another mount has the same sections', async () => {

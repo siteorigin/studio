@@ -227,13 +227,6 @@ export async function measureLayoutPage(page: CdpPage, load: LayoutPageLoad, sig
     if (finished) return;
     await page.send('Runtime.enable');
     if (finished) return;
-    if (media.features.length) {
-      // The window's own page too, for a frame that shares its process.
-      await page.send('Emulation.setEmulatedMedia', media);
-      if (finished) return;
-      await page.send('Target.setAutoAttach', FOLLOW);
-      if (finished) return;
-    }
     const opened = new Promise<void>((resolve) => (hostLoaded = resolve));
     const nav = (await page.send('Page.navigate', { url: load.host })) as { frameId?: unknown; errorText?: string };
     if (finished) return;
@@ -241,6 +234,14 @@ export async function measureLayoutPage(page: CdpPage, load: LayoutPageLoad, sig
       throw new Error(`its window could not open its page (${nav.errorText ?? 'no frame'})`);
     await opened;
     if (finished) return;
+    // The empty host can run in a different process from the initial blank page. Tell the host once it has
+    // loaded, and start following its child frames before we create the one that will show the preview.
+    if (media.features.length) {
+      await page.send('Emulation.setEmulatedMedia', media);
+      if (finished) return;
+      await page.send('Target.setAutoAttach', FOLLOW);
+      if (finished) return;
+    }
     // A world of this process's own on the window's page, made once it has loaded: only it has the binding, so no
     // script of a page can pass anything on as the frame's.
     await page.send('Runtime.addBinding', { name: RELAY, executionContextName: WORLD });
