@@ -24,6 +24,17 @@ import {
 } from '@shared/hosting';
 import { withBuiltin } from './helpers/builtin-form';
 
+/** `count` website exports made before, newest first, each at a folder of its own, as Recent exports lists them. */
+const earlier = (count: number) =>
+  Array.from({ length: count }, (_, i) => ({
+    kind: 'site',
+    format: 'folder',
+    path: `/exports/test-studio-site-${count - i}`,
+    exportedAt: `2026-08-0${count - i}T10:42:00.000Z`,
+    revision: count - i,
+    notes: []
+  }));
+
 const browserInstalled = existsSync(chromium.executablePath());
 const SITE = 'http://export-modal.test';
 const renderer = (path: string) => JSON.stringify(resolve('src/renderer/src', path));
@@ -946,17 +957,18 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
 
   // The smallest window the app allows (src/main/app/window.ts), and the common laptop size in the report.
   it.each([
-    [1100, 640, false],
-    [1440, 760, true]
-  ])('keeps both exports in reach at %i×%i while the warnings scroll', async (width, height, scrolls) => {
-    await open(width, height);
+    [1100, 640],
+    [1440, 760]
+  ])('keeps both exports in reach at %i×%i while the warnings scroll', async (width, height) => {
+    // The smallest window overflows with the notes choice, a taller one with an export listed (#7073).
+    await open(width, height, height < 700 ? { state: withNotes('business') } : { recent: earlier(1) });
     await openReviews();
     // The case is the real one: both kinds of warning are listed, and both exports can be started.
     expect(await page.locator('[data-testid="export-sample-contacts"], [data-testid^="export-sample-email"]').count()).toBeGreaterThan(1);
     expect(await page.locator('.export-card:not([aria-disabled="true"])').count()).toBe(2);
     expect(await inReach()).toEqual([true, true]);
-    // Side by side in the smallest window, the exports leave room for everything on the tab (#7074); stacked, it scrolls.
-    expect(await scrollWarnings('bottom')).toBe(scrolls);
+    // The case is the real one: there is more above the exports than the dialog has room for.
+    expect(await scrollWarnings('bottom')).toBe(true);
     expect(await inReach()).toEqual([true, true]);
     await scrollWarnings('top');
     expect(await inReach()).toEqual([true, true]);
@@ -1050,7 +1062,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     expect(await page.locator('[data-testid="export-pages"]:not(.export-card *)').count()).toBe(0);
     // The website card promises what the export takes out of photos, videos and recordings alike (#2197).
     expect(await page.getByTestId('export-photo-privacy').innerText()).toBe(
-      'Removes where photos, videos and recordings were made, and the camera and device details. Credits, copyright, orientation and color stay.'
+      'Removes location and device details from photos, videos and recordings.'
     );
     expect(await inReach()).toEqual([true, true]);
   });
@@ -1105,7 +1117,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
       'Also includes 1 draft page, 1 draft entry and the original of 1 cropped or rotated image.'
     );
     expect(await card.getByTestId('export-source-photo-privacy').innerText()).toBe(
-      'Photos stay exactly as imported, including any location they record.'
+      'Photos, videos and recordings keep their location details.'
     );
     await card.click();
     await page.waitForFunction('window.__sourceCalls.length === 1');
@@ -1117,7 +1129,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     expect(await card.getByTestId('export-source-extras').count()).toBe(0);
     expect(await card.innerText()).toContain('Drafts, unused library files and the originals of cropped images are left out.');
     expect(await card.getByTestId('export-source-photo-privacy').innerText()).toBe(
-      'Removes where photos, videos and recordings were made, and the camera and device details.'
+      'Removes location and device details from photos, videos and recordings.'
     );
     // The two cards agree on where the drafts go (#5830): the website card no longer says the editable project keeps
     // them, and the editable card counts what it leaves out.
@@ -1152,9 +1164,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     const lock = page.getByRole('switch', { name });
     expect(await lock.isChecked()).toBe(false);
     expect(await lock.isDisabled()).toBe(false);
-    expect(await described(name)).toBe(
-      'The copy opens with its layout and styles locked, for a client to change the words and pictures. This project stays as it is.'
-    );
+    expect(await described(name)).toBe('The copy opens with layout and styles locked. This project stays as it is.');
     await lock.click();
     expect(await lock.isChecked()).toBe(true);
     await card.click();
@@ -1183,6 +1193,64 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     await page.waitForFunction('window.__sourceCalls.length === 1');
     expect(await page.evaluate('window.__sourceCalls')).toEqual(['["folder"]']);
     expect(await page.evaluate('window.__modeCalls ?? []')).toEqual([]);
+  });
+
+  it('keeps each note short, with the full list of what published content leaves out one click away (#7073)', async () => {
+    await open(1440, 900, { quiet: true });
+    const choice = page.getByRole('switch', { name: 'Published content only' });
+    const row = page.locator('.export-source-options .switch-row', { has: choice });
+    expect(await row.locator('.field-hint').innerText()).toBe('Leaves out drafts, unused files and photo locations.');
+    await row.locator('.info-tip').click();
+    const tip = page.locator('.info-bubble');
+    for (const left of [
+      'draft pages and entries',
+      'scheduled for later',
+      'unused library files',
+      'originals of cropped',
+      'password',
+      'Synced collections',
+      'device details'
+    ])
+      expect(await tip.innerText()).toContain(left);
+    // Reading it changes nothing.
+    expect(await choice.isChecked()).toBe(false);
+    // The format is said to a screen reader for either choice, and takes no room on screen.
+    const format = page.getByRole('radiogroup', { name: 'Save as' });
+    const hint = page.locator('#export-format-hint');
+    expect(await format.getAttribute('aria-describedby')).toBe('export-format-hint');
+    expect(await hint.textContent()).toBe('Each export is saved as a folder of files, ready to upload or open.');
+    expect((await hint.boundingBox())!.height).toBeLessThanOrEqual(1);
+    await page.getByRole('radio', { name: 'ZIP file' }).click();
+    expect(await hint.textContent()).toBe('Each export is saved as one .zip file, easy to send or attach.');
+  });
+
+  it.each([
+    [1440, 900, true],
+    [800, 700, true],
+    [1100, 700, false]
+  ])('keeps the editable project’s options inside its card at %i×%i, or under both cards (#7073)', async (width, height, inside) => {
+    await open(width, height, { state: withNotes('business'), quiet: true });
+    const group = page.getByRole('group', { name: 'Options for the editable project' });
+    expect(await group.count()).toBe(1);
+    const at = await page.evaluate<{ text: number; rows: number[]; heading: number; line: string }>(`(() => {
+      const left = (el) => el.getBoundingClientRect().left;
+      const options = document.querySelector('.export-source-options');
+      return {
+        text: left(document.querySelector('.export-card.secondary strong')),
+        rows: [...options.children].filter((el) => el.tagName !== 'H4').map(left),
+        heading: options.querySelector('h4').getBoundingClientRect().height,
+        line: getComputedStyle(options).borderTopWidth
+      };
+    })()`);
+    expect(at.line).toBe('0px');
+    expect(at.rows).toHaveLength(3);
+    if (inside) {
+      for (const row of at.rows) expect(Math.abs(row - at.text)).toBeLessThan(1);
+      expect(at.heading).toBeLessThanOrEqual(1);
+    } else {
+      for (const row of at.rows) expect(row).toBeLessThan(at.text - 40);
+      expect(at.heading).toBeGreaterThan(10);
+    }
   });
 
   it('holds back the published-only editable export, as the website, while a published page links to a draft (#2140)', async () => {
@@ -1722,7 +1790,7 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
       `document.querySelector('.export-card.secondary').getAttribute('aria-describedby').split(' ').map((id) => document.getElementById(id)?.textContent)`
     );
     expect(described).toHaveLength(2);
-    expect(described[0]).toMatch(/^Your site’s editable project/);
+    expect(described[0]).toMatch(/^Edit it in SiteOrigin Studio/);
     expect(described[1]).toBe('Include the project brief and to-do list in the editable project');
     // The folder chooser cancelled, then an export that fails: the choice stays for another try.
     await exportOnce(1);
@@ -1790,16 +1858,17 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
   });
 
   it.each([
-    [1100, 640, true],
-    [1100, 700, false]
-  ])('keeps both exports and the notes choice in reach at %i×%i (#2194)', async (width, height, scrolls) => {
-    await open(width, height, { state: withNotes('business') });
+    [1100, 640],
+    [1100, 700]
+  ])('keeps both exports and the notes choice in reach at %i×%i (#2194)', async (width, height) => {
+    // The taller window overflows only with an export listed (#7073).
+    await open(width, height, { state: withNotes('business'), recent: height < 700 ? [] : earlier(1) });
     await openReviews();
     expect(await inReach()).toEqual([true, true]);
     const box = (await page.locator('.export-private-notes').boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(height);
     expect(await page.evaluate<number>(`document.querySelector('.modal-body').clientHeight`)).toBeGreaterThanOrEqual(100);
-    expect(await scrollWarnings('bottom')).toBe(scrolls);
+    expect(await scrollWarnings('bottom')).toBe(true);
     expect(await inReach()).toEqual([true, true]);
   });
 
@@ -4315,9 +4384,11 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
     locale,
     timezoneId,
     developer = true,
-    height = 900
+    height = 900,
+    recent = []
   }: {
     height?: number;
+    recent?: object[];
     state?: ProjectState;
     ask?: object;
     bridge?: string;
@@ -4345,7 +4416,7 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
       if (path === '/app.css') return route.fulfill({ contentType: 'text/css; charset=utf-8', body: built.styles });
       return route.fulfill({
         contentType: 'text/html; charset=utf-8',
-        body: `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/app.css"><body><div id="root"></div><script>${bridge}${developer ? 'window.__developer = true;' : ''}${setup}window.__project = ${JSON.stringify(state).replace(/</g, '\\u003c')}; window.__recent = []; window.__ask = ${JSON.stringify(ask)};</script><script src="/app.js"></script>`
+        body: `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/app.css"><body><div id="root"></div><script>${bridge}${developer ? 'window.__developer = true;' : ''}${setup}window.__project = ${JSON.stringify(state).replace(/</g, '\\u003c')}; window.__recent = ${JSON.stringify(recent)}; window.__ask = ${JSON.stringify(ask)};</script><script src="/app.js"></script>`
       });
     });
     await page.goto(`${SITE}/`);
@@ -4435,18 +4506,38 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
     await expect.poll(() => page.getByRole('tabpanel', { name: 'Publish to web' }).innerText()).toMatch(/^Publishes to test-studio /);
     await tab('Export files').click();
     expect(await note.isVisible()).toBe(false);
-    expect(await page.locator('.export-intro').innerText()).toBe(
-      'Save your website files for hosting, or an editable project for backup or handoff.'
-    );
+    // Nor here (#7073): it opens on the choice itself.
+    await expect.poll(() => page.getByRole('tabpanel', { name: 'Export files' }).innerText()).toMatch(/^What to export\s+Save as/);
     const card = page.locator('.export-card.secondary');
+    expect(await card.innerText()).toContain('Edit it in SiteOrigin Studio, or build its code with standard tools.');
     const line = 'Edit visually in SiteOrigin Studio, or edit and build the source code with standard developer tools.';
-    expect(await card.innerText()).toMatch(new RegExp(`Your site’s editable project, [^.]+\\. ${line.replace(/\./g, '\\.')}`));
     await page.getByRole('switch', { name: 'Published content only' }).click();
     expect(await card.innerText()).toMatch(
       new RegExp(
         `Your site’s published pages and entries as an editable project, [^.]+\\. ${line.replace(/\./g, '\\.')} Drafts, unused library files and the originals of cropped images are left out\\.`
       )
     );
+  });
+
+  it.each(['light', 'dark'])('shows a new site’s Export files without scrolling, in %s (#7073)', async (appearance) => {
+    await open({ state: createStarterState('business', 'Test Studio', false) });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.evaluate(`document.documentElement.dataset.appearance = '${appearance}'`);
+    await tab('Export files').click();
+    await page.locator('.export-files-after .publish-checks-toggle').waitFor();
+    const seen = await page.evaluate<{ over: number; foot: number; bottoms: number[]; body: number }>(`(() => {
+      const body = document.querySelector('.modal-body');
+      const bottom = (s) => document.querySelector(s).getBoundingClientRect().bottom;
+      return {
+        over: body.scrollHeight - body.clientHeight,
+        foot: bottom('.modal-foot'),
+        body: body.getBoundingClientRect().bottom,
+        bottoms: ['.export-site-group', '.export-source-group', '.export-files-after'].map(bottom)
+      };
+    })()`);
+    expect(seen.over).toBeLessThanOrEqual(0);
+    expect(seen.foot).toBeLessThanOrEqual(900);
+    for (const bottom of seen.bottoms) expect(bottom).toBeLessThanOrEqual(seen.body);
   });
 
   /** Where the Publish dialog's parts are, its height, its hold, and the empty body under what it holds (#3430). */
@@ -4480,7 +4571,8 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
   ])(
     'fits the tab it opens on, keeps the title and tabs where they are, and never shrinks once a tab is chosen with %s (#3430)',
     async (_, choose) => {
-      await open();
+      // A site exported before, its exports listed: taller than Publish to web, as a new site's choice alone is not (#7073).
+      await open({ recent: earlier(2) });
       // A window with room above Publish's tallest: its top edge is where that sits centred.
       await page.setViewportSize({ width: 1440, height: 1000 });
       await expect.poll(() => page.getByTestId('publish-target').innerText()).toContain('Publishes to test-studio on Netlify');

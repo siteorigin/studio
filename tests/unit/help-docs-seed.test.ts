@@ -529,6 +529,11 @@ describe('product instructions in the installed manual and the question service 
     expect(section('editing.publishing#website').text).toMatch(
       /draft pages, draft entries, library files used only by drafts, the private brief and the to-do list/
     );
+    // What the export card no longer has room for (#7073).
+    expect(copy).toMatch(/omits drafts, scheduled entries, unused files, cropped originals and the website’s password/);
+    expect(section('editing.publishing#website').text).toMatch(
+      /removes location, camera and device details.*credits, copyright, orientation and color stay/s
+    );
   });
 
   it('explains how both sync paths rebuild pages and protect existing content', () => {

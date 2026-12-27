@@ -3122,7 +3122,8 @@ export function ExportModal() {
             />
           </fieldset>
         </div>
-        <span className="export-format-hint" id="export-format-hint">
+        {/* What the choice saves, for a screen reader: on screen the switch and each card's button already say it. */}
+        <span className="sr-only" id="export-format-hint">
           {format === 'zip'
             ? 'Each export is saved as one .zip file, easy to send or attach.'
             : 'Each export is saved as a folder of files, ready to upload or open.'}
@@ -3200,11 +3201,7 @@ export function ExportModal() {
                 </span>
               )}
               <span className="export-card-line export-card-photos" data-testid="export-photo-privacy">
-                <MapPinOff aria-hidden />{' '}
-                <span>
-                  Removes where photos, videos and recordings were made, and the camera and device details. Credits, copyright, orientation
-                  and color stay.
-                </span>
+                <MapPinOff aria-hidden /> <span>Removes location and device details from photos, videos and recordings.</span>
               </span>
             </span>
           </span>
@@ -3255,23 +3252,19 @@ export function ExportModal() {
                     </span>
                   )}
                   <span className="export-card-line export-card-photos" data-testid="export-source-photo-privacy">
-                    <MapPinOff aria-hidden />{' '}
-                    <span>Removes where photos, videos and recordings were made, and the camera and device details.</span>
+                    <MapPinOff aria-hidden /> <span>Removes location and device details from photos, videos and recordings.</span>
                   </span>
                 </>
               ) : (
                 <>
-                  <span className="export-card-line">
-                    Your site’s editable project, {formatWords}. Edit visually in SiteOrigin Studio, or edit and build the source code with
-                    standard developer tools.
-                  </span>
+                  <span className="export-card-line">Edit it in SiteOrigin Studio, or build its code with standard tools.</span>
                   {extrasText && (
                     <span className="export-card-line" data-testid="export-source-extras">
                       {extrasText}
                     </span>
                   )}
                   <span className="export-card-line export-card-photos" data-testid="export-source-photo-privacy">
-                    <MapPin aria-hidden /> <span>Photos stay exactly as imported, including any location they record.</span>
+                    <MapPin aria-hidden /> <span>Photos, videos and recordings keep their location details.</span>
                   </span>
                 </>
               )}
@@ -3305,7 +3298,8 @@ export function ExportModal() {
             checked={publishedOnly}
             onChange={setPublishedOnly}
             label="Published content only"
-            hint="For a handoff: the editable project leaves out drafts, unused library files and the originals of cropped images, and removes where photos were taken."
+            hint="Leaves out drafts, unused files and photo locations."
+            info="The copy leaves out draft pages and entries, entries scheduled for later, unused library files, the originals of cropped or rotated images, and the website’s password. Synced collections keep their published entries but are disconnected from their sources. Photos, videos and recordings lose their location, camera and device details."
             disabled={!!busy || sideBusy || blocked}
           />
           {/* Content mode (#2403) for the copy alone (#6992): the editable project opens with its design locked, the open
@@ -3318,7 +3312,7 @@ export function ExportModal() {
             hint={
               designLocked
                 ? 'This project’s design is locked, so the copy opens locked too. Unlock it in Site settings › Project.'
-                : 'The copy opens with its layout and styles locked, for a client to change the words and pictures. This project stays as it is.'
+                : 'The copy opens with layout and styles locked. This project stays as it is.'
             }
             disabled={designLocked || !!busy || sideBusy || blocked}
           />
@@ -3571,9 +3565,6 @@ export function ExportModal() {
         </>
       ) : (
         <>
-          {!shown && !busy && (
-            <p className="export-intro">Save your website files for hosting, or an editable project for backup or handoff.</p>
-          )}
           {choice}
           {unexported && <UnexportedNote changes={unexported} again={!readOnly} find={staleRow >= 0 ? findStale : undefined} />}
           {/* The address question and what is worth checking follow the export's own choices, rather than standing above
