@@ -22,6 +22,7 @@ import type { ListItem, PageDoc, ProjectState } from '@shared/types';
 import type { RunAttempt } from './orchestrator-attempt';
 import { refused } from './orchestrator-project';
 import { askUser } from './orchestrator-questions';
+import { currentPhoneReview, exactPhoneEdit } from './local-component-repairs';
 
 const clean = (s: string) =>
   s
@@ -580,6 +581,15 @@ export async function approveLocalChanges(attempt: RunAttempt, operations: EditO
   const { session, run } = attempt;
   const stale = () => refused(attempt, 'STALE_REVISION', 'The site changed. Read it again. Nothing was changed.', true);
   if (session.revision !== revision) return stale();
+  const offer = attempt.current?.phoneStyles;
+  const phone = currentPhoneReview(attempt);
+  if (offer && (!phone || phone.offer !== offer || offer.revision !== revision)) return stale();
+  if (phone) {
+    if (typeof phone.request === 'string')
+      return refused(attempt, 'SCOPE_MISMATCH', 'Only a check was requested. Nothing was changed.', false);
+    if (!offer || !exactPhoneEdit(phone, offer.styles, operations))
+      return refused(attempt, 'SCOPE_MISMATCH', 'Use the full set of phone styles tested together. Nothing was changed.', true);
+  }
   // The words an entry would lose. The first write that drops paragraphs while changing others is sent back, since a
   // small model often sends the one paragraph it changed as the whole text; the next is the author's to allow.
   const losses = entryTextLosses(session.state, operations);

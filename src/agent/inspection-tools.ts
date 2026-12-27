@@ -8,7 +8,8 @@ import { VIEWPORT_PRESETS } from '@shared/styles';
 import { previewedEntry } from '@shared/inspect-target';
 import { hasDarkPalette, type PaletteScheme } from '@shared/color-scheme';
 import { previewTargetFor } from './context';
-import { checkPhoneStyles } from './component-repairs';
+import { checkPhoneStyles, type PhoneStyle } from './component-repairs';
+import { phoneSuggestions, recordPhoneCheck } from './local-component-repairs';
 import {
   digestComponentInspection,
   inspectionSteps,
@@ -304,6 +305,7 @@ export async function inspectComponent(
   host: ToolHost
 ): Promise<ToolOutcome | ResultOutcome> {
   const pinned = host.inspectionDefinition?.();
+  const review = host.phoneReview?.();
   if (pinned && (a.definitionId !== pinned || a.componentId !== undefined || a.nodeId !== undefined || a.owner !== undefined))
     return toolError('SCOPE_MISMATCH', `Inspect the open component with definitionId "${pinned}".`);
   const target = resolveInspectTarget(state, a);
@@ -330,6 +332,16 @@ export async function inspectComponent(
   if (!host.inspectComponent) return failed('measuring a component is not available here.', false);
   const window = cases.slice(offset, offset + MAX_CASES);
   const revision = host.revision();
+  const local =
+    review && review.definitionId === pinned && pinned === target.def.id && !target.placement && !offset && !dualPalette
+      ? review
+      : undefined;
+  // Starting another measurement invalidates its predecessor even when
+  // the next frame fails to load. Keep an earlier edit for its receipt.
+  if (local) {
+    local.measured = undefined;
+    if (local.offer?.revision === revision) local.offer = undefined;
+  }
   let results: ComponentPreviewResult[];
   try {
     const steps = inspectionSteps(target, window);
@@ -355,14 +367,29 @@ export async function inspectComponent(
     );
   const content = fitComponentCheck({ revision, ...digest.content });
   const roomFor = (extra: object) => JSON.stringify({ ...content, ...extra }).length <= MAX_RESULT_CHARS - 200;
-  if (a.suggestRepairs && !dualPalette && !content.omittedFindings) {
+  const request = local && host.phoneReview?.() === local && typeof local.request === 'object' ? local.request : undefined;
+  let tested: PhoneStyle[] | undefined;
+  if ((request || (!review && a.suggestRepairs)) && !dualPalette && !content.omittedFindings) {
     const inspect = host.inspectComponent;
     try {
-      const repair = await checkPhoneStyles(state, target.def, digest, async (trial) => {
-        const reports = await inspect(inspectionSteps(target, window), a.scheme, trial);
-        return digestComponentInspection(target, window, reports, { offset, total: cases.length, all: cases });
-      });
-      if (repair && roomFor({ repair })) content.repair = repair;
+      const checked = await checkPhoneStyles(
+        state,
+        target.def,
+        digest,
+        async (trial) => {
+          const reports = await inspect(inspectionSteps(target, window), a.scheme, trial);
+          return digestComponentInspection(target, window, reports, { offset, total: cases.length, all: cases });
+        },
+        request
+      );
+      if (checked && (!review || host.phoneReview?.() === local)) {
+        const { styles, repair, findings } = checked;
+        const extra = request ? phoneSuggestions(styles, findings, repair.remaining) : { repair };
+        if (roomFor(extra)) {
+          Object.assign(content, extra);
+          if (request) tested = styles;
+        }
+      }
     } catch {
       // A failed second measurement never invalidates the original findings.
     }
@@ -372,7 +399,8 @@ export async function inspectComponent(
         revision: host.revision()
       });
   }
-  if (a.suggestRepairs && !content.repair && content.findings) {
+  if (local && host.phoneReview?.() === local) recordPhoneCheck(local, revision, digest, tested);
+  if (!review && a.suggestRepairs && !content.repair && content.findings) {
     const repairUnavailable = dualPalette
       ? 'This design uses two palettes. Check the findings in both before editing.'
       : 'Studio could not verify a phone fix for these findings. Review the design and its placements.';

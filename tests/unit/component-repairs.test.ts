@@ -5,6 +5,7 @@ import { applyOperations } from '@pipeline/apply';
 import type { ComponentPreviewResult } from '@shared/component-preview';
 import type { ToolHost } from '@agent/tool-host';
 import { inspectComponent } from '@agent/inspection-tools';
+import type { PhoneReview } from '@agent/local-component-repairs';
 import { staticInspector } from '../../scripts/eval/component-diagnostics';
 
 function fixture() {
@@ -258,3 +259,98 @@ it.each(['unmeasured', 'desktop', 'wrong order', 'different subject', 'uncertain
     expect(inspect).toHaveBeenCalledTimes(1);
   }
 );
+
+it('distinguishes an external suggestion for all placements from a local request that could mean either text node', async () => {
+  const { inspect, definitionId, state } = fixture();
+  const { nodes } = state.components[definitionId].tree!;
+  const panel = nodes.panel,
+    hours = nodes.hours;
+  if (panel.kind !== 'element' || hours.kind !== 'text') throw Error('Missing fixture nodes');
+  panel.children.push('price');
+  nodes.price = { ...structuredClone(hours), id: 'price', text: 'Two seats for three dollars' };
+  const review: PhoneReview = { definitionId, request: { width: false, color: true } };
+  const host = { inspectComponent: inspect, revision: () => 9, inspectionDefinition: () => definitionId } as unknown as ToolHost;
+  const external = await inspectComponent({ definitionId, suggestRepairs: true }, state, host);
+  expect(external.ok).toBe(true);
+  expect(external.content).toMatchObject({
+    repair: {
+      changes: [
+        { input: { nodeId: 'panel', property: 'width' } },
+        { input: { nodeId: 'hours', property: 'color' } },
+        { input: { nodeId: 'price', property: 'color' } }
+      ]
+    }
+  });
+  host.phoneReview = () => review;
+  const local = await inspectComponent({ definitionId }, state, host);
+  expect(local.ok).toBe(true);
+  expect(local.content).not.toHaveProperty('possibleChanges');
+  expect(review.offer).toBeUndefined();
+  expect(review.measured?.revision).toBe(9);
+});
+
+it('stores only the requested property and clears its exact offer if a later check at the same revision is incomplete', async () => {
+  const { inspect, definitionId, state, measure } = fixture();
+  const review: PhoneReview = { definitionId, request: { width: true, color: false } };
+  const host = {
+    inspectComponent: inspect,
+    revision: () => 5,
+    inspectionDefinition: () => definitionId,
+    phoneReview: () => review
+  } as unknown as ToolHost;
+  const first = await inspectComponent({ definitionId }, state, host);
+  expect(first.content).toHaveProperty('possibleChanges', [
+    { scope: 'phone', styles: [{ nodeId: 'panel', property: 'width', value: 'fill' }] }
+  ]);
+  expect(review.offer).toEqual({ revision: 5, styles: [{ nodeId: 'panel', property: 'width', value: 'fill' }] });
+  inspect.mockImplementationOnce(async (steps, scheme) => {
+    const outcomes = await measure(steps, undefined, scheme);
+    const last = outcomes.at(-1)!;
+    last.report = { ...(last.report as object), omittedIssues: 1 };
+    return outcomes;
+  });
+  const next = await inspectComponent({ definitionId }, state, host);
+  expect(next.content).toHaveProperty('incomplete', true);
+  expect(review.offer).toBeUndefined();
+});
+
+it('cannot reuse the suggested change after the request changes in the middle of verification', async () => {
+  const { inspect, definitionId, state, measure } = fixture();
+  const original: PhoneReview = { definitionId, request: { width: true, color: true } };
+  const later: PhoneReview = { definitionId, request: 'review' };
+  let target = original;
+  const host = {
+    inspectComponent: inspect,
+    revision: () => 6,
+    inspectionDefinition: () => definitionId,
+    phoneReview: () => target
+  } as unknown as ToolHost;
+  inspect.mockImplementation(async (steps, scheme, draft) => {
+    if (draft) target = later;
+    return measure(steps, undefined, scheme, draft);
+  });
+  const result = await inspectComponent({ definitionId }, state, host);
+  expect(target).toBe(later);
+  expect(later.offer).toBeUndefined();
+  expect(original.offer).toBeUndefined();
+  expect(result.content).not.toHaveProperty('possibleChanges');
+  expect(result.content).not.toHaveProperty('note');
+});
+
+it('retires the old offer even if a second measurement at the same revision fails to open', async () => {
+  const { inspect, definitionId, state } = fixture();
+  const review: PhoneReview = { definitionId, request: { width: true, color: true } };
+  const host = {
+    inspectComponent: inspect,
+    revision: () => 7,
+    inspectionDefinition: () => definitionId,
+    phoneReview: () => review
+  } as unknown as ToolHost;
+  const check = () => inspectComponent({ definitionId }, state, host);
+  expect((await check()).ok).toBe(true);
+  expect(review.offer?.styles).toHaveLength(2);
+  inspect.mockRejectedValueOnce(new Error('The preview did not open.'));
+  expect((await check()).ok).toBe(false);
+  expect(review.offer).toBeUndefined();
+  expect(review.measured).toBeUndefined();
+});

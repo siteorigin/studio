@@ -5,7 +5,8 @@
 // nothing is sent to a real provider.
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { createProject, eventually, launch, scratch, step, showRightPanel } from './harness.mjs';
+import { createProject, eventually, launch, scratch, step } from './harness.mjs';
+import { componentChat } from './fixtures/component-chat.mjs';
 import { MockOpenAIServer, envelopeReply } from '../unit/mock-openai-server.ts';
 
 const { WORK, SHOTS, cleanup } = scratch('ai-edit-everywhere');
@@ -106,26 +107,7 @@ try {
   await eventually(async () => assert.ok((await win.locator('.chat .suggestions').count()) > 0, 'a page offers starters'));
 
   step('the hero is edited everywhere, at its overview');
-  await win.locator('.rail-right [data-rail="ai"]').click();
-  if (!(await win.locator('[role="tree"][aria-label="Layers"]').first().isVisible()))
-    await win.locator('.rail [aria-label="Layers"]').click();
-  await win.locator('[role="tree"][aria-label="Layers"] .list-item', { hasText: 'Split hero' }).first().click();
-  await showRightPanel(win, 'inspect');
-  const compSection = win.locator('.section-head', { hasText: 'Component' });
-  if ((await compSection.getAttribute('aria-expanded')) === 'false') await compSection.click();
-  await win
-    .locator('#dock-panel-inspect [data-section="component"]')
-    .getByRole('button', { name: 'Edit everywhere…', exact: true })
-    .click();
-  await win
-    .getByRole('dialog')
-    .getByRole('button', { name: /Edit (everywhere|design)/ })
-    .click();
-  await win.locator('.mode-band').waitFor();
-  // Entering selects the whole design; Escape steps back to its overview, with nothing selected.
-  await win.keyboard.press('Escape');
-  await eventually(async () => assert.equal(await win.locator('.ov-selected').count(), 0, 'the overview has nothing selected'));
-  await win.locator('.mode-band').waitFor();
+  await componentChat(win, 'Split hero');
 
   const before = await snapshot();
   const def = Object.values(before.state.components).find((d) => d.owner === 'project' && d.name === 'Split hero');
@@ -135,9 +117,6 @@ try {
   const homeBefore = JSON.stringify(home);
 
   step('the composer is about the component, not the page behind it');
-  if ((await win.locator('.rail-right [data-rail="ai"]').getAttribute('aria-pressed')) !== 'true')
-    await win.locator('.rail-right [data-rail="ai"]').click();
-  await message().waitFor();
   await eventually(async () => assert.match(await chips().locator('.chip.def').innerText(), /\bSplit hero\b/));
   assert.doesNotMatch(await chips().innerText(), /Home|Whole site/, 'no page chip and no whole-site choice');
   // Its starters name the component, never the page behind it (#2059).

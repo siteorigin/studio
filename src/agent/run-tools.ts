@@ -2,6 +2,7 @@
  * The tools a run is offered (toolsForRun): chosen by what is selected or open, what the request asks for and what the
  * model can take.
  */
+import { hasDarkPalette } from '@shared/color-scheme';
 import type { FrontierLevel } from './frontier-consult';
 import { z } from 'zod';
 import type { OwnerRef, ProjectState } from '@shared/types';
@@ -133,6 +134,8 @@ export interface RunTools {
   /** The run may consult a frontier model (frontier-consult.ts), this much: its guidance says so. */
   consult?: FrontierLevel;
   adviceStep?: string;
+  /** Exact batch offered by an isolated component check on this turn. */
+  phoneStyles?: { revision: number; styles: import('./component-repairs').PhoneStyle[] };
   /** Make it my own (#3478): the theme component the run rebuilds, and the original as its instructions give it. */
   rebuild?: RebuildBrief;
   /** The request asks how to stop or recover (asksAboutStopping): a focused run is told only then. */
@@ -266,7 +269,10 @@ export function toolsForRun(
   ) {
     initial.tools = [
       ...initial.tools.filter((tool) => tool.name !== COMPONENT_CHECK),
-      definitionInspection(opts.definitionTarget.definitionId)
+      definitionInspection(
+        opts.definitionTarget.definitionId,
+        opts.capabilities.prompt === 'minimal' ? { palette: hasDarkPalette(opts.state.tokens) } : undefined
+      )
     ];
   }
   const chosen = withEditorTools(
@@ -783,7 +789,10 @@ function runTools(opts: {
     return {
       tools: [
         ...micro,
-        definitionRead(opts.definitionTarget.definitionId),
+        definitionRead(
+          opts.definitionTarget.definitionId,
+          capabilities.prompt === 'minimal' && !!state.components[opts.definitionTarget.definitionId]?.tree
+        ),
         ...reads,
         plainTool('search_assets'),
         plainTool('request_clarification')

@@ -1,4 +1,5 @@
 /** The state of one attempt at a request, which every part of the run reads and changes (orchestrator-loop.ts). */
+import type { PhoneReview } from './local-component-repairs';
 import type { FrontierLevel } from './frontier-consult';
 import type { Diagnostic } from '@pipeline/validate';
 import type {
@@ -325,6 +326,8 @@ export class RunAttempt {
   readonly requested = new Set<ToolGroup>();
   /** One precise brand change the local editor may offer after the author grants site scope. */
   localBrandColor?: string;
+  /** The local editor's isolated check, valid for this component and this request only. */
+  phoneReview?: PhoneReview;
   /**
    * Those of them the pre-turn tool router opened before the first step (#5501), which count as the model's own reading
    * of the request (a write among them asks the author first), kept apart so learning mode can tell them apart.

@@ -11,6 +11,7 @@ import { completenessNudge, findStubPages } from './completeness';
 import { changedText, requestedWords, wordsShort, wrongWordCount } from './entry-text';
 import { noteChangeLabels } from './note-tools';
 import { describeOps } from './report';
+import { phoneSummary } from './local-component-repairs';
 import { latestSectionRead, missingButtonLabel } from './section-edit';
 import { reusabilityNudge } from './reusability';
 import { emptyShopifyIssue, emptyShopifyNudge } from './shopify-tools';
@@ -559,6 +560,8 @@ async function keepChanges(attempt: RunAttempt, checked: CheckedChanges) {
     ...(shopifyHost?.changes() ?? []).map((label) => ({ label })),
     ...noteChangeLabels(noteStage.changes()).map((label) => ({ label }))
   ];
+  if (attempt.phoneReview && !unfinished.length && !attempt.editRefused && !versionsQueued.size && !needs(attempt, attempt.finalText).needs)
+    attempt.finalText = phoneSummary(attempt) ?? attempt.finalText;
   const label = turnName(attempt.finalText, withoutCode(userMsg.text));
   // The versions asked for as the changes leave the site (#1947) are saved only from a finished request whose last
   // change was made: never one that left pages unbuilt or a change refused.
@@ -696,6 +699,7 @@ async function finishUnchanged(
   // Component tools can be offered to local models without the page section tools.
   const localComponent = !!attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && attempt.authority.kind === 'component';
   const declined = (localComponent || attempt.toolCaps.sectionEdits) && attempt.editRefused;
+  if (!unfinished.length && !noted && !declined && attempt.phoneReview) attempt.finalText = phoneSummary(attempt) ?? attempt.finalText;
   const localEditContext =
     localComponent ||
     (!!attempt.ad.onDevice && !attempt.teacher && (attempt.authority.kind === 'selection' || !!attempt.toolCaps.sectionEdits)) ||

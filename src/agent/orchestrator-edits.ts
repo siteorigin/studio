@@ -14,6 +14,7 @@ import { assetUseLoss } from './asset-removal';
 import { misplacedDestination, misplacedButton, misplacedHeading, misplacedListEntry } from './local-buttons';
 import { isLocalStudent } from '@shared/ai-students';
 import { approveLocalChanges, offersTextTool } from './local-review';
+import { currentPhoneReview } from './local-component-repairs';
 import { entryTextLosses, isLargeLoss, LOSS_AUTHOR, lossRefusal } from './entry-text';
 import { approvePageRemoval } from './page-removal';
 import { checksReached } from './preview-check';
@@ -434,7 +435,17 @@ export async function applyChange(
       recoverable: true
     };
   };
-  const guard = kept || described.size ? (next: ProjectState | null) => kept?.(next) ?? decorativeOffered(next) : undefined;
+  // A new instruction can arrive while a verified edit is waiting for
+  // its turn to save. The old offer then has no authority to write.
+  const phone = attempt.current?.phoneStyles;
+  const guard =
+    kept || described.size || phone
+      ? (next: ProjectState | null): ToolError | null => {
+          if (phone && currentPhoneReview(attempt)?.offer !== phone)
+            return { code: 'SCOPE_MISMATCH', message: 'The request changed. Check the component again before editing.', recoverable: true };
+          return kept?.(next) ?? decorativeOffered(next);
+        }
+      : undefined;
   let res: Awaited<ReturnType<typeof session.apply>>;
   try {
     // A layout's run writes that layout: the grant is the run's own authority, never the model's (see shared/collection-grant).

@@ -15,6 +15,7 @@ import { rememberPage } from './completeness';
 import { diagnosticRank, diagnosticsChars, pageGlance, pageGlanceChars } from './context';
 import { conversationMentions } from './conversation-digest';
 import { definitionTarget } from './definition';
+import { startPhoneReview } from './local-component-repairs';
 import { offerDeviceAdvice } from './device-advice';
 import { asksForDirections } from './directions';
 import { asksForDownload } from './downloads';
@@ -432,6 +433,7 @@ export async function setUpAttempt(attempt: RunAttempt) {
   attempt.requestBranches = conversationMentions(userMsg.context?.mentions);
   await readBranches(attempt, [...attempt.requestBranches.map((m) => m.conversationId), ...steerBranches(turnSteers(msg))]);
 
+  attempt.phoneReview = startPhoneReview(attempt);
   startTools(attempt);
   writeRequest(attempt);
   startRun(attempt);

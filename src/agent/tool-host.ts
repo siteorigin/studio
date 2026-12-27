@@ -1,6 +1,7 @@
 /**
  * What the assistant's tools reach the project and the editor through (ToolHost): the orchestrator gives each run one.
  */
+import type { PhoneReview } from './local-component-repairs';
 import type { AssetRecord, ProjectState } from '@shared/types';
 import type {
   ChatCopiedComponent,
@@ -87,6 +88,7 @@ export interface ToolHost extends DescribeToolHost, VariationToolHost, CodeWrite
   inspectComponent?(steps: ComponentPreviewStep[], scheme?: PaletteScheme, draft?: ProjectState): Promise<ComponentPreviewResult[]>;
   /** A design edit stays on that component until the author widens its scope. */
   inspectionDefinition?(): string | undefined;
+  phoneReview?(): PhoneReview | undefined;
   /**
    * Make it my own (#3478): the theme component this run rebuilds as a design of the author's own (`sourceId`), and the
    * one new component it has built so far (`made`, which upsert_managed_component sets). That tool creates only that

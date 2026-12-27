@@ -15,6 +15,7 @@ import { slots } from './preview-check';
 import { ASK_HELP } from './help-tools';
 import { type ResultOutcome, serializeResult, stamp, toolError } from './result';
 import { savedButton, savedSelection } from './selection-focus';
+import { checkedPhoneReply } from './local-component-repairs';
 import { ticksOff } from './task-tools';
 import { outsideOffer } from './theme-update';
 import { editPageCopy } from './section-edit';
@@ -946,6 +947,12 @@ export async function runCalls(
   endTurn();
   // No further generation can change that decision. Use the editor's receipts.
   if (attempt.declinedLocalChange) return conclude('');
+  // Once both widths have been checked, an extra generation to restate
+  // the measurements can invent a ratio or claim an edit that never ran.
+  if (attempt.phoneReview && done.toolCalls.some((call) => call.name === 'inspect_component')) {
+    const receipt = checkedPhoneReply(attempt);
+    if (receipt) return conclude(receipt);
+  }
   // Some models send a read alongside Help in Ask. Record the receipts and show
   // the service response directly. A further generation could invent instructions
   // after an offline or declined request. An edit still goes through its usual checks.

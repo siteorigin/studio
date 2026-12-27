@@ -375,7 +375,7 @@ export function libraryTools(wanted: { save: boolean; use: boolean }): ToolDefin
 /** Importing an image from the web (#3272), offered by the orchestrator as the request asks. */
 export const importImageTool = (): ToolDefinition => plainTool('import_remote_image');
 
-export function definitionInspection(definitionId: string): ToolDefinition {
+export function definitionInspection(definitionId: string, minimal?: { palette: boolean }): ToolDefinition {
   const { offset, scheme } = plainTool(COMPONENT_CHECK).parameters.properties as Record<string, unknown>;
   return {
     name: COMPONENT_CHECK,
@@ -384,7 +384,7 @@ export function definitionInspection(definitionId: string): ToolDefinition {
     brief: 'Check both phone and desktop widths. Use offset only for next.offset.',
     parameters: {
       type: 'object',
-      properties: { definitionId: { type: 'string', enum: [definitionId] }, offset, scheme },
+      properties: { definitionId: { type: 'string', enum: [definitionId] }, offset, ...(!minimal || minimal.palette ? { scheme } : {}) },
       required: ['definitionId'],
       additionalProperties: false
     }
@@ -392,11 +392,18 @@ export function definitionInspection(definitionId: string): ToolDefinition {
 }
 
 /** read_component for the one design a run edits, with its structure read a part at a time. */
-export function definitionRead(definitionId: string): ToolDefinition {
+export function definitionRead(definitionId: string, managed = false): ToolDefinition {
   const schema = z.toJSONSchema(TOOL_ARGS.read_component.omit({ componentId: true, componentIds: true, packId: true }), {
     unrepresentable: 'any',
     io: 'input'
   }) as { properties: Record<string, unknown> };
+  if (managed) {
+    delete schema.properties.section;
+    schema.properties.placement = {
+      type: 'string',
+      description: 'A placed instance node ID with structure true. For screen widths use inspect_component.'
+    };
+  }
   return {
     name: 'read_component',
     ...describe('read_component'),

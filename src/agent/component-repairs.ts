@@ -6,7 +6,7 @@ import { applyOperations } from '@pipeline/apply';
 import type { ComponentDefinition, ProjectState } from '@shared/types';
 import { INSPECT_WIDTHS, type ComponentDigest, type ComponentFinding } from './component-inspection';
 
-type PhoneStyle = { nodeId: string } & ({ property: 'width'; value: 'fill' } | { property: 'color'; value: null });
+export type PhoneStyle = { nodeId: string } & ({ property: 'width'; value: 'fill' } | { property: 'color'; value: null });
 
 function paint(value: unknown) {
   return typeof value === 'string'
@@ -62,12 +62,17 @@ export async function checkPhoneStyles(
   state: ProjectState,
   def: ComponentDefinition,
   before: ComponentDigest,
-  inspect: (trial: ProjectState) => Promise<ComponentDigest>
+  inspect: (trial: ProjectState) => Promise<ComponentDigest>,
+  request?: Record<PhoneStyle['property'], boolean>
 ) {
   const findings = before.comparison?.phoneFindings;
   if (!findings?.length || findings.length > 8) return;
-  const styles = candidates(def, findings);
+  const styles = candidates(def, findings).filter((row) => !request || request[row.property]);
   if (!styles.length) return;
+  // The local check addresses kinds of defect. With two labels or two
+  // panels it cannot tell which the author meant. A full MCP inspection
+  // still gets every tested operation to consider before a preview.
+  if (request && new Set(styles.map((row) => row.property)).size !== styles.length) return;
   const owner = { kind: 'component' as const, id: def.id };
   const operations = styles.map((s) => ({ type: 'node.setStyle' as const, owner, scope: 'phone' as const, ...s }));
   const trial = applyOperations(state, operations).state;
@@ -94,9 +99,13 @@ export async function checkPhoneStyles(
     if (remaining.some((f) => f.at?.nodeId === nodeId && f.kind === kind)) return;
   }
   return {
-    changes: operations.map(({ type, ...input }) => ({ operation: type, input })),
-    checked: after.measured,
-    remaining: remaining.length,
-    note: 'Tested together on a copy. Review all placements in preview. Nothing was edited.'
+    styles,
+    findings: findings.length,
+    repair: {
+      changes: operations.map(({ type, ...input }) => ({ operation: type, input })),
+      checked: after.measured,
+      remaining: remaining.length,
+      note: 'Tested together on a copy. Review all placements in preview. Nothing was edited.'
+    }
   };
 }

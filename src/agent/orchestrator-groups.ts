@@ -62,6 +62,7 @@ import {
   wireOrder
 } from './tools';
 import type { ToolDefinition } from './types';
+import { currentPhoneReview, phoneMenu } from './local-component-repairs';
 import { redirectsToPage } from '@shared/redirects';
 import { draftTools } from './variations';
 import type { RunAttempt } from './orchestrator-attempt';
@@ -219,6 +220,10 @@ export function wordsOpen(attempt: RunAttempt, g: ToolGroup): boolean {
   if (g === 'selection_fields' && groupAsked[g] && attempt.ad.onDevice && !teacher) return true;
   // Keep the local editing menu small until there is a change to check.
   // Then offer requested checks without spending a turn on request_tools.
+  if ((g === 'checks' || g === 'advanced_styles') && attempt.phoneReview) {
+    const review = currentPhoneReview(attempt);
+    if (review && (g === 'checks' || (review.offer?.revision === attempt.session.revision && !attempt.mutated))) return true;
+  }
   if (g === 'checks' && attempt.mutated && attempt.ad.onDevice && !teacher) return groupAsked.checks;
 
   return (
@@ -847,6 +852,8 @@ export function runTools(attempt: RunAttempt): RunTools {
   }
   // The guard keeps the original read receipts even when the prompt budget
   // has shortened one. Only the next local request needs this reminder.
+  const phone = phoneMenu(attempt, actual);
+  if (phone) return phone;
   const last = attempt.items?.at(-1);
   if (
     attempt.toolCaps.sectionEdits &&

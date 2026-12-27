@@ -20,6 +20,7 @@ import { type ConsultAnswer, type ConsultFile, CONSULT_TIMEOUT_MS, MAX_CONSULTS,
 import { adviceRefusal } from './device-advice';
 import { quotedLabels } from './quoted-text';
 import { definitionTarget } from './definition';
+import { currentPhoneReview } from './local-component-repairs';
 import { describedBy } from './describe-tool';
 import { asksForThisPage } from './editor-nav';
 import { createHelpLookup } from './help-tools';
@@ -335,6 +336,7 @@ function scopeHost(attempt: RunAttempt) {
         : undefined,
     pageEvidence: !!attempt.current.pageEvidence,
     definitionTarget: () => startDefinition,
+    phoneReview: () => currentPhoneReview(attempt),
     inspectionDefinition: () => (ask ? undefined : definitionTarget(attempt.authority)?.definitionId),
     selectionLimited: () => attempt.authority.kind === 'selection',
     selectionGroup: () => attempt.authority.kind === 'selection' && !!attempt.authority.others?.length,

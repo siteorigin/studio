@@ -4,6 +4,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createStarterState } from '@catalogue/starters';
+import { applyOperations } from '@pipeline/apply';
+import { staticInspector } from '../../scripts/eval/component-diagnostics';
 import { effectiveTokens } from '@engine/effective-tokens';
 import { findContent } from '@shared/find-content';
 import { DeviceModels, editorDevice, onDeviceModels, personalizeDevice } from '../../src/main/on-device';
@@ -522,7 +524,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
     }
   );
 
-  type ScriptedCall = { id: string; name: string; args: object };
+  type ScriptedCall = { id: string; name: string; args: object; onReply?: (agent: Orchestrator) => void };
   async function offlineEditor(
     student: LocalStudent,
     online = false,
@@ -534,6 +536,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
       studio = false,
       story = false,
       emptyButton = false,
+      measureComponents = false,
       grid = false,
       resume = false,
       compact = false,
@@ -592,6 +595,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
         async *generate(body, _signal, report) {
           const action = calls[bodies.length];
           bodies.push(body);
+          if (action && 'onReply' in action) action.onReply?.(orch);
           if (action && 'malformed' in action)
             yield { type: 'error', code: 'invalid_request', malformed: true, message: 'Never replay this raw failure.' };
           else if (action && 'cutOff' in action) yield { ...reply, stopReason: 'max_tokens', text: 'A cut-off response', toolCalls: [] };
@@ -640,6 +644,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
         },
         compileAll: async () => [],
         inspectLayout: async () => ({ issues: [] }),
+        ...(measureComponents ? { inspectComponent: staticInspector(() => session.state) } : {}),
         onBusyChange: (busy) => {
           if (!busy) done();
         }
@@ -671,6 +676,240 @@ describe('SiteOrigin Studio’s own model loader', () => {
     };
     return { session, id, send };
   }
+
+  async function studioCard() {
+    const { session, send } = await offlineEditor('local-2b', false, false, true, true, { measureComponents: true });
+    const name = 'Venue details';
+    const made = await session.apply(
+      {
+        operations: [
+          {
+            type: 'component.upsert',
+            name,
+            properties: { caption: { type: 'string', label: 'Caption', default: 'Doors at six' } },
+            nodes: [
+              {
+                kind: 'element',
+                id: 'panel',
+                tag: 'aside',
+                children: ['time'],
+                styles: { base: { background: '#ffffff', width: '725px' } }
+              },
+              {
+                kind: 'text',
+                id: 'time',
+                tag: 'p',
+                text: { $prop: 'caption' },
+                styles: { base: { color: '#171717' }, phone: { color: '#eeeeee' } }
+              }
+            ]
+          }
+        ]
+      },
+      { source: 'user', label: 'Venue details' }
+    );
+    expect(made.ok).toBe(true);
+    const definitionId = Object.values(session.state.components).find((c) => c.name === name)!.id;
+    const context = { scope: undefined, mode: 'edit' as const, component: { id: definitionId, name } };
+    const inspect = { id: 'measure', name: 'inspect_component', args: { definitionId } };
+    const check = { ...inspect, id: 'verify' };
+    const width = { nodeId: 'panel', property: 'width', value: 'fill' } as const;
+    const color = { nodeId: 'time', property: 'color', value: null } as const;
+    const call = (...styles: object[]) => ({ id: 'write', name: 'style_definition_element', args: { scope: 'phone', styles } });
+    const before = structuredClone(session.state);
+    return { session, send, definitionId, context, inspect, check, width, color, call, before };
+  }
+
+  describe('on-device component checks', () => {
+    it('only offers phone edits tested together, checks both widths again and undoes them as one step', async () => {
+      const { session, send, definitionId, context, inspect, check, call, width, color, before } = await studioCard();
+      const turn = await send(
+        'Fix both phone issues, then check the design again.',
+        context,
+        [inspect, call(width, color), check],
+        'completed',
+        'I changed all the desktop widths too.'
+      );
+      try {
+        const menus = turn.bodies.map((b) => b.tools.map((t) => t.function.name));
+        expect(menus).toHaveLength(3);
+        expect(menus[0].sort()).toEqual(['inspect_component', 'read_component']);
+        expect(menus[1].sort()).toEqual(['inspect_component', 'read_component', 'style_definition_element']);
+        expect(menus[2].sort()).toEqual(['inspect_component', 'read_component']);
+        expect(turn.receipts.get('measure')).toContain('possibleChanges');
+        expect(turn.receipts.get('verify')).not.toContain('possibleChanges');
+        const batch = [width, color].map((row) => ({
+          type: 'node.setStyle' as const,
+          owner: { kind: 'component' as const, id: definitionId },
+          scope: 'phone' as const,
+          ...row
+        }));
+        expect(session.state).toEqual(applyOperations(before, batch).state);
+        expect(turn.message?.text).toContain('390 px and 1280 px');
+        expect(turn.message?.text).not.toContain('desktop widths too');
+        expect(turn.message?.result?.canUndo).toBe(true);
+        await turn.undo();
+        expect(session.state).toEqual(before);
+      } finally {
+        await turn.close();
+      }
+    });
+
+    it.each([
+      'How would you fix the phone contrast?',
+      'Check mobile and tell me what to fix. Do not change anything.',
+      'Fix both phone problems when I approve.'
+    ])('measures without offering writes for %s', async (text) => {
+      const { session, send, context, inspect, before } = await studioCard();
+      const turn = await send(text, context, [inspect], 'no-changes', 'I fixed it. The contrast is exactly 6.2:1.');
+      try {
+        expect(turn.bodies[0].tools.map((t) => t.function.name).sort()).toEqual(['inspect_component', 'read_component']);
+        expect(turn.bodies).toHaveLength(1);
+        expect(turn.receipts.get('measure')).not.toContain('possibleChanges');
+        expect(turn.message?.text).toContain('Nothing was changed.');
+        expect(turn.message?.text).toContain('low text contrast');
+        expect(turn.message?.text).toContain('wider than the screen');
+        expect(turn.message?.text).not.toContain('6.2');
+        expect(session.state).toEqual(before);
+      } finally {
+        await turn.close();
+      }
+    });
+
+    it.each([
+      ['width', 'Fix the mobile overflow, leaving the text colour alone. Check both widths again.', 'low text contrast'],
+      ['color', 'Do not fix the overflow. Please fix just the text contrast on mobile.', 'content wider than the screen']
+    ] as const)('only tests and offers %s when the author wants to keep the other problem', async (which, text, remaining) => {
+      const { session, send, definitionId, context, inspect, check, call, width, color, before } = await studioCard();
+      const style = which === 'width' ? width : color;
+      const turn = await send(text, context, [inspect, call(style), check], 'completed', 'All fixed, including on desktop.');
+      try {
+        expect(JSON.parse(turn.receipts.get('measure')!)).toMatchObject({ possibleChanges: [{ scope: 'phone', styles: [style] }] });
+        expect(turn.bodies).toHaveLength(3);
+        expect(session.state).toEqual(
+          applyOperations(before, [{ type: 'node.setStyle', owner: { kind: 'component', id: definitionId }, scope: 'phone', ...style }])
+            .state
+        );
+        expect(turn.message?.text).toContain(remaining);
+        expect(turn.message?.text).not.toContain('All fixed');
+      } finally {
+        await turn.close();
+      }
+    });
+
+    it('keeps the handoff to Preview when the model stops after the edit without checking the result', async () => {
+      const { send, context, inspect, call, width, color } = await studioCard();
+      const turn = await send('Fix both mobile issues.', context, [inspect, call(color, width)], 'completed', 'Rechecked. 7:1 on phones.');
+      try {
+        expect(turn.message?.text).toContain('in Preview');
+        expect(turn.message?.text).not.toContain('7:1');
+        expect(turn.message?.text).not.toContain('found no');
+        expect(turn.message?.result?.canUndo).toBe(true);
+      } finally {
+        await turn.close();
+      }
+    });
+
+    it('does not let a write in the same reply use the inspection it arrived with', async () => {
+      const { session, send, context, inspect, call, width, color, before } = await studioCard();
+      const turn = await send(
+        'Fix both mobile issues and check again.',
+        context,
+        [[inspect, call(width, color)]],
+        'no-changes',
+        'I could not edit the card.'
+      );
+      try {
+        expect(JSON.parse(turn.receipts.get('write')!)).toMatchObject({ ok: false });
+        expect(session.state).toEqual(before);
+      } finally {
+        await turn.close();
+      }
+    });
+
+    it('retains the checked batch after another read on the same revision in one reply', async () => {
+      const { send, context, inspect, call, width, color, check, definitionId } = await studioCard();
+      const read = { id: 'read', name: 'read_component', args: { definitionId } };
+      const turn = await send(
+        'Please fix the width and contrast issues on mobile.',
+        context,
+        [[inspect, read], call(width, color), check],
+        'completed'
+      );
+      try {
+        expect(JSON.parse(turn.receipts.get('read')!)).toMatchObject({ ok: true });
+        expect(turn.bodies).toHaveLength(3);
+        expect(turn.message?.text).toContain('390 px and 1280 px');
+        expect(turn.message?.result?.canUndo).toBe(true);
+      } finally {
+        await turn.close();
+      }
+    });
+
+    it('asks which measured issue the author meant instead of assuming report order', async () => {
+      const { session, send, context, inspect, before } = await studioCard();
+      const turn = await send(
+        'On the phone the text is faint and the card is too wide. Fix only the first issue.',
+        context,
+        [inspect],
+        'no-changes'
+      );
+      try {
+        expect(turn.bodies).toHaveLength(1);
+        expect(turn.message?.text).toContain('Which issue should I fix first?');
+        expect(session.state).toEqual(before);
+      } finally {
+        await turn.close();
+      }
+    });
+
+    it.each(['reply', 'save'])('discards a checked edit if the author changes course during the %s', async (point) => {
+      const { session, send, context, inspect, call, width, color, before } = await studioCard();
+      const original = session.apply.bind(session);
+      let accepted = false;
+      const offer = {
+        ...call(width, color),
+        onReply: (agent: Orchestrator) => {
+          const hold = () => {
+            accepted = agent.steer(agent.runId!, 'I have changed my mind. Keep the original design.').ok;
+          };
+          if (point === 'reply') hold();
+          else
+            vi.spyOn(session, 'apply').mockImplementationOnce((...args) => {
+              hold();
+              return original(...args);
+            });
+        }
+      };
+      const turn = await send('Fix both phone issues.', context, [inspect, offer], 'no-changes', 'Kept the original design.');
+      try {
+        expect(accepted).toBe(true);
+        expect(JSON.parse(turn.receipts.get('write')!)).toMatchObject({ ok: false });
+        expect(turn.message?.result?.canUndo).toBe(false);
+        expect(session.state).toEqual(before);
+      } finally {
+        await turn.close();
+      }
+    });
+
+    it('does not accept half of the tested batch, even if the tool name was offered', async () => {
+      const { session, send, context, inspect, call, width, before } = await studioCard();
+      const turn = await send(
+        'Fix the phone layout and contrast.',
+        context,
+        [inspect, call(width)],
+        'no-changes',
+        'The change could not be made.'
+      );
+      try {
+        expect(turn.receipts.get('write')).toContain('SCOPE_MISMATCH');
+        expect(turn.message?.result?.canUndo).toBe(false);
+        expect(session.state).toEqual(before);
+      } finally {
+        await turn.close();
+      }
+    });
+  });
 
   it('asks which entry a shared day means, cancels cleanly and edits just the chosen value without inference', async () => {
     const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
