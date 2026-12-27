@@ -1503,6 +1503,13 @@ it.each(['pages', 'collection'])(
       const direct = await inspect({ sources: true, replacements });
       expect(direct.body.truncated).toBeUndefined();
       expect(direct.body.changes).toMatchObject(items.map(({ entryId, sentences }) => ({ input: { entryId, excerpt: sentences[1] } })));
+      if (!offset) {
+        const picks = job.pages.map((id) => ({ id, sentence: 2 }));
+        const rejected = await r.call('studio_edit', { changes: batch({ task: 'quotes', field: 'excerpt', picks }) });
+        expect(rejected.body).toMatchObject({ status: 'refused', changed: false });
+        expect(rejected.body.message).toContain('first ' + items.length + ' picks');
+        expect((await r.call('studio_context')).body.proposals).toEqual([]);
+      }
       const { body: preview } = await r.call('studio_edit', { changes: batch(request) });
       expect(preview.status).toBe('proposed');
       expect(preview.review).toMatchObject({
@@ -1673,4 +1680,155 @@ it('keeps the proposal and all gap numbers when the render report leaves no room
   const read = await r.call('studio_read', { operation: 'inspect_copy_choices', proposal: body.proposal, input: { items } });
   expect(read.body.choices).toMatchObject(items.map((item) => ({ item, sentences: posts[item - 1] })));
   expect(inputs).toHaveLength(6);
+});
+
+it('previews only the chosen sentences by document ID, permits a correction and restores every document on Undo', async () => {
+  const { r, inputs } = await connected();
+  const posts = [
+    ['Tickets are available on Friday.', 'An adult ticket costs five pounds.'],
+    ['All children travel free.', 'Books are on sale at the station.'],
+    ['We welcome all visitors.', 'Tickets are on sale at reception.']
+  ];
+  const { pages } = await quotedPosts(r, posts);
+  const { state } = r.session;
+  const read = await r.call('studio_read', {
+    operation: 'inspect_copy_batch',
+    input: { request: { task: 'excerpts', pages, verbatim: true }, sources: true }
+  });
+  expect(read.body.items).toMatchObject(pages.map((entryId, i) => ({ entryId, sentences: posts[i] })));
+  const picks = [
+    { id: pages[2], sentence: 1 },
+    { id: pages[0], sentence: 2 }
+  ];
+  const { body } = await r.call('studio_edit', { changes: batch({ task: 'quotes', field: 'excerpt', picks }) });
+  expect(body).toMatchObject({
+    status: 'proposed',
+    saved: false,
+    review: {
+      requests: 0,
+      task: 'excerpts',
+      drafts: [
+        { item: 1, entryId: pages[2], text: posts[2][0], verbatim: true },
+        { item: 2, entryId: pages[0], text: posts[0][1], verbatim: true }
+      ]
+    }
+  });
+  expect(body.review).not.toHaveProperty('model');
+  expect(body.review).not.toHaveProperty('onlyMatch');
+  expect(body.review).toMatchObject({ selected: true });
+  expect(JSON.stringify(body.review)).not.toMatch(/"route"|"collectionId"/);
+  const { proposal, proposalVersion } = body;
+  const changed = await r.call('studio_edit', { proposal, proposalVersion, changes: correct({ item: 1, sentence: 2 }) });
+  expect(changed.body.review).toMatchObject({ requests: 0, corrected: [{ item: 1, text: posts[2][1] }] });
+  expect(r.session.state).toBe(state);
+  const saved = await r.call('studio_finish', { proposal, proposalVersion: changed.body.proposalVersion, action: 'apply' });
+  expect(saved.body.status).toBe('applied');
+  const expected = structuredClone(state);
+  expected.collections.reports.entries[pages[2]].excerpt = posts[2][1];
+  expected.collections.reports.entries[pages[0]].excerpt = posts[0][1];
+  expect(r.session.state).toEqual(expected);
+  await r.call('studio_act', { operation: 'undo', input: { revision: r.session.revision } });
+  expect(r.session.state).toEqual(state);
+  expect(inputs).toEqual([]);
+});
+
+it('rejects the entire numbered selection for an ineligible document, invalid number or mixed model instruction', async () => {
+  const { r, attach, inputs } = await connected();
+  attach();
+  const { pages } = await quotedPosts(r, [['The first stop is the old pier.'], ['We leave before midday.'], ['Which route suits you?']]);
+  const id = pages[0];
+  const pick = { id, sentence: 1 };
+  const base = { task: 'quotes', field: 'excerpt', picks: [pick] };
+  const draft = (extra = {}) => r.call('studio_edit', { changes: batch({ ...base, ...extra }) });
+  const before = r.session.state;
+  const read = await r.call('studio_read', {
+    operation: 'inspect_copy_batch',
+    input: { request: { task: 'excerpts', pages, verbatim: true } }
+  });
+  const [{ route }] = read.body.items as { route: string }[];
+  expect((await draft({ picks: [{ id: route, sentence: 1 }] })).body.message).toMatch(/entryId or pageId/);
+  for (const extra of [
+    { picks: [] },
+    { picks: [pick, pick] },
+    { picks: [pick, { id: pages[1], sentence: 2 }] },
+    { picks: [pick, { id: pages[2], sentence: 1 }] },
+    { picks: [pick, { id: 'en_missing', sentence: 1 }] },
+    { picks: [{ id, sentence: 0 }] },
+    { picks: [{ id, sentence: 1.5 }] },
+    { picks: [{ id, sentence: '1' }] },
+    { maxCharacters: 10 },
+    { model },
+    { instruction: 'Pick one' },
+    { onlyMatch: true },
+    { pages }
+  ])
+    expect((await draft(extra)).isError, JSON.stringify(extra)).toBe(true);
+  expect((await r.call('studio_context')).body.proposals).toEqual([]);
+  expect(r.session.state).toBe(before);
+  const updated = await r.call('studio_edit', {
+    changes: [{ operation: 'entry.update', input: { collectionId: 'reports', entryId: pages[1], excerpt: 'Already decided.' } }]
+  });
+  expect(updated.body.status).toBe('applied');
+  const picks = [pick, { id: pages[1], sentence: 1 }];
+  expect((await draft({ picks })).isError).toBe(true);
+  expect((await draft({ picks, replaceExisting: true })).body.status).toBe('proposed');
+  expect(inputs).toEqual([]);
+});
+
+it('reuses a literal filter for numbered search descriptions and refuses a stale source at save time', async () => {
+  const { r, inputs } = await connected();
+  const first = 'Office hours start at nine.';
+  const second = 'The meeting point is the north gate.';
+  const {
+    pages: [id]
+  } = await quotedPosts(r, [[first, second]]);
+  const request = { task: 'quotes', field: 'description', contains: 'meeting point', picks: [{ id, sentence: 1 }] };
+  const { body } = await r.call('studio_edit', { changes: batch(request) });
+  expect(body).toMatchObject({
+    status: 'proposed',
+    review: { requests: 0, task: 'search_descriptions', drafts: [{ entryId: id, text: second }] }
+  });
+  const changed = await r.call('studio_edit', {
+    changes: [{ operation: 'entry.update', input: { entryId: id, collectionId: 'reports', body: 'Meet by the south door.' } }]
+  });
+  expect(changed.body.status).toBe('applied');
+  const after = r.session.state;
+  const saved = await r.call('studio_finish', { proposal: body.proposal, proposalVersion: 1, action: 'apply' });
+  expect(saved.isError).toBe(true);
+  expect(saved.body.message).toMatch(/source/);
+  expect(r.session.state).toBe(after);
+  expect(inputs).toEqual([]);
+});
+
+it('explains the wider reach of a numbered page description and checks the exact stored field before saving', async () => {
+  const { r, target } = await connected();
+  const pageId = target.owner.id;
+  const request = { task: 'search_descriptions', pages: [pageId], verbatim: true, replaceExisting: true };
+  const { body } = await r.call('studio_read', { operation: 'inspect_copy_batch', input: { request, sources: true } });
+  const item = (body.items as Array<{ pageId: string; sentences: string[] }>)[0];
+  expect(item.pageId).toBe(pageId);
+  expect(item.sentences.length).toBeGreaterThan(0);
+  const input = { task: 'quotes', field: 'description', replaceExisting: true, picks: [{ id: pageId, sentence: 1 }] };
+  const before = r.session.state;
+  const scoped = await r.call('studio_edit', { changes: batch(input), onlyPages: [pageId] });
+  expect(scoped.body).toMatchObject({ status: 'refused', changed: false });
+  expect(scoped.body.message).toContain('onlyPages');
+  expect(scoped.body.message).toContain(pageId);
+  expect(scoped.body.message).toMatch(/description/);
+  expect(scoped.body.message).toMatch(/page lists/i);
+  expect((await r.call('studio_context')).body.proposals).toEqual([]);
+  expect(r.session.state).toBe(before);
+  const preview = await r.call('studio_edit', { changes: batch(input) });
+  expect(preview.body, JSON.stringify(preview.body)).toMatchObject({
+    status: 'proposed',
+    affected: { onlyPageSeo: { pageId, fields: ['description'] } },
+    review: { drafts: [{ pageId, text: item.sentences[0] }], requests: 0 }
+  });
+  const { proposal, proposalVersion } = preview.body;
+  expect(r.session.state).toBe(before);
+  const saved = await r.call('studio_finish', { proposal, proposalVersion, action: 'apply' });
+  expect(saved.body.status).toBe('applied');
+  const expected = structuredClone(before);
+  expected.pages[pageId].seo = { ...expected.pages[pageId].seo, description: item.sentences[0] };
+  expect(r.session.state).toEqual(expected);
 });

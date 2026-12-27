@@ -165,7 +165,15 @@ Use `studio_read` with operation `inspect_copy_batch` and put a `draft_site_copy
 
 Verbatim selection normally checks the first 3,000 characters. To find a phrase later in an article, include `contains` in the request, or `prepare.values.contains` for a runbook. Studio looks for the literal phrase locally, ignoring case, in the first 60,000 characters. Both paths offer up to 18 complete statements and 3,000 characters per item. If `shortenedSource` is true, narrow the phrase or read the original. A missing answer can mean the search stopped early. Keep the same filter when supplying sentence numbers.
 
-To write directly, repeat the inspection with `replacements` containing one `{ item, text }` per eligible item, or `{ item, sentence }` for verbatim choices. Both numbers start at one and refer only to this request, window and revision. Review the returned changes, then pass them to `studio_edit` in preview mode. If the revision changed, start again. For a prepared runbook put the answers under `prepare.values.replacements` and continue a longer batch with `prepare.values.offset`.
+For exact quotations without a model, use `draft_site_copy` with `task: "quotes"` and `field: "excerpt"` or `"description"`. Choose by document ID and sentence number from the verbatim inspection. Include only documents to change. Keep the same project, revision, field, filter, length limit and existing-text setting.
+
+```json
+{ "task": "quotes", "field": "excerpt", "picks": [{ "id": "en_open_day", "sentence": 2 }] }
+```
+
+Studio refuses the entire selection if a document or sentence is unavailable. Check the exact words before saving. This preview numbers items in the order of `picks`. Use those new item numbers for corrections on its proposal. Studio checks the source again if the author has edited the site before you save.
+
+To supply your own wording, repeat the inspection with `replacements` containing one `{ item, text }` per eligible item, or `{ item, sentence }` for verbatim choices. Both numbers start at one and refer only to this request, window and revision. Review the returned changes, then pass them to `studio_edit` in preview mode. If the revision changed, start again. For a prepared runbook put the answers under `prepare.values.replacements` and continue a longer batch with `prepare.values.offset`.
 
 If no answer fits a field, supply `{ item, skip: true }` for it. Studio leaves it alone and includes its number in `omitted`. Check that list before calling the job complete.
 

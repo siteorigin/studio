@@ -59,6 +59,8 @@ const common = {
     .optional()
     .describe('A hard limit for each draft. Defaults to 160 for search, 220 for excerpts and 300 for rewrites.')
 };
+const phrase = z.string().trim().min(1).max(160).optional();
+const replaceExisting = z.boolean().default(false).describe('Include fields that already have their own text.');
 const schema = z.discriminatedUnion('task', [
   z
     .object({
@@ -71,7 +73,7 @@ const schema = z.discriminatedUnion('task', [
         .describe('Published page or entry IDs or routes. Excerpts take entries. Omit to work in site order.'),
       collectionId: z.string().min(1).optional().describe('Limit to entries in one collection. Use instead of pages.'),
       ...pagination,
-      replaceExisting: z.boolean().default(false).describe('Include fields that already have their own text.'),
+      replaceExisting,
       verbatim: z
         .boolean()
         .optional()
@@ -84,15 +86,9 @@ const schema = z.discriminatedUnion('task', [
         .describe(
           'With a verbatim model draft, include the original sentences for skipped items marked canRevise when they fit. Choose by number starting at 1.'
         ),
-      contains: z
-        .string()
-        .trim()
-        .min(1)
-        .max(160)
-        .optional()
-        .describe(
-          'With verbatim true, scan up to 60,000 characters for sentences containing this literal phrase, ignoring case. Without a filter, scan the first 3,000. At most 18 sentences and 3,000 characters are offered. Check shortenedSource for omissions.'
-        ),
+      contains: phrase.describe(
+        'With verbatim true, scan up to 60,000 characters for sentences containing this literal phrase, ignoring case. Without a filter, scan the first 3,000. At most 18 sentences and 3,000 characters are offered. Check shortenedSource for omissions.'
+      ),
       onlyMatch: z
         .literal(true)
         .optional()
@@ -128,11 +124,26 @@ const schema = z.discriminatedUnion('task', [
     .strict()
 ]);
 
+const quotes = z.strictObject({
+  task: z.literal('quotes'),
+  field: z.enum(['excerpt', 'description']),
+  picks: z
+    .array(z.strictObject({ id: z.string().trim().min(1), sentence: z.number().int().positive() }))
+    .min(1)
+    .max(maxCopyItems)
+    .describe(
+      'From a verbatim inspect_copy_batch on this revision, give the entryId or pageId as id and the sentence number starting at 1. Include only documents to change. No model.'
+    ),
+  contains: phrase.describe('Repeat the literal phrase from the inspection, if any.'),
+  replaceExisting,
+  maxCharacters: common.maxCharacters
+});
+
 export const copyDrafts = {
   id: 'draft_site_copy',
   title: 'Draft a batch of site copy',
   summary:
-    'Preview search descriptions, post excerpts or rewritten text for fields and cards with the active local model. For a unique literal phrase use onlyMatch without a model. Send alone and review before saving with studio_finish.',
+    'Preview search descriptions, post excerpts or rewritten fields with the local model. Without a model, use quotes to choose by sentence number or onlyMatch for a unique literal phrase. Send alone and review before studio_finish.',
   detail:
     'Check can.localAssistant in studio_context. No tools, downloads or online fallback. Keeps existing descriptions and excerpts unless replaceExisting is true. Use verbatim to choose a sentence without rewording it. Review each draft against its sourceQuote, verbatim match or previous wording. Check relevance, facts and language. Correct individual changes with revise_copy_drafts on the proposal.',
   kind: 'draft',
@@ -178,7 +189,7 @@ export const copyDrafts = {
     'upsert_collection_entry',
     'set_text'
   ],
-  schema
+  schema: z.discriminatedUnion('task', [...schema.options, quotes])
 } as const;
 
 type Request = z.infer<typeof schema>;
@@ -483,12 +494,39 @@ export async function inspectCopyBatch(state: ProjectState, { request, sources, 
   };
 }
 
+/** Use the same eligibility, filtering and ordering as inspect_copy_batch. */
+function quoteRequest(request: z.infer<typeof quotes>): Request {
+  return {
+    task: request.field === 'excerpt' ? 'excerpts' : 'search_descriptions',
+    pages: request.picks.map((p) => p.id),
+    verbatim: true,
+    contains: request.contains,
+    replaceExisting: request.replaceExisting,
+    maxCharacters: request.maxCharacters
+  };
+}
+
+function documentAddress(at: Item['address']) {
+  if ('entryId' in at) return { entryId: at.entryId };
+  if ('pageId' in at) return { pageId: at.pageId };
+  return {};
+}
+
 /** Build the edits in memory. The model never chooses where they go or what happens to them. */
-export async function prepareCopy(state: ProjectState, input: Request, ctx: CallContext, current: () => boolean) {
-  const device = 'onlyMatch' in input && input.onlyMatch ? undefined : localSession(ctx, input.model);
+export async function prepareCopy(
+  state: ProjectState,
+  request: z.infer<typeof copyDrafts.schema>,
+  ctx: CallContext,
+  current: () => boolean
+) {
+  const picks = request.task === 'quotes' ? request.picks : undefined;
+  const input = request.task === 'quotes' ? quoteRequest(request) : request;
+  const device = picks || ('onlyMatch' in input && input.onlyMatch) ? undefined : localSession(ctx, input.model);
   if (typeof device === 'string') return device;
   const plan = await copyPlan(state, input);
   if (typeof plan === 'string') return plan;
+  if (picks && plan.rows.length !== picks.length)
+    return 'Too many sources to review at once. Send the first ' + plan.rows.length + ' picks, then inspect the remaining documents.';
   const { task, instruction } = input;
   const { rewriting, limit } = plan;
   const changes: Change[] = [];
@@ -518,10 +556,15 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
     }
     if (choices) sentences.set(where.item, choices);
     const title = 'quoteTitle' in item.prompt ? item.prompt.quoteTitle : undefined;
-    // When there is only one candidate for a specific fact, ask the
-    // relevance question directly. There is nothing to rank.
     let text: string | null | undefined;
-    if (!device) text = choices?.[0];
+    if (picks) {
+      const pick = picks[where.item - 1];
+      const { entryId, pageId } = documentAddress(where);
+      if (pick.id !== (entryId ?? pageId)) return 'Use the entryId or pageId from inspect_copy_batch for item ' + where.item + '.';
+      text = choices?.[pick.sentence - 1];
+      if (!text) return 'Choose a listed sentence for item ' + where.item + ' from inspect_copy_batch.';
+    } else if (!device) text = choices?.[0];
+    // A single candidate needs only the relevance check.
     else if (instruction && choices?.length === 1) text = choices[0];
     else {
       let request;
@@ -596,16 +639,20 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
     const evidence = rewriting
       ? { before: clipText(source, reviewCharacters), ...(source.length > reviewCharacters ? { shortenedBefore: true } : {}) }
       : sourceEvidence(source, text);
-    drafts.push({ ...where, text, ...evidence });
+    // A caller who supplied the ID has already seen the full address in
+    // inspect_copy_batch. Echo the ID and the actual words for approval.
+    const address = picks ? { item: where.item, shortenedSource: where.shortenedSource, ...documentAddress(where) } : where;
+    drafts.push({ ...address, text, ...evidence });
     changes.push(item.change(text));
   }
   if (!current()) return 'The project changed during drafting. Read studio_context again.';
   skipped.sort((a, b) => a.item - b.item);
+  if (picks && skipped.length) return `Cannot quote item ${skipped[0].item} (${skipped[0].reason}). Inspect the batch again.`;
   // An all-skipped batch creates no proposal. Its numbers cannot address an earlier batch.
   if (changes.length) for (const row of skipped) if (gaps.has(row.item)) row.canRevise = true;
   const review = {
     task,
-    ...(device ? { model: device.model } : { onlyMatch: true }),
+    ...(device ? { model: device.model } : picks ? { selected: true } : { onlyMatch: true }),
     requests,
     ...(checks ? { checks } : {}),
     ...(orderChecks ? { orderChecks } : {}),

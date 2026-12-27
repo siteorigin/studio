@@ -290,6 +290,25 @@ async function publication(projectId) {
     (await ok('studio_finish', { proposal: quote.proposal, proposalVersion: quote.proposalVersion, action: 'discard' })).body.status,
     'discarded'
   );
+  step('select a filtered sentence by article ID without generating or retyping it');
+  const selection = { task: 'quotes', field: 'excerpt', contains: request.contains, picks: [{ id: article.entryId, sentence: 1 }] };
+  const selected = (
+    await ok('studio_edit', {
+      projectId,
+      revision: matches.revision,
+      changes: [{ operation: 'draft_site_copy', input: selection }]
+    })
+  ).body;
+  assert.equal(selected.status, 'proposed');
+  assert.equal(selected.review.requests, 0);
+  assert.equal(selected.review.selected, true);
+  assert.deepEqual(selected.review.drafts, [{ item: 1, entryId: article.entryId, text: 'Enter through the garden.', verbatim: true }]);
+  assert.equal((await read(selected.proposal)).excerpt, 'Enter through the garden.');
+  assert.equal((await read()).excerpt, original.excerpt);
+  assert.equal(
+    (await ok('studio_finish', { proposal: selected.proposal, proposalVersion: selected.proposalVersion, action: 'discard' })).body.status,
+    'discarded'
+  );
   const revised = (
     await ok('studio_edit', {
       projectId,

@@ -90,12 +90,17 @@ export function impactOf(
   const documents = [...new Set([...was.keys(), ...now.keys()])].filter((path) => was.get(path) !== now.get(path));
   const name = (path: string) => documentName(path, now.has(path) ? after : before);
   const touched = affectedPages(operations, before, after, documents);
+  const onlyPageSeo = onlySeoChange(before, after, documents);
   // Even when only one page currently shows it, a shared document is outside a page-only change.
   function beyond(only?: string[]): string | null {
     if (!only) return null;
     const unknown = only.filter((id) => !Object.hasOwn(before.pages, id) && !Object.hasOwn(after.pages, id));
     if (unknown.length) return `onlyPages names no page of this site: ${unknown.join(', ')}.`;
     const shared = documents.filter((path) => !PAGE_DOC.test(path));
+    if (touched === 'all' && onlyPageSeo) {
+      const { pageId, fields } = onlyPageSeo;
+      return `Nothing changed. Updating ${fields.join(', ')} on ${pageName(pageId, before, after)} can reach beyond onlyPages. Page lists can display the page description or sharing image. Confirm the wider scope with the author before proceeding.`;
+    }
     if (touched === 'all' || shared.length)
       return `Nothing was changed: this reaches beyond the pages in onlyPages, through ${shared.map(name).join(', ') || 'something every page shares'}. Change the page’s own placement instead, or tell the user what else would change.`;
     const others = [...touched].filter((id) => !only.includes(id));
@@ -121,7 +126,6 @@ export function impactOf(
   function report(disposable = false) {
     const shell = touched === 'all' ? shellReach(operations, after) : undefined;
     const designs = touched === 'all' && !shell ? designReach(documents, after) : undefined;
-    const onlyPageSeo = onlySeoChange(before, after, documents);
     const ids = touched === 'all' ? (shell ? [...shell.pages] : (designs?.pages ?? after.site.pageOrder)) : [...touched];
     const shown = ids.slice(0, 60);
     const created = (id: string) => disposable && !Object.hasOwn(before.pages, id) && Object.hasOwn(after.pages, id);

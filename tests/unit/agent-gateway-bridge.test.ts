@@ -1277,6 +1277,18 @@ describe('preparing guidance on the open project', () => {
     fetch.mockImplementation(async () => respond({ instruction: 'Choose a different fact.' }));
     expect(await plan(instruction)).toMatchObject({ status: 'unavailable' });
     expect(await plan()).toMatchObject({ status: 'unavailable' });
+    // The service can propose a method. Numbered answers belong to the caller.
+    const picks = [{ id: 'en_pots', sentence: 1 }];
+    fetch.mockImplementation(async () =>
+      Response.json({
+        status: 'guide',
+        goal,
+        verify: 'Check the wording.',
+        steps: [{ tool: 'studio_edit', operation: 'draft_site_copy', input: { task: 'quotes', field: 'excerpt', picks } }]
+      })
+    );
+    expect(await plan()).toMatchObject({ status: 'unavailable' });
+    expect((await a.call('studio_runbook', { task: goal, local: true })).body.status).toBe('unavailable');
     for (const [, init] of fetch.mock.calls) expect(JSON.parse(String(init.body))).toEqual({ task: goal, local: true });
     expect(r.session.state).toBe(before);
     expect((await a.call('studio_context')).body.proposals).toEqual([]);

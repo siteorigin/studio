@@ -27,7 +27,11 @@ const step = z.union([
     proposal: z.literal('$proposal'),
     input
   }),
-  z.strictObject({ tool: z.enum(['studio_read', 'studio_edit']), operation: name, input })
+  // A guide can describe how to select answers. The caller must choose
+  // numbered quotations after inspecting this revision in Studio.
+  z
+    .strictObject({ tool: z.enum(['studio_read', 'studio_edit']), operation: name, input })
+    .refine(({ operation, input }) => operation !== 'draft_site_copy' || (input.task !== 'quotes' && !('picks' in input)))
 ]);
 export const guide = z.strictObject({
   status: z.literal('guide'),
