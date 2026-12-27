@@ -507,3 +507,82 @@ it('changes whole client phrases in unspaced scripts without touching the words 
   await r.session.undo();
   expect(r.session.state).toEqual(state);
 });
+
+it('preserves mixed emphasis when a client supplies the whole phrase around an edit', async () => {
+  const state = createStarterState('business', 'Clay classes', false);
+  const page = state.pages[state.site.homePageId];
+  const link = { type: 'url' as const, target: 'https://example.org/workshops' };
+  const facts = [
+    {
+      from: 'Hot green tea',
+      to: 'Fresh mint tea',
+      before: [{ text: 'Try Hot ' }, { text: 'green', strong: true }, { text: ' tea today.' }],
+      after: [{ text: 'Try Fresh ' }, { text: 'mint', strong: true }, { text: ' tea today.' }]
+    },
+    {
+      from: 'Monday classes',
+      to: 'Tuesday workshops',
+      before: [{ text: 'Monday', em: true, link }, { text: ' classes', link }, { text: ' for adults.' }],
+      after: [{ text: 'Tuesday', em: true, link }, { text: ' workshops', link }, { text: ' for adults.' }]
+    },
+    {
+      from: 'Open on Saturday afternoons',
+      to: 'We open on Saturday afternoons',
+      before: [{ text: 'Open on ' }, { text: 'Saturday', strong: true }, { text: ' afternoons.' }],
+      after: [{ text: 'We open on ' }, { text: 'Saturday', strong: true }, { text: ' afternoons.' }]
+    }
+  ];
+  for (const [index, line] of facts.entries()) {
+    const id = 'n_mark' + index;
+    page.nodes[id] = { kind: 'text', id, tag: 'p', rich: true, text: [{ type: 'p', spans: line.before }] };
+    page.rootIds.push(id);
+  }
+  const r = await rig({ state });
+  const before = structuredClone(r.session.state);
+  const full = await revise(
+    r,
+    facts.map(({ from, to }) => ({ from, to }))
+  );
+  expect(full.body.status, JSON.stringify(full.body)).toBe('proposed');
+  const result = await r.call('studio_finish', {
+    action: 'apply',
+    proposal: full.body.proposal,
+    proposalVersion: full.body.proposalVersion
+  });
+  expect(result.body.status).toBe('applied');
+  const expected = structuredClone(before);
+  for (const [index, line] of facts.entries()) {
+    const node = expected.pages[page.id].nodes['n_mark' + index];
+    if (node.kind !== 'text') throw new Error('Expected paragraph');
+    node.text = [{ type: 'p', spans: line.after }];
+  }
+  expect(r.session.state).toEqual(expected);
+  await r.session.undo();
+  expect(r.session.state).toEqual(before);
+});
+
+it('keeps the whole client list out of the proposal when formatting is ambiguous', async () => {
+  const state = createStarterState('business', 'Green clay', false);
+  const page = state.pages[state.site.homePageId];
+  page.nodes.n_styled = {
+    kind: 'text',
+    id: 'n_styled',
+    tag: 'p',
+    rich: true,
+    text: [{ type: 'p', spans: [{ text: 'Green ', em: true }, { text: 'market', strong: true }, { text: ' pass' }] }]
+  };
+  page.nodes.n_other = { kind: 'text', id: 'n_other', tag: 'p', text: 'Pick a date' };
+  page.rootIds.push('n_styled', 'n_other');
+  const r = await rig({ state });
+  const before = r.session.state;
+  const answer = await revise(r, [
+    { from: 'Pick a date', to: 'Choose a time' },
+    { from: 'Green market pass', to: 'Tickets' }
+  ]);
+  expect(answer.body).toMatchObject({
+    status: 'needs_input',
+    unresolved: [{ row: 2, reason: 'blocked', message: expect.stringMatching(/formatting/) }]
+  });
+  expect((await r.call('studio_context')).body.proposals).toEqual([]);
+  expect(r.session.state).toBe(before);
+});

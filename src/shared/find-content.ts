@@ -1467,6 +1467,10 @@ export function contentPattern(query: string, opts: FindOptions = {}): RegExp | 
 // either side. Ask ICU only at such a join and only for actual matches.
 const unspaced = /[\p{scx=Hani}\p{scx=Hira}\p{scx=Kana}\p{scx=Bopo}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmr}\p{sc=Mymr}]/u;
 let dictionary: Intl.Segmenter | undefined;
+function segmentWords(text: string) {
+  dictionary ??= new Intl.Segmenter('th', { granularity: 'word' });
+  return dictionary.segment(text);
+}
 
 function wordBreaks(text: string) {
   let segments: Intl.Segments | undefined;
@@ -1476,8 +1480,7 @@ function wordBreaks(text: string) {
     const right = text.slice(at, at + 2).match(/^[\p{L}\p{M}\p{N}_]/u)?.[0];
     if (!left || !right) return true;
     if (!unspaced.test(left + right)) return false;
-    dictionary ??= new Intl.Segmenter('th', { granularity: 'word' });
-    segments ??= dictionary.segment(text);
+    segments ??= segmentWords(text);
     return segments.containing(at)?.index === at;
   };
 }
@@ -2140,20 +2143,65 @@ function spliceText(text: string, ranges: Array<{ start: number; end: number; to
   return out;
 }
 
-/** Replaces a range of a run of spans: the new words take the formatting (and link) of the span the range starts in. */
-function spliceSpans(spans: RichSpan[], start: number, end: number, replacement: string) {
-  let pos = 0;
-  let placed = false;
-  for (const sp of spans) {
-    const a = pos;
-    const b = pos + sp.text.length;
-    pos = b;
-    if (b <= start || a >= end) continue;
-    const from = Math.max(a, start) - a;
-    const to = Math.min(b, end) - a;
-    sp.text = sp.text.slice(0, from) + (placed ? '' : replacement) + sp.text.slice(to);
-    placed = true;
+/** Map boundaries between marked runs to the corresponding words in
+ * an exact replacement. An unchanged prefix or suffix can anchor the
+ * emphasis even when the number of words changed elsewhere. */
+function markedOffsets(source: string, replacement: string, cuts: number[]) {
+  const before = [...segmentWords(source)];
+  const after = [...segmentWords(replacement)];
+  const aligned =
+    before.length === after.length &&
+    before.every((part, i) => part.segment === after[i].segment || (part.isWordLike && after[i].isWordLike));
+  // If words changed places, their old positions no longer tell us
+  // which word the author meant to emphasise.
+  if (aligned) {
+    const moved = new Set(before.filter((part, i) => part.isWordLike && part.segment !== after[i].segment).map((part) => part.segment));
+    if (after.some((part, i) => part.segment !== before[i].segment && moved.has(part.segment))) return;
   }
+  const edges = new Map(before.map(({ index }, i) => [index, i]));
+  const possible = new Set(after.map(({ index }) => index));
+  const offsets = [0];
+  for (const cut of cuts) {
+    const index = edges.get(cut);
+    if (index === undefined) return;
+    const shifted = cut + replacement.length - source.length;
+    const left = possible.has(cut) && replacement.startsWith(source.slice(0, cut));
+    const right = possible.has(shifted) && replacement.endsWith(source.slice(cut));
+    if (left && right && cut !== shifted) return;
+    const at = left ? cut : right ? shifted : aligned ? after[index].index : undefined;
+    if (at === undefined || at <= offsets[offsets.length - 1] || at >= replacement.length) return;
+    offsets.push(at);
+  }
+  return offsets;
+}
+
+/** Find and replace inherits the first span's formatting. A wording-only
+ * agent edit must preserve the author's individual marks or ask for a
+ * narrower change. The link boundary has already been checked. */
+function spliceSpans(spans: RichSpan[], start: number, end: number, replacement: string, preserveMarks: boolean) {
+  let pos = 0;
+  const pieces = [];
+  for (const span of spans) {
+    const a = pos;
+    pos += span.text.length;
+    if (a >= end) break;
+    if (pos <= start || !span.text) continue;
+    pieces.push({ span, from: Math.max(start - a, 0), to: Math.min(pos, end) - a, cut: a - start });
+  }
+  const offsets =
+    preserveMarks && replacement && pieces.length > 1
+      ? markedOffsets(
+          pieces.map(({ span, from, to }) => span.text.slice(from, to)).join(''),
+          replacement,
+          pieces.slice(1).map((p) => p.cut)
+        )
+      : [0];
+  if (!offsets) return false;
+  for (const [i, { span, from, to }] of pieces.entries()) {
+    const words = i < offsets.length ? replacement.slice(offsets[i], offsets[i + 1]) : '';
+    span.text = span.text.slice(0, from) + words + span.text.slice(to);
+  }
+  return true;
 }
 
 /** A destination as the project will store it (an anchor without its #, say), or as given when it would refuse it. */
@@ -2183,7 +2231,8 @@ function replaceIn(
   state: ProjectState,
   f: ContentField,
   matches: ContentMatch[],
-  replacement: string
+  replacement: string,
+  preserveMarks: boolean
 ): { value: unknown; changes: ContentChange[]; ids: string[]; error?: string } | null {
   const parts = new Map(partsOf(state, f).map((p) => [p.path, p]));
   const byPart = new Map<string, ContentMatch[]>();
@@ -2281,7 +2330,15 @@ function replaceIn(
     const was = structuredClone(spans);
     // The links as they were, before any destination above changed: two links made the same are still two.
     const runs = linkedRuns(part.spans!);
-    for (const m of [...ms].sort((a, b) => b.start - a.start)) spliceSpans(spans, m.start, m.end, m.to ?? replacement);
+    for (const m of [...ms].sort((a, b) => b.start - a.start)) {
+      if (!spliceSpans(spans, m.start, m.end, m.to ?? replacement, preserveMarks))
+        return {
+          value: f.value,
+          changes: [],
+          ids: [],
+          error: 'This phrase crosses changes in formatting. Replace the words within one style or review the formatted text separately.'
+        };
+    }
     if (runs.some((r) => !r.some((i) => spans[i].text.trim())))
       return {
         value: f.value,
@@ -2368,6 +2425,21 @@ const plainError = (e: unknown) => (e instanceof Error ? e.message : String(e)).
  * left empty. One that holds something else is refused instead.
  */
 export function planReplace(state: ProjectState, chosen: ContentMatch[], replacement: string, entries: ContactEntry[] = []): ReplacePlan {
+  return replacementPlan(state, chosen, replacement, entries, false);
+}
+
+/** An agent proposing new words has no instruction to move their emphasis. */
+export function planAgentReplace(state: ProjectState, chosen: ContentMatch[], replacement: string): ReplacePlan {
+  return replacementPlan(state, chosen, replacement, [], true);
+}
+
+function replacementPlan(
+  state: ProjectState,
+  chosen: ContentMatch[],
+  replacement: string,
+  entries: ContactEntry[],
+  preserveMarks: boolean
+): ReplacePlan {
   const usable = chosen.filter((m) => !m.blocked);
   const skipped = chosen.length - usable.length;
   const groups = new Map<string, ContentMatch[]>();
@@ -2423,7 +2495,7 @@ export function planReplace(state: ProjectState, chosen: ContentMatch[], replace
     const f = ms[0].field;
     const s = f.source;
     if (!s && !f.entry && !f.setting) continue;
-    const next = replaceIn(state, f, ms, replacement);
+    const next = replaceIn(state, f, ms, replacement, preserveMarks);
     if (!next) continue;
     if (next.error) return { operations: [], changes: [], error: next.error, skipped };
     // An image left without words says nothing to a screen reader: it is described again, or marked decorative, by hand.

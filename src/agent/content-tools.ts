@@ -8,7 +8,14 @@ import { z } from 'zod';
 import type { EditOperation } from '@shared/ops';
 import type { OwnerRef } from '@shared/types';
 import { isAuthorOp } from '@shared/authors';
-import { findContent, planReplace, storedFieldValue, type ContentChange, type ContentField, type ContentMatch } from '@shared/find-content';
+import {
+  findContent,
+  planAgentReplace,
+  storedFieldValue,
+  type ContentChange,
+  type ContentField,
+  type ContentMatch
+} from '@shared/find-content';
 import { applyFailure, toolError, type ToolOutcome } from './result';
 import type { ToolHost } from './tools';
 
@@ -330,7 +337,7 @@ export async function runReplaceText(args: z.infer<typeof REPLACE_TEXT_ARGS>, ho
       'INVALID_ARGUMENT',
       `"${clip(args.query, 60)}" matches ${usable.length} times this request may change, more than ${MAX_REPLACE_MATCHES} one replacement changes. Nothing was replaced. Use longer words, wholeWord or matchCase, or choose matches with matchIds.`
     );
-  let plan = planReplace(state, usable, args.replacement);
+  let plan = planAgentReplace(state, usable, args.replacement);
   // And edit by edit as planned (a list item's fields go together): one the run may not make leaves its matches alone.
   if (!plan.error && plan.operations.length && host.outsideReach) {
     const refused = new Map<string, string>();
@@ -344,7 +351,7 @@ export async function runReplaceText(args: z.infer<typeof REPLACE_TEXT_ARGS>, ho
         if (why) outside(m, why);
       }
       usable = usable.filter((m) => !refused.has(matchTarget(m)));
-      plan = planReplace(state, usable, args.replacement);
+      plan = planAgentReplace(state, usable, args.replacement);
     }
   }
   if (plan.error) return toolError('VALIDATION_FAILED', `${plan.error} Nothing was replaced. Narrow it with matchIds, or use other words.`);

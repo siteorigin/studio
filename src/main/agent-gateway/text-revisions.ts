@@ -8,7 +8,7 @@ import {
   contentRun,
   contentTarget,
   findContent,
-  planReplace,
+  planAgentReplace,
   itemKeyOf,
   type ContentMatch
 } from '@shared/find-content';
@@ -197,7 +197,7 @@ async function resolve(
       reason: 'contact',
       message: 'The displayed address or number would disagree with its link. Review the text and destination together in a separate edit.'
     };
-  const plan = planReplace(state, [target], to);
+  const plan = planAgentReplace(state, [target], to);
   const [op] = plan.operations;
   const [result] = plan.changes;
   if (
