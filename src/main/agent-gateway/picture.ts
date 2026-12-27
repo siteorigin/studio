@@ -149,8 +149,8 @@ export async function comparePictures(shown: Frame, was: Frame, repeat: Repeat, 
   const result = await verifiedDifference(shown, was, repeat);
   if (mode !== 'changes' || !result.difference) return result;
   const { changedArea } = result.difference;
-  if (!changedArea)
-    return { unavailable: 'The pictures differ, but are too large to locate the change. Compare a smaller area or target.' };
+  if (!changedArea || changedArea.width * changedArea.height > MAX_DIFF_PIXELS)
+    return { unavailable: 'The difference is too large for a close-up. Compare a smaller area or target.' };
   return { ...result, shown: await detail(result.shown, changedArea), was: await detail(result.was, changedArea) };
 }
 
@@ -168,16 +168,11 @@ async function pixelDifference(before: Comparison, after: Comparison, confirmFai
   const b = after.bounds;
   if (a.x !== b.x || a.y !== b.y || a.width !== b.width) return { changed: true, movedOrResized: true, changedArea: union([a, b], 0) };
   if (a.height === b.height && before.png.equals(after.png)) return null;
-  // Never run a second pair of full-size decodes for very tall pages. A wireframe compares at its drawing scale.
+  // Wireframes compare at their drawing scale, not in CSS pixels.
+  if (before.wire) return { changed: true };
   const w = a.width;
   const h = Math.min(a.height, b.height);
   const bottom = Math.max(a.height, b.height);
-  if (before.wire || bottom * w > MAX_DIFF_PIXELS) return { changed: true };
-  const pixels = async (png: Buffer) => {
-    const buf = await sharp(png).ensureAlpha().raw().toBuffer();
-    return new Uint32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
-  };
-  const [old, now] = await Promise.all([pixels(before.png), pixels(after.png)]);
   let changedPixels = w * (bottom - h);
   // The measured box is in whole page pixels, clipped to the styled page.
   // Its last rows may have been added. Removed rows are outside that box.
@@ -193,25 +188,36 @@ async function pixelDifference(before: Comparison, after: Comparison, confirmFai
   let right = changedPixels ? w : 0;
   let top = h;
   let end = changedPixels ? bottom : 0;
-  for (let y = 0; y < h; y++) {
-    const start = y * w;
-    const row = control && y >= control.y && y < control.y + control.height ? control : undefined;
-    for (let x = 0; x < w; x++) {
-      if (old[start + x] === now[start + x]) continue;
-      if (tiles) {
-        const tile = 2 * ((y >> 5) * across + (x >> 5));
-        tiles[tile]++;
-        if (closeShades(old[start + x], now[start + x])) {
-          tiles[tile + 1]++;
-          faint++;
+  // Walk long pages in strips. Keep only the two strips being compared
+  // as raw pixels, while counting changes in the original coordinates.
+  const rows = Math.max(1, Math.floor(MAX_DIFF_PIXELS / w));
+  for (let first = 0; first < h; first += rows) {
+    const height = Math.min(rows, h - first);
+    const pixels = (png: Buffer) => sharp(png).extract({ left: 0, top: first, width: w, height }).ensureAlpha().raw().toBuffer();
+    const [aStrip, bStrip] = await Promise.all([pixels(before.png), pixels(after.png)]);
+    if (aStrip.equals(bStrip)) continue;
+    const old = new Uint32Array(aStrip.buffer, aStrip.byteOffset, aStrip.byteLength / 4);
+    const now = new Uint32Array(bStrip.buffer, bStrip.byteOffset, bStrip.byteLength / 4);
+    for (let y = first; y < first + height; y++) {
+      const start = (y - first) * w;
+      const row = control && y >= control.y && y < control.y + control.height ? control : undefined;
+      for (let x = 0; x < w; x++) {
+        if (old[start + x] === now[start + x]) continue;
+        if (tiles) {
+          const tile = 2 * ((y >> 5) * across + (x >> 5));
+          tiles[tile]++;
+          if (closeShades(old[start + x], now[start + x])) {
+            tiles[tile + 1]++;
+            faint++;
+          }
         }
+        changedPixels++;
+        if (row && x >= row.x && x < row.x + row.width) inside++;
+        left = Math.min(left, x);
+        right = Math.max(right, x + 1);
+        top = Math.min(top, y);
+        end = Math.max(end, y + 1);
       }
-      changedPixels++;
-      if (row && x >= row.x && x < row.x + row.width) inside++;
-      left = Math.min(left, x);
-      right = Math.max(right, x + 1);
-      top = Math.min(top, y);
-      end = Math.max(end, y + 1);
     }
   }
   if (tiles && faint >= 256) {

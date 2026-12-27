@@ -71,7 +71,7 @@ export interface CaptureRequest {
   withRest?: boolean;
 }
 
-/** Maximum area for locating differences at native resolution. */
+/** Maximum native area to decode per strip, or show in one close-up. */
 export const MAX_DIFF_PIXELS = 6_000_000;
 /** The tallest picture Chromium takes. A smaller area of a taller page still fits. */
 export const MAX_SHOT_HEIGHT = 16384;
