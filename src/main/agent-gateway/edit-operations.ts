@@ -249,8 +249,11 @@ export const OPERATIONS_LEFT_OUT: ReadonlyMap<string, string> = new Map(
 // Unlike a single editor gesture, an external batch can name an object and then immediately build on it.
 // Describe those choices in terms a caller can use. Keep the original field validators.
 const placeholderPrices = 'Paths of placeholder prices supplied with this write, such as "plans[0].price", for the author to check.';
+const batchId = (prefix: string, example: string) =>
+  `To refer to it later in this batch, choose a fresh ID like ${prefix}${example} (${prefix} followed by 4 to 32 lowercase letters or digits). Omit for automatic assignment.`;
+const newNodeId = batchId('n_', 'schedule');
 const FIELD_HELP: Partial<Record<OperationType, Record<string, string>>> = {
-  'page.create': { pageId: 'Choose a fresh ID to use this page later in the batch. Otherwise Studio assigns one.' },
+  'page.create': { pageId: batchId('pg_', 'weekend') },
   'page.update': {
     navLabel: 'Default label when adding this page to a menu. For an existing link use edit_list on the header or footer.',
     linksTo:
@@ -259,18 +262,20 @@ const FIELD_HELP: Partial<Record<OperationType, Record<string, string>>> = {
   },
   'page.duplicate': { translation: 'Link the copy as a translation of this page in the chosen language, with its own address.' },
   'node.insert': {
-    newNodeId: 'Choose a fresh ID to use the new node later in the batch. Otherwise Studio assigns one.',
+    newNodeId,
     startStyles:
       'Starting styles for a basic element, by size and state. These are the styles Reset restores. Use node.setStyle for overrides.',
     samplePrices: placeholderPrices
   },
   'node.duplicate': {
-    newNodeId: 'Choose a fresh ID to use the copy later in the batch. Otherwise Studio assigns one.',
+    newNodeId,
     index: 'Zero-based position of the copy among its siblings. Defaults to just after the original.'
   },
   'instance.setProp': { samplePrices: placeholderPrices },
   'site.update': { adoptDetail: 'Keep the listed occurrences of the new email or phone number linked to Site details as it changes.' },
-  'shell.localize': { newNodeIds: 'Fresh IDs for the top-level copies in order, so later edits in the batch can refer to them.' },
+  'shell.localize': {
+    newNodeIds: 'Fresh IDs for the top-level copies in order. Use n_ followed by 4 to 32 lowercase letters or digits, as in n_schedule.'
+  },
   'component.create': {
     definitionId: 'Choose a fresh ID such as proj.offer-card-k3j9x to place it later in this batch. Otherwise Studio assigns one.'
   },
@@ -279,7 +284,7 @@ const FIELD_HELP: Partial<Record<OperationType, Record<string, string>>> = {
       'Choose a fresh ID such as code.print-schedule-x3j9p to place this component later in the same batch. Otherwise Studio assigns one.',
     source: `${CODE_SOURCE_BASICS} ${CODE_CANVAS} ${CODE_MOTION_SHORT} Place the component with node.insert using the chosen or returned definitionId. Inspect the placement with studio_look. To revise the shared source, use read_source and apply_source_patch with its hash.`
   },
-  'entry.create': { entryId: 'Choose a fresh ID to link to the entry later in this batch. Otherwise Studio assigns one.' }
+  'entry.create': { entryId: batchId('en_', 'workshop') }
 };
 
 /** The operation's fields without its type, which is the entry's ID, or fields reserved for Studio. */

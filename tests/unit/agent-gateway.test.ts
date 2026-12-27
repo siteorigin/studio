@@ -698,6 +698,20 @@ describe('limits', () => {
     expect(heading(r)).toBe(before);
   });
 
+  it('shows valid, reusable examples of IDs a batch can choose', async () => {
+    const r = await rig();
+    for (const [operation, field, example] of [
+      ['page.create', 'pageId', 'pg_weekend'],
+      ['node.insert', 'newNodeId', 'n_schedule'],
+      ['node.duplicate', 'newNodeId', 'n_schedule'],
+      ['shell.localize', 'newNodeIds', 'n_schedule'],
+      ['entry.create', 'entryId', 'en_workshop']
+    ]) {
+      const { body } = await r.call('studio_describe', { operations: [operation] });
+      expect(body.operations).toMatchObject([{ input: { properties: { [field]: { description: expect.stringContaining(example) } } } }]);
+    }
+  });
+
   it('offers the canvas and runtime contract when the caller asks to write a code component', async () => {
     const r = await rig();
     r.settings.developerMode = true;
@@ -705,6 +719,8 @@ describe('limits', () => {
     for (const part of [
       'Svelte 5 runes',
       '$props()',
+      'onMount or $effect',
+      'download={filename}',
       "so_text?.('items.title', item.id)",
       "from '../runtime/Image.svelte'",
       "from '../runtime/Link.svelte'",

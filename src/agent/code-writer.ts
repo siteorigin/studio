@@ -65,7 +65,6 @@ Rules:
 - ${rules}
 - Only import from relative paths, "svelte" or "$app/..." modules. No other packages.
 - Never use {@html}, eval or new Function.
-- Use browser-only objects (window, document, localStorage) only inside onMount or $effect: the page is rendered on the server first.
 - Keep scoped <style>. Prefer the site's CSS variables such as var(--so-color-brand), var(--so-color-text), var(--so-space-md) and var(--so-radius-md) to fixed colors and sizes.
 - Every value an author should change on each placement (text, images, links, counts) is a property with a sensible default, never hard-coded.
 - ${propertiesHelp}
