@@ -4,18 +4,24 @@
  * entry and the chunks it loads Help's search from. Taking any one of them away, unpacking one, leaving a stray file,
  * mixing two builds or packing another version's Help fails it, naming the file.
  */
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { HELP_SEMANTIC_FILES } from '@shared/help-docs/semantic';
 import { buildHelp, HELP_SOURCE_DIR, type HelpBuild } from '../../scripts/help-build';
 import { ARCHIVE_HELP_FILES, ARCHIVE_THREAD_WORKER, checkPackagedHelp } from '../../scripts/release/verify-help';
 
 const require = createRequire(import.meta.url);
-const { createPackageWithOptions } = require('@electron/asar') as {
+interface Packed {
+  size?: number;
+  unpacked?: boolean;
+  files?: Record<string, Packed>;
+}
+const { createPackageWithOptions, getRawHeader } = require('@electron/asar') as {
   createPackageWithOptions(src: string, dest: string, options: { unpack?: string }): Promise<void>;
+  getRawHeader(archive: string): { header: Packed; headerSize: number };
 };
 
 const VERSION = '1.2.3';
@@ -59,6 +65,10 @@ function appFiles(build: HelpBuild = help, version = VERSION): Map<string, strin
   return files;
 }
 
+/** The bytes of every file packed inside the archive, none of those unpacked beside it. */
+const packedBytes = (entry: Packed): number =>
+  entry.files ? Object.values(entry.files).reduce((sum, e) => sum + packedBytes(e), 0) : entry.unpacked ? 0 : (entry.size ?? 0);
+
 let n = 0;
 /** `files` packed as an app.asar, those matching `unpack` beside it. */
 async function pack(files: Map<string, string | Uint8Array>, unpack?: string): Promise<string> {
@@ -69,6 +79,15 @@ async function pack(files: Map<string, string | Uint8Array>, unpack?: string): P
   }
   const archive = join(at, 'app.asar');
   await createPackageWithOptions(join(at, 'app'), archive, unpack ? { unpack } : {});
+  // It resolves once the last file is handed to the write stream, not once it is written: read then, the files at the end
+  // of an archive as large as Help makes it (package.json, the thread worker) can still be missing.
+  await vi.waitFor(
+    () => {
+      const { header, headerSize } = getRawHeader(archive);
+      expect(statSync(archive).size).toBe(8 + headerSize + packedBytes(header));
+    },
+    { timeout: 10_000, interval: 5 }
+  );
   return archive;
 }
 
