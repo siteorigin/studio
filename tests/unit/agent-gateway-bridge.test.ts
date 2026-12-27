@@ -830,7 +830,8 @@ describe('preparing guidance on the open project', () => {
     const canceled = vi.fn();
     const slow = vi.spyOn(Gateway.prototype, 'call').mockImplementation(async function (this: Gateway, name, args, signal) {
       const { operation, input } = args as { operation?: string; input?: { job?: string } };
-      if (name === 'studio_edit') return { body: { status: 'running', job: 'j_local', waitingFor: 'the user', queued: true } };
+      if (name === 'studio_read' && operation === 'prepare_guide')
+        return { body: { status: 'running', job: 'j_local', waitingFor: 'the user', queued: true } };
       if (input?.job === 'j_local' && operation === 'cancel_job') {
         canceled(name);
         return { body: { status: 'done', requested: true } };
@@ -878,7 +879,7 @@ describe('preparing guidance on the open project', () => {
       const { operation, input } = args as { operation?: string; input?: { job?: string } };
       if (operation === 'check_job' && input?.job && delayed.has(input.job)) return delayed.get(input.job)!;
       const reply = await call.call(this, name, args, signal);
-      if (name !== 'studio_edit') return reply;
+      if (name !== 'studio_edit' && !(name === 'studio_read' && operation === 'prepare_guide')) return reply;
       const job = 'j_slow' + ++edits;
       delayed.set(job, reply);
       return { body: { status: 'running', job } };
@@ -1735,6 +1736,10 @@ describe('preparing guidance on the open project', () => {
       expect(result.status, JSON.stringify(bad)).toBe('unavailable');
       expect(result).not.toHaveProperty('steps');
     }
+    const pendingTask = 'Inspect one draft panel';
+    fetch.mockResolvedValueOnce(Response.json({ status: 'guide', goal: pendingTask, verify: 'Compare text.', steps: [boxes] }));
+    const pending = await a.call('studio_runbook', { task: pendingTask, prepare: { ...context, reuse: true, values: { proposal } } });
+    expect(pending.body).toMatchObject({ status: 'needs_input', prepared: expect.any(String), fields: ['refs'] });
     fetch.mockImplementationOnce(async () => {
       const edited = await a.call('studio_edit', {
         proposal,
@@ -1752,6 +1757,11 @@ describe('preparing guidance on the open project', () => {
     });
     const changed = await a.call('studio_runbook', { task: 'Check the headings', prepare: { ...context, values: { proposal } } });
     expect(changed.body).toMatchObject({ status: 'unavailable', message: expect.stringMatching(/proposal changed/) });
+    const resumed = await a.call('studio_runbook', {
+      task: pendingTask,
+      prepare: { ...context, reuse: pending.body.prepared, values: { refs } }
+    });
+    expect(resumed.body).toMatchObject({ status: 'unavailable', message: expect.stringMatching(/proposal changed/) });
     const discarded = await a.call('studio_finish', { proposal, proposalVersion: 2, action: 'discard' });
     expect(discarded.body.status).toBe('discarded');
     for (const step of [row, layout, photo]) expect(await check([step])).toMatchObject({ status: 'unavailable' });

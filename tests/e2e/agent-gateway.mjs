@@ -75,6 +75,28 @@ async function reviewPin(projectId, hero, owner) {
   assert.equal(rows.notesVersion, added.notesVersion);
   assert.equal(rows.revision, revision);
   assert.deepEqual(rows.notes, [added.note]);
+  step('prepare the pinned correction locally and get a one-use preview without a runbook service');
+  const reviewFile = join(WORK, 'pending-comparison.html');
+  const plan = (
+    await ok('studio_read', { operation: 'prepare_feedback', input: { page: owner.id, notesVersion: rows.notesVersion, reviewFile } })
+  ).body;
+  assert.equal(plan.status, 'review');
+  assert.equal(plan.saved, false);
+  assert.equal(plan.feedback.proposed, 1);
+  assert.equal(plan.revisions[0].noteId, id);
+  assert.equal(plan.revisions[0].from, from);
+  assert.equal(plan.revisions[0].to, to);
+  assert.match(plan.preview.changes, /^r_/);
+  assert.equal(plan.guidanceSource, undefined);
+  const offline = (await ok('studio_edit', plan.preview)).body;
+  assert.equal(offline.status, 'proposed');
+  assert.equal(offline.confirmedRows, 1);
+  assert.equal(offline.exportReview.input.path, reviewFile);
+  assert.equal(existsSync(reviewFile), false);
+  assert.equal((await call('studio_edit', plan.preview)).isError, true);
+  await ok('studio_finish', { proposal: offline.proposal, proposalVersion: offline.proposalVersion, action: 'discard' });
+  assert.deepEqual((await notes()).notes, [added.note]);
+  assert.deepEqual(await win.evaluate(async () => (await window.builder.project.snapshot()).state), saved);
   const changes = [{ operation: 'revise_site_text', input: { notesVersion: rows.notesVersion, items: [{ noteId: id, from, to }] } }];
   const proposal = (await ok('studio_edit', { projectId, revision, mode: 'preview', changes })).body;
   assert.equal(proposal.status, 'proposed');

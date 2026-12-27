@@ -4,15 +4,12 @@
  */
 import { z } from 'zod';
 import { lookupTimeout, postRunbook, responseLimit as limit, runbookSettings, statusMessage } from './runbook-http';
-import { prepareGuide, type Read } from '../agent-gateway/preparation/bind';
-import { prepareList } from '../agent-gateway/preparation/list';
-import { RunbookMemory } from '../agent-gateway/preparation/plans';
-import { guide, prepare, changeList, fillList } from '../agent-gateway/preparation/args';
+import type { Read } from '../agent-gateway/preparation/bind';
+import { guide, prepare, changeList, fillList, lookupTask, guideContext, helperAdvice, useDevice } from '../agent-gateway/preparation/args';
 import { jsonSchema } from '../agent-gateway/catalogue';
 import type { Reply } from '../agent-gateway/gateway';
 import type { Call } from './mcp-connection';
 
-const short = z.string().trim().min(1).max(500);
 const listReply = z.union([
   changeList,
   z.strictObject({
@@ -43,17 +40,7 @@ const choices = z.strictObject({
     .refine((items) => new Set(items.map((c) => c.goal.toLowerCase())).size === items.length)
 });
 const request = z.strictObject({
-  task: z
-    .union([
-      short,
-      z
-        .array(short)
-        .min(2)
-        .max(8)
-        .refine((tasks) => tasks.join('').length <= 500)
-    ])
-    .optional()
-    .describe('Sent verbatim. No private data. 500 chars total. Up to 4 edits or 8 with prepare.targets.'),
+  task: lookupTask.optional().describe('Sent verbatim. No private data. 500 chars total. Up to 4 edits or 8 with prepare.targets.'),
   fill: fillList.optional().describe('Use alone for local rows, keep or inspect.'),
   search: z.boolean().optional().describe('Titles only. One task, no local or prepare.'),
   prepare: prepare.optional().describe('Local dry run. Never saves.'),
@@ -85,7 +72,6 @@ export function runbookService(env: NodeJS.ProcessEnv, warn: (message: string) =
   const settings = runbookSettings(env, warn);
   if (!settings) return;
   const { url, token } = settings;
-  const memory = new RunbookMemory();
   const suggest = async (args: Record<string, unknown>, call: Call, read: Read): Promise<Reply> => {
     const parsed = request.safeParse(args);
     if (!parsed.success) return { body: { status: 'invalid', message: invalidRequest(parsed.error) }, isError: true };
@@ -98,26 +84,11 @@ export function runbookService(env: NodeJS.ProcessEnv, warn: (message: string) =
       return undefined;
     }
     const { task, local = false, prepare: requested, search, fill } = parsed.data;
-    const checkList = async (
-      task: string | string[],
-      plan: z.infer<typeof changeList> | z.infer<typeof guide>,
-      context: z.infer<typeof prepare>,
-      local: boolean
-    ) => {
-      const result =
-        plan.status === 'list' ? await prepareList(context, plan, read) : await prepareGuide(context, local, async () => plan, read);
-      if (local && !result.isError && result.body.status !== 'unavailable')
-        result.body.helper = { mode: 'direct', reason: 'This list needs no local model.' };
-      return context.reuse && !call.cancelled ? memory.retain({ task, guide: plan, context, local }, result) : result;
-    };
+    const check = (input: Record<string, unknown>) => read('studio_read', { operation: 'prepare_guide', input });
     if (fill || !task) {
       if (!fill || Object.keys(parsed.data).length !== 1)
         return { body: { status: 'invalid', message: 'Supply a task or use fill alone for a prepared list.' }, isError: true };
-      if (fill.inspect && !call.cancelled) return memory.inspect(fill.prepared, read);
-      const result = !call.cancelled && (await memory.fill(fill, checkList));
-      return (
-        result || { body: { status: 'unavailable', message: 'Check the requested fields and row numbers or prepare the list again.' } }
-      );
+      return check({ fill });
     }
     if (search && (Array.isArray(task) || local || requested))
       return { body: { status: 'invalid', message: 'Search with one task, without local or prepare.' }, isError: true };
@@ -134,17 +105,9 @@ export function runbookService(env: NodeJS.ProcessEnv, warn: (message: string) =
         },
         isError: true
       };
-    const resumed = requested && typeof requested.reuse === 'string' ? memory.resume(requested.reuse, task, requested, local) : undefined;
-    if (typeof requested?.reuse === 'string' && !resumed)
-      return { body: { status: 'unavailable', message: 'The plan expired or its scope changed. Prepare again with the original values.' } };
-    const context = resumed?.context ?? requested;
-    let selected: z.infer<typeof guide> | undefined;
-    // Only a live preparation checks the device. A plain lookup also works
-    // when the app is closed, so its local steps are always conditional.
-    let helper: { mode: 'local' | 'direct' | 'conditional'; reason: string } | undefined;
+    if (typeof requested?.reuse === 'string') return check({ task, prepare: requested, local });
     const fetchGuide = async (ready: boolean) => {
       if (call.cancelled) return;
-      if (resumed) return resumed.guide;
       const controller = new AbortController();
       call.stop = () => controller.abort();
       const timer = setTimeout(call.stop, lookupTimeout);
@@ -195,8 +158,24 @@ export function runbookService(env: NodeJS.ProcessEnv, warn: (message: string) =
         }
       };
     }
-    if (context?.targets && Array.isArray(task)) {
-      const found = await fetchGuide(false);
+    // Check the revision before sending even a generic task. The app checks
+    // it again after lookup when resolving the actual local targets.
+    let model: string | undefined;
+    let prior: z.infer<typeof guideContext> | undefined;
+    let ready = local;
+    if (requested) {
+      const start = await read('studio_context', {});
+      if (start.isError) return start;
+      const active = guideContext.safeParse(start.body);
+      if (!active.success || active.data.projectId !== requested.projectId || active.data.revision !== requested.revision)
+        return { body: { status: 'unavailable', message: 'The project or revision changed. Read studio_context again.' } };
+      prior = active.data;
+      const device = prior.can.localAssistant;
+      ready = useDevice(requested, local, device.ready);
+      if (ready) model = device.model;
+    }
+    const found = await fetchGuide(ready);
+    if (targets && Array.isArray(task)) {
       if (found?.status === 'unavailable' && found.unmatched.every((row) => row <= task.length))
         return {
           body: {
@@ -206,40 +185,23 @@ export function runbookService(env: NodeJS.ProcessEnv, warn: (message: string) =
         };
       if (found?.status !== 'list' || found.items.length !== task.length || found.items.some((entry, i) => entry.task !== task[i]))
         return unavailable();
-      return checkList(task, found, context, local);
+      return check({ task, template: found, prepare: requested, local });
     }
-    const lookup = async (ready: boolean) => {
-      const found = await fetchGuide(ready);
-      if (found?.status !== 'guide') return;
-      const operations = found.steps.flatMap((s) => (s.tool === 'studio_look' ? [] : [s.operation]));
-      const drafting = operations.includes('draft_site_copy') || operations.includes('ask_local_assistant');
-      if (drafting && !ready) return;
-      if (drafting) {
-        helper = context
-          ? { mode: 'local', reason: 'Review the batch. If Studio One stops, repeat with local false.' }
-          : { mode: 'conditional', reason: 'Check can.localAssistant.ready first. If false, repeat with local false.' };
-      } else if (operations.includes('inspect_copy_batch')) {
-        helper = {
-          mode: 'direct',
-          reason:
-            context?.values?.onlyMatch === true
-              ? 'Studio can find unique literal matches without a model.'
-              : local && !ready && context?.values?.replacements === undefined
-                ? 'Studio One is unavailable. Supply the answers directly.'
-                : 'Use your own answers. Skip Studio One.'
-        };
-      } else if (local) {
-        helper = { mode: 'direct', reason: 'This task needs no local model.' };
-      }
-      selected = found;
-      return found;
+    if (found?.status !== 'guide') return unavailable();
+    const helper = helperAdvice(found, local, ready, requested);
+    if (helper === false) return unavailable();
+    if (!requested) return { body: { ...found, ...(helper ? { helper } : {}) } };
+    const expected = {
+      ...(requested.values?.proposal !== undefined
+        ? { proposalVersion: prior?.proposals.find((p) => p.id === requested.values?.proposal)?.proposalVersion ?? null }
+        : {}),
+      ...(found.steps.some((s) => s.input.target === '$selection') ? { selection: prior?.editor?.selected?.target ?? null } : {})
     };
-    const result: Reply = context
-      ? await prepareGuide(context, local, lookup, read)
-      : { body: (await lookup(local)) ?? unavailable().body };
-    if (result.body.status === 'unavailable' && issue) return unavailable();
-    if (helper && !result.isError && result.body.status !== 'unavailable') result.body.helper = helper;
-    return selected && context?.reuse && !call.cancelled ? memory.retain({ task, guide: selected, context, local }, result) : result;
+    const result = await check({ task, prepare: requested, template: found, local, model, expected });
+    if (!ready || result.body.status !== 'retry_direct') return result;
+    const direct = await fetchGuide(false);
+    if (direct?.status !== 'guide' || direct.goal !== found.goal || helperAdvice(direct, false, false) === false) return unavailable();
+    return check({ task, prepare: requested, template: direct, local, expected });
   };
   const run = async (args: Record<string, unknown>, call: Call, read: Read): Promise<Reply> => {
     const reply = await suggest(args, call, read);
@@ -253,5 +215,5 @@ export function runbookService(env: NodeJS.ProcessEnv, warn: (message: string) =
       };
     return reply;
   };
-  return { run, preview: (args: Record<string, unknown>, read: Read) => memory.preview(args, read) };
+  return { run };
 }

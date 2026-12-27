@@ -1,5 +1,5 @@
 /**
- * Optional, per-bridge references to an exact local plan. A client can fix
+ * Optional, per-connection references to an exact local plan. A client can fix
  * one field or open a preview without transcribing a long batch. There is no
  * route from an ID to saving. Every preview still goes through Studio.
  */
@@ -9,12 +9,11 @@ import { z } from 'zod';
 import type { Reply } from '../gateway';
 import { proposalReview } from '../review-args';
 import { textRevisions } from '../text-revision-args';
-import { SURFACE } from '../surface';
+import { directEdit as edit, preparedId } from '../surface';
 import { briefRows } from './feedback';
 import type { Read } from './bind';
-import { preparedId, pick, type fillList, type guide, type prepare, type changeList } from './args';
+import { pick, type expected, type fillList, type guide, type prepare, type changeList } from './args';
 
-const edit = SURFACE.studio_edit.schema;
 type Options = z.infer<typeof prepare>;
 type Guide = z.infer<typeof guide>;
 const missingRows = z
@@ -36,6 +35,7 @@ type Entry = {
   context: Options;
   guide: Guide | z.infer<typeof changeList>;
   local: boolean;
+  expected?: z.infer<typeof expected>;
   preview?: z.infer<typeof edit>;
   missing?: z.infer<typeof missingRows>;
   choices?: z.infer<typeof rowChoices>;
@@ -62,9 +62,12 @@ function changedTarget(guide: Guide, saved: Options['values'], next: Options['va
   return keys.some((key) => Object.hasOwn(saved, key) && Object.hasOwn(next, key) && !isDeepStrictEqual(saved[key], next[key]));
 }
 
-export class RunbookMemory {
+export class PreparedEdits {
   private readonly entries = new Map<string, { plan: Entry; timer: NodeJS.Timeout; filling?: boolean }>();
 
+  clear() {
+    for (const id of this.entries.keys()) this.forget(id);
+  }
   private forget(id: string) {
     const entry = this.entries.get(id);
     if (entry) clearTimeout(entry.timer);
@@ -173,6 +176,12 @@ export class RunbookMemory {
       return { guide, context: { ...corrected, targets: merged } };
     }
     if (context.targets || targets || changedTarget(guide, entry.context.values, context.values)) return;
+    if (
+      entry.expected?.proposalVersion !== undefined &&
+      context.values?.proposal !== undefined &&
+      context.values.proposal !== entry.context.values?.proposal
+    )
+      return;
     // Sentence and item numbers belong to the inspected window. Changing
     // even the order, filter or offset needs a fresh list of choices.
     if (
@@ -183,7 +192,7 @@ export class RunbookMemory {
     )
       return;
     this.forget(id);
-    return { guide, context: { ...corrected, values: { ...entry.context.values, ...context.values } } };
+    return { guide, expected: entry.expected, context: { ...corrected, values: { ...entry.context.values, ...context.values } } };
   }
 
   retain(plan: Entry, result: Reply): Reply {
@@ -321,7 +330,7 @@ export class RunbookMemory {
         body: {
           status: 'invalid',
           changed: false,
-          message: 'Send changes as an array of edits or use the exact preview from studio_runbook. Do not encode the array as a string.'
+          message: 'Send changes as an array of edits or use the exact prepared preview. Do not encode the array as a string.'
         }
       };
     const plan = this.entries.get(id)?.plan;

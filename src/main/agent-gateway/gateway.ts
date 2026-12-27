@@ -39,7 +39,10 @@ import { copyDrafts, prepareCopy, reviewCopySources, writerSources, keepCopySour
 import { CopyReviews, reviseDrafts } from './copy-review';
 import { Answers, Declined, NeedsLive, type Question } from './signals';
 import type { Studio } from './studio';
-import { cancellation, lookProblem, SURFACE, type SurfaceTool } from './surface';
+import { cancellation, directEdit, lookProblem, SURFACE, type SurfaceTool } from './surface';
+import { PreparedEdits } from './preparation/plans';
+import type { Preparation } from './preparation/local';
+import type { Read } from './preparation/bind';
 import { Proposal, proposalHost, refusedNow, runLive, runStep, type CallContext, type Step, type StepResult } from './work';
 
 export interface Reply {
@@ -140,6 +143,7 @@ export class Gateway {
   private readonly discovery = new Discovery([...this.catalogue.all(), LOOK]);
   private readonly proposals = new Map<string, Proposal>();
   private readonly copyReviews = new CopyReviews();
+  private readonly plans = new PreparedEdits();
   private readonly seen = new Map<number, ProjectState>();
   // History's "ai" also includes the built-in assistant and other agents.
   // Remember only receipts for changes this connection actually saved.
@@ -182,6 +186,7 @@ export class Gateway {
     this.patience = patience;
     this.askFor = askFor;
     this.ended = ended;
+    ended.addEventListener('abort', () => this.plans.clear(), { once: true });
     this.client = client;
   }
 
@@ -352,8 +357,12 @@ export class Gateway {
         return this.read(args as z.infer<typeof SURFACE.studio_read.schema>, signal);
       case 'studio_look':
         return this.look(args as z.infer<typeof SURFACE.studio_look.schema>, signal);
-      case 'studio_edit':
-        return this.inTurn(signal, meant, () => this.edit(args as z.infer<typeof SURFACE.studio_edit.schema>, call));
+      case 'studio_edit': {
+        const edit = args as z.infer<typeof SURFACE.studio_edit.schema>;
+        if (typeof edit.changes === 'string') return this.plans.preview(edit, this.planReader(signal, 'preview'));
+        const direct = { ...edit, changes: edit.changes };
+        return this.inTurn(signal, meant, () => this.edit(direct, call));
+      }
       case 'studio_finish':
         return this.inTurn(signal, meant, () => this.finish(args as z.infer<typeof SURFACE.studio_finish.schema>, signal));
       case 'studio_act': {
@@ -422,6 +431,7 @@ export class Gateway {
       this.seen.clear();
       this.ownSteps.clear();
       this.proposals.clear();
+      this.plans.clear();
       this.macros = newMacroMemory();
       this.packageReviews.clear();
       this.seenIn = opening;
@@ -619,6 +629,44 @@ export class Gateway {
   }
 
   // -- studio_read and studio_act -------------------------------------------------------------------------------------
+
+  preparation(ctx: CallContext): Preparation {
+    const { session } = this.open(ctx);
+    return {
+      memory: this.plans,
+      projectId: this.projectId!,
+      revision: session.revision,
+      signal: ctx.signal,
+      read: this.planReader(ctx.signal, 'check')
+    };
+  }
+
+  /** One outer call owns the job and cancellation. Resolve only the local
+   * inspections needed for preparation. A saved plan can open a preview
+   * once. Neither path can apply a change or invoke a live action. */
+  private planReader(signal: AbortSignal, mode: 'check' | 'preview'): Read {
+    const opening = this.studio.opening();
+    return async (tool, args) => {
+      signal.throwIfAborted();
+      if (this.studio.opening() !== opening) throw new Error(MOVED);
+      const parsed = (tool === 'studio_edit' ? directEdit : SURFACE[tool].schema).safeParse(args);
+      if (!parsed.success) return refused(issues(parsed.error));
+      if (tool === 'studio_edit' && args.mode !== mode) return refused('Use the exact prepared preview.');
+      if (tool === 'studio_read' && !['list_notes', 'find_section', 'read_project', 'inspect_copy_batch'].includes(String(args.operation)))
+        return refused('Check the project with studio_read first.');
+      const call = new AbortController();
+      const cancel = () => call.abort();
+      signal.addEventListener('abort', cancel, { once: true });
+      try {
+        const result = await this.run(tool, parsed.data, call);
+        signal.throwIfAborted();
+        if (this.studio.opening() !== opening) throw new Error(MOVED);
+        return result;
+      } finally {
+        signal.removeEventListener('abort', cancel);
+      }
+    };
+  }
 
   private async read({ operation, input = {}, proposal }: z.infer<typeof SURFACE.studio_read.schema>, signal: AbortSignal): Promise<Reply> {
     const ctx = await this.ctx(signal);
@@ -876,7 +924,7 @@ export class Gateway {
     return all && this.studio.opening() === opening && notesVersion(all.notes) === version ? all.notes : undefined;
   }
 
-  private async edit(a: z.infer<typeof SURFACE.studio_edit.schema>, call: AbortController): Promise<Reply> {
+  private async edit(a: z.infer<typeof directEdit>, call: AbortController): Promise<Reply> {
     const { signal } = call;
     const ctx = { ...(await this.ctx(signal)), stop: () => call.abort() };
     const { session, opening } = this.open(ctx);
@@ -1261,7 +1309,7 @@ export class Gateway {
 
   /** Changes that can only be made on the project itself, as one held run. */
   private async live(
-    a: z.infer<typeof SURFACE.studio_edit.schema>,
+    a: z.infer<typeof directEdit>,
     entries: Array<ToolEntry | OperationEntry>,
     session: ProjectSession,
     ctx: CallContext & { stop(): void },

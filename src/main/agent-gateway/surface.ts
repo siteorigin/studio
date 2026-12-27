@@ -39,6 +39,20 @@ export const TARGET = z
   })
   .strict();
 
+// A connection-local reference to an unsaved plan, distinct from proposal IDs.
+export const preparedId = z.string().regex(/^r_[\w-]{22}$/);
+const edits = z
+  .array(
+    z
+      .object({
+        operation: z.string(),
+        input: z.record(z.string(), z.unknown()),
+        fromCopy: z.string().length(17).optional().describe('Keep the source reference returned by inspect_copy_batch.')
+      })
+      .strict()
+  )
+  .min(1)
+  .max(60);
 export const SURFACE = {
   studio_context: {
     title: 'What is open in SiteOrigin Studio',
@@ -140,18 +154,7 @@ export const SURFACE = {
     description: 'Apply all changes in order as one Undo step or none. Preview to review affected pages.',
     schema: z
       .object({
-        changes: z
-          .array(
-            z
-              .object({
-                operation: z.string(),
-                input: z.record(z.string(), z.unknown()),
-                fromCopy: z.string().length(17).optional().describe('Keep the source reference returned by inspect_copy_batch.')
-              })
-              .strict()
-          )
-          .min(1)
-          .max(60),
+        changes: z.union([edits, preparedId.describe('Use the exact preview returned by preparation on this connection.')]),
         label: z.string().max(120).optional().describe('History label, e.g. "Fix heading typo".'),
         mode: z
           .enum(['apply', 'preview', 'check'])
@@ -202,6 +205,7 @@ export const SURFACE = {
   }
 } as const;
 
+export const directEdit = SURFACE.studio_edit.schema.extend({ changes: edits });
 export type SurfaceTool = keyof typeof SURFACE;
 
 /** Cross-field rules apply equally to a camera request and to a

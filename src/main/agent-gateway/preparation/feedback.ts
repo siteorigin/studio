@@ -8,15 +8,22 @@ import { reviewPath } from '../review-args';
 import { notesVersionSchema } from '../notes';
 import { textRevisions } from '../text-revision-args';
 import type { checkPlan, Read } from './bind';
-import type { prepare } from './args';
+import type { prepare, guide } from './args';
+import { preparedId } from '../surface';
 
 // Resolve only this exact pair of steps. An online service cannot supply a
 // note, choose a page or decide which requests to include or leave out.
-export function isFeedback(steps: unknown) {
-  return isDeepStrictEqual(steps, [
+export const pinnedFeedback: z.infer<typeof guide> = {
+  status: 'guide',
+  goal: 'Review requests in open comments',
+  verify: 'Check each original passage, suggested replacement and unresolved request.',
+  steps: [
     { tool: 'studio_read', operation: 'list_notes', input: { status: 'open' } },
     { tool: 'studio_edit', operation: 'revise_site_text', input: { notesVersion: '$notesVersion', items: '$corrections' } }
-  ]);
+  ]
+};
+export function isFeedback(steps: unknown) {
+  return isDeepStrictEqual(steps, pinnedFeedback.steps);
 }
 
 const options = z.strictObject({
@@ -27,6 +34,21 @@ const options = z.strictObject({
   notesVersion: notesVersionSchema.optional()
 });
 
+export const feedbackRequest = z.union([
+  options.extend({
+    feedback: options.shape.feedback.default('open'),
+    page: z.string().min(1).optional().describe('Page ID or route. Omit to review all pages.')
+  }),
+  z.strictObject({
+    fill: z
+      .strictObject({
+        prepared: preparedId,
+        keep: z.array(z.number().int().min(1).max(12)).min(1).max(12).optional(),
+        inspect: z.literal(true).optional()
+      })
+      .refine((v) => !!v.keep !== !!v.inspect)
+  })
+]);
 // A client choosing by row needs the exact words and the visible location.
 // Keep the full coordinates for indistinguishable or shortened locations.
 // The stored plan and subsequent identity check always use the full rows.

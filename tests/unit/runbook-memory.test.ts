@@ -3,8 +3,8 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import { jsonSchema } from '../../src/main/agent-gateway/catalogue';
 import { briefRows } from '../../src/main/agent-gateway/preparation/feedback';
 import { runbookTool } from '../../src/main/project-cli/runbook';
-import { RunbookMemory } from '../../src/main/agent-gateway/preparation/plans';
-import { guidedEdit } from '../../src/main/agent-gateway/preparation/args';
+import { PreparedEdits } from '../../src/main/agent-gateway/preparation/plans';
+import { SURFACE } from '../../src/main/agent-gateway/surface';
 
 const context = { projectId: 'test', revision: 4, reuse: true as const, values: { name: 'Local' } };
 const step = { tool: 'studio_edit' as const, operation: 'update_site_brand', input: { siteName: '$name' } };
@@ -17,12 +17,12 @@ afterEach(() => {
 
 describe('local runbook references', () => {
   it('advertises the same short opaque reference for corrections, missing values and previews', () => {
-    const memory = new RunbookMemory();
+    const memory = new PreparedEdits();
     const ids = Array.from({ length: 8 }, () => memory.retain({ ...plan }, request).body.prepared as string);
     expect(new Set(ids).size).toBe(8);
     const ajv = new Ajv2020({ strict: false, validateFormats: false });
     const lookup = ajv.compile(runbookTool.inputSchema as object);
-    const edit = ajv.compile(jsonSchema(guidedEdit) as object);
+    const edit = ajv.compile(jsonSchema(SURFACE.studio_edit.schema) as object);
     for (const id of ids) {
       expect(id).toMatch(/^r_[\w-]{22}$/);
       const correction = { task: plan.task, prepare: { ...context, reuse: id } };
@@ -81,7 +81,7 @@ describe('local runbook references', () => {
   });
 
   it('confirms exactly the reviewed draft and shows any different locations, results or checks in full', async () => {
-    const memory = new RunbookMemory();
+    const memory = new PreparedEdits();
     const preview = {
       projectId: 'test',
       revision: 4,
@@ -152,7 +152,7 @@ describe('local runbook references', () => {
 
   it('only remembers an explicit, bounded direct suggestion', () => {
     vi.useFakeTimers();
-    const memory = new RunbookMemory();
+    const memory = new PreparedEdits();
     for (const p of [
       { ...plan, context: { ...context, reuse: undefined } },
       { ...plan, context: { ...context, values: { large: 'é'.repeat(132000) } } },
@@ -164,7 +164,7 @@ describe('local runbook references', () => {
   });
   it('limits the number and lifetime of unsent plans and replaces only the keys supplied', () => {
     vi.useFakeTimers();
-    const memory = new RunbookMemory();
+    const memory = new PreparedEdits();
     const ids = Array.from({ length: 9 }, () => memory.retain({ ...plan }, request).body.prepared as string);
     expect(vi.getTimerCount()).toBe(8);
     const use = (id: string) => memory.resume(id, plan.task, { ...context, reuse: id, values: { title: 'Corrected' } }, false);
@@ -179,7 +179,7 @@ describe('local runbook references', () => {
 
   it('keeps rejected list answers out of the next attempt and cannot fill a pending or expired request', async () => {
     vi.useFakeTimers();
-    const memory = new RunbookMemory();
+    const memory = new PreparedEdits();
     const targets = [{ page: '/', values: { name: 'First' } }, { page: '/pots/' }];
     const source = {
       ...plan,
@@ -218,7 +218,7 @@ describe('local runbook references', () => {
   });
 
   it('preserves requested checks and refuses to move approved copy to a different selector', () => {
-    const memory = new RunbookMemory();
+    const memory = new PreparedEdits();
     const focus = { componentId: 'hero.split', equals: { field: 'heading', value: 'current' } };
     const values = { node: 'one', current: 'First', text: 'Approved' };
     const saved = { ...plan, guide: { ...guide, focus }, context: { ...context, render: ['/'], values } };

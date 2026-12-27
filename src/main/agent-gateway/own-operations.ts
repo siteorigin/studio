@@ -1,6 +1,9 @@
 /** The catalogue's own operations: what neither the assistant's tools nor the editor's requests answer whole. */
 import { z } from 'zod';
 import { TARGET } from './surface';
+import { feedbackRequest } from './preparation/feedback';
+import { checkGuide, reviewFeedback } from './preparation/local';
+import { guideRequest } from './preparation/args';
 import { proposalReview } from './review-args';
 import { libraryImage } from '@agent/asset-tools';
 import { TOOL_ARGS } from '@agent/tool-args';
@@ -35,6 +38,30 @@ const own = <S extends z.ZodType>(
 });
 
 export const GATEWAY_ENTRIES: GatewayEntry[] = [
+  own({
+    id: 'prepare_feedback',
+    title: 'Review edits requested in pinned comments',
+    summary:
+      'Check exact wording requests in open notes. Returns suggested changes and pending decisions. No model or runbook service needed.',
+    effect: 'read',
+    area: 'review',
+    keywords: ['feedback', 'client', 'comments', 'pin', 'reviewer', 'wording', 'corrections'],
+    related: ['list_notes', 'revise_site_text', 'export_proposal_review'],
+    schema: feedbackRequest,
+    run: (c, i) => reviewFeedback(c.gateway.preparation(c.ctx), i)
+  }),
+  own({
+    id: 'prepare_guide',
+    title: 'Check a guide against the open project',
+    summary:
+      'Resolve a suggested template or a retained plan locally. Returns checks and a preview request. Does not open a proposal or contact a service.',
+    effect: 'read',
+    area: 'review',
+    keywords: ['template', 'runbook', 'task', 'fields', 'reuse'],
+    related: ['prepare_feedback', 'find_section'],
+    schema: guideRequest,
+    run: (c, i) => checkGuide(c.gateway.preparation(c.ctx), i)
+  }),
   own({
     id: 'export_proposal_review',
     title: 'Compare a draft for client review',

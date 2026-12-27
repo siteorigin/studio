@@ -22,7 +22,7 @@ import { JOURNEY_ARGS } from '../journey-args';
 import { RESPONSIVE_ARGS } from '../responsive-args';
 import { lookProblem, SURFACE } from '../surface';
 import { inputSources, type InputSource, resolved } from './sources';
-import { slotName, automatic, type prepare, type guide } from './args';
+import { guideContext, useDevice, slotName, automatic, type expected, type prepare, type guide } from './args';
 import { prepareBatch } from './batch';
 import { isFeedback, prepareFeedback } from './feedback';
 
@@ -33,18 +33,9 @@ const pageSearch = z.object({
   revision: z.number(),
   pageIndex: z.object({ offset: z.literal(0), items: z.array(pageRef) })
 });
-const project = z.object({
-  projectId: key,
-  revision: z.number(),
-  can: z.object({
-    edit: z.boolean(),
-    developerMode: z.boolean().optional(),
-    localAssistant: z.object({ ready: z.boolean(), model: key.optional() })
-  }),
+const project = guideContext.extend({
   pages: z.array(pageRef),
-  morePages: z.number().int().nonnegative().optional(),
-  proposals: z.array(z.object({ id: key, proposalVersion: z.number().int().positive() })),
-  editor: z.object({ selected: z.object({ target: SURFACE.studio_look.schema.shape.target }).nullish() }).optional()
+  morePages: z.number().int().nonnegative().optional()
 });
 const contracts = z.object({ operations: z.array(z.object({ id: key, effect: key, previewable: z.boolean().optional() })) });
 const baseResult = { projectId: key, revision: z.number() };
@@ -160,8 +151,9 @@ async function lookupPage(ctx: z.infer<typeof project>, selector: string, read: 
 export async function bindGuide(
   opts: Prepare,
   allowLocal: boolean,
-  lookup: (local: boolean) => Promise<Guide | undefined>,
-  read: Read
+  lookup: (local: boolean, model?: string) => Promise<Guide | undefined>,
+  read: Read,
+  before?: z.infer<typeof expected>
 ): Promise<Reply | DirectPlan> {
   const { projectId, revision, values = {} } = opts;
   const start = await read('studio_context', {});
@@ -169,13 +161,22 @@ export async function bindGuide(
   const ctx = project.safeParse(start.body);
   if (!ctx.success || ctx.data.projectId !== projectId || ctx.data.revision !== revision) return stale();
   const { can, editor } = ctx.data;
+  // Neither a click nor a change to an open draft increments the saved
+  // revision. Preserve the target the caller saw before any remote lookup.
+  if (
+    before?.proposalVersion !== undefined &&
+    (ctx.data.proposals.find((p) => p.id === values.proposal)?.proposalVersion ?? null) !== before.proposalVersion
+  )
+    return unavailable('The proposal changed. Read studio_context again.');
+  if (before?.selection !== undefined && !isDeepStrictEqual(before.selection, editor?.selected?.target ?? null))
+    return unavailable('The selection changed. Read studio_context again.');
   const fresh = async () => {
     const latest = project.safeParse((await read('studio_context', {})).body);
     return latest.success && latest.data.projectId === projectId && latest.data.revision === revision ? latest.data : undefined;
   };
   const exact = values.onlyMatch === true;
-  let local = allowLocal && can.localAssistant.ready && values.replacements === undefined && !exact;
-  let found = await lookup(local);
+  let local = useDevice(opts, allowLocal, can.localAssistant.ready);
+  let found = await lookup(local, can.localAssistant.model);
   if (!found) return unavailable('No guide. Continue with studio_find.');
   if (local && found.steps.some((s) => s.tool === 'studio_edit' && s.operation === 'draft_site_copy')) {
     const current = await fresh();
@@ -533,8 +534,14 @@ export async function bindGuide(
   };
 }
 
-export async function prepareGuide(opts: Prepare, allowLocal: boolean, lookup: (local: boolean) => Promise<Guide | undefined>, read: Read) {
-  const plan = await bindGuide(opts, allowLocal, lookup, read);
+export async function prepareGuide(
+  opts: Prepare,
+  allowLocal: boolean,
+  lookup: (local: boolean, model?: string) => Promise<Guide | undefined>,
+  read: Read,
+  before?: z.infer<typeof expected>
+) {
+  const plan = await bindGuide(opts, allowLocal, lookup, read, before);
   return 'body' in plan ? plan : checkPlan(plan, opts.render, read);
 }
 

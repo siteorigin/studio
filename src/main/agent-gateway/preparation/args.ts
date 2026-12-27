@@ -1,6 +1,6 @@
 /** Contracts shared by the gateway and its optional service client. */
 import { z } from 'zod';
-import { SURFACE } from '../surface';
+import { SURFACE, preparedId } from '../surface';
 
 const key = z.string().min(1);
 export const slotName = (value: unknown) => (typeof value === 'string' && /^\$[a-zA-Z]\w*$/.test(value) ? value.slice(1) : undefined);
@@ -55,8 +55,6 @@ export const guide = z.strictObject({
   verify: short
 });
 const values = z.record(name, z.unknown()).optional();
-// A connection-local reference to an unsaved plan, distinct from proposal IDs.
-export const preparedId = z.string().regex(/^r_[\w-]{22}$/);
 export const prepare = z.strictObject({
   projectId: key,
   revision: z.number().int().nonnegative(),
@@ -178,7 +176,62 @@ export const fillList = z
   })
   .refine((a) => [a.keep, a.rows, a.inspect].filter((v) => v !== undefined).length === 1);
 
-const edit = SURFACE.studio_edit.schema;
-export const guidedEdit = edit.extend({
-  changes: z.union([edit.shape.changes, preparedId.describe('Use the exact preview from studio_runbook.')])
+export const lookupTask = z.union([
+  short,
+  z
+    .array(short)
+    .min(2)
+    .max(8)
+    .refine((tasks) => tasks.join('').length <= 500)
+]);
+export const guideContext = z.object({
+  projectId: key,
+  revision: z.number(),
+  can: z.object({
+    edit: z.boolean(),
+    developerMode: z.boolean().optional(),
+    localAssistant: z.object({ ready: z.boolean(), model: key.optional() })
+  }),
+  proposals: z.array(z.object({ id: key, proposalVersion: z.number().int().positive() })),
+  editor: z.object({ selected: z.object({ target: SURFACE.studio_look.schema.shape.target }).nullish() }).optional()
 });
+export const expected = z.strictObject({
+  proposalVersion: z.number().int().positive().nullable().optional(),
+  selection: SURFACE.studio_look.schema.shape.target.nullish()
+});
+export function useDevice(options: z.infer<typeof prepare>, allow: boolean, ready: boolean) {
+  const { values } = options;
+  return allow && ready && !options.targets && values?.replacements === undefined && values?.onlyMatch !== true;
+}
+export const guideRequest = z.union([
+  z.strictObject({ fill: fillList }),
+  z.strictObject({
+    task: lookupTask,
+    local: z.boolean().optional(),
+    prepare,
+    template: z.union([guide, changeList]).optional(),
+    expected: expected.optional(),
+    model: key.optional().describe('Expected Studio One model for a local draft.')
+  })
+]);
+
+export function helperAdvice(found: z.infer<typeof guide>, allow: boolean, ready: boolean, context?: z.infer<typeof prepare>) {
+  const operations = found.steps.flatMap((s) => (s.tool === 'studio_look' ? [] : [s.operation]));
+  if (operations.includes('draft_site_copy') || operations.includes('ask_local_assistant')) {
+    if (!ready) return false;
+    return context
+      ? { mode: 'local', reason: 'Review the batch. If Studio One stops, repeat with local false.' }
+      : { mode: 'conditional', reason: 'Check can.localAssistant.ready first. If false, repeat with local false.' };
+  }
+  if (operations.includes('inspect_copy_batch'))
+    return {
+      mode: 'direct',
+      reason:
+        context?.values?.onlyMatch === true
+          ? 'Studio can find unique literal matches without a model.'
+          : allow && !ready && context?.values?.replacements === undefined
+            ? 'Studio One is unavailable. Supply the answers directly.'
+            : 'Use your own answers. Skip Studio One.'
+    };
+  if (allow) return { mode: 'direct', reason: 'This task needs no local model.' };
+}

@@ -11,11 +11,10 @@ import { connect, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { jsonSchema } from '../agent-gateway/catalogue';
 import { GATEWAY_FILE, GATEWAY_FILE_SCHEMA, GATEWAY_PROTOCOL, MAX_LINE } from '../agent-gateway/protocol';
-import { INSTRUCTIONS, SURFACE } from '../agent-gateway/surface';
+import { INSTRUCTIONS, SURFACE, preparedId } from '../agent-gateway/surface';
 import type { Reply } from '../agent-gateway/gateway';
 import { runbookService, runbookTool } from './runbook';
 import { RunbookJobs } from './runbook-jobs';
-import { guidedEdit } from '../agent-gateway/preparation/args';
 import {
   fail,
   idKey,
@@ -50,7 +49,7 @@ const TOOLS = Object.entries(SURFACE).map(([name, t]) => ({
   inputSchema: jsonSchema(t.schema),
   annotations: { title: t.title, ...t.annotations }
 }));
-const GUIDED_TOOLS = [...TOOLS.map((t) => (t.name === 'studio_edit' ? { ...t, inputSchema: jsonSchema(guidedEdit) } : t)), runbookTool];
+const GUIDED_TOOLS = [...TOOLS, runbookTool];
 
 interface Waiting {
   answer(reply: Reply): void;
@@ -104,12 +103,29 @@ export class StudioBridge extends McpConnection<StudioBridgeOptions> {
       const check = name === 'studio_read' && args.operation === 'check_job' && Object.keys(args).length === 2;
       const stop = name === 'studio_act' && args.operation === 'cancel_job' && SURFACE.studio_act.schema.safeParse(args).success;
       const job = (check || stop) && isRecord(args.input) && Object.keys(args.input).length === 1 ? args.input.job : undefined;
-      const preview = name === 'studio_edit' && typeof args.changes === 'string' && this.runbook;
       let reply: Reply;
       if (lookup) reply = await this.jobs.run(call, read, (next) => lookup.run(args, call, next));
-      else if (preview) reply = await this.jobs.run(call, read, (next) => preview.preview(args, next));
-      else if (this.runbook && typeof job === 'string' && job.startsWith('rj_'))
-        reply = stop ? this.jobs.cancel(job) : await this.jobs.check(job);
+      else if (name === 'studio_edit' && typeof args.changes === 'string') {
+        if (!preparedId.safeParse(args.changes).success)
+          reply = {
+            isError: true,
+            body: {
+              status: 'invalid',
+              changed: false,
+              message: 'Send changes as an array of edits or use the exact prepared preview. Do not encode the array as a string.'
+            }
+          };
+        else if (args.mode !== 'preview' || !args.projectId || args.revision === undefined)
+          reply = {
+            isError: true,
+            body: {
+              status: 'unavailable',
+              changed: false,
+              message: 'The prepared edit expired or the request changed. Use the exact preview.'
+            }
+          };
+        else reply = await this.jobs.run(call, read, (next) => next('studio_edit', args));
+      } else if (typeof job === 'string' && job.startsWith('rj_')) reply = stop ? this.jobs.cancel(job) : await this.jobs.check(job);
       else reply = await read(name, args);
       return call.cancelled ? null : ok(id, result(reply));
     } finally {
