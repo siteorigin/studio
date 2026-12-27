@@ -183,6 +183,9 @@ describe('finding an operation', () => {
   });
 
   it.each([
+    ['batch edit fields across pages', 'edit_page_fields'],
+    ['update mixed list items and phone styles in one batch', 'edit_page_fields'],
+    ['change several component properties on multiple pages', 'edit_page_fields'],
     ['prepare the client’s list of text changes', 'revise_site_text'],
     ['preview several copy corrections across pages', 'revise_site_text'],
     ['apply the wording revisions from a client email', 'revise_site_text'],

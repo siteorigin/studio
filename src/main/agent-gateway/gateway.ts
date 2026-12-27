@@ -33,6 +33,7 @@ import { QUERIES, type Query } from './queries';
 import { renderEdit } from './responsive-report';
 import { selectedNow } from './targets';
 import { localStatus } from './local-assistant';
+import { editPageFields, planPageFields } from './page-fields';
 import { prepareRevisions, reviseText } from './text-revisions';
 import { notesChanged, notesVersion } from './notes';
 import { copyDrafts, prepareCopy, reviewCopySources, writerSources, keepCopySources } from './copy-drafts';
@@ -80,6 +81,7 @@ export const makeCatalogue = () =>
     copyDrafts,
     reviseDrafts,
     reviseText,
+    editPageFields,
     ...agentToolEntries(),
     ...operationEntries(),
     ...REQUESTS
@@ -930,13 +932,14 @@ export class Gateway {
     const { session, opening } = this.open(ctx);
     const projectId = this.projectId;
     const drafting = a.changes.some((c) => c.operation === copyDrafts.id || c.operation === reviseDrafts.id);
+    const fields = a.changes.some((c) => c.operation === editPageFields.id);
     const revising = a.changes.some((c) => c.operation === reviseText.id);
     const checking = a.mode === 'check';
     if (a.render && !checking && a.mode !== 'preview')
       return refused('Set mode to check or preview to render without saving.', { changed: false });
     // A check takes the isolated preview path, including every refusal to run
     // a live operation. Nothing is retained and the author is never prompted.
-    const mode = checking ? 'preview' : (a.mode ?? (a.proposal || drafting || revising ? 'preview' : 'apply'));
+    const mode = checking ? 'preview' : (a.mode ?? (a.proposal || drafting || revising || fields ? 'preview' : 'apply'));
     if (checking) {
       if (a.proposal !== undefined || drafting)
         return refused('Use preview for copy drafts or to work with an existing proposal.', { changed: false });
@@ -978,6 +981,33 @@ export class Gateway {
     let review: Record<string, unknown> | undefined;
     let withChoices: Record<string, unknown> | undefined;
     let wording: { revisions: Record<string, unknown>[]; verify(state: ProjectState): boolean } | undefined;
+    if (fields) {
+      if (mode !== 'preview' || a.changes.length !== 1)
+        return refused('Send edit_page_fields alone in check or preview mode. Review the proposal before using studio_finish.', {
+          changed: false
+        });
+      if (p.baseRevision !== session.revision)
+        return refused('The project changed. Confirm the fields at the current revision.', { changed: false });
+      const input = editPageFields.schema.safeParse(a.changes[0].input);
+      if (!input.success) return refused('The input doesn’t fit edit_page_fields: ' + issues(input.error), { changed: false });
+      const plan = planPageFields(p.state, input.data.rows);
+      if (typeof plan === 'string') return refused(plan, { changed: false });
+      if ('unresolved' in plan)
+        return {
+          body: this.fit({
+            status: 'needs_input',
+            projectId,
+            revision: at,
+            ...(base ? this.proposalInfo(base) : {}),
+            saved: false,
+            changed: false,
+            unresolved: plan.unresolved,
+            next: 'Retry all rows with exact matches. Use nodeId or item.value for a chosen ID. See find_section for more choices.'
+          })
+        };
+      if (!input.data.reviewShared) p.onlyPages ??= plan.pages;
+      a = { ...a, changes: plan.changes };
+    }
     if (revising) {
       if (mode !== 'preview' || a.changes.length !== 1)
         return refused('Send revise_site_text alone in check or preview mode. Review the proposal before using studio_finish.', {
@@ -1144,7 +1174,7 @@ export class Gateway {
       if (opening !== this.studio.opening()) return refused(MOVED, { changed: false });
       const rendered = a.render ? await renderEdit(p.state, a.render, ctx) : undefined;
       if (p.notesVersion && !(await this.currentNotes(opening, p.notesVersion))) return refused(notesChanged, { changed: false });
-      if (opening !== this.studio.opening() || ((checking || wording) && session.revision !== at))
+      if (opening !== this.studio.opening() || ((checking || wording || fields) && session.revision !== at))
         return refused('The project changed during the check. Read studio_context again.', { changed: false });
       const report = {
         ...(wording ? { revisions: wording.revisions } : {}),
@@ -1155,17 +1185,23 @@ export class Gateway {
       };
       // Confirm every row before retaining a proposal. If this is an extension,
       // leave the previous proposal intact until the review fits in its reply.
-      const oversized = () => refused('The complete wording review does not fit in one reply. Try a shorter list.', { changed: false });
+      const oversized = () =>
+        refused(
+          fields
+            ? 'The field review does not fit in one reply. Try fewer rows.'
+            : 'The complete wording review does not fit in one reply. Try a shorter list.',
+          { changed: false }
+        );
       if (checking) {
         const body = this.fit({ status: 'checked', projectId, revision: at, saved: false, ...report });
-        return wording && body.truncated ? oversized() : { body };
+        return (wording || fields) && body.truncated ? oversized() : { body };
       }
       const preview = {
         status: 'proposed',
         ...this.proposalReceipt(p),
         label: p.label,
         ...report,
-        ...(review ? { review } : wording ? {} : { results: outcomes }),
+        ...(review ? { review } : wording || fields ? {} : { results: outcomes }),
         next: review
           ? 'Check wording and facts. Use revise_copy_drafts on this version for exceptions, or studio_finish to apply or discard.'
           : 'Nothing is saved. studio_look with this proposal shows it; studio_finish applies or discards it.'
@@ -1174,7 +1210,7 @@ export class Gateway {
       // A large render can occupy the space we left for the sources.
       const full = withChoices ? this.fit({ ...preview, review: withChoices }) : undefined;
       const body = full && !full.truncated ? full : this.fit(preview);
-      if (wording && body.truncated) return oversized();
+      if ((wording || fields) && body.truncated) return oversized();
       this.proposals.set(p.id, p);
       return { body };
     }

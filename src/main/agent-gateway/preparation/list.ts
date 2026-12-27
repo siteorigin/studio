@@ -2,6 +2,7 @@
  * service never chooses a page, node or item ID. Only the local editor can
  * tell whether two different requests would write the same field. */
 import { z } from 'zod';
+import { PageWrites } from '../page-writes';
 import type { Reply } from '../gateway';
 import { bindGuide, checkPlan, type Read } from './bind';
 import { slotName, type changeList, type guide, type prepare } from './args';
@@ -117,53 +118,6 @@ function supported(g: Guide) {
   return false;
 }
 
-const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-
-// Paths are arrays so dots inside IDs and property names remain literal.
-// A whole-list replacement overlaps an update to a field of one list item.
-function writes(page: string, { operation, input }: Change): string[][] {
-  if (operation === 'page.update' || operation === 'update_page_seo')
-    return input.pageId === page
-      ? Object.keys(input)
-          .filter((k) => k !== 'pageId')
-          .map((k) => [page, 'page', k])
-      : [];
-  const { target } = input;
-  if (!record(target) || typeof target.nodeId !== 'string') return [];
-  const node = [page, 'node', target.nodeId];
-  if (operation === 'set_text')
-    return record(target.owner) && target.owner.kind === 'page' && target.owner.id === page ? [[...node, 'props', 'heading']] : [];
-  if (target.pageId !== page) return [];
-  if (operation === 'set_content') {
-    const paths = ['props', 'variants'].flatMap((group) => {
-      const values = input[group];
-      return record(values) ? Object.keys(values).map((field) => [...node, group, field]) : [];
-    });
-    for (const key of ['anchor', 'appear']) if (Object.hasOwn(input, key)) paths.push([...node, key]);
-    return paths;
-  }
-  if (operation === 'edit_list' && record(input.fields) && typeof input.prop === 'string' && typeof target.itemId === 'string') {
-    const item = [...node, 'props', input.prop, target.itemId];
-    return Object.keys(input.fields).map((field) => [...item, field]);
-  }
-  if (
-    operation === 'style_element' &&
-    Array.isArray(input.styles) &&
-    typeof target.partId === 'string' &&
-    typeof input.scope === 'string'
-  ) {
-    const part = [...node, 'styles', target.partId, input.scope];
-    return input.styles.map((s) => [...part, s.property]);
-  }
-  return [];
-}
-
-function overlap(a: string[], b: string[]) {
-  const n = Math.min(a.length, b.length);
-  for (let i = 0; i < n; i++) if (a[i] !== b[i]) return false;
-  return true;
-}
-
 export async function prepareList(opts: z.infer<typeof prepare>, list: z.infer<typeof changeList>, read: Read): Promise<Reply> {
   const { projectId, revision, targets, render } = opts;
   const { items } = list;
@@ -184,7 +138,7 @@ export async function prepareList(opts: z.infer<typeof prepare>, list: z.infer<t
   const suggestedChecks: { afterChanges: number; step: Guide['steps'][number] }[] = [];
   const missing: Missing[] = [];
   const selected = new Set<string>();
-  const written: Array<{ path: string[]; row: number }> = [];
+  const writes = new PageWrites();
   for (const [index, item] of items.entries()) {
     const row = index + 1;
     const { values = {} } = targets[index];
@@ -210,13 +164,8 @@ export async function prepareList(opts: z.infer<typeof prepare>, list: z.infer<t
     const page = plan.preview.onlyPages?.[0];
     if (!page || plan.preview.changes.length !== 1) return refuse('Choose a page for each edit.');
     const [change] = plan.preview.changes;
-    const paths = writes(page, change);
-    if (!paths.length) return refuse('Check the target and fields for row ' + row + '.');
-    for (const path of paths) {
-      const other = written.find((w) => overlap(w.path, path));
-      if (other) return refuse('Rows ' + other.row + ' and ' + row + ' write the same field. Choose one value.');
-      written.push({ path, row });
-    }
+    const problem = writes.add(page, change, row);
+    if (problem) return refuse(problem);
     selected.add(page);
     review ||= plan.review;
     sources.push(...(plan.details.sources ?? []));

@@ -235,6 +235,39 @@ For approved changes to page content, use `revise_site_text`. It searches each p
 
 With a runbook service, ask for a generic list of exact text replacements. Keep all wording in `prepare.values.items` and use `prepare.reuse: true`. When the only missing information is which matches to use, send `fill` with the prepared ID and a `rows` entry containing only `matchId` for each unresolved row. A clean reusable plan shows `resolved` and the full `changes`. Check that the count and inputs match the request. Send the exact `preview` once for the location and surrounding words of each change. The site search, choices and preview stay local.
 
+### Change known fields on several pages
+
+When you know the components and fields, send one `edit_page_fields` change to `studio_edit`. It works offline. Supply the `projectId` and `revision` from `studio_context`. Use `mode: "check"` for a dry run. Preview is the default for this operation.
+
+```json
+{
+  "projectId": "PROJECT_ID",
+  "revision": 7,
+  "changes": [
+    {
+      "operation": "edit_page_fields",
+      "input": {
+        "rows": [
+          { "pageId": "/", "componentId": "hero.split", "props": { "heading": "Make a bowl at the Saturday class" } },
+          {
+            "pageId": "/classes",
+            "componentId": "faq.list",
+            "item": { "list": "items", "field": "question", "value": "What should I bring?" },
+            "fields": { "answer": "Bring an apron. We supply the clay and tools." }
+          },
+          { "pageId": "/classes", "componentId": "pricing.plans", "partId": "grid", "scope": "phone", "styles": { "columns": 1 } }
+        ]
+      }
+    }
+  ],
+  "render": ["/", "/classes"]
+}
+```
+
+Use at most 24 rows. Studio resolves every target against the same starting version. Identify repeated sections by `equals: {"field":"heading","value":"Saturday"}` or by `nodeId`. An item value can also be its ID. For `needs_input`, check all the unresolved rows and resend the entire batch. Row numbers start at 1. Use `find_section` to page through longer lists. Conflicting writes to a field are refused.
+
+A metadata row takes `pageId` and `seo`, for example `{"pageId":"/classes","seo":{"socialTitle":"Saturday pottery classes"}}`. Studio limits the proposal to the chosen pages. If a description would change a page list elsewhere, confirm the wider scope with the author before setting `reviewShared: true` beside `rows`. Any explicit `onlyPages` limit still applies. Review the proposal and use `studio_finish` to apply or discard it.
+
 ### Review a client change list
 
 For two to eight independent page edits, give `studio_runbook` one generic task per row (500 characters total). Pair each with a page ID or route in `prepare.targets`, in the same order. Omit the top-level `prepare.page` and `prepare.values`. The bridge sends the generic tasks and lookup flags to the service. It keeps the project, pages, measurements and field values local.

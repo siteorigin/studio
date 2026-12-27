@@ -159,7 +159,9 @@ export const SURFACE = {
         mode: z
           .enum(['apply', 'preview', 'check'])
           .optional()
-          .describe('Default apply, preview with proposal. check tests without saving. Preview draft_site_copy and revise_site_text.'),
+          .describe(
+            'Default apply, preview with proposal. check tests without saving. Preview draft_site_copy, revise_site_text and edit_page_fields.'
+          ),
         render: z
           .array(z.string().trim().min(1).max(500))
           .min(1)

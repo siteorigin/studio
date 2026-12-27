@@ -29,7 +29,7 @@ function hint(value: string) {
   return letters.length > headingLimit ? letters.slice(0, headingLimit - 1).join('') + '…' : value;
 }
 
-function findSection(state: ProjectState, { pageId, componentId, nodeId, equals, item, offset = 0 }: z.infer<typeof args>) {
+export function findSection(state: ProjectState, { pageId, componentId, nodeId, equals, item, offset = 0 }: z.infer<typeof args>) {
   const page = previewPage(state, pageId);
   if (page?.kind !== 'page') return 'Use a page ID or page route from read_project.';
   const tree = state.pages[page.id];
@@ -61,7 +61,7 @@ function findSection(state: ProjectState, { pageId, componentId, nodeId, equals,
     });
     const nextOffset = offset + choices.length;
     return {
-      status: 'choose',
+      status: 'choose' as const,
       pageId: page.id,
       sections: choices,
       ...(nextOffset < matches.length ? { moreSections: matches.length - nextOffset, nextOffset } : {})
@@ -70,7 +70,7 @@ function findSection(state: ProjectState, { pageId, componentId, nodeId, equals,
   if (sections.length !== 1) return 'The expected text does not match this section. Read its current value with inspect_element.';
   const [node] = sections;
   const target = { pageId: page.id, nodeId: node.id };
-  const found = { status: 'matched', componentId, definitionId: node.definitionId };
+  const found = { status: 'matched' as const, componentId, definitionId: node.definitionId };
   if (!item) return { ...found, target };
   const def = state.components[node.definitionId];
   const schema = Object.hasOwn(def.properties, item.list) ? def.properties[item.list] : undefined;
@@ -92,7 +92,7 @@ function findSection(state: ProjectState, { pageId, componentId, nodeId, equals,
   }));
   const nextOffset = offset + items.length;
   return {
-    status: 'choose_item',
+    status: 'choose_item' as const,
     ...target,
     items,
     ...(nextOffset < rows.length ? { moreItems: rows.length - nextOffset, nextOffset } : {})

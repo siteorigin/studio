@@ -1505,6 +1505,38 @@ try {
     ).body;
   const original = await trace();
   assert.deepEqual(original.styles.columns.winning, [{ source: 'placement', property: 'columns', scope: 'phone', value: 2 }]);
+
+  // The mixed batch can use a component and route without learning placement IDs.
+  const entry = await ok('studio_describe', { operations: ['edit_page_fields'] });
+  assert.equal(entry.body.operations[0].input.properties.rows.maxItems, 24);
+  const row = { pageId: '/pricing', componentId: 'pricing.plans' };
+  const batch = await ok('studio_edit', {
+    projectId,
+    revision: inspected.revision,
+    changes: [
+      {
+        operation: 'edit_page_fields',
+        input: {
+          rows: [
+            { ...row, props: { heading: 'Class fees for the spring term' } },
+            { ...row, partId: 'grid', scope: 'phone', styles: { columns: 1 } }
+          ]
+        }
+      }
+    ],
+    mode: 'preview',
+    render: [pricing.id]
+  });
+  assert.equal(batch.body.status, 'proposed');
+  assert.deepEqual(batch.body.onlyPages, [pricing.id]);
+  assert.equal(batch.body.rendered.complete, true);
+  assert.deepEqual((await trace(batch.body.proposal)).styles.columns.winning, [
+    { source: 'placement', property: 'columns', scope: 'phone', value: 1 }
+  ]);
+  assert.deepEqual(await trace(), original);
+  assert.deepEqual(await snapshot(), saved);
+  await ok('studio_finish', { action: 'discard', proposal: batch.body.proposal, proposalVersion: batch.body.proposalVersion });
+
   const layoutEdit = {
     projectId,
     revision: inspected.revision,
