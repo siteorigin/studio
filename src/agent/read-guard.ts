@@ -4,7 +4,7 @@ import type { CanonicalItem } from './types';
 
 const projectReads = new Set(['read_component', 'read_layout', 'read_project', 'read_page', 'inspect_element']);
 
-const checkTools = new Set(['validate_project', 'inspect_layout']);
+const checkTools = new Set(['validate_project', 'inspect_layout', 'inspect_component']);
 
 interface ReadReceipt {
   revision: number;

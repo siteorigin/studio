@@ -202,6 +202,52 @@ describe('Project read guard', () => {
     expect(repeatedChecks([...twice, ...pages(3).slice(0, -1)])).toBe(false);
   });
 
+  it('recognizes identical component proofs without blocking another page, palette, version or finding', () => {
+    const inspect = (id: string, fields = {}, revision = 7, issues = 0): CanonicalItem[] => {
+      const name = 'inspect_component';
+      const args = JSON.stringify({ definitionId: 'proj.panel', offset: 0, scheme: 'light', ...fields });
+      return [
+        { kind: 'assistant', text: '', toolCalls: [{ id, name, arguments: args }] },
+        { kind: 'tool_result', name, callId: id, content: JSON.stringify({ ok: true, revision, issues }) }
+      ];
+    };
+    const twice = [...inspect('a'), ...inspect('b')];
+    expect(repeatedChecks(twice)).toBe(false);
+    expect(repeatedChecks([...twice, ...inspect('c')])).toBe(true);
+    for (const different of [
+      inspect('c', { offset: 5 }),
+      inspect('c', { scheme: 'dark' }),
+      inspect('c', { definitionId: 'proj.title' }),
+      inspect('c', {}, 8),
+      inspect('c', {}, 7, 1)
+    ])
+      expect(repeatedChecks([...twice, ...different])).toBe(false);
+    expect(repeatedChecks([...twice, { kind: 'user', text: 'Try again' }, ...inspect('c')])).toBe(false);
+  });
+
+  it('stops a cycle of component checks and invalid offsets even when earlier receipts were shortened', () => {
+    const history: CanonicalItem[] = [];
+    const originals = new Map<CanonicalItem, string>();
+    const check = (offset: number, code = 'INVALID_ARGUMENT') => {
+      const name = 'inspect_component';
+      const id = String(history.length);
+      const args = JSON.stringify({ definitionId: 'proj.panel', offset });
+      const content = JSON.stringify({ ok: !offset, revision: 4, error: offset ? { code } : undefined });
+      for (const item of history) if (item.kind === 'tool_result') item.content = 'shortened';
+      history.push(
+        { kind: 'assistant', text: '', toolCalls: [{ name, id, arguments: args }] },
+        { kind: 'tool_result', name, callId: id, isError: !!offset, content }
+      );
+      return projectReadWindow(history, originals);
+    };
+    for (const offset of [0, 390, 1280, 0, 390, 1280, 0, 390]) expect(repeatsProjectReadCycle(check(offset))).toBe(false);
+    const repeated = check(1280);
+    expect(repeatsProjectReadCycle(repeated)).toBe(true);
+    expect(repeatedChecks(repeated)).toBe(false);
+    check(0);
+    expect(repeatsProjectReadCycle(check(390, 'BUSY'))).toBe(false);
+  });
+
   it('ends a streak of bad field guesses but preserves fresh information, retries and instructions', () => {
     function miss(prop: string, revision = 3, code = 'INVALID_ARGUMENT', name = 'inspect_element'): CanonicalItem[] {
       return [
