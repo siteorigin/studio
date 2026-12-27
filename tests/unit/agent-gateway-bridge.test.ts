@@ -596,6 +596,59 @@ describe('preparing guidance on the open project', () => {
     for (const [, init] of fetch.mock.calls) expect(JSON.parse(String(init.body))).toEqual({ task: goal, local: false });
   });
 
+  it('keeps component text targets and proposal IDs local when preparing a read', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const before = r.session.state;
+    const { proposal, proposalVersion, results } = (
+      await a.call('studio_edit', {
+        projectId: context.projectId,
+        revision: context.revision,
+        mode: 'preview',
+        changes: [{ operation: 'component.create', input: { name: 'Print shop calendar' } }]
+      })
+    ).body;
+    const definition = (results as { results: { definitionId: string }[] }[])[0].results[0].definitionId;
+    const task = 'Check the text in a draft component';
+    const input = { definitionId: '$definition', structure: true, section: 'text' };
+    const step = { tool: 'studio_read', operation: 'read_component', proposal: '$proposal', input };
+    const request = async (step: object, values: object) => {
+      fetch.mockResolvedValueOnce(Response.json({ status: 'guide', goal: task, verify: 'Read the text layers.', steps: [step] }));
+      return (await a.call('studio_runbook', { task, prepare: { ...context, values } })).body;
+    };
+    const values = { proposal, definition };
+    expect(await request(step, { proposal })).toMatchObject({ status: 'needs_input', fields: ['definition'] });
+    expect(await request(step, values)).toMatchObject({
+      status: 'ready',
+      proposal,
+      proposalVersion,
+      steps: [{ ...step, proposal, input: { ...input, definitionId: definition } }]
+    });
+    const where = { ...step, input: { ...input, placement: '$node', offset: '$offset' } };
+    expect(await request(where, { ...values, node: 'n_listing', offset: 3 })).toMatchObject({
+      status: 'ready',
+      steps: [{ input: { definitionId: definition, placement: 'n_listing', offset: 3 } }]
+    });
+    for (const args of [
+      { offset: -1 },
+      { section: 'titles' },
+      { structure: false },
+      { unexpected: 1 },
+      { definitionId: '' },
+      { componentIds: ['hero.split'] },
+      { section: 'markup', placement: 'n_info' }
+    ]) {
+      expect(await request({ ...step, input: { ...input, ...args } }, values)).toMatchObject({
+        status: 'unavailable',
+        message: expect.stringContaining('read_component')
+      });
+    }
+    expect(await request(step, { ...values, proposal: 'p_unavailable' })).toMatchObject({ status: 'unavailable' });
+    await a.call('studio_finish', { proposal, proposalVersion, action: 'discard' });
+    expect(await request(step, values)).toMatchObject({ status: 'unavailable' });
+    for (const [, init] of fetch.mock.calls) expect(JSON.parse(String(init.body))).toEqual({ task, local: false });
+    expect(r.session.state).toEqual(before);
+  });
+
   it('checks local component and placement inputs without measuring or sending the design away', async () => {
     const { r, a, fetch, context } = await prepare();
     const goal = 'Stress test an unplaced component in the proposal';

@@ -1731,7 +1731,7 @@ export function componentDetail(def: ComponentDefinition) {
 export const STRUCTURE_CHARS = 12000;
 
 /** A tree's node IDs in document order: each node, then what it holds (children, repeated content, slot content). */
-function documentOrder(tree: NodeTree): string[] {
+export function documentOrder(tree: NodeTree): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   const walk = (id: string) => {

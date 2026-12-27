@@ -284,6 +284,28 @@ To revise the proposal, give `studio_edit` the `proposal` and `proposalVersion` 
 
 In Developer mode, `read_generated_css` reads the stylesheet the generator produces for the saved project or a proposal. Choose `sheet` from `tokens`, `theme`, `components`, `site`, `global` or `route`. For a route, also pass `pageId`. A page, article or archive can have no separate rules. In that case check the shared sheets. Use `find` for a literal selector or value. Pass `nextOffset` as `offset` and keep the returned `hash` to continue searching or reading the same file.
 
+### Find the words a component shares
+
+Use `studio_read` with the saved design or add a `proposal` ID for an unsaved version. Supply a placement’s node ID when the wording on one page differs from the shared design.
+
+```json
+{
+  "operation": "read_component",
+  "input": {
+    "definitionId": "<project definition ID>",
+    "structure": true,
+    "section": "text",
+    "placement": "<instance node ID>"
+  }
+}
+```
+
+`structure.nodes` lists the design’s own text and button labels in document order. Use `structure.next` as `offset` until it is null. Nested components have their own designs. A repeat lists its binding once. This is the stored structure. Check a rendered preview for visibility and visual order.
+
+- A plain `text` value without a binding is shared by every placement. On a managed project component use `node.setContent` with the component owner, `nodeId`, `field` and the new `value`.
+- With `binding.$prop`, `text` is the default. Editing the component may affect several layers and placements. `uses` counts matching text layers when there is more than one. A placement with an `override` keeps that choice. Edit the placement’s property for a change to just that instance.
+- An `excerpt` is shortened or flattened. Read the full field before replacing it. Edit repeated words on the source item. Use the usual component contract for code components.
+
 ### Check a component before placing it
 
 Pass a proposal ID to `studio_read` with `inspect_component` and the component ID from the edit. This also works for components that have no placements.

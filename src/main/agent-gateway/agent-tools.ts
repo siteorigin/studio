@@ -71,7 +71,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Read a component’s contract',
     effect: 'read',
     area: 'component',
-    keywords: 'properties variants slots schema',
+    keywords: 'properties variants slots schema shared text labels defaults bindings overrides',
     related: ['find_references']
   },
   search_assets: {

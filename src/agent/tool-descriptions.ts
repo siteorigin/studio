@@ -117,7 +117,7 @@ export const openBrief = (sources: boolean) =>
   `Open an entry (view "entry", target, collection), a section (view "section", target, page), a page outline (view "outline", page), Find and replace (view "find_replace", query), a component (view "component_studio", target), a collection layout (view "entry_layout" or "archive_layout", collection), a page's settings (view "page_settings" or "page_seo", page)${sources ? ', a collection\'s source settings (view "source_settings", collection), Import (view "import", collection)' : ''} or an editor view (site_styles, site_settings, seo, content, pages, layers, insert, assets, settings, project_health, history, versions, project_brief, export, client_review, share, redirects, api_endpoints, code_workspace) when the author asks; changes nothing. Not found or several fit: say so or ask.`;
 
 const CONTRACT_READ =
-  'Project designs use definitionId (proj.*), themes use componentId. For section, offset or placement set structure: true. Read one component at a time with structure. For local styles use placement (node ID) without section or offset.';
+  'Project designs use definitionId (proj.*), themes use componentId. For section, offset or placement set structure: true. Read one component at a time with structure. Use section "text" for managed text layers, optionally with placement for overrides. For local styles use placement (node ID) without section or offset.';
 
 export const DESCRIPTIONS: Record<ToolName, string> = {
   ask_siteorigin_help: HELP_DESCRIPTION,

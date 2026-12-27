@@ -57,6 +57,7 @@ import { UPDATE_TASKS_ARGS } from './task-tools';
 import { READ_AUTHORS_ARGS, UPDATE_AUTHORS_ARGS } from './author-tools';
 import { NOTE_TOOL_ARGS } from './note-tools';
 import { INSPECT_COMPONENT_ARGS, LAYOUT_ARGS } from './layout-args';
+import { READ_COMPONENT_ARGS } from './component-args';
 import { READ_SOURCE_ARGS } from './source-args';
 import { MAX_REVIEW_WIDTH, MIN_REVIEW_WIDTH } from '@shared/review-edition';
 import { DEFAULT_FILE_PAGE, MAX_FILE_PAGE } from './attached-files';
@@ -153,9 +154,6 @@ export const openViewText = (sources: boolean) =>
 export const openCollectionText = (sources: boolean) =>
   `For entry, optional: the collection it is in, by ID or name. For entry_layout and archive_layout: the collection whose layout opens, by ID or name.${sources ? ' For source_settings: the collection whose Connect external source opens. For import, optional: the collection what is imported goes into (default the blog: Posts; without Posts, the first collection by ID that posts can be imported into; else a new Posts).' : ''}`;
 
-/** The most components one batched read_component names. */
-const MAX_BATCH_COMPONENTS = 8;
-
 export const TOOL_ARGS = {
   ask_siteorigin_help: HELP_ARGS,
   read_project: z.object({
@@ -200,28 +198,7 @@ export const TOOL_ARGS = {
     query: z.string().describe('Words such as "pricing", "team", "image text".'),
     limit: z.number().int().min(1).max(20).optional()
   }),
-  read_component: z.object({
-    componentId: z.string().optional(),
-    componentIds: z
-      .array(z.string().max(120))
-      .min(1)
-      .max(MAX_BATCH_COMPONENTS)
-      .optional()
-      .describe(
-        'Several components at once, up to 8: each contract in one result, an unknown ID reported beside the others. Alone: no structure.'
-      ),
-    packId: z
-      .string()
-      .min(1)
-      .max(40)
-      .optional()
-      .describe("With componentId or componentIds: another installed theme's, from search_components."),
-    definitionId: z.string().optional(),
-    structure: z.boolean().optional().describe('Its design too.'),
-    section: z.enum(['markup', 'css', 'tokens']).optional(),
-    offset: z.number().int().min(0).optional().describe('With structure: next, from the last read.'),
-    placement: z.string().optional().describe('With structure: a node ID placing it, for its overrides.')
-  }),
+  read_component: READ_COMPONENT_ARGS,
   search_assets: z.object({
     offset: z.number().int().nonnegative().optional(),
     query: z.string().optional(),

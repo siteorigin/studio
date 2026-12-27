@@ -620,8 +620,64 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
   assert.equal((await ok('studio_context')).body.revision, revision);
   assert.deepEqual(await snapshot(), before);
 
-  step('verify text contrast and width repairs together against the same preview');
+  step('read a shared text layer, preview a default change and preserve an override on the page');
   const textId = heading.results[0].results[0].nodeId;
+  const layerOwner = { kind: 'component', id: definitionId };
+  const readText = async (proposal, placement) =>
+    (
+      await ok('studio_read', {
+        operation: 'read_component',
+        input: { definitionId, structure: true, section: 'text', placement },
+        proposal
+      })
+    ).body;
+  const initialText = await readText();
+  assert.equal(initialText.structure.total, 1);
+  assert.equal(initialText.structure.nodes[0].nodeId, textId);
+  assert.equal(initialText.structure.nodes[0].text, 'Open on Saturday');
+  assert.ok(!initialText.structure.nodes[0].binding);
+  const placedId = 'n_hoursoverride';
+  const words = (
+    await ok('studio_edit', {
+      projectId,
+      revision,
+      mode: 'preview',
+      changes: [
+        {
+          operation: 'component.setPropSchema',
+          input: { definitionId, prop: 'hours', schema: { type: 'string', label: 'Hours', default: 'Open on Saturday' } }
+        },
+        { operation: 'node.setBinding', input: { owner: layerOwner, nodeId: textId, field: 'text', binding: { $prop: 'hours' } } },
+        {
+          operation: 'node.insert',
+          input: { owner: { kind: 'page', id: pageId }, definitionId, newNodeId: placedId, props: { hours: 'Members only' } }
+        }
+      ]
+    })
+  ).body;
+  const offered = await readText(words.proposal, placedId);
+  assert.equal(offered.proposalVersion, 1);
+  const [target] = offered.structure.nodes;
+  assert.deepEqual(target.binding, { $prop: 'hours' });
+  assert.equal(target.text, 'Open on Saturday');
+  assert.deepEqual(target.override, { text: 'Members only' });
+  const updated = (
+    await ok('studio_edit', {
+      proposal: words.proposal,
+      proposalVersion: offered.proposalVersion,
+      changes: [
+        { operation: 'node.setContent', input: { owner: layerOwner, nodeId: target.nodeId, field: target.field, value: 'Open until six' } }
+      ]
+    })
+  ).body;
+  const updatedText = await readText(words.proposal, placedId);
+  assert.equal(updatedText.proposalVersion, 2);
+  assert.deepEqual(updatedText.structure.nodes, [{ ...target, text: 'Open until six' }]);
+  assert.deepEqual((await readText()).structure, initialText.structure);
+  await ok('studio_finish', { proposal: words.proposal, proposalVersion: updated.proposalVersion, action: 'discard' });
+  assert.deepEqual(await snapshot(), before);
+
+  step('verify text contrast and width repairs together against the same preview');
   const style = (nodeId, scope, property, value) => ({
     operation: 'node.setStyle',
     input: { owner: { kind: 'component', id: definitionId }, nodeId, scope, property, value }

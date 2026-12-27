@@ -12,6 +12,7 @@ import {
   componentInspectionTarget,
   PREVIEW_LAYOUT_ARGS
 } from '@agent/layout-args';
+import { READ_COMPONENT_ARGS, componentReadProblem } from '@agent/component-args';
 import { READ_SOURCE_ARGS, sourceReadProblem } from '@agent/source-args';
 import { normalizeRoute, validateRoute } from '@shared/routes';
 import type { Reply } from '../agent-gateway/gateway';
@@ -31,7 +32,15 @@ const step = z.union([
   }),
   z.strictObject({
     tool: z.literal('studio_read'),
-    operation: z.enum(['inspect_outline', 'inspect_layout', 'compare_layout', 'inspect_component', 'read_source', 'check_responsive']),
+    operation: z.enum([
+      'inspect_outline',
+      'inspect_layout',
+      'compare_layout',
+      'inspect_component',
+      'read_component',
+      'read_source',
+      'check_responsive'
+    ]),
     proposal: z.literal('$proposal'),
     input
   }),
@@ -403,6 +412,12 @@ export async function bindGuide(
         if (!args.success) return unavailable('Check the inspect_component inputs and supplied values for this step.');
         const target = componentInspectionTarget(args.data);
         if ('error' in target) return unavailable('Check inspect_component. ' + target.error);
+      }
+      if (step.operation === 'read_component') {
+        const args = READ_COMPONENT_ARGS.strict().safeParse(step.input);
+        if (!args.success) return unavailable('Check the read_component inputs and supplied values for this step.');
+        const problem = componentReadProblem(args.data);
+        if (problem) return unavailable('Check read_component. ' + problem);
       }
       if (step.operation === 'read_source') {
         const args = READ_SOURCE_ARGS.strict().safeParse(step.input);
