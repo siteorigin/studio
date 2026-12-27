@@ -3200,6 +3200,41 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(session.state).toEqual(before);
   });
 
+  it.each(['finish', 'loop'] as const)('warns on a repeated batch before stopping further identical reads, %s', async (next) => {
+    const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
+    const before = structuredClone(session.state);
+    const nodeId = before.pages[id].rootIds[0];
+    const batch = (turn: number) =>
+      before.pages[id].rootIds
+        .slice(0, 3)
+        .reverse()
+        .map((n, k) => ({
+          id: 'read' + turn + '-' + k,
+          name: 'read_page',
+          args: { pageId: id, nodeId: n }
+        }));
+    expect(batch(1)).toHaveLength(3);
+    const heading = 'An autumn workshop';
+    const write = { id: 'save', name: 'edit_section', args: { nodeId, action: 'set', field: 'heading', text: heading } };
+    const { bodies, message, undo } = await send(
+      'Review the first sections and then change the opening heading.',
+      { scope: 'site' },
+      [batch(1), batch(2), ...(next === 'loop' ? [batch(3)] : []), write],
+      next === 'loop' ? 'failed' : 'completed'
+    );
+    expect(bodies.map((b) => b.messages[0].content.includes('same result twice'))).toEqual(
+      next === 'loop' ? [false, false, true] : [false, false, true, false]
+    );
+    if (next === 'finish') {
+      expect((session.state.pages[id].nodes[nodeId] as InstanceNode).props.heading).toBe(heading);
+      expect((await undo()).ok).toBe(true);
+    } else {
+      expect(message?.result?.summary).toContain('without making any changes');
+      expect(message?.result?.canUndo).toBe(false);
+    }
+    expect(session.state).toEqual(before);
+  });
+
   it('stops after three unusable permission questions without widening the selection or changing the site', async () => {
     const { session, id, send } = await offlineEditor('local-4b', false, false, true, true);
     const before = structuredClone(session.state);

@@ -11,6 +11,88 @@ import {
 import type { CanonicalItem } from '@agent/types';
 
 describe('Project read guard', () => {
+  it('counts complete batches of eight sections without confusing pagination, new evidence or a new revision', () => {
+    const history: CanonicalItem[] = [];
+    const originals = new Map<CanonicalItem, string>();
+    const batch = (turn: number, offset = 0, revision = 14, value = 'current'): CanonicalItem[] => {
+      const toolCalls = Array.from({ length: 8 }, (_, k) => ({
+        name: 'read_page',
+        id: String(k),
+        arguments: JSON.stringify(turn % 2 ? { nodeId: k, offset } : { offset, nodeId: k })
+      }));
+      return [
+        { kind: 'assistant', text: '', toolCalls },
+        ...toolCalls.map(({ id, name }): CanonicalItem => ({
+          kind: 'tool_result',
+          name,
+          callId: id,
+          content: JSON.stringify({ ok: true, revision, value: id === '7' ? value : 'current' })
+        }))
+      ];
+    };
+    for (const i of [1, 2]) {
+      history.push(...batch(i));
+      const window = projectReadWindow(history, originals);
+      expect(repeatsProjectReadCycle(window)).toBe(false);
+      expect(repeatsProjectReadCycle(window, 2)).toBe(i === 2);
+      for (const r of history) if (r.kind === 'tool_result') r.content = 'superseded';
+    }
+    const repeated = (next: CanonicalItem[]) => repeatsProjectReadCycle(projectReadWindow([...history, ...next], new Map(originals)));
+    expect(repeated(batch(3))).toBe(true);
+    expect(repeated(batch(3, 10))).toBe(false);
+    expect(repeated(batch(3, 0, 15))).toBe(false);
+    expect(repeated(batch(3, 0, 14, 'other'))).toBe(false);
+    expect(repeated(batch(3).slice(0, -1))).toBe(false);
+    expect(repeated([{ kind: 'user', text: 'Try again' }, ...batch(3)])).toBe(false);
+    expect(history[1]).toMatchObject({ content: 'superseded' });
+    for (let i = 3; i < 30; i++) {
+      history.push(...batch(i));
+      projectReadWindow(history, originals);
+    }
+    expect(originals.size).toBe(24);
+  });
+
+  it('keeps the single-read retry budget and never collapses transient errors or writes', () => {
+    function repeated(name: string, count: number, error?: string) {
+      return Array.from({ length: 3 }, (_, turn): CanonicalItem[] => {
+        const toolCalls = Array.from({ length: count }, (_, k) => ({ name, arguments: '{}', id: turn + '-' + k }));
+        return [
+          { kind: 'assistant', text: '', toolCalls },
+          ...toolCalls.map(({ id }): CanonicalItem => ({
+            kind: 'tool_result',
+            name,
+            callId: id,
+            isError: !!error,
+            content: JSON.stringify({ ok: !error, revision: 3, error: error ? { code: error } : undefined })
+          }))
+        ];
+      }).flat();
+    }
+    expect(repeatsProjectReadCycle(repeated('read_page', 1))).toBe(false);
+    expect(repeatsProjectReadCycle(repeated('read_page', 2))).toBe(true);
+    expect(repeatsProjectReadCycle(repeated('read_page', 3, 'INVALID_ARGUMENT'))).toBe(true);
+    expect(repeatsProjectReadCycle(repeated('read_page', 2, 'BUSY'))).toBe(false);
+    expect(repeatsProjectReadCycle(repeated('edit_section', 2))).toBe(false);
+  });
+
+  it.each([1, 2, 4, 8])('compares a full rotation through eight sections, %i at a time', (size) => {
+    const history: CanonicalItem[] = [];
+    const originals = new Map<CanonicalItem, string>();
+    for (let i = 0; i < 24; i += size) {
+      const toolCalls = Array.from({ length: size }, (_, k) => ({
+        id: String(k),
+        name: 'read_page',
+        arguments: JSON.stringify({ pageId: 'home', nodeId: 'section' + ((i + k) % 8) })
+      }));
+      history.push({ kind: 'assistant', text: '', toolCalls });
+      for (const { id, name } of toolCalls) history.push({ kind: 'tool_result', callId: id, name, content: '{"ok":true,"revision":5}' });
+      const window = projectReadWindow(history, originals);
+      expect(repeatsProjectReadCycle(window, 2)).toBe(i + size >= 16);
+      expect(repeatsProjectReadCycle(window)).toBe(i + size === 24);
+      for (const r of history) if (r.kind === 'tool_result') r.content = 'shortened';
+    }
+  });
+
   it('spots repeated phone and desktop checks together and leaves new checks or results available', () => {
     const pages = (i: number, revision = 1, issues = 0, width = 'phone'): CanonicalItem[] => {
       const toolCalls = [width, 'desktop'].map((viewport) => ({
@@ -77,8 +159,11 @@ describe('Project read guard', () => {
     expect(repeatsProjectReadCycle(check(7, 2))).toBe(false);
     history.push({ kind: 'user', text: 'Please check again' });
     expect(repeatsProjectReadCycle(check(8))).toBe(false);
-    for (let i = 9; i < 24; i++) check(i);
-    expect(originals.size).toBe(9);
+    // Do not carry receipts across a user turn. Older results fall out even
+    // when the assistant requests each of the eight sections separately.
+    expect(originals.size).toBe(1);
+    for (let i = 9; i < 48; i++) check(i);
+    expect(originals.size).toBe(24);
   });
 
   it('recognizes overlapping final checks, keeping fresh pages, different scopes and new findings available', () => {

@@ -146,7 +146,7 @@ export function repeatsValidationTail(items: readonly CanonicalItem[]): boolean 
   return true;
 }
 
-function repeatsBatches(items: readonly CanonicalItem[], checksOnly: boolean) {
+function repeatsBatches(items: readonly CanonicalItem[], checksOnly: boolean, passes: 2 | 3 = 3) {
   const recent: string[] = [];
   for (const reads of recentReads(items)) {
     const batch = [];
@@ -155,11 +155,11 @@ function repeatsBatches(items: readonly CanonicalItem[], checksOnly: boolean) {
       batch.push([name, canonicalJson(args), result.content]);
     }
     recent.push(JSON.stringify(batch));
-    if (recent.length % 3 !== 0) continue;
-    const width = recent.length / 3;
-    if (width > 1 || checksOnly) {
+    if (recent.length % passes !== 0) continue;
+    const width = recent.length / passes;
+    if (width > 1 || checksOnly || batch.length > 1) {
       const same = recent.every((r, k) => r === recent[k % width]);
-      if (checksOnly || same || width === 3) return same;
+      if (checksOnly || same) return same;
     }
   }
   return false;
@@ -168,12 +168,20 @@ function repeatsBatches(items: readonly CanonicalItem[], checksOnly: boolean) {
 /** Three identical check replies including arguments, results and revision. */
 export const repeatedChecks = (items: readonly CanonicalItem[]) => repeatsBatches(items, true);
 
-/** Context budgeting replaces older results in place with a short summary.
- * The loop guard needs the original receipts for at most three passes of
- * three single reads, or two shorter batches. Match by object identity, never a model's call ID.
- * The actual conversation, including each summary, stays untouched. */
+/** Keep at most three passes of eight reads, whether the model requests
+ * them all at once or one at a time. Context budgeting shortens older results in place.
+ * Match by object identity, never a model's call ID. Leave the prompt untouched. */
 export function projectReadWindow(items: readonly CanonicalItem[], originals: Map<CanonicalItem, string>): CanonicalItem[] {
-  const recent = items.slice(-18);
+  let start = items.length;
+  let results = 0;
+  while (start) {
+    const item = items[start - 1];
+    if (item.kind === 'tool_result') {
+      if (++results > 3 * 8) break;
+    } else if (item.kind !== 'assistant') break;
+    start--;
+  }
+  const recent = items.slice(start);
   const contents = recent.map((item) => originals.get(item));
   originals.clear();
   return recent.map((item, i) => {
@@ -186,10 +194,10 @@ export function projectReadWindow(items: readonly CanonicalItem[], originals: Ma
 
 /**
  * A batch of element reads can alternate with another inspection or check
- * indefinitely. Require three identical passes over two or three turns with
- * matching arguments, receipts and revision. Reject incomplete batches.
+ * indefinitely. Warn on two passes, stop on three. Single calls keep their own
+ * retry budget. Require complete batches with matching arguments, receipts and revision.
  */
-export const repeatsProjectReadCycle = (items: readonly CanonicalItem[]) => repeatsBatches(items, false);
+export const repeatsProjectReadCycle = (items: readonly CanonicalItem[], passes: 2 | 3 = 3) => repeatsBatches(items, false, passes);
 
 /** Count consecutive single reads of the same project data or the same invalid arguments.
  * Only a deterministic rejection at the same revision counts. Never stop on a transient error. */
