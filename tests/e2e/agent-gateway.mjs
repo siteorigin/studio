@@ -691,6 +691,53 @@ async function publication(projectId) {
   assert.match(await response.text(), /Courtyard/);
 }
 
+async function workspaceRoundTrip(projectId, snapshot) {
+  step('ask before changing a code file, then patch it while keeping the unseen lines');
+  const file = 'src/lib/visiting-hours.ts';
+  const read = async (input = {}) => (await ok('studio_read', { operation: 'read_code_file', input: { file, ...input } })).body;
+  const write = async (operation, input = {}, button) => {
+    if (button) await answerChoosers(app, [{ dialog: 'message', button }]);
+    return call('studio_act', { projectId, operation, input: { file, ...input } });
+  };
+  const approve = async (operation, input, button) => {
+    const result = await write(operation, input, button);
+    assert.equal(result.body.status, 'done', JSON.stringify(result.body));
+    return result.body;
+  };
+  await developerMode(true);
+  const site = (await snapshot()).site.name;
+  await ok('studio_act', { projectId, operation: 'rename_project', input: { name: 'Harbor office' } });
+  const state = await snapshot();
+  assert.equal(state.manifest.workingCopyName, 'Harbor office');
+  assert.equal(state.site.name, site);
+  assert.equal((await write('create_code_file')).isError, true);
+  await approve('create_code_file', {}, 'Create file');
+  const empty = await read();
+  assert.equal(empty.text, '');
+  const opening = 'export const opening = 8;\n';
+  const ending = 'export const closing = 17;\n';
+  const text = opening + '// Weekdays only.\n'.repeat(1800) + ending;
+  assert.equal((await write('save_code_file', { hash: empty.hash, text })).isError, true);
+  assert.equal((await read()).text, '');
+  await approve('save_code_file', { hash: empty.hash, text }, 'Save code');
+  const first = await read();
+  assert.equal(first.complete, false);
+  assert.equal(first.hash, undefined);
+  assert.ok(first.nextOffset > 0);
+  const second = await read({ offset: first.nextOffset, version: first.version });
+  assert.equal(first.text + second.text, text);
+  const changes = [{ find: opening, replace: opening.replace('= 8', '= 9') }];
+  const saved = await approve('patch_code_file', { version: first.version, changes }, 'Save code');
+  assert.notEqual(saved.version, first.version);
+  assert.equal((await write('patch_code_file', { version: first.version, changes })).isError, true);
+  assert.equal((await read()).text.startsWith(changes[0].replace), true);
+  assert.equal((await read({ offset: text.length - ending.length, version: saved.version })).text, ending);
+  assert.equal((await write('delete_code_file', { version: saved.version })).isError, true);
+  await approve('delete_code_file', { version: saved.version }, 'Delete');
+  assert.equal((await call('studio_read', { operation: 'read_code_file', input: { file } })).isError, true);
+  await developerMode(false);
+}
+
 async function componentRoundTrip(projectId, pageId, snapshot) {
   const act = async (operation, input) => (await ok('studio_act', { projectId, operation, input })).body;
   const edit = async (operation, input) =>
@@ -1884,6 +1931,7 @@ try {
     });
   }
 
+  await workspaceRoundTrip(projectId, snapshot);
   step('the app is closed and opened again under the agent');
   await app.close();
   const left = JSON.parse(readFileSync(file, 'utf8'));

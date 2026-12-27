@@ -49,3 +49,10 @@ export class Answers {
     throw (this.stopped = new NeedsLive(why));
   }
 }
+
+/** Ask before something no Undo takes back; anything but `yes` calls it off. */
+export const confirmed = async (answers: Answers, question: string, yes: string, detail: string, fact?: string) => {
+  if ((await answers.ask(question, [yes, 'Cancel'], detail, fact)) !== yes)
+    return { ok: false as const, message: 'The user chose not to go ahead, so nothing was done.' };
+  return null;
+};

@@ -485,6 +485,22 @@ When `can.localAssistant.ready` is true, send `draft_site_copy` as the only chan
 - To correct only the exceptions, send `revise_copy_drafts` alone in `studio_edit` on that proposal version. For example, `{"items":[{"item":2,"text":"Saturday classes in Muizenberg."},{"item":4,"text":null}]}` replaces the second draft and omits the fourth. These numbers refer to `review.drafts[].item` and last only until a different operation extends the proposal. Corrections use no model.
 - Apply or discard the reviewed version with `studio_finish`. Studio writes the approved changes as one Undo step. Cancellation, a model change or a project change during drafting stops the batch. When merging newer work, Studio rechecks the published text and language behind descriptions and excerpts. If a source changed or became unavailable, read it again and draft from the current revision.
 
+### Edit a project code file
+
+In Developer mode, call `read_code_file` through `studio_read`. Use the returned path and `version` together. To read further, send `nextOffset` as `offset` with that version. Offsets count UTF-16 code units. Start over if the file changes.
+
+For a focused edit, pass `patch_code_file` to `studio_act`. Each `find` must match exactly once in the original. Include enough context to distinguish similar lines. Studio applies up to 32 non-overlapping changes together and preserves all other text.
+
+```json
+{
+  "file": "src/routes/api/estimate/+server.js",
+  "version": "<version from read_code_file>",
+  "changes": [{ "find": "const maximum = 12", "replace": "const maximum = 15" }]
+}
+```
+
+Only a complete read returns the `hash` for `save_code_file`. Use a patch for a file that spans replies. Send the current `version` to `delete_code_file`. The author approves file changes and running the project's own tests. These files are outside editor Undo.
+
 ### Verify an endpoint result
 
 In Developer mode, use `studio_act` with `test_endpoint` to check the preview site. The author approves the exact request each time. A preview can call a real service. Check side effects with the author before testing.

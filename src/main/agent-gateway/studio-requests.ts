@@ -20,7 +20,8 @@ import type { SavedVersionInfo } from '@shared/api/history';
 import type { FileText } from '@shared/api/project';
 import type { ProjectSession } from '../project/session';
 import type { Area, Entry } from './catalogue';
-import type { Answers } from './signals';
+import { confirmed, type Answers } from './signals';
+import { READ_CODE, SAVE_CODE, PATCH_CODE, DELETE_CODE, readCode, saveCode, patchCode, deleteCode } from './code-files';
 import type { ExportFiles } from './studio';
 
 /** What a request runs with. `C` holds it to the channels its entry names. */
@@ -91,13 +92,6 @@ const assetOf = (state: ProjectState, id: string) => (Object.hasOwn(state.assets
 
 /** A moment as the author reads it, in this computer's own time. */
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-
-/** Ask before something no Undo takes back; anything but `yes` calls it off. */
-const confirmed = async (answers: Answers, question: string, yes: string, detail: string, fact?: string) => {
-  if ((await answers.ask(question, [yes, 'Cancel'], detail, fact)) !== yes)
-    return { ok: false as const, message: 'The user chose not to go ahead, so nothing was done.' };
-  return null;
-};
 
 /** Step History as the editor does from its list: to the entry `steps` away, never through what the author locked. */
 const step = (
@@ -298,7 +292,7 @@ export const REQUESTS: RequestEntry[] = [
     area: 'project',
     channels: ['project:setProjectName'],
     schema: z.object({ name: z.string().min(1) }).strict(),
-    run: (c, i) => c.request('project:setProjectName', i.name, c.opening)
+    run: (c, i) => c.request('project:setProjectName', c.opening, i.name)
   }),
 
   // History and versions
@@ -912,14 +906,25 @@ export const REQUESTS: RequestEntry[] = [
   request({
     id: 'run_project_check',
     title: 'Run a code check',
-    summary: 'Start the project’s own Svelte check or tests. list_checks says how it went.',
+    summary: 'Compile Svelte or, after the user agrees, run the project’s own tests. list_checks says how it went.',
     effect: 'act',
     area: 'check',
     code: true,
     channels: ['project:runCheck'],
     related: ['list_checks'],
     schema: z.object({ task: z.enum(['svelte', 'test']) }).strict(),
-    run: (c, i) => c.request('project:runCheck', c.opening, i.task)
+    run: async (c, i) => {
+      if (i.task === 'test') {
+        const no = await confirmed(
+          c.answers,
+          'Run the project’s tests?',
+          'Run tests',
+          'The command npm test runs code from the project on this computer. It can change files or contact other services.'
+        );
+        if (no) return no;
+      }
+      return c.request('project:runCheck', c.opening, i.task);
+    }
   }),
   request({
     id: 'list_checks',
@@ -942,55 +947,77 @@ export const REQUESTS: RequestEntry[] = [
     area: 'code',
     code: true,
     channels: ['project:codeFiles'],
-    related: ['read_code_file', 'save_code_file'],
+    related: ['read_code_file', 'patch_code_file', 'save_code_file'],
     schema: none,
     run: (c) => c.request('project:codeFiles', c.opening)
   }),
   request({
     id: 'read_code_file',
     title: 'Read a code file',
-    summary: 'One of the project’s own code files, with the hash saving it needs.',
+    summary:
+      'Read a code file. Continue with nextOffset as offset and the same version. Use patch_code_file for changes, especially on long files.',
     effect: 'read',
     area: 'code',
     code: true,
     channels: ['project:readCodeFile'],
-    schema: z.object({ file: z.string() }).strict(),
-    run: (c, i) => c.request('project:readCodeFile', i.file, c.opening)
+    related: ['patch_code_file', 'save_code_file'],
+    schema: READ_CODE,
+    run: readCode
   }),
   request({
     id: 'save_code_file',
     title: 'Save a code file',
-    summary: 'Write a code file while it still holds what was read (its hash). A change made meanwhile is a conflict, never overwritten.',
+    summary: 'Replace a whole code file after a complete read and the user’s approval. For a partial read use patch_code_file.',
     effect: 'act',
     area: 'code',
     code: true,
-    channels: ['project:saveCodeFile'],
-    schema: z.object({ file: z.string(), text: z.string(), hash: z.string() }).strict(),
-    run: (c, i) => c.request('project:saveCodeFile', i.file, i.text, i.hash, c.opening)
+    channels: ['project:readCodeFile', 'project:saveCodeFile'],
+    related: ['read_code_file', 'patch_code_file'],
+    schema: SAVE_CODE,
+    run: saveCode
+  }),
+  request({
+    id: 'patch_code_file',
+    title: 'Replace text in a project file',
+    summary:
+      'Replace exact text in a project code file after the user agrees. Keeps all other text intact, including lines outside the read range.',
+    keywords: 'find replace edit code range slice server hooks JavaScript TypeScript',
+    effect: 'act',
+    area: 'code',
+    code: true,
+    channels: ['project:readCodeFile', 'project:saveCodeFile'],
+    related: ['read_code_file'],
+    schema: PATCH_CODE,
+    run: patchCode
   }),
   request({
     id: 'create_code_file',
     title: 'Create a code file',
-    summary: 'Make a new, empty code file in the project.',
+    summary: 'Make a new, empty code file in the project after the user agrees.',
     effect: 'act',
     area: 'code',
     code: true,
     channels: ['project:createCodeFile'],
     schema: z.object({ file: z.string() }).strict(),
-    run: (c, i) => c.request('project:createCodeFile', i.file, c.opening)
+    run: async (c, i) =>
+      (await confirmed(
+        c.answers,
+        `Create ${i.file}?`,
+        'Create file',
+        'This adds an empty code file to the project. It can change how the site runs. Undo cannot remove it.'
+      )) ?? (await c.request('project:createCodeFile', c.opening, i.file))
   }),
   request({
     id: 'delete_code_file',
     title: 'Delete a code file',
-    summary: 'Delete a code file while it still holds what was read (its hash). The user is asked first.',
+    summary: 'Delete the exact version of a code file that was read, after the user agrees.',
     effect: 'act',
     area: 'code',
     code: true,
-    channels: ['project:deleteCodeFile'],
-    schema: z.object({ file: z.string(), hash: z.string() }).strict(),
-    run: async (c, i) =>
-      (await confirmed(c.answers, `Delete ${i.file}?`, 'Delete', 'Undo doesn’t put a code file back.')) ??
-      (await c.request('project:deleteCodeFile', i.file, i.hash, c.opening))
+    channels: ['project:readCodeFile', 'project:deleteCodeFile'],
+    related: ['read_code_file'],
+    schema: DELETE_CODE,
+    run: deleteCode
   }),
   request({
     id: 'read_generated_code',

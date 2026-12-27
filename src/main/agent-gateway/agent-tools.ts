@@ -273,11 +273,11 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
   update_project_brief: { title: 'Change the project brief', effect: 'edit', area: 'project', keywords: 'notes description background' },
   update_project_tasks: { title: 'Change the to-do list', effect: 'edit', area: 'project', keywords: 'tasks todo' },
   apply_source_patch: {
-    title: 'Change a component’s code',
-    summary: 'Patch project code using expectedHash from read_source. Set revision on studio_edit once for the whole batch.',
+    title: 'Patch a Svelte component file',
+    summary: 'Change a component’s code using expectedHash from read_source. Set revision on studio_edit once for the whole batch.',
     effect: 'edit',
     area: 'code',
-    keywords: 'svelte patch',
+    keywords: 'svelte patch file',
     code: true,
     related: ['read_source']
   },

@@ -169,7 +169,9 @@ describe('finding an operation', () => {
     ['find a selector in the code', 'read_source'],
     ['find the exact CSS in a custom component', 'read_source'],
     ['fix the component code', 'apply_source_patch'],
-    ['patch the Svelte file', 'apply_source_patch']
+    ['patch the Svelte file', 'apply_source_patch'],
+    ['patch a server file', 'patch_code_file'],
+    ['replace text in a project file', 'patch_code_file']
   ])('distinguishes handoff, static export and code work for “%s”', (query, id) => {
     expect(top(query, 1)).toEqual([id]);
   });
