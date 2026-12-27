@@ -158,6 +158,23 @@ describe('Project read guard', () => {
       expect(revisitedProjectReads([...prior, ...later, ...changed])).toBe(false);
     expect(revisitedProjectReads([...prior, { kind: 'user', text: 'Try again' }, ...later, ...batch('cb')])).toBe(false);
     expect(revisitedProjectReads([...batch('abc'), ...batch('bac', 3, 'older'), ...batch('bca'), ...later, ...batch('cb')])).toBe(false);
+
+    const first = [...batch('ab'), ...batch('cd'), ...batch('ef'), ...batch('gh')];
+    const tour = [...batch('ha'), ...batch('bc'), ...batch('dg'), ...batch('fe'), ...batch('bc')];
+    expect(revisitedProjectReads([...first, ...tour])).toBe(false);
+    expect(revisitedProjectReads([...first, ...tour], 2)).toBe(true);
+    expect(revisitedProjectReads([...first, ...tour, ...batch('db')])).toBe(true);
+    for (const last of [
+      batch('di'),
+      batch('db', 4),
+      batch('db', 3, 'changed'),
+      batch('db', 3, 'inspect_layout'),
+      batch('db', 3, 'edit_section'),
+      batch('db').slice(0, -1)
+    ])
+      expect(revisitedProjectReads([...first, ...tour, ...last])).toBe(false);
+    expect(revisitedProjectReads([...first, { kind: 'user', text: 'Continue' }, ...tour, ...batch('db')])).toBe(false);
+    expect(revisitedProjectReads([...first, ...batch('ha', 3, 'earlier'), ...tour, ...batch('db')])).toBe(false);
   });
 
   it('keeps the same text budget for a long edit with large receipts', () => {

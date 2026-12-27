@@ -334,6 +334,51 @@ describe('a run that only repeats itself', () => {
     }
   );
 
+  it.each(['recheck', 'different page', 'steer'])('detects a long unordered second tour of the site, %s', async (reason) => {
+    const session = await deviceProject(start());
+    const pageId = session.state.site.homePageId;
+    const roots = session.state.pages[pageId].rootIds;
+    const other = Object.keys(session.state.pages).find((id) => id !== pageId)!;
+    expect(other).toBeTruthy();
+    const before = structuredClone(session.state);
+    const batch = (...keys: string[]) =>
+      keys.map((k) => ({
+        name: 'read_page',
+        args: k === 'other' ? { pageId: other } : k === 'page' ? { pageId } : { pageId, nodeId: roots[Number(k)] }
+      }));
+    const run = await deviceRun(
+      session,
+      'Check the sections before improving the site.',
+      { scope: 'site' },
+      [
+        batch('0', '1'),
+        batch('page', '2'),
+        batch('2', '0'),
+        batch('1', 'page'),
+        batch('page', '1'),
+        batch('0', '2'),
+        batch('2', 'page'),
+        batch('1', reason === 'different page' ? 'other' : '2'),
+        { say: 'I have only checked the existing sections.' }
+      ],
+      {
+        onStep: (step, orch, id) => {
+          if (reason === 'steer' && step === 7) expect(orch.steer(id, 'Just report your findings.').ok).toBe(true);
+        }
+      }
+    );
+    expect(session.state).toEqual(before);
+    expect(JSON.stringify(run.inputs[4].messages)).toContain('same result twice');
+    if (reason === 'recheck') {
+      expect(run.inputs).toHaveLength(8);
+      expect(run.result.status).toBe('failed');
+      expect(run.result.summary).toContain('without making any changes');
+    } else {
+      expect(run.inputs).toHaveLength(9);
+      if (reason === 'steer') expect(JSON.stringify(run.inputs[8].messages)).toContain('Just report your findings.');
+    }
+  });
+
   it('hears what the author says before it is stopped for repeating a read', async () => {
     const session = await deviceProject(start());
     const read = [{ name: 'read_page', args: { pageId: session.state.site.homePageId } }];

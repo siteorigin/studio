@@ -211,13 +211,17 @@ export function projectReadWindow(
  */
 export const repeatsProjectReadCycle = (items: readonly CanonicalItem[], passes: 2 | 3 = 3) => repeatsBatches(items, false, passes);
 
-/** A device can keep revisiting the same pages while changing the order and
- * grouping of the reads. Require every lookup in the last few replies to have
- * been answered identically on as many earlier passes. A turn counts towards
- * one pass only. Leave single reads and preview checks to their own limits. */
+/** Reordered lookups can hide a read loop. Short sequences get several
+ * passes. On a wider scan, warn after two entire replies and stop after
+ * six that contain only facts already checked before that stretch.
+ * A new section, a changed result or an author instruction breaks it. */
 export function revisitedProjectReads(items: readonly CanonicalItem[], passes: 2 | 3 = 3): boolean {
-  // Each of the recent replies and each earlier pass needs at least a call and its result.
-  if (items.length < 4 * passes) return false;
+  return earlierPasses(items, passes, passes, 2) || earlierPasses(items, passes === 2 ? 2 : 6, 1, 4);
+}
+
+/** Count each turn at most once, even when a batch repeats an ID. */
+function earlierPasses(items: readonly CanonicalItem[], replies: number, passes: number, distinct: number) {
+  if (items.length < 2 * (replies + passes)) return false;
   const latest = new Map<string, string>();
   let missing = new Set<string>();
   let turns = 0;
@@ -228,13 +232,13 @@ export function revisitedProjectReads(items: readonly CanonicalItem[], passes: 2
       const key = name + ':' + canonicalJson(args);
       const known = latest.get(key);
       if (known !== undefined && known !== result.content) return false;
-      if (turns < passes) latest.set(key, result.content);
+      if (turns < replies) latest.set(key, result.content);
       else missing.delete(key);
     }
     turns++;
-    if (turns < passes || missing.size) continue;
-    if (latest.size < 2) return false;
-    if (turns > passes) completed++;
+    if (turns < replies || missing.size) continue;
+    if (latest.size < distinct) return false;
+    if (turns > replies) completed++;
     if (completed === passes) return true;
     missing = new Set(latest.keys());
   }
