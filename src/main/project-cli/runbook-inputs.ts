@@ -21,6 +21,7 @@ import { OUTLINE_ARGS, outlineProblem } from '../agent-gateway/outline-args';
 import { JOURNEY_ARGS } from '../agent-gateway/journey-args';
 import { RESPONSIVE_ARGS } from '../agent-gateway/responsive-args';
 import { lookProblem, SURFACE } from '../agent-gateway/surface';
+import { inputSources, type InputSource, resolved, slotName } from './runbook-sources';
 import { prepareBatch } from './runbook-batch';
 import { isFeedback, prepareFeedback } from './runbook-feedback';
 
@@ -172,8 +173,6 @@ export type Read = (
 type Prepare = z.infer<typeof prepare>;
 type Guide = z.infer<typeof guide>;
 
-export const slotName = (value: unknown) => (typeof value === 'string' && /^\$[a-zA-Z]\w*$/.test(value) ? value.slice(1) : undefined);
-
 const unavailable = (message: string): Reply => ({ body: { status: 'unavailable', message } });
 const stale = () => unavailable('The project or revision changed. Read studio_context again.');
 
@@ -278,7 +277,10 @@ type DirectPlan = {
     onlyPages?: string[];
     changes: Array<{ operation: string; input: Record<string, unknown> }>;
   };
-  details: Record<string, unknown> & { suggestedChecks?: { afterChanges: number; step: Guide['steps'][number] }[] };
+  details: Record<string, unknown> & {
+    sources?: InputSource[];
+    suggestedChecks?: { afterChanges: number; step: Guide['steps'][number] }[];
+  };
   review: boolean;
   pages?: string[];
 };
@@ -501,7 +503,7 @@ export async function bindGuide(
   const bound = JSON.parse(JSON.stringify(steps), (_k, value: unknown) => {
     const slot = slotName(value);
     if (!slot) return value;
-    if (bindings.has(slot) && (slot !== 'heading' || _k === 'target')) return bindings.get(slot);
+    if (resolved(bindings, slot, _k)) return bindings.get(slot);
     if (Object.hasOwn(values, slot)) return values[slot];
     fields.add(slot);
     return value;
@@ -627,6 +629,25 @@ export async function bindGuide(
     ...(pageId && !opts.reviewShared ? { onlyPages: [pageId] } : {}),
     changes
   };
+  const origins = batch ? undefined : inputSources(found, bindings, values);
+  let afterChanges = 0;
+  const suggestedChecks = bound.flatMap((step) => {
+    if (step.tool === 'studio_edit') {
+      afterChanges++;
+      return [];
+    }
+    // A copy batch already performed its inspection during preparation.
+    return step === batch ? [] : [{ afterChanges, step }];
+  });
+
+  const details = {
+    goal,
+    verify,
+    ...origins?.details,
+    ...(summary ? { batch: summary } : {}),
+    ...(suggestedChecks.length ? { suggestedChecks } : {})
+  };
+  const review = !!(origins?.review || summary?.omitted?.length || summary?.shortenedItems?.length || summary?.nextOffset !== undefined);
   if (!changes.every((s) => automatic.has(s.operation))) {
     if (changes.length !== 1 || changes[0].operation !== 'draft_site_copy')
       return unavailable('Use studio_describe to plan this operation locally.');
@@ -640,31 +661,20 @@ export async function bindGuide(
     }
     return {
       body: {
-        status: summary?.nextOffset !== undefined || summary?.shortenedItems?.length ? 'review' : 'ready',
+        status: review ? 'review' : 'ready',
         saved: false,
-        goal,
-        verify,
+        ...details,
         preview: opts.render ? { ...preview, render: opts.render } : preview,
-        ...(summary ? { batch: summary } : {}),
         next: exact
           ? 'Send preview to studio_edit to review the exact quotes and skipped items.'
           : 'No draft generated. Review the instruction, then send preview to studio_edit to draft locally.'
       }
     };
   }
-  let afterChanges = 0;
-  const suggestedChecks = bound.flatMap((step) => {
-    if (step.tool === 'studio_edit') {
-      afterChanges++;
-      return [];
-    }
-    // A copy batch already performed its inspection during preparation.
-    return step === batch ? [] : [{ afterChanges, step }];
-  });
   return {
     preview,
-    details: { goal, verify, ...(summary ? { batch: summary } : {}), ...(suggestedChecks.length ? { suggestedChecks } : {}) },
-    review: !!(summary?.omitted?.length || summary?.shortenedItems?.length || summary?.nextOffset !== undefined),
+    details,
+    review,
     ...(pageId ? { pages: [pageId] } : {})
   };
 }
@@ -679,7 +689,8 @@ export async function checkPlan(plan: DirectPlan, render: Prepare['render'], rea
   const { preview, pages } = plan;
   const { projectId, revision } = preview;
   const result = await read('studio_edit', { ...preview, mode: 'check', ...(render ? { render } : {}) });
-  if (result.isError || result.body.status === 'unchanged' || result.body.status === 'running') return result;
+  if (result.isError || result.body.status === 'running') return result;
+  if (result.body.status === 'unchanged') return plan.review ? { body: { ...plan.details, ...result.body } } : result;
   const editing = preview.changes[0]?.operation === 'revise_site_text';
   if (editing && result.body.status === 'needs_input') {
     if (
@@ -730,9 +741,16 @@ export async function checkPlan(plan: DirectPlan, render: Prepare['render'], rea
       affected,
       ...(rendered ? { rendered } : {}),
       saved: false,
-      next: rendered?.review
-        ? 'Check the render findings or missing measurements. Use check_responsive on a preview for full details.'
-        : 'Checked on a disposable copy. Review the changes and scope before sending preview to studio_edit.'
+      next: [
+        plan.details.unusedValues || plan.details.sources?.some((s) => s.review || s.siteWide)
+          ? 'Check unused values, service fields marked for review and site-wide effects against the request.'
+          : undefined,
+        rendered?.review
+          ? 'Check the render findings or missing measurements. Use check_responsive on a preview for full details.'
+          : 'Checked on a disposable copy. Review the changes and scope before sending preview to studio_edit.'
+      ]
+        .filter(Boolean)
+        .join(' ')
     }
   };
 }

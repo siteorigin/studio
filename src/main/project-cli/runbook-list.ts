@@ -3,7 +3,8 @@
  * tell whether two different requests would write the same field. */
 import { z } from 'zod';
 import type { Reply } from '../agent-gateway/gateway';
-import { bindGuide, checkPlan, guide, slotName, type prepare, type Read } from './runbook-inputs';
+import { bindGuide, checkPlan, guide, type prepare, type Read } from './runbook-inputs';
+import { slotName, type InputSource } from './runbook-sources';
 
 export const changeList = z.strictObject({
   status: z.literal('list'),
@@ -185,6 +186,8 @@ export async function prepareList(opts: z.infer<typeof prepare>, list: z.infer<t
     return cache.get(key)!;
   };
   const changes: Change[] = [];
+  const sources: InputSource[] = [];
+  let review = !!opts.reviewShared;
   const suggestedChecks: { afterChanges: number; step: Guide['steps'][number] }[] = [];
   const missing: Missing[] = [];
   const selected = new Set<string>();
@@ -222,6 +225,8 @@ export async function prepareList(opts: z.infer<typeof prepare>, list: z.infer<t
       written.push({ path, row });
     }
     selected.add(page);
+    review ||= plan.review;
+    sources.push(...(plan.details.sources ?? []));
     for (const check of plan.details.suggestedChecks ?? [])
       suggestedChecks.push({ ...check, afterChanges: check.afterChanges + changes.length });
     changes.push(change);
@@ -240,11 +245,12 @@ export async function prepareList(opts: z.infer<typeof prepare>, list: z.infer<t
       preview: { projectId, revision, mode: 'preview', ...(opts.reviewShared ? {} : { onlyPages: pages }), changes },
       details: {
         goals: items.map((item) => item.guide.goal),
+        sources,
         ...(suggestedChecks.length ? { suggestedChecks } : {}),
         verify: 'Review each change in order. Check the affected pages at phone and desktop widths before saving together.'
       },
       pages,
-      review: !!opts.reviewShared
+      review
     },
     render,
     read

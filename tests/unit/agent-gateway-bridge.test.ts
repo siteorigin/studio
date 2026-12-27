@@ -2955,6 +2955,95 @@ describe('preparing guidance on the open project', () => {
     expect((await a.call('studio_context')).body.proposals).toEqual([]);
   });
 
+  it('shows which values were used and calls out supplied content, unused words and site-wide changes', async () => {
+    const { a, r, context, fetch } = await prepare();
+    const before = r.session.state;
+    const text = 'Summer pottery classes';
+    const ask = async (operation: string, input: object, values: object, focused = false) => {
+      fetch.mockResolvedValueOnce(
+        Response.json({ ...guide, focus: focused ? guide.focus : undefined, steps: [{ tool: 'studio_edit', operation, input }] })
+      );
+      return (await a.call('studio_runbook', { task, prepare: { ...context, page: focused ? '/' : undefined, values, reuse: true } })).body;
+    };
+    const input = { target: '$target', field: 'heading' };
+    const original = await ask('set_text', { ...input, text: '$newHeading' }, { newHeading: text }, true);
+    expect(original).toMatchObject({
+      status: 'ready',
+      changes: [{ input: { text } }],
+      sources: [{ inputs: { '/target': 'studio', '/text': '$newHeading', '/field': 'service' } }]
+    });
+    const changed = await ask('set_text', { ...input, text: 'New summer programme' }, { text }, true);
+    expect(changed).toMatchObject({
+      status: 'review',
+      saved: false,
+      unusedValues: ['text'],
+      sources: [{ review: ['/text'], inputs: { '/text': 'service' } }]
+    });
+    const ignored = await ask(
+      'set_text',
+      { ...input, text: '$newHeading' },
+      { newHeading: text, other: 'This should have changed too' },
+      true
+    );
+    expect(ignored).toMatchObject({ status: 'review', unusedValues: ['other'] });
+    for (const [operation, input, field] of [
+      ['update_site_brand', { siteName: 'Spring programme' }, '/siteName'],
+      ['redirect.add', { from: '/lessons/', to: 'https://example.test/spring/' }, '/to'],
+      ['update_project_brief', { action: 'add_note', text: 'A new schedule' }, '/text']
+    ] as const) {
+      const result = await ask(operation, input, {});
+      expect(result, operation + JSON.stringify(result).slice(0, 150)).toMatchObject({
+        status: 'review',
+        saved: false,
+        sources: [{ siteWide: true, review: expect.arrayContaining([field]) }]
+      });
+    }
+    const shared = await ask('update_site_brand', { siteName: '$name' }, { name: 'Local clay' });
+    expect(shared).toMatchObject({ status: 'review', sources: [{ siteWide: true, inputs: { '/siteName': '$name' } }] });
+    expect(JSON.stringify(fetch.mock.calls)).not.toContain(text);
+    expect(r.session.state).toBe(before);
+    expect(r.asked).toEqual([]);
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+  });
+
+  it('shows a service link alongside a supplied label in the middle of a combined list', async () => {
+    const {
+      a,
+      r,
+      fetch,
+      context: { projectId, revision, page }
+    } = await prepare();
+    const before = r.session.state;
+    const link = {
+      ...guide,
+      goal: 'Link the studio',
+      steps: [
+        {
+          tool: 'studio_edit',
+          operation: 'set_content',
+          input: {
+            target: '$target',
+            props: { primaryLabel: '$label', primaryLink: { type: 'url', target: 'https://example.test/classes/' } }
+          }
+        }
+      ]
+    };
+    const tasks = [heading.goal, link.goal, metadata.goal];
+    fetch.mockResolvedValueOnce(Response.json(rows(heading, link, metadata)));
+    const targets = [{ text: 'Small groups' }, { label: 'Class times' }, { title: 'Wheel classes' }].map((values) => ({ page, values }));
+    const { body } = await a.call('studio_runbook', { task: tasks, prepare: { projectId, revision, targets } });
+    expect(body, JSON.stringify(body).slice(0, 240)).toMatchObject({
+      status: 'review',
+      saved: false,
+      sources: [
+        { inputs: { '/props/heading': '$text' } },
+        { inputs: { '/props/primaryLabel': '$label', '/props/primaryLink/target': 'service' }, review: ['/props/primaryLink/target'] },
+        { inputs: { '/seoTitle': '$title' } }
+      ]
+    });
+    expect(r.session.state).toBe(before);
+  });
+
   it('returns the inspections surrounding an edit and keeps supplied heading text apart from the heading target', async () => {
     const { r, a, context, fetch } = await prepare();
     const before = r.session.state;
