@@ -133,7 +133,7 @@ For a project folder with the app closed, use `siteorigin mcp --project <folder>
 
 To use a trusted runbook service, set `SITEORIGIN_RUNBOOK_URL` to its full HTTPS endpoint and `SITEORIGIN_RUNBOOK_TOKEN` to its bearer credential in the bridge's private environment. Keep the credential out of project files. HTTP is accepted for loopback development. Restart the bridge. Without both settings the eight local tools work as usual.
 
-The additional `studio_runbook` tool sends the supplied `task` (up to 500 characters), `local` (defaults to false) and the optional `search` flag to that service. Describe the job in general terms and keep private data out of the task. Set `local` to true only when the author wants on-device help and `can.localAssistant.ready` is true. The bridge attaches no project files, screenshots or context.
+The additional `studio_runbook` tool sends the supplied `task` (up to 500 characters total) and lookup flags for local help, title search or a list of edits to that service. Describe the job in general terms and keep private data out of the task. Set `local` to true only when the author wants on-device help and `can.localAssistant.ready` is true. The bridge attaches no project files, screenshots or context.
 
 For nearby titles, try `{"task":"Check pricing on phones","search":true}`. Use one generic task and omit `local` and `prepare`. Results include up to four choices. Each has a `goal` and an `effect` of `inspect` or `edit`. A result can be related without covering what the author asked for. If one goal fits the entire request, pass its exact wording as `task` in another call without `search`. Otherwise use `studio_find`.
 
@@ -155,9 +155,46 @@ To measure the layout as part of that check, pass up to three page IDs or routes
 
 Without a runbook, pass the same `render` array directly to `studio_edit` with explicit mode `check` or `preview`. A check discards the working copy. A preview keeps it for further review. Neither saves the edit.
 
-For a long direct batch, set `prepare.reuse` to `true`. The bridge can keep up to eight plans of at most 256 KiB each in this connection’s memory for five minutes. If a response includes `prepared`, repeat the same task, project, revision, page, shared review setting and local preference with that ID in `prepare.reuse`. Supply just the missing or corrected values. Include `render` on each request that needs measurements. Each key replaces the whole value, including a list. Studio rechecks the plan locally. A retry consumes the previous ID.
+For a long direct batch, set `prepare.reuse` to `true`. The bridge can keep up to eight plans of at most 256 KiB each in this connection’s memory for five minutes. If a response includes `prepared`, repeat the same task, project, revision, page, shared review setting and local preference with that ID in `prepare.reuse`. Supply just the missing or corrected values. Corrections keep the requested render checks unless you supply a new `render` list. Each key replaces the whole value, including a list. Studio rechecks the plan locally. A retry consumes the previous ID.
 
 When `preview.changes` is a short reference, inspect the full `changes` alongside it. Send the exact `preview` to `studio_edit` once. No other session, mode or scope can use it. A stopped connection, expired reference or newer revision calls for a fresh `studio_context` and preparation. Live selection and model requests always use explicit inputs.
+
+### Review a client change list
+
+For two to eight independent page edits, give `studio_runbook` one generic task per row (500 characters total). Pair each with a page ID or route in `prepare.targets`, in the same order. Omit the top-level `prepare.page` and `prepare.values`. The bridge sends the generic tasks and lookup flags to the service. It keeps the project, pages, measurements and field values local.
+
+For example, a pottery studio wants to change the price of a class and the search title of a different page. Read `studio_context` first. Substitute the current project ID and revision and check both routes.
+
+```json
+{
+  "task": ["Change the price of one plan", "Set the search title of a page"],
+  "prepare": {
+    "projectId": "PROJECT_ID",
+    "revision": 17,
+    "targets": [{"page": "/workshops/"}, {"page": "/about/"}],
+    "reuse": true,
+    "render": ["/workshops/", "/about/"]
+  }
+}
+```
+
+A `needs_input` result lists the missing fields by row, starting at 1. Check each goal. If the bridge returned a `prepared` ID, use it on the same connection to fill only those fields. This call stays local. If you already know the fields, put the same values directly in each target's `values` in the first call.
+
+```json
+{
+  "fill": {
+    "prepared": "PREPARED_ID",
+    "rows": {
+      "1": {"item": "Wheel lesson", "text": "£39"},
+      "2": {"title": "Meet the potters at the dairy"}
+    }
+  }
+}
+```
+
+Studio resolves the list item against the whole list and checks the combined edit on one disposable copy. It stops if a target is ambiguous, two rows write the same field or an effect reaches other pages without `reviewShared`. For a different section or item, start a new request. No change list needs a model.
+
+Review all returned goals, resolved changes, affected pages and render findings. Send the exact `preview` to `studio_edit`. For a phone screenshot before saving, call `studio_look` with `{"proposal":"PROPOSAL_ID","pageId":"/workshops/","widths":[390]}`, substituting the returned ID. Stop there if the author wants to decide. Use `studio_finish` with the proposal ID and version to apply or discard the group. Applying the list creates one Undo step.
 
 ### Check copy before spending a model call
 
