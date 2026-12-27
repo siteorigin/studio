@@ -1264,7 +1264,7 @@ export const REQUESTS: RequestEntry[] = [
         format: z.enum(['folder', 'zip']).default('folder')
       })
       .strict(),
-    run: (c, i) => c.files.exportWebsite(i.path, i.format)
+    run: (c, i) => c.files.exportWebsite(i.path, i.format, c.signal)
   }),
   request({
     id: 'export_project',
@@ -1281,7 +1281,7 @@ export const REQUESTS: RequestEntry[] = [
         publishedOnly: z.boolean().default(false)
       })
       .strict(),
-    run: (c, i) => c.files.exportProject(i.path, i.format, { publishedOnly: i.publishedOnly })
+    run: (c, i) => c.files.exportProject(i.path, i.format, { publishedOnly: i.publishedOnly }, c.signal)
   }),
   request({
     id: 'publishing_status',

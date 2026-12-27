@@ -382,6 +382,8 @@ const PUBLISHED_ONLY_LEFT_OUT =
 export interface SourceExportOptions {
   /** A ZIP file already there is never replaced: nobody was asked, as the chooser asks. */
   fresh?: boolean;
+  /** A caller in the main process may stop this export alone up to delivery. Never read from IPC. */
+  signal?: AbortSignal;
   publishedOnly?: boolean;
   /** The copy opens in Content mode (#6992), its design locked, whatever the open project's own mode. */
   lockDesign?: boolean;
@@ -429,6 +431,7 @@ const PREVIEW_PROBE_MS = 5_000;
 const MEASURE_SHARE = 0.4;
 
 interface SnapshotOptions {
+  signal?: AbortSignal;
   /** The brief and to-do list an editable export was asked to carry (#2194): checked against the folder. */
   privateNotes?: ExportNotesChoice;
   forBuild?: boolean;
@@ -947,15 +950,20 @@ export class ExportCoordinator {
   }
 
   /**
-   * The website exports under way (#1891), each known by the ID its editor asked with ('' when none: only its project
-   * closing calls it off), and whether its files are being put in place, past calling off.
+   * Exports under way, each known by the ID its editor asked with, if any. A request on a local connection
+   * has its own signal. Both can stop delivery until the files start moving into place.
    */
   private siteExports = new Set<{ id: string; abort: AbortController; committed: boolean }>();
 
   /** Run a website export as one the author can call off by `id` until it is saved, saying each stage it reaches. */
-  private async siteExport<T>(id: string | undefined, run: (job: SiteExportJob) => Promise<T>): Promise<T> {
+  private async siteExport<T>(id: string | undefined, run: (job: SiteExportJob) => Promise<T>, signal?: AbortSignal): Promise<T> {
     const entry = { id: typeof id === 'string' ? id.slice(0, 64) : '', abort: new AbortController(), committed: false };
     this.siteExports.add(entry);
+    const stop = () => {
+      if (!entry.committed) entry.abort.abort(STOPPED);
+    };
+    if (signal?.aborted) stop();
+    else signal?.addEventListener('abort', stop, { once: true });
     const s = this.context.session;
     const job: SiteExportJob = {
       signal: entry.abort.signal,
@@ -972,6 +980,7 @@ export class ExportCoordinator {
     try {
       return await run(job);
     } finally {
+      signal?.removeEventListener('abort', stop);
       this.siteExports.delete(entry);
     }
   }
@@ -1296,23 +1305,44 @@ export class ExportCoordinator {
    * holds only what the website publishes (projectPublishedOnly), and the notes asked for besides. Worked out for the
    * day it starts on, every step of it (main/export-day.ts).
    */
-  exportSourceTo(...args: Parameters<ExportCoordinator['exportSourceOnDay']>): Promise<ExportResult> {
-    return onExportDay(undefined, () => this.exportSourceOnDay(...args));
-  }
-
-  private async exportSourceOnDay(
+  exportSourceTo(
     dest: string,
     format: ExportFormat = 'folder',
     privateNotes?: ExportNotesChoice,
     options: SourceExportOptions = {}
   ): Promise<ExportResult> {
+    return this.siteExport(
+      undefined,
+      (job) => onExportDay(undefined, () => this.exportSourceOnDay(dest, format, privateNotes, options, job)),
+      options.signal
+    );
+  }
+
+  private async exportSourceOnDay(
+    dest: string,
+    format: ExportFormat,
+    privateNotes: ExportNotesChoice | undefined,
+    options: SourceExportOptions,
+    job: SiteExportJob
+  ): Promise<ExportResult> {
+    const canceled = (): ExportResult =>
+      job.signal.reason === STOPPED
+        ? {
+            ok: false,
+            cancelled: true,
+            message: 'Editable project export canceled. Nothing was saved, and earlier exports are unchanged.',
+            warnings: []
+          }
+        : this.calledOff(job.signal);
+    if (job.signal.aborted) return canceled();
     const blocked = this.exportBlocked();
     if (blocked) return blocked;
     const s = this.context.session!;
     const bad = this.badExportTarget(s, dest, format) ?? (format === 'folder' ? unservableLocation(dest) : null);
     if (bad) return { ok: false, message: bad, warnings: [] };
     // Images just added carry the copies being made of them (#979).
-    await this.context.copiesMade();
+    await untilCalledOff(this.context.copiesMade(), job.signal);
+    if (job.signal.aborted) return canceled();
     if (this.context.session !== s) return { ok: false, message: 'The project was closed before the export started.', warnings: [] };
     // What the export says about what it delivered, in order, with where to fix what the editor can fix.
     const notes: ExportNote[] = [];
@@ -1320,7 +1350,8 @@ export class ExportCoordinator {
     const held: Array<() => void> = [];
     return this.withStaging(async (staging) => {
       const folder = join(staging, 'project');
-      const snap = await this.snapshotSource(s, folder, { milestone: EXPORTED_SOURCE, held, privateNotes });
+      const snap = await this.snapshotSource(s, folder, { milestone: EXPORTED_SOURCE, held, privateNotes, signal: job.signal });
+      if (job.signal.aborted) return canceled();
       if (!snap.ok) return { ok: false, message: snap.message, warnings: [] };
       // Files an earlier export kept aside that the project still has (an opening left them where they were): the
       // author decides what becomes of them, before this export keeps others aside in their place.
@@ -1344,6 +1375,7 @@ export class ExportCoordinator {
       const clean = options.publishedOnly
         ? await timed('export.publishedOnly', () => projectPublishedOnly(folder, snap.state, snap.day))()
         : null;
+      if (job.signal.aborted) return canceled();
       if (clean && !clean.ok)
         return { ok: false, message: clean.message, warnings: clean.warnings, ...(clean.assetId ? { assetId: clean.assetId } : {}) };
       // The published-only copy rewrote the project's documents: where the site is published is said in its note again (#2655).
@@ -1435,6 +1467,7 @@ export class ExportCoordinator {
       await markHandover(folder);
       // Written once everything has looked over the copy: what was asked for goes out as the snapshot holds it.
       const included = privateNotes ? await writeExportedNotes(folder, snap.state, privateNotes) : null;
+      if (job.signal.aborted) return canceled();
       const said = notes.length;
       const problem = await this.publish(
         s,
@@ -1443,11 +1476,15 @@ export class ExportCoordinator {
         format,
         warn,
         `${slugify(snap.state.site.name) || 'website'}-source`,
-        undefined,
+        job,
         options.fresh
       );
       // Of what was noted, only what putting it in place said (a copy left in the folder) is true of one that failed.
-      if (problem) return { ok: false, message: problem, warnings: notes.slice(said).map((n) => n.message) };
+      if (problem)
+        return {
+          ...(job.signal.aborted ? canceled() : { ok: false, message: problem }),
+          warnings: notes.slice(said).map((n) => n.message)
+        };
       this.context.allowReveal(dest);
       await this.notePublished(s, live, warn, undefined, snap.day);
       await this.listExported(s, snap.milestone, warn);
@@ -1504,9 +1541,9 @@ export class ExportCoordinator {
     format: ExportFormat = 'folder',
     published?: string[],
     id?: string,
-    options: StaticExportOptions & Pick<SourceExportOptions, 'fresh'> = {}
+    options: StaticExportOptions & Pick<SourceExportOptions, 'fresh' | 'signal'> = {}
   ): Promise<ExportResult> {
-    return this.siteExport(id, (job) => this.buildStaticNow(dest, format, published, job, options));
+    return this.siteExport(id, (job) => this.buildStaticNow(dest, format, published, job, options), options.signal);
   }
 
   private async buildStaticNow(
@@ -1514,8 +1551,9 @@ export class ExportCoordinator {
     format: ExportFormat,
     published: string[] | undefined,
     job: SiteExportJob,
-    options: StaticExportOptions & Pick<SourceExportOptions, 'fresh'> = {}
+    options: StaticExportOptions & Pick<SourceExportOptions, 'fresh' | 'signal'> = {}
   ): Promise<ExportResult> {
+    if (job.signal.aborted) return this.calledOff(job.signal);
     const blocked = this.exportBlocked();
     if (blocked) return blocked;
     const s = this.context.session!;
@@ -2204,7 +2242,11 @@ export class ExportCoordinator {
   private snapshotSource(s: ProjectSession, dest: string, opts: SnapshotOptions = {}): Promise<SourceSnapshot> {
     return timed(
       'export.stage',
-      () => this.snapshotSourceNow(s, dest, opts),
+      () =>
+        this.snapshotSourceNow(s, dest, opts).catch((error: unknown) => {
+          if (opts.signal?.aborted && error === opts.signal.reason) return { ok: false as const, message: BUILD_CALLED_OFF };
+          throw error;
+        }),
       (r) => ({ ok: r?.ok ?? false, forBuild: !!opts.forBuild })
     )();
   }
@@ -2231,6 +2273,7 @@ export class ExportCoordinator {
     // Everything in here holds the writer lock: no edit lands until it returns (the benchmark's export.lockHeld).
     return s.exclusive(
       timed('export.lockHeld', async () => {
+        opts.signal?.throwIfAborted();
         // The native dialog and the queue for the lock both give the project time to change.
         if (this.context.session !== s) return stop('The project was closed before the export started.');
         const blocked = this.exportBlocked(opts.aiRun);
@@ -2249,6 +2292,7 @@ export class ExportCoordinator {
         )();
         // The generated files were just hashed for the fingerprint: those whose stamps stand for their bytes are checked
         // against the manifest by those hashes (inventoryChanged below sees any write to them since), the rest are read.
+        opts.signal?.throwIfAborted();
         const trusted = new Map([...before.hashes].filter(([rel]) => before.stamps.get(rel)?.trusted));
         const edited = await timed('export.generatedCheck', () => editedGeneratedFile(s.dir, trusted))();
         if (edited) return stop(`${edited} was changed outside SiteOrigin Studio. Open Project health to restore it, then export again.`);
@@ -2284,7 +2328,8 @@ export class ExportCoordinator {
         // A publish keeps what the hand-written files held as they are copied.
         const authored = opts.publishing ? await s.authoredDigest(this.authoredHashes) : undefined;
         // The handover note (#2406) goes with an editable project, never into what builds the website.
-        await timed('export.copySource', () => copyProjectSource(s.dir, dest, { handover: !opts.forBuild }))();
+        await timed('export.copySource', () => copyProjectSource(s.dir, dest, { handover: !opts.forBuild, signal: opts.signal }))();
+        opts.signal?.throwIfAborted();
         // The files the fingerprints don't cover (the project's own setup files) are copied as the milestone holds them.
         if (milestone?.version.git && !(await copiedAsCaptured(s.dir, dest, milestone.files, new Set(Object.keys(milestone.version.docs)))))
           return stop('The project changed on disk while it was being exported. Export again.');
@@ -2439,6 +2484,7 @@ export class ExportCoordinator {
     // A review delivers nothing to visitors, so it saves no version either.
     const snap = await this.snapshotSource(s, project, {
       forBuild: true,
+      signal: job?.signal,
       ...(opts.review ? {} : { website: true }),
       ...(opts.review || !opts.held ? {} : { milestone: opts.deploy ? PUBLISHED_VERSION : EXPORTED_SITE, held: opts.held }),
       // A publish keeps what the hand-written files held: one listed as a version, a named destination's (#4559), and a
@@ -2448,7 +2494,7 @@ export class ExportCoordinator {
       ...(opts.review && draftCount(opts.reviewDrafts) ? { reviewDrafts: opts.reviewDrafts } : {}),
       ...(opts.deploy?.buildDay ? { buildDay: opts.deploy.buildDay } : {})
     });
-    if (!snap.ok) return { ok: false, message: snap.message, warnings: [] };
+    if (!snap.ok) return calledOff() ?? { ok: false, message: snap.message, warnings: [] };
     // The project's own endpoints the website is built with (#3052), read from the snapshot before the build touches it.
     // Not known when one could not be read: then the endpoints are said to have changed until an export can read them.
     const endpointsBuilt = opts.review || opts.deploy ? null : endpointParts((await endpointDigests(project).catch(() => null)) ?? []);

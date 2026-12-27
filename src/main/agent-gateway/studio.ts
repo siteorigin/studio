@@ -76,8 +76,8 @@ export interface Studio {
 
 /** The exports and imports that take a path, where the editor's own open a chooser. */
 export interface ExportFiles {
-  exportWebsite(path: string, format: 'folder' | 'zip'): Promise<unknown>;
-  exportProject(path: string, format: 'folder' | 'zip', opts: { publishedOnly: boolean }): Promise<unknown>;
+  exportWebsite(path: string, format: 'folder' | 'zip', signal: AbortSignal): Promise<unknown>;
+  exportProject(path: string, format: 'folder' | 'zip', opts: { publishedOnly: boolean }, signal: AbortSignal): Promise<unknown>;
   saveProposalReview(path: string, chunks: AsyncIterable<string>, active: () => boolean): Promise<'written' | 'closed' | 'taken'>;
   exportReviewSheet(editionId: string, path: string, signal: AbortSignal): Promise<unknown>;
   exportComponent(definitionId: string, path: string): Promise<unknown>;

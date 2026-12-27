@@ -68,6 +68,30 @@ const save = (name, image) => {
   writeFileSync(join(SHOTS, name), Buffer.from(image.data, 'base64'));
 };
 
+async function exportDelivery(projectId) {
+  step('cancel a website export from the SDK during staging, then build to the same path and hand off the editable source');
+  const dest = join(WORK, 'site.zip');
+  const staging = join(WORK, 'userdata', 'build-staging');
+  const staged = () => existsSync(staging) && readdirSync(staging).some((n) => n.startsWith('export-'));
+  assert.equal(staged(), false);
+  const request = { projectId, operation: 'export_website', input: { path: dest, format: 'zip' } };
+  const stop = new AbortController();
+  const pending = client.callTool({ name: 'studio_act', arguments: request }, undefined, { signal: stop.signal, timeout: 300_000 });
+  await eventually(() => assert.ok(staged()), 30_000, 10);
+  stop.abort();
+  await assert.rejects(pending, /abort|cancel/i);
+  await eventually(() => assert.equal(staged(), false), 30_000);
+  assert.equal(existsSync(dest), false);
+  const zip = (await ok('studio_act', request)).body;
+  assert.ok(existsSync(dest), JSON.stringify(zip));
+  const source = join(WORK, 'client-project');
+  const handoff = (
+    await ok('studio_act', { projectId, operation: 'export_project', input: { path: source, format: 'folder', publishedOnly: true } })
+  ).body;
+  assert.equal(handoff.status, 'done');
+  assert.ok(existsSync(join(source, 'siteorigin', 'site.json')), JSON.stringify(handoff));
+}
+
 async function reviewPin(projectId, hero, owner) {
   step('keep a correction on the pinned heading and stop if the note changes before approval');
   const act = async (operation, input) => (await ok('studio_act', { projectId, operation, input })).body;
@@ -2085,9 +2109,7 @@ try {
   assert.equal(launchCheck.body.revision, imported.body.revision);
   assert.equal(launchCheck.body.stale, undefined);
   assert.equal(launchCheck.body.project.profile, 'project');
-  const dest = join(WORK, 'site.zip');
-  const zip = (await ok('studio_act', { projectId, operation: 'export_website', input: { path: dest, format: 'zip' } })).body;
-  assert.ok(existsSync(dest), JSON.stringify(zip));
+  await exportDelivery(projectId);
   await publication(projectId);
 
   step('Studio asks the author itself before anything is deleted for good');

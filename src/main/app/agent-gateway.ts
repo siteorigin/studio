@@ -97,13 +97,13 @@ const studio: Studio = {
   request: handle.invoke,
   files: {
     // A folder this project exported before is updated in place; the controller refuses any other that is there.
-    async exportWebsite(path, format) {
+    async exportWebsite(path, format, signal) {
       if (format === 'zip') nothingThere(path);
-      return controller.buildStaticTo(path, format, undefined, undefined, { fresh: true });
+      return controller.buildStaticTo(path, format, undefined, undefined, { fresh: true, signal });
     },
-    async exportProject(path, format, { publishedOnly }) {
+    async exportProject(path, format, { publishedOnly }, signal) {
       nothingThere(path);
-      return controller.exportSourceTo(path, format, undefined, { publishedOnly, fresh: true });
+      return controller.exportSourceTo(path, format, undefined, { publishedOnly, fresh: true, signal });
     },
     async saveProposalReview(path, chunks, active) {
       const session = controller.session;

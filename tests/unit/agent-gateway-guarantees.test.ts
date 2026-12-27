@@ -1171,3 +1171,28 @@ it('starts the launch check after pending image copies and stops if the author c
   expect(stale.body).not.toHaveProperty('layout');
   expect(r.requests).toEqual([]);
 });
+
+it.each(['export_website', 'export_project'])('stops the pending %s through cancel_job', async (operation) => {
+  const r = await rig({ patience: 25 });
+  let delivered: AbortSignal | undefined;
+  let resolve!: (value: unknown) => void;
+  const wait = (signal: AbortSignal) => {
+    delivered = signal;
+    return new Promise((done) => {
+      resolve = done;
+    });
+  };
+  r.studio.files.exportWebsite = (_path, _format, signal) => wait(signal);
+  r.studio.files.exportProject = (_path, _format, _options, signal) => wait(signal);
+  const input = { path: join(r.session.dir, '..', 'agent.zip'), format: 'zip' };
+  const { body } = await r.call('studio_act', { operation, input });
+  expect(body.status).toBe('running');
+  const job = { job: body.job };
+  const canceled = await r.call('studio_act', { operation: 'cancel_job', input: job });
+  resolve({ ok: false, cancelled: true, message: 'Export canceled.' });
+  expect(canceled.isError).toBeUndefined();
+  expect(delivered?.aborted).toBe(true);
+  await vi.waitFor(async () =>
+    expect((await r.call('studio_read', { operation: 'check_job', input: job })).body).toMatchObject({ status: 'refused', cancelled: true })
+  );
+});

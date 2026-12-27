@@ -2423,7 +2423,7 @@ export class Controller {
     format: ExportFormat = 'folder',
     published?: string[],
     id?: string,
-    options: StaticExportOptions & { fresh?: boolean } = {}
+    options: StaticExportOptions & Pick<SourceExportOptions, 'fresh' | 'signal'> = {}
   ): Promise<ExportResult> {
     return this.exports.buildStaticTo(dest, format, published, id, options);
   }
