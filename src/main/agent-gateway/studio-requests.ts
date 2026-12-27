@@ -159,6 +159,7 @@ export const REQUESTS: RequestEntry[] = [
   request({
     id: 'list_projects',
     title: 'List recent projects',
+    keywords: 'available open',
     summary: 'The projects this computer has opened, newest first, with their folders.',
     effect: 'read',
     area: 'project',
@@ -503,7 +504,7 @@ export const REQUESTS: RequestEntry[] = [
     area: 'app',
     anywhere: true,
     channels: ['help:search'],
-    keywords: 'how to docs guide explain',
+    keywords: 'how to docs guide instructions explain',
     related: ['read_help'],
     schema: z.object({ text: z.string().min(1).max(200), limit: z.number().int().min(1).max(20).default(6) }).strict(),
     run: (c, i) => c.request('help:search', { requestId: randomUUID(), locale: 'en', ...i })
@@ -821,7 +822,7 @@ export const REQUESTS: RequestEntry[] = [
     effect: 'read',
     area: 'project',
     channels: ['notes:list'],
-    keywords: 'comments feedback review client',
+    keywords: 'comments feedback review client pins pinned open unresolved',
     related: ['add_note', 'resolve_note', 'revise_site_text'],
     schema: listNotesArgs,
     run: async (c, i) => notePage(await c.request('notes:list', c.opening), i, c.revision())
@@ -861,6 +862,7 @@ export const REQUESTS: RequestEntry[] = [
   request({
     id: 'list_review_editions',
     title: 'List review editions',
+    keywords: 'saved rounds captured client',
     summary: 'The rounds of page pictures captured for a client to review.',
     effect: 'read',
     area: 'publish',
@@ -1127,7 +1129,7 @@ export const REQUESTS: RequestEntry[] = [
     effect: 'act',
     area: 'publish',
     channels: ['project:exportSource'],
-    keywords: 'source code sveltekit backup handoff client editable send zip',
+    keywords: 'source code sveltekit backup handoff client editable send zip archive',
     schema: z
       .object({
         path: path.describe('Where to make it: a path with nothing there yet.'),
@@ -1144,7 +1146,7 @@ export const REQUESTS: RequestEntry[] = [
     effect: 'read',
     area: 'publish',
     channels: ['project:hostingStatus', 'project:hostingBinding', 'project:hostingDestinations', 'project:gitRemoteStatus'],
-    keywords: 'hosting deploy live online netlify vercel cloudflare git hosts provider current connected destination',
+    keywords: 'hosting deploy live online netlify vercel cloudflare git hosts provider current connected destination published configured',
     related: ['publish_website', 'choose_publishing_target'],
     schema: none,
     run: async (c) => ({
@@ -1306,12 +1308,12 @@ export const REQUESTS: RequestEntry[] = [
   }),
   request({
     id: 'check_live_site',
-    title: 'Check what is live',
+    title: 'Check the live deployment',
     summary: 'What the publishing target serves now, as its host says.',
     effect: 'read',
     area: 'publish',
     channels: ['project:hostingCheckLive'],
-    keywords: 'public published website',
+    keywords: 'live public published website deployed deployment online',
     schema: z.object({ bindingId }).strict(),
     run: (c, i) => c.request('project:hostingCheckLive', i.bindingId)
   }),

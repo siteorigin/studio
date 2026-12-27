@@ -138,7 +138,7 @@ const quotes = z.strictObject({
 
 export const copyDrafts = {
   id: 'draft_site_copy',
-  title: 'Draft a batch of site copy',
+  title: 'Draft a batch of copy, descriptions or excerpts',
   summary:
     'Preview search descriptions, post excerpts or rewritten fields with the local model. Without a model, use quotes to choose by sentence number or onlyMatch for a unique literal phrase. Send alone and review before studio_finish.',
   detail:

@@ -122,7 +122,7 @@ const CONTRACT_READ =
 export const DESCRIPTIONS: Record<ToolName, string> = {
   ask_siteorigin_help: HELP_DESCRIPTION,
   read_project:
-    'Revision, sample page IDs and routes, shared header and footer, project components and Shopify configuration when available. Add tokens or installed components. Read one section alone for ["catalogue"] (theme index), pageIndex (all pages or filter by pageQuery), tasks, redirects, icons (by iconQuery), siteCode (before replacing head code or CSS) or visitorText by language. Read pageLayouts, patterns or styleVariations alone for theme IDs. For those IDs, tokens, pageIndex, redirects and tasks, read one section with offset from nextOffset.',
+    'Revision, sample pages, header, footer, project components and Shopify setup. For all pages including drafts, read sections ["pageIndex"] alone, nextOffset as offset. Filter by title or route with pageQuery. Add tokens or installed components to the overview. Read ["catalogue"] (theme index), tasks, redirects, icons (by iconQuery), siteCode (before replacing head code or CSS), visitorText by language, pageLayouts, patterns or styleVariations alone. Use offset for theme IDs, tokens, pageIndex, redirects and tasks.',
   read_page:
     'Read a page: its sections and their component instances, props (with list item IDs), variants, style overrides and nested content.',
   inspect_element:

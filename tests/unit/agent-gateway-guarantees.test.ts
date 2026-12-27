@@ -49,12 +49,74 @@ it('keeps the page list compact and hands back a call that continues in site ord
   await byHand(r, ...Array.from({ length: 34 }, (_, i) => ({ type: 'page.create', title: `Room ${i + 1}` })));
   const { body } = await r.call('studio_context');
   const ids = r.session.state.site.pageOrder;
+  const { body: inventory } = await r.call('studio_find', { query: 'Page inventory', limit: 1 });
+  expect(inventory.found).toMatchObject([{ id: 'read_project', summary: expect.stringMatching(/pageIndex.*nextOffset/) }]);
+  const index = await r.call('studio_read', { operation: 'read_project', input: { sections: ['pageIndex'] } });
   const first = body.pages as Array<{ id: string }>;
   expect(first.length).toBeLessThanOrEqual(30);
+  expect(index.body.pageIndex).toMatchObject({ items: first, total: ids.length, nextOffset: first.length });
   expect(first.map((p) => p.id)).toEqual(ids.slice(0, first.length));
   expect(body.morePages).toBe(ids.length - first.length);
   const more = await r.call('studio_read', body.nextPages as Record<string, unknown>);
   expect(more.body.pageIndex).toMatchObject({ total: ids.length, items: ids.slice(first.length).map((id) => ({ id })) });
+});
+
+it('makes the first suggestion useful for inventories, edits, previews and handoff to the author', async () => {
+  const r = await rig();
+  for (const [query, id] of [
+    ['Show me this page', 'studio_look'],
+    ['Show my pages', 'read_project'],
+    ['Which pages use this section?', 'find_references'],
+    ['Which pages contain “Cat Hills”?', 'search_site_content'],
+    ['Make this page a draft', 'page.update'],
+    ['Make the page password protected', 'page.update'],
+    ['Add the page to the header menu', 'page.setHeaderMenu'],
+    ['Which photos lack alt text?', 'inspect_outline'],
+    ['Take me back to this block in the editor', 'show_in_editor'],
+    ['Put the third item first', 'edit_list'],
+    ['What pages are available?', 'read_project'],
+    ['Make this website public', 'publish_website'],
+    ['Build a new portfolio site', 'create_project'],
+    ['Which properties can I edit on this component?', 'read_component'],
+    ['Read the editable fields on this part', 'inspect_element'],
+    ['What controls the heading color?', 'inspect_styles'],
+    ['Make this button rebeccapurple', 'style_element'],
+    ['Change the background to #244140', 'style_element'],
+    ['Make this page blue', 'style_element'],
+    ['Append a feature', 'edit_list'],
+    ['Put the third card above the first', 'edit_list'],
+    ['Is the host serving the latest version?', 'check_live_site'],
+    ['How can visitors find us on Google?', 'audit_seo'],
+    ['List all pages including drafts', 'read_project'],
+    ['List every page in the website', 'read_project'],
+    ['How many pages are there?', 'read_project'],
+    ['Show the available pages', 'read_project'],
+    ['What sections does this page contain?', 'read_page'],
+    ['Read the fields of the selected element', 'inspect_element'],
+    ['Which components have I saved?', 'list_saved_components'],
+    ['Which projects can I open?', 'list_projects'],
+    ['List the pins on this page', 'list_notes'],
+    ['Read the open comments', 'list_notes'],
+    ['Show the saved review editions', 'list_review_editions'],
+    ['Let me finish editing this button myself', 'show_in_editor'],
+    ['Take me to this section in the editor', 'show_in_editor'],
+    ['Create a new contact page', 'upsert_page_with_sections'],
+    ['Move this section above the hero', 'node.move'],
+    ['Replace this image everywhere', 'asset.replace'],
+    ['Check images with no alternative text', 'inspect_outline'],
+    ['Check the live website', 'check_live_site'],
+    ['Is the most recent deployment online?', 'check_live_site'],
+    ['What host is this website published on?', 'publishing_status'],
+    ['Hand the source archive to our developer', 'export_project'],
+    ['Export a proposal for client review', 'export_proposal_review'],
+    ['Take a screenshot of the active page', 'studio_look'],
+    ['Check the website before launch', 'check_launch'],
+    ['Give me the component source code', 'read_source'],
+    ['Apply a list of client corrections', 'revise_site_text']
+  ]) {
+    const { body } = await r.call('studio_find', { query, limit: 1 });
+    expect.soft(body.found, query).toMatchObject([{ id }]);
+  }
 });
 
 const propose = async (r: Rig, change: unknown) => {

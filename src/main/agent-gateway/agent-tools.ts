@@ -33,24 +33,24 @@ interface Row {
 
 const TOOLS: Partial<Record<ToolName, Row>> = {
   read_project: {
-    title: 'Read the site',
+    title: 'Read the site and its page index',
     effect: 'read',
     area: 'project',
-    keywords: 'overview structure summary list pages website tokens catalog icons',
+    keywords: 'overview structure summary list pages inventory routes drafts unpublished website tokens catalog icons',
     related: ['read_page', 'search_components']
   },
   read_page: {
-    title: 'Read a page',
+    title: 'Read a page and its sections',
     effect: 'read',
     area: 'page',
-    keywords: 'sections content nodes structure homepage',
+    keywords: 'page sections content nodes structure homepage',
     related: ['inspect_element', 'studio_look']
   },
   inspect_element: {
-    title: 'Inspect one element',
+    title: 'Inspect an element or section',
     effect: 'read',
     area: 'page',
-    keywords: 'header footer section inside node properties parts variants where value comes from',
+    keywords: 'selected section inside node properties fields editable part parts variants header footer where value comes from',
     related: ['set_text', 'inspect_styles', 'style_element', 'find_references']
   },
   read_layout: {
@@ -64,14 +64,14 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Find a component',
     effect: 'read',
     area: 'component',
-    keywords: 'contact form section hero pricing features testimonials theme library available',
+    keywords: 'contact form section hero pricing features testimonials theme library available insert',
     related: ['read_component', 'upsert_page_with_sections']
   },
   read_component: {
     title: 'Read a component’s contract',
     effect: 'read',
     area: 'component',
-    keywords: 'properties variants slots schema shared text labels defaults bindings overrides',
+    keywords: 'editable properties fields variants slots schema shared text labels defaults bindings overrides',
     related: ['find_references']
   },
   search_assets: {
@@ -87,7 +87,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Search the site’s words',
     effect: 'read',
     area: 'content',
-    keywords: 'text across pages occurrences search',
+    keywords: 'text across pages occurrences mentions sentence search',
     related: ['replace_site_text', 'revise_site_text'],
     summary: 'Find words on the site: every page, post, component, the header and footer and SEO fields that hold them, with where each is.'
   },
@@ -127,7 +127,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Stress-test a component',
     effect: 'read',
     area: 'check',
-    keywords: 'long empty content variants unplaced proposal fix overflow contrast repair',
+    keywords: 'long empty content variants isolated preview layout phone unplaced proposal fix overflow contrast repair',
     summary:
       'Check a component on phones and desktop with different content and variants. Pass proposal to test unsaved designs. Use suggestRepairs for tested phone style suggestions.',
     related: ['read_component', 'inspect_layout', 'node.setStyle']
@@ -145,7 +145,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Audit SEO',
     effect: 'read',
     area: 'seo',
-    keywords: 'search engines seo visibility ranking launch descriptions ai readiness'
+    keywords: 'search engines seo visibility ranking google launch descriptions ai readiness metadata'
   },
   audit_performance: { title: 'Audit page speed', effect: 'read', area: 'check', keywords: 'bytes images launch' },
   fetch_web_page: { title: 'Read a web page', effect: 'read', area: 'content', keywords: 'website competitor old site scrape' },
@@ -191,7 +191,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Build or change a page',
     effect: 'edit',
     area: 'page',
-    keywords: 'contact form gallery faq hero landing homepage about whole section content',
+    keywords: 'contact form gallery faq hero landing homepage about whole section content create',
     related: ['search_components', 'read_component']
   },
   update_site_brand: {
@@ -222,7 +222,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Organize pages',
     effect: 'edit',
     area: 'page',
-    keywords: 'reorder rename address route draft duplicate order menu home'
+    keywords: 'reorder draft duplicate order menu home'
   },
   manage_redirects: { title: 'Manage redirects', effect: 'edit', area: 'page', keywords: 'old address' },
   upsert_managed_component: {
@@ -333,7 +333,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     area: 'content',
     targeted: true,
     keywords:
-      'header footer menu label navigation link card item feature add remove reorder swap pricing price package plan tier fee faq question answer',
+      'header footer menu label navigation link card item feature add append remove reorder swap pricing price package plan tier fee faq question answer',
     summary:
       'Copy the item ID from read_page or inspect_element into target.itemId. Send just the changed fields. For an existing menu label, update the link in the header or footer links list. Use index only for a move or insert destination, starting at 0.',
     related: ['inspect_element', 'set_text']

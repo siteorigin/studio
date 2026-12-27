@@ -3,6 +3,7 @@
  * publishing. A plain weighted word match over the catalogue, with the words people use for the editor's own terms, so
  * it answers at once, offline and the same way every time.
  */
+import { HEX_COLOR_RE, isNamedColor } from '@shared/color-names';
 import type { Area, Effect, Entry } from './catalogue';
 
 /** Words that mean the same here, each group folded to its first. */
@@ -33,7 +34,7 @@ const SAME: readonly (readonly string[])[] = [
   ['move', 'reorder', 'order', 'sort', 'rearrange', 'shift'],
   ['use', 'uses', 'used', 'using', 'usage'],
   ['customize', 'customization'],
-  ['mention', 'mentions', 'mentioned', 'occurrence', 'occurrences', 'appears', 'contains', 'say', 'says'],
+  ['mention', 'mentions', 'mentioned', 'contain', 'occurrence', 'occurrences', 'appears', 'contains', 'say', 'says'],
   ['across', 'everywhere', 'throughout', 'sitewide', 'globally'],
   ['duplicate', 'clone', 'copies'],
   ['publish', 'deploy', 'live', 'launch', 'release', 'golive', 'ship'],
@@ -96,6 +97,41 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   [/\bpage snapshot\b/g, ' page screenshot '],
   [/\b(?:what|which) (\w+) can (?:i|we) add\b/g, ' available $1 '],
   [/\blook for\b/g, ' search '],
+  [/\bwhat (?:sets|controls|determines) (?=(?:[a-z'-]+ ){0,3}(?:colou?r|font|size|spacing|gap|padding|margin|width)\b)/g, ' why style '],
+  [/\bprice list\b/g, ' pricing '],
+  [/\brename (?:the |an? |one )?(?=(?:plan|tier|item|card|dish)\b)/g, ' edit list '],
+  [/\b(?:take|give|show) (?:me |us )?(?:a )?(?:photo|picture|image|shot) of\b/g, ' screenshot '],
+  [
+    /\b(?:change|swap|replace) (?:the |this |our |my )?(?:image|logo|picture|asset|photo)(?= (?:everywhere|across|throughout|in the library)\b)/g,
+    ' replace library image '
+  ],
+  [/\b(?:check|verify|test|inspect) (?:the |my |our )?(?:live|deployed|public) (?:website|site)\b/g, ' check live deployment '],
+  [/\b(?:create|start|build|make) (?:(?:me|us) )?(?:an? |the )?(?:brand )?new (?:[a-z]+ )?(?:website|site)\b/g, ' create website project '],
+  // Listing objects is different from asking for a picture or a list edit.
+  [
+    /\b(?:list|enumerate|show|get)(?: me)? (?:(?:(?:all|my|our|the|available|current) ){0,3}pages|every page)\b(?=\s*(?:[?!.]|$|(?:on|in|of|including)\b))/g,
+    ' page inventory '
+  ],
+  [/\b(?:which|what) pages (?:do (?:we|i) have|are (?:there|available))\b/g, ' page inventory '],
+  [/\bpages (?:still )?use\b/g, ' page references '],
+  [/\bmake (?:this|the|that) page (?:an? )?(?=draft\b|password[- ]protected\b)/g, ' change page settings '],
+  [
+    /\b(?:put|move) (?:the )?(?:first|second|third|fourth|fifth|last|\d+(?:st|nd|rd|th)?) (?=(?:plan|tier|card|item|link|feature)\b)/g,
+    ' reorder list '
+  ],
+  [/\b(?:served|serving) (?:the |our )?(?:latest|right|correct|current) version\b/g, ' live deployment '],
+  [/\b(?:find|found) (?:us |me |(?:(?:the|my|this|our) )?(?:website|site) )?on google\b/g, ' seo visibility google '],
+  [/\b(?:how many pages(?=\s*(?:[?!.]|$|(?:do|does|are)\b))|page list)\b/g, ' page inventory '],
+  [/\b(?:let me\b[^.!?]{0,60}\bmyself|hand\b[^.!?]{0,50}\bback to me|take me (?:back )?to)\b/g, ' editor select handoff '],
+  [
+    /\b(?:move|put|reposition) (?=[^.!?]{1,60}\b(?:section|block|hero|form|banner)\b[^.!?]{0,20}\b(?:above|below)\b)/g,
+    ' reposition section move '
+  ],
+  [
+    /\b(?:missing|lack|lacking|without|no) (?:image |photo )?(?:alt(?:ernative)?s?(?: text)?|image descriptions?)\b/g,
+    ' accessibility missing alt '
+  ],
+  [/\b(?:source|project) archive\b/g, ' source project zip '],
   [/\blook inside\b/g, ' inspect inside '],
   // "Look different" asks about styling. "Look at" can still request a picture.
   [/\blooks? different\b/g, ' style difference '],
@@ -208,12 +244,16 @@ export class Discovery {
     // A replacement title or path can itself name a different operation. Prefer
     // the intent around it, retaining whole quoted searches and exact IDs.
     const intent = query
+      .replace(/\bpages (?:still )?(?:contain|mention|say)\s+(?=["“])/giu, 'pages mention text ')
       .replace(/\bcopy of\s+(?=\/)/giu, 'duplicate page ')
       .replace(/\bin (?:“[^”]+”|"[^"]+"),?\s+(?:rename|retitle)\s+(?=["“])/giu, 'retitle article ')
       .replace(/“[^”]*”|"[^"]*"|(?:^|\s)\/(?:[\p{L}\d_-]+\/)+/gu, ' ')
       .replace(/\s+/gu, ' ');
+    // “Make this button red” styles an existing target. Quoted names and paths have already been removed.
+    const color = /\b(?:make|change|turn|paint|set)\b.{0,80}\s(#[\da-f]{3,8}|[a-z]+)[.!?\s]*$/i.exec(intent)?.[1];
     const social = /\bshar(?:e|es|ing|ed)\b/iu.test(intent) && /\bpreview\b/iu.test(intent);
     const surrounding = rawWords(social ? intent + ' social seo' : intent);
+    if (color && (HEX_COLOR_RE.test(color) || isNamedColor(color))) surrounding.push('style', 'color');
     const literal = new Set(surrounding.length ? surrounding : rawWords(query));
     const words = new Set([...literal].flatMap(folded));
     if (!words.size) return exact ? [] : wanted.slice(start, end).map((i) => found(i.entry));
@@ -234,11 +274,18 @@ export class Discovery {
       words.add('compare');
       words.add('width');
     }
+    // "Which projects can I open?" asks for a list. "Open a project"
+    // still suggests the action. Give the noun priority over incidental
+    // matches in commands or summaries.
+    const listing =
+      !changing && /^(?:list|enumerate|which|what|show|how many)\b/.test(exact) && !words.has('visual') && !words.has('compare');
     const inspecting =
       !changing &&
       (/^(?:is|are|what|when|where|which|who|why|how (?:many|much))\b/.test(exact) ||
         ['read', 'view', 'measure', 'check'].includes(first) ||
+        (listing && literal.has('show')) ||
         literal.has('screenshot'));
+    const nouns = listing ? [...literal].filter((w) => w.endsWith('s')).flatMap(folded) : [];
     const scored = wanted.map((i) => {
       if (i.entry.id.toLowerCase() === exact) return { entry: i.entry, score: Infinity };
       let score = 0;
@@ -252,8 +299,11 @@ export class Discovery {
       for (const w of literal) if (i.literal.has(w)) score += 2 * (this.weight.get(folded(w)[0]) ?? 0);
       // An entry holding every word asked comes before one holding a single word many times over.
       score *= 0.5 + hit / words.size;
-      // The checked tools do whole jobs: a raw operation of the same words comes after them.
-      if (i.entry.kind === 'operation') score *= 0.65;
+      // Prefer a tool for the whole job. A direct request to move or replace an object can name the raw operation precisely.
+      if (i.entry.kind === 'operation' && !(literal.has(first) && i.id.has(first) && (first === 'move' || first === 'replace')))
+        score *= 0.65;
+      if (nouns.length && i.id.has('list') && i.entry.effect === 'read' && nouns.some((w) => i.id.has(w) || i.title.has(w))) score *= 1.7;
+
       if (changing && i.entry.effect === 'read') score *= 0.6;
       if (inspecting && i.entry.effect !== 'read') score *= 0.6;
       // Naming an object alone is weak evidence that the author wants to remove it.

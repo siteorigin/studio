@@ -165,6 +165,7 @@ export const outline = {
     'framing',
     'intrinsic',
     'unlabeled',
+    'missing',
     'names',
     'labels',
     'navigation',

@@ -208,6 +208,7 @@ const references = query({
     'uses',
     'references',
     'instances',
+    'placed',
     'shared',
     'affected',
     'everywhere',
@@ -301,7 +302,7 @@ const responsive = query({
   summary:
     'Measure overflow, clipping, contrast and tap targets. Check complete, findings and unlistedContrast. With compare, changes lists added, removed and changed groups at fully measured widths only. A removed finding may belong to a hidden or removed element. Review unchanged findings on the proposal without compare.',
   area: 'check',
-  keywords: ['mobile', 'responsive', 'launch', 'overflow', 'contrast', 'clipping', 'tap', 'regressions'],
+  keywords: ['mobile', 'responsive', 'launch', 'overflow', 'contrast', 'clipping', 'tap', 'regressions', 'layouts', 'broken'],
   related: ['inspect_layout', 'studio_look', 'inspect_outline'],
   schema: RESPONSIVE_ARGS,
   read: responsiveReport

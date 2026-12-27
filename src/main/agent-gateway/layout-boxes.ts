@@ -276,6 +276,7 @@ export const layoutBoxes = {
     'typography',
     'color',
     'colour',
+    'geometry',
     'grid tracks'
   ],
   related: ['inspect_layout', 'inspect_styles', 'check_responsive', 'inspect_outline', 'studio_look'],

@@ -94,7 +94,7 @@ type Offered = readonly [title: string, keywords?: string];
 /** What each operation is called, or `{ out }`: why an agent isn't offered it. */
 const OPERATIONS: Record<OperationType, Offered | { out: string }> = {
   'page.create': ['Create a page', 'blank empty draft unpublished'],
-  'page.update': ['Change a page’s title, default menu label or settings', 'rename address route draft seo password header footer'],
+  'page.update': ['Change a page’s title, default menu label or settings', 'rename url address route draft seo password header footer'],
   'page.duplicate': ['Duplicate a page', 'draft copy clone unpublished'],
   'page.reorder': ['Reorder pages'],
   'page.remove': ['Delete a page', 'links replacement'],
@@ -105,7 +105,7 @@ const OPERATIONS: Record<OperationType, Offered | { out: string }> = {
   'theme.applyVariation': ['Apply a style variation', 'palette look preset'],
   'node.remove': ['Remove an element', 'section'],
   'node.removeKeepContent': ['Remove a container, keep its content', 'unwrap'],
-  'node.move': ['Move an element', 'section up down position'],
+  'node.move': ['Move an element or section', 'up down position above below reposition'],
   'node.wrap': ['Group elements in a container', 'wrap'],
   'node.unwrap': ['Ungroup a container'],
   'node.duplicate': ['Duplicate an element', 'section'],
@@ -219,7 +219,7 @@ const OPERATIONS: Record<OperationType, Offered | { out: string }> = {
   'asset.add': { out: 'import_files and import_remote_image check a file and copy it in.' },
   'asset.update': ['Change a library file’s details', 'name alt text caption group library image suggestion'],
   'asset.remove': ['Delete a library file', 'image unused'],
-  'asset.replace': ['Use another library file everywhere', 'swap image'],
+  'asset.replace': ['Replace a library image or file everywhere', 'swap logo asset'],
   'asset.relink': { out: 'relink_asset checks the file and copies it in.' },
   'asset.edit': { out: 'edit_image makes the new picture.' },
   'asset.convert': { out: 'convert_image makes the new picture.' },
