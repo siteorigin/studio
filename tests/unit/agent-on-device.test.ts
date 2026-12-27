@@ -1636,6 +1636,42 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(session.state).toEqual(before);
   });
 
+  it('stops the device when it keeps guessing viewport sizes for the inspection offset', async () => {
+    const { session, send } = await offlineEditor('local-2b');
+    const name = 'Travel notice';
+    const added = await session.apply(
+      {
+        operations: [
+          {
+            type: 'component.upsert',
+            name,
+            properties: {},
+            nodes: [{ kind: 'text', tag: 'p', id: 'notice', text: 'Enter through the north gate' }]
+          }
+        ]
+      },
+      { label: 'Add a notice', source: 'user' }
+    );
+    expect(added.ok).toBe(true);
+    const { definitionId: id } = added.results![0] as { definitionId: string };
+    const before = structuredClone(session.state);
+    const { bodies, receipts, message } = await send(
+      'Inspect this component on phone and desktop and fix overflow.',
+      { component: { id, name }, scope: undefined },
+      [
+        { id: 'checks', name: 'request_tools', args: { groups: ['checks'] } },
+        ...[1280, 390, 375, 320].map((offset) => ({ id: 'size' + offset, name: 'inspect_component', args: { definitionId: id, offset } }))
+      ],
+      'failed'
+    );
+    expect(bodies).toHaveLength(4);
+    for (const offset of [1280, 390, 375])
+      expect(JSON.parse(receipts.get('size' + offset)!)).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENT' } });
+    expect(receipts.has('size320')).toBe(false);
+    expect(message?.result?.summary).toContain('three invalid checks');
+    expect(session.state).toEqual(before);
+  });
+
   it.each([false, true])('reports a declined component repair even after an unchanged text assignment, section edits %s', async (edits) => {
     const { session, send } = await offlineEditor('local-2b', false, false, edits);
     const name = 'Moon exhibition';

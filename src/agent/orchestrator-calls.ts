@@ -93,6 +93,7 @@ import { isLocalStudent } from '@shared/ai-students';
 import {
   finishNavigation,
   projectReadWindow,
+  rejectedChecks,
   rejectedLookups,
   repeatedChecks,
   repeatedProjectReads,
@@ -976,14 +977,19 @@ export async function runCalls(
   if (!ask && reads && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && repeatedRejections(reads, QUESTION_TOOLS)) {
     return stopRepeating(attempt, 'three failed attempts to ask for clarification', 'invalid clarification');
   }
-  const checkedAgain = reads && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && repeatedChecks(reads);
-  if (!ask && checkedAgain) {
+  const localReads = reads && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation;
+  const checkedAgain = localReads && repeatedChecks(reads);
+  const invalidChecks = localReads && rejectedChecks(reads);
+  if (!ask && (checkedAgain || invalidChecks)) {
     if (!attempt.mutated) {
+      if (invalidChecks) return stopRepeating(attempt, 'three invalid checks', 'invalid inspection');
       return stopRepeating(attempt, 'repeating the same checks', 'repeated project read');
     }
     attempt.answerOnly = {
       kind: 'user',
-      text: 'You repeated the same checks. Finish now. Report only confirmed changes, any unfinished work and checks the author must review. Do not call another tool.'
+      text:
+        (invalidChecks ? 'The last three checks could not run.' : 'You repeated the same checks.') +
+        ' Finish now. Report only confirmed changes, any unfinished work and checks the author must review. Do not call another tool.'
     };
     items.push(attempt.answerOnly);
     return nextStep(attempt);
@@ -1014,6 +1020,7 @@ export async function runCalls(
     localQuestion &&
     reads &&
     (checkedAgain ||
+      invalidChecks ||
       rejectedLookups(reads) ||
       repeatedProjectReads(reads) >= 3 ||
       repeatsProjectReadCycle(reads) ||

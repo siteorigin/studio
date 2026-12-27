@@ -379,8 +379,9 @@ export function definitionInspection(definitionId: string): ToolDefinition {
   const { offset, scheme } = plainTool(COMPONENT_CHECK).parameters.properties as Record<string, unknown>;
   return {
     name: COMPONENT_CHECK,
-    description: 'Check this component at phone and desktop widths with different variants and content. Continue at offset=next.',
-    brief: 'Check this component at phone and desktop widths. Continue at offset=next.',
+    description:
+      'Check phone and desktop widths with different variants and content. Omit offset on the first check. Continue only with next.offset.',
+    brief: 'Check both phone and desktop widths. Use offset only for next.offset.',
     parameters: {
       type: 'object',
       properties: { definitionId: { type: 'string', enum: [definitionId] }, offset, scheme },

@@ -103,6 +103,9 @@ export function repeatedRejections(items: readonly CanonicalItem[], tools: Reado
 
 const lookups = new Set([...projectReads, 'locate_field']);
 export const rejectedLookups = (items: readonly CanonicalItem[]) => repeatedRejections(items, lookups);
+/** A device can keep trying a different viewport as the inspection offset.
+ * Valid continuations and errors such as a busy preview always break the streak. */
+export const rejectedChecks = (items: readonly CanonicalItem[]) => repeatedRejections(items, checkTools);
 
 /** The device sometimes keeps incrementing an offset after the last finding.
  * Wait for two redundant reads of the same tail. Keep real pagination,

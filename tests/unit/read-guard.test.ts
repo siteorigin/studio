@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   finishNavigation,
   projectReadWindow,
+  rejectedChecks,
   rejectedLookups,
   repeatsProjectReadCycle,
   revisitedProjectReads,
@@ -246,6 +247,35 @@ describe('Project read guard', () => {
     expect(repeatedChecks(repeated)).toBe(false);
     check(0);
     expect(repeatsProjectReadCycle(check(390, 'BUSY'))).toBe(false);
+  });
+
+  it('counts changing invalid inspection offsets at one revision, never a valid continuation or transient error', () => {
+    const check = (offset: number, code = 'INVALID_ARGUMENT', revision = 2, name = 'inspect_component'): CanonicalItem[] => {
+      const id = 'try' + offset;
+      return [
+        { kind: 'assistant', text: '', toolCalls: [{ name, id, arguments: JSON.stringify({ definitionId: 'proj.sign', offset }) }] },
+        {
+          kind: 'tool_result',
+          name,
+          callId: id,
+          isError: !!code,
+          content: JSON.stringify({ ok: !code, revision, error: code ? { code } : undefined })
+        }
+      ];
+    };
+    const misses = [...check(1280), ...check(390)];
+    expect(rejectedChecks(misses)).toBe(false);
+    expect(rejectedChecks([...misses, ...check(320)])).toBe(true);
+    for (const other of [
+      check(8, ''),
+      check(320, 'BUSY'),
+      check(320, 'INVALID_ARGUMENT', 3),
+      check(320, 'INVALID_ARGUMENT', 2, 'edit_definition_node')
+    ]) {
+      expect(rejectedChecks([...misses, ...other])).toBe(false);
+      expect(rejectedChecks([...other, ...misses])).toBe(false);
+    }
+    expect(rejectedChecks([...misses, { kind: 'user', text: 'Try the next set of examples' }, ...check(320)])).toBe(false);
   });
 
   it('ends a streak of bad field guesses but preserves fresh information, retries and instructions', () => {
