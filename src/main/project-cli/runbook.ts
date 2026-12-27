@@ -51,13 +51,11 @@ const request = z.strictObject({
         .refine((tasks) => tasks.join('').length <= 500)
     ])
     .optional()
-    .describe(
-      'Generic only. No site text, private data or secrets. 500 characters total. Up to 4 edits on one target or 8 with prepare.targets.'
-    ),
-  fill: fillList.optional().describe('Use alone to fill missing values locally by row number.'),
-  search: z.boolean().optional().describe('Related goals for one task. Omit local and prepare.'),
+    .describe('Generic. No site text, private data or secrets. 500 chars total. Up to 4 edits per target or 8 with prepare.targets.'),
+  fill: fillList.optional().describe('Use alone. Fill local values or keep feedback rows.'),
+  search: z.boolean().optional().describe('One task only. Omit local and prepare.'),
   prepare: prepare.optional().describe('Local dry run. Never saves.'),
-  local: z.boolean().optional().describe('Opt into Studio One for supported batches when available.')
+  local: z.boolean().optional().describe('Allow Studio One if available.')
 });
 const title = 'Find a Studio runbook';
 export const runbookTool = {

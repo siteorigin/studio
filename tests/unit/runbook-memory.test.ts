@@ -25,6 +25,8 @@ describe('local runbook references', () => {
       expect(id).toMatch(/^r_[\w-]{22}$/);
       const correction = { task: plan.task, prepare: { ...context, reuse: id } };
       expect(lookup(correction)).toBe(true);
+      expect(lookup({ fill: { prepared: id, keep: [1, 12] } })).toBe(true);
+      expect(lookup({ fill: { prepared: id, keep: [13] } })).toBe(false);
       expect(lookup({ fill: { prepared: id, rows: { 1: { text: 'Update' } } } })).toBe(true);
       expect(edit({ projectId: context.projectId, revision: context.revision, mode: 'preview', changes: id })).toBe(true);
       for (const bad of [id.slice(1), id + 'x', 'planning notes']) {
@@ -34,6 +36,76 @@ describe('local runbook references', () => {
       }
     }
     expect(JSON.stringify(runbookTool).length).toBeLessThan(3200);
+  });
+
+  it('confirms exactly the reviewed draft and shows any different locations, results or checks in full', async () => {
+    const memory = new RunbookMemory();
+    const preview = {
+      projectId: 'test',
+      revision: 4,
+      mode: 'preview',
+      onlyPages: ['prices'],
+      changes: [
+        { operation: 'revise_site_text', input: { notesVersion: 'b'.repeat(64), items: [{ noteId: 'first', from: '£50', to: '£52' }] } }
+      ]
+    };
+    const revisions = [
+      { row: 1, noteId: 'first', pageId: 'prices', nodeId: 'plans', itemId: 'wheel', field: 'price', from: '£50', to: '£52' }
+    ];
+    const checked = { structure: 'passed', newProblems: [] };
+    const affected = { pageIds: ['prices'] };
+    const feedback = { proposed: 1 };
+    const draft = {
+      status: 'proposed',
+      saved: false,
+      projectId: 'test',
+      fromRevision: 4,
+      proposal: 'p_example',
+      proposalVersion: 1,
+      onlyPages: preview.onlyPages,
+      revisions,
+      checked,
+      affected
+    };
+    async function stage(extra: Record<string, unknown>) {
+      const item = { ...plan, context: { ...context, values: { feedback: 'open' } } };
+      const review = memory.retain(item, { body: { preview, status: 'review', revisions, checked, affected, feedback } });
+      expect(review.body.revisions).toEqual(revisions);
+      expect(review.body).not.toHaveProperty('changes');
+      const read = vi.fn(async (tool: string, args: Record<string, unknown>) => {
+        if (tool === 'studio_context') return { body: context };
+        expect(tool).toBe('studio_edit');
+        expect(args).toEqual(preview);
+        return { body: { ...draft, ...extra } };
+      });
+      const reply = await memory.preview(review.body.preview as Record<string, unknown>, read);
+      expect(read).toHaveBeenCalledTimes(2);
+      return reply.body;
+    }
+    const confirmed = await stage({});
+    expect(confirmed).toMatchObject({
+      confirmedRows: 1,
+      status: 'proposed',
+      proposal: 'p_example',
+      proposalVersion: 1,
+      saved: false,
+      checked,
+      affected
+    });
+    expect(confirmed).not.toHaveProperty('revisions');
+    for (const diff of [
+      { revisions: [{ ...revisions[0], itemId: 'kiln' }] },
+      { revisions: [{ ...revisions[0], to: '£55' }] },
+      { revisions: [{ ...revisions[0], noteId: 'other' }] },
+      { onlyPages: ['prices', 'home'] },
+      { fromRevision: 5 },
+      { affected: { pageIds: ['prices', 'home'] } },
+      { checked: { ...checked, newProblems: ['unverified'] } }
+    ]) {
+      const other = await stage(diff);
+      expect(other).toMatchObject({ ...draft, ...diff, next: expect.stringMatching(/differ/i) });
+      expect(other).not.toHaveProperty('confirmedRows');
+    }
   });
 
   it('only remembers an explicit, bounded direct suggestion', () => {

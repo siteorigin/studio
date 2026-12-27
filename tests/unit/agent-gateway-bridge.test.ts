@@ -589,7 +589,20 @@ describe('preparing guidance on the open project', () => {
     });
     expect(fetch).toHaveBeenCalledOnce();
     expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ task: pins.goal, local: false });
-    expect(plan.body.changes).toMatchObject([
+    // A reusable review lists the actual fields before creating any proposal.
+    // Without a reference the preview still carries the complete checked inputs.
+    expect(plan.body).not.toHaveProperty('changes');
+    expect(plan.body.operation).toBe('revise_site_text');
+    expect(plan.body.revisions).toMatchObject([
+      { row: 1, from: title, to: 'Pottery on the pier', noteId: second.id, pageId: other.id, page: other.route, nodeId: node },
+      { row: 2, from: title, to: 'Workroom on the pier', noteId: first.id, pageId: home.id, page: home.route, nodeId: node }
+    ]);
+    const direct = await ask({ feedback: 'open' }, { reuse: undefined });
+    expect(direct.body).not.toHaveProperty('prepared');
+    expect(direct.body.revisions).toEqual(plan.body.revisions);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetch.mock.calls) expect(JSON.parse(String(init.body))).toEqual({ task: pins.goal, local: false });
+    expect((direct.body.preview as Record<string, unknown>).changes).toMatchObject([
       {
         operation: 'revise_site_text',
         input: {
@@ -609,11 +622,12 @@ describe('preparing guidance on the open project', () => {
     const { body } = await a.call('studio_edit', preview);
     expect(body).toMatchObject({
       status: 'proposed',
-      revisions: [
-        { noteId: second.id, pageId: other.id },
-        { noteId: first.id, pageId: home.id }
-      ]
+      confirmedRows: 2,
+      saved: false,
+      affected: plan.body.affected,
+      checked: plan.body.checked
     });
+    expect(body).not.toHaveProperty('revisions');
     expect(
       (await a.call('studio_finish', { action: 'apply', proposal: body.proposal, proposalVersion: body.proposalVersion })).body.status
     ).toBe('applied');
@@ -653,6 +667,94 @@ describe('preparing guidance on the open project', () => {
     expect((await a.call('studio_context')).body.proposals).toEqual([]);
   });
 
+  it('rechecks only the chosen feedback rows locally with fresh scope, without carrying over skipped edits', async () => {
+    const { r, a, ask, pin, notes, title, home, other, node, fetch } = await feedback();
+    const count = { checked: 2, failed: 0, unverified: 0 };
+    const checks = { contrast: count, overlaps: count, clippedText: count, tapTargets: count };
+    const mount = vi.spyOn(r.studio, 'preparePage');
+    r.studio.inspectPage = async () => ({ checks, issues: [] });
+    const first = pin('Change “' + title + '” to “Old Town”.');
+    const second = pin('Change “' + title + '” to “West End”.', { pageId: other.id });
+    pin('Wait until we have a date.');
+    const before = structuredClone(r.session.state);
+    const start = structuredClone(notes);
+    const { body: review } = await ask({ feedback: 'open', checkLayout: true });
+    expect(review.next).toMatch(/keep/);
+    expect(review.feedback).toMatchObject({
+      sources: [
+        { row: 1, role: 'viewer' },
+        { row: 2, role: 'viewer' }
+      ]
+    });
+    expect(review.revisions).toMatchObject([
+      { row: 1, page: other.route, noteId: second.id },
+      { row: 2, page: home.route, noteId: first.id }
+    ]);
+    const choose = (keep: number[], extra = {}) => a.call('studio_runbook', { fill: { prepared: review.prepared, keep, ...extra } });
+    expect((await choose([3])).body.status).toBe('unavailable');
+    expect((await choose([2, 2])).body.status).toBe('unavailable');
+    expect((await choose([])).isError).toBe(true);
+    expect((await choose([1], { rows: { 1: { to: 'New text' } } })).isError).toBe(true);
+    const { body: selected } = await choose([2]);
+    expect(selected).toMatchObject({
+      status: 'review',
+      saved: false,
+      operation: 'revise_site_text',
+      feedback: { open: 3, considered: 1, held: 0, proposed: 1, sources: [{ row: 1, role: 'viewer' }] },
+      rendered: { complete: true, review: false, pages: [{ page: home.id }] },
+      revisions: [{ row: 1, noteId: first.id, page: home.route, pageId: home.id, nodeId: node, from: title, to: 'Old Town' }],
+      preview: { onlyPages: [home.id], changes: selected.prepared }
+    });
+    expect(selected.next).not.toMatch(/keep/);
+    expect(mount).toHaveBeenCalledTimes(3);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(r.session.state).toEqual(before);
+    expect((await choose([1])).body.status).toBe('unavailable');
+    expect((await a.call('studio_edit', review.preview as Record<string, unknown>)).isError).toBe(true);
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    const { body: draft } = await a.call('studio_edit', selected.preview as Record<string, unknown>);
+    expect(draft).toMatchObject({
+      status: 'proposed',
+      onlyPages: [home.id],
+      confirmedRows: 1,
+      saved: false,
+      affected: selected.affected,
+      checked: selected.checked
+    });
+    expect(
+      (await a.call('studio_finish', { action: 'apply', proposal: draft.proposal, proposalVersion: draft.proposalVersion })).body.status
+    ).toBe('applied');
+    const expected = structuredClone(before);
+    Object.assign(expected.pages[home.id].nodes[node], { text: 'Old Town' });
+    expect(r.session.state).toEqual(expected);
+    expect(notes).toEqual(start);
+    expect(notes.find((n) => n.id === second.id)?.resolved).toBe(false);
+    await r.session.undo();
+    expect(r.session.state).toEqual(before);
+  });
+
+  it('never changes a named list of comments or substitutes new wording after a feedback review', async () => {
+    const { r, a, ask, pin, title, other, fetch } = await feedback();
+    const first = pin('Change “' + title + '” to “View dates”.');
+    const second = pin('Change “' + title + '” to “View times”.', { pageId: other.id });
+    const before = structuredClone(r.session.state);
+    const named = await ask({ feedback: [first.id, second.id] });
+    const choose = (prepared: unknown) => a.call('studio_runbook', { fill: { prepared, keep: [2] } });
+    expect((await choose(named.body.prepared)).body.status).toBe('unavailable');
+    const open = await ask({ feedback: 'open' });
+    first.text = 'Change “' + title + '” to “Visit now”.';
+    expect((await choose(open.body.prepared)).body).toMatchObject({
+      status: 'unavailable',
+      saved: false,
+      message: expect.stringMatching(/notes/i)
+    });
+    first.text = 'Change “' + title + '” to “View dates”.';
+    expect((await choose(open.body.prepared)).body.status).toBe('unavailable');
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.session.state).toEqual(before);
+  });
+
   it('counts the pages and rows left after resolving stale and conflicting feedback', async () => {
     const { r, ask, home, pin, title, other } = await feedback();
     const count = { checked: 2, failed: 0, unverified: 0 };
@@ -664,12 +766,13 @@ describe('preparing guidance on the open project', () => {
     const sparse = await ask({ feedback: 'open', checkLayout: true });
     expect(sparse.body).toMatchObject({
       status: 'review',
-      resolved: 1,
+      operation: 'revise_site_text',
       feedback: { open: 4, held: 3, proposed: 1 },
       preview: { onlyPages: [home.id] },
       rendered: { complete: true, review: false, pages: [{ page: home.id }] }
     });
-    expect(sparse.body).not.toHaveProperty('revisions');
+    expect(sparse.body.revisions).toMatchObject([{ row: 1, noteId: one.id, pageId: home.id, from: title, to: 'Saturday room' }]);
+    expect(sparse.body).not.toHaveProperty('changes');
     // Do not split two competing changes to the same field across checks.
     const a = pin('Change “' + title + '” to “Sunday room”.', { pageId: other.id });
     for (let i = 0; i < 9; i++) pin('Change “Old title” to “New title”.');
@@ -677,9 +780,9 @@ describe('preparing guidance on the open project', () => {
     const full = await ask({ feedback: 'open', checkLayout: true });
     expect(full.body).toMatchObject({
       status: 'review',
-      resolved: 1,
+      operation: 'revise_site_text',
       feedback: { open: 15, held: 14, proposed: 1, morePending: 2 },
-      changes: [{ input: { items: [{ noteId: one.id }] } }],
+      revisions: [{ row: 1, noteId: one.id, pageId: home.id, from: title, to: 'Saturday room' }],
       preview: { onlyPages: [home.id] }
     });
     const pair = await ask({ feedback: [a.id, b.id] });

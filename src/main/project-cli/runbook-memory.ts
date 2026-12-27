@@ -33,14 +33,20 @@ const rowChoices = z
   )
   .min(1)
   .max(12);
-export const fillList = z.strictObject({
-  prepared: preparedId,
-  // A task list has eight rows. Copy changes can ask for up to twelve
-  // locations, each a single match ID.
-  rows: z
-    .record(z.string().regex(/^(?:[1-9]|1[0-2])$/), z.record(z.string(), z.unknown()))
-    .refine((rows) => Object.keys(rows).every((row) => Number(row) <= 8) || Object.values(rows).every((row) => pick.safeParse(row).success))
-});
+export const fillList = z
+  .strictObject({
+    prepared: preparedId,
+    keep: z.array(z.number().int().min(1).max(12)).min(1).max(12).optional(),
+    // A task list has eight rows. Copy changes can ask for up to twelve
+    // locations, each a single match ID.
+    rows: z
+      .record(z.string().regex(/^(?:[1-9]|1[0-2])$/), z.record(z.string(), z.unknown()))
+      .refine(
+        (rows) => Object.keys(rows).every((row) => Number(row) <= 8) || Object.values(rows).every((row) => pick.safeParse(row).success)
+      )
+      .optional()
+  })
+  .refine((a) => (a.keep === undefined) !== (a.rows === undefined));
 type Entry = {
   task: string | string[];
   context: Options;
@@ -50,6 +56,7 @@ type Entry = {
   missing?: z.infer<typeof missingRows>;
   choices?: z.infer<typeof rowChoices>;
   reviewedBatch?: boolean;
+  feedback?: { revisions: unknown[]; checked: unknown; affected: unknown };
 };
 const expired = (): Reply => ({
   isError: true,
@@ -81,8 +88,25 @@ export class RunbookMemory {
 
   /** Complete a list without retransmitting the tasks, targets or any
    * previous values. Only the exact unanswered fields can be supplied. */
-  fill({ prepared, rows }: z.infer<typeof fillList>) {
+  fill({ prepared, rows, keep }: z.infer<typeof fillList>) {
     const plan = this.entries.get(prepared)?.plan;
+    if (keep) {
+      // Narrow an open review once. Row numbers refer to the exact checked
+      // changes, never the note list, which includes pending decisions.
+      if (plan?.context.values?.feedback !== 'open' || !plan.preview || plan.guide.status !== 'guide' || typeof plan.task !== 'string')
+        return;
+      const [change] = plan.preview.changes;
+      if (plan.preview.changes.length !== 1 || change.operation !== 'revise_site_text') return;
+      const parsed = textRevisions.safeParse(change.input);
+      if (!parsed.success || !parsed.data.notesVersion) return;
+      const { items, notesVersion } = parsed.data;
+      if (keep.length >= items.length || new Set(keep).size !== keep.length || keep.some((row) => !items[row - 1]?.noteId)) return;
+      const feedback = keep.map((row) => items[row - 1].noteId!);
+      this.forget(prepared);
+      const context = { ...plan.context, values: { ...plan.context.values, feedback, notesVersion } };
+      return { task: plan.task, guide: plan.guide, context, local: plan.local };
+    }
+    if (!rows) return;
     if (plan?.choices && plan.guide.status === 'guide' && typeof plan.task === 'string') {
       if (Object.keys(rows).length !== plan.choices.length) return;
       const parsed = textRevisions.safeParse({ items: plan.context.values?.items });
@@ -171,6 +195,17 @@ export class RunbookMemory {
     }
     const checked = body.preview && !isError ? edit.safeParse(body.preview) : undefined;
     if (checked?.success && checked.data.mode === 'preview' && body.checked) plan.preview = checked.data;
+    // For feedback the first review must show every pin, old and new
+    // phrase and location so the author can choose a subset before drafting.
+    if (
+      plan.preview &&
+      body.feedback &&
+      Array.isArray(body.revisions) &&
+      plan.preview.changes.length === 1 &&
+      plan.preview.changes[0].operation === 'revise_site_text'
+    ) {
+      plan.feedback = { revisions: body.revisions, checked: body.checked, affected: body.affected };
+    }
     if (Buffer.byteLength(JSON.stringify(plan)) > 256 * 1024) return result;
     const id = 'r_' + randomBytes(16).toString('base64url');
     if (this.entries.size >= 8) this.forget(this.entries.keys().next().value!);
@@ -193,6 +228,9 @@ export class RunbookMemory {
       body: {
         ...summary,
         prepared: id,
+        ...(plan.context.values?.feedback === 'open' && plan.feedback && plan.feedback.revisions.length > 1
+          ? { next: body.next + ' To narrow the draft, send only fill with this prepared ID and keep set to the chosen row numbers.' }
+          : {}),
         ...(plan.choices
           ? {
               next: 'Use fill with this prepared ID. For each unresolved row supply only one listed matchId in rows. Ask the author when uncertain.'
@@ -203,7 +241,7 @@ export class RunbookMemory {
           : {}),
         ...(plan.preview
           ? {
-              changes: plan.preview.changes,
+              ...(plan.feedback ? { operation: 'revise_site_text' } : { changes: plan.preview.changes }),
               preview: { ...plan.preview, changes: id }
             }
           : {})
@@ -220,6 +258,24 @@ export class RunbookMemory {
     const current = await read('studio_context', {});
     if (current.isError) return current;
     if (current.body.projectId !== plan.context.projectId || current.body.revision !== plan.context.revision) return expired();
-    return read('studio_edit', plan.preview);
+    const reply = await read('studio_edit', plan.preview);
+    if (!plan.feedback || reply.isError || reply.body.status !== 'proposed') return reply;
+    // Never abbreviate a difference. Agreement includes the actual item,
+    // source note, surrounding text, affected documents and check results.
+    const { revisions, ...body } = reply.body;
+    if (
+      body.saved !== false ||
+      body.truncated ||
+      body.projectId !== plan.preview.projectId ||
+      body.fromRevision !== plan.preview.revision ||
+      !isDeepStrictEqual(body.onlyPages, plan.preview.onlyPages) ||
+      !isDeepStrictEqual({ revisions, checked: body.checked, affected: body.affected }, plan.feedback)
+    ) {
+      return {
+        ...reply,
+        body: { ...reply.body, next: 'The draft differs from the feedback review. Check the draft again before applying.' }
+      };
+    }
+    return { ...reply, body: { ...body, confirmedRows: plan.feedback.revisions.length } };
   }
 }

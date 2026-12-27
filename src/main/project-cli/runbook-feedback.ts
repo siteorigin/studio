@@ -19,7 +19,8 @@ export function isFeedback(steps: unknown) {
 
 const options = z.strictObject({
   feedback: z.union([z.literal('open'), z.array(z.string().regex(NOTE_ID_RE)).min(1).max(12)]),
-  checkLayout: z.boolean().optional()
+  checkLayout: z.boolean().optional(),
+  notesVersion: notesVersionSchema.optional()
 });
 
 const page = z.object({
@@ -33,9 +34,9 @@ const page = z.object({
 const reasons = z.array(z.object({ row: z.number().int().min(1), reason: z.string().min(1) })).min(1);
 
 const unavailable = (message: string): Reply => ({ body: { status: 'unavailable', message, saved: false } });
-async function openNotes(read: Read, revision: number, pageId?: string) {
+async function openNotes(read: Read, revision: number, pageId?: string, expected?: string) {
   const notes: LiveNote[] = [];
-  let notesVersion: string | undefined;
+  let notesVersion = expected;
   do {
     const result = await read('studio_read', {
       operation: 'list_notes',
@@ -117,7 +118,7 @@ export async function prepareFeedback(
   if (!parsed.success || opts.reviewShared || opts.targets || (parsed.data.checkLayout && opts.render))
     return unavailable('Choose open feedback or up to 12 open note IDs. Use checkLayout or a render list.');
   const { feedback, checkLayout } = parsed.data;
-  const all = await openNotes(read, revision, pageId);
+  const all = await openNotes(read, revision, pageId, parsed.data.notesVersion);
   if (!all) return unavailable('Cannot verify the current notes. Read studio_context and list_notes again.');
   const { notes, notesVersion } = all;
   const selected = feedback === 'open' ? notes : notes.filter((n) => feedback.includes(n.id));
@@ -202,10 +203,6 @@ export async function prepareFeedback(
   // A clean technical check is never permission to accept a guest's words.
   result.body.status = 'review';
   result.body.feedback = summary(ready);
-  if (clean && opts.reuse) {
-    result.body.resolved = ready.length;
-    delete result.body.revisions;
-  }
   const next = 'Check every suggestion and pending note. Send preview to studio_edit for review. No note was resolved.';
   result.body.next = clean ? next : result.body.next + ' ' + next;
   return result;
