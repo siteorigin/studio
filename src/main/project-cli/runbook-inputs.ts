@@ -56,6 +56,7 @@ export const guide = z.strictObject({
   steps: z.array(step).min(1).max(8),
   verify: short
 });
+const values = z.record(name, z.unknown()).optional();
 export const prepare = z.strictObject({
   projectId: key,
   revision: z.number().int().nonnegative(),
@@ -69,16 +70,19 @@ export const prepare = z.strictObject({
       'True to keep a direct plan in memory for five minutes. Pass its prepared ID here with just the corrected values, or send preview to studio_edit.'
     ),
   page: key.optional().describe('Page ID or route. Limits suggested edits to this page by default.'),
+  targets: z
+    .array(z.strictObject({ page: key, values }))
+    .min(2)
+    .max(8)
+    .optional()
+    .describe('For a change list, supply one page and local values per task, in order. Omit top-level page and values.'),
   reviewShared: z
     .literal(true)
     .optional()
-    .describe('With page, also consider effects on other pages. Review their scope before proceeding.'),
-  values: z
-    .record(name, z.unknown())
-    .optional()
-    .describe(
-      'Local values keyed without $. Use node for a section ID, item for a list item ID or exact label. For exact quotes, instruction asks the device for a specific fact. Use contains with onlyMatch true for unique literal matches without a model.'
-    )
+    .describe('With page or targets, also consider effects on other pages. Review their scope before proceeding.'),
+  values: values.describe(
+    'Local values keyed without $. Use node for a section ID, item for a list item ID or exact label. For exact quotes, instruction asks the device for a specific fact. Use contains with onlyMatch true for unique literal matches without a model.'
+  )
 });
 
 const project = z.object({
@@ -133,6 +137,8 @@ export type Read = (
 type Prepare = z.infer<typeof prepare>;
 type Guide = z.infer<typeof guide>;
 
+export const slotName = (value: unknown) => (typeof value === 'string' && /^\$[a-zA-Z]\w*$/.test(value) ? value.slice(1) : undefined);
+
 const unavailable = (message: string): Reply => ({ body: { status: 'unavailable', message } });
 const stale = () => unavailable('The project or revision changed. Read studio_context again.');
 
@@ -177,12 +183,25 @@ const evidence = z.object({
   affected: z.looseObject({ pageIds: z.array(key), createdPages: z.array(z.unknown()).optional() })
 });
 
-export async function prepareGuide(
+type DirectPlan = {
+  preview: {
+    projectId: string;
+    revision: number;
+    mode: 'preview';
+    onlyPages?: string[];
+    changes: Array<{ operation: string; input: Record<string, unknown> }>;
+  };
+  details: Record<string, unknown>;
+  review: boolean;
+  pages?: string[];
+};
+
+export async function bindGuide(
   opts: Prepare,
   allowLocal: boolean,
   lookup: (local: boolean) => Promise<Guide | undefined>,
   read: Read
-): Promise<Reply> {
+): Promise<Reply | DirectPlan> {
   const { projectId, revision, values = {} } = opts;
   const start = await read('studio_context', {});
   if (start.isError) return start;
@@ -340,8 +359,8 @@ export async function prepareGuide(
   const fields = new Set<string>();
   // Substitute complete values once. A literal "$price" in user copy is data.
   const bound = JSON.parse(JSON.stringify(steps), (_k, value: unknown) => {
-    if (typeof value !== 'string' || !/^\$[a-zA-Z]\w*$/.test(value)) return value;
-    const slot = value.slice(1);
+    const slot = slotName(value);
+    if (!slot) return value;
     if (bindings.get(slot) === undefined) {
       fields.add(slot);
       return value;
@@ -444,7 +463,13 @@ export async function prepareGuide(
   }
   if (!can.edit) return unavailable('Editing is disabled for this project.');
   if (!local && !exact && changes.some((s) => s.operation === 'draft_site_copy')) return unavailable('Continue without local drafting.');
-  const preview = { projectId, revision, mode: 'preview', ...(pageId && !opts.reviewShared ? { onlyPages: [pageId] } : {}), changes };
+  const preview = {
+    projectId,
+    revision,
+    mode: 'preview' as const,
+    ...(pageId && !opts.reviewShared ? { onlyPages: [pageId] } : {}),
+    changes
+  };
   if (!changes.every((s) => automatic.has(s.operation))) {
     if (changes.length !== 1 || changes[0].operation !== 'draft_site_copy')
       return unavailable('Use studio_describe to plan this operation locally.');
@@ -470,17 +495,34 @@ export async function prepareGuide(
       }
     };
   }
-  const result = await read('studio_edit', { ...preview, mode: 'check', ...(opts.render ? { render: opts.render } : {}) });
+  return {
+    preview,
+    details: { goal, verify, ...(summary ? { batch: summary } : {}) },
+    review: !!(summary?.omitted?.length || summary?.shortenedItems?.length || summary?.nextOffset !== undefined),
+    ...(pageId ? { pages: [pageId] } : {})
+  };
+}
+
+export async function prepareGuide(opts: Prepare, allowLocal: boolean, lookup: (local: boolean) => Promise<Guide | undefined>, read: Read) {
+  const plan = await bindGuide(opts, allowLocal, lookup, read);
+  return 'body' in plan ? plan : checkPlan(plan, opts.render, read);
+}
+
+/** Check a complete bound plan just once, including the interaction of its changes. */
+export async function checkPlan(plan: DirectPlan, render: Prepare['render'], read: Read): Promise<Reply> {
+  const { preview, pages } = plan;
+  const { projectId, revision } = preview;
+  const result = await read('studio_edit', { ...preview, mode: 'check', ...(render ? { render } : {}) });
   if (result.isError || result.body.status === 'unchanged' || result.body.status === 'running') return result;
   const parsed = evidence.safeParse(result.body);
   if (!parsed.success || parsed.data.projectId !== projectId || parsed.data.revision !== revision)
     return unavailable('Could not verify the edit. Read studio_context again.');
   const { checked, affected, rendered } = parsed.data;
   if (
-    opts.render &&
+    render &&
     !isDeepStrictEqual(
       rendered?.pages.map((p) => p.page),
-      [...new Set(opts.render)]
+      [...new Set(render)]
     )
   )
     return unavailable('Could not verify the requested pages. Check them with check_responsive on a preview.');
@@ -489,19 +531,15 @@ export async function prepareGuide(
       status:
         checked.newProblems.length ||
         (rendered && (!rendered.complete || rendered.review)) ||
-        summary?.omitted?.length ||
-        summary?.shortenedItems?.length ||
-        summary?.nextOffset !== undefined ||
-        (pageId && (affected.createdPages?.length || affected.pageIds.some((id) => id !== pageId)))
+        plan.review ||
+        (pages && (affected.createdPages?.length || affected.pageIds.some((id) => !pages.includes(id))))
           ? 'review'
           : 'ready',
-      goal,
-      verify,
+      ...plan.details,
       preview,
       checked,
       affected,
       ...(rendered ? { rendered } : {}),
-      ...(summary ? { batch: summary } : {}),
       saved: false,
       next: rendered?.review
         ? 'Check the render findings or missing measurements. Use check_responsive on a preview for full details.'

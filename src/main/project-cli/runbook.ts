@@ -4,6 +4,7 @@
  */
 import { z } from 'zod';
 import { guide, prepare, prepareGuide, type Read } from './runbook-inputs';
+import { changeList, prepareList } from './runbook-list';
 import { RunbookMemory } from './runbook-memory';
 import { jsonSchema } from '../agent-gateway/catalogue';
 import type { Reply } from '../agent-gateway/gateway';
@@ -35,11 +36,11 @@ const request = z.strictObject({
       z
         .array(short)
         .min(2)
-        .max(4)
+        .max(8)
         .refine((tasks) => tasks.join('').length <= 500)
     ])
     .describe(
-      'One generic task, or 2 to 4 edits on the same target. Up to 500 characters total. Keep site text, private details and secrets out.'
+      'One generic task, 2 to 4 edits on one target, or 2 to 8 page edits with prepare.targets. Up to 500 characters total. Keep site text, private details and secrets out.'
     ),
   search: z.boolean().optional().describe('List up to four related goals for a single task. Omit local and prepare.'),
   prepare: prepare.optional().describe('Bind values locally. Returns inspection steps or a preview request for studio_edit. Never saves.'),
@@ -74,13 +75,26 @@ export function runbookService(env: NodeJS.ProcessEnv) {
     const parsed = request.safeParse(args);
     if (!parsed.success)
       return {
-        body: { status: 'invalid', message: 'Supply one to four tasks within 500 characters and check any prepare and local arguments.' },
+        body: { status: 'invalid', message: 'Supply tasks within 500 characters and check any prepare and local arguments.' },
         isError: true
       };
     const unavailable = { body: { status: 'unavailable', next: 'Continue with studio_find and studio_describe.' } };
     const { task, local = false, prepare: requested, search } = parsed.data;
     if (search && (Array.isArray(task) || local || requested))
       return { body: { status: 'invalid', message: 'Search with one task, without local or prepare.' }, isError: true };
+    const targets = requested?.targets;
+    if (
+      targets
+        ? !Array.isArray(task) || targets.length !== task.length || requested.page || requested.values
+        : Array.isArray(task) && task.length > 4
+    )
+      return {
+        body: {
+          status: 'invalid',
+          message: 'For a change list, supply one prepare.targets entry per task and put the page and values there.'
+        },
+        isError: true
+      };
     const resumed = requested && typeof requested.reuse === 'string' ? memory.resume(requested.reuse, task, requested, local) : undefined;
     if (typeof requested?.reuse === 'string' && !resumed)
       return { body: { status: 'unavailable', message: 'The plan expired or its scope changed. Prepare again with the original values.' } };
@@ -99,7 +113,7 @@ export function runbookService(env: NodeJS.ProcessEnv) {
         const response = await fetch(url, {
           method: 'POST',
           headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ task, local: ready, ...(search ? { search: true } : {}) }),
+          body: JSON.stringify({ task, local: ready, ...(search ? { search: true } : {}), ...(targets ? { list: true } : {}) }),
           redirect: 'error',
           signal: controller.signal
         });
@@ -122,7 +136,7 @@ export function runbookService(env: NodeJS.ProcessEnv) {
           bytes.set(value, size);
           size += value.byteLength;
         }
-        const schema = search ? choices : guide;
+        const schema = search ? choices : targets ? changeList : guide;
         const body = schema.safeParse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, size))));
         if (!body.success || JSON.stringify(body.data).includes(token)) return;
         return body.data;
@@ -143,6 +157,15 @@ export function runbookService(env: NodeJS.ProcessEnv) {
           next: 'If a goal covers the whole request, use its exact text as task without search. Otherwise use studio_find.'
         }
       };
+    }
+    if (context?.targets && Array.isArray(task)) {
+      const found = await fetchGuide(false);
+      if (found?.status !== 'list' || found.items.length !== task.length || found.items.some((entry, i) => entry.task !== task[i]))
+        return unavailable;
+      const result = await prepareList(context, found, read);
+      if (local && !result.isError && result.body.status !== 'unavailable')
+        result.body.helper = { mode: 'direct', reason: 'This list needs no local model.' };
+      return context.reuse && !call.cancelled ? memory.retain({ task, guide: found, context, local }, result) : result;
     }
     const lookup = async (ready: boolean) => {
       const found = await fetchGuide(ready);

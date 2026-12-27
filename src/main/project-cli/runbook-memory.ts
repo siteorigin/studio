@@ -9,6 +9,7 @@ import { z } from 'zod';
 import type { Reply } from '../agent-gateway/gateway';
 import { SURFACE } from '../agent-gateway/surface';
 import type { guide, prepare, Read } from './runbook-inputs';
+import type { changeList } from './runbook-list';
 
 const edit = SURFACE.studio_edit.schema;
 export const guidedEdit = edit.extend({
@@ -19,7 +20,7 @@ type Guide = z.infer<typeof guide>;
 type Entry = {
   task: string | string[];
   context: Options;
-  guide: Guide;
+  guide: Guide | z.infer<typeof changeList>;
   local: boolean;
   preview?: z.infer<typeof edit>;
 };
@@ -31,6 +32,16 @@ const expired = (): Reply => ({
     message: 'The prepared edit expired or the request changed. Read studio_context and prepare again.'
   }
 });
+
+// Corrections can fill in a missing selector, but must not transfer the
+// rest of the client's values to a different section or list item.
+function changedTarget(guide: Guide, saved: Options['values'], next: Options['values']) {
+  if (!guide.focus || !saved || !next) return false;
+  const keys = ['node'];
+  if (guide.focus.item) keys.push('item');
+  if (guide.focus.equals) keys.push(guide.focus.equals.value);
+  return keys.some((key) => Object.hasOwn(saved, key) && Object.hasOwn(next, key) && !isDeepStrictEqual(saved[key], next[key]));
+}
 
 export class RunbookMemory {
   private readonly entries = new Map<string, { plan: Entry; timer: NodeJS.Timeout }>();
@@ -44,9 +55,19 @@ export class RunbookMemory {
   resume(id: string, task: Entry['task'], context: Options, local: boolean) {
     const entry = this.entries.get(id)?.plan;
     if (!entry || !isDeepStrictEqual(task, entry.task) || local !== entry.local) return;
-    const { projectId, revision, page, reviewShared } = entry.context;
+    const { projectId, revision, page, reviewShared, targets } = entry.context;
     if (context.projectId !== projectId || context.revision !== revision || context.page !== page || context.reviewShared !== reviewShared)
       return;
+    const { guide } = entry;
+    if (guide.status === 'list') {
+      const next = context.targets;
+      if (!targets || !next || targets.length !== next.length || targets.length !== guide.items.length) return;
+      if (targets.some((t, i) => t.page !== next[i].page || changedTarget(guide.items[i].guide, t.values, next[i].values))) return;
+      this.forget(id);
+      const merged = targets.map(({ page, values }, i) => ({ page, values: { ...values, ...next[i].values } }));
+      return { guide: entry.guide, context: { ...context, targets: merged } };
+    }
+    if (context.targets || targets || changedTarget(guide, entry.context.values, context.values)) return;
     this.forget(id);
     return { guide: entry.guide, context: { ...context, values: { ...entry.context.values, ...context.values } } };
   }
@@ -57,11 +78,12 @@ export class RunbookMemory {
     // lookup. Never turn an opaque reference into a model invocation.
     if (
       !plan.context.reuse ||
-      plan.guide.steps.some(
-        (s) =>
-          s.input.target === '$selection' ||
-          (s.tool !== 'studio_look' && (s.operation === 'draft_site_copy' || s.operation === 'ask_local_assistant'))
-      )
+      (plan.guide.status === 'guide' &&
+        plan.guide.steps.some(
+          (s) =>
+            s.input.target === '$selection' ||
+            (s.tool !== 'studio_look' && (s.operation === 'draft_site_copy' || s.operation === 'ask_local_assistant'))
+        ))
     )
       return result;
     if (!isError && body.status !== 'needs_input' && !body.preview) return result;

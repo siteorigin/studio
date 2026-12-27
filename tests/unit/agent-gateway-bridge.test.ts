@@ -1037,6 +1037,350 @@ describe('preparing guidance on the open project', () => {
     expect(r.session.state).toBe(before);
   });
 
+  const heading = {
+    ...guide,
+    steps: [{ tool: 'studio_edit', operation: 'set_content', input: { target: '$target', props: { heading: '$text' } } }]
+  };
+  const rename = {
+    status: 'guide',
+    goal: 'Rename one page',
+    verify: 'Check the label.',
+    steps: [{ tool: 'studio_edit', operation: 'page.update', input: { pageId: '$page', title: '$title' } }]
+  };
+  const metadata = {
+    status: 'guide',
+    goal: 'Set the search title',
+    verify: 'Check the search title.',
+    steps: [{ tool: 'studio_edit', operation: 'update_page_seo', input: { pageId: '$page', seoTitle: '$title' } }]
+  };
+  const rows = (...guides: { goal: string; steps: unknown[] }[]) => ({
+    status: 'list',
+    items: guides.map((g) => ({ task: g.goal, guide: g }))
+  });
+
+  it('checks a client change list on two pages and reviews it in a single undoable proposal', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const before = structuredClone(r.session.state);
+    const home = before.pages[before.site.homePageId];
+    const other = Object.values(before.pages).find((p) => p.id !== home.id)!;
+    const tasks = [heading.goal, metadata.goal, metadata.goal];
+    const { projectId, revision } = context;
+    const targets = [
+      { page: '/', values: { text: 'Field recordings' } },
+      { page: other.route, values: { title: 'Listening rooms' } },
+      { page: home.id, values: { title: '$page' } }
+    ];
+    fetch.mockResolvedValueOnce(Response.json(rows(heading, metadata, metadata)));
+    const count = { checked: 4, failed: 0, unverified: 0 };
+    const checks = { contrast: count, overlaps: count, clippedText: count, tapTargets: count };
+    r.studio.inspectPage = async () => ({ checks, issues: [] });
+    const prepared = await a.call('studio_runbook', {
+      task: tasks,
+      local: true,
+      prepare: { projectId, revision, targets, reuse: true, render: ['/', other.route] }
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ task: tasks, local: false, list: true });
+    expect(prepared.body, JSON.stringify(prepared.body)).toMatchObject({
+      status: 'ready',
+      saved: false,
+      goals: tasks,
+      helper: { mode: 'direct' },
+      checked: { structure: 'passed', newProblems: [] },
+      rendered: { complete: true, review: false },
+      preview: { mode: 'preview', projectId, revision, onlyPages: [home.id, other.id], changes: prepared.body.prepared },
+      changes: [
+        { operation: 'set_content', input: { target: { pageId: home.id }, props: { heading: 'Field recordings' } } },
+        { operation: 'update_page_seo', input: { pageId: other.id, seoTitle: 'Listening rooms' } },
+        { operation: 'update_page_seo', input: { pageId: home.id, seoTitle: '$page' } }
+      ]
+    });
+    expect(r.session.state).toEqual(before);
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    const input = prepared.body.preview as Record<string, unknown>;
+    for (const fields of [{ onlyPages: [home.id] }, { onlyPages: undefined }, { mode: 'apply' }, { revision: 99 }])
+      expect((await a.call('studio_edit', { ...input, ...fields })).isError).toBe(true);
+    const preview = await a.call('studio_edit', input);
+    expect(preview.body).toMatchObject({ status: 'proposed', saved: false });
+    expect((await a.call('studio_edit', input)).isError).toBe(true);
+    expect(r.session.state).toEqual(before);
+    const { proposal, proposalVersion } = preview.body;
+    expect((await a.call('studio_finish', { proposal, proposalVersion, action: 'apply' })).body.status).toBe('applied');
+    expect(r.session.state.pages[other.id].seo.title).toBe('Listening rooms');
+    expect(r.session.state.pages[home.id].seo.title).toBe('$page');
+    expect(r.session.state.pages[home.id].title).toBe(home.title);
+    const page = await a.call('studio_read', { operation: 'read_page', input: { pageId: '/' } });
+    expect(page.body.sections).toContainEqual(expect.objectContaining({ props: expect.objectContaining({ heading: 'Field recordings' }) }));
+    expect((await r.session.undo()).ok).toBe(true);
+    expect(r.session.state).toEqual(before);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds a client change list that reaches other pages for explicit review', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const before = structuredClone(r.session.state);
+    const home = before.pages[before.site.homePageId];
+    const other = Object.values(before.pages).find((p) => p.id !== home.id)!;
+    const tasks = [heading.goal, rename.goal, rename.goal];
+    const { projectId, revision } = context;
+    const targets = [
+      { page: '/', values: { text: 'Field recordings' } },
+      { page: other.route, values: { title: 'Listening rooms' } },
+      { page: home.id, values: { title: '$page' } }
+    ];
+    fetch.mockImplementation(async () => Response.json(rows(heading, rename, rename)));
+    const limited = await a.call('studio_runbook', { task: tasks, prepare: { projectId, revision, targets } });
+    expect(limited).toMatchObject({ isError: true, body: { changed: false, message: expect.stringContaining('onlyPages') } });
+    expect(limited.body).not.toHaveProperty('preview');
+    const wider = await a.call('studio_runbook', { task: tasks, prepare: { projectId, revision, targets, reviewShared: true } });
+    expect(wider.body).toMatchObject({ status: 'review', saved: false, affected: { pages: 'All 3 pages' } });
+    expect(wider.body.preview).not.toHaveProperty('onlyPages');
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    const preview = await a.call('studio_edit', wider.body.preview as Record<string, unknown>);
+    expect(r.session.state).toEqual(before);
+    const { proposal, proposalVersion } = preview.body;
+    expect((await a.call('studio_finish', { proposal, proposalVersion, action: 'apply' })).body.status).toBe('applied');
+    expect(r.session.state.pages[other.id].title).toBe('Listening rooms');
+    expect(r.session.state.pages[home.id].title).toBe('$page');
+    expect((await r.session.undo()).ok).toBe(true);
+    expect(r.session.state).toEqual(before);
+  });
+
+  it('corrects a client change list locally without carrying values to a different page or task', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const { projectId, revision } = context;
+    const tasks = [heading.goal, metadata.goal];
+    fetch.mockResolvedValueOnce(Response.json(rows(heading, metadata)));
+    const targets = [{ page: '/', values: { text: 'March classes' } }, { page: '/' }];
+    const first = await a.call('studio_runbook', { task: tasks, prepare: { projectId, revision, reuse: true, targets } });
+    expect(first.body).toMatchObject({ status: 'needs_input', row: 2, fields: ['title'], prepared: expect.any(String) });
+    const reuse = first.body.prepared;
+    const request = { projectId, revision, reuse, targets: [{ page: '/' }, { page: '/', values: { title: 'Studio' } }] };
+    const other = Object.values(r.session.state.pages).find((p) => p.route !== '/')!;
+    for (const args of [
+      { task: [...tasks].reverse(), prepare: request },
+      { task: tasks, prepare: { ...request, reviewShared: true } },
+      { task: tasks, prepare: { ...request, targets: [{ page: other.route }, request.targets[1]] } },
+      { task: tasks, prepare: { projectId, revision, reuse, page: '/' } }
+    ])
+      expect((await a.call('studio_runbook', args)).body.status).toBe('unavailable');
+    const plan = await a.call('studio_runbook', { task: tasks, prepare: request });
+    expect(plan.body, JSON.stringify(plan.body)).toMatchObject({
+      status: 'ready',
+      changes: [{ input: { props: { heading: 'March classes' } } }, { input: { seoTitle: 'Studio' } }]
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+  });
+
+  it('declines conflicting writes, mismatched rows and out-of-scope suggestions in a client change list', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const { projectId, revision } = context;
+    const home = r.session.state.site.homePageId;
+    const targets = [
+      { page: '/', values: { text: 'First' } },
+      { page: home, values: { title: 'Two' } }
+    ];
+    const options = { projectId, revision, targets };
+    const tasks = [heading.goal, rename.goal];
+    for (const args of [
+      { task: tasks[0], prepare: options },
+      { task: tasks, prepare: { ...options, targets: targets.slice(1) } },
+      { task: tasks, prepare: { ...options, page: '/' } },
+      { task: tasks, prepare: { ...options, reviewShared: 'yes' } },
+      { task: tasks, prepare: { ...options, values: {} } },
+      { task: tasks, search: true, prepare: options }
+    ])
+      expect((await a.call('studio_runbook', args)).body.status).toBe('invalid');
+    expect(fetch).not.toHaveBeenCalled();
+    const bad = (operation: string, input: object) => rows(heading, { ...rename, steps: [{ tool: 'studio_edit', operation, input }] });
+    for (const response of [
+      rows(rename, heading),
+      rows(heading),
+      rows(heading, rename, rename),
+      heading,
+      bad('page.update', { pageId: home, title: '$title' }),
+      bad('page.update', { pageId: '$page', slug: 'a-different-page' }),
+      bad('update_site_brand', { siteName: '$title' }),
+      bad('draft_site_copy', { instruction: 'Draft it.' }),
+      bad('page.create', { title: '$title' })
+    ]) {
+      fetch.mockResolvedValueOnce(Response.json(response));
+      const result = await a.call('studio_runbook', { task: tasks, prepare: options });
+      expect(result.body.status).toBe('unavailable');
+      expect(result.body).not.toHaveProperty('preview');
+    }
+    for (const g of [heading, rename]) {
+      fetch.mockResolvedValueOnce(Response.json(rows(g, g)));
+      const field = g === heading ? 'text' : 'title';
+      const result = await a.call('studio_runbook', {
+        task: [g.goal, g.goal],
+        prepare: { projectId, revision, targets: targets.map(({ page }, i) => ({ page, values: { [field]: 'Heading ' + i } })) }
+      });
+      expect(result.body).toMatchObject({ status: 'unavailable', message: expect.stringMatching(/same field/) });
+    }
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.session.revision).toBe(revision);
+  });
+
+  it('declines a client change list if a suggestion drops a constraint or an approved value', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const before = r.session.state;
+    const { projectId, revision } = context;
+    const tasks = [heading.goal, metadata.goal];
+    const first = { page: '/', values: { text: 'Weekend classes' } };
+    for (const extra of ['item', 'node', 'selection', 'page', 'summary']) {
+      const values = { title: 'Class dates', [extra]: 'Private detail' };
+      const irrelevant = {
+        ...metadata,
+        steps: [{ tool: 'studio_read', operation: 'read_page', input: { pageId: '$page', hint: '$summary' } }, ...metadata.steps]
+      };
+      fetch.mockResolvedValueOnce(Response.json(rows(heading, extra === 'summary' ? irrelevant : metadata)));
+      const result = await a.call('studio_runbook', {
+        task: tasks,
+        prepare: { projectId, revision, targets: [first, { page: '/', values }] }
+      });
+      expect(result.body).toMatchObject({ status: 'unavailable', row: 2, message: expect.stringMatching(/fields/) });
+      expect(result.body).not.toHaveProperty('preview');
+      expect(JSON.stringify(result.body)).not.toContain('Private detail');
+    }
+    expect(r.session.state).toBe(before);
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+  });
+
+  it('compares resolved fields across operations and breakpoints in a client change list', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const { projectId, revision } = context;
+    const before = r.session.state;
+    const home = before.pages[before.site.homePageId];
+    const hero = home.nodes[home.rootIds[0]];
+    if (hero.kind !== 'instance') throw new Error('No hero');
+    const current = hero.props.heading;
+    const exact = {
+      ...guide,
+      goal: 'Change matching heading',
+      focus: { ...guide.focus, equals: { field: 'heading', value: 'current' } },
+      steps: [{ tool: 'studio_edit', operation: 'set_text', input: { target: '$heading', field: 'heading', text: '$text' } }]
+    };
+    const style = (scope: string) => ({
+      ...guide,
+      goal: 'Align heading at ' + scope,
+      steps: [
+        {
+          tool: 'studio_edit',
+          operation: 'style_element',
+          input: {
+            target: { pageId: '$page', nodeId: '$node', partId: 'heading' },
+            scope,
+            styles: [{ property: 'textAlign', value: '$align' }]
+          }
+        }
+      ]
+    });
+    const ask = async (pair: Parameters<typeof rows>, aValues: object, bValues: object) => {
+      fetch.mockResolvedValueOnce(Response.json(rows(...pair)));
+      const targets = [
+        { page: '/', values: aValues },
+        { page: home.id, values: bValues }
+      ];
+      return (await a.call('studio_runbook', { task: pair.map((g) => g.goal), prepare: { projectId, revision, targets } })).body;
+    };
+    const conflict = { status: 'unavailable', message: expect.stringContaining('same field') };
+    expect(await ask([heading, exact], { text: 'First' }, { current, node: hero.id, text: 'Second' })).toMatchObject(conflict);
+    const start = { align: 'start' };
+    const center = { align: 'center', node: hero.id };
+    expect(await ask([style('phone'), style('phone')], start, center)).toMatchObject(conflict);
+    const separated = await ask([style('base'), style('phone')], start, center);
+    expect(separated, JSON.stringify(separated)).toMatchObject({
+      status: 'ready',
+      preview: { changes: [{ input: { scope: 'base' } }, { input: { scope: 'phone' } }] }
+    });
+    expect(r.session.state).toBe(before);
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+  });
+
+  it('rejects the same item twice and keeps corrections on the original item in a client change list', async () => {
+    const { r, a, fetch } = await prepare();
+    const items = [
+      { question: 'When?', answer: 'Tuesday' },
+      { question: 'Where?', answer: 'Studio' }
+    ];
+    const built = await r.call('studio_edit', {
+      changes: [
+        {
+          operation: 'upsert_page_with_sections',
+          input: { slug: 'questions', title: 'Questions', sections: [{ componentId: 'faq.list', props: { heading: 'Questions', items } }] }
+        }
+      ]
+    });
+    expect(built.body.status).toBe('applied');
+    const before = r.session.state;
+    const { projectId, revision } = (await a.call('studio_context')).body;
+    const page = Object.values(before.pages).find((p) => p.route === '/questions/')!;
+    const node = page.nodes[page.rootIds[0]];
+    if (node.kind !== 'instance') throw new Error('Expected an FAQ');
+    const saved = node.props.items as { id: string; question: string }[];
+    const answer = {
+      ...guide,
+      goal: 'Replace one answer',
+      focus: { componentId: 'faq.list', item: { list: 'items', field: 'question' } },
+      steps: [
+        {
+          tool: 'studio_edit',
+          operation: 'edit_list',
+          input: {
+            target: { pageId: '$page', nodeId: '$node', itemId: '$item' },
+            prop: 'items',
+            action: 'update',
+            fields: { answer: '$text' }
+          }
+        }
+      ]
+    };
+    const request = async (first: object, second: object, reuse: unknown = true) =>
+      (
+        await a.call('studio_runbook', {
+          task: [answer.goal, answer.goal],
+          prepare: {
+            projectId,
+            revision,
+            reuse,
+            targets: [
+              { page: page.route, values: first },
+              { page: page.id, values: second }
+            ]
+          }
+        })
+      ).body;
+    const first = { node: node.id, item: saved[0].question, text: 'Thursday' };
+    fetch.mockResolvedValueOnce(Response.json(rows(answer, answer)));
+    expect(await request(first, { item: saved[0].id, text: 'Saturday' })).toMatchObject({
+      status: 'unavailable',
+      message: expect.stringContaining('same field')
+    });
+    fetch.mockResolvedValueOnce(Response.json(rows(answer, answer)));
+    const second = { item: saved[1].id };
+    const initial = await request(first, second);
+    expect(initial).toMatchObject({ status: 'needs_input', row: 2, fields: ['text'], prepared: expect.any(String) });
+    for (const wrong of [{ node: 'different' }, { item: saved[1].id }]) {
+      expect(await request(wrong, { text: 'Workshop' }, initial.prepared)).toMatchObject({
+        status: 'unavailable',
+        message: expect.stringContaining('scope changed')
+      });
+    }
+    const corrected = await request({}, { text: 'Workshop' }, initial.prepared);
+    expect(corrected).toMatchObject({
+      status: 'ready',
+      changes: [
+        { input: { target: { itemId: saved[0].id }, fields: { answer: 'Thursday' } } },
+        { input: { target: { itemId: saved[1].id }, fields: { answer: 'Workshop' } } }
+      ]
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(r.session.state).toBe(before);
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+  });
+
   it('prepares once, corrects a field locally and accepts only the exact single-use preview', async () => {
     const { r, a, fetch, context } = await prepare();
     const before = r.session.state;
