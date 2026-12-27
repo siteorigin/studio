@@ -293,10 +293,12 @@ function componentFrame(deps: ComponentBatchDeps, maxWidth: number): ComponentFr
     // A reload interrupts an inspection. Ask the replacement document at the same width, with a fresh request
     // so a late answer cannot count, and only the time left of this step.
     const deadline = Date.now() + PREVIEW_MEASURE_MS;
-    let measured: BridgeMessage | null = null;
+    type Report = { preview?: PreviewState; error?: unknown; schemeMismatch?: boolean };
+    let report: Report | undefined;
+    let retriedPalette = false;
     while (Date.now() < deadline) {
       const requestId = newSessionId();
-      measured = await next(
+      const measured = await next(
         (m) => m.type === 'ready' || (m.type === 'inspectResult' && m.payload.requestId === requestId),
         deadline - Date.now(),
         () =>
@@ -311,12 +313,18 @@ function componentFrame(deps: ComponentBatchDeps, maxWidth: number): ComponentFr
       );
       if (disposed || surface !== target) return closed();
       if (mountError) return fail(mountError);
-      if (measured?.type !== 'ready') break;
+      if (measured?.type === 'ready') continue;
+      if (measured?.type !== 'inspectResult') break;
+      // A cold frame can report before its color scheme takes effect. As
+      // for page checks, discard that reading entirely and ask once more.
+      // Give the second reading its own request ID and only the time left.
+      report = withMeasuredScheme((measured.payload as { report?: unknown }).report, scheme) as Report | undefined;
+      if (!report) return fail('The component could not be shown.');
+      if (!scheme || report.schemeMismatch !== true || retriedPalette) break;
+      retriedPalette = true;
+      report = undefined;
     }
-    if (measured?.type !== 'inspectResult') return fail('Timed out measuring the component preview.');
-    // Said in the palette it was measured in, and never in one it was not.
-    const report = withMeasuredScheme((measured.payload as { report?: unknown }).report, scheme) as
-      { preview?: PreviewState; error?: unknown } | undefined;
+    if (!report) return fail('Timed out measuring the component preview.');
     if (typeof report?.error === 'string') return fail(report.error);
     // The pictures the preview held when it was measured (scripts/perf), kept out of the result.
     if (deps.timing && report && typeof report === 'object') {

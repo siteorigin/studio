@@ -311,6 +311,74 @@ describe('a batch of component previews in hidden windows', () => {
     expect(results.map((r) => (r.report as { scheme?: string }).scheme)).toEqual(['dark', 'dark']);
   });
 
+  it('discards a cold measurement from the other palette and asks once again at the same width', async () => {
+    vi.useFakeTimers();
+    const w = world({ quiet: (win) => win.posted.some((p) => p.type === 'inspect') });
+    const done = run([both(spec())[0]], w.deps, { scheme: 'dark', readability: true });
+    await vi.advanceTimersByTimeAsync(30);
+    const win = w.windows[0];
+    const first = win.posted.at(-1)!.payload.requestId;
+    const reply = (requestId: unknown, colorScheme: string, text: string) =>
+      win.say('inspectResult', { requestId, report: { colorScheme, viewportWidth: 390, preview: { mounted: true, text } } });
+    reply(first, 'light', 'unconfirmed');
+    await vi.advanceTimersByTimeAsync(1);
+    const checks = win.posted.filter((p) => p.type === 'inspect');
+    expect(checks).toHaveLength(2);
+    const retry = checks[1].payload.requestId;
+    expect(retry).not.toBe(first);
+    expect(checks[1].payload).toEqual({ ...checks[0].payload, requestId: retry });
+    reply(first, 'dark', 'too late');
+    reply(retry, 'dark', 'the dark version');
+    expect(await done).toMatchObject([{ state: 'ready', text: 'the dark version', report: { scheme: 'dark' } }]);
+    expect(w.prepared).toHaveLength(1);
+    expect(win.loads).toHaveLength(1);
+    expect(w.released).toEqual(['k1']);
+    expect(w.open()).toBe(0);
+  });
+
+  it.each(['wrong palette', 'timeout', 'stop'])(
+    'stays within the original deadline and discards both results after a palette mismatch and %s',
+    async (outcome) => {
+      vi.useFakeTimers();
+      const w = world({ quiet: (win) => win.posted.some((p) => p.type === 'inspect') });
+      const stop = new AbortController();
+      const done = run([both(spec())[0]], w.deps, { scheme: 'light' }, stop.signal);
+      await vi.advanceTimersByTimeAsync(PREVIEW_MEASURE_MS - 100);
+      const win = w.windows[0];
+      const wrong = () =>
+        win.say('inspectResult', {
+          requestId: win.posted.at(-1)!.payload.requestId,
+          report: { colorScheme: 'dark', preview: { mounted: true, text: 'never return this' } }
+        });
+      wrong();
+      await vi.advanceTimersByTimeAsync(5);
+      expect(win.posted.filter((p) => p.type === 'inspect')).toHaveLength(2);
+      if (outcome === 'wrong palette') wrong();
+      if (outcome === 'stop') stop.abort();
+      await vi.advanceTimersByTimeAsync(105);
+      expect(w.open()).toBe(0);
+      expect(win.posted.filter((p) => p.type === 'inspect')).toHaveLength(2);
+      const [result] = await done;
+      expect(result.state).toBe('error');
+      expect(result.report).toBeUndefined();
+      expect(result.text).toBeUndefined();
+      expect(result.error).toMatch(outcome === 'wrong palette' ? /light colors/ : outcome === 'stop' ? /closed/ : /Timed out measuring/);
+    }
+  );
+
+  it('gives no second attempt to an ordinary measurement failure', async () => {
+    vi.useFakeTimers();
+    const w = world({ quiet: (win) => win.posted.some((p) => p.type === 'inspect') });
+    const done = run([both(spec())[0]], w.deps, { scheme: 'dark' });
+    await vi.advanceTimersByTimeAsync(30);
+    const win = w.windows[0];
+    win.say('inspectResult', { requestId: win.posted.at(-1)!.payload.requestId, report: { error: 'Cannot read this frame.' } });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(w.open()).toBe(0);
+    expect((await done)[0]).toMatchObject({ state: 'error', error: 'Cannot read this frame.' });
+    expect(win.posted.filter((p) => p.type === 'inspect')).toHaveLength(1);
+  });
+
   it('takes only the ready of the preview asked for, from its origin', async () => {
     const w = world({ quiet: () => true });
     const surface = w.deps.surface;
