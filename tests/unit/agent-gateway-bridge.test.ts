@@ -12,6 +12,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
+import type { LiveNote } from '@shared/live/notes';
 import { GATEWAY_FILE, GATEWAY_PROTOCOL, type GatewayFile } from '../../src/main/agent-gateway/protocol';
 import { Gateway } from '../../src/main/agent-gateway/gateway';
 import { GatewayServer } from '../../src/main/agent-gateway/server';
@@ -505,9 +506,9 @@ describe('preparing guidance on the open project', () => {
     focus: { componentId: 'hero.split' },
     steps: [{ tool: 'studio_edit', operation: 'set_text', input: { target: '$target', field: 'heading', text: '$text' } }]
   };
-  async function prepare(state?: ReturnType<typeof createStarterState>) {
+  async function prepare(state?: ReturnType<typeof createStarterState>, answers?: Answering) {
     const dir = folder();
-    const r = state ? await rig({ state }) : await rigged();
+    const r = state ? await rig({ state, answers }) : await rigged();
     const { server } = serving(r, dir);
     await server.allow(true);
     vi.stubEnv('SITEORIGIN_RUNBOOK_URL', 'https://guides.example/v1/runbooks');
@@ -519,6 +520,227 @@ describe('preparing guidance on the open project', () => {
     const context = { projectId, revision, page: '/' };
     return { r, a, fetch, context };
   }
+
+  const pins = {
+    status: 'guide',
+    goal: 'Prepare the wording corrections in pinned notes',
+    verify: 'Review the notes and check their scope.',
+    steps: [
+      { tool: 'studio_read', operation: 'list_notes', input: { status: 'open' } },
+      { tool: 'studio_edit', operation: 'revise_site_text', input: { notesVersion: '$notesVersion', items: '$corrections' } }
+    ]
+  };
+  async function feedback() {
+    const state = createStarterState('business', 'Camps', false);
+    const home = state.pages[state.site.homePageId];
+    const other = Object.values(state.pages).find((p) => p.id !== home.id)!;
+    const node = 'n_place';
+    const title = 'Studio on the pier';
+    for (const page of [home, other]) {
+      page.nodes[node] = { id: node, kind: 'text', tag: 'p', text: title };
+      page.rootIds.push(node);
+    }
+    const notes: LiveNote[] = [];
+    const pin = (text: string, extra: Partial<LiveNote> = {}) => {
+      const n: LiveNote = {
+        id: 'pin-' + notes.length,
+        text,
+        pageId: home.id,
+        target: null,
+        authorName: 'Reader',
+        authorRole: 'viewer',
+        createdAt: 99 + notes.length,
+        resolved: false,
+        ...extra
+      };
+      notes.unshift(n);
+      return n;
+    };
+    const env = await prepare(state, { 'notes:list': () => ({ notes, guestNotes: true }) });
+    env.fetch.mockImplementation(async () => Response.json(pins));
+    const { projectId, revision } = env.context;
+    const ask = (values: object = {}, opts: object = {}) =>
+      env.a.call('studio_runbook', { task: pins.goal, local: true, prepare: { projectId, revision, reuse: true, values, ...opts } });
+    return { ...env, home, other, node, title, notes, pin, ask };
+  }
+
+  it('reviews literal client notes together and shows the ones needing a decision without sending them to the service', async () => {
+    const { r, a, home, other, node, title, notes, pin, ask, fetch } = await feedback();
+    const first = pin('Please change “' + title + '” to “Workroom on the pier”.');
+    const second = pin('Replace "' + title + '" with "Pottery on the pier".', { pageId: other.id, authorRole: 'host' });
+    const pending = pin('Could we change “' + title + '” to “New rooms”?');
+    const stale = pin('Change “See you soon” to “See you on Monday”.');
+    const before = structuredClone(r.session.state);
+    const start = structuredClone(notes);
+    const plan = await ask({ feedback: 'open' });
+    expect(plan.body).toMatchObject({
+      status: 'review',
+      saved: false,
+      helper: { mode: 'direct' },
+      feedback: {
+        open: 4,
+        proposed: 2,
+        held: 2,
+        pending: expect.arrayContaining([
+          expect.objectContaining({ id: pending.id, reason: 'review', text: pending.text }),
+          expect.objectContaining({ id: stale.id, reason: 'missing' })
+        ])
+      }
+    });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ task: pins.goal, local: false });
+    expect(plan.body.changes).toMatchObject([
+      {
+        operation: 'revise_site_text',
+        input: {
+          notesVersion: expect.any(String),
+          items: [
+            { from: title, to: 'Pottery on the pier', noteId: second.id },
+            { from: title, to: 'Workroom on the pier', noteId: first.id }
+          ]
+        }
+      }
+    ]);
+    expect(r.session.state).toEqual(before);
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    const preview = plan.body.preview as Record<string, unknown>;
+    expect(preview.changes).toBe(plan.body.prepared);
+    expect(preview.onlyPages).toEqual([other.id, home.id]);
+    const { body } = await a.call('studio_edit', preview);
+    expect(body).toMatchObject({
+      status: 'proposed',
+      revisions: [
+        { noteId: second.id, pageId: other.id },
+        { noteId: first.id, pageId: home.id }
+      ]
+    });
+    expect(
+      (await a.call('studio_finish', { action: 'apply', proposal: body.proposal, proposalVersion: body.proposalVersion })).body.status
+    ).toBe('applied');
+    const expected = structuredClone(before);
+    Object.assign(expected.pages[home.id].nodes[node], { text: 'Workroom on the pier' });
+    Object.assign(expected.pages[other.id].nodes[node], { text: 'Pottery on the pier' });
+    expect(r.session.state).toEqual(expected);
+    expect(notes).toEqual(start);
+    await r.session.undo();
+    expect(r.session.state).toEqual(before);
+  });
+
+  it('keeps notes opt-in, rejects authored writes, and binds the prepared review to the source version', async () => {
+    const { r, a, ask, pin, title, home, other, fetch } = await feedback();
+    const first = pin('“' + title + '” → “Studio by the sea”');
+    pin('Use “Open studio” instead of “' + title + '”.', { pageId: other.id });
+    const untouched = () => expect(r.requests.filter((q) => q.channel === 'notes:list')).toEqual([]);
+    expect((await ask()).body).toMatchObject({ status: 'needs_input', fields: ['feedback'] });
+    untouched();
+    for (const steps of [
+      [{ ...pins.steps[0], input: { status: 'all' } }, pins.steps[1]],
+      [pins.steps[0], { ...pins.steps[1], input: { items: [{ from: title, to: 'remote' }] } }],
+      [...pins.steps, pins.steps[1]]
+    ]) {
+      fetch.mockImplementationOnce(async () => Response.json({ ...pins, steps }));
+      expect((await ask({ feedback: 'open' })).body.status).toBe('unavailable');
+      untouched();
+    }
+    expect((await ask({ feedback: 'open', items: [{ from: title, to: 'Other' }] })).body.status).toBe('unavailable');
+    untouched();
+    const { body } = await ask({ feedback: [first.id] }, { page: '/' });
+    expect(body).toMatchObject({ feedback: { open: 1, proposed: 1, held: 0 }, preview: { onlyPages: [home.id], changes: body.prepared } });
+    expect((await ask({ feedback: 'open' }, { page: '/', reuse: body.prepared })).body.status).toBe('unavailable');
+    first.text = 'Wait for my call.';
+    const result = await a.call('studio_edit', body.preview as Record<string, unknown>);
+    expect(result).toMatchObject({ isError: true, body: { changed: false, message: expect.stringMatching(/notes changed/i) } });
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+  });
+
+  it('counts the pages and rows left after resolving stale and conflicting feedback', async () => {
+    const { r, ask, home, pin, title, other } = await feedback();
+    const count = { checked: 2, failed: 0, unverified: 0 };
+    const checks = { contrast: count, overlaps: count, clippedText: count, tapTargets: count };
+    const mount = vi.spyOn(r.studio, 'preparePage');
+    r.studio.inspectPage = async () => ({ checks, issues: [] });
+    const one = pin('Change “' + title + '” to “Saturday room”.');
+    for (const pageId of ['removed', 'moved', other.id]) pin('Change “Old title” to “New title”.', { pageId });
+    const sparse = await ask({ feedback: 'open', checkLayout: true });
+    expect(sparse.body).toMatchObject({
+      status: 'review',
+      resolved: 1,
+      feedback: { open: 4, held: 3, proposed: 1 },
+      preview: { onlyPages: [home.id] },
+      rendered: { complete: true, review: false, pages: [{ page: home.id }] }
+    });
+    expect(sparse.body).not.toHaveProperty('revisions');
+    // Do not split two competing changes to the same field across checks.
+    const a = pin('Change “' + title + '” to “Sunday room”.', { pageId: other.id });
+    for (let i = 0; i < 9; i++) pin('Change “Old title” to “New title”.');
+    const b = pin('Change “' + title + '” to “Friday room”.', { pageId: other.id });
+    const full = await ask({ feedback: 'open', checkLayout: true });
+    expect(full.body).toMatchObject({
+      status: 'review',
+      resolved: 1,
+      feedback: { open: 15, held: 14, proposed: 1, morePending: 2 },
+      changes: [{ input: { items: [{ noteId: one.id }] } }],
+      preview: { onlyPages: [home.id] }
+    });
+    const pair = await ask({ feedback: [a.id, b.id] });
+    expect(pair.body).toMatchObject({
+      status: 'needs_input',
+      feedback: {
+        open: 15,
+        held: 2,
+        proposed: 0,
+        pending: [
+          { id: b.id, reason: 'conflict' },
+          { id: a.id, reason: 'conflict' }
+        ]
+      }
+    });
+    expect(pair.body).not.toHaveProperty('preview');
+    expect(mount).toHaveBeenCalledTimes(2);
+    r.studio.inspectPage = async () => ({ error: 'Preview unavailable' });
+    const blocked = await ask({ feedback: [one.id], checkLayout: true });
+    expect(blocked.body).toMatchObject({
+      status: 'review',
+      revisions: [{ noteId: one.id }],
+      rendered: { complete: false, review: true },
+      next: expect.stringMatching(/render/i)
+    });
+  });
+
+  it('asks for a smaller selection when a single page has too many literal corrections', async () => {
+    const { ask, pin, title } = await feedback();
+    for (let i = 0; i < 13; i++) pin('Change “' + title + '” to “New title”.');
+    const result = await ask({ feedback: 'open' });
+    expect(result.body).toMatchObject({ status: 'needs_input', feedback: { open: 13, proposed: 0, held: 13, morePending: 1 } });
+    expect(result.body).not.toHaveProperty('preview');
+  });
+
+  it('does not decide between conflicting requests or silently narrow a named set of notes', async () => {
+    const { ask, pin, title } = await feedback();
+    const one = pin('Replace "' + title + '" with "On the beach"');
+    pin('Use “Open studio” instead of “' + title + '”.');
+    const question = pin('Change “' + title + '” to “April”. Wait for approval.');
+    const result = await ask({ feedback: 'open' });
+    expect(result.body).toMatchObject({
+      status: 'review',
+      feedback: {
+        open: 3,
+        held: 3,
+        proposed: 0,
+        pending: expect.arrayContaining([
+          expect.objectContaining({ id: one.id, reason: 'conflict' }),
+          expect.objectContaining({ id: question.id, reason: 'review' })
+        ])
+      }
+    });
+    expect(result.body.preview).toBeUndefined();
+    expect(result.body.prepared).toBeUndefined();
+    const explicit = await ask({ feedback: [one.id, question.id] });
+    expect(explicit.body.status).toBe('needs_input');
+    expect(explicit.body.preview).toBeUndefined();
+    expect((await ask({ feedback: [one.id, 'removed'] })).body.status).toBe('unavailable');
+    expect((await ask({ feedback: [one.id, one.id] })).body.status).toBe('unavailable');
+  });
 
   it('limits wording guides to the local list and asks once for every uncertain match', async () => {
     const state = createStarterState('business', 'Camps', false);

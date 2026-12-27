@@ -110,7 +110,7 @@ export class RunbookMemory {
 
   resume(id: string, task: Entry['task'], context: Options, local: boolean) {
     const entry = this.entries.get(id)?.plan;
-    if (!entry || !isDeepStrictEqual(task, entry.task) || local !== entry.local) return;
+    if (!entry || entry.context.values?.feedback !== undefined || !isDeepStrictEqual(task, entry.task) || local !== entry.local) return;
     const { projectId, revision, page, reviewShared, targets } = entry.context;
     if (context.projectId !== projectId || context.revision !== revision || context.page !== page || context.reviewShared !== reviewShared)
       return;
@@ -153,6 +153,8 @@ export class RunbookMemory {
         ))
     )
       return result;
+    // Feedback can change between calls. Retain only an exact, versioned preview.
+    if (plan.context.values?.feedback !== undefined && (!body.preview || isError)) return result;
     if (!isError && body.status !== 'needs_input' && !body.preview) return result;
     if (body.batch) plan.reviewedBatch = true;
     if (!isError && plan.guide.status === 'list' && body.status === 'needs_input') {

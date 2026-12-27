@@ -21,6 +21,7 @@ import { OUTLINE_ARGS, outlineProblem } from '../agent-gateway/outline-args';
 import { RESPONSIVE_ARGS } from '../agent-gateway/responsive-args';
 import { lookProblem, SURFACE } from '../agent-gateway/surface';
 import { prepareBatch } from './runbook-batch';
+import { isFeedback, prepareFeedback } from './runbook-feedback';
 
 const key = z.string().min(1);
 const name = z.string().regex(/^[A-Za-z][\w.]{0,79}$/);
@@ -238,7 +239,9 @@ export async function bindGuide(
   // A service can suggest checking replacements but cannot supply a
   // phrase, page or match ID. The caller must supply the complete list.
   const revisions = steps.some((s) => s.tool === 'studio_edit' && s.operation === 'revise_site_text');
-  if (revisions && (steps.length !== 1 || focus || requires || !isDeepStrictEqual(steps[0].input, { items: '$items' })))
+  const feedback = revisions && !focus && !requires && isFeedback(steps);
+  if (Object.hasOwn(values, 'feedback') && !feedback) return unavailable('Choose a feedback guide to review notes.');
+  if (!feedback && revisions && (steps.length !== 1 || focus || requires || !isDeepStrictEqual(steps[0].input, { items: '$items' })))
     return unavailable('Use one revise_site_text step with the local items.');
   // A source review returns steps for the client. Never fetch code or
   // prepare a change on the assumption that the caller reviewed it.
@@ -286,6 +289,13 @@ export async function bindGuide(
     const notes = Object.entries(hints ?? {}).filter(([field]) => fields.includes(field));
     return { body: { status: 'needs_input', goal, fields, ...(notes.length ? { hints: Object.fromEntries(notes) } : {}), verify } };
   };
+  if (feedback) {
+    if (!Object.hasOwn(values, 'feedback')) return missing(['feedback']);
+    if (!can.edit) return unavailable('Editing is disabled for this project.');
+    const page = opts.page ? pages.find((p) => p.id === opts.page || p.route === opts.page) : undefined;
+    if (opts.page && !page) return unavailable('Choose one page from studio_context.');
+    return prepareFeedback(opts, page?.id, { goal, verify }, read, checkPlan);
+  }
   let pageId: string | undefined;
   if (opts.page) {
     const matches = pages.filter((p) => p.id === opts.page || p.route === opts.page);
@@ -587,7 +597,9 @@ export async function checkPlan(plan: DirectPlan, render: Prepare['render'], rea
     if (
       !revisions ||
       revisions.length !== input.items.length ||
-      revisions.some((r, i) => r.row !== i + 1 || r.from !== input.items[i].from || r.to !== input.items[i].to)
+      revisions.some(
+        (r, i) => r.row !== i + 1 || r.from !== input.items[i].from || r.to !== input.items[i].to || r.noteId !== input.items[i].noteId
+      )
     )
       return unavailable('Could not verify each replacement. Try a shorter list.');
   }
