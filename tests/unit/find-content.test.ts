@@ -2743,3 +2743,18 @@ describe('the rows of an entry’s list field (#6407)', () => {
     expect(planReplace(s, inEntries(s, OLD.dials), 'nobody')).toMatchObject({ operations: [], error: expect.stringMatching(/Link/) });
   });
 });
+
+it.each([true, false])('uses dictionary boundaries only beside unspaced writing, matchCase %s', (matchCase) => {
+  const found = (query: string, source: string) =>
+    [...contentSearch(query, { wholeWord: true, matchCase })!(source)].map(([start, end]) => source.slice(start, end));
+  expect(found('北京', '北京在北京开课。')).toEqual(['北京', '北京']);
+  expect(found('東京駅', '東京駅で陶芸教室を開きます。')).toEqual(['東京駅']);
+  expect(found('曜', '毎週月曜日は休みです。')).toEqual([]);
+  expect(found('เปิด', 'เราเปิดร้านทุกเช้าที่เชียงใหม่')).toEqual(['เปิด']);
+  expect(found('ร้าน', 'เราเปิดร้านทุกเช้าที่เชียงใหม่')).toEqual(['ร้าน']);
+  expect(found('API', '新しいAPIを公開。')).toEqual(['API']);
+  expect(found('art', '東京. art party art_1 myart art')).toEqual(['art', 'art']);
+  expect(found('が', 'か\u3099')).toEqual(matchCase ? [] : ['か\u3099']);
+  expect(found('か', 'か\u3099')).toEqual([]);
+  expect(found('陶芸', '陶芸教室は陶芸教室。')).toEqual(['陶芸', '陶芸']);
+});

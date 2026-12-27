@@ -1463,6 +1463,25 @@ export function contentPattern(query: string, opts: FindOptions = {}): RegExp | 
   return new RegExp(lead + body + trail, opts.matchCase ? 'gu' : 'giu');
 }
 
+// In unspaced writing a complete word can touch another letter on
+// either side. Ask ICU only at such a join and only for actual matches.
+const unspaced = /[\p{scx=Hani}\p{scx=Hira}\p{scx=Kana}\p{scx=Bopo}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmr}\p{sc=Mymr}]/u;
+let dictionary: Intl.Segmenter | undefined;
+
+function wordBreaks(text: string) {
+  let segments: Intl.Segments | undefined;
+  return (at: number) => {
+    if (!at || at === text.length) return true;
+    const left = text.slice(Math.max(0, at - 2), at).match(/[\p{L}\p{M}\p{N}_]$/u)?.[0];
+    const right = text.slice(at, at + 2).match(/^[\p{L}\p{M}\p{N}_]/u)?.[0];
+    if (!left || !right) return true;
+    if (!unspaced.test(left + right)) return false;
+    dictionary ??= new Intl.Segmenter('th', { granularity: 'word' });
+    segments ??= dictionary.segment(text);
+    return segments.containing(at)?.index === at;
+  };
+}
+
 /**
  * Where a search is in a run of text, as [start, end) ranges of the text as written, found one at a time so a capped
  * search stops early. With Match case off, case and accents never stop a match ("zurich" finds Zürich); with it on,
@@ -1470,31 +1489,33 @@ export function contentPattern(query: string, opts: FindOptions = {}): RegExp | 
  * nothing).
  */
 export function contentSearch(query: string, opts: FindOptions = {}): ((text: string) => Generator<[number, number]>) | null {
-  const re = contentPattern(opts.matchCase ? query : foldedRanges(query).text, opts);
+  const needle = opts.matchCase ? query : foldedRanges(query).text;
+  const re = contentPattern(needle, opts);
   if (!re) return null;
-  // A match never ends just before a mark that belongs to its last character (か of が typed as か + voicing, 1 of
-  // 1️⃣): replacing it would leave the mark on the new words.
-  const splits = (t: string, end: number) => /^\p{M}/u.test(t.slice(end, end + 2));
-  if (opts.matchCase)
-    return function* (text) {
-      for (const m of text.matchAll(re)) {
-        const end = (m.index ?? 0) + m[0].length;
-        if (!splits(text, end)) yield [m.index ?? 0, end];
-      }
-    };
+  const plain = opts.wholeWord && contentPattern(needle, { matchCase: opts.matchCase });
   return function* (text) {
-    const f = foldedRanges(text);
-    const g = new RegExp(re.source, re.flags);
-    for (let m = g.exec(f.text); m; m = g.exec(f.text)) {
+    const folded = opts.matchCase ? undefined : foldedRanges(text);
+    const source = folded?.text ?? text;
+    const separated = plain && unspaced.test(text) ? wordBreaks(text) : undefined;
+    const pattern = separated && plain ? plain : re;
+    const g = new RegExp(pattern.source, pattern.flags);
+    for (let m = g.exec(source); m; m = g.exec(source)) {
       const a = m.index;
       const b = a + m[0].length;
-      // A match that starts or ends inside what one character folds to (a Hangul syllable's letters) is not one: the
-      // search goes on from the next character (a whole one, never half an emoji), so it never hides a match after it.
-      if (!f.first[a] || !f.last[b - 1] || splits(f.text, b)) {
-        g.lastIndex = a + ((f.text.codePointAt(a) ?? 0) > 0xffff ? 2 : 1);
+      const start = folded ? folded.from[a] : a;
+      const end = folded ? folded.to[b - 1] : b;
+      // A match never takes half of a folded character or leaves a mark attached
+      // to the replacement (か of が, 1 of 1️⃣). A rejected match must not
+      // hide an overlapping match. Advance by one complete code point.
+      if (
+        (folded && (!folded.first[a] || !folded.last[b - 1])) ||
+        /^\p{M}/u.test(source.slice(b, b + 2)) ||
+        (separated && (!separated(start) || !separated(end)))
+      ) {
+        g.lastIndex = a + ((source.codePointAt(a) ?? 0) > 0xffff ? 2 : 1);
         continue;
       }
-      yield [f.from[a], f.to[b - 1]];
+      yield [start, end];
     }
   };
 }

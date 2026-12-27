@@ -464,3 +464,46 @@ it('never leaves a displayed web address pointing elsewhere, even in a styled li
     ).body.status
   ).toBe('proposed');
 });
+
+it('changes whole client phrases in unspaced scripts without touching the words on either side', async () => {
+  const state = createStarterState('business', 'Studio', false);
+  const page = state.pages[state.site.homePageId];
+  const lines = [
+    ['星期六北京开课。', '北京', '上海', '北'],
+    ['毎週月曜日は休みです。', '月曜日', '水曜日', '曜日'],
+    ['เราเปิดร้านทุกเช้าที่เชียงใหม่', 'เชียงใหม่', 'กรุงเทพฯ', 'เชียง'],
+    ['東京駅で陶芸教室を開きます。', '陶芸教室', '書道教室', '芸教室']
+  ];
+  lines.forEach(([text], i) => {
+    const id = 'n_phrase' + i;
+    page.nodes[id] = { kind: 'text', id, tag: 'p', text };
+    page.rootIds.push(id);
+  });
+  const r = await rig({ state });
+  const partial = await revise(
+    r,
+    lines.map(([, , to, from]) => ({ from, to }))
+  );
+  expect(partial.body).toMatchObject({ status: 'needs_input', unresolved: lines.map((_, i) => ({ row: i + 1, reason: 'missing' })) });
+  const full = await revise(
+    r,
+    lines.map(([, from, to]) => ({ from, to }))
+  );
+  expect(full.body.status, JSON.stringify(full.body)).toBe('proposed');
+  expect(r.session.state).toEqual(state);
+  const result = await r.call('studio_finish', {
+    action: 'apply',
+    proposal: full.body.proposal,
+    proposalVersion: full.body.proposalVersion
+  });
+  expect(result.body.status).toBe('applied');
+  const expected = structuredClone(state);
+  lines.forEach(([text, from, to], i) => {
+    const node = expected.pages[page.id].nodes['n_phrase' + i];
+    if (node.kind !== 'text') throw new Error('Expected text');
+    node.text = text.replace(from, to);
+  });
+  expect(r.session.state).toEqual(expected);
+  await r.session.undo();
+  expect(r.session.state).toEqual(state);
+});
