@@ -347,9 +347,43 @@ describe('the first encounter', () => {
     expect(edit).toMatchObject({ isError: true, body: { message: expect.stringMatching(/No project is open/) } });
   });
 
+  it('finds an embeddable map or video and checks the requested change without saving it', async () => {
+    const r = await rig();
+    const { home, node } = hero(r);
+    const target = { pageId: home.id, nodeId: node.id };
+    const revision = r.session.revision;
+    const find = async (query: string) => {
+      const { body } = await r.call('studio_find', { query, limit: 1 });
+      return (body.found as { id: string }[])[0].id;
+    };
+    for (const [query, keyword, componentId] of [
+      ['add a map', 'map', 'media.map'],
+      ['embed a youtube video', 'youtube', 'media.video']
+    ]) {
+      const operation = await find(query);
+      expect(operation).toBe('search_components');
+      const { body } = await r.call('studio_read', { operation, input: { query: keyword } });
+      expect((body.results as unknown[])[0]).toMatchObject({ componentId });
+    }
+    for (const [query, input] of [
+      ['our phone number changed', { contactPhone: '+1 555 0199' }],
+      ['cookie banner', { privacyConsent: true }],
+      ['open the link in a new tab', { target, props: { primaryLink: { type: 'url', target: 'https://example.org/', newTab: true } } }],
+      ['round the corners', { target, scope: 'base', styles: [{ property: 'radius', value: '12px' }] }],
+      ['the text is too small on phones', { target, scope: 'phone', styles: [{ property: 'fontSize', value: '20px' }] }]
+    ] as const) {
+      const operation = await find(query);
+      const { body } = await r.call('studio_edit', { mode: 'check', changes: [{ operation, input }] });
+      expect(body, query).toMatchObject({ status: 'checked', saved: false });
+      expect(body.changes, query).not.toHaveLength(0);
+    }
+    expect(r.session.revision).toBe(revision);
+  });
+
   it('distinguishes a style rule from computed CSS, a responsive comparison or a picture', async () => {
     const r = await rig();
     for (const [query, id] of [
+      ['show me a phone screenshot', 'studio_look'],
       ['which CSS rule gives this heading its color', 'inspect_styles'],
       ['which rule sets the font size on this page', 'inspect_styles'],
       ['why does this button look different on my phone', 'inspect_styles'],

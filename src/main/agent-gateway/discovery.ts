@@ -17,6 +17,10 @@ const SAME: readonly (readonly string[])[] = [
   ['color', 'colors', 'palette', 'recolor'],
   ['font', 'fonts', 'typeface', 'typography'],
   ['width', 'wide', 'wider', 'widths'],
+  ['center', 'centre', 'centered', 'centred', 'centering', 'centring'],
+  ['alignment', 'align', 'aligned'],
+  ['sticky', 'stick'],
+  ['radius', 'round', 'rounded', 'rounding'],
   ['space', 'spacing', 'padding', 'margin', 'gap', 'gaps'],
   ['text', 'copy', 'words', 'wording', 'typo', 'typos', 'spelling', 'heading', 'headline', 'title', 'paragraph'],
   ['image', 'images', 'picture', 'pictures', 'photo', 'photos', 'photograph', 'photographs', 'graphic'],
@@ -92,6 +96,9 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   [/\b(?:picture|image|shot) of (?:the |my |our |this )?(?=(?:home ?page|page|website|site|screen|section|layout)\b)/g, ' screenshot '],
   [/\bif (?:i|we) (?:change|edit|update|remove|delete)\b/g, ' impact '],
   [/\bword press\b/g, ' wordpress '],
+  // A number belongs to the business. The device on its own describes a viewport.
+  [/\b(?:phone|mobile|cell|telephone)[- ]+(?:number|no)\b/g, ' contact telephone '],
+  [/\b(?:new|separate) (?:browser )?(?:tab|window)\b/g, ' link tab window '],
   [/\bhome page\b/g, ' homepage '],
   [/\bhow (?:big|wide|tall|high|far apart)\b/g, ' measure '],
   [/\bpage snapshot\b/g, ' page screenshot '],
@@ -198,6 +205,28 @@ function folded(word: string): string[] {
 }
 const terms = (text: string) => new Set(rawWords(text).flatMap(folded));
 
+/** Expand only what the caller says. An indexed keyword such as "smaller" can also describe a compressed image. */
+function addIntentWords(surrounding: string[], intent: string) {
+  // A request about the size, alignment or position of an element is a style edit,
+  // even if the caller describes the problem instead of naming the property.
+  if (
+    /\b(?:centre|center|align|sticky|stick|bigger|larger|smaller|taller|narrower|shorter|too (?:big|small|large|tall|short|narrow))\b/i.test(
+      intent
+    ) &&
+    !/\b(?:bytes?|files?|compress|wording|words|copy|rewrite|seo|title|sentence|paragraph|notes?)\b/i.test(intent)
+  ) {
+    surrounding.push('style', 'element');
+  }
+  if (/\b(?:last|past|recent|since|today|yesterday)\b/i.test(intent) && /\b(?:changes?|changed|edits?|edited|updates?)\b/i.test(intent))
+    surrounding.push('history', 'recent');
+  if (
+    /\b(?:copy|clone|duplicate)\b/i.test(intent) &&
+    /\b(?:to|on|onto) (?:an? |the )?(?:another|other|different|second) page\b/i.test(intent)
+  )
+    surrounding.push('copy', 'another');
+  if (/\b(?:add|insert|put|place)\b/i.test(intent) && /\b(?:above|below|under|beneath)\b/i.test(intent)) surrounding.push('section');
+}
+
 interface Indexed {
   entry: Entry;
   id: Set<string>;
@@ -268,6 +297,7 @@ export class Discovery {
     const color = /\b(?:make|change|turn|paint|set)\b.{0,80}\s(#[\da-f]{3,8}|[a-z]+)[.!?\s]*$/i.exec(intent)?.[1];
     const social = /\bshar(?:e|es|ing|ed)\b/iu.test(intent) && /\bpreview\b/iu.test(intent);
     const surrounding = rawWords(social ? intent + ' social seo' : intent);
+    addIntentWords(surrounding, intent);
     if (color && (HEX_COLOR_RE.test(color) || isNamedColor(color))) surrounding.push('style', 'color');
     const literal = new Set(surrounding.length ? surrounding : rawWords(query));
     const words = new Set([...literal].flatMap(folded));
@@ -297,7 +327,7 @@ export class Discovery {
     const inspecting =
       !changing &&
       (/^(?:is|are|what|when|where|which|who|why|how (?:many|much))\b/.test(exact) ||
-        ['read', 'view', 'measure', 'check'].includes(first) ||
+        ['read', 'view', 'measure', 'check', 'search'].includes(first) ||
         (listing && literal.has('show')) ||
         literal.has('screenshot'));
     const nouns = listing ? [...literal].filter((w) => w.endsWith('s')).flatMap(folded) : [];

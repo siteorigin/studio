@@ -146,6 +146,42 @@ describe('finding an operation', () => {
   const discovery = new Discovery(entries);
   const top = (query: string, n = 3) => discovery.search(query, { limit: n }).map((f) => f.id);
 
+  it('has something to discover in every advertised area', () => {
+    for (const area of AREAS) expect(discovery.search('', { area }), area).not.toHaveLength(0);
+    expect(discovery.search('documentation', { area: 'help' })[0]?.id).toBe('search_help');
+    expect(discovery.search('client review', { area: 'review' }).map((x) => x.id)).toContain('export_review_sheet');
+  });
+
+  it.each([
+    ['our phone number changed', 'update_site_brand'],
+    ['add a map', 'search_components'],
+    ['remove a testimonial', 'edit_list'],
+    ['cookie banner', 'site.update'],
+    ['make the columns equal width', 'style_element'],
+    ['copy this section to another page', 'node.copy'],
+    ['open the link in a new tab', 'set_content'],
+    ['embed a youtube video', 'search_components'],
+    ['make the header stick to the top', 'style_element'],
+    ['round the corners', 'style_element'],
+    ['center the heading', 'style_element'],
+    ['make the hero shorter', 'style_element'],
+    ['the text is too small on phones', 'style_element'],
+    ['what changed since last week', 'list_history'],
+    ['add another team member', 'edit_list'],
+    ['change our telephone number', 'update_site_brand'],
+    ['map the pages of this website', 'map_website'],
+    ['add a Vimeo player', 'search_components'],
+    ['find a video in my files', 'search_assets'],
+    ['show the last few edits', 'list_history'],
+    ['duplicate this block on a different page', 'node.copy'],
+    ['make the subheading bigger', 'style_element'],
+    ['centre this button', 'style_element'],
+    ['add a staff member', 'edit_list'],
+    ['reset visitor consent', 'site.update']
+  ])('recognises the editing intent in “%s”', (query, id) => {
+    expect(top(query)[0]).toBe(id);
+  });
+
   it.each([
     ['prepare the client’s list of text changes', 'revise_site_text'],
     ['preview several copy corrections across pages', 'revise_site_text'],

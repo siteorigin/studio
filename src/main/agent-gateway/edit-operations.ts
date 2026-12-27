@@ -109,7 +109,7 @@ const OPERATIONS: Record<OperationType, Offered | { out: string }> = {
   'node.wrap': ['Group elements in a container', 'wrap'],
   'node.unwrap': ['Ungroup a container'],
   'node.duplicate': ['Duplicate an element', 'section'],
-  'node.copy': ['Copy an element elsewhere', 'other page'],
+  'node.copy': ['Copy an element or section to another page', 'duplicate other page'],
   'node.paste': { out: 'It places what the editor’s own Copy holds; node.copy does the same by ID.' },
   'node.rename': ['Name a layer', 'layers panel'],
   'node.setLocked': { out: 'A lock is the author’s own boundary. Ask them to lock or unlock the section in the editor.' },
@@ -148,7 +148,10 @@ const OPERATIONS: Record<OperationType, Offered | { out: string }> = {
   'stylePreset.setStyle': ['Change a reusable style', 'class preset'],
   'stylePreset.rename': ['Rename a reusable style', 'class preset'],
   'stylePreset.remove': ['Delete a reusable style', 'class preset'],
-  'site.update': ['Change site settings', 'name logo favicon head code consent language search 404 visibility coming soon'],
+  'site.update': [
+    'Change site settings',
+    'name logo favicon head code visitor cookie banner consent language search 404 visibility coming soon'
+  ],
   'redirect.add': ['Add a redirect', 'old address'],
   'redirect.update': ['Change a redirect'],
   'redirect.remove': ['Delete a redirect'],

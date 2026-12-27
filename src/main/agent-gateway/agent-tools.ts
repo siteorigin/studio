@@ -64,7 +64,8 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Find a component',
     effect: 'read',
     area: 'component',
-    keywords: 'contact form section hero pricing features testimonials theme library available insert',
+    keywords:
+      'contact form section hero pricing features testimonials theme library available insert embed map directions video youtube vimeo player',
     related: ['read_component', 'upsert_page_with_sections']
   },
   read_component: {
@@ -87,7 +88,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     title: 'Search the site’s words',
     effect: 'read',
     area: 'content',
-    keywords: 'text across pages occurrences mentions sentence search',
+    keywords: 'text across pages occurrences mentions sentence search telephone',
     related: ['replace_site_text', 'revise_site_text'],
     summary: 'Find words on the site: every page, post, component, the header and footer and SEO fields that hold them, with where each is.'
   },
@@ -199,7 +200,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     effect: 'edit',
     area: 'design',
     keywords:
-      'colors fonts logo name rename website theme tokens dark palette toggle switch corner radius 404 missing entrance motion section business contact email',
+      'colors fonts logo name rename website theme tokens dark palette toggle switch corner radius 404 missing entrance motion section business contact email telephone',
     summary:
       'Set the site name, shared contact details, palette, heading and body fonts, type scale, section entrances or missing page message.'
   },
@@ -289,7 +290,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     area: 'design',
     targeted: true,
     keywords:
-      'phone tablet desktop responsive size font weight line height letter spacing color background border shadow hover hide grid columns stack cards focal point objectPosition',
+      'phone tablet desktop responsive size font weight line height letter spacing color background border shadow hover hide grid columns stack cards focal point objectPosition alignment center corner radius equal position sticky',
     summary:
       'Style a placement or one of its parts locally. To stack cards inside a component, use its grid part from inspect_element with scope "phone" and columns 1. Use stack_grid to reorder children of a plain grid.',
     related: ['stack_grid', 'inspect_element', 'node.setStyle']
@@ -323,7 +324,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     area: 'content',
     targeted: true,
     keywords:
-      'header footer menu link properties image variant alt cta button label destination point hero split proportions breadcrumbs half',
+      'header footer menu link properties image variant alt cta button label destination point hero split proportions breadcrumbs half tab window',
     related: ['inspect_element']
   },
   edit_selected_list: {
@@ -333,7 +334,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     area: 'content',
     targeted: true,
     keywords:
-      'header footer menu label navigation link card item feature add append remove reorder swap pricing price package plan tier fee faq question answer',
+      'header footer menu label navigation link card item feature add append remove reorder swap pricing price package plan tier fee faq question answer testimonial team member staff',
     summary:
       'Copy the item ID from read_page or inspect_element into target.itemId. Send just the changed fields. For an existing menu label, update the link in the header or footer links list. Use index only for a move or insert destination, starting at 0.',
     related: ['inspect_element', 'set_text']

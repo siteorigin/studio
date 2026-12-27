@@ -41,7 +41,7 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
     summary:
       'Save current and proposed changes side by side in a new offline HTML file. Only selected pages are compared. No edits are applied and nothing is sent.',
     effect: 'act',
-    area: 'publish',
+    area: 'review',
     keywords: ['export', 'compare', 'proposal', 'before', 'after', 'draft', 'approval', 'offline', 'html', 'client', 'feedback', 'proof'],
     related: ['export_review_sheet', 'capture_review_edition'],
     schema: proposalReview,
@@ -108,11 +108,11 @@ export const GATEWAY_ENTRIES: GatewayEntry[] = [
   }),
   own({
     id: 'list_history',
-    title: 'List History',
+    title: 'List recent edits in History',
     summary: 'The project’s Undo steps, newest first: what each did, who made it, and what Undo would take back next.',
     effect: 'read',
     area: 'version',
-    keywords: ['undo', 'changes', 'recent'],
+    keywords: ['undo', 'changes', 'recent', 'edits', 'changed'],
     related: ['undo', 'redo', 'list_versions'],
     schema: z.object({ limit: z.number().int().min(1).max(100).default(20) }).strict(),
     run: async (c, i) => {
