@@ -87,6 +87,7 @@ export function sourceSentences(source: string, limit: number, before?: string, 
   const choices = new Set<string>();
   let length = 0;
   let shortened = source.length > scan;
+  let overLimit: { count: number; shortest: number } | undefined;
   for (const { segment, index } of sentenceParts(source)) {
     // Find boundaries before clipping. A decimal point at the cut could look like the end of a sentence.
     if (index + segment.trimEnd().length > scan) break;
@@ -95,7 +96,6 @@ export function sourceSentences(source: string, limit: number, before?: string, 
       line.length < 10 ||
       titleOrPrefix.test(line) ||
       monthName.test(line) ||
-      line.length > limit ||
       line === before?.trim() ||
       choices.has(line) ||
       (needle && !line.normalize().toLowerCase().includes(needle)) ||
@@ -105,6 +105,10 @@ export function sourceSentences(source: string, limit: number, before?: string, 
       /[?？؟]/u.test(line)
     )
       continue;
+    if (line.length > limit) {
+      overLimit = { count: (overLimit?.count ?? 0) + 1, shortest: Math.min(line.length, overLimit?.shortest ?? line.length) };
+      continue;
+    }
     length += line.length + (choices.size ? 1 : 0);
     if (choices.size === 18 || length > maxDraftSource) {
       shortened = true;
@@ -112,7 +116,7 @@ export function sourceSentences(source: string, limit: number, before?: string, 
     }
     choices.add(line);
   }
-  return { sentences: [...choices], shortened };
+  return { sentences: [...choices], shortened, ...(overLimit ? { overLimit } : {}) };
 }
 
 export function sentencePrompt(title: string, choices: string[]) {

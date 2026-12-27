@@ -4,20 +4,33 @@ import { draftText, sameFigures, searchOpening, selectSentence, sourceEvidence, 
 it('offers complete source sentences without clipping them or copying a nearby question', () => {
   const price = 'R650 per person covers the clay, tools and firing.';
   const sentence = '毎週土曜日、丸の内で季節の花を使って生け花を学びます。';
+  const longSentence = 'A long sentence ' + 'x'.repeat(80) + '.';
   const source = [
     'Class prices',
     'How much is a workshop?',
     price + ' Please arrive at 9 am.',
     'Where is the studio？',
     price,
-    'A long sentence ' + 'x'.repeat(80) + '.',
+    longSentence,
     '<a href="#">Read the page</a>.',
     sentence,
     'A cut off line of text'
   ].join('\n');
-  expect(sourceSentences(source, 60)).toEqual({ sentences: [price, 'Please arrive at 9 am.', sentence], shortened: false });
-  expect(sourceSentences(source, 60, price)).toEqual({ sentences: ['Please arrive at 9 am.', sentence], shortened: false });
-  expect(sourceSentences('A completely different sentence.', 12)).toEqual({ sentences: [], shortened: false });
+  expect(sourceSentences(source, 60)).toEqual({
+    sentences: [price, 'Please arrive at 9 am.', sentence],
+    shortened: false,
+    overLimit: { count: 1, shortest: longSentence.length }
+  });
+  expect(sourceSentences(source, 60, price)).toEqual({
+    sentences: ['Please arrive at 9 am.', sentence],
+    shortened: false,
+    overLimit: { count: 1, shortest: longSentence.length }
+  });
+  expect(sourceSentences('A completely different sentence.', 12)).toEqual({
+    sentences: [],
+    shortened: false,
+    overLimit: { count: 1, shortest: 'A completely different sentence.'.length }
+  });
   const cut = 'Prices from R119.';
   const crossing = 'x'.repeat(2999 - cut.length) + '\n' + cut + '95 per person.';
   expect(crossing.slice(0, 3000).endsWith(cut)).toBe(true);

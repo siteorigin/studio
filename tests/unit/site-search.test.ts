@@ -1435,3 +1435,23 @@ describe('tables and layout words on collection routes (#3442)', () => {
     expect(text.join()).not.toContain('Wheel class');
   });
 });
+
+it('indexes identical lines once even when copy review counts both occurrences', () => {
+  const state = createStarterState('business', 'Spring', false);
+  const home = state.pages[state.site.homePageId];
+  const text = 'Spring pottery classes start on Monday.';
+  for (const id of ['n_spring1', 'n_spring2']) {
+    home.nodes[id] = { id, tag: 'p', kind: 'text', text };
+    home.rootIds.push(id);
+  }
+  expect(
+    pageText(state, home)
+      .split('\n')
+      .filter((s) => s === text)
+  ).toEqual([text]);
+  expect(
+    pageText(state, home, { keepRepeats: true })
+      .split('\n')
+      .filter((s) => s === text)
+  ).toEqual([text, text]);
+});

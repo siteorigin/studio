@@ -12,6 +12,8 @@ import {
   itemKeyOf,
   type ContentMatch
 } from '@shared/find-content';
+import { isDraftPage } from '@engine/published-state';
+import { hiddenLayers } from '@generator/search';
 import { pageAtAddress } from '@shared/former-pages';
 import { MAX_RESULT_CHARS } from '@agent/result';
 import { sameRef, type ProjectState } from '@shared/types';
@@ -27,7 +29,7 @@ export const reviseText = {
   summary:
     'Find and preview a list of different exact replacements in page content. One occurrence per row. Returns all ambiguous or missing rows together. Nothing is saved.',
   detail:
-    'Send alone in preview or check mode. Use separate fields for each row. Page copy only, excluding shared layouts, settings, alt text and link destinations. Check each location and replacement before applying with studio_finish. For one change everywhere use replace_site_text.',
+    'Send alone in preview or check mode. Use separate fields for each row. Page copy only, including drafts and hidden layers (flagged in results). Excludes shared layouts, settings, alt text and link destinations. Check each location and replacement before applying with studio_finish. For one change everywhere use replace_site_text.',
   kind: 'draft',
   effect: 'edit',
   area: 'content',
@@ -77,7 +79,14 @@ function exactRun(state: ProjectState, m: ContentMatch, phrase: string, to?: str
 function address(state: ProjectState, m: ContentMatch) {
   const { owner, where, ...whereInPage } = contentLocation(m.field);
   const pageId = m.field.owner.id;
-  return { pageId, page: state.pages[pageId].route, ...whereInPage };
+  const page = state.pages[pageId];
+  return {
+    pageId,
+    page: page.route,
+    ...whereInPage,
+    ...(isDraftPage(state, page) ? { draft: true } : {}),
+    ...(hiddenLayers(page).has(m.field.nodeId) ? { hidden: true } : {})
+  };
 }
 
 const noteProblem = {

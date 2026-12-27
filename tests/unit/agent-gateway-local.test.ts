@@ -1,5 +1,6 @@
 /** An external agent may consult the active editor model without opening chat or granting the model any tools. */
 import { afterEach, expect, it } from 'vitest';
+import { createStarterState } from '@catalogue/starters';
 import type { DeviceInput, LoadedStudent } from '@agent/on-device';
 import type { ModelEvent } from '@agent/types';
 import { studentModel } from '@shared/ai-students';
@@ -2265,4 +2266,39 @@ it('skips a long field unless the request gives the model a shortening budget', 
   });
   expect(preview.body).toMatchObject({ status: 'proposed', review: { requests: 1, drafts: [{ text: draft }] } });
   expect(JSON.stringify(inputs[0].messages)).toContain('60 characters');
+});
+
+it('counts repeated copy before choosing a unique sentence, and explains overlong matches', async () => {
+  const state = createStarterState('business', 'The Hall', false);
+  const home = state.pages[state.site.homePageId];
+  delete home.seo?.description;
+  const short = 'The meeting hall is on Broad Street.';
+  const long = 'The alternate venue is on Regent Street beside the coffee roaster and opposite the public library.';
+  const hidden = 'The old hall is a private office.';
+  [short, short, long, hidden].forEach((text, i) => {
+    const id = 'n_copy' + i;
+    home.nodes[id] = { kind: 'text', id, text, tag: 'p', ...(i === 3 ? { styles: { base: { hidden: true } } } : {}) };
+    home.rootIds.push(id);
+  });
+  const r = await rig({ state });
+  const check = async (contains: string, maxCharacters = 70) => {
+    const request = { task: 'search_descriptions', pages: [home.id], verbatim: true, contains, maxCharacters, onlyMatch: true };
+    const read = await r.call('studio_read', { operation: 'inspect_copy_batch', input: { request, sources: true } });
+    const change = await r.call('studio_edit', { changes: batch(request) });
+    expect(JSON.stringify([read.body, change.body])).not.toContain(hidden);
+    return { read: read.body, edit: change.body };
+  };
+  const duplicate = await check('meeting hall');
+  expect(duplicate.read).toMatchObject({ items: [], skipped: [{ reason: 'multiple matches' }] });
+  expect(duplicate.edit).toMatchObject({ status: 'unchanged', review: { requests: 0, skipped: [{ reason: 'multiple matches' }] } });
+  const overlong = await check('Regent Street');
+  const why = { reason: 'over the character limit', overLimit: { count: 1, shortest: long.length } };
+  expect(overlong.read).toMatchObject({ maxCharacters: 70, items: [], skipped: [why] });
+  expect(overlong.edit).toMatchObject({ status: 'unchanged', review: { requests: 0, maxCharacters: 70, skipped: [why] } });
+  const omitted = await check('old hall');
+  expect(omitted.read).toMatchObject({ items: [], matchScope: expect.stringMatching(/drafts.*hidden/i) });
+  expect(omitted.edit).toMatchObject({ status: 'unchanged', review: { requests: 0, matchScope: omitted.read.matchScope } });
+  const fits = await check('Regent Street', long.length);
+  expect(fits.read).toMatchObject({ items: [{ sentences: [long] }] });
+  expect(fits.edit).toMatchObject({ status: 'proposed', review: { requests: 0, drafts: [{ text: long }] } });
 });

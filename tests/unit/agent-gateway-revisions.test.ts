@@ -586,3 +586,38 @@ it('keeps the whole client list out of the proposal when formatting is ambiguous
   expect((await r.call('studio_context')).body.proposals).toEqual([]);
   expect(r.session.state).toBe(before);
 });
+
+it('labels matching draft pages and hidden layers before choosing and when reviewing the result', async () => {
+  const state = createStarterState('business', 'The Hall', false);
+  const home = state.pages[state.site.homePageId];
+  const draft = structuredClone(home);
+  draft.id = 'pg_inprogress';
+  draft.route = '/in-progress/';
+  draft.draft = true;
+  draft.title = 'More events';
+  draft.nodes = {};
+  draft.rootIds = [];
+  state.pages[draft.id] = draft;
+  state.site.pageOrder.push(draft.id);
+  const from = 'Opening night at the hall';
+  const to = 'Meet the artists';
+  for (const [index, page] of [home, draft, home].entries()) {
+    const id = 'n_event' + index;
+    page.nodes[id] = { id, kind: 'text', tag: 'p', text: from, ...(index === 2 ? { styles: { base: { hidden: true } } } : {}) };
+    page.rootIds.push(id);
+  }
+  const r = await rig({ state });
+  const { body } = await revise(r, [{ from, to }]);
+  expect(body).toMatchObject({ status: 'needs_input', unresolved: [{ reason: 'ambiguous', total: 3 }] });
+  const [{ choices }] = body.unresolved as Array<{ choices: Array<{ matchId: string; nodeId: string; draft?: true; hidden?: true }> }>;
+  expect(choices.find((c) => c.nodeId === 'n_event0')).not.toHaveProperty('hidden');
+  for (const [nodeId, flag] of [
+    ['n_event1', 'draft'],
+    ['n_event2', 'hidden']
+  ]) {
+    const selected = choices.find((c) => c.nodeId === nodeId);
+    expect(selected).toMatchObject({ [flag]: true });
+    const preview = await revise(r, [{ from, to, matchId: selected!.matchId }]);
+    expect(preview.body).toMatchObject({ status: 'proposed', revisions: [{ nodeId, [flag]: true }] });
+  }
+});

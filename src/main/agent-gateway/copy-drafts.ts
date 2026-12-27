@@ -66,6 +66,7 @@ const common = {
       `A hard limit for each draft. Defaults to 160 for search, 220 for excerpts and 300 for rewrites. Set this explicitly to shorten a field longer than ${maxCopyCharacters} characters.`
     )
 };
+const matchScope = 'Each published source is searched separately. Excludes drafts and layers hidden at every screen size.';
 const phrase = z.string().trim().min(1).max(160).optional();
 const replaceExisting = z.boolean().default(false).describe('Include fields that already have their own text.');
 const references = z.array(z.string().trim().min(1)).min(1).max(maxCopyItems).optional();
@@ -91,13 +92,13 @@ const schema = z.discriminatedUnion('task', [
           'With a verbatim model draft, include the original sentences for skipped items marked canRevise when they fit. Choose by number starting at 1.'
         ),
       contains: phrase.describe(
-        'With verbatim true, scan up to 60,000 characters for sentences containing this literal phrase, ignoring case. Without a filter, scan the first 3,000. At most 18 sentences and 3,000 characters are offered. Check shortenedSource for omissions.'
+        'With verbatim true, scan up to 60,000 characters for this literal phrase, ignoring case. Otherwise scan 3,000. Offer up to 18 sentences and 3,000 characters. Check shortenedSource and overLimit. Increase maxCharacters to fit the shortest omitted sentence if it fits the draft limit.'
       ),
       onlyMatch: z
         .literal(true)
         .optional()
         .describe(
-          'With verbatim true and contains, copy a complete statement only if the phrase occurs once in the entire source. No model. Skip existing text and incomplete searches. Omit instruction and model.'
+          'With verbatim true and contains, copy a complete statement only for a single occurrence in each published source. Excludes drafts and hidden layers. No model. Skip existing text and incomplete searches. Omit instruction and model.'
         ),
       instruction: instruction.optional(),
       ...common
@@ -319,7 +320,7 @@ function documents(site: ProjectState, input: Exclude<Request, Rewrite>): Plan |
         prompt: promptFor(language),
         skip,
         before: page.seo?.description,
-        source: skip ? '' : words(language, pageText(site, page)),
+        source: skip ? '' : words(language, pageText(site, page, { keepRepeats: input.verbatim })),
         change: (description) => ({ operation: 'page.update', input: { pageId: id, description }, document })
       });
     } else {
@@ -432,9 +433,14 @@ async function copyPlan(state: ProjectState, input: Request) {
     const choices = window?.sentences;
     const source = choices ? choices.join('\n') : clipSource(item.source, maxDraftSource);
     const shortened = !skip && (window ? window.shortened : source.length < item.source.length);
-    const where = { item: index + 1, ...item.address, ...(shortened ? { shortenedSource: true as const } : {}) };
+    const where = {
+      item: index + 1,
+      ...item.address,
+      ...(shortened ? { shortenedSource: true as const } : {}),
+      ...(window?.overLimit ? { overLimit: window.overLimit } : {})
+    };
     if (exact && shortened) skip = 'incomplete search';
-    else if (choices && !choices.length) skip = 'no suitable sentence';
+    else if (choices && !choices.length) skip = window?.overLimit ? 'over the character limit' : 'no suitable sentence';
     else if (exact && choices && contains) {
       // A second hit in a question or overlong sentence still makes a literal request ambiguous.
       const body = item.source.normalize().toLowerCase();
@@ -586,6 +592,7 @@ export async function inspectCopyBatch(state: ProjectState, { request, sources, 
   if (replacements && replacements.length !== items.length) return 'Supply each eligible item exactly once. Leave skipped items out.';
   return {
     task: request.task,
+    ...('contains' in request && request.contains ? { matchScope } : {}),
     items,
     skipped,
     maxCharacters: plan.limit,
@@ -770,6 +777,8 @@ export async function prepareCopy(
   if (changes.length) for (const row of skipped) if (gaps.has(row.item)) row.canRevise = true;
   const review = {
     task,
+    ...('contains' in input && input.contains ? { matchScope } : {}),
+    ...(plan.rows.some((row) => row.where.overLimit) ? { maxCharacters: limit } : {}),
     ...(device ? { model: device.model } : picks ? { selected: true } : { onlyMatch: true }),
     requests,
     ...(checks ? { checks } : {}),
