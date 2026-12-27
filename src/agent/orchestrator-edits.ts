@@ -263,20 +263,55 @@ export async function chooseComponentText(attempt: RunAttempt) {
   if (!plan) return;
   const unchanged = (summary: string) => ({ status: 'no-changes' as const, summary });
   if (!plan.choices) return unchanged(plan.notice + ' Nothing changed.');
-  const { choices, value } = plan;
+  const { choices } = plan;
   const revision = session.revision;
+  const valueFor = (line: (typeof choices)[number]) => line.replacement ?? plan.value;
+  const description = (line: (typeof choices)[number]) =>
+    (line.bound ? 'Default' : 'Shared text') + ' from “' + line.previous + '” to “' + valueFor(line) + '”';
+  const change = (line: (typeof choices)[number]): EditOperation => ({
+    type: 'node.setContent',
+    owner: { kind: 'component', id: definitionId },
+    nodeId: line.nodeId,
+    field: 'text',
+    value: valueFor(line)
+  });
+  if (plan.exchange) {
+    const answer = await askUser(
+      attempt,
+      'Swap both lines of text wherever this component is used? Placements with their own text keep it.',
+      ['Keep the original', 'Swap both lines'],
+      false,
+      undefined,
+      'running',
+      undefined,
+      { detail: choices.map(description).join('\n') }
+    );
+    if (attempt.signal.aborted || attempt.keepAsked) throw new Error('Canceled');
+    if (revision !== session.revision || turnSteers(msg).length)
+      return unchanged('The request or component changed. Check both lines again. Nothing changed.');
+    if (answer !== 'Swap both lines') return unchanged('No text changed.');
+    return applyChosenText(
+      attempt,
+      choices.map(change),
+      revision,
+      'Swap component text',
+      'Swapped “' + choices[0].previous + '” and “' + choices[1].previous + '”. Placements with their own text kept it.'
+    );
+  }
   let choice = choices[0];
   if (choices.length > 1) {
     const answer = await askUser(
       attempt,
-      'Which line should read “' + value + '”? This changes the component wherever it is used. Placements with their own text keep it.',
+      (choices.some((c) => c.replacement) ? 'Which price should change to “' : 'Which line should read “') +
+        plan.value +
+        '”? This changes the component wherever it is used. Placements with their own text keep it.',
       [...choices.map((c) => c.label), 'Keep the original'],
       false,
       undefined,
       'running',
       undefined,
       {},
-      [...choices.map((c) => (c.bound ? 'Default' : 'Shared text') + ' from “' + c.previous + '” to “' + value + '”'), null]
+      [...choices.map(description), null]
     );
     if (attempt.signal.aborted || attempt.keepAsked) throw new Error('Canceled');
     if (revision !== session.revision || turnSteers(msg).length)
@@ -285,17 +320,12 @@ export async function chooseComponentText(attempt: RunAttempt) {
     if (!selected) return unchanged('No text changed.');
     choice = selected;
   }
+  const value = valueFor(choice);
   if (value === choice.previous) return unchanged('That line already reads “' + value + '”. Nothing changed.');
   const summary = choice.bound
     ? 'Changed the default from “' + choice.previous + '” to “' + value + '”. Placements with their own text kept it.'
     : 'Changed the shared text from “' + choice.previous + '” to “' + value + '”.';
-  return applyChosenText(
-    attempt,
-    { type: 'node.setContent', owner: { kind: 'component', id: definitionId }, nodeId: choice.nodeId, field: 'text', value },
-    revision,
-    'Change component text',
-    summary
-  );
+  return applyChosenText(attempt, change(choice), revision, 'Change component text', summary);
 }
 
 /** Apply a batch of the model's to the project, once everything that holds the run back has passed it. */
@@ -511,7 +541,7 @@ export async function applyChange(
     return refused(
       attempt,
       'INVALID_ARGUMENT',
-      'Nothing changed. The original words belong to a different layer. Read the component and use the nodeId with that exact text.',
+      'Nothing changed. Check which field the author asked to change. Read the component and use that field’s nodeId. If the quote names a nearby item, keep its name.',
       true
     );
   if (

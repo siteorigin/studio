@@ -888,6 +888,99 @@ describe('SiteOrigin Studio’s own model loader', () => {
       }
     });
 
+    it.each([false, true])('confirms a two-way switch and preserves both lines with one Undo, accept %s', async (accept) => {
+      const { session, send, definitionId, context, before } = await studioCard('other');
+      const turn = await send(
+        'Switch “Queue outside” with “Doors at six”.',
+        context,
+        [],
+        accept ? 'completed' : 'no-changes',
+        undefined,
+        (choices) => (accept ? choices[1] : choices[0])
+      );
+      try {
+        expect(turn.bodies).toHaveLength(0);
+        expect(turn.message?.questions).toHaveLength(1);
+        if (accept) {
+          const expected = structuredClone(before);
+          expected.components[definitionId].properties.caption.default = 'Queue outside';
+          const other = expected.components[definitionId].tree!.nodes.again;
+          if (other.kind !== 'text') throw Error('Missing second line');
+          other.text = 'Doors at six';
+          expect(session.state).toEqual(expected);
+          await turn.undo();
+        }
+        expect(session.state).toEqual(before);
+      } finally {
+        await turn.close();
+      }
+    });
+
+    it('changes just the chosen exact amount in a longer default without asking the model to copy it', async () => {
+      const { session, send, definitionId, context } = await studioCard('other');
+      const owner = { kind: 'component' as const, id: definitionId };
+      await session.apply(
+        {
+          operations: [
+            { type: 'node.setContent', owner, nodeId: 'time', field: 'text', value: 'From $20 a month' },
+            { type: 'node.setContent', owner, nodeId: 'again', field: 'text', value: 'A $20 deposit' }
+          ]
+        },
+        { source: 'user', label: 'Plan price' }
+      );
+      const before = structuredClone(session.state);
+      const turn = await send('Change "$20" to "$25".', context, [], 'completed', undefined, (choices) => choices[0]);
+      try {
+        expect(turn.bodies).toHaveLength(0);
+        expect(turn.message?.questions?.[0].choiceDescriptions).toEqual([
+          expect.stringContaining('From $25 a month'),
+          expect.stringContaining('A $25 deposit'),
+          null
+        ]);
+        const expected = structuredClone(before);
+        expected.components[definitionId].properties.caption.default = 'From $25 a month';
+        expect(session.state).toEqual(expected);
+        await turn.undo();
+        expect(session.state).toEqual(before);
+      } finally {
+        await turn.close();
+      }
+    });
+
+    it('uses a quoted plan name to locate the requested price and never suggests overwriting the heading', async () => {
+      const { session, send, definitionId, context } = await studioCard('other');
+      const owner = { kind: 'component' as const, id: definitionId };
+      const made = await session.apply(
+        {
+          operations: [
+            { type: 'node.setContent', owner, nodeId: 'time', field: 'text', value: 'Basic' },
+            { type: 'node.setContent', owner, nodeId: 'again', field: 'text', value: '$20' }
+          ]
+        },
+        { source: 'user', label: 'Plan and price' }
+      );
+      expect(made.ok).toBe(true);
+      const before = structuredClone(session.state);
+      const edit = (id: string, nodeId: string) => ({
+        id,
+        name: 'edit_definition_node',
+        args: { nodeId, content: { text: '$25' } }
+      });
+      const turn = await send('Change the price for “Basic” to “$25”.', context, [edit('wrong', 'time'), edit('right', 'again')]);
+      try {
+        const refused = JSON.parse(turn.receipts.get('wrong')!);
+        expect(refused).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENT', recoverable: true } });
+        expect(refused.error.message).not.toContain('with that exact text');
+        expect(JSON.parse(turn.receipts.get('right')!)).toMatchObject({ ok: true });
+        const expected = applyOperations(before, [{ type: 'node.setContent', owner, nodeId: 'again', field: 'text', value: '$25' }]).state;
+        expect(session.state).toEqual(expected);
+        await turn.undo();
+        expect(session.state).toEqual(before);
+      } finally {
+        await turn.close();
+      }
+    });
+
     it('blocks a model writing a quoted replacement into a different layer and allows the correct retry', async () => {
       const { session, send, definitionId, context, before } = await studioCard('other');
       const edit = (id: string, nodeId: string) => ({

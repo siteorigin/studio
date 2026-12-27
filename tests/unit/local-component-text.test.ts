@@ -114,3 +114,80 @@ describe('one exact change in a whole component', () => {
     if (kind === 'short') expect(result?.notice).toContain('longer');
   });
 });
+
+describe('the first quote can identify a neighbouring field', () => {
+  const def = fixture();
+  const propose = (nodeId: string) => ({
+    type: 'node.setContent' as const,
+    owner: { kind: 'component' as const, id: def.id },
+    nodeId,
+    field: 'text' as const,
+    value: '$25'
+  });
+  it.each([
+    'Change the price for “Chorus” to “$25”.',
+    'Set the ticket cost OF "Chorus" to "$25".',
+    'Update the line below “Chorus” to “$25” please.',
+    'Change the price on the “Chorus” to “$25”.',
+    'Set the amount under "Chorus" to "$25".'
+  ])('leaves the reference alone in %s', (request) => {
+    expect(misplacedComponentText(def, request, [propose('time')])).toBe(false);
+    expect(misplacedComponentText(def, request, [propose('name')])).toBe(true);
+    expect(misplacedComponentText(def, request, [propose('time'), propose('name')])).toBe(true);
+  });
+  it.each(['For the audition, change the price from “Chorus” to “$25”.', 'Change the wording of “Chorus” to “$25”.'])(
+    'keeps the old text as the target for %s',
+    (request) => {
+      expect(misplacedComponentText(def, request, [propose('time')])).toBe(true);
+      expect(misplacedComponentText(def, request, [propose('name')])).toBe(false);
+    }
+  );
+});
+
+describe('exact amounts and exchanging two component lines', () => {
+  const priced = (line: string) => {
+    const def = fixture();
+    def.properties.next.default = line;
+    return def;
+  };
+  it.each([
+    ['From $20 a month', 'Change "$20" to "$25".', 'From $25 a month'],
+    ['Pay £20.95/month.', 'Use “£19” instead of “£20.95”.', 'Pay £19/month.'],
+    ['From €20,50.', 'Replace “€20,50” with “€21,50”.', 'From €21,50.'],
+    ['Tickets cost $20, including the programme.', 'Change "$20" to "$25".', 'Tickets cost $25, including the programme.']
+  ])('preserves the rest of %s', (line, request, replacement) => {
+    expect(componentLineChoices(priced(line), request)?.choices).toEqual([expect.objectContaining({ previous: line, replacement })]);
+  });
+  it.each(['From $200 a month', 'From $20.00 a month', 'US$20 only', '$20,000', '$20 and $20', '$20k', 'Save $$20', 'From $20,90'])(
+    'does not pick part of an amount or an ambiguous amount in %s',
+    (line) => {
+      expect(componentLineChoices(priced(line), 'Change "$20" to "$25".')?.choices).toBeUndefined();
+    }
+  );
+  it('checks the length of the whole new line', () => {
+    const def = priced('From $20');
+    const prop = def.properties.next;
+    if (prop.type !== 'string') throw Error('Missing price');
+    prop.maxLength = 8;
+    expect(componentLineChoices(def, 'Change "$20" to "$250".')?.notice).toContain('longer');
+  });
+  it('requires exactly one instance of each line to swap and checks both binding limits', () => {
+    const def = priced('Tuesday');
+    const request = 'Switch “Chorus” with “Tuesday”.';
+    expect(componentLineChoices(def, request)).toMatchObject({
+      exchange: true,
+      choices: [
+        { nodeId: 'name', replacement: 'Tuesday' },
+        { nodeId: 'time', replacement: 'Chorus' }
+      ]
+    });
+    expect(componentLineChoices(def, 'Switch “Chorus” with “Thursday”.')?.choices).toBeUndefined();
+    const reversed = 'Swap “Tuesday” and “Chorus”.';
+    expect(componentLineChoices(def, reversed)).toMatchObject({ exchange: true });
+    const prop = def.properties.next;
+    if (prop.type !== 'string') throw Error('Missing text');
+    prop.maxLength = 4;
+    expect(componentLineChoices(def, request)?.notice).toContain('longer');
+    expect(componentLineChoices(def, reversed)?.notice).toContain('longer');
+  });
+});

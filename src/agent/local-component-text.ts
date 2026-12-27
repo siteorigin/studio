@@ -41,6 +41,8 @@ function instruction(request: string) {
   const command = /^(?:change|update|set|edit|replace|rename|switch)(?: (?:only|just))?(?: (.+))?$/;
   if (quoted.length === 2) {
     const join = words(request.slice(first.end, last.start));
+    if (/^(?:switch|swap|exchange)$/.test(prefix) && /^(?:and|with)$/.test(join))
+      return { previous: first.value, value: last.value, exchange: true };
     if (prefix === 'use' && /^(?:instead of|in place of)$/.test(join)) return { previous: last.value, value: first.value };
     const action = command.exec(prefix.replace(/ from$/, ''));
     if (!action || !/^(?:to|with|→|->)$/.test(join)) return;
@@ -69,6 +71,16 @@ export function misplacedComponentText(def: ComponentDefinition, request: string
   if (!reversed && !/^(?:to|with|→|->)$/.test(join)) return false;
   const [previous, next] = reversed ? [quoted[1], quoted[0]] : quoted;
   if (!previous.value || previous.value === next.value) return false;
+  // In “price for 'Basic'” the quote locates the field. In “price
+  // from '$20'” it is the content being replaced. A reference must
+  // survive the edit, including when the model sends a whole batch.
+  const prefix = request.slice(0, previous.start).trimEnd();
+  const reference =
+    !reversed &&
+    (/\b(?:under|below|beneath|above|beside|next to|following|inside|after|before)(?:\s+(?:the|this))?$/i.test(prefix) ||
+      /\b(?:price|amount|cost|fee|rate|subtitle|description|date|label|time|caption|address|heading|title|link|number)\s+(?:for|of|on|in)(?:\s+(?:the|this))?$/i.test(
+        prefix
+      ));
   let rows: ReturnType<typeof componentTextNodes> | undefined;
   for (const op of operations) {
     if (
@@ -80,9 +92,24 @@ export function misplacedComponentText(def: ComponentDefinition, request: string
     )
       continue;
     rows ??= componentTextNodes(def, def.tree);
-    if (rows.some((r) => r.text === previous.value) && !rows.some((r) => r.nodeId === op.nodeId && r.text === previous.value)) return true;
+    const matches = rows.some((r) => r.nodeId === op.nodeId && r.text === previous.value);
+    if (reference ? matches : !matches && rows.some((r) => r.text === previous.value)) return true;
   }
   return false;
+}
+
+// A currency symbol and the complete amount form a distinct target
+// inside a sentence. Avoid partial numbers, abbreviations and repeated
+// amounts. Keep the punctuation and the surrounding words verbatim.
+const money = /^\p{Sc}\d+(?:[.,]\d{1,2})?$/u;
+function replaceAmount(line: string, previous: string, value: string) {
+  if (!money.test(previous) || !money.test(value)) return;
+  const index = line.indexOf(previous);
+  if (index < 0 || index !== line.lastIndexOf(previous)) return;
+  const left = line.slice(0, index);
+  const right = line.slice(index + previous.length);
+  if (/[\p{L}\p{N}\p{Sc}]$/u.test(left) || /^(?:[\p{L}\p{N}\p{Sc}]|[.,'’\s]\d)/u.test(right)) return;
+  return left + value + right;
 }
 
 export function componentLineChoices(def: ComponentDefinition, request: string) {
@@ -117,7 +144,16 @@ export function componentLineChoices(def: ComponentDefinition, request: string) 
   for (const [i, row] of rows.entries()) {
     if (row.rich || !plain(row.text) || typeof row.tag !== 'string') return;
     const heading = /^h[1-6]$/.test(row.tag);
-    if (edit.previous !== undefined && row.text !== edit.previous) continue;
+    let replacement: string | undefined;
+    if (edit.exchange) {
+      if (row.text === edit.previous) replacement = edit.value;
+      else if (row.text === edit.value) replacement = edit.previous;
+      else continue;
+    } else if (edit.previous !== undefined && row.text !== edit.previous) {
+      replacement = replaceAmount(row.text, edit.previous, edit.value);
+      if (!replacement) continue;
+      if (!plain(replacement)) return { notice: 'The new line is too long. Select the layer to edit it.' };
+    }
     if (edit.noun === 'paragraph' && row.tag !== 'p') continue;
     if (['heading', 'title', 'headline'].includes(edit.noun ?? '') && !heading) continue;
     if (row.binding) {
@@ -129,13 +165,15 @@ export function componentLineChoices(def: ComponentDefinition, request: string) 
         return {
           notice: 'That wording is shared by more than one field. Open the component properties to check which uses should change.'
         };
-      if (prop.maxLength !== undefined && edit.value.length > prop.maxLength)
+      if (prop.maxLength !== undefined && (replacement ?? edit.value).length > prop.maxLength)
         return { notice: 'The new text is longer than this field allows. Try a shorter line.' };
     }
     const kind = heading ? 'Heading' : row.tag === 'p' ? 'Paragraph' : 'Text';
     const label = kind + ' ' + (i + 1) + ', ' + row.text;
-    choices.push({ nodeId: row.nodeId, previous: row.text, bound: !!row.binding, label });
+    choices.push({ nodeId: row.nodeId, previous: row.text, bound: !!row.binding, label, ...(replacement ? { replacement } : {}) });
   }
   if (!choices.length) return { notice: 'I couldn’t find a matching line in this component. Check the original text or select the layer.' };
-  return { choices, value: edit.value };
+  if (edit.exchange && (choices.length !== 2 || choices[0].previous === choices[1].previous || edit.previous === edit.value))
+    return { notice: 'I need two different lines that each appear once to swap their text. Check the original words.' };
+  return { choices, value: edit.value, exchange: edit.exchange };
 }
