@@ -2338,7 +2338,7 @@ const RUNTIME_UTIL = /^(?:\.\.|#lib\/siteorigin)\/runtime\/util\.js$/;
 /** What a part's code shows of its text (codePartTexts): the marked paths, and the properties whose presence also decides what shows outside it. */
 export interface CodePartText {
   paths: string[];
-  /** Grouped list fields a pointer can identify exactly. Never part-wide permissions. */
+  /** List fields a pointer can identify exactly. Never part-wide permissions. */
   itemMarkers?: string[];
   /** Pictures passed directly to the runtime inside this part. Only their alternative text may change. */
   imageAlts?: string[];
@@ -2362,6 +2362,24 @@ function markedTextPath(attr: Node, hook: string): { path: string; prop: string;
   const path = written === null ? null : parseCodeTextPath(written);
   if (!path || args.length !== (path.field === undefined ? 1 : 2)) return null;
   return { path: written!, ...path, ...(path.field !== undefined ? { item: args[1] } : {}) };
+}
+
+/** A marked row value, directly or handed intact to a formatting snippet.
+ * Some labels use the item number as a fallback for an empty field. */
+function printsItemField(fragment: Node | undefined, reads: (n: Node) => boolean): boolean {
+  const shown = (fragment?.nodes as Node[] | undefined)?.filter((n) => n.type !== 'Text' || String(n.data).trim());
+  if (shown?.length !== 1) return false;
+  const single = shown[0];
+  if (single.type === 'IfBlock') {
+    const test = single.test as Node;
+    const args = test.type === 'CallExpression' ? (test.arguments as Node[]) : [test];
+    return args.length === 1 && reads(args[0]) && printsItemField(single.consequent as Node, reads);
+  }
+  const value = single.expression as Node | undefined;
+  if (single.type === 'ExpressionTag' && value) return reads(value);
+  if (single.type !== 'RenderTag' || value?.type !== 'CallExpression' || (value.callee as Node)?.type !== 'Identifier') return false;
+  const args = value.arguments as Node[];
+  return args.length === 1 && reads(args[0]);
 }
 
 /** Whether an identifier is a name being read, not a property after a dot or an object literal's key. */
@@ -2848,6 +2866,9 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
   };
   /** Each part's elements, with the nodes around each, outermost first. */
   const hosts = new Map<string, Array<{ node: Node; around: Node[] }>>();
+  // A pointer can distinguish the two branches of a conditional class
+  // (a featured quote versus an ordinary one). A part selection cannot.
+  const conditionalHosts = new Map<string, Set<Node>>();
   const markers: Array<{ path: string; prop: string; field?: string; item?: Node; around: Node[] }> = [];
   /**
    * What the markup reads: a property (`field` for one field of its items, `null` for all of them), whether only for
@@ -2911,6 +2932,8 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
       const spread = attrs.some((a) => a.type === 'SpreadAttribute');
       const id = spread ? null : marker ? markerName(marker) : !conditional && hooked.size === 1 ? [...hooked][0] : null;
       if (id !== null) hosts.set(id, [...(hosts.get(id) ?? []), { node: n, around }]);
+      else if (conditional && !spread && !marker)
+        for (const part of hooked) conditionalHosts.set(part, (conditionalHosts.get(part) ?? new Set()).add(n));
     }
     // A component's tag reads the name it is called by: one worked out from a text shows something else as it changes.
     if (n.type === 'Component') readName(String(n.name).split('.')[0], n, parent, around);
@@ -2935,8 +2958,9 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
   const inside = (part: string, around: Node[]) =>
     !around.some(opaque) && (hosts.get(part) ?? []).some(({ node }) => around.includes(node));
   const out: Record<string, Omit<CodePartText, 'parts'>> = {};
-  for (const part of hosts.keys()) {
+  for (const part of new Set([...hosts.keys(), ...conditionalHosts.keys()])) {
     const own = new Set((hosts.get(part) ?? []).map((h) => h.node));
+    const clickable = new Set([...own, ...(conditionalHosts.get(part) ?? [])]);
     /** A part shown once per item of a list: its elements are inside an {#each}. */
     const repeated = (hosts.get(part) ?? []).some((h) => h.around.some((a) => a.type === 'EachBlock'));
     // A heading can be written as a choice of literal tags. Every branch must show only this part.
@@ -2974,31 +2998,26 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
           : null;
       const ownItem =
         m.field === undefined || (item !== null && item.list === m.prop && (item.each.context as Node)?.type === 'Identifier');
-      // A grouped list iterates group.items, so the part alone still grants
-      // no field. A direct click also identifies a particular inline marker.
-      // Record only keyed rows printing that very row's unmodified field.
-      if (item && m.field && nested && inside(part, m.around)) {
+      // A list marker addresses one specific cell. Other uses of that
+      // field can rule out a part-wide edit without invalidating a click.
+      if (item && m.field && !m.around.some(opaque) && m.around.some((a) => clickable.has(a))) {
+        const field = m.field;
         const row = item.each.context as Node;
         const list = item.each.expression as Node;
         const key = item.each.key as Node | undefined;
-        const host = m.around.at(-1);
-        const children = ((host?.fragment as Node | undefined)?.nodes as Node[] | undefined)?.filter(
-          (n) => n.type !== 'Text' || String(n.data).trim()
-        );
-        const printed = children?.length === 1 && children[0].type === 'ExpressionTag' ? (children[0].expression as Node) : null;
         const readsField = (n: Node | null | undefined, field: string) =>
           n?.type === 'MemberExpression' &&
           !n.computed &&
           (n.object as Node)?.type === 'Identifier' &&
           (n.object as Node).name === row.name &&
           (n.property as Node)?.name === field;
+        const grouped = nested && list.type === 'MemberExpression' && !list.computed && (list.property as Node)?.name === m.prop;
+        const marked = m.around.at(-1);
         if (
           row.type === 'Identifier' &&
-          list.type === 'MemberExpression' &&
-          !list.computed &&
-          (list.property as Node)?.name === m.prop &&
+          (nested ? grouped : ownItem) &&
           readsField(key, 'id') &&
-          readsField(printed, m.field)
+          printsItemField(marked?.fragment as Node | undefined, (n) => readsField(n, field))
         )
           clicked.add(m.path);
       }
@@ -3061,6 +3080,7 @@ export async function codePartTexts(source: string): Promise<Record<string, Code
         images.add(r.prop);
     }
     for (const r of reads) if (!r.presence && !inside(part, r.around)) images.delete(r.prop);
+    if (!own.size && !clicked.size) continue;
     out[part] = {
       paths: shown,
       ...(clicked.size ? { itemMarkers: [...clicked].sort() } : {}),
