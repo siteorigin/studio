@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { jsonSchema } from '../../src/main/agent-gateway/catalogue';
+import { briefRows } from '../../src/main/project-cli/runbook-feedback';
 import { runbookTool } from '../../src/main/project-cli/runbook';
 import { guidedEdit, RunbookMemory } from '../../src/main/project-cli/runbook-memory';
 
@@ -26,6 +27,8 @@ describe('local runbook references', () => {
       const correction = { task: plan.task, prepare: { ...context, reuse: id } };
       expect(lookup(correction)).toBe(true);
       expect(lookup({ fill: { prepared: id, keep: [1, 12] } })).toBe(true);
+      expect(lookup({ fill: { prepared: id, inspect: true } })).toBe(true);
+      expect(lookup({ fill: { prepared: id, inspect: false } })).toBe(false);
       expect(lookup({ fill: { prepared: id, keep: [13] } })).toBe(false);
       expect(lookup({ fill: { prepared: id, rows: { 1: { text: 'Update' } } } })).toBe(true);
       expect(edit({ projectId: context.projectId, revision: context.revision, mode: 'preview', changes: id })).toBe(true);
@@ -36,6 +39,44 @@ describe('local runbook references', () => {
       }
     }
     expect(JSON.stringify(runbookTool).length).toBeLessThan(3200);
+  });
+
+  it('keeps indistinguishable or clipped field addresses and every word around a change', () => {
+    const row = {
+      row: 1,
+      pageId: 'pg_rooms',
+      page: '/rooms/',
+      section: 'Rooms',
+      label: 'Rates',
+      prop: 'plans',
+      field: 'price',
+      nodeId: 'n_room',
+      itemId: 'i_12',
+      noteId: 'pin1',
+      before: 'from ',
+      from: '€80',
+      after: ' per night',
+      to: '€100'
+    };
+    const next = { ...row, row: 2, nodeId: 'n_second', itemId: 'i_13', noteId: 'pin2' };
+    const short = {
+      row: 1,
+      page: '/rooms/',
+      section: 'Rooms',
+      label: 'Rates',
+      before: 'from ',
+      from: '€80',
+      after: ' per night',
+      to: '€100'
+    };
+    expect(briefRows([row])).toEqual([short]);
+    expect(briefRows([row, next])).toEqual([row, next]);
+    const clipped = { ...row, label: 'Plan…' };
+    const section = { ...next, section: 'Other…' };
+    expect(briefRows([clipped, section])).toEqual([clipped, section]);
+    expect(briefRows([{ ...row, label: '' }])).toBeUndefined();
+    expect(briefRows([{ ...row, noteId: undefined }])).toBeUndefined();
+    expect(row.nodeId).toBe('n_room');
   });
 
   it('confirms exactly the reviewed draft and shows any different locations, results or checks in full', async () => {

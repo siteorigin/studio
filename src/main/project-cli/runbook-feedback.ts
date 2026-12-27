@@ -21,9 +21,33 @@ export function isFeedback(steps: unknown) {
 const options = z.strictObject({
   feedback: z.union([z.literal('open'), z.array(z.string().regex(NOTE_ID_RE)).min(1).max(12)]),
   reviewFile: reviewPath.optional(),
+  briefReview: z.literal(true).optional(),
   checkLayout: z.boolean().optional(),
   notesVersion: notesVersionSchema.optional()
 });
+
+// A client choosing by row needs the exact words and the visible location.
+// Keep the full coordinates for indistinguishable or shortened locations.
+// The stored plan and subsequent identity check always use the full rows.
+const located = z.looseObject({
+  row: z.number().int(),
+  page: z.string().min(1),
+  section: z.string().optional(),
+  label: z.string().min(1),
+  from: z.string(),
+  to: z.string(),
+  noteId: z.string().min(1)
+});
+const addresses = new Set(['noteId', 'pageId', 'nodeId', 'itemId', 'rowId', 'columnId', 'prop', 'field']);
+export function briefRows(revisions: unknown[]) {
+  const rows = z.array(located).safeParse(revisions);
+  if (!rows.success) return;
+  const labels = rows.data.map((r) => JSON.stringify([r.page, r.section, r.label]));
+  return rows.data.map((r, i) => {
+    if (r.label.endsWith('…') || r.section?.endsWith('…') || labels.indexOf(labels[i]) !== labels.lastIndexOf(labels[i])) return r;
+    return Object.fromEntries(Object.entries(r).filter(([k]) => !addresses.has(k)));
+  });
+}
 
 const page = z.object({
   revision: z.number().int(),
@@ -85,7 +109,7 @@ function correction(note: LiveNote) {
 }
 
 type Suggestion = { note: LiveNote; item: NonNullable<ReturnType<typeof correction>> };
-type Held = { id: string; text: string; reason: string; role: string; pageId?: string };
+type Held = { author: string; id: string; text: string; reason: string; role: string; pageId?: string };
 // Keep changes on one page together so neither side of a conflict can
 // slip through a batch boundary. Bound the work even for a long session.
 function batches(suggestions: Suggestion[]) {
@@ -121,7 +145,8 @@ export async function prepareFeedback(
     return unavailable('Use a new absolute HTML path outside the project for reviewFile.');
   if (!parsed.success || opts.reviewShared || opts.targets || (parsed.data.checkLayout && opts.render))
     return unavailable('Choose open feedback or up to 12 open note IDs. Use checkLayout or a render list.');
-  const { feedback, reviewFile, checkLayout } = parsed.data;
+  const { feedback, reviewFile, checkLayout, briefReview } = parsed.data;
+  if (briefReview && opts.reuse !== true) return unavailable('Set reuse to true for a brief review.');
   if (reviewFile && opts.reuse !== true)
     return unavailable('To prepare a separate comparison, use reuse true with a new absolute HTML path in reviewFile.');
   const all = await openNotes(read, revision, pageId, parsed.data.notesVersion);
@@ -131,7 +156,8 @@ export async function prepareFeedback(
   if (feedback !== 'open' && selected.length !== feedback.length)
     return unavailable('Choose distinct open note IDs within the selected page scope.');
   const held: Held[] = [];
-  const hold = (n: LiveNote, reason: string) => held.push({ id: n.id, text: n.text, reason, role: n.authorRole, pageId: n.pageId });
+  const hold = (n: LiveNote, reason: string) =>
+    held.push({ author: n.authorName, id: n.id, text: n.text, reason, role: n.authorRole, pageId: n.pageId });
   const suggestions: Suggestion[] = [];
   for (const note of selected) {
     const item = correction(note);
@@ -209,8 +235,8 @@ export async function prepareFeedback(
   // A clean technical check is never permission to accept a guest's words.
   result.body.status = 'review';
   result.body.feedback = summary(ready);
-  const next = 'Check every suggestion and pending note. Send preview to studio_edit for review. No note was resolved.';
+  const next = 'Review suggestions and pending notes. Send preview to studio_edit. Notes stay open.';
   result.body.next = clean ? next : result.body.next + ' ' + next;
-  if (reviewFile) result.body.next += ' Check exportReview after preview. Send it to studio_act separately to write the file.';
+  if (reviewFile) result.body.next += ' Check exportReview before sending it to studio_act to write the file.';
   return result;
 }

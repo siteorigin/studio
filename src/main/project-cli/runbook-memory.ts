@@ -10,6 +10,7 @@ import type { Reply } from '../agent-gateway/gateway';
 import { proposalReview } from '../agent-gateway/review-args';
 import { textRevisions } from '../agent-gateway/text-revision-args';
 import { SURFACE } from '../agent-gateway/surface';
+import { briefRows } from './runbook-feedback';
 import { preparedId, type guide, type prepare, type Read } from './runbook-inputs';
 import type { changeList } from './runbook-list';
 
@@ -37,6 +38,7 @@ const rowChoices = z
 export const fillList = z
   .strictObject({
     prepared: preparedId,
+    inspect: z.literal(true).optional(),
     keep: z.array(z.number().int().min(1).max(12)).min(1).max(12).optional(),
     // A task list has eight rows. Copy changes can ask for up to twelve
     // locations, each a single match ID.
@@ -47,7 +49,7 @@ export const fillList = z
       )
       .optional()
   })
-  .refine((a) => (a.keep === undefined) !== (a.rows === undefined));
+  .refine((a) => [a.keep, a.rows, a.inspect].filter((v) => v !== undefined).length === 1);
 type Entry = {
   task: string | string[];
   context: Options;
@@ -215,6 +217,7 @@ export class RunbookMemory {
     // The full inputs remain visible in changes. For a clean wording
     // check, send the field-by-field receipt once, on the actual preview.
     // A warning still needs its locations now, before taking another step.
+    const brief = plan.feedback && plan.context.values?.briefReview ? briefRows(plan.feedback.revisions) : undefined;
     const { revisions, ...details } = body;
     const summary =
       plan.preview?.changes[0]?.operation === 'revise_site_text' && body.status === 'ready' && Array.isArray(revisions)
@@ -229,9 +232,15 @@ export class RunbookMemory {
       body: {
         ...summary,
         prepared: id,
-        ...(plan.context.values?.feedback === 'open' && plan.feedback && plan.feedback.revisions.length > 1
-          ? { next: body.next + ' To narrow the draft, send only fill with this prepared ID and keep set to the chosen row numbers.' }
-          : {}),
+        ...(brief && { briefReview: true, revisions: brief }),
+        ...(plan.feedback && {
+          next:
+            body.next +
+            (brief ? ' For full IDs use fill with prepared and inspect true.' : '') +
+            (plan.context.values?.feedback === 'open' && plan.feedback.revisions.length > 1
+              ? ' For a subset use fill with prepared and keep [row numbers].'
+              : '')
+        }),
         ...(plan.choices
           ? {
               next: 'Use fill with this prepared ID. For each unresolved row supply only one listed matchId in rows. Ask the author when uncertain.'
@@ -248,6 +257,31 @@ export class RunbookMemory {
           : {})
       }
     };
+  }
+
+  /** Expanding a short review never consumes it or performs another remote lookup. */
+  async inspect(prepared: string, read: Read): Promise<Reply> {
+    const plan = this.entries.get(prepared)?.plan;
+    if (!plan?.feedback || !plan.context.values?.briefReview || !plan.preview) return expired();
+    const parsed = textRevisions.safeParse(plan.preview.changes[0].input);
+    if (!parsed.success || !parsed.data.notesVersion) return expired();
+    const { notesVersion } = parsed.data;
+    const { projectId, revision } = plan.context;
+    const current = async () => {
+      const ctx = await read('studio_context', {});
+      return !ctx.isError && ctx.body.projectId === projectId && ctx.body.revision === revision;
+    };
+    if (!(await current())) return expired();
+    const notes = await read('studio_read', { operation: 'list_notes', input: { status: 'open', limit: 1, notesVersion } });
+    if (
+      notes.isError ||
+      notes.body.notesVersion !== notesVersion ||
+      notes.body.revision !== revision ||
+      !(await current()) ||
+      this.entries.get(prepared)?.plan !== plan
+    )
+      return expired();
+    return { body: { status: 'review', saved: false, prepared, projectId, revision, revisions: plan.feedback.revisions } };
   }
 
   async preview(input: Record<string, unknown>, read: Read): Promise<Reply> {

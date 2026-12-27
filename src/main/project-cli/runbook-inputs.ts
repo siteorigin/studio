@@ -74,22 +74,20 @@ export const preparedId = z.string().regex(/^r_[\w-]{22}$/);
 export const prepare = z.strictObject({
   projectId: key,
   revision: z.number().int().nonnegative(),
-  render: SURFACE.studio_edit.schema.shape.render.describe('Measure pages by ID or route. Device drafts wait for preview.'),
+  render: SURFACE.studio_edit.schema.shape.render.describe('Page IDs or routes. Device drafts wait for preview.'),
   reuse: z
     .union([z.literal(true), preparedId])
     .optional()
-    .describe('True retains a direct plan for 5 minutes. Pass its ID to revise or send preview to studio_edit.'),
-  page: key.optional().describe('Limit edits to this page ID or route.'),
+    .describe('True keeps a direct plan for 5 min. Revise by ID or send preview to studio_edit.'),
+  page: key.optional().describe('Limit to page ID or route.'),
   targets: z
     .array(z.strictObject({ page: key, values }))
     .min(2)
     .max(8)
     .optional()
     .describe('One per task in order. Omit outer page and values.'),
-  reviewShared: z.literal(true).optional().describe('Check effects beyond these pages for review.'),
-  values: values.describe(
-    'Omit $. Use node for section ID, item for ID or exact label. Find quotes by instruction or by contains with onlyMatch true.'
-  )
+  reviewShared: z.literal(true).optional().describe('Review wider effects.'),
+  values: values.describe('Omit $. Give node ID, item ID or exact label. For quotes use instruction or contains with onlyMatch true.')
 });
 
 const pageRef = z.object({ id: key, route: key });
@@ -262,7 +260,7 @@ export async function bindGuide(
   // phrase, page or match ID. The caller must supply the complete list.
   const revisions = steps.some((s) => s.tool === 'studio_edit' && s.operation === 'revise_site_text');
   const feedback = revisions && !focus && !requires && isFeedback(steps);
-  if ((Object.hasOwn(values, 'feedback') || Object.hasOwn(values, 'reviewFile')) && !feedback)
+  if (['feedback', 'reviewFile', 'briefReview'].some((field) => Object.hasOwn(values, field)) && !feedback)
     return unavailable('Choose a feedback guide to review notes.');
   if (!feedback && revisions && (steps.length !== 1 || focus || requires || !isDeepStrictEqual(steps[0].input, { items: '$items' })))
     return unavailable('Use one revise_site_text step with the local items.');

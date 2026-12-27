@@ -640,6 +640,85 @@ describe('preparing guidance on the open project', () => {
     expect(r.session.state).toEqual(before);
   });
 
+  it('shows concise review rows and can expand them locally before choosing just one', async () => {
+    const { a, r, fetch, title, home, other, node, ask, pin, notes } = await feedback();
+    const one = pin('Change “pier” to “quay”.');
+    const two = pin('Replace "' + title + '" with "Studio in the harbour".', { pageId: other.id, authorName: 'Bea', authorRole: 'host' });
+    const waiting = pin('Can we change “Studio” to “Workroom”?', { authorName: 'Ana' });
+    const before = structuredClone(r.session.state);
+    const values = { feedback: 'open', briefReview: true };
+    const full = await ask({ feedback: 'open' });
+    expect((await ask(values, { reuse: undefined })).body).toMatchObject({ status: 'unavailable', saved: false });
+    const { body } = await ask(values);
+    expect(body).toMatchObject({
+      status: 'review',
+      saved: false,
+      briefReview: true,
+      operation: 'revise_site_text',
+      revisions: [
+        { row: 1, from: title, to: 'Studio in the harbour', page: other.route, label: expect.any(String) },
+        { row: 2, from: 'pier', to: 'quay', page: home.route, before: 'Studio on the ', label: expect.any(String) }
+      ],
+      feedback: {
+        proposed: 2,
+        held: 1,
+        sources: [
+          { row: 1, role: 'host', author: 'Bea' },
+          { row: 2, role: 'viewer', author: 'Reader' }
+        ],
+        pending: [{ id: waiting.id, text: waiting.text, reason: 'review', author: 'Ana' }]
+      },
+      next: expect.stringMatching(/inspect/)
+    });
+    expect(body.affected).toEqual(full.body.affected);
+    expect(body.checked).toEqual(full.body.checked);
+    for (const id of [node, one.id, two.id]) expect(JSON.stringify(body.revisions)).not.toContain(id);
+    const inspect = (prepared: unknown, extra = {}) => a.call('studio_runbook', { fill: { prepared, inspect: true, ...extra } });
+    for (const other of [{ keep: [1] }, { rows: { 1: { title: 'No' } } }]) expect((await inspect(body.prepared, other)).isError).toBe(true);
+    const detail = await inspect(body.prepared);
+    expect(detail.body).toMatchObject({ status: 'review', saved: false, prepared: body.prepared });
+    expect(detail.body.revisions).toEqual(full.body.revisions);
+    const narrow = await a.call('studio_runbook', { fill: { prepared: body.prepared, keep: [2] } });
+    expect(narrow.body).toMatchObject({
+      status: 'review',
+      briefReview: true,
+      revisions: [{ row: 1, from: 'pier', to: 'quay', page: home.route }]
+    });
+    expect((await inspect(body.prepared)).isError).toBe(true);
+    expect((await inspect(narrow.body.prepared)).body.revisions).toMatchObject([{ row: 1, noteId: one.id, nodeId: node, pageId: home.id }]);
+    const proposal = await a.call('studio_edit', narrow.body.preview as Record<string, unknown>);
+    expect(proposal.body).toMatchObject({ confirmedRows: 1, status: 'proposed', saved: false, onlyPages: [home.id] });
+    expect((await inspect(narrow.body.prepared)).isError).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    for (const [, init] of fetch.mock.calls) expect(JSON.parse(String(init.body))).toEqual({ task: pins.goal, local: false });
+    expect(r.session.state).toEqual(before);
+    expect(notes).toEqual([waiting, two, one]);
+  });
+
+  it('does not return a stored review when the project or the discussion changed', async () => {
+    const { a, r, ask, title, pin } = await feedback();
+    const note = pin('Change “' + title + '” to “Shore studio”.');
+    const values = { feedback: 'open', briefReview: true };
+    const read = (prepared: unknown) => a.call('studio_runbook', { fill: { prepared, inspect: true } });
+    const first = await ask(values);
+    expect(first.body.briefReview).toBe(true);
+    note.text = 'Change “' + title + '” to “Shore studios”.';
+    const changed = await read(first.body.prepared);
+    expect(changed.isError).toBe(true);
+    expect(changed.body).not.toHaveProperty('revisions');
+    const fresh = await ask(values);
+    expect(fresh.body.briefReview).toBe(true);
+    const edit = await r.session.apply({ operations: [{ type: 'page.create', title: 'Activity' }] } as never, {
+      label: 'By hand',
+      source: 'user',
+      codeAllowed: true
+    });
+    expect(edit.error?.message).toBeUndefined();
+    const stale = await read(fresh.body.prepared);
+    expect(stale.isError).toBe(true);
+    expect(stale.body).not.toHaveProperty('revisions');
+  });
+
   it('prepares a client comparison locally, follows a narrower selection, and requires a separate file action', async () => {
     const { r, a, ask, pin, title, home, other, fetch, context } = await feedback();
     pin('Replace "' + title + '" with "Our studio".');
