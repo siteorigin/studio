@@ -509,6 +509,7 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
       continue;
     }
     if (choices) sentences.set(where.item, choices);
+    const title = 'quoteTitle' in item.prompt ? item.prompt.quoteTitle : undefined;
     // When there is only one candidate for a specific fact, ask the
     // relevance question directly. There is nothing to rank.
     let text: string | null | undefined;
@@ -517,8 +518,8 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
     else {
       let request;
       if ('field' in item.prompt) request = rewritePrompt(item.prompt.field, source, item.prompt.instruction);
-      else if (choices && item.prompt.quoteTitle !== undefined) {
-        request = instruction ? answerPrompt(instruction, choices) : sentencePrompt(item.prompt.quoteTitle, choices);
+      else if (choices && title !== undefined) {
+        request = instruction ? answerPrompt(instruction, choices, title) : sentencePrompt(title, choices);
       } else request = summaryPrompt(item.prompt.task, source, item.prompt.language, instruction, limit);
       requests++;
       const result = await device.answer(request.system, request.prompt);
@@ -547,7 +548,7 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
         ctx.signal.throwIfAborted();
         if (!current()) return 'The project changed during drafting. Read studio_context again.';
         const reversed = choices.toReversed();
-        const retry = answerPrompt(instruction, reversed);
+        const retry = answerPrompt(instruction, reversed, title);
         requests++;
         orderChecks++;
         const second = await device.answer(retry.system, retry.prompt);

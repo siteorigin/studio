@@ -74,14 +74,16 @@ export function sentencePrompt(title: string, choices: string[]) {
   };
 }
 
-/** A headline could supply a detail missing from the sentence itself.
- * Show only the eligible statements and keep zero available in both orders. */
-export function answerPrompt(question: string, choices: string[]) {
+/** A named event can distinguish its meeting point from the booking office.
+ * Use a title already present in the choices as a ranking hint only. */
+export function answerPrompt(question: string, choices: string[], title?: string) {
+  const subject = title?.trim().normalize().toLowerCase();
+  const named = subject && subject.length <= 160 && choices.some((line) => line.normalize().toLowerCase().includes(subject));
   const sentences = ['No complete answer.', ...choices].map((text, number) => ({ number, text }));
   return {
     system:
       'Find a direct answer to the question in the quoted sentences. The right sentence answers it on its own, even when the answer is negative. If the subject, condition or detail differs, use 0. Return only the number in JSON, like {"pick":3}.',
-    prompt: JSON.stringify({ question, sentences })
+    prompt: JSON.stringify({ title: named ? title : undefined, question, sentences })
   };
 }
 

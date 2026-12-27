@@ -1546,3 +1546,25 @@ it('pages explicit fields while checking duplicates across every window', async 
   expect(duplicate.body.message).toMatch(/each field only once/);
   expect(inputs).toEqual([]);
 });
+
+it('can rank by a named subject from the body but checks its chosen sentence alone', async () => {
+  const replies = ['{"pick":2}', 'YES', '{"pick":2}', '{"pick":0}'];
+  const { r, inputs, attach } = await connected(async function* () {
+    yield done(replies.shift()!);
+  });
+  attach();
+  const found = 'Report 0 starts at 42 Pier Road.';
+  const request = await quotedPosts(r, [
+    ['The booking office is at 21 King Street.', found, 'The return bus stops at 35 Church Lane.'],
+    ['We meet at the breakwater.', 'Ask at the desk for directions.']
+  ]);
+  const { body } = await r.call('studio_edit', {
+    changes: batch({ ...request, instruction: 'Choose the sentence giving the starting address.' })
+  });
+  expect(body).toMatchObject({ status: 'proposed', review: { drafts: [{ item: 1, text: found }], skipped: [{ item: 2 }] } });
+  const prompts = inputs.map((input) => JSON.parse(String(input.messages.at(-1)?.content)));
+  expect(prompts[0].title).toBe('Report 0');
+  expect(prompts[2].title).toBe('Report 0');
+  expect(prompts[1]).toEqual({ question: 'Choose the sentence giving the starting address.', evidence: found });
+  expect(prompts[3]).not.toHaveProperty('title');
+});
