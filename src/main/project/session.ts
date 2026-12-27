@@ -3832,8 +3832,8 @@ export class ProjectSession extends EventEmitter {
   diagnostics(): Diagnostic[] {
     return sessionCommands.diagnostics(this.host);
   }
-  documentDiagnostics(state: ProjectState): Diagnostic[] {
-    return sessionCommands.documentDiagnostics(this.host, state);
+  documentDiagnostics(state: ProjectState, advicePages?: ReadonlySet<string>): Diagnostic[] {
+    return sessionCommands.documentDiagnostics(this.host, state, advicePages);
   }
   adviceReady(): AdviceValidation | undefined {
     return sessionCommands.adviceReady(this.host);

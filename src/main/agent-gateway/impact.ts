@@ -135,7 +135,12 @@ export function impactOf(
     });
     const pageIds = shown.filter((id) => !created(id));
     const all = touched === 'all' && ids.length === Object.keys(after.pages).length;
-    const introduced = introducedDiagnostics(session.documentDiagnostics(before), session.documentDiagnostics(after));
+    // A title can be visible in navigation throughout the site. Keep
+    // that reach for onlyPages and review, but run page-specific advice
+    // on the changed documents. Cross-page checks still see both sites.
+    const edited = new Set(documents.flatMap((path) => PAGE_DOC.exec(path)?.[1] ?? []));
+    const pages = edited.size > 0 && edited.size === documents.length && edited.size < after.site.pageOrder.length ? edited : undefined;
+    const introduced = introducedDiagnostics(session.documentDiagnostics(before, pages), session.documentDiagnostics(after, pages));
     return {
       changes: describeOps(operations, before, after, results).map((c) => c.label),
       affected: {
@@ -158,7 +163,11 @@ export function impactOf(
         documents: documents.map(disposable ? checkedName : name)
       },
       checked: { structure: 'passed', newProblems: introduced.map(disposable ? checkedProblem : problem) },
-      notChecked: ['how it looks (studio_look)', 'the whole site before launch (check_launch)']
+      notChecked: [
+        'how it looks (studio_look)',
+        ...(pages ? ['page advice on unchanged pages'] : []),
+        'the whole site before launch (check_launch)'
+      ]
     };
   }
   return { beyond, report };
