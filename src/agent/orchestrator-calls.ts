@@ -961,7 +961,10 @@ export async function runCalls(
     !/\b(?:links?|where|each (?:token|swatch)|contrast|hex|values?|compare)\b/i.test(attempt.userMsg.text)
       ? (attempt.ctx?.selection ?? undefined)
       : undefined;
-  const reads = localQuestion || (!ask && guardReads) ? projectReadWindow(items, attempt.recentReadResults) : undefined;
+  const reads =
+    localQuestion || (!ask && guardReads)
+      ? projectReadWindow(items, attempt.recentReadResults, ask ? undefined : LIMITS.toolCalls)
+      : undefined;
   // Unusable questions never reach the author, so waiting for their reply
   // cannot break this loop. Preserve any checked work and the current scope.
   if (!ask && reads && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && repeatedRejections(reads, QUESTION_TOOLS)) {

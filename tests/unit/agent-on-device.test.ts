@@ -3235,6 +3235,28 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(session.state).toEqual(before);
   });
 
+  it('stops a local editor circling three batches of three sections before it spends its tool budget', async () => {
+    const { session, send } = await offlineEditor('local-2b', false, false, true, true);
+    const before = structuredClone(session.state);
+    const targets = Object.values(before.pages).flatMap((page) => page.rootIds.map((nodeId) => ({ pageId: page.id, nodeId })));
+    expect(targets.length).toBeGreaterThanOrEqual(9);
+    const turns = Array.from({ length: 10 }, (_, turn) => {
+      const start = (turn % 3) * 3;
+      return targets.slice(start, start + 3).map((args, k) => ({ id: turn + '-' + k, name: 'read_page', args }));
+    });
+    const { bodies, message } = await send(
+      'Check existing sections, then add a pricing page and a booking form.',
+      { scope: 'site' },
+      turns,
+      'failed'
+    );
+    expect(bodies).toHaveLength(9);
+    expect(bodies.slice(6).every((b) => b.messages[0].content.includes('same result twice'))).toBe(true);
+    expect(message?.result?.summary).toContain('without making any changes');
+    expect(message?.result?.canUndo).toBe(false);
+    expect(session.state).toEqual(before);
+  });
+
   it('stops after three unusable permission questions without widening the selection or changing the site', async () => {
     const { session, id, send } = await offlineEditor('local-4b', false, false, true, true);
     const before = structuredClone(session.state);

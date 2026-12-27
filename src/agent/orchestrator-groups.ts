@@ -856,7 +856,7 @@ export function runTools(attempt: RunAttempt): RunTools {
     !last.isError &&
     attempt.recentReadResults.size >= 2
   ) {
-    const reads = projectReadWindow(attempt.items, new Map(attempt.recentReadResults));
+    const reads = projectReadWindow(attempt.items, new Map(attempt.recentReadResults), attempt.recentReadResults.size);
     if (repeatedProjectReads(reads) >= 2 || repeatsProjectReadCycle(reads, 2)) actual.repeatedRead = true;
   }
   if (

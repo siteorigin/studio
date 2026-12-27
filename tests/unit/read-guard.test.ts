@@ -93,6 +93,46 @@ describe('Project read guard', () => {
     }
   });
 
+  it.each([
+    [9, 3],
+    [12, 1],
+    [15, 5],
+    [32, 8]
+  ])('compares three full passes through %i sections in groups of %i on an edit', (count, size) => {
+    const history: CanonicalItem[] = [];
+    const originals = new Map<CanonicalItem, string>();
+    for (let offset = 0; offset < 3 * count; offset += size) {
+      const toolCalls = Array.from({ length: size }, (_, i) => ({
+        id: String(i),
+        name: 'read_page',
+        arguments: JSON.stringify({ nodeId: 'n' + ((offset + i) % count) })
+      }));
+      history.push({ kind: 'assistant', text: '', toolCalls });
+      for (const { id, name } of toolCalls)
+        history.push({ kind: 'tool_result', callId: id, name, content: JSON.stringify({ ok: true, revision: 1, body: 'value' + id }) });
+      const recent = projectReadWindow(history, originals, 100);
+      expect(repeatsProjectReadCycle(recent, 2)).toBe(offset + size >= 2 * count);
+      expect(repeatsProjectReadCycle(recent)).toBe(offset + size === 3 * count);
+      for (const item of history) if (item.kind === 'tool_result') item.content = 'shortened';
+    }
+  });
+
+  it('keeps the same text budget for a long edit with large receipts', () => {
+    const history: CanonicalItem[] = [];
+    const originals = new Map<CanonicalItem, string>();
+    for (let i = 0; i < 80; i++) {
+      const call = { name: 'read_page', id: 'r' + i, arguments: '{}' };
+      history.push(
+        { kind: 'assistant', text: '', toolCalls: [call] },
+        { kind: 'tool_result', name: call.name, callId: call.id, content: 'x'.repeat(24000) }
+      );
+      projectReadWindow(history, originals, 100);
+    }
+    expect(originals.size).toBe(24);
+    expect(originals.has(history.at(-1)!)).toBe(true);
+    expect(originals.has(history[1])).toBe(false);
+  });
+
   it('spots repeated phone and desktop checks together and leaves new checks or results available', () => {
     const pages = (i: number, revision = 1, issues = 0, width = 'phone'): CanonicalItem[] => {
       const toolCalls = [width, 'desktop'].map((viewport) => ({

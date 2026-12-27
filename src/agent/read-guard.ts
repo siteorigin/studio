@@ -1,4 +1,5 @@
 import { canonicalJson } from '@shared/starter-parts';
+import { MAX_RESULT_CHARS } from './result';
 import type { CanonicalItem } from './types';
 
 const projectReads = new Set(['read_component', 'read_layout', 'read_project', 'read_page', 'inspect_element']);
@@ -168,16 +169,24 @@ function repeatsBatches(items: readonly CanonicalItem[], checksOnly: boolean, pa
 /** Three identical check replies including arguments, results and revision. */
 export const repeatedChecks = (items: readonly CanonicalItem[]) => repeatsBatches(items, true);
 
-/** Keep at most three passes of eight reads, whether the model requests
- * them all at once or one at a time. Context budgeting shortens older results in place.
- * Match by object identity, never a model's call ID. Leave the prompt untouched. */
-export function projectReadWindow(items: readonly CanonicalItem[], originals: Map<CanonicalItem, string>): CanonicalItem[] {
+const QUESTION_READS = 3 * 8;
+
+/** A question keeps three passes of eight reads. An edit can walk many more sections before
+ * repeating, so keep up to its call limit within the same text budget. Context budgeting shortens
+ * older results in place. Match by object identity, never a model's call ID. Leave the prompt untouched. */
+export function projectReadWindow(
+  items: readonly CanonicalItem[],
+  originals: Map<CanonicalItem, string>,
+  limit = QUESTION_READS
+): CanonicalItem[] {
   let start = items.length;
   let results = 0;
+  let remaining = QUESTION_READS * MAX_RESULT_CHARS;
   while (start) {
     const item = items[start - 1];
     if (item.kind === 'tool_result') {
-      if (++results > 3 * 8) break;
+      remaining -= (originals.get(item) ?? item.content).length;
+      if (++results > limit || remaining < 0) break;
     } else if (item.kind !== 'assistant') break;
     start--;
   }
