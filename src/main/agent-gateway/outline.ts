@@ -1,7 +1,7 @@
 /** The useful parts of a page for a reader with no image input, on the same snapshot and at the same width as a picture. */
 import { z } from 'zod';
 import { resolveLayoutTargets } from '@agent/layout-targets';
-import { hasDarkPalette } from '@shared/color-scheme';
+import { viewScheme } from './view-scheme';
 import { previewPage } from '@shared/inspect-target';
 import { VIEWPORT_PRESETS } from '@shared/styles';
 import type { ProjectState } from '@shared/types';
@@ -63,13 +63,13 @@ function at({ viewport, openDisclosure, control }: OutlineView) {
 async function read(state: ProjectState, input: z.infer<typeof OUTLINE_ARGS>, ctx: QueryContext) {
   const page = previewPage(state, input.pageId);
   if (!page) return 'Unknown page, entry or archive. Use a page ID, an entry ID or a public route.';
-  if (input.scheme === 'dark' && !hasDarkPalette(state.tokens)) return 'This site has one palette. Omit scheme.';
-  const scheme = input.scheme ?? (hasDarkPalette(state.tokens) ? (ctx.studio.previewScheme() ?? 'light') : undefined);
   const { group, offset, limit, compare, order } = input;
   const current = at(input);
   const problem = outlineProblem(input, !!ctx.proposalBase);
   if (problem) return problem;
   const base = compare === 'saved' ? ctx.proposalBase : undefined;
+  const { scheme, error } = viewScheme(ctx.studio, state, input.scheme, base?.state);
+  if (error) return error;
   if (base && !originalPage(base.state, page)) return 'This page did not exist in the starting revision.';
   const inspect = (url: string, { width, openDisclosure, control }: ReturnType<typeof at>) =>
     ctx.studio.outline(

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { COMPARE_LAYOUT_ARGS, compareLayoutProblem } from '@agent/layout-args';
 import { resolveLayoutTargets } from '@agent/layout-targets';
 import { MAX_RESULT_CHARS } from '@agent/result';
-import { hasDarkPalette } from '@shared/color-scheme';
+import { viewScheme } from './view-scheme';
 import { MAX_COMPUTED_STYLE_LENGTH } from '@shared/inspect-styles';
 import { previewPage } from '@shared/inspect-target';
 import { MEASURE_AT_ONCE } from '@shared/measuring-frame';
@@ -163,11 +163,8 @@ async function read(state: ProjectState, input: z.infer<typeof COMPARE_LAYOUT_AR
   if (problem) return problem;
   const base = compare && ctx.proposalBase;
   if (base && !originalPage(base.state, page)) return 'This page did not exist in the starting revision. Omit compare.';
-  const dual = hasDarkPalette(state.tokens);
-  const wasDual = base ? hasDarkPalette(base.state.tokens) : dual;
-  if (input.scheme === 'dark' && (!dual || !wasDual)) return 'The dark palette is unavailable for this measurement. Choose light.';
-  // Both snapshots use the same palette, including when this edit adds a second one.
-  const scheme = dual && wasDual ? (input.scheme ?? ctx.studio.previewScheme() ?? 'light') : dual || wasDual ? 'light' : undefined;
+  const { scheme, error } = viewScheme(ctx.studio, state, input.scheme, base?.state);
+  if (error) return error;
   const found = resolve(state, page.id, refs);
   if (typeof found === 'string') return found;
   const original = base && resolve(base.state, page.id, refs);

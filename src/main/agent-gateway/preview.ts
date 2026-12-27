@@ -4,7 +4,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { measurePage } from '@agent/inspection-tools';
 import type { InspectLayoutOptions } from '@shared/api';
 import { encodeItemId } from '@shared/model';
-import { hasDarkPalette } from '@shared/color-scheme';
 import { previewPage, type PreviewPage } from '@shared/inspect-target';
 import { scopeForWidth } from '@shared/responsive-scopes';
 import { VIEWPORT_PRESETS } from '@shared/styles';
@@ -115,8 +114,7 @@ export async function renderViews(
   element?: CaptureTarget
 ) {
   const pageId = target.id;
-  // Pin the preference for both snapshots and every width, even if the author switches palettes during the call.
-  const scheme = a.scheme ?? (hasDarkPalette(p.state.tokens) ? (ctx.studio.previewScheme() ?? 'light') : undefined);
+  const scheme = a.scheme;
   const images: NonNullable<Reply['images']> = [];
   const reviews: ReviewView[] = [];
   let compared = 0;

@@ -1,7 +1,7 @@
 /** A responsive report for one read, or a short account of a simulated batch. */
 import { isDeepStrictEqual } from 'node:util';
 import type { ProjectState } from '@shared/types';
-import { hasDarkPalette } from '@shared/color-scheme';
+import { viewScheme } from './view-scheme';
 import { previewPage } from '@shared/inspect-target';
 import { CHECK_KINDS } from '@shared/inspection';
 import { responsiveRows, unlistedContrast, type ResponsiveRow, type ResponsiveWidthResult } from '@shared/responsive-check';
@@ -160,11 +160,8 @@ export async function responsiveReport(
   const base = compare && ctx.proposalBase;
   if (compare && !base) return 'Give a proposal to compare it with its starting revision.';
   if (base && !originalPage(base.state, resolved)) return 'This page did not exist in the starting revision. Omit compare.';
-  const dual = hasDarkPalette(state.tokens);
-  const wasDual = base ? hasDarkPalette(base.state.tokens) : dual;
-  if (requested === 'dark' && !dual) return 'This site has one palette. Omit scheme.';
-  if (requested === 'dark' && !wasDual) return 'The starting revision has one palette. Choose light.';
-  const scheme = dual !== wasDual ? 'light' : (requested ?? (dual ? (ctx.studio.previewScheme() ?? 'light') : undefined));
+  const { scheme, error } = viewScheme(ctx.studio, state, requested, base?.state);
+  if (error) return error;
   const current = await inspect(state, resolved.id, scheme, ctx);
   if (typeof current === 'string') return current;
   if (!base) return report(resolved.id, scheme, current, offset);
@@ -176,7 +173,7 @@ export async function responsiveReport(
 // Use only caller-supplied handles. A page or element ID created by a check
 // disappears with its disposable state. The same route works in a new preview.
 export async function renderEdit(state: ProjectState, requested: string[], ctx: CallContext) {
-  const scheme = hasDarkPalette(state.tokens) ? (ctx.studio.previewScheme() ?? 'light') : undefined;
+  const { scheme } = viewScheme(ctx.studio, state);
   const pages = [];
   let complete = true;
   let review = false;

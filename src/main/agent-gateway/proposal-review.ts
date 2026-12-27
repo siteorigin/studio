@@ -3,7 +3,7 @@
  * sees the image bytes, so the agent receives a short, verifiable receipt. */
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { hasDarkPalette } from '@shared/color-scheme';
+import { viewScheme } from './view-scheme';
 import { previewPage } from '@shared/inspect-target';
 import { proposalSheet, type ReviewPage } from '../review-changes';
 import { renderViews } from './preview';
@@ -57,7 +57,7 @@ export async function saveProposalReview(
   });
   const reference = randomBytes(5).toString('hex').toUpperCase();
   const report: { route: string; changed: number[]; identical: number[]; wording: number }[] = [];
-  const scheme = hasDarkPalette(p.state.tokens) ? (ctx.studio.previewScheme() ?? 'light') : 'light';
+  const scheme = viewScheme(ctx.studio, p.state, undefined, p.base).scheme ?? 'light';
   const current = () => {
     if (!active()) throw new Error('The proposal or project changed. Review the latest version before exporting.');
   };

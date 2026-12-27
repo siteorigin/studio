@@ -292,6 +292,45 @@ it('pages changes after comparing every reported finding and keeps repeated cont
   expect(rows.find((r) => r.text === 'Copy 0')).toMatchObject({ op: 'changed', measures: [{ viewport: 'phone', count: 3 }] });
 });
 
+it.each([true, false])('uses the shared light palette for both sides when the proposal adds a second palette (%s)', async (adds) => {
+  const { r, home, look } = await camera();
+  const change = (mode: string) => [{ operation: 'token.setColorScheme', input: { mode } }];
+  if (!adds) expect((await r.call('studio_edit', { changes: change('system') })).body.status).toBe('applied');
+  const preview = await r.call('studio_edit', { mode: 'preview', changes: change(adds ? 'system' : 'single') });
+  expect(preview.body.status).toBe('proposed');
+  const proposal = preview.body.proposal;
+  r.studio.previewScheme = () => 'dark';
+  const shot = vi.spyOn(r.studio, 'shoot');
+  const seen: unknown[] = [];
+  r.studio.outline = async (_url, _width, _signal, _input, scheme) => {
+    seen.push(scheme);
+    return { ok: true, outline: { counts: { headings: 0, controls: 0, links: 0, images: 0, landmarks: 0 }, total: 0, items: [] } };
+  };
+  const outline = (extra = {}) =>
+    r.call('studio_read', {
+      proposal,
+      operation: 'inspect_outline',
+      input: { pageId: home.id, viewport: 390, compare: 'saved', ...extra }
+    });
+  const dark = await look({ proposal, compare: true, scheme: 'dark' });
+  if (adds) {
+    expect(dark.body.views).toMatchObject([{ scheme: 'dark' }]);
+    expect(shot.mock.calls.map((args) => args[3])).toEqual(['dark', 'dark']);
+    shot.mockClear();
+  } else {
+    expect(dark.isError).toBe(true);
+    expect(dark.body.message).toContain('one palette');
+  }
+  expect((await outline({ scheme: 'dark' })).body.message).toContain('one palette');
+  expect(shot).not.toHaveBeenCalled();
+  expect(seen).toEqual([]);
+  expect((await look({ proposal, compare: true })).body.views).toMatchObject([{ scheme: 'light' }]);
+  expect(shot.mock.calls.map((args) => args[3])).toEqual(['light', 'light']);
+  expect((await outline()).body).toMatchObject({ scheme: 'light' });
+  expect(seen).toEqual(['light', 'light']);
+  if (adds) expect((await look({ proposal })).body.views).toMatchObject([{ scheme: 'dark' }]);
+});
+
 it('pins the shared palette and calls out a smaller set of checked elements when a finding disappears', async () => {
   const { r, home } = await camera();
   const state = r.session.state;

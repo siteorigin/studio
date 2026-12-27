@@ -8,7 +8,8 @@ import { z } from 'zod';
 import { MEDIA_QUERIES } from '@shared/responsive-scopes';
 import { VIEWPORT_PRESETS } from '@shared/styles';
 import { contentModeOn } from '@shared/content-mode';
-import { colorSchemeMode, hasDarkPalette } from '@shared/color-scheme';
+import { colorSchemeMode } from '@shared/color-scheme';
+import { viewScheme } from './view-scheme';
 import type { ToolError } from '@shared/ops';
 import type { ProjectState } from '@shared/types';
 import { labelForOps } from '@agent/operation-tools';
@@ -1438,10 +1439,14 @@ export class Gateway {
     }
     const page = previewPage(p.state, pageId);
     if (!page) return refused(`There is no page for ${pageId}. Give a page ID, an entry ID with its own page, or a site route.`);
-    if (a.scheme === 'dark' && !hasDarkPalette(p.state.tokens)) return refused('This site has one palette. Omit scheme.');
+    // An explicit preference also shows how a new dark palette changes
+    // what a visitor who already prefers dark would see in the old site.
+    const before = !a.scheme && a.compare && a.baseline !== 'rest' ? p.base : undefined;
+    const { scheme, error } = viewScheme(this.studio, p.state, a.scheme, before);
+    if (error) return refused(error);
     const target = pictureTarget(p.state, page.id, a.target);
     if (typeof target === 'string') return refused(target);
-    const { views, images, legend, ok } = await renderViews(ctx, p, page, a, target);
+    const { views, images, legend, ok } = await renderViews(ctx, p, page, { ...a, scheme }, target);
     if (opening !== this.studio.opening()) return refused(MOVED);
     if (signal.aborted) return refused('The call was canceled.');
     return {
