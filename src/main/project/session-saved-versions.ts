@@ -2980,7 +2980,7 @@ export async function travel(session: SavedVersionsHost, to: number, checkpointR
     };
   if (reach?.agent && reach.agentReview === 'check') {
     // Only the app's confirmation sees the code, never the tool's reply.
-    const results = fileMoves.map(({ path, text }) => ({ review: text === null ? 'Remove ' + path : 'Restore ' + path + '\n' + text }));
+    const results = fileMoves.map(({ path, text }) => ({ path, text }));
     return { ok: true, revision: session.revision, results };
   }
   if (reach?.agent && fileMoves.length && reach.agentReview !== 'approved')

@@ -3,6 +3,7 @@
  * on-disk hash to the same conditional write the editor uses. */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { nativeText as t } from '../i18n';
 import { MAX_RESULT_CHARS } from '@agent/result';
 import { MAX_CODE_FILE_BYTES, type CodeFileRead } from '@shared/code-workspace';
 import { diffSequence } from '@shared/editorial/diff';
@@ -98,7 +99,7 @@ function review(before: string, after: string) {
   const a = before.split('\n'),
     b = after.split('\n');
   const diff = diffSequence(a, b, 300);
-  if (!diff) return 'New contents:\n' + after;
+  if (!diff) return t('agents.code.contents') + '\n' + after;
   return diff
     .flatMap(({ op, a: i, b: j }) => (op === 'same' ? [] : [op === 'del' ? `− ${i + 1}  ${a[i]}` : `+ ${j + 1}  ${b[j]}`]))
     .join('\n');
@@ -108,8 +109,14 @@ async function write(c: Write, r: Read, text: string) {
   if (r.readOnly) return refuse(r.readOnly);
   if (text === r.text) return { ok: true, changed: false, version: versionOf(r.path, r.hash) };
   if (Buffer.byteLength(text) > MAX_CODE_FILE_BYTES) return refuse('The edited file is larger than the code workspace can save.');
-  const detail = 'This code can run on your computer or on the server. Undo cannot restore the file.\n\n' + review(r.text, text);
-  const no = await confirmed(c.answers, `Save changes to ${r.path}?`, 'Save code', detail, JSON.stringify([r.hash, text]));
+  const detail = t('agents.code.saveDetail') + '\n\n' + review(r.text, text);
+  const no = await confirmed(
+    c.answers,
+    t('agents.code.save', { path: r.path }),
+    t('agents.code.saveAction'),
+    detail,
+    JSON.stringify([r.hash, text])
+  );
   if (no) return no;
   const saved = await c.request('project:saveCodeFile', c.opening, r.path, text, r.hash);
   return saved.ok ? { ok: true, changed: true, version: versionOf(r.path, saved.hash) } : saved;
@@ -154,6 +161,12 @@ export async function deleteCode(
   if (!r.ok) return r;
   if (r.readOnly) return refuse(r.readOnly);
   if (version !== versionOf(r.path, r.hash)) return stale();
-  const no = await confirmed(c.answers, `Delete ${r.path}?`, 'Delete', 'Undo doesn’t put a code file back.\n\n' + r.text, version);
+  const no = await confirmed(
+    c.answers,
+    t('agents.code.delete', { path: r.path }),
+    t('agents.delete'),
+    t('agents.code.deleteDetail') + '\n\n' + r.text,
+    version
+  );
   return no ?? (await c.request('project:deleteCodeFile', c.opening, r.path, r.hash));
 }

@@ -7,7 +7,8 @@
  * where a form sends) is made on the project itself as an assistant's run is: held, and either kept whole or put back.
  */
 import { randomUUID } from 'node:crypto';
-import { formRoutingQuestion, formRoutingReview, type FormRoutingGrant } from '@engine/form-routing';
+import { siteQuestion } from './site-question';
+import { formRoutingReview, type FormRoutingGrant } from '@engine/form-routing';
 import { contentModeOn } from '@shared/content-mode';
 import { contentModeRefusal } from '@pipeline/content-mode';
 import { refuseLocked } from '@engine/locks';
@@ -30,7 +31,6 @@ import { altUnchecked } from '@shared/asset-alt';
 import { inspectProposal, readyPreview } from './preview';
 import type { CopySource } from './copy-drafts';
 import { targetHost } from './targets';
-import { TYPED_YES } from '@shared/api';
 import type { EditOperation, ToolError } from '@shared/ops';
 import type { ProjectState } from '@shared/types';
 import { DRAFT_FORM_ROUTING, type ProjectSession } from '../project/session';
@@ -526,9 +526,9 @@ export async function runLive(
         let r = await send();
         const review = r.ok ? null : formRoutingReview(r.error);
         if (review) {
-          const { text, choices, allow } = formRoutingQuestion(review.changes, review);
-          const answer = await answers.ask(text, [...choices]);
-          if (answer !== allow && !TYPED_YES.test(answer))
+          const { title, detail, choices, allow } = siteQuestion(review);
+          const answer = await answers.ask(title, choices, detail, review.id);
+          if (answer !== allow)
             return refusal(
               session.revision,
               'SCOPE_MISMATCH',

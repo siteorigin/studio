@@ -1130,6 +1130,22 @@ try {
     const config = await group.locator('.settings-agents-config').boundingBox();
     await win.screenshot({ path: join(SHOTS, 'settings.png'), clip: { ...box, height: config.y - box.y - 2 } });
   }
+  const editorLanguage = await win.evaluate(async () => (await window.builder.app.getSettings()).language);
+  const changeLanguage = async (language, tag = language) => {
+    await win.evaluate((language) => window.builder.app.setSettings({ language }), language);
+    await eventually(async () => assert.equal(await win.evaluate(() => document.documentElement.lang), tag));
+  };
+  step('the same setup works in all editor languages and the configuration stays left to right');
+  for (const locale of ['ar', 'zh-CN', 'zh-TW']) {
+    await changeLanguage(locale);
+    const status = win.getByTestId('agent-status');
+    await eventually(async () => assert.ok((await status.textContent()).includes(clientName)));
+    assert.match(await status.textContent(), locale === 'ar' ? /[\u0600-\u06ff]/ : /[一-鿿]/);
+    assert.equal(await panel.locator('pre').textContent(), config.claude);
+    assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    assert.equal(await panel.locator('pre').evaluate((el) => getComputedStyle(el).direction), 'ltr');
+  }
+  await changeLanguage(editorLanguage, 'en');
   await win.keyboard.press('Escape');
 
   step('it makes a website');
@@ -1940,6 +1956,22 @@ try {
   const remove = () => call('studio_act', { projectId, operation: 'delete_version', input: { id: version.id } });
   assert.match((await remove()).body.message, /chose not to go ahead/, 'closing the question is a no');
   assert.ok((await versions()).some((v) => v.id === version.id));
+  for (const [language, yes, cancel] of [
+    ['ar', 'حذف', 'إلغاء'],
+    ['zh-TW', '刪除', '取消'],
+    ['zh-CN', '删除', '取消']
+  ]) {
+    await changeLanguage(language);
+    assert.match((await remove()).body.message, /chose not to go ahead/);
+    const prompt = (await choosersShown(app)).at(-1);
+    assert.ok(prompt.message.includes('Before launch'));
+    assert.ok(prompt.detail.includes(clientName));
+    assert.match(prompt.detail, language === 'ar' ? /[\u0600-\u06ff]/ : /[一-鿿]/);
+    assert.deepEqual(prompt.buttons, [yes, cancel]);
+    assert.equal(prompt.result.label, cancel);
+    assert.ok((await versions()).some((v) => v.id === version.id));
+  }
+  await changeLanguage(editorLanguage, 'en');
   await answerChoosers(app, [{ dialog: 'message', button: 'Delete' }]);
   const removed = await remove();
   assert.equal(removed.body.status, 'done', JSON.stringify(removed.body));

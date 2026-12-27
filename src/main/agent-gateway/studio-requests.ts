@@ -8,6 +8,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { absolutePath as path, reviewPath } from './review-args';
 import { z } from 'zod';
+import { nativeLocale, nativeText as t } from '../i18n';
 import { startersFor } from '@catalogue/starter-options';
 import type { IpcArgs, IpcChannel, IpcResult } from '@shared/ipc-contract';
 import { editSourceOf } from '@shared/image-edit';
@@ -95,7 +96,7 @@ const widths = z
 const assetOf = (state: ProjectState, id: string) => (Object.hasOwn(state.assets.assets, id) ? state.assets.assets[id] : undefined);
 
 /** A moment as the author reads it, in this computer's own time. */
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const when = (iso: string) => new Date(iso).toLocaleString(nativeLocale(), { dateStyle: 'medium', timeStyle: 'short' });
 
 /** Step History as the editor does from its list: to the entry `steps` away, never through what the author locked. */
 const step = async (
@@ -122,24 +123,28 @@ const step = async (
   const check =
     others || c.code ? await c.request('project:stepHistory', entry.id, direction, { ...expected, agentReview: 'check' }, c.opening) : null;
   if (check && !check.ok) return check;
-  const files = check?.results?.map((f) => String(f.review)) ?? [];
+  const files =
+    check?.results?.map(({ path, text }) =>
+      text === null
+        ? t('agents.history.removeFile', { path: String(path) })
+        : t('agents.history.restoreFile', { path: String(path) }) + '\n' + String(text)
+    ) ?? [];
   if (!others && !files.length) return c.request('project:stepHistory', entry.id, direction, expected, c.opening);
-  const action = direction === 'undo' ? 'Undo' : 'Redo';
+  const undo = direction === 'undo';
   const lines = [
-    ...(others ? ['This includes work made outside this connection.'] : []),
-    ...(files.length ? ['This changes files that can run on your computer or on the server.'] : []),
-    direction === 'undo'
-      ? 'A new edit replaces Redo. Studio will save the current site as a version first.' +
-        (files.length ? ' Restoring that version will not restore the server files.' : '')
-      : 'This puts those changes back on the site.',
+    ...(others ? [t('agents.history.others')] : []),
+    ...(files.length ? [t('agents.history.files')] : []),
+    ...(undo ? [t('agents.history.version'), ...(files.length ? [t('agents.history.server')] : [])] : [t('agents.history.restore')]),
     '',
     ...range.map((e, i) => `${i + 1}. ${e.label}`),
     ...files
   ];
   const no = await confirmed(
     c.answers,
-    `${action} ${steps === 1 ? 'a change' : steps + ' changes'} in History?`,
-    action,
+    steps === 1
+      ? t(undo ? 'agents.history.oneUndo' : 'agents.history.oneRedo')
+      : t(undo ? 'agents.history.manyUndo' : 'agents.history.manyRedo', { count: steps }),
+    t(undo ? 'agents.history.undo' : 'agents.history.redo'),
     lines.join('\n'),
     JSON.stringify([c.opening, revision, range.map((e) => e.id)])
   );
@@ -200,16 +205,11 @@ async function listedTarget(c: RequestContext<'project:hostingListSites'>, targe
     name: site.name,
     accountName: account.name,
     connectionId: result.connectionId,
-    detail: [site.url, `Site ID: ${site.id}`, `Account: ${account.name} (${account.id})`].filter(Boolean).join('\n')
+    detail: [site.url, t('agents.hosting.id', { id: site.id }), t('agents.hosting.account', { name: account.name, id: account.id })]
+      .filter(Boolean)
+      .join('\n')
   };
 }
-
-const conflictChoice = {
-  remove: ['Remove the component from', 'This removes the component and every placement of it on the site.'],
-  convert: ['Convert the design in', 'This turns the edited design into a code component. It will be edited as code from now on.'],
-  keep: ['Keep the external changes to', 'The version saved outside Studio takes the place of the one in Studio.'],
-  restore: ['Restore Studio’s version of', 'Studio’s copy replaces the changes made outside the app.']
-};
 
 export const REQUESTS: RequestEntry[] = [
   // Projects
@@ -319,9 +319,9 @@ export const REQUESTS: RequestEntry[] = [
       if (!r.needsTrust) return r;
       const no = await confirmed(
         c.answers,
-        `Trust the project in ${r.needsTrust.dir} and open it?`,
-        'Trust and open',
-        'Its preview and website tools run code from that folder on this computer. Open it only if you know where it came from.'
+        t('agents.trust.title', { path: r.needsTrust.dir }),
+        t('agents.trust.action'),
+        t('agents.trust.detail')
       );
       return no ?? (await c.request('projects:trustAndOpen', r.needsTrust.dir, { projectId: r.needsTrust.projectId }));
     }
@@ -480,9 +480,9 @@ export const REQUESTS: RequestEntry[] = [
       return (
         (await confirmed(
           c.answers,
-          `Delete the saved version “${version.name}”?`,
-          'Delete',
-          `It was saved on ${when(version.time)} and can’t be put back.`
+          t('agents.version.title', { name: version.name }),
+          t('agents.delete'),
+          t('agents.version.detail', { date: when(version.time) })
         )) ?? (await c.request('project:deleteVersion', i.id, c.opening))
       );
     }
@@ -501,8 +501,12 @@ export const REQUESTS: RequestEntry[] = [
     related: ['compare_conflict'],
     schema: z.object({ path: z.string(), choice: z.enum(['keep', 'remove', 'restore', 'convert']) }).strict(),
     run: async (c, i) =>
-      (await confirmed(c.answers, `${conflictChoice[i.choice][0]} ${i.path}?`, 'Go ahead', conflictChoice[i.choice][1])) ??
-      (await c.request('project:resolveConflict', i.path, i.choice, { opening: c.opening }))
+      (await confirmed(
+        c.answers,
+        t(`agents.conflict.${i.choice}`, { path: i.path }),
+        t('agents.conflict.action'),
+        t(`agents.conflict.${i.choice}Detail`)
+      )) ?? (await c.request('project:resolveConflict', i.path, i.choice, { opening: c.opening }))
   }),
   request({
     id: 'compare_conflict',
@@ -594,9 +598,9 @@ export const REQUESTS: RequestEntry[] = [
     run: async (c, i) =>
       (await confirmed(
         c.answers,
-        'Add these files to the site?',
-        'Import files',
-        'These files will be copied to Assets. They can be published with the site.\n\n' + i.paths.join('\n'),
+        t('agents.import.title'),
+        t('agents.import.action'),
+        t('agents.import.detail') + '\n\n' + i.paths.join('\n'),
         JSON.stringify(i.paths)
       )) ?? (await c.request('project:importAssets', i.paths))
   }),
@@ -707,9 +711,9 @@ export const REQUESTS: RequestEntry[] = [
     run: async (c, i) =>
       (await confirmed(
         c.answers,
-        'Use this file for a missing image?',
-        'Use file',
-        'The file can be published with the site.\n\n' + i.path,
+        t('agents.locate.title'),
+        t('agents.locate.action'),
+        t('agents.locate.detail') + '\n\n' + i.path,
         JSON.stringify(i)
       )) ?? (await c.request('project:locateAsset', i.assetId, i.path))
   }),
@@ -736,9 +740,9 @@ export const REQUESTS: RequestEntry[] = [
       if ('path' in i.source) {
         const no = await confirmed(
           c.answers,
-          'Let the agent read this file or folder?',
-          'Allow reading',
-          'The agent can read its contents before anything is imported and may send them to its AI provider.\n\n' + i.source.path,
+          t('agents.read.title'),
+          t('agents.read.action'),
+          t('agents.read.detail') + '\n\n' + i.source.path,
           JSON.stringify(i)
         );
         if (no) return no;
@@ -811,9 +815,9 @@ export const REQUESTS: RequestEntry[] = [
         const revision = c.revision();
         const no = await confirmed(
           c.answers,
-          `Replace “${saved.name}” in your library?`,
-          'Replace copy',
-          'This changes the copy available to all your projects. Undo cannot put the previous copy back.',
+          t('agents.library.title', { name: saved.name }),
+          t('agents.library.action'),
+          t('agents.library.detail'),
           JSON.stringify([i.definitionId, revision, saved.digest])
         );
         if (no) return no;
@@ -847,9 +851,9 @@ export const REQUESTS: RequestEntry[] = [
       return (
         (await confirmed(
           c.answers,
-          `Remove “${saved.name}” from your component library?`,
-          'Remove',
-          'Projects that already use it keep their copy.'
+          t('agents.remove.title', { name: saved.name }),
+          t('agents.remove.action'),
+          t('agents.remove.detail')
         )) ?? { result: await c.request('project:removeSavedComponent', i.id, i.digest) }
       );
     }
@@ -881,9 +885,9 @@ export const REQUESTS: RequestEntry[] = [
         if (!c.code) return 'It holds code, and Developer mode is off. Only the user can turn it on, in Settings, General.';
         const no = await confirmed(
           c.answers,
-          `Import code from ${i.path}?`,
-          'Import code',
-          `It holds ${names.join(', ')}, which runs on this computer and in the website. Go ahead only if you trust where it came from.`,
+          t('agents.component.title', { path: i.path }),
+          t('agents.component.action'),
+          t('agents.component.detail', { names: names.join(', ') }),
           // The yes is for the file as it was read, not whatever is at the path later.
           createHash('sha256').update(JSON.stringify(pkg)).digest('hex')
         );
@@ -965,9 +969,9 @@ export const REQUESTS: RequestEntry[] = [
       if (note.text !== text) {
         const no = await confirmed(
           c.answers,
-          'Replace the words in your note?',
-          'Change note',
-          `Original\n${note.text}\n\nProposed\n${text}\n\nUndo cannot restore a note.`,
+          t('agents.note.title'),
+          t('agents.note.action'),
+          [t('agents.note.original') + '\n' + note.text, t('agents.note.proposed') + '\n' + text, t('agents.note.detail')].join('\n\n'),
           i.id
         );
         if (no) return no;
@@ -1037,12 +1041,7 @@ export const REQUESTS: RequestEntry[] = [
     schema: z.object({ task: z.enum(['svelte', 'test']) }).strict(),
     run: async (c, i) => {
       if (i.task === 'test') {
-        const no = await confirmed(
-          c.answers,
-          'Run the project’s tests?',
-          'Run tests',
-          'The command npm test runs code from the project on this computer. It can change files or contact other services.'
-        );
+        const no = await confirmed(c.answers, t('agents.tests.title'), t('agents.tests.action'), t('agents.tests.detail'));
         if (no) return no;
       }
       return c.request('project:runCheck', c.opening, i.task);
@@ -1124,9 +1123,9 @@ export const REQUESTS: RequestEntry[] = [
     run: async (c, i) =>
       (await confirmed(
         c.answers,
-        `Create ${i.file}?`,
-        'Create file',
-        'This adds an empty code file to the project. It can change how the site runs. Undo cannot remove it.'
+        t('agents.code.create', { path: i.file }),
+        t('agents.code.createAction'),
+        t('agents.code.createDetail')
       )) ?? (await c.request('project:createCodeFile', c.opening, i.file))
   }),
   request({
@@ -1200,12 +1199,8 @@ export const REQUESTS: RequestEntry[] = [
       if (!title)
         return { ok: false, message: 'Work the change out with review_package_change first, and give the token it answers with.' };
       return (
-        (await confirmed(
-          c.answers,
-          `${title}?`,
-          'Change packages',
-          'This changes the project’s npm packages. Their code is downloaded, and runs on this computer and in the website.'
-        )) ?? (await c.request('project:applyPackageChange', c.opening, i.token, randomUUID()))
+        (await confirmed(c.answers, t('agents.packages.title', { title }), t('agents.packages.action'), t('agents.packages.detail'))) ??
+        (await c.request('project:applyPackageChange', c.opening, i.token, randomUUID()))
       );
     }
   }),
@@ -1337,9 +1332,9 @@ export const REQUESTS: RequestEntry[] = [
     run: async (c, i) =>
       (await confirmed(
         c.answers,
-        `Create a new site${i.name ? ` named ${i.name}` : ''} at ${i.provider}?`,
-        'Create',
-        'It is made in your own account there.'
+        i.name ? t('agents.hosting.named', { name: i.name, provider: i.provider }) : t('agents.hosting.new', { provider: i.provider }),
+        t('agents.hosting.action'),
+        t('agents.hosting.detail')
       )) ?? (await c.request('project:hostingCreateSite', i.provider, i.accountId, i.name, i.kind, i.connectionId))
   }),
   request({
@@ -1370,9 +1365,9 @@ export const REQUESTS: RequestEntry[] = [
       const target = { ...i, siteName: site.name, accountName: site.accountName, connectionId: site.connectionId };
       const no = await confirmed(
         c.answers,
-        `Publish this project to ${site.name} at ${i.provider} from now on?`,
-        'Use this site',
-        'The next publish replaces what that site shows.\n\n' + site.detail,
+        t('agents.target.title', { name: site.name, provider: i.provider }),
+        t('agents.target.action'),
+        t('agents.target.detail') + '\n\n' + site.detail,
         JSON.stringify(target)
       );
       return no ?? c.request('project:hostingSetBinding', target);
@@ -1423,9 +1418,9 @@ export const REQUESTS: RequestEntry[] = [
       const pages = Object.values(c.state().pages).filter((p) => !p.draft).length;
       const declined = await confirmed(
         c.answers,
-        `Publish the website to ${site.name} at ${target.provider}?`,
-        'Publish',
-        `Visitors will see the current version of the site. The ${pages} published pages replace what the site shows now.\n\n${site.detail}`,
+        t('agents.publish.title', { name: site.name, provider: target.provider }),
+        t('agents.publish.action'),
+        [t('agents.publish.detail'), t('agents.publish.pages', { count: pages }), site.detail].join('\n\n'),
         JSON.stringify(target)
       );
       if (declined) return declined;
@@ -1470,9 +1465,9 @@ export const REQUESTS: RequestEntry[] = [
       return (
         (await confirmed(
           c.answers,
-          `Put the website published ${back.createdAt ? `on ${when(back.createdAt)}` : `as ${i.deployId}`} back live?`,
-          'Roll back',
-          'Visitors see that earlier website at once.'
+          back.createdAt ? t('agents.rollback.date', { date: when(back.createdAt) }) : t('agents.rollback.id', { id: i.deployId }),
+          t('agents.rollback.action'),
+          t('agents.rollback.detail')
         )) ?? (await atHost(c, (id) => c.request('project:hostingRollback', { ...i, id })))
       );
     }
@@ -1508,12 +1503,8 @@ export const REQUESTS: RequestEntry[] = [
     channels: ['project:hostingAddDomain'],
     schema: z.object({ bindingId, name: z.string(), www: z.boolean().optional() }).strict(),
     run: async (c, i) =>
-      (await confirmed(
-        c.answers,
-        `Add ${i.name} to the website?`,
-        'Add domain',
-        'Its host starts answering for that domain once its DNS points there.'
-      )) ?? (await c.request('project:hostingAddDomain', i))
+      (await confirmed(c.answers, t('agents.domain.title', { name: i.name }), t('agents.domain.action'), t('agents.domain.detail'))) ??
+      (await c.request('project:hostingAddDomain', i))
   }),
   request({
     id: 'check_git_remote',
@@ -1550,10 +1541,9 @@ export const REQUESTS: RequestEntry[] = [
       const shared = !!host.tip && isSharedBranch(branch);
       const declined = await confirmed(
         c.answers,
-        `Push revision ${i.checked} to ${branch} at ${url}?`,
-        'Push',
-        (shared ? `This is a shared branch with existing commits. ` : '') +
-          'Everyone who can read the repository sees the website. A host watching the branch may publish it.',
+        t('agents.push.title', { branch, url }),
+        t('agents.push.action'),
+        (shared ? t('agents.push.shared') + ' ' : '') + t('agents.push.detail'),
         JSON.stringify([bindingId, host.tip])
       );
       if (declined) return declined;
