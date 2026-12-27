@@ -51,6 +51,6 @@ Read `status` for the Studio action, `httpStatus` for the server response and `m
 
 ## Check a release
 
-Use `check_launch` on the saved project. By default it samples up to six public pages, entries and archives in total at phone and desktop widths. To select up to twelve, give `pages` a list of IDs or public addresses. Read `notChecked`, including any missing measurements. An export supplies the speed measurements. Publishing or pushing to Git requires the reviewed revision as `checked` and the author's confirmation in Studio. For Git, check the destination again if the branch moved. Studio stops the push if the reviewed tip has changed.
+Use `check_launch` on the saved project. For every published layout including tablet widths, also run the [site review](inspection.md#review-the-published-layout-across-the-site). By default it samples up to six public pages, entries and archives in total at phone and desktop widths. To select up to twelve, give `pages` a list of IDs or public addresses. Read `notChecked`, including any missing measurements. An export supplies the speed measurements. Publishing or pushing to Git requires the reviewed revision as `checked` and the author's confirmation in Studio. For Git, check the destination again if the branch moved. Studio stops the push if the reviewed tip has changed.
 
 When exporting a site or a review, allow extra disk space. On a volume without hard links or file cloning, the final step may need another full copy. Check the destination after an interrupted export.

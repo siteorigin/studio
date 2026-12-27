@@ -16,6 +16,7 @@ import { familyUses } from '@shared/fonts';
 import { partVariable } from '@shared/part-variables';
 import { scopeForWidth } from '@shared/responsive-scopes';
 import { responsiveReport } from './responsive-report';
+import { siteLayout } from './site-layout';
 import { RESPONSIVE_ARGS } from './responsive-args';
 import { ruleToken } from '@shared/start-styles';
 import { styleProvenance, type ProvenanceEntry } from '@shared/style-provenance';
@@ -37,6 +38,8 @@ import { layoutBoxes } from './layout-boxes';
 
 type Result = Record<string, unknown> | string;
 export type QueryContext = CallContext & {
+  /** Recheck the opening and version during a long read and identify it in continuations. */
+  current(): object;
   proposalBase?: { state: ProjectState; revision: number };
   copyChoices?: (items: number[]) => Result;
 };
@@ -362,5 +365,6 @@ export const QUERIES = [
   query(outline),
   query(journey),
   query(layoutBoxes),
+  query(siteLayout),
   responsive
 ];

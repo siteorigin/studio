@@ -23,7 +23,8 @@ const step = z.union([
       'read_component',
       'read_source',
       'check_journey',
-      'check_responsive'
+      'check_responsive',
+      'review_site_layout'
     ]),
     proposal: z.literal('$proposal'),
     input
@@ -108,6 +109,7 @@ const inspections = new Set([
   'check_journey',
   'check_launch',
   'check_responsive',
+  'review_site_layout',
   'compare_layout',
   'find_references',
   'find_section',
@@ -146,6 +148,8 @@ const inspections = new Set([
 function permitted(s: z.infer<typeof step>) {
   if (s.tool === 'studio_look') return true;
   if (s.tool === 'studio_edit') return automatic.has(s.operation) || s.operation === 'draft_site_copy';
+  // A continuation belongs to the local review. Start a guide from the first batch.
+  if (s.operation === 'review_site_layout') return !Object.hasOwn(s.input, 'cursor');
   if (s.operation === 'ask_local_assistant') return !!slotName(s.input.question);
   return inspections.has(s.operation);
 }

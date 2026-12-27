@@ -19,7 +19,7 @@ import { textRevisions } from '../text-revision-args';
 import type { Reply } from '../gateway';
 import { OUTLINE_ARGS, outlineProblem } from '../outline-args';
 import { JOURNEY_ARGS } from '../journey-args';
-import { RESPONSIVE_ARGS } from '../responsive-args';
+import { RESPONSIVE_ARGS, SITE_LAYOUT_ARGS } from '../responsive-args';
 import { lookProblem, SURFACE } from '../surface';
 import { inputSources, type InputSource, resolved } from './sources';
 import { guideContext, useDevice, slotName, automatic, type expected, type prepare, type guide } from './args';
@@ -189,6 +189,8 @@ export async function bindGuide(
     }
   }
   const { goal, focus, steps, verify, requires, fields: hints } = found;
+  if ((opts.page || focus) && steps.some((s) => s.tool === 'studio_read' && s.operation === 'review_site_layout'))
+    return unavailable('For one page use check_responsive. For the whole site, omit prepare.page and use a guide without a page target.');
   // A service can suggest checking replacements but cannot supply a
   // phrase, page or match ID. The caller must supply the complete list.
   const revisions = steps.some((s) => s.tool === 'studio_edit' && s.operation === 'revise_site_text');
@@ -402,10 +404,11 @@ export async function bindGuide(
       }
       if (step.operation === 'inspect_layout' && !PREVIEW_LAYOUT_ARGS.strict().safeParse(step.input).success)
         return unavailable('Check the inspect_layout inputs and supplied values for this step.');
-      if (step.operation === 'check_responsive') {
-        const args = RESPONSIVE_ARGS.safeParse(step.input);
+      if (step.operation === 'check_responsive' || step.operation === 'review_site_layout') {
+        const schema = step.operation === 'check_responsive' ? RESPONSIVE_ARGS : SITE_LAYOUT_ARGS;
+        const args = schema.safeParse(step.input);
         if (!args.success || (args.data.compare && id === undefined))
-          return unavailable('Check the check_responsive inputs. Comparing with the starting revision needs a proposal.');
+          return unavailable(`Check the ${step.operation} inputs. Comparing with the starting revision needs a proposal.`);
       }
       if (step.operation === 'compare_layout') {
         const args = COMPARE_LAYOUT_ARGS.safeParse(step.input);

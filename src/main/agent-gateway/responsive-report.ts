@@ -39,7 +39,7 @@ function coverage(m: ResponsiveWidthResult) {
   };
 }
 
-function inspect(state: ProjectState, id: string, scheme: ResponsiveArgs['scheme'], ctx: CallContext) {
+export function measurePage(state: ProjectState, id: string, scheme: ResponsiveArgs['scheme'], ctx: CallContext) {
   return withPage(ctx, state, id, async (page) => {
     if ('error' in page) return page.error;
     const measured = await measureResponsive((width) => page.inspect(width, { scheme }));
@@ -48,7 +48,7 @@ function inspect(state: ProjectState, id: string, scheme: ResponsiveArgs['scheme
   });
 }
 
-function report(pageId: string, scheme: ResponsiveArgs['scheme'], measurements: ResponsiveWidthResult[], offset: number) {
+export function pageReport(pageId: string, scheme: ResponsiveArgs['scheme'], measurements: ResponsiveWidthResult[], offset: number) {
   const rows = responsiveRows(measurements);
   const findings = rows.slice(offset, offset + PAGE_SIZE).map(({ key: _key, ...finding }) => finding);
   const widths = measurements.map((m) => ({
@@ -75,20 +75,21 @@ function incomplete(w: ReturnType<typeof coverage>) {
   return !!(w.error || w.incompleteChecks || w.omittedIssues || w.runtimeErrors || w.unlistedFailures);
 }
 
+export function measurementGaps(m: ResponsiveWidthResult) {
+  const unseen = unlistedContrast(m);
+  return { ...coverage(m), ...(unseen ? { unlistedContrast: unseen } : {}) };
+}
+
 // Keep the finding identity and per-width measurements used by Project health.
 // Compare only the intersection of widths we can account for on BOTH sides.
 // A missing report, hidden item or omitted failure is not evidence of a fix.
-function compareReports(saved: ResponsiveWidthResult[], proposed: ResponsiveWidthResult[], offset: number) {
+export function compareReports(saved: ResponsiveWidthResult[], proposed: ResponsiveWidthResult[], offset: number) {
   const before: ResponsiveWidthResult[] = [];
   const after: ResponsiveWidthResult[] = [];
-  const gaps = (m: ResponsiveWidthResult) => {
-    const unseen = unlistedContrast(m);
-    return { ...coverage(m), ...(unseen ? { unlistedContrast: unseen } : {}) };
-  };
   const widths = proposed.map((current, i) => {
     const start = saved[i];
-    const a = gaps(start);
-    const b = gaps(current);
+    const a = measurementGaps(start);
+    const b = measurementGaps(current);
     const compared = !Object.keys(a).length && !Object.keys(b).length;
     if (compared) {
       before.push(start);
@@ -162,10 +163,10 @@ export async function responsiveReport(
   if (base && !originalPage(base.state, resolved)) return 'This page did not exist in the starting revision. Omit compare.';
   const { scheme, error } = viewScheme(ctx.studio, state, requested, base?.state);
   if (error) return error;
-  const current = await inspect(state, resolved.id, scheme, ctx);
+  const current = await measurePage(state, resolved.id, scheme, ctx);
   if (typeof current === 'string') return current;
-  if (!base) return report(resolved.id, scheme, current, offset);
-  const saved = await inspect(base.state, resolved.id, scheme, ctx);
+  if (!base) return pageReport(resolved.id, scheme, current, offset);
+  const saved = await measurePage(base.state, resolved.id, scheme, ctx);
   if (typeof saved === 'string') return 'Starting revision, ' + saved;
   return { pageId: resolved.id, scheme, comparedWithRevision: base.revision, ...compareReports(saved, current, offset) };
 }
@@ -180,14 +181,14 @@ export async function renderEdit(state: ProjectState, requested: string[], ctx: 
   for (const page of new Set(requested)) {
     ctx.signal.throwIfAborted();
     const resolved = previewPage(state, page);
-    const measurements = resolved ? await inspect(state, resolved.id, scheme, ctx) : unknownPage;
+    const measurements = resolved ? await measurePage(state, resolved.id, scheme, ctx) : unknownPage;
     ctx.signal.throwIfAborted();
     if (typeof measurements === 'string') {
       complete = false;
       pages.push({ page, error: measurements });
       continue;
     }
-    const result = report(page, scheme, measurements, 0);
+    const result = pageReport(page, scheme, measurements, 0);
     const missing = result.widths
       .filter(incomplete)
       .map(({ width, error, incompleteChecks, omittedIssues, runtimeErrors, unlistedFailures }) => ({

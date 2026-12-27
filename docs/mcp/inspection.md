@@ -4,6 +4,32 @@
 
 Start with a [phone preview](../mcp.md#try-a-heading-at-phone-width). Choose the smallest view that answers your question. Request measurements when you need to compare the same target at several widths.
 
+## Review the published layout across the site
+
+Use `review_site_layout` to check every published page, archive and entry on phone, tablet and desktop. The tour follows the addresses in the editor, including a scheduled entry once its publication time arrives. A saved project is enough to run the checks. The operation does not visit a deployed site.
+
+**Arguments for `studio_read`**
+
+```json
+{ "operation": "review_site_layout", "input": {} }
+```
+
+Read up to six pages per call. Use `limit` in the first call for smaller batches. For a runbook, omit `prepare.page`. For just one page, use `check_responsive` instead. While `remaining` is positive, send the whole `next` object as `input` with the same operation and proposal. Start over if the version or publication changes. Choose `scheme` for a specific palette on a site with two.
+
+For an open proposal, replace `PROPOSAL_ID` with its ID. Compare with the version the proposal started from.
+
+**Arguments for `studio_read`**
+
+```json
+{ "operation": "review_site_layout", "proposal": "PROPOSAL_ID", "input": { "compare": "saved" } }
+```
+
+- Check `batchComplete` and `review` in **every** reply. Read `error` and `gaps` for missing evidence. A complete measurement can still have findings.
+- The numbers in each example’s `pages` start at one in this batch. An identical warning on a shared element can point to several pages. `at` identifies the sample width. Use `studio_look` with the page ID and `target` to see it. A `match` such as `container` names a surrounding element.
+- For more than the examples, call `check_responsive` with the same `pageId`, `scheme` and proposal. Use the same `compare` to see changes. Omit it to see all current findings, including those counted in `unchanged`. `more` counts findings or changes left out of the examples for that page.
+- `was` identifies the previous address. `publication` marks a document that entered or left the published set. A different page at an old address is a new document. Check `removed` and `fewerChecks` by eye. A control may be hidden or gone.
+- Check [keyboard navigation](#visitor-routes-and-keyboard-navigation) and review content separately. The tour checks clipping, overlap, overflow, image loading, text contrast and phone tap targets.
+
 ## Read a picture
 
 `studio_look` accepts a page ID, an entry ID (including a draft with its own page) or a public route such as `/notes/page/2/`. It defaults to the open page at 1280 and 390 CSS pixels. Set `scheme` to check a particular palette on a site that has both.

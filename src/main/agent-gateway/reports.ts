@@ -14,13 +14,21 @@ const totals = (published: number, drafts: string[]) => ({
   ...(drafts.length > 6 ? { moreDrafts: drafts.length - 6 } : {})
 });
 
-/** A publication may have just a home page in the page list. Sample its other layouts too. */
-export function launchTargets(state: ProjectState, requested?: string[]) {
+/** Launch sampling and complete layout reviews start with the same publication. */
+export function publication(state: ProjectState) {
   const pages = state.site.pageOrder.map((id) => state.pages[id]);
   const articles = siteEntries(state);
-  const archives = archivePages(state).map(({ route }) => ({ id: route, route }));
-  const published = pages.filter((p) => !p.draft);
-  const entries = articles.filter(({ entry }) => !isDraftEntry(entry)).map(({ entry, route }) => ({ id: entry.id, route }));
+  const archives = archivePages(state).map(({ route, collectionId }) => ({ kind: 'archive' as const, id: route, route, collectionId }));
+  const published = pages.filter((p) => !p.draft).map(({ id, route }) => ({ kind: 'page' as const, id, route }));
+  const entries = articles
+    .filter(({ entry }) => !isDraftEntry(entry))
+    .map(({ entry, route, collection }) => ({ kind: 'entry' as const, id: entry.id, route, collectionId: collection.settings.id }));
+  return { pages, articles, archives, published, entries };
+}
+
+/** A publication may have just a home page in the page list. Sample its other layouts too. */
+export function launchTargets(state: ProjectState, requested?: string[]) {
+  const { pages, articles, archives, published, entries } = publication(state);
   const groups = [published, archives, entries];
   const chosen = new Set<string>();
   if (requested) {

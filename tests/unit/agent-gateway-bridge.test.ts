@@ -1818,9 +1818,13 @@ describe('preparing guidance on the open project', () => {
     const { proposal, proposalVersion } = draft;
     const outline = vi.spyOn(r.studio, 'outline');
     const inspect = vi.spyOn(r.studio, 'inspectPage');
-    const check = async (steps: unknown[], values: Record<string, unknown> = { proposal }) => {
+    const check = async (
+      steps: unknown[],
+      values: Record<string, unknown> = { proposal },
+      scope: Omit<typeof context, 'page'> & { page?: string } = context
+    ) => {
       fetch.mockResolvedValueOnce(Response.json({ status: 'guide', goal: 'Read a proposal', verify: 'Compare the links.', steps }));
-      return (await a.call('studio_runbook', { task: 'Read a proposal', prepare: { ...context, values } })).body;
+      return (await a.call('studio_runbook', { task: 'Read a proposal', prepare: { ...scope, values } })).body;
     };
     const view = { pageId: '$page', viewport: 390 };
     const row = { tool: 'studio_read', operation: 'inspect_outline', proposal: '$proposal', input: { ...view, compare: 'saved' } };
@@ -1869,6 +1873,25 @@ describe('preparing guidance on the open project', () => {
     for (const invalid of [{ compare: 'rest' }, { offset: -1 }, { scheme: 'unknown' }, { width: 390 }]) {
       expect(await check([{ ...responsive, input: { ...responsive.input, ...invalid } }])).toMatchObject({ status: 'unavailable' });
     }
+    const wholeSite = { projectId: context.projectId, revision: context.revision };
+    const across = { ...boxes, operation: 'review_site_layout', input: { compare: 'saved', limit: 3 } };
+    const currentSite = { tool: 'studio_read', operation: 'review_site_layout', input: {} };
+    for (const [step, values] of [
+      [across, { proposal }],
+      [currentSite, {}]
+    ] as const) {
+      expect(await check([step], values)).toMatchObject({ status: 'unavailable', message: expect.stringContaining('check_responsive') });
+    }
+    expect(await check([across], { proposal }, wholeSite)).toMatchObject({
+      status: 'ready',
+      proposal,
+      proposalVersion,
+      steps: [{ ...across, proposal }]
+    });
+    expect(await check([currentSite], {}, wholeSite)).toMatchObject({ status: 'ready' });
+    expect(await check([{ ...across, proposal: undefined }], {}, wholeSite)).toMatchObject({ status: 'unavailable' });
+    for (const input of [{ limit: 7 }, { scheme: 'unknown' }, { cursor: '1.AAAAAAAAAAAAAAAA' }, { pageId: home.id }])
+      expect(await check([{ ...across, input }], { proposal }, wholeSite)).toMatchObject({ status: 'unavailable' });
     const typography = { ...boxes, input: { ...boxes.input, text: true } };
     expect(await check([typography], { proposal, refs })).toMatchObject({
       status: 'ready',

@@ -1031,6 +1031,45 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
       JSON.stringify(introduced)
     );
   }
+  step('track the new phone problems across the published site and compare every page again after repairs');
+  async function reviewLayout(single) {
+    const pages = [];
+    let input = { compare: 'saved', limit: 2 };
+    let total;
+    while (input) {
+      const { body } = await ok('studio_read', { operation: 'review_site_layout', proposal: combined.proposal, input });
+      assert.equal(body.proposalVersion, single.proposalVersion);
+      assert.equal(body.comparedWithRevision, revision);
+      assert.equal(body.offset, pages.length);
+      assert.ok(body.batchComplete, JSON.stringify(body));
+      assert.deepEqual(body.widths, [390, 834, 1280]);
+      assert.ok(body.pages.length > 0 && body.pages.length <= 2);
+      total ??= body.total;
+      assert.equal(body.total, total);
+      const index = body.pages.findIndex((p) => p.pageId === pageId);
+      if (index !== -1) {
+        const summary = body.pages[index];
+        for (const key of ['added', 'changed', 'unchanged', 'removed']) assert.equal(summary[key], single[key], JSON.stringify(body));
+        if (single.proposalVersion === 1)
+          for (const kind of ['horizontal-overflow', 'low-contrast']) {
+            const found = body.examples.find((e) => e.pages.includes(index + 1) && e.kind === kind && e.op === 'added');
+            assert.deepEqual(found?.widths, [390], JSON.stringify(body));
+          }
+      }
+      pages.push(...body.pages);
+      assert.equal(body.remaining, total - pages.length);
+      assert.equal(!!body.next, body.remaining > 0);
+      input = body.next;
+    }
+    assert.ok(total >= 3);
+    assert.equal(new Set(pages.map((p) => p.pageId)).size, total);
+    assert.ok(pages.some((p) => p.pageId === pageId));
+    assert.ok(
+      pages.filter((p) => p.pageId !== pageId).every((p) => p.added === 0 && p.removed === 0 && p.changed === 0),
+      JSON.stringify(pages)
+    );
+  }
+  await reviewLayout(introduced);
   const revised = (
     await ok('studio_edit', { proposal: combined.proposal, proposalVersion: trial.proposalVersion, changes: trial.repair.changes })
   ).body;
@@ -1041,6 +1080,7 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
   assert.equal(corrected.proposalVersion, 2);
   assert.equal(corrected.added, 0, JSON.stringify(corrected));
   assert.equal(corrected.changed, 0, JSON.stringify(corrected));
+  await reviewLayout(corrected);
   await ok('studio_finish', { proposal: combined.proposal, proposalVersion: revised.proposalVersion, action: 'discard' });
   assert.equal((await ok('studio_context')).body.revision, revision);
   assert.deepEqual(await snapshot(), before);

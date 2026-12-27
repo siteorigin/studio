@@ -384,6 +384,9 @@ describe('finding an operation', () => {
     ['view component source', 'read_source'],
     ['what did the last agent change', 'list_history'],
     ['how big is the gap between the title and button', 'inspect_layout'],
+    ['review the entire site on mobile', 'review_site_layout'],
+    ['check every page for overflow and contrast', 'review_site_layout'],
+    ['how does the pricing page work on a phone', 'check_responsive'],
     ['is this site ready to go public', 'check_launch']
   ])('suggests a read first for “%s”', (query, id) => {
     expect(top(query, 1)).toEqual([id]);

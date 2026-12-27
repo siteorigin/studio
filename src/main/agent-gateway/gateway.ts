@@ -30,7 +30,7 @@ import { renderViews } from './preview';
 import { saveProposalReview } from './proposal-review';
 import type { ProposalReview } from './review-args';
 import { previewPage } from '@shared/inspect-target';
-import { QUERIES, type Query } from './queries';
+import { QUERIES, type Query, type QueryContext } from './queries';
 import { renderEdit } from './responsive-report';
 import { selectedNow } from './targets';
 import { localStatus } from './local-assistant';
@@ -711,17 +711,12 @@ export class Gateway {
       return { projectId: this.projectId, revision: p.revision };
     };
     if (e.kind === 'query') {
-      const result = await (e as Query).read(
-        p.state,
-        args.data,
-        proposal
-          ? {
-              ...ctx,
-              proposalBase: { state: p.base, revision: p.baseRevision },
-              copyChoices: (items) => this.copyReviews.choices(p, items)
-            }
-          : ctx
-      );
+      const queryContext: QueryContext = { ...ctx, current: source };
+      if (proposal) {
+        queryContext.proposalBase = { state: p.base, revision: p.baseRevision };
+        queryContext.copyChoices = (items) => this.copyReviews.choices(p, items);
+      }
+      const result = await (e as Query).read(p.state, args.data, queryContext);
       const where = source();
       return typeof result === 'string' ? refused(result, where) : { body: this.fit({ ...result, ...where }, true, undefined, operation) };
     }

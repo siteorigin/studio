@@ -2,16 +2,16 @@
 
 Connect a client to Studio to read, preview and edit the site while the author works. Each applied batch is one Undo step. The author can stop access in Settings. The built-in assistant and an external client work on the same documents.
 
-| If you need to…                                                  | Start here                                                                               |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Connect a client and try an edit                                 | [First preview](#try-a-heading-at-phone-width) and [tool list](#tools-on-the-connection) |
-| Find the right tools or plan a client’s requests                 | [Optional runbooks](mcp/guidance.md)                                                     |
-| Edit many pages, resolve feedback or share a review              | [Content and client review](mcp/content.md)                                              |
-| Refine a phone layout or build a component                       | [Layout and components](mcp/design.md)                                                   |
-| Inspect images, text wrapping, links, controls or keyboard order | [Visual inspection](mcp/inspection.md)                                                   |
-| Divide work between the client and an optional device model      | [Local help and source checks](mcp/local.md)                                             |
-| Change code, check endpoints or prepare to publish               | [Code and release checks](mcp/release.md)                                                |
-| Check a pending job, cancel or recover a reply                   | [Jobs and retries](#wait-for-or-stop-a-call)                                             |
+| If you need to…                                                  | Start here                                                                                                              |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Connect a client and try an edit                                 | [First preview](#try-a-heading-at-phone-width) and [tool list](#tools-on-the-connection)                                |
+| Find the right tools or plan a client’s requests                 | [Optional runbooks](mcp/guidance.md)                                                                                    |
+| Edit many pages, resolve feedback or share a review              | [Content and client review](mcp/content.md)                                                                             |
+| Refine a phone layout or build a component                       | [Layout and components](mcp/design.md)                                                                                  |
+| Inspect images, text wrapping, links, controls or keyboard order | [Visual inspection](mcp/inspection.md) and [site review](mcp/inspection.md#review-the-published-layout-across-the-site) |
+| Divide work between the client and an optional device model      | [Local help and source checks](mcp/local.md)                                                                            |
+| Change code, check endpoints or prepare to publish               | [Code and release checks](mcp/release.md)                                                                               |
+| Check a pending job, cancel or recover a reply                   | [Jobs and retries](#wait-for-or-stop-a-call)                                                                            |
 
 ## Connect
 
