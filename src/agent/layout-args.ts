@@ -25,7 +25,10 @@ export const LAYOUT_ARGS = z.object({
     .max(MAX_LAYOUT_TARGETS)
     .optional()
     .describe('Findings’ refs or {owner,nodeId} elements. Omit for the whole page.'),
-  computed: z.boolean().optional().describe('With refs, include CSS and image framing for the first three matches per target.'),
+  computed: z
+    .boolean()
+    .optional()
+    .describe('With refs, include CSS, text line widths and image framing for the first three matches per target.'),
   scheme: z
     .enum(['light', 'dark'])
     .optional()
@@ -50,6 +53,7 @@ export const COMPARE_LAYOUT_ARGS = z.strictObject({
     .max(4)
     .describe('Distinct widths in CSS pixels, for example [390,767,768,1280].'),
   scheme: LAYOUT_ARGS.shape.scheme,
+  text: z.boolean().optional().describe('Include text line widths and the word count on the last line for short text elements.'),
   compare: z.literal('saved').optional().describe('With a proposal, include changed bounds from its starting revision.')
 });
 

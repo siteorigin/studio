@@ -624,7 +624,12 @@ describe('preparing guidance on the open project', () => {
       proposalVersion,
       steps: [{ ...boxes, proposal, input: { ...boxes.input, pageId: home.id, refs } }]
     });
-    for (const invalid of [{ widths: [390, 390] }, { widths: [199] }, { refs: [] }, { viewport: 390 }]) {
+    const typography = { ...boxes, input: { ...boxes.input, text: true } };
+    expect(await check([typography], { proposal, refs })).toMatchObject({
+      status: 'ready',
+      steps: [{ ...typography, proposal, input: { ...typography.input, pageId: home.id, refs } }]
+    });
+    for (const invalid of [{ widths: [390, 390] }, { widths: [199] }, { refs: [] }, { viewport: 390 }, { text: 'headline' }]) {
       expect(await check([{ ...boxes, input: { ...boxes.input, ...invalid } }], { proposal, refs })).toMatchObject({
         status: 'unavailable'
       });

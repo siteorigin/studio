@@ -144,6 +144,26 @@ async function localDraft(projectId, target) {
     const heading = outline.body.items.find((item) => item.name === text);
     assert.deepEqual(heading.target, target);
     assert.equal(heading.level, 1);
+    const typeset = await ok('studio_read', {
+      operation: 'compare_layout',
+      proposal,
+      input: { pageId: target.owner.id, widths: [390, 1280], refs: [target], text: true, compare: 'saved' }
+    });
+    assert.deepEqual(typeset.images, []);
+    for (const view of typeset.body.views) {
+      const row = view.targets[0];
+      assert.equal(row.textChanged, true, JSON.stringify(view));
+      const [lines] = row.text;
+      assert.ok(lines.widths.length > 0 && lines.widths.every((n) => n > 0));
+      assert.ok(lines.lastLineWords >= 1 && lines.lastLineWords <= 4);
+      assert.notDeepEqual(row.beforeText, row.text);
+    }
+    const measured = await ok('studio_read', {
+      operation: 'inspect_layout',
+      proposal,
+      input: { pageId: target.owner.id, viewport: 390, refs: [target], computed: true }
+    });
+    assert.deepEqual(measured.body.report.targets[0].elements[0].textFlow, typeset.body.views[0].targets[0].text[0]);
     const detail = await ok('studio_look', { proposal, pageId: target.owner.id, widths: [390], target: heading.target, measure: false });
     assert.deepEqual(detail.body.views[0].picture.bounds, heading.area);
     await ok('studio_finish', { proposal, proposalVersion, action: 'discard' });

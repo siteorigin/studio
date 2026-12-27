@@ -233,6 +233,8 @@ describe('finding an operation', () => {
     ['add alternative text for a photograph', 'set_text'],
     ['which grid tracks does the browser render', 'inspect_layout'],
     ['compare card positions across widths', 'compare_layout'],
+    ['how does the headline wrap across breakpoints', 'compare_layout'],
+    ['compare text line breaks on phones', 'compare_layout'],
     ['did the boxes move at the phone breakpoint', 'compare_layout'],
     ['find the box that makes the page scroll sideways', 'inspect_layout'],
     ['is the phone page wider than the display', 'inspect_layout'],

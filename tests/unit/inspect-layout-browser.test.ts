@@ -19,6 +19,7 @@ interface TargetReport {
     scrollWidth: number;
     scrollHeight: number;
     visible: boolean;
+    textFlow?: { widths: number[]; lastLineWords: number };
   }>;
   omittedElements?: number;
 }
@@ -697,6 +698,94 @@ describe('text over a background image', () => {
 
 describe('layout inspection of chosen elements (#743)', () => {
   const at = (node: string, items = '') => ({ ctx: 'page:p', node, items });
+  it.skipIf(!browserInstalled)('measures occupied text lines across inline markup and a breakpoint without changing the page', async () => {
+    const body = `<style>
+      .copy { font:20px/23px monospace; width:10.2ch; }
+      @media (min-width:768px) { .copy { width:25ch; } }
+    </style>
+    <h2 ${so('heading')} class="copy">Alpha B<span>et</span>a Gamma</h2>
+    <p ${so('manual')} class="copy">Wait<br><br>One <strong>two</strong>!</p>
+    <p ${so('arabic')} class="copy" dir="rtl">واحد<br>واحد اثنان</p>`;
+    const targets = ['heading', 'manual', 'arabic'].map((s) => at(s));
+    const read = async (width: number, computed: boolean) => {
+      const result = await inspect(body, width, { targets, computed });
+      expect(result.leftovers).toBe(0);
+      return result.targets!.map((t) => t.elements[0].textFlow);
+    };
+    expect(await read(390, false)).toEqual([undefined, undefined, undefined]);
+    const [heading, manual] = await read(390, true);
+    expect(heading?.widths).toHaveLength(2);
+    expect(heading?.lastLineWords).toBe(1);
+    expect(Math.abs(heading!.widths[0] - 2 * heading!.widths[1])).toBeLessThanOrEqual(2);
+    const [wide, hard, arabic] = await read(768, true);
+    expect(wide?.widths).toHaveLength(1);
+    expect(wide?.lastLineWords).toBe(3);
+    expect(hard).toEqual(manual);
+    for (const text of [hard, arabic]) {
+      expect(text?.widths).toHaveLength(2);
+      expect(text?.lastLineWords).toBe(2);
+    }
+  });
+
+  it.skipIf(!browserInstalled)('omits ambiguous or excessive text flows while keeping each box and its computed styles', async () => {
+    const cases = [
+      '<div>First card</div><div>Next card</div>',
+      '<span style="position:absolute">Floating words</span>Body',
+      '<span style="vertical-align:super">Superscript</span>Body',
+      '<span style="writing-mode:vertical-lr">Vertical words</span>',
+      '<span style="transform:rotate(15deg);display:inline-block">Rotated</span>',
+      'word '.repeat(300),
+      'ink<br>'.repeat(60)
+    ];
+    const body = cases.map((html, i) => `<div ${so('case' + i)}>${html}</div>`).join('');
+    const targets = cases.map((_, i) => at('case' + i));
+    const report = await inspect(body, 390, { targets, computed: true });
+    for (const [index, target] of report.targets!.entries()) {
+      const first = target.elements[0];
+      expect(first, cases[index]).toMatchObject({ visible: true, computed: { display: 'block' } });
+      expect(first, cases[index]).not.toHaveProperty('textFlow');
+    }
+    expect(report.leftovers).toBe(0);
+  });
+
+  it.skipIf(!browserInstalled)('declines overlapping lines, columns, rotation, truncation and clipping with an ellipsis', async () => {
+    const styles = [
+      'line-height:2px;height:40px',
+      'line-height:0;height:40px',
+      'column-count:2',
+      'transform:rotate(90deg)',
+      'writing-mode:vertical-rl',
+      'display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden',
+      'overflow:hidden;white-space:nowrap;text-overflow:ellipsis'
+    ];
+    const html = styles
+      .map((style, i) => `<div ${so('example' + i)} style="width:90px;${style}">Test a heading over several lines</div>`)
+      .join('');
+    const targets = styles.map((_, i) => at('example' + i));
+    const report = await inspect(html, 390, { targets, computed: true });
+    for (const [index, target] of report.targets!.entries()) {
+      const first = target.elements[0];
+      expect(first, styles[index]).toMatchObject({ visible: true });
+      expect(first, styles[index]).not.toHaveProperty('textFlow');
+    }
+  });
+
+  it.skipIf(!browserInstalled)('counts word endings on manual and automatic breaks and excludes hidden words', async () => {
+    const body = `<style>p{font:20px/21px monospace}</style>
+      <p ${so('split')} style="width:3.1ch;overflow-wrap:anywhere">Carpentry</p>
+      <p ${so('inline')}>One<br>Two and thr<em>ee</em><span hidden> four five</span></p>
+      <p ${so('space')} style="white-space:pre-line">Line one\n\nLast line</p>
+      <p ${so('mark')}>Text<br>…</p>`;
+    const targets = ['split', 'inline', 'space', 'mark'].map((s) => at(s));
+    const report = await inspect(body, 390, { targets, computed: true });
+    expect(report.targets!.map(({ elements: [first] }) => [first.textFlow?.widths.length, first.textFlow?.lastLineWords])).toEqual([
+      [3, 1],
+      [2, 3],
+      [2, 2],
+      [2, 0]
+    ]);
+  });
+
   it.skipIf(!browserInstalled)(
     'measures the painted markers of one row, excluding its siblings and an identical binding elsewhere',
     async () => {

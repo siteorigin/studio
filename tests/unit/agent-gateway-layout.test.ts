@@ -7,7 +7,7 @@ afterEach(closeRigs);
 const operation = 'compare_layout';
 const element = (x = 0, y = 0) => ({ visible: true, box: { x, y, width: 220, height: 80 } });
 const hidden = { visible: false, box: null };
-const report = (width: number, elements = [element()]) => ({
+const report = (width: number, elements: Array<ReturnType<typeof element> & { textFlow?: unknown }> = [element()]) => ({
   viewportWidth: width,
   documentWidth: width,
   documentHeight: 1600,
@@ -80,6 +80,50 @@ it('measures each snapshot once per width and reports only the prior boxes that 
   expect(mount).toHaveBeenCalledTimes(2);
   expect(release).toHaveBeenCalledTimes(2);
   expect(r.session.state).toBe(state);
+});
+
+it('compares occupied lines independently of equal boxes and discards everything except the measurements', async () => {
+  const { r, inspect, preview } = await project();
+  const proposal = await preview();
+  const wide = { widths: [211], lastLineWords: 4 };
+  const narrow = { widths: [126, 50], lastLineWords: 1 };
+  const flags: (boolean | undefined)[] = [];
+  r.studio.inspectPage = async ({ width, computed }, _signal, target) => {
+    flags.push(computed);
+    const changed = target.state() !== r.session.state && width === 390;
+    const textFlow = { ...(changed ? narrow : wide), words: 'private content' };
+    return report(width, [{ ...element(), textFlow }]);
+  };
+  const { body } = await inspect({ widths: [390, 768], text: true, compare: 'saved' }, proposal);
+  expect(flags).toEqual([true, true, true, true]);
+  const boxes = [[0, 0, 220, 80]];
+  expect(body.views).toEqual([
+    expect.objectContaining({
+      width: 390,
+      changedRefs: [],
+      targets: [{ ref: 1, boxes, text: [narrow], beforeText: [wide], textChanged: true }]
+    }),
+    expect.objectContaining({ width: 768, changedRefs: [], targets: [{ ref: 1, boxes, text: [wide], textChanged: false }] })
+  ]);
+  expect(JSON.stringify(body)).not.toContain('private content');
+  const plain = await inspect({ widths: [390] });
+  expect(flags.at(-1)).toBeUndefined();
+  expect(plain.body.views).toEqual([expect.objectContaining({ targets: [{ ref: 1, boxes }] })]);
+});
+
+it('never counts missing text measurements as evidence of unchanged wrapping', async () => {
+  const { r, inspect, preview } = await project();
+  const proposal = await preview();
+  const textFlow = { widths: [201], lastLineWords: 3 };
+  r.studio.inspectPage = async ({ width }, _signal, target) => {
+    const complete = target.state() === r.session.state && width === 390;
+    return report(width, [complete ? { ...element(), textFlow } : element()]);
+  };
+  const { body } = await inspect({ widths: [390, 768], text: true, compare: 'saved' }, proposal);
+  expect(body.views).toMatchObject([
+    { targets: [{ text: [null], textChanged: null, beforeText: [textFlow] }] },
+    { targets: [{ text: [null], textChanged: null }] }
+  ]);
 });
 
 it('keeps hidden matches distinct from missing nodes and measures each requested width in order', async () => {

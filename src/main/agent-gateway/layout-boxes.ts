@@ -1,4 +1,4 @@
-/** Compare just the rounded element bounds. A spacing report, style trace and pixel comparison are separate evidence. */
+/** Compare rounded element bounds and, on request, the widths of occupied lines of text. */
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { COMPARE_LAYOUT_ARGS, compareLayoutProblem, type LayoutTarget } from '@agent/layout-args';
@@ -16,6 +16,8 @@ import type { QueryContext } from './queries';
 const coordinate = z.number().int();
 const size = coordinate.nonnegative();
 const box = z.object({ x: coordinate, y: coordinate, width: size, height: size });
+const flow = z.object({ widths: size.array().min(1).max(32), lastLineWords: size.max(1024) });
+type TextLines = Array<z.infer<typeof flow> | null>;
 const measurement = z.object({
   viewportWidth: size,
   documentWidth: size,
@@ -24,13 +26,15 @@ const measurement = z.object({
     z.object({
       visible: z.boolean(),
       omittedElements: size.optional(),
-      elements: z.array(z.object({ measured: z.literal(true).optional(), visible: z.boolean(), box: box.nullable() }))
+      elements: z.array(
+        z.object({ measured: z.literal(true).optional(), visible: z.boolean(), box: box.nullable(), textFlow: flow.optional() })
+      )
     })
   )
 });
 
 type Boxes = Array<[number, number, number, number] | null>;
-type View = { width: number; documentWidth: number; documentHeight: number; targets: Boxes[] };
+type View = { width: number; documentWidth: number; documentHeight: number; targets: Boxes[]; text?: TextLines[] };
 
 type Target = ElementRef | MarkedRow;
 function resolve(state: ProjectState, pageId: string, refs: LayoutTarget[]): Target[] | string {
@@ -50,30 +54,40 @@ function resolve(state: ProjectState, pageId: string, refs: LayoutTarget[]): Tar
   return targets;
 }
 
-function measured(report: unknown, width: number, expected: number): View | string {
+function measured(report: unknown, width: number, expected: number, includeText?: boolean): View | string {
   if (report && typeof report === 'object' && 'error' in report && typeof report.error === 'string') return report.error;
   const result = measurement.safeParse(report);
   if (!result.success || result.data.viewportWidth !== width || result.data.targets.length !== expected)
     return 'The layout measurement is incomplete. Retry with inspect_layout at this width.';
   const { documentWidth, documentHeight } = result.data;
   const targets: Boxes[] = [];
+  const text: TextLines[] | undefined = includeText ? [] : undefined;
   for (const [i, t] of result.data.targets.entries()) {
     if (t.omittedElements) return 'Ref ' + (i + 1) + ' has too many matches. Include an itemId or inspect that width with inspect_layout.';
     if (t.visible !== t.elements.some((e) => e.visible) || t.elements.some((e) => e.visible && !e.box))
       return 'The preview could not measure every visible element for ref ' + (i + 1) + '.';
     targets.push(t.elements.map(({ visible, box: b }) => (visible && b ? [b.x, b.y, b.width, b.height] : null)));
+    text?.push(t.elements.map((e) => (e.visible && e.textFlow ? e.textFlow : null)));
   }
-  return { width, documentWidth, documentHeight, targets };
+  return { width, documentWidth, documentHeight, targets, text };
 }
 
-function view({ width, documentWidth, documentHeight, targets }: View, before?: View) {
+function wrapping(text?: TextLines, before?: TextLines) {
+  if (!text) return {};
+  if (!before) return { text };
+  const complete = text.length > 0 && text.length === before.length && text.every(Boolean) && before.every(Boolean);
+  const changed = !isDeepStrictEqual(text, before);
+  return { text, ...(changed ? { beforeText: before } : {}), textChanged: complete ? changed : null };
+}
+
+function view({ width, documentWidth, documentHeight, targets, text }: View, before?: View) {
   const changedRefs: number[] = [];
   const positions = targets.map((boxes, i) => {
     const ref = i + 1;
     const was = before?.targets[i];
-    if (!was || isDeepStrictEqual(was, boxes)) return { ref, boxes };
-    changedRefs.push(ref);
-    return { ref, boxes, before: was };
+    const moved = was && !isDeepStrictEqual(was, boxes);
+    if (moved) changedRefs.push(ref);
+    return { ref, boxes, ...(moved ? { before: was } : {}), ...wrapping(text?.[i], before?.text?.[i]) };
   });
   return {
     width,
@@ -116,9 +130,9 @@ async function read(state: ProjectState, input: z.infer<typeof COMPARE_LAYOUT_AR
       const views: View[] = [];
       for (const width of widths) {
         ctx.signal.throwIfAborted();
-        const report = await visit.inspect(width, { targets, scheme });
+        const report = await visit.inspect(width, { targets, scheme, ...(input.text ? { computed: true } : {}) });
         ctx.signal.throwIfAborted();
-        const row = measured(report, width, targets.length);
+        const row = measured(report, width, targets.length, input.text);
         if (typeof row === 'string') return width + ' px. ' + row;
         views.push(row);
       }
@@ -135,6 +149,12 @@ async function read(state: ProjectState, input: z.infer<typeof COMPARE_LAYOUT_AR
     ...(base ? { comparedWithRevision: base.revision } : {}),
     units:
       'Refs start at 1. Boxes in DOM order are [x, y, width, height] in rounded CSS pixels from the page top left. A hidden match is null. An empty list means no matches. Geometry only.',
+    ...(input.text
+      ? {
+          textUnits:
+            'Occupied line widths in rounded CSS pixels before clipping. lastLineWords counts words ending on the last line. Null means unavailable. changedRefs compares boxes only.'
+        }
+      : {}),
     views: now.map((v, i) => view(v, before?.[i]))
   };
   if (JSON.stringify(answer).length > MAX_RESULT_CHARS - 1000) return 'The complete comparison is too long. Request fewer refs or widths.';
@@ -145,9 +165,9 @@ export const layoutBoxes = {
   id: 'compare_layout',
   title: 'Compare element positions and sizes across widths',
   summary:
-    'Measure boxes across breakpoints without images. Check card positions, phone stacking, hidden elements or what moved in a proposal.',
+    'Measure boxes and text wrapping across breakpoints without images. Check card positions, phone stacking, hidden elements or what moved in a proposal.',
   detail:
-    'Give the same refs as inspect_layout. Each view lists boxes in DOM order. Use an itemId to follow a specific row through a reorder. With compare saved, changedRefs lists changed boxes and each changed ref includes its previous boxes. This compares rounded geometry only. Check appearance with studio_look and use inspect_layout for computed CSS and spacing.',
+    'Give the same refs as inspect_layout. Each view lists boxes in DOM order. Use itemId to follow a row through a reorder. With compare saved, changedRefs lists changed boxes. With text, target a heading or paragraph. The first three matches can report occupied lines in one horizontal flow. textChanged compares line widths and the last line word count, separately from boxes. Null means incomplete. Use studio_look to check appearance and inspect_layout for CSS and spacing.',
   area: 'check',
   keywords: [
     'breakpoint',
@@ -166,7 +186,15 @@ export const layoutBoxes = {
     'compare',
     'changes',
     'boxes',
-    'shift'
+    'shift',
+    'wrap',
+    'wrapping',
+    'text',
+    'lines',
+    'line breaks',
+    'headline',
+    'widow',
+    'orphan'
   ],
   related: ['inspect_layout', 'inspect_styles', 'check_responsive', 'inspect_outline', 'studio_look'],
   schema: COMPARE_LAYOUT_ARGS,

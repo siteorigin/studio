@@ -116,7 +116,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
   inspect_layout: {
     title: 'Measure a page',
     summary:
-      'Measure a page, collection index or entry (including drafts by entryId). Use a viewport preset or exact CSS pixel width. Pass refs for boxes and spacing. Add computed for typography, colors, grid tracks and image crops.',
+      'Measure a page, collection index or entry (including drafts by entryId). Use a viewport preset or exact CSS pixel width. Pass refs for boxes and spacing. Add computed for typography, text wrapping, colors, grid tracks and image crops.',
     effect: 'read',
     area: 'check',
     keywords:

@@ -7,6 +7,7 @@ import { shownPath } from './navigation.js';
 import { descOf, findAll, rectOf, textPreview } from './dom.js';
 import { imagePath, imageReport, previewState } from './layout.js';
 import { pictureOf } from './picture.js';
+import { textFlowOf } from './text-flow.js';
 import { childrenOf, drawn, findingDesc, MAX_ISSUES, pickIssues, readability, stackGaps } from './readability.js';
 import { MAX_REPORT_CHARS, rhythm } from './rhythm.js';
 import { errors } from './reporting.js';
@@ -359,6 +360,7 @@ function targetReport(els, { markup, computed }, spacing) {
       const visible = shows(el, r);
       const styles = computed && i < MAX_TARGET_LAYOUTS;
       const picture = styles && visible && pictureOf(el, style);
+      const textFlow = styles && visible && !picture && textFlowOf(el, spacing.deadline);
       // Through the prototype: a form's control named "scrollWidth" would hide the form's own.
       return {
         box,
@@ -366,6 +368,7 @@ function targetReport(els, { markup, computed }, spacing) {
         scrollHeight: contents ? (box ? box.height : 0) : SCROLL_HEIGHT.call(el),
         ...(styles ? { computed: computedStyles(style) } : {}),
         ...(picture ? { picture } : {}),
+        ...(textFlow ? { textFlow } : {}),
         // A question about the page's content takes no spacing.
         ...(markup ? { markup: tagCounts(el) } : box ? layoutOf(el, i) : {}),
         visible
