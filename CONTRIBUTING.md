@@ -239,6 +239,12 @@ To revise the proposal, give `studio_edit` the `proposal` and `proposalVersion` 
 
 In Developer mode, `read_generated_css` reads the stylesheet the generator produces for the saved project or a proposal. Choose `sheet` from `tokens`, `theme`, `components`, `site`, `global` or `route`. For a route, also pass `pageId`. A page, article or archive can have no separate rules. In that case check the shared sheets. Use `find` for a literal selector or value. Pass `nextOffset` as `offset` and keep the returned `hash` to continue searching or reading the same file.
 
+### Preview a custom component in place
+
+With Developer mode on, describe `component.createCode` and `node.insert`. In a single `studio_edit` preview, give the component a fresh `definitionId` such as `code.print-schedule-x3j9p`, then use it in each placement. Start with `code.`, use a lowercase slug and end with a hyphen and five lowercase letters or digits. If you omit the ID, use the assigned ID from the result in a later edit.
+
+Give each placement a distinct `newNodeId`. Use its owner and node ID with `studio_look` to check the proposal at phone and desktop widths. You can revise the proposed source with `read_source` and `apply_source_patch` before saving. Discarding the proposal leaves the project unchanged. Applying it makes the shared source and all placements one Undo step.
+
 ### Read a picture
 
 `studio_look` accepts a page ID, an entry ID (including a draft with its own page) or a public route such as `/notes/page/2/`. It defaults to the open page at 1280 and 390 CSS pixels. Set `scheme` to check a particular palette on a site that has both.

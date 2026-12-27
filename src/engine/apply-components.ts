@@ -25,7 +25,7 @@ import { slugify } from '@shared/routes';
 import { hasStorefront, customTemplate, customizedDefault, setTemplate } from './storefront-templates';
 import { shellLanguage } from '@shared/shell-languages';
 import { newId } from '@shared/ids';
-import { projectDefinitionId, PROJECT_DEFINITION_ID } from '@shared/component-ids';
+import { CODE_DEFINITION_ID, projectDefinitionId, PROJECT_DEFINITION_ID } from '@shared/component-ids';
 import { variantOptions } from '@shared/variants';
 import { variantProp } from '@shared/component-names';
 import { CUSTOM_DIR } from '@shared/component-paths';
@@ -98,16 +98,34 @@ export function storefrontCustomize(state: ProjectState, op: Op<'storefront.cust
   return { definitionId: def.id, rootNodeId: def.tree!.rootIds[0] };
 }
 
+/** A component owns both its ID and a file. Different slugs can have the
+ * same display name and suffix, and file names may be case-insensitive. */
+function newCodeFile(state: ProjectState, name: string, prefix: 'code' | 'proj', chosen?: string) {
+  if (chosen !== undefined && !CODE_DEFINITION_ID.test(chosen)) fail(`"${chosen}" is not a code component ID.`);
+  const paths = new Set(Object.values(state.components).flatMap((d) => (d.sourcePath ? [d.sourcePath.toLowerCase()] : [])));
+  for (;;) {
+    const id = chosen ?? projectDefId(name, prefix);
+    const sourcePath = `${CUSTOM_DIR}/${pascal(name)}-${id.slice(-5)}.svelte`;
+    if (Object.hasOwn(state.components, id)) {
+      if (chosen !== undefined) fail(`Component "${id}" already exists.`);
+    } else if (paths.has(sourcePath.toLowerCase())) {
+      if (chosen !== undefined)
+        fail(`The code file for "${name}" already exists. Choose a different five-character suffix for definitionId.`);
+    } else return { id, sourcePath };
+  }
+}
+
 export function copyDefinition(state: ProjectState, def: ComponentDefinition, name: string): ComponentDefinition {
   const copy = clone(def);
-  copy.id = projectDefId(name);
+  const file = copy.kind === 'code' ? newCodeFile(state, name, 'proj') : undefined;
+  copy.id = file?.id ?? projectDefId(name);
   copy.owner = 'project';
   copy.name = name;
   copy.componentId = `project.${slugify(name) || 'component'}`;
   copy.category = def.category === 'shell' ? 'shell' : 'custom';
   copy.provenance = { ...copiedProvenance(def), forkedFrom: def.id, createdBy: 'user' };
-  if (copy.kind === 'code') {
-    copy.sourcePath = `${CUSTOM_DIR}/${pascal(name)}-${copy.id.slice(-5).replace(/[^A-Za-z0-9]/g, '')}.svelte`;
+  if (file) {
+    copy.sourcePath = file.sourcePath;
     copy.source ??= '';
     // The controls a release part offers are partly derived from its being the release's (partStyleControls): the copy
     // keeps them, written into its parts, since no tree says what its code draws.
@@ -549,12 +567,7 @@ export function convertEditedDesign(
   const def = own(state.components, definitionId);
   if (!def || def.kind !== 'managed' || !def.tree) return fail('That file is not a component design SiteOrigin Studio makes.');
   const name = `${def.name} (code)`;
-  let id = projectDefId(name, 'code');
-  // Compared case-folded: on a case-insensitive disk two such names are one file.
-  const paths = new Set(Object.values(state.components).flatMap((d) => (d.sourcePath ? [d.sourcePath.toLowerCase()] : [])));
-  const pathOf = (i: string) => `${CUSTOM_DIR}/${pascal(name)}-${i.slice(-5).replace(/[^A-Za-z0-9]/g, '')}.svelte`;
-  // A random suffix can repeat one already in use: never put the new code in place of existing code.
-  while (Object.hasOwn(state.components, id) || paths.has(pathOf(id).toLowerCase())) id = projectDefId(name, 'code');
+  const { id, sourcePath } = newCodeFile(state, name, 'code');
   const copy: ComponentDefinition = {
     ...clone(def),
     id,
@@ -564,7 +577,7 @@ export function convertEditedDesign(
     owner: 'project',
     name,
     source,
-    sourcePath: pathOf(id),
+    sourcePath,
     generatedFrom: def.id,
     dependencies: [...new Set([def.id, ...(def.dependencies ?? []), ...directDependencies(def)])].sort(),
     provenance: { ...copiedProvenance(def), forkedFrom: def.id, createdBy: 'user' }
@@ -606,17 +619,19 @@ export function convertEditedDesign(
 }
 
 export function createCode(state: ProjectState, op: Op<'component.createCode'>, ctx: ApplyContext): OpResult {
+  const name = op.name.trim();
+  if (!name) fail('A component needs a name.');
   const properties = normalizeProperties(op.properties, state);
   // Source safety (imports, module scripts, raw HTML) is checked from the syntax tree when the session saves it.
-  const id = projectDefId(op.name, 'code');
+  const { id, sourcePath } = newCodeFile(state, name, 'code', op.definitionId);
   const def: ComponentDefinition = {
     schemaVersion: SCHEMA_VERSION,
     id,
-    componentId: `project.${slugify(op.name)}`,
+    componentId: `project.${slugify(name) || 'component'}`,
     contractVersion: 1,
     kind: 'code',
     owner: 'project',
-    name: op.name.trim(),
+    name,
     description: op.description ?? 'Custom code component.',
     category: 'custom',
     tags: ['custom', 'code'],
@@ -624,7 +639,7 @@ export function createCode(state: ProjectState, op: Op<'component.createCode'>, 
     properties,
     parts: { root: { nodeId: 'root', label: 'Root' } },
     source: op.source,
-    sourcePath: `${CUSTOM_DIR}/${pascal(op.name)}-${id.slice(-5).replace(/[^A-Za-z0-9]/g, '')}.svelte`,
+    sourcePath,
     provenance: { createdBy: 'user' },
     license: 'Project'
   };

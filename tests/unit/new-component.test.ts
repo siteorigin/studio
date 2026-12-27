@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ComponentDefinition, ElementNode, InstanceNode, ProjectState } from '@shared/types';
@@ -176,6 +176,95 @@ describe('component.create (#172)', () => {
       expect([r.state.components[a].name, r.state.components[b].name]).toEqual(['Card', 'Card']);
       // The first is still the design it was: the second never took its place.
       expect(r.state.components[a].tree!.rootIds[0]).toBe(r.results[0].rootNodeId);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('creating a code component and placing it together', () => {
+  const make = (definitionId: string, name = 'Print schedule') => ({
+    type: 'component.createCode' as const,
+    definitionId,
+    name,
+    source: '<p>Doors at 11</p>\n'
+  });
+
+  it('keeps the chosen ID and its file through undo and redo', async () => {
+    const { s, owner } = await blankSession();
+    const definitionId = 'code.print-schedule-f0a4t';
+    const before = s.state;
+    const added = await s.apply(
+      { operations: [make(definitionId), { type: 'node.insert', owner, definitionId, newNodeId: 'n_schedule' }] },
+      { label: 'Insert print schedule', codeAllowed: true }
+    );
+    expect(added.ok, added.error?.message).toBe(true);
+    const path = 'src/lib/siteorigin/custom/PrintSchedule-f0a4t.svelte';
+    const file = join(s.dir, path);
+    expect(readFileSync(file, 'utf8')).toBe(make(definitionId).source);
+    expect(added.results![0]).toMatchObject({ definitionId, sourcePath: path });
+    expect(s.state.components[definitionId]).toMatchObject({ kind: 'code', sourcePath: path });
+    expect(s.state.pages[owner.id].nodes.n_schedule).toMatchObject({ definitionId });
+    const made = s.state;
+    await s.undo();
+    expect(s.state).toEqual(before);
+    expect(existsSync(file)).toBe(false);
+    await s.redo();
+    expect(s.state).toEqual(made);
+    expect(readFileSync(file, 'utf8')).toBe(make(definitionId).source);
+  });
+
+  it('leaves no source or definition behind when the placement is unavailable', async () => {
+    const { s, owner } = await blankSession();
+    const definitionId = 'code.notice-2xj5r';
+    const before = s.state;
+    const result = await s.apply(
+      { operations: [make(definitionId, 'Notice'), { type: 'node.insert', owner, parentId: 'n_gone', definitionId }] },
+      { label: 'Place notice', codeAllowed: true }
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error?.message).toContain('n_gone');
+    expect(s.state).toEqual(before);
+    expect(existsSync(join(s.dir, 'src/lib/siteorigin/custom/Notice-2xj5r.svelte'))).toBe(false);
+  });
+
+  it('rejects duplicate IDs and file names even when two supplied IDs differ', () => {
+    const st = createStarterState('blank', 'Expo', false);
+    const original = make('code.print-schedule-f0a4t');
+    const { state } = applyOperations(st, [original]);
+    const before = structuredClone(state);
+    expect(() => applyOperations(state, [make('code.empty-76671', '  ')])).toThrow(/needs a name/);
+    const other = applyOperations(state, [make('code.other-76671', '版画')]);
+    expect(other.state.components['code.other-76671'].componentId).toBe('project.component');
+    expect(() => applyOperations(state, [make(original.definitionId, 'Different name')])).toThrow(/already exists/);
+    expect(() => applyOperations(state, [make('code.another-f0a4t', 'PrintSchedule')])).toThrow(/file.*already exists/i);
+    expect(() => applyOperations(state, [make('code.third-f0a4t', 'PrintSCHEDULE')])).toThrow(/file.*already exists/i);
+    for (const id of ['code.no-suffix', 'proj.print-schedule-f0a4t', 'code.x--y-f0a4t'])
+      expect(() => applyOperations(state, [make(id)])).toThrow(/code component ID/);
+    expect(state).toEqual(before);
+  });
+
+  it.each(['create', 'duplicate'])('retries a generated file name when it is already taken on %s', (action) => {
+    const st = createStarterState('blank', 'Expo', false);
+    const { state } = applyOperations(st, [make('code.first-00000')]);
+    const real = globalThis.crypto.getRandomValues.bind(globalThis.crypto);
+    let attempt = 0;
+    const spy = vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation(<T extends ArrayBufferView | null>(bytes: T): T => {
+      if (bytes instanceof Uint8Array && bytes.length === 5 && ++attempt === 1) return bytes.fill(0) as unknown as T;
+      return real(bytes as never) as T;
+    });
+    try {
+      const result = applyOperations(state, [
+        action === 'create'
+          ? { type: 'component.createCode', name: 'Print schedule', source: '<p>New event</p>\n' }
+          : { type: 'component.duplicate', definitionId: 'code.first-00000', name: 'Print schedule' }
+      ]);
+      expect(attempt).toBeGreaterThan(1);
+      const copied = result.state.components[result.results[0].definitionId as string];
+      expect(copied.sourcePath).toBeTruthy();
+      expect(copied.sourcePath).not.toBe(state.components['code.first-00000'].sourcePath);
+      if (action === 'create') expect(result.results[0].sourcePath).toBe(copied.sourcePath);
+      expect(result.state.components['code.first-00000']).toEqual(state.components['code.first-00000']);
     } finally {
       spy.mockRestore();
     }

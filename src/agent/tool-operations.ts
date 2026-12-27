@@ -191,6 +191,11 @@ export const COMPONENT_BUILD_OPERATIONS = new Set<OperationType>([
 /** The layout controls a code component's own run declares beside its source (#6333). */
 export const LAYOUT_CONTROL_OPERATIONS = new Set<OperationType>(['component.setPartVariable', 'component.removePartVariable']);
 
+function codeComponentSchema(focused: boolean) {
+  const schema = OPERATION_SCHEMAS['component.createCode'].omit({ definitionId: true });
+  return focused ? schema.extend({ properties: schema.shape.properties.describe(CODE_PROPERTIES_HELP) }) : schema;
+}
+
 /**
  * The operation union the model is shown for a run; the app still checks every operation it receives. `only` narrows it.
  * `layout`: a run limited to a collection's layout binds its elements there: to the entry its page is for (`entry`, the
@@ -229,8 +234,8 @@ export function offeredOperations(
                   ? OPERATION_SCHEMAS[t].omit({ newNodeIds: true })
                   : t === 'component.create'
                     ? OPERATION_SCHEMAS[t].omit({ definitionId: true })
-                    : t === 'component.createCode' && focused
-                      ? OPERATION_SCHEMAS[t].extend({ properties: OPERATION_SCHEMAS[t].shape.properties.describe(CODE_PROPERTIES_HELP) })
+                    : t === 'component.createCode'
+                      ? codeComponentSchema(focused)
                       : t === 'asset.replace'
                         ? OPERATION_SCHEMAS[t].omit({ keepAlt: true, uses: true })
                         : t === 'asset.update'

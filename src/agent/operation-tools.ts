@@ -132,9 +132,9 @@ export async function applyOperations(
       'INVALID_ARGUMENT',
       `${ops.find((o) => (o.type === 'node.insert' || o.type === 'instance.setProp') && o.samplePrices !== undefined)!.type} does not take samplePrices.`
     );
-  // So are new components' IDs: the result of each component.create names the component it made.
-  if (ops.some((o) => o.type === 'component.create' && o.definitionId !== undefined))
-    return toolError('INVALID_ARGUMENT', 'component.create does not take a definitionId.');
+  // The built-in assistant gets each new component's ID from the result.
+  const named = ops.find((o) => (o.type === 'component.create' || o.type === 'component.createCode') && o.definitionId !== undefined);
+  if (named) return toolError('INVALID_ARGUMENT', named.type + ' does not take a definitionId.');
   // A whole design is built through a tool of its own; the raw operation is never offered.
   if (ops.some((o) => o.type === 'component.upsert'))
     return toolError(

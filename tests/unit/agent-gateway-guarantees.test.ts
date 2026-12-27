@@ -262,6 +262,47 @@ describe('what is the author’s alone', () => {
     expect(r.session.state).toEqual(before);
   });
 
+  it('previews a new code component and both placements before creating any of them', async () => {
+    const r = await rig();
+    const before = r.session.state;
+    const owner = { kind: 'page', id: hero(r).home.id };
+    const definitionId = 'code.print-schedule-x3j9p';
+    const source = '<script>let { day } = $props();</script>\n<p>{day}</p>\n';
+    const properties = { day: { type: 'string', label: 'Day', default: 'Friday' } };
+    const create = { operation: 'component.createCode', input: { name: 'Print schedule', definitionId, source, properties } };
+    const put = (day: string) => ({ operation: 'node.insert', input: { owner, definitionId, newNodeId: 'n_' + day, props: { day } } });
+    const changes = [create, put('friday'), put('sunday')];
+    const preview = () => r.call('studio_edit', { changes, mode: 'preview' });
+    expect((await preview()).body.message).toMatch(/Developer mode/);
+    r.settings.developerMode = true;
+    const { body } = await preview();
+    expect(body, JSON.stringify(body)).toMatchObject({ status: 'proposed', saved: false });
+    const { proposal, proposalVersion } = body;
+    const read = async () => (await r.call('studio_read', { operation: 'read_source', proposal, input: { definitionId } })).body;
+    const initial = await read();
+    expect(initial).toMatchObject({ source, saved: false });
+    const edits = [{ find: '<p>{day}</p>', replace: '<p>Open on {day}</p>' }];
+    const change = { operation: 'apply_source_patch', input: { definitionId, expectedHash: initial.hash, edits } };
+    const extended = await r.call('studio_edit', { proposal, proposalVersion, changes: [change] });
+    expect(extended.body, JSON.stringify(extended.body)).toMatchObject({ status: 'proposed', proposal, proposalVersion: 2, saved: false });
+    const revised = source.replace(edits[0].find, edits[0].replace);
+    expect(await read()).toMatchObject({ source: revised, proposalVersion: 2 });
+    expect((await finish(r, proposal as string, proposalVersion as number)).isError).toBe(true);
+    expect(r.session.state).toEqual(before);
+    const result = await finish(r, proposal as string, 2);
+    expect(result.body).toMatchObject({ status: 'applied', undo: { steps: 1 } });
+    for (const day of ['friday', 'sunday'])
+      expect(r.session.state.pages[owner.id].nodes['n_' + day]).toMatchObject({ definitionId, props: { day } });
+    expect(r.session.state.components[definitionId].source).toBe(revised);
+    const revision = r.session.revision;
+    const again = await r.call('studio_edit', { changes: [create] });
+    expect(again.isError).toBe(true);
+    expect(again.body.message).toMatch(/already exists/);
+    expect(r.session.revision).toBe(revision);
+    await r.call('studio_act', { operation: 'undo', input: { revision } });
+    expect(r.session.state).toEqual(before);
+  });
+
   it('keeps private files, code and the password’s hash out of what it compares', async () => {
     const text = JSON.stringify(
       { name: 'Coast', headCode: '<b class="CODE">', password: { iterations: 1, salt: 'SALT', hash: 'HASH' } },

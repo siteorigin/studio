@@ -404,8 +404,54 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
   assert.equal((await library()).length, 0);
   assert.deepEqual(await snapshot(), before);
 
-  step('component files cannot overwrite existing work and imported code requires an answer from the author');
+  step('preview a new Svelte section on the page and undo its creation and placement together');
   await developerMode(true);
+  const chosen = 'code.weekend-hours-s1h8r';
+  const owner = { kind: 'page', id: pageId };
+  const nodeId = 'n_hours';
+  const hours = 'Saturday from 11 to 4';
+  const create = {
+    operation: 'component.createCode',
+    input: {
+      name: 'Weekend hours',
+      definitionId: chosen,
+      properties: { hours: { type: 'string', label: 'Hours', default: 'Closed' } },
+      source:
+        '<script>let { hours, so_text, class: className = "" } = $props();</script>\n<section class={className}><h2 data-so-text={so_text?.("hours")}>{hours}</h2></section>\n'
+    }
+  };
+  const proposed = (
+    await ok('studio_edit', {
+      projectId,
+      revision: (await ok('studio_context')).body.revision,
+      mode: 'preview',
+      changes: [create, { operation: 'node.insert', input: { owner, definitionId: chosen, newNodeId: nodeId, props: { hours }, index: 0 } }]
+    })
+  ).body;
+  const { proposal, proposalVersion } = proposed;
+  assert.equal(proposed.saved, false);
+  const inspectHours = async (proposal) => {
+    const { body } = await ok('studio_read', {
+      proposal,
+      operation: 'inspect_outline',
+      input: { pageId, group: 'headings', viewport: 390 }
+    });
+    return body.items.find((item) => item.name === hours);
+  };
+  assert.equal(await inspectHours(), undefined);
+  assert.equal((await inspectHours(proposal)).level, 2);
+  const detail = await ok('studio_look', { proposal, pageId, target: { owner, nodeId }, widths: [390, 1280], measure: false });
+  assert.equal(detail.images.length, 2);
+  assert.equal(detail.body.saved, false);
+  assert.deepEqual(await snapshot(), before);
+  const kept = (await ok('studio_finish', { proposal, proposalVersion, action: 'apply' })).body;
+  assert.equal(kept.undo.steps, 1);
+  assert.equal((await inspectHours()).level, 2);
+  assert.equal((await snapshot()).pages[pageId].nodes[nodeId].definitionId, chosen);
+  await act('undo', { revision: kept.revision });
+  assert.deepEqual(await snapshot(), before);
+
+  step('component files cannot overwrite existing work and imported code requires an answer from the author');
   const code = await edit('component.createCode', { name: 'Hours badge', source: '<span>Open on Saturday</span>\n' });
   const path = join(WORK, 'hours.json');
   const send = { definitionId: code.results[0].results[0].definitionId, path };

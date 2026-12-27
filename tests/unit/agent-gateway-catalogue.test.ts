@@ -72,6 +72,12 @@ describe('contracts', () => {
     const create = ajv.compile(catalogue.describe('component.create')!.input as object);
     expect(create({ name: 'Promo', definitionId: 'proj.promo-k3j9x' })).toBe(true);
     expect(create({ name: 'Promo', definitionId: 'not a component ID' })).toBe(false);
+    const code = ajv.compile(catalogue.describe('component.createCode')!.input as object);
+    const draft = { name: 'Print schedule', source: '<p>Doors at 11</p>' };
+    expect(code(draft)).toBe(true);
+    expect(code({ ...draft, definitionId: 'code.print-schedule-x3j9p' })).toBe(true);
+    for (const id of ['proj.print-schedule-x3j9p', 'code.print--schedule-x3j9p', 'code.hours', 'code.card-1234', 'code.card-ABCDE'])
+      expect(code({ ...draft, definitionId: id }), id).toBe(false);
   });
 
   it('describes every operation with an input an agent can be sent', () => {
