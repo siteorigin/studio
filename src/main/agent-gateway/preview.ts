@@ -10,7 +10,7 @@ import { scopeForWidth } from '@shared/responsive-scopes';
 import { VIEWPORT_PRESETS } from '@shared/styles';
 import type { ProjectState } from '@shared/types';
 import { captureAnchor, controlCrop, hasCaptureRegion, type Box, type CaptureTarget } from '../capture-area';
-import type { ReviewShot } from '../review-shot';
+import { sameFrame, type ReviewShot } from '../review-shot';
 import type { LayoutOptions } from '../layout-inspection';
 import type { Legend } from './drawing';
 import type { Reply } from './gateway';
@@ -115,7 +115,14 @@ export async function renderViews(
   const widths = [...new Set(a.widths ?? [VIEWPORT_PRESETS.desktop, VIEWPORT_PRESETS.phone])];
   const legend: Legend = [];
   const kind = a.view ?? 'page';
-  const shoot = async (url: string, width: number, desc?: CaptureTarget, mode: 'shown' | 'rest' | 'pair' = 'shown', anchor?: Box) => {
+  const shoot = async (
+    url: string,
+    width: number,
+    desc?: CaptureTarget,
+    mode: 'shown' | 'rest' | 'pair' = 'shown',
+    anchor?: Box,
+    comparedHeight?: number
+  ) => {
     ctx.signal.throwIfAborted();
     const rest = mode === 'rest';
     const shot = await ctx.studio.shoot(url, width, ctx.signal, scheme, {
@@ -135,7 +142,8 @@ export async function renderViews(
       height: a.height,
       // A caller may ask for the same region by target first, then by
       // coordinates with comparison off. Sample both on the same grid.
-      preferPageRaster: !!a.compare || hasCaptureRegion(a)
+      preferPageRaster: !!a.compare || hasCaptureRegion(a),
+      comparedHeight
     });
     ctx.signal.throwIfAborted();
     return shot;
@@ -160,54 +168,63 @@ export async function renderViews(
         continue;
       }
       const startLabels = legend.length;
-      const first = await shoot(page.url, width, element, rest && a.control && kind !== 'wireframe' ? 'pair' : 'shown');
+      let tallest = 0;
+      const current = () => shoot(page.url, width, element, 'shown', undefined, tallest);
+      let first = await shoot(page.url, width, element, rest && a.control && kind !== 'wireframe' ? 'pair' : 'shown');
       const paired = first.ok ? first.atRest : undefined;
-      let shown = await pagePicture(first, width, a, p.state, pageId, legend);
-      let comparison: Awaited<ReturnType<typeof comparePictures>> | undefined;
-      if (shown.comparison && before) {
+      const anchor = rest && first.ok ? captureAnchor(a, first) : undefined;
+      let previous: (() => Promise<ReviewShot>) | undefined;
+      let second: ReviewShot | undefined;
+      if (first.ok && before) {
         if ('error' in before) view.compared = { unavailable: before.error };
         else if (typeof original === 'string') view.compared = { unavailable: original };
         else if (original && 'list' in original && element && 'list' in element && original.list !== element.list)
           view.compared = { unavailable: 'This item belonged to a different list.' };
         else {
-          const proposedLabels = legend.length;
-          // Use the same below-fold band in the two images even if the
-          // control or expanded panel only has a box on one side.
-          const anchor = rest ? captureAnchor(a, shown.details) : undefined;
-          const previous = async (labels: Legend, shot?: ReviewShot) =>
-            pagePicture(
-              shot ?? (await shoot(before.url, width, original, rest ? 'rest' : 'shown', anchor)),
-              width,
-              a,
-              base,
-              pageId,
-              labels,
-              anchor
-            );
-          const was = await previous(legend, paired);
-          if (!was.comparison) view.compared = { unavailable: was.unavailable };
-          else {
-            const areas: Box[] | undefined = a.review ? [] : undefined;
-            comparison = await comparePictures(
-              shown,
-              was,
-              paired
-                ? 'verified'
-                : {
-                    proposed: async () =>
-                      pagePicture(await shoot(page.url, width, element), width, a, p.state, pageId, legend.slice(0, startLabels)),
-                    saved: () => previous(legend.slice(0, proposedLabels))
-                  },
-              a.compare,
-              areas
-            );
-            if (areas && comparison.shown) {
-              if (comparison.difference && !areas.length) throw new Error('Could not locate the changes for review.');
-              reviews.push(await reviewDetails(width, comparison.was, comparison.shown, areas, ctx.signal));
+          // With separate documents we only learn the second height after
+          // the first shot. Retry a short first side if the second was too
+          // tall for the same raster. Keep that choice on confirmation.
+          tallest = first.height;
+          previous = () => shoot(before.url, width, original, rest ? 'rest' : 'shown', anchor, tallest);
+          second = paired ?? (await previous());
+          if (second.ok) {
+            tallest = Math.max(tallest, second.height);
+            if (!paired && !first.clip && second.clip) {
+              const aligned = await current();
+              if (!aligned.ok) second = aligned;
+              else if (!aligned.clip || !sameFrame(first, aligned))
+                second = { ok: false, reason: 'failed', detail: 'The page moved while comparing pictures.' };
+              else first = aligned;
             }
-            if (comparison.shown) shown = comparison.shown;
-            if (!comparison.difference) legend.length = proposedLabels;
           }
+        }
+      }
+      let shown = await pagePicture(first, width, a, p.state, pageId, legend);
+      let comparison: Awaited<ReturnType<typeof comparePictures>> | undefined;
+      if (shown.comparison && previous && second) {
+        const proposedLabels = legend.length;
+        const was = await pagePicture(second, width, a, base, pageId, legend, anchor);
+        if (!was.comparison) view.compared = { unavailable: was.unavailable };
+        else {
+          const areas: Box[] | undefined = a.review ? [] : undefined;
+          comparison = await comparePictures(
+            shown,
+            was,
+            paired
+              ? 'verified'
+              : {
+                  proposed: async () => pagePicture(await current(), width, a, p.state, pageId, legend.slice(0, startLabels)),
+                  saved: async () => pagePicture(await previous(), width, a, base, pageId, legend.slice(0, proposedLabels), anchor)
+                },
+            a.compare,
+            areas
+          );
+          if (areas && comparison.shown) {
+            if (comparison.difference && !areas.length) throw new Error('Could not locate the changes for review.');
+            reviews.push(await reviewDetails(width, comparison.was, comparison.shown, areas, ctx.signal));
+          }
+          if (comparison.shown) shown = comparison.shown;
+          if (!comparison.difference) legend.length = proposedLabels;
         }
       }
       view.picture = add(a.proposal ? 'Proposed' : 'Saved', width, shown);

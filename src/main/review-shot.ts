@@ -57,6 +57,16 @@ interface CapturedFrame {
   disclosure?: Box;
 }
 export type ReviewShot = (CapturedFrame & { atRest?: CapturedFrame }) | ReviewFailure;
+/** Aligning a crop may change sampling, never the document or its geometry. */
+export function sameFrame(first: CapturedFrame, next: CapturedFrame) {
+  return (
+    first.height === next.height &&
+    isDeepStrictEqual(first.control, next.control) &&
+    isDeepStrictEqual(first.disclosure, next.disclosure) &&
+    isDeepStrictEqual(first.geometry, next.geometry)
+  );
+}
+
 export type ReviewOutline = { ok: true; outline: PageOutline } | ReviewFailure;
 
 export interface ShotOptions {
@@ -716,7 +726,11 @@ export async function shootReviewPage(
       assetsOk();
       return { ok: true, outline: result };
     }
+    // Hover and focus can grow or shrink a page. Once either state
+    // requires a direct crop, take every remaining sample the same way.
+    let tallest = height;
     const capture = async (height: number, enabled: boolean, anchor?: Box): Promise<CapturedFrame> => {
+      tallest = Math.max(tallest, height);
       const control = enabled && styled ? await race(styled.measure(width, height)) : undefined;
       const disclosure = opened ? await race(opened.measure(width, height)) : undefined;
       const focus = enabled ? (frame?.restAnchor ?? captureAnchor(frame, { control, disclosure })) : anchor;
@@ -732,7 +746,7 @@ export async function shootReviewPage(
       }
       const crop = frame ? captureArea(frame, width, height, geometry, focus) : undefined;
       if (typeof crop === 'string') throw new Stop('failed', crop);
-      const cropped = frame && !needsPageRaster(frame, width, height) ? crop?.bounds : undefined;
+      const cropped = frame && !needsPageRaster(frame, width, tallest) ? crop?.bounds : undefined;
       const clip = cropped ?? { x: 0, y: 0, width, height };
       if (clip.height > MAX_SHOT_HEIGHT)
         throw new Stop(
@@ -793,7 +807,7 @@ export async function shootReviewPage(
         ...(cropped ? { clip: cropped } : {})
       };
     };
-    const shownFrame = await capture(height, true);
+    let shownFrame = await capture(height, true);
     if (!paired || (shownFrame.clip?.height ?? height) * (shownFrame.clip?.width ?? width) > MAX_DIFF_PIXELS) return shownFrame;
 
     // Compare a CSS interaction in one document. Rerendering a fresh
@@ -805,8 +819,21 @@ export async function shootReviewPage(
       return capture(await settle(false), enabled, captureAnchor(frame, shownFrame));
     };
     const atRest = await sample(false);
-    if (!isDeepStrictEqual(shownFrame, await sample(true)) || !isDeepStrictEqual(atRest, await sample(false))) {
-      throw new Stop('failed', 'The control did not produce stable pictures for comparison.');
+    const confirm = async (expected: CapturedFrame, enabled: boolean) => {
+      if (!isDeepStrictEqual(expected, await sample(enabled)))
+        throw new Stop('failed', 'The control did not produce stable pictures for comparison.');
+    };
+    if (!shownFrame.clip && atRest.clip) {
+      // The first image used the full page. Verify two cropped samples
+      // of each state, alternating between them as for a normal pair.
+      const aligned = await sample(true);
+      if (!aligned.clip || !sameFrame(shownFrame, aligned)) throw new Stop('failed', 'The control changed size during comparison.');
+      shownFrame = aligned;
+      await confirm(atRest, false);
+      await confirm(shownFrame, true);
+    } else {
+      await confirm(shownFrame, true);
+      await confirm(atRest, false);
     }
     return { ...shownFrame, atRest };
   } catch (e) {

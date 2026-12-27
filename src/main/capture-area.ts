@@ -65,6 +65,8 @@ export interface CaptureRequest {
   height?: number | 'full';
   /** Keep named crops, rectangle reads and comparisons on the same pixel grid when possible. */
   preferPageRaster?: boolean;
+  /** A shorter side still uses the sampling method its taller counterpart needs. */
+  comparedHeight?: number;
   /** Frame both sides of a separate capture at the same point when the resting panel is closed. */
   restAnchor?: Box;
   /** For a control style comparison on the same revision, also capture the unstyled control. */
@@ -98,7 +100,8 @@ export function controlCrop(control: Box, padding = 12) {
  * still support direct crops and whole-page comparisons stay whole. */
 export function needsPageRaster(r: Partial<CaptureRequest>, width: number, height: number) {
   if (!r.preferPageRaster || r.view === 'wireframe') return false;
-  return !hasCaptureRegion(r) || (height <= MAX_SHOT_HEIGHT && width * height <= MAX_DIFF_PIXELS);
+  const tallest = Math.max(height, r.comparedHeight ?? 0);
+  return !hasCaptureRegion(r) || (tallest <= MAX_SHOT_HEIGHT && width * tallest <= MAX_DIFF_PIXELS);
 }
 
 export function captureArea(

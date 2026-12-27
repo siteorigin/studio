@@ -197,7 +197,8 @@ beforeAll(async () => {
       'Courses',
       `details[open]{background:#ddd}button{width:160px;height:50px}
        .more{height:1200px;background:#06f}details:hover .more,details:focus-within .more{height:1600px;background:#f30}
-       body.touched .more{background:#000}`,
+       body.touched .more{background:#000}
+       @media (min-width:1200px){body::after{content:"";display:block;height:3200px}}`,
       `<details><summary>Menu</summary><button>Classes</button><div class="more"></div></details>
        <script>
          window.__siteoriginPreview={mounted:true};
@@ -704,6 +705,27 @@ describe.skipIf(!browserInstalled)('a review page pictured in Chromium', () => {
       expect(await pixel(shot.atRest!.png, 100, 480)).toEqual([0, 102, 255]);
     }
   );
+
+  it.each([
+    ['state-pair/', 'Classes'],
+    ['rest-blue/', 'Show bio']
+  ])('uses the taller height for both area captures when the interaction crosses the raster limit on %s', async (path, name) => {
+    const area = { x: 0, y: 0, width: 155, height: 60 };
+    const frame = {
+      view: 'page' as const,
+      withRest: true,
+      preferPageRaster: true,
+      area,
+      control: { name, state: 'hover' as const },
+      ...(name === 'Classes' ? { openDisclosure: 'Menu' } : {})
+    };
+    const shot = await shoot(path, 1280, { mounts: true, frame });
+    if (!shot.ok || !shot.atRest) throw new Error(shot.ok ? 'Missing resting picture' : shot.detail);
+    expect(Math.min(shot.height, shot.atRest.height) * 1280).toBeLessThan(6_000_000);
+    expect(Math.max(shot.height, shot.atRest.height) * 1280).toBeGreaterThan(6_000_000);
+    expect(shot.clip).toEqual(area);
+    expect(shot.atRest.clip).toEqual(area);
+  });
 
   it('crops both sides of a styled link below the fold on a page too large to compare in full', async () => {
     const frame = {

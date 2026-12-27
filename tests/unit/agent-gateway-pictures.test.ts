@@ -38,6 +38,33 @@ async function camera() {
   return { r, home, target, look, propose };
 }
 
+it.each([true, false])(
+  'samples an unchanged detail on the same pixel grid when the proposal crosses the raster limit (growing %s)',
+  async (growing) => {
+    const { r, look, propose } = await camera();
+    const proposal = await propose();
+    const area = { x: 5, y: 5, width: 30, height: 30 };
+    const captured: boolean[] = [];
+    let first: string | undefined;
+    r.studio.shoot = async (url, width, _signal, _scheme, frame) => {
+      first ??= url;
+      const height = (first === url) === growing ? 4900 : 4600;
+      const full = needsPageRaster(frame!, width, height);
+      captured.push(full);
+      // Model two distinct ways Chromium samples the same scaled photo.
+      const png = await sharp({
+        create: { width: full ? 40 : 30, height: full ? 40 : 30, channels: 3, background: full ? '#cdb7a2' : '#ad9488' }
+      })
+        .png()
+        .toBuffer();
+      return { ok: true, height, png, copy: null, ...(full ? {} : { clip: area }) };
+    };
+    const result = await look({ ...proposal, widths: [1280], area, compare: 'summary' });
+    expect(result.body.views).toMatchObject([{ compared: 'identical' }]);
+    expect(captured).toEqual(growing ? [false, false] : [true, false, false]);
+  }
+);
+
 it('waits for a starting preview in the same opening and reports a failed start without mounting', async () => {
   const { r, look } = await camera();
   const mount = vi.spyOn(r.studio, 'preparePage');
