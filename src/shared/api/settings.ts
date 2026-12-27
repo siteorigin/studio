@@ -238,8 +238,8 @@ export interface AgentConnection {
 
 /** How an agent connects, and which are. */
 export interface AgentAccess {
-  /** The MCP configuration to give the agent's program, as JSON. */
-  config: string;
+  /** A shell command, Codex's TOML tables and the full MCP JSON document. */
+  config: { claude: string; codex: string; json: string };
   connected: AgentConnection[];
   /** Why agents can't connect though they are let, or null. */
   failed: string | null;

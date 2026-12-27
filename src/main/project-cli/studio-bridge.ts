@@ -75,6 +75,12 @@ export class StudioBridge extends McpConnection<StudioBridgeOptions> {
   private link: Promise<Link> | null = null;
   private asked = 0;
 
+  protected override onInitialize() {
+    // When Studio is available, Settings can show the connection now.
+    // Tool discovery still works with Studio closed. The next call retries.
+    void this.connected().catch(() => undefined);
+  }
+
   protected answer(id: Id, method: string, params: Record<string, unknown>): Promise<Message | null> | Message {
     if (method === 'tools/list') return ok(id, { tools: this.runbook ? GUIDED_TOOLS : TOOLS });
     if (method === 'tools/call') return this.callTool(id, params);

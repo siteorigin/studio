@@ -1,7 +1,7 @@
 ---
 id: editing.ai-agents
 title: Connect your own AI agent
-summary: Let an AI agent on your computer, such as Claude Code or Codex, read and change the project open in Studio.
+summary: Connect Claude Code, Codex or another local MCP client to Studio, check its work and stop access.
 aliases:
   - mcp
   - mcp server
@@ -17,10 +17,16 @@ An AI agent you already use can work on the project you have open in SiteOrigin 
 
 1. Open **App settings**, then **General**.
 2. Under **AI agents**, turn on **Let AI agents on this computer connect**.
-3. Choose **Copy**, and add what you copied to your agent's MCP settings.
-4. Restart the agent, and keep Studio open.
+3. Choose your client and **Copy**. Follow the instructions below for that client.
+4. Restart the agent and keep Studio open. Ask what project is open to check the connection.
 
-Settings names each connected agent. Studio accepts connections on this computer. Your agent may send project content, including screenshots and drafts, to its AI provider. Check its privacy settings before sharing sensitive work.
+**Claude Code.** Run the copied command in your project's terminal. On Windows, use PowerShell 7.3 or later. The command adds a local entry for this project. If the entry already exists, check it with `claude mcp get siteorigin-studio` before replacing it.
+
+**Codex.** Add both copied tables at the end of your Codex `config.toml`, usually in `~/.codex/`. If the tables for `siteorigin-studio` are already there, replace those tables. Check the result with `codex mcp get siteorigin-studio`.
+
+**JSON.** For a client that uses an `mcpServers` object, the copy is a complete file. In an existing file, add just the `siteorigin-studio` entry under `mcpServers`. It contains paths specific to your computer.
+
+Settings shows the name each connected agent supplies. In the editor, choose the connections count in the status bar to go straight there. Agents may send project content, including screenshots, feedback and drafts, to their providers. Check their privacy settings before sharing sensitive work.
 
 ## Ask for a change {#ask}
 
@@ -78,20 +84,22 @@ Your agent can also give Studio One a whole batch of writing. Try one of these r
 
 Studio gathers the relevant text for each item and prepares a preview. Ask your agent which items it skipped and check names, dates, prices and wording before saving. You can correct a suggestion and keep the rest of the batch together.
 
-Studio One answers on this computer. Asking it leaves your project and chats alone. Your agent receives the answer and may share it with its own provider. If Studio One is unavailable, the agent can still work on the site.
+[Studio One](help:editing.offline-editor) answers on this computer. Asking it leaves your project and chats alone. Your agent receives the answer and may share it with its own provider. If Studio One is unavailable, the agent can still work on the site.
 
 ## Take back a change {#undo}
 
-Each batch of site edits appears as one step in **History**. Undo takes it back like one of your own. Undo leaves exported files and published websites as they are.
+Each batch of site edits appears as one step in [History](help:history.versions#undo). An agent can undo its own steps. Studio asks before undoing work from outside that connection and saves a version first. A new edit replaces Redo. Restoring a version brings back the site design, content and media. It leaves separate server files alone.
+
+Undo leaves exported files, published websites, client notes, saved version names and the shared component library as they are.
 
 ## Stop an agent {#stop}
 
-Turn off **Let AI agents on this computer connect**. Studio disconnects agents and discards their open proposals. Edits they already saved stay in History.
+Turn off **Let AI agents on this computer connect**. Studio disconnects agents and discards their open proposals. Edits they already saved stay in History. Turning off **AI features** in **App settings** also disconnects agents. After switching AI back on, allow agents separately.
 
 ## What an agent can and can't do {#limits}
 
-An agent can create projects, edit pages and content, import pictures, save versions, export and publish. It can't read or enter your passwords and keys, unlock what you locked, or turn on Developer mode.
+Connect only agents you trust. Access is for Studio on this computer. An agent can list recent projects, open trusted ones, close or duplicate them, create sites and change pages and content without asking each time. It can save versions and export files. Locks still apply. An agent can’t turn on Developer mode.
 
-Before an agent publishes, deletes anything for good or brings in code from elsewhere, Studio asks you in its own window. Review the details in Studio. Closing the question or leaving it unanswered for 10 minutes cancels that request.
+Studio asks before publishing, reading an outside file for content import, importing assets, changing your pinned note, replacing a shared component or changing where a form sends messages. Read the details in Studio. Closing a question or leaving it unanswered for 10 minutes cancels the request.
 
-An agent can still read your whole project and change its pages, so connect only agents you trust.
+With [Developer mode](help:editing.code-and-sync) on, an agent can also read source and write code components. Studio asks before an agent changes a separate code file or runs the project’s tests. Only approve code and projects you trust.

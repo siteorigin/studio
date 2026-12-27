@@ -3,6 +3,12 @@ import type { Translation } from '../../types';
 
 /** What the app says about the screen it shows, in Traditional Chinese. */
 export default {
+  'copy.action': '複製',
+  'copy.done': '已複製',
+  'copy.failed': '無法複製',
+  'copy.label': '複製{what}',
+  'copy.success': '已複製{what}。',
+  'copy.problem': '無法複製{what}。',
   'opening.named': '正在開啟 {name}…',
   'opening.finding': '正在尋找 {name}…',
   'opening.unnamed': '正在開啟專案…',

@@ -1,6 +1,6 @@
 /** Whether AI agents on this computer may connect: off unless turned on, kept across a restart, and only ever on or off. */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -33,6 +33,39 @@ describe('the agent access setting', () => {
     expect((await again.loadSettings()).settings.agentAccess).toBe(true);
     expect((await again.updateSettings({ agentAccess: false })).agentAccess).toBe(false);
     expect(JSON.parse(readFileSync(settingsFile, 'utf8')).settings.agentAccess).toBe(false);
+  });
+
+  it('stays disconnected when saving either change fails', async () => {
+    const { loadSettings, updateSettings } = await freshSettings(null);
+    await loadSettings();
+    const cannotSave = async (agentAccess: boolean) => {
+      rmSync(settingsFile, { force: true });
+      mkdirSync(settingsFile);
+      try {
+        await expect(updateSettings({ agentAccess })).rejects.toThrow();
+        expect((await loadSettings()).settings.agentAccess).toBe(false);
+      } finally {
+        rmSync(settingsFile, { recursive: true, force: true });
+      }
+    };
+    await cannotSave(true);
+    expect((await updateSettings({ agentAccess: true })).agentAccess).toBe(true);
+    await cannotSave(false);
+    await updateSettings({ appearance: 'dark' });
+    expect(JSON.parse(readFileSync(settingsFile, 'utf8')).settings.agentAccess).toBe(false);
+  });
+
+  it('withdraws agent access when AI is off, including on restart and after enabling AI again', async () => {
+    const { updateSettings } = await freshSettings(null);
+    expect((await updateSettings({ agentAccess: true })).agentAccess).toBe(true);
+    expect((await updateSettings({ ai: { enabled: false } })).agentAccess).toBe(false);
+    expect(JSON.parse(readFileSync(settingsFile, 'utf8')).settings.agentAccess).toBe(false);
+    expect((await updateSettings({ agentAccess: true })).agentAccess).toBe(false);
+    expect((await updateSettings({ ai: { enabled: true } })).agentAccess).toBe(false);
+    expect((await updateSettings({ agentAccess: true })).agentAccess).toBe(true);
+    const again = await freshSettings({ settings: { agentAccess: true, ai: { enabled: false } } });
+    expect((await again.loadSettings()).settings.agentAccess).toBe(false);
+    expect((await again.updateSettings({ ai: { enabled: true } })).agentAccess).toBe(false);
   });
 
   it('reads anything but true as off, and refuses a value that is not on or off, keeping the one in use', async () => {

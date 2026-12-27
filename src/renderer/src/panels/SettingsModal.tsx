@@ -67,11 +67,12 @@ import { localStudentName, STUDIO_ONE } from '@shared/ai-students';
 import { recommendedSize, useEditorModels } from '../lib/editor-models';
 import { EditorModels } from './EditorModels';
 import { DialogHandoff, dialogOpener, Modal, Segmented, Spinner, SwitchRow, Tabs } from '../components/ui';
+import { useAgentAccess } from '../lib/agent-access';
 import { CopyText } from '../components/CopyText';
 import { DisclosureMark } from '../components/Disclosure';
 import { aiFeaturesOn } from '../lib/ai-features';
 import { useMediaMatch } from '../lib/use-media-match';
-import { setAiFeatures as switchAiFeatures } from '../lib/ai-switch';
+import { setAgentAccess, setAiFeatures as switchAiFeatures } from '../lib/ai-switch';
 import { Tooltip } from '../components/Tooltip';
 import { InlineRow, LocalModelSettings, StackedRow, type LocalServerStatus } from './LocalModelSettings';
 import { serviceStatus, SiteOriginAiSettings } from './SiteOriginAiSettings';
@@ -380,13 +381,15 @@ export function SettingsModal() {
       ? null
       : modal.focus === 'developer-mode'
         ? DEVELOPER_MODE_SWITCH
-        : modal.focus === 'git-snapshots'
-          ? GIT_SNAPSHOTS_SWITCH
-          : modal.focus === 'ai-features'
-            ? AI_FEATURES_SWITCH
-            : modal.focus === 'keyboard-shortcuts'
-              ? SHORTCUT_SEARCH
-              : null;
+        : modal.focus === 'agent-access'
+          ? AGENT_ACCESS_SWITCH
+          : modal.focus === 'git-snapshots'
+            ? GIT_SNAPSHOTS_SWITCH
+            : modal.focus === 'ai-features'
+              ? AI_FEATURES_SWITCH
+              : modal.focus === 'keyboard-shortcuts'
+                ? SHORTCUT_SEARCH
+                : null;
   useEffect(() => {
     if (!loaded) return;
     const target = focusTarget ? document.getElementById(focusTarget) : null;
@@ -2195,12 +2198,15 @@ export function SettingsModal() {
                       <div className="settings-row">
                         <SwitchRow
                           id={AGENT_ACCESS_SWITCH}
-                          checked={settings.agentAccess}
-                          onChange={(v) => void update({ agentAccess: v })}
+                          checked={aiOn && settings.agentAccess}
+                          disabled={!aiOn || settingsSaving}
+                          onChange={(v) =>
+                            void setAgentAccess(v, t(v ? 'general.agentUnsaved' : 'general.agentOffUnsaved'), t('general.agentRetry'))
+                          }
                           label={t('general.agentAccess')}
-                          hint={t('general.agentAccessHint')}
+                          hint={aiOn ? t('general.agentAccessHint') : t('general.agentOff')}
                         />
-                        {settings.agentAccess && <AgentAccessDetails />}
+                        {aiOn && settings.agentAccess && <AgentAccessDetails />}
                       </div>
                     </div>
                   </SettingsGroup>
@@ -2298,8 +2304,8 @@ export function SettingsModal() {
                         id={AI_FEATURES_SWITCH}
                         checked={aiOn}
                         onChange={(v) => void setAiFeatures(v)}
-                        label="AI features"
-                        hint="The AI assistant and Edit with AI. Off hides every AI control and sends nothing to an AI provider; your keys and settings are kept."
+                        label={t('general.aiFeatures')}
+                        hint={t('general.aiFeaturesHint')}
                       />
                     </div>
                   </div>
@@ -2606,52 +2612,66 @@ function CredentialProtectionRow() {
   );
 }
 
-/**
- * Which Git saved versions use while Git snapshots are on (#1153): the one built in, which needs nothing installed, and
- * the computer's own Git when it has one. Asked only while shown: asking starts the built-in Git.
- */
 /** How an agent is set up to connect, and which are connected now. */
 function AgentAccessDetails() {
   const { t } = useI18n('settings');
-  const [access, setAccess] = useState<AgentAccess | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let live = true;
-    // Said by the event, the connections are newer than an answer still on its way.
-    let heard: AgentAccess['connected'] | null = null;
-    const off = api.on('agents:changed', (connected) => {
-      heard = connected;
-      setAccess((a) => a && { ...a, connected });
-    });
-    api.app.agentAccess().then(
-      (a) => live && setAccess(heard ? { ...a, connected: heard } : a),
-      () => live && setFailed(true)
+  const { access, failed, names } = useAgentAccess();
+  type Client = keyof AgentAccess['config'];
+  const [client, setClient] = useState<Client>('claude');
+  if (failed || access?.failed)
+    return (
+      <div className="field-error" role="alert">
+        {t('general.agentFailed')}
+        {access?.failed && <div dir="auto">{access.failed}</div>}
+      </div>
     );
-    return () => {
-      live = false;
-      off();
-    };
-  }, []);
-  if (failed || access?.failed) return <span className="field-error">{t('general.agentFailed')}</span>;
   if (!access) return null;
-  const names = [...new Set(access.connected.map((c) => c.client))];
+  const instructions = {
+    claude: api.platform === 'win32' ? t('general.agentPowerShell') : t('general.agentClaude'),
+    codex: t('general.agentCodex'),
+    json: t('general.agentJson')
+  };
   return (
     <div className="settings-agents">
       <span className="field-hint settings-git-status" role="status" data-testid="agent-status">
-        {names.length ? <Check aria-hidden="true" /> : <Info aria-hidden="true" />}
-        <span>{names.length ? t('general.agentConnected', { names: names.join(', ') }) : t('general.agentNone')}</span>
+        {names ? <Check aria-hidden="true" /> : <Info aria-hidden="true" />}
+        <span>{names ? t('general.agentConnected', { names }) : t('general.agentNone')}</span>
       </span>
       <div className="settings-agents-setup">
-        <span className="field-hint">{t('general.agentSetup')}</span>
-        <CopyText text={access.config} what={t('general.agentSetupName')} />
+        <Segmented<Client>
+          radio
+          label={t('general.agentSetup')}
+          value={client}
+          onChange={setClient}
+          describedBy="agent-setup-instructions"
+          options={[
+            { value: 'claude', label: 'Claude Code' },
+            { value: 'codex', label: 'Codex' },
+            { value: 'json', label: 'JSON' }
+          ]}
+        />
+        <CopyText text={access.config[client]} what={t('general.agentSetupName')} />
       </div>
-      <pre className="settings-agents-config" tabIndex={0} aria-label={t('general.agentSetupName')}>
-        {access.config}
+      <span className="field-hint" id="agent-setup-instructions">
+        {instructions[client]}
+      </span>
+      <pre
+        dir="ltr"
+        className="settings-agents-config"
+        tabIndex={0}
+        aria-label={t('general.agentSetupName')}
+        aria-describedby="agent-setup-instructions"
+      >
+        {access.config[client]}
       </pre>
     </div>
   );
 }
 
+/**
+ * Which Git saved versions use while Git snapshots are on (#1153): the one built in, which needs nothing installed, and
+ * the computer's own Git when it has one. Asked only while shown: asking starts the built-in Git.
+ */
 function GitStatus() {
   const { t } = useI18n('settings');
   const [status, setStatus] = useState<GitRuntimeInfo | null>(null);

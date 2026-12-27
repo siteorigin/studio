@@ -12,6 +12,7 @@ import { errorText } from '../main-errors';
 import { loadSettings } from '../settings';
 import { chatDevice } from '../on-device';
 import { createWebPageHost } from '../web-page/host';
+import { agentSetup } from '../agent-gateway/client-setup';
 import { GatewayServer } from '../agent-gateway/server';
 import type { Studio } from '../agent-gateway/studio';
 import { writeReviewSheet } from '../review-sheet';
@@ -182,21 +183,8 @@ async function bridgeScript(): Promise<string> {
   return copy;
 }
 
-/** What Settings shows: the configuration most agents take, and who is connected. */
+/** The installed clients' setup instructions and the connections Studio can see. */
 export async function agentAccess(): Promise<AgentAccess> {
-  const userData = app.getPath('userData');
-  const config = {
-    mcpServers: {
-      'siteorigin-studio': {
-        command: process.env.APPIMAGE ?? process.execPath,
-        args: [await bridgeScript(), 'mcp', '--studio'],
-        env: {
-          ELECTRON_RUN_AS_NODE: '1',
-          // Always said: the agent's program may have an environment that points elsewhere.
-          SITEORIGIN_USER_DATA: userData
-        }
-      }
-    }
-  };
-  return { config: JSON.stringify(config, null, 2), connected: server.connections(), failed };
+  const config = agentSetup(process.env.APPIMAGE ?? process.execPath, await bridgeScript(), app.getPath('userData'), process.platform);
+  return { config, connected: server.connections(), failed };
 }

@@ -21,21 +21,28 @@ const ENTRY = [
   'window.mount = (agentAccess) => {',
   "  const settings = { appearance: 'system', developerMode: false, externalEditor: { kind: 'system' }, gitSnapshots: false, agentAccess, liveRelayUrl: null, shortcuts: { askAi: 'Mod+J' }, ai: { provider: 'openai', models: { openai: 'm', anthropic: 'm', local: '' }, local: { baseURL: 'http://127.0.0.1:9/v1', allowRemote: false, toolMode: 'native', contextWindow: null, modelsByServer: {} }, sendOnEnter: true, setupAcknowledged: false } };",
   '  window.bridge.settings = settings;',
+  '  window.bridge.notice = () => useStore.getState().toasts.at(-1);',
+  '  window.bridge.retry = () => window.bridge.notice()?.action?.run();',
   "  flushSync(() => useStore.setState({ settings, providers: [], modal: { kind: 'settings', tab: 'general' } }));",
   "  flushSync(() => createRoot(document.getElementById('root')).render(h(SettingsModal)));",
   '};'
 ].join('\n');
 
-const CONFIG = '{ "mcpServers": {} }';
+const CONFIG = {
+  claude: "claude mcp add-json siteorigin-studio '{}'",
+  codex: '[mcp_servers.siteorigin-studio]',
+  json: '{ "mcpServers": {} }'
+};
 
 const bridge = (failed: string | null) => `
-  window.bridge = { calls: [], settings: null, said: () => {} };
+  window.bridge = { calls: [], settings: null, said: () => {}, copied: '', delay: 0 };
+  Object.defineProperty(navigator, 'clipboard', { value: {writeText: async (s) => {window.bridge.copied=s}} });
   const b = window.bridge;
   const answers = {
     'app.liveRelayEnv': () => null,
     'app.agentAccess': () => ({ config: ${JSON.stringify(CONFIG)}, connected: [], failed: ${JSON.stringify(failed)} }),
     'app.getSettings': () => b.settings,
-    'app.setSettings': (patch) => { b.settings = { ...b.settings, ...patch }; return b.settings; },
+    'app.setSettings': async (patch) => { if(b.delay) await new Promise(r=>setTimeout(r,b.delay)); b.settings = { ...b.settings, ...patch }; if(b.fail){b.fail=false; throw new Error('Disk full');} return b.settings; },
     'ai.localModels': () => ({ ok: false, models: [], message: 'Offline.' }),
     'ai.localContext': () => ({ server: '', reportedWindow: null }),
     'ai.providers': () => []
@@ -134,23 +141,69 @@ describe.skipIf(!browserInstalled)('letting AI agents connect, from Settings', {
     await toggle().click();
     await expect.poll(saves).toEqual([{ agentAccess: true }]);
     await expect.poll(() => status().textContent()).toBe('No agent is connected.');
-    expect(await page.locator('.settings-agents-config').textContent()).toBe(CONFIG);
+    const preview = page.locator('.settings-agents-config');
+    expect(await preview.textContent()).toBe(CONFIG.claude);
+    expect(await preview.getAttribute('dir')).toBe('ltr');
+    for (const [client, text] of [
+      ['Claude Code', CONFIG.claude],
+      ['Codex', CONFIG.codex],
+      ['JSON', CONFIG.json]
+    ]) {
+      await page.getByRole('radio', { name: client }).click();
+      expect(await preview.textContent()).toBe(text);
+      const copy = page.getByRole('button', { name: 'Copy agent setup' });
+      await copy.click();
+      expect(await copy.textContent()).toContain('Copied');
+      expect(await page.evaluate(() => (globalThis as unknown as { bridge: { copied: string } }).bridge.copied)).toBe(text);
+    }
     expect(await page.getByRole('button', { name: 'Copy agent setup' }).count()).toBe(1);
     await agents([
       { client: 'Codex', since: 1 },
       { client: 'Claude Code', since: 2 },
       { client: 'Codex', since: 3 }
     ]);
-    await expect.poll(() => status().textContent()).toBe('Connected: Codex, Claude Code.');
+    await expect.poll(() => status().textContent()).toBe('Connected: Codex (2), Claude Code.');
     await agents([]);
     await expect.poll(() => status().textContent()).toBe('No agent is connected.');
     await toggle().click();
     await expect.poll(() => status().count()).toBe(0);
   });
 
+  it('waits for the app to finish saving before another change', async () => {
+    await mount(false);
+    await page.evaluate(() => {
+      (globalThis as unknown as { bridge: { delay: number } }).bridge.delay = 800;
+    });
+    await toggle().click();
+    expect(await toggle().isDisabled()).toBe(true);
+    await toggle().evaluate((button) => (button as unknown as { click(): void }).click());
+    await expect.poll(() => toggle().isDisabled()).toBe(false);
+    expect(await saves()).toEqual([{ agentAccess: true }]);
+    await toggle().click();
+    await expect.poll(saves).toEqual([{ agentAccess: true }, { agentAccess: false }]);
+    await expect.poll(() => status().count()).toBe(0);
+  });
+
+  it('explains a temporary disconnection, retries the save and clears the notice', async () => {
+    await mount(true);
+    type Test = { bridge: { fail: boolean; notice: () => { text: string; action: { label: string } } | undefined; retry: () => void } };
+    await page.evaluate(() => {
+      (globalThis as unknown as Test).bridge.fail = true;
+    });
+    const notice = () => page.evaluate(() => (globalThis as unknown as Test).bridge.notice()?.text);
+    await toggle().click();
+    await expect.poll(notice).toMatch(/reconnect.*restart/i);
+    expect(await notice()).toContain('Disk full');
+    expect(await status().count()).toBe(0);
+    await page.evaluate(() => (globalThis as unknown as Test).bridge.retry());
+    await expect.poll(saves).toEqual([{ agentAccess: false }, { agentAccess: false }]);
+    await expect.poll(notice).toBeUndefined();
+  });
+
   it('says when the connection couldn’t be opened', async () => {
     await mount(true, 'EACCES');
     await expect.poll(() => page.locator('.field-error').textContent()).toMatch(/couldn’t open the connection for agents/);
+    expect(await page.getByRole('alert').textContent()).toContain('EACCES');
     expect(await status().count()).toBe(0);
   });
 });

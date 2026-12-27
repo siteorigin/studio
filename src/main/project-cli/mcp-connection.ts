@@ -130,6 +130,8 @@ export abstract class McpConnection<O extends ConnectionOptions = ConnectionOpti
   /** The client's own name, once it has said it. */
   protected client = '';
   private initialized = false;
+  /** Some transports can now identify the client to the app, before its first tool call. */
+  protected onInitialize?(): void;
   protected ending: Promise<void> | null = null;
   /** The call running now, if any: what the end waits for. */
   protected running: Promise<unknown> | null = null;
@@ -245,7 +247,11 @@ export abstract class McpConnection<O extends ConnectionOptions = ConnectionOpti
     if (!isRecord(info) || typeof info.name !== 'string' || !info.name || typeof info.version !== 'string')
       return fail(id, INVALID_PARAMS, '"clientInfo" is { "name", "version" }: the client\'s own.');
     this.initialized = true;
-    this.client = info.name.slice(0, 100);
+    const title = typeof info.title === 'string' && info.title.trim() ? info.title : info.name;
+    this.client = Array.from(title.replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu, ' ').trim())
+      .slice(0, 100)
+      .join('');
+    this.onInitialize?.();
     const version = (MCP_VERSIONS as readonly string[]).includes(asked) ? asked : MCP_VERSIONS[0];
     this.log(`${this.client} connected (MCP ${version}) to ${this.about.to}`);
     return ok(id, {

@@ -121,7 +121,8 @@ export default {
   'general.languageSystem': 'افتراضي النظام',
   'general.languageFailed': 'تعذّر حفظ اللغة، لذا يبقى SiteOrigin Studio على اللغة السابقة. حاول مجددًا.',
   'general.developerMode': 'وضع المطوّر',
-  'general.developerModeHint': 'يعرض مكوّنات الكود وطرق عرض المصدر، لمن يرتاح لتحرير Svelte. يُفحص الكود قبل حفظه.',
+  'general.developerModeHint':
+    'يعرض مكوّنات الشيفرة ومصدرها لتحرير Svelte. يمكن للوكلاء المتصلين تعديل المكوّنات أيضًا. يطلب Studio إذنك قبل تغيير ملفات الشيفرة أو تشغيل اختبارات المشروع.',
   'general.codeEditor': 'محرّر الكود',
   'general.codeEditorHintApp': 'تفتح مساحة عمل الكود الملفات ومجلد المشروع في {app}.',
   'general.codeEditorHintSystem':
@@ -134,11 +135,24 @@ export default {
   'general.groupAgents': 'وكلاء الذكاء الاصطناعي',
   'general.agentAccess': 'السماح لوكلاء الذكاء الاصطناعي على هذا الجهاز بالاتصال',
   'general.agentAccessHint':
-    'يمكن لوكيل ذكاء اصطناعي آخر، مثل Claude Code أو Codex، قراءة المشروع المفتوح هنا وتعديله. ترى كل تغيير عند إجرائه ويمكنك التراجع عنه، ويسألك SiteOrigin Studio قبل أن ينشر أي وكيل شيئًا أو يحذفه نهائيًا. لا تسمح بالاتصال إلا لمن تثق به. يؤدي إيقاف هذا الخيار إلى قطع اتصالهم.',
+    'لا تسمح بالاتصال إلا لوكلاء تثق بهم. يمكنهم فتح المشاريع الموثوقة وتعديلها من دون سؤالك وإرسال المحتوى إلى مزوّد الخدمة. يطلب Studio إذنك قبل النشر. يمكنك التراجع عن تعديلات الموقع باستثناء التغييرات في الملفات وملاحظات العملاء والمكتبة. إيقاف هذا الخيار يقطع اتصالات جميع الوكلاء.',
   'general.agentNone': 'لا يوجد وكيل متصل.',
   'general.agentConnected': 'متصل: {names}.',
-  'general.agentSetup': 'أضف هذا إلى إعدادات MCP في وكيلك، ثم أعد تشغيله.',
-  'general.agentSetupName': 'إعداد الوكيل',
+  'general.agentSetup': 'اختر وكيلًا',
+  'general.agentSetupName': 'إعداد اتصال الوكيل',
+  'general.agentOff': 'فعّل ميزات الذكاء الاصطناعي في إعدادات التطبيق للسماح بالاتصال.',
+  'general.aiFeatures': 'ميزات الذكاء الاصطناعي',
+  'general.aiFeaturesHint':
+    'يؤدي الإيقاف إلى إيقاف المساعد وقطع اتصال الوكلاء الخارجيين ومنع Studio من إرسال طلبات إلى مزوّدي الذكاء الاصطناعي. تبقى مفاتيحك ونماذجك محفوظة، وعليك السماح باتصال الوكلاء مجددًا.',
+  'general.agentClaude': 'شغّل هذا الأمر في الطرفية من مجلد المشروع، ثم أعد تشغيل Claude Code.',
+  'general.agentPowerShell': 'شغّل هذا الأمر باستخدام PowerShell 7.3 أو إصدار أحدث من مجلد المشروع، ثم أعد تشغيل Claude Code.',
+  'general.agentCodex':
+    'أضف هذه الجداول إلى نهاية ملف config.toml في Codex، ثم أعد تشغيل Codex. استبدل أي جداول موجودة باسم siteorigin-studio.',
+  'general.agentJson':
+    'إذا كان البرنامج يستخدم mcpServers، فانسخ نص JSON إلى ملف إعدادات جديد أو أضف المُدخل siteorigin-studio إلى القائمة الحالية.',
+  'general.agentOffUnsaved': 'تعذّر على Studio حفظ هذا التغيير. قد يتصل الوكلاء من جديد بعد إعادة تشغيل Studio. حاول مجددًا قبل الإغلاق.',
+  'general.agentUnsaved': 'تعذّر على Studio حفظ إعداد اتصال الوكلاء. تحقّق من المفتاح وحاول مجددًا.',
+  'general.agentRetry': 'حاول مجددًا',
   'general.agentFailed': 'تعذّر على SiteOrigin Studio فتح الاتصال للوكلاء. أوقف هذا الخيار ثم شغّله من جديد.',
   'general.gitSnapshots': 'لقطات Git',
   'general.gitSnapshotsHint':

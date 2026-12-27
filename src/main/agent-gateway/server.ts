@@ -74,8 +74,10 @@ export class GatewayServer {
       s.socket = null;
       s.end();
     }
+    const hadAgents = this.sessions.size > 0;
     this.sessions.clear();
     for (const socket of this.sockets) socket.destroy();
+    if (hadAgents) this.opts.changed?.();
   }
 
   /** Start or stop taking agents, and say so in the file the bridge reads. */

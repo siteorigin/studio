@@ -44,7 +44,7 @@ function serving(r: Rig, userData: string) {
 }
 
 /** The bridge as an agent's program runs it, with the SDK's client on its standard input and output. */
-async function agent(name = 'Test agent') {
+async function agent(name = 'Test agent', title?: string) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const stderr = new PassThrough().resume();
@@ -61,7 +61,7 @@ async function agent(name = 'Test agent') {
     send: async (message) => void stdin.write(`${JSON.stringify(message)}\n`),
     close: async () => void stdin.end()
   };
-  const client = new Client({ name, version: '1' });
+  const client = new Client({ name, version: '1', title });
   await client.connect(transport);
   ends.push(async () => {
     stdin.end();
@@ -151,6 +151,23 @@ describe('connecting', () => {
       JSON.stringify({ protocol: GATEWAY_PROTOCOL, allowed: true, socket: join(userData, 'gone'), token: 'x' })
     );
     expect((await (await agent()).call('studio_context')).body.message).toMatch(/isn’t running/);
+  });
+
+  it('shows a newly initialized client by its display name before a tool is called', async () => {
+    const dir = folder();
+    const r = await rigged();
+    const { server } = serving(r, dir);
+    await server.allow(true);
+    const a = await agent('claude-code', '  Claude\nCode ');
+    await vi.waitFor(() => expect(server.connections()).toEqual([{ client: 'Claude Code', since: expect.any(Number) }]));
+    expect(r.requests).toEqual([]);
+    const b = await agent('claude-code', 'Claude Code');
+    expect((await b.client.listTools()).tools).toHaveLength(8);
+    await vi.waitFor(() => expect(server.connections().map((c) => c.client)).toEqual(['Claude Code', 'Claude Code']));
+    await a.client.close();
+    await vi.waitFor(() => expect(server.connections()).toHaveLength(1));
+    await b.client.close();
+    await vi.waitFor(() => expect(server.connections()).toEqual([]));
   });
 
   it('names who is connected, and turned off disconnects them and leaves nothing listening', async () => {

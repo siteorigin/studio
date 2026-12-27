@@ -332,6 +332,9 @@ export function registerAppRequests() {
     // Turning AI features off (#3385) closes admission first, then ends whatever was under way: nothing more goes to
     // any provider, from this computer or for a collaborator.
     const aiOff = before.enabled && patch.ai?.enabled === false;
+    // Disconnect at once, even if stopping local work or saving settings takes time.
+    const withdraw = patch.agentAccess === false || patch.ai?.enabled === false;
+    const disconnected = withdraw ? allowAgents(false) : undefined;
     if (aiOff) {
       setAiFeaturesOn(false);
       for (const test of cloudTestAborts) test.abort();
@@ -368,7 +371,7 @@ export function registerAppRequests() {
     // Turned off, or on for another model (#4269): the description under way stops before Settings change.
     if (aiOff || (patch.ai && 'autoAltText' in patch.ai)) autoAlt.stop();
     // Turned off, agents are cut off now, whether or not the change can be saved; `finally` follows what was.
-    if (patch.agentAccess === false) await allowAgents(false);
+    if (disconnected) await disconnected;
     let saved = false;
     try {
       s = await updateSettings(patch);
@@ -404,7 +407,10 @@ export function registerAppRequests() {
       }
       if (rebuildMenu) buildMenu();
       // As the setting is by now, which a later change may have made: only one turned off and not saved stays off here.
-      if (patch.agentAccess !== undefined) await allowAgents((saved || patch.agentAccess) && (await loadSettings()).settings.agentAccess);
+      if (patch.agentAccess !== undefined || withdraw) {
+        const access = (saved || !withdraw) && aiFeaturesOn && (await loadSettings()).settings.agentAccess;
+        if (!withdraw || access) await allowAgents(access);
+      }
       // Whether new images are described automatically follows any change to AI Settings (#4269).
       if (patch.ai) refreshAutoAlt();
       // The language on disk: a change still being written, or one whose write failed, is never shown.
@@ -417,7 +423,7 @@ export function registerAppRequests() {
       controller.send('appearance', appearance);
     }
     // Starting or stopping the gateway takes a moment, in which another setting may have been changed.
-    return patch.agentAccess === undefined ? s : (await loadSettings()).settings;
+    return patch.agentAccess === undefined && !withdraw ? s : (await loadSettings()).settings;
   });
   // While Settings records a shortcut, the app's menus leave every key to it (Cmd/Ctrl+W, say, is refused there by
   // name rather than closing the window). The editor's page still sees every key press.

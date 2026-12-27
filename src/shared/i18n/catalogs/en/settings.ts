@@ -108,7 +108,7 @@ export default {
   'general.languageFailed': 'The language couldn’t be saved, so SiteOrigin Studio stays in the one it was. Try again.',
   'general.developerMode': 'Developer mode',
   'general.developerModeHint':
-    'Shows code components and source views, for people comfortable editing Svelte. Code is checked before it’s saved.',
+    'Shows code components and source views for editing Svelte. Connected agents can also edit components. Studio asks before they change code files or run project tests.',
   'general.codeEditor': 'Code editor',
   'general.codeEditorHintApp': 'The code workspace opens files and the project’s folder in {app}.',
   'general.codeEditorHintSystem':
@@ -121,11 +121,24 @@ export default {
   'general.groupAgents': 'AI agents',
   'general.agentAccess': 'Let AI agents on this computer connect',
   'general.agentAccessHint':
-    'Another AI agent, such as Claude Code or Codex, can read and change the project open here. You see each change as it is made and can undo it. SiteOrigin Studio asks you before an agent publishes or deletes anything for good. Connect only agents you trust. Turning this off disconnects them.',
+    'Only connect agents you trust. They can open trusted projects, edit them without asking and send content to their provider. Studio asks before publishing. Undo covers site edits, but not files, client notes or library changes. Turning this off disconnects all agents.',
   'general.agentNone': 'No agent is connected.',
   'general.agentConnected': 'Connected: {names}.',
-  'general.agentSetup': 'Add this to your agent’s MCP settings, then restart the agent.',
+  'general.agentSetup': 'Choose an agent',
   'general.agentSetupName': 'agent setup',
+  'general.agentOff': 'Turn on AI features in App settings to allow connections.',
+  'general.aiFeatures': 'AI features',
+  'general.aiFeaturesHint':
+    'Turning this off stops the assistant, disconnects external agents and stops Studio sending requests to AI providers. Your keys and models are kept. You’ll need to allow agents again.',
+  'general.agentClaude': 'Run this command in a terminal in your project folder, then restart Claude Code.',
+  'general.agentPowerShell': 'Run this command in PowerShell 7.3 or later in your project folder, then restart Claude Code.',
+  'general.agentCodex':
+    'Add these tables to the end of your Codex config.toml file, then restart Codex. Replace any existing siteorigin-studio tables.',
+  'general.agentJson':
+    'For clients using mcpServers, copy this JSON into a new configuration file or add the siteorigin-studio entry to the existing list.',
+  'general.agentOffUnsaved': 'Studio couldn’t save this change. Agents may reconnect after you restart Studio. Try again before quitting.',
+  'general.agentUnsaved': 'Studio couldn’t save agent access. Check the switch and try again.',
+  'general.agentRetry': 'Try again',
   'general.agentFailed': 'SiteOrigin Studio couldn’t open the connection for agents. Turn this off and on again.',
   'general.gitSnapshots': 'Git snapshots',
   'general.gitSnapshotsHint':

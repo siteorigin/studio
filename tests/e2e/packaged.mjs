@@ -289,7 +289,7 @@ async function studioHelpOffline(resources) {
  * website and is cut off once access is off again.
  */
 async function outsideAgent() {
-  const config = await win.evaluate(async () => (await window.builder.app.agentAccess()).config);
+  const config = await win.evaluate(async () => (await window.builder.app.agentAccess()).config.json);
   const setup = JSON.parse(config).mcpServers['siteorigin-studio'];
   assert.ok(existsSync(setup.args[0]), `the bridge Settings names is there: ${setup.args[0]}`);
   const client = new Client({ name: 'Packaged smoke', version: '1.0.0' });

@@ -1090,9 +1090,10 @@ try {
   const toggle = win.locator('#settings-agent-access');
   assert.equal(await toggle.getAttribute('aria-checked').then((v) => v ?? 'false'), 'false', 'off by default');
   const file = join(WORK, 'userdata', 'agent-gateway.json');
-  const setup = JSON.parse(await win.evaluate(async () => (await window.builder.app.agentAccess()).config)).mcpServers['siteorigin-studio'];
+  const config = await win.evaluate(async () => (await window.builder.app.agentAccess()).config);
+  const setup = JSON.parse(config.json).mcpServers['siteorigin-studio'];
   const transport = new StdioClientTransport({ command: setup.command, args: setup.args, env: setup.env, stderr: 'inherit' });
-  client = new Client({ name: 'Trial agent', version: '1.0.0' });
+  client = new Client({ name: 'trial-client', title: 'Trial agent', version: '1.0.0' });
   await client.connect(transport);
   const { tools } = await client.listTools();
   assert.equal(tools.length, 8);
@@ -1108,6 +1109,15 @@ try {
   const welcome = await ok('studio_context');
   assert.equal(welcome.body.project, null);
   await win.getByTestId('agent-status').getByText('Connected: Trial agent.').waitFor();
+  const panel = win.locator('.settings-agents');
+  for (const [label, format] of [
+    ['Codex', 'codex'],
+    ['JSON', 'json'],
+    ['Claude Code', 'claude']
+  ]) {
+    await panel.getByRole('radio', { name: label }).click();
+    assert.equal(await panel.locator('pre').textContent(), config[format]);
+  }
   if (SHOTS) {
     mkdirSync(SHOTS, { recursive: true });
     // The configuration itself includes paths on the machine running this test.
@@ -1986,6 +1996,23 @@ try {
   assert.equal(stale.isError, true);
   assert.equal(stale.body.changed, false);
   assert.equal((await ok('studio_context')).body.revision, reopened.revision);
+
+  step('go straight to agent access from the editor and disconnect when AI features turn off');
+  const badge = win.getByTestId('agent-connections');
+  await badge.click();
+  const agents = win.locator('#settings-agent-access');
+  await eventually(async () => assert.ok(await agents.evaluate((el) => el === document.activeElement)));
+  await win.keyboard.press('Escape');
+  await win.evaluate(() => window.builder.app.setSettings({ ai: { enabled: false } }));
+  assert.match((await call('studio_context')).body.message, /Let AI agents on this computer connect/);
+  const again = await win.evaluate(() => window.builder.app.setSettings({ ai: { enabled: true } }));
+  assert.equal(again.agentAccess, false);
+  assert.match((await call('studio_context')).body.message, /Let AI agents on this computer connect/);
+  await win.evaluate(() => window.builder.app.setSettings({ agentAccess: true }));
+  const reconnected = (await ok('studio_context')).body;
+  assert.equal(reconnected.project.folder, reopened.project.folder);
+  assert.ok(reconnected.projectId);
+  assert.notEqual(reconnected.projectId, reopened.projectId);
 
   step('turned off, agents are disconnected at once');
   await win.evaluate(() => window.builder.app.setSettings({ agentAccess: false }));
