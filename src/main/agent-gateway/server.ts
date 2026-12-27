@@ -1,9 +1,9 @@
 /**
  * The app's end of the agent gateway: a local socket (in a folder only this user can open; on Windows, a pipe with an
  * unguessable name) that answers nobody without the token in a file only this user can read, and one Gateway to each connected agent. An
- * agent whose bridge drops and comes back within a while finds its proposals and finished calls as they were.
+ * recent connection can resume its proposals and finished calls for up to ten minutes after a drop.
  */
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import type { AgentConnection } from '@shared/api';
 import { clientName, isRecord, messageOf, readLines } from '../project-cli/mcp-connection';
 import type { Gateway, Reply } from './gateway';
-import { CALL, CANCEL, GATEWAY_FILE, GATEWAY_PROTOCOL, HELLO, MAX_LINE, type GatewayFile } from './protocol';
+import { CALL, CANCEL, GATEWAY_FILE, GATEWAY_FILE_SCHEMA, GATEWAY_PROTOCOL, HELLO, MAX_LINE, type GatewayFile } from './protocol';
 import type { Studio } from './studio';
 
 /** How long a dropped agent's proposals are kept for it to come back to. */
@@ -45,7 +45,7 @@ export interface GatewayServerOptions {
 export class GatewayServer {
   private readonly opts: GatewayServerOptions;
   private server: Server | null = null;
-  private folder: string | null = null;
+  private pipe = '';
   private token = '';
   private readonly sessions = new Map<string, Session>();
   /** Oldest drop first. Only disconnected clients are eligible for early retirement. */
@@ -89,15 +89,21 @@ export class GatewayServer {
     if (!on) this.cutOff();
     const generation = ++this.generation;
     return this.enqueue(async () => {
+      if (!this.server) await this.recover();
       if (!on) {
         await this.stop();
         return this.write({ protocol: GATEWAY_PROTOCOL, allowed: false, socket: null, token: null });
       }
       try {
-        if (!this.server) await this.start();
-        // An opt-out while the socket was being made already ended all sessions.
-        if (this.generation === generation) this.accepting = true;
-        await this.write({ protocol: GATEWAY_PROTOCOL, allowed: true, socket: this.address(), token: this.token });
+        if (!this.server) {
+          this.token = randomBytes(32).toString('hex');
+          if (process.platform === 'win32') this.pipe = randomBytes(16).toString('hex');
+        }
+        await this.write({ protocol: GATEWAY_PROTOCOL, allowed: true, socket: this.address(), token: this.token }, async () => {
+          if (!this.server) await this.start();
+          // An opt-out while the socket was being made already ended all sessions.
+          if (this.generation === generation) this.accepting = true;
+        });
       } catch (error) {
         this.cutOff();
         await this.stop();
@@ -125,16 +131,51 @@ export class GatewayServer {
     return [...this.sessions.values()].filter((s) => s.socket).map(({ client, since }) => ({ client, since }));
   }
 
+  /** Recreate only this run's own short socket path. Nothing in the record can name a different folder. */
+  private socketFolder(token: string): string {
+    const name = createHash('sha256')
+      .update(JSON.stringify([this.opts.userData, token]))
+      .digest('hex')
+      .slice(0, 16);
+    return join(tmpdir(), 'sos-' + name);
+  }
+
   private address(): string {
-    return process.platform === 'win32' ? `\\\\.\\pipe\\siteorigin-studio-${this.folder}` : join(this.folder!, 's');
+    return process.platform === 'win32' ? `\\\\.\\pipe\\siteorigin-studio-${this.pipe}` : join(this.socketFolder(this.token), 's');
+  }
+
+  /** One Studio per user data folder. A record before startup, even a pending one, belongs to a stopped run. */
+  private async recover(): Promise<void> {
+    const path = join(this.opts.userData, GATEWAY_FILE);
+    for (const file of [path, path + '.tmp']) {
+      const info = await fs.lstat(file).catch(() => null);
+      if (!info?.isFile()) continue;
+      if (process.platform !== 'win32' && info.size < 4096) {
+        const old = await fs
+          .readFile(file, 'utf8')
+          .then((raw) => GATEWAY_FILE_SCHEMA.parse(JSON.parse(raw)))
+          .catch(() => null);
+        if (old?.token && old.socket === join(this.socketFolder(old.token), 's')) await this.removeFolder(old.token);
+      }
+      await fs.rm(file, { force: true });
+    }
+  }
+
+  private async removeFolder(token: string): Promise<void> {
+    const folder = this.socketFolder(token);
+    const info = await fs.lstat(folder).catch(() => null);
+    if (!info?.isDirectory() || info.uid !== process.getuid?.() || info.mode & 0o077) return;
+    const socket = join(folder, 's');
+    if ((await fs.lstat(socket).catch(() => null))?.isSocket()) await fs.unlink(socket).catch(() => undefined);
+    // rmdir leaves any other files, including a replacement for the socket, exactly where they are.
+    await fs.rmdir(folder).catch(() => undefined);
   }
 
   private async start(): Promise<void> {
-    this.token = randomBytes(32).toString('hex');
-    // A folder of its own in the system's temporary one, open to this user alone: the data folder's path can be too
-    // long for a socket's.
-    this.folder = process.platform === 'win32' ? randomBytes(16).toString('hex') : await fs.mkdtemp(join(tmpdir(), 'sos-'));
+    if (process.platform !== 'win32') await fs.mkdir(this.socketFolder(this.token), { mode: 0o700 });
     const server = createServer((socket) => this.connected(socket));
+    // stop() also owns the folder if listen() fails.
+    this.server = server;
     await new Promise<void>((done, failed) => {
       server.once('error', failed);
       server.listen(this.address(), () => {
@@ -143,26 +184,27 @@ export class GatewayServer {
       });
     });
     server.on('error', (e) => this.opts.log?.(`the socket failed: ${e.message}`));
-    this.server = server;
   }
 
   private async stop(): Promise<void> {
     const server = this.server;
     this.server = null;
+    const token = this.token;
     this.token = '';
     if (server) await new Promise<void>((done) => server.close(() => done()));
-    if (this.folder && process.platform !== 'win32') await fs.rm(this.folder, { recursive: true, force: true });
-    this.folder = null;
+    if (server && process.platform !== 'win32') await this.removeFolder(token);
     this.opts.changed?.();
   }
 
-  private async write(file: GatewayFile): Promise<void> {
+  private async write(file: GatewayFile, beforePublish?: () => Promise<void>): Promise<void> {
     const path = join(this.opts.userData, GATEWAY_FILE);
-    const next = `${path}.${process.pid}.tmp`;
+    const next = `${path}.tmp`;
     await fs.mkdir(this.opts.userData, { recursive: true });
     await fs.rm(next, { force: true });
     try {
       await fs.writeFile(next, `${JSON.stringify(file)}\n`, { mode: 0o600, flag: 'wx' });
+      // Record the folder first, then bind it. Publish the connection only once it's listening.
+      await beforePublish?.();
       await fs.rename(next, path);
     } catch (error) {
       await fs.rm(next, { force: true });

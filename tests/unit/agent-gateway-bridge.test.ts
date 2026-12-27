@@ -91,6 +91,39 @@ async function agent(name = 'Test agent', title?: string) {
 const rigged = (answers?: Answering) => rig(answers ? { answers } : {});
 
 describe('connecting', () => {
+  it.skipIf(process.platform === 'win32')('leaves a replacement file, a folder from another profile and new contents alone', async () => {
+    const dir = folder();
+    const { server } = serving(await rigged(), dir);
+    await server.allow(true);
+    const prior = fileIn(dir);
+    const old = dirname(prior.socket!);
+    await server.close();
+    mkdirSync(old, { mode: 0o700 });
+    ends.push(() => rmSync(old, { recursive: true, force: true }));
+    const other = folder();
+    writeFileSync(join(other, GATEWAY_FILE), JSON.stringify(prior));
+    await serving(await rigged(), other).server.allow(false);
+    expect(existsSync(old)).toBe(true);
+    writeFileSync(prior.socket!, 'a document');
+    writeFileSync(join(dir, GATEWAY_FILE), JSON.stringify(prior));
+    await serving(await rigged(), dir).server.allow(false);
+    expect(readFileSync(prior.socket!, 'utf8')).toBe('a document');
+    rmSync(prior.socket!);
+    writeFileSync(join(old, 'keep'), 'a document');
+    writeFileSync(join(dir, GATEWAY_FILE), JSON.stringify(prior));
+    await serving(await rigged(), dir).server.allow(false);
+    expect(readFileSync(join(old, 'keep'), 'utf8')).toBe('a document');
+  });
+
+  it('clears an interrupted file write when it next starts', async () => {
+    const dir = folder();
+    const leftover = join(dir, GATEWAY_FILE + '.tmp');
+    writeFileSync(leftover, '{"protocol":');
+    await serving(await rigged(), dir).server.allow(false);
+    expect(existsSync(leftover)).toBe(false);
+    expect(fileIn(dir)).toEqual({ allowed: false, protocol: GATEWAY_PROTOCOL, socket: null, token: null });
+  });
+
   it('opens the tools on demand and can recover after a gateway fails to load', async () => {
     const dir = folder();
     const { server } = serving(await rigged(), dir);
