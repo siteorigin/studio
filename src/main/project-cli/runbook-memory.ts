@@ -32,6 +32,7 @@ type Entry = {
   local: boolean;
   preview?: z.infer<typeof edit>;
   missing?: z.infer<typeof missingRows>;
+  reviewedBatch?: boolean;
 };
 const expired = (): Reply => ({
   isError: true,
@@ -94,6 +95,15 @@ export class RunbookMemory {
       return { guide, context: { ...corrected, targets: merged } };
     }
     if (context.targets || targets || changedTarget(guide, entry.context.values, context.values)) return;
+    // Sentence and item numbers belong to the inspected window. Changing
+    // even the order, filter or offset needs a fresh list of choices.
+    if (
+      entry.reviewedBatch &&
+      Object.entries(context.values ?? {}).some(
+        ([key, value]) => key !== 'replacements' && !isDeepStrictEqual(entry.context.values?.[key], value)
+      )
+    )
+      return;
     this.forget(id);
     return { guide, context: { ...corrected, values: { ...entry.context.values, ...context.values } } };
   }
@@ -113,6 +123,7 @@ export class RunbookMemory {
     )
       return result;
     if (!isError && body.status !== 'needs_input' && !body.preview) return result;
+    if (body.batch) plan.reviewedBatch = true;
     if (!isError && plan.guide.status === 'list' && body.status === 'needs_input') {
       const missing = missingRows.safeParse(body.missing);
       if (!missing.success) return result;

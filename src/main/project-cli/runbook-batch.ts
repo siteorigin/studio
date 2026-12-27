@@ -28,6 +28,13 @@ export async function prepareBatch(
   const refuse = (message: string) => ({ reply: { body: { status: 'unavailable', message } } });
   const check = request.safeParse(input);
   if (!check.success || (draft && !isDeepStrictEqual(draft, check.data.request))) return refuse('Check the batch with inspect_copy_batch.');
+  // A generic guide can ask for a selector. It cannot discard the caller's
+  // subset, reorder its members, or substitute a whole collection.
+  const selectors = { pages: 'pages', entries: 'entries', collection: 'collectionId', collectionId: 'collectionId' };
+  for (const [field, key] of Object.entries(selectors)) {
+    if (Object.hasOwn(values, field) && !isDeepStrictEqual(values[field], check.data.request[key]))
+      return refuse('Check the requested scope. Use the same pages, entries or collection for this batch.');
+  }
   const { offset, replacements, contains, onlyMatch, instruction, includeChoices } = values;
   if ('includeChoices' in check.data.request || (includeChoices !== undefined && typeof includeChoices !== 'boolean'))
     return refuse('Only the caller may request skipped sentences with prepare.values.includeChoices set to true.');

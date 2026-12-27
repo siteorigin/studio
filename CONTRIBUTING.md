@@ -202,6 +202,8 @@ Review all returned goals, resolved changes, affected pages and render findings.
 
 ### Check copy before spending a model call
 
+For a few articles, supply `entries` with up to twelve published entry IDs or routes in the requested order. Studio checks the whole list for drafts, duplicates and ordinary pages before returning even the first window. Use `collectionId` for an entire collection or `pages` for a mixture of pages and articles. Supply just one selector. For a runbook asking for selected entries, keep the list in `prepare.values.entries`. A prepared batch can take new answers for the inspected items. Changing the list, order, filter or offset needs a fresh inspection.
+
 Use `studio_read` with operation `inspect_copy_batch` and put a `draft_site_copy` input under `request`. The result gives eligible item numbers, skip reasons and any next offset. It works without a local model and leaves the site and proposals alone. Use `sources: true` for the text or, with `verbatim: true`, complete candidate sentences.
 
 `limit` sets the maximum item count. Long sources can make a window smaller so that the entire set of choices remains readable during review. Even when you name `pages` or `fields`, follow `nextOffset` by passing it as `offset` on the same request. Finish the current batch, check the revision and inspect the next batch before choosing its item numbers. Each window starts at item 1.

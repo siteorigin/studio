@@ -61,17 +61,14 @@ const common = {
 };
 const phrase = z.string().trim().min(1).max(160).optional();
 const replaceExisting = z.boolean().default(false).describe('Include fields that already have their own text.');
+const references = z.array(z.string().trim().min(1)).min(1).max(maxCopyItems).optional();
 const schema = z.discriminatedUnion('task', [
   z
     .object({
       task: z.enum(['search_descriptions', 'excerpts']),
-      pages: z
-        .array(z.string().trim().min(1))
-        .min(1)
-        .max(maxCopyItems)
-        .optional()
-        .describe('Published page or entry IDs or routes. Excerpts take entries. Omit to work in site order.'),
-      collectionId: z.string().min(1).optional().describe('Limit to entries in one collection. Use instead of pages.'),
+      pages: references.describe('Published page or entry IDs or routes. Excerpts take entries. Omit all selectors to work in site order.'),
+      entries: references.describe('Only the selected published entry IDs or routes, in order. Reject pages. Omit pages and collectionId.'),
+      collectionId: z.string().min(1).optional().describe('Limit to entries in one collection. Omit pages and entries.'),
       ...pagination,
       replaceExisting,
       verbatim: z
@@ -274,22 +271,24 @@ async function rewrites(state: ProjectState, input: Rewrite): Promise<Plan | str
 function documents(site: ProjectState, input: Exclude<Request, Rewrite>): Plan | string {
   const items: Item[] = [];
   const seen = new Set<string>();
-  const { pages, collectionId } = input;
-  if (pages && collectionId) return 'Choose pages or a collection.';
+  const { pages, entries, collectionId } = input;
+  const named = entries ?? pages;
+  if ((entries && pages) || (named && collectionId)) return 'Choose one of pages, entries or collectionId.';
   if (passwordProtected(site.site)) return 'This site is password protected. Choose specific text fields to rewrite.';
   if (collectionId && !Object.hasOwn(site.collections, collectionId)) return 'Unknown collection. Check studio_context.';
   const excerpts = input.task === 'excerpts';
-  const ids = pages ?? [
+  const ids = named ?? [
     ...(!excerpts && !collectionId ? site.site.pageOrder : []),
     ...siteEntries(site)
       .filter((e) => !collectionId || collectionId === e.collection.settings.id)
       .map((e) => e.entry.id)
   ];
-  const { selected, nextOffset } = pages ? { selected: pages, nextOffset: undefined } : slice(ids, input);
+  const { selected, nextOffset } = named ? { selected: named, nextOffset: undefined } : slice(ids, input);
+  const entriesOnly = excerpts || !!entries;
   for (const ref of selected) {
     const at = previewPage(site, ref);
-    if (!at || at.kind === 'archive' || (excerpts && at.kind !== 'entry'))
-      return 'Choose a published ' + (excerpts ? 'entry' : 'page or entry') + ' for item ' + (items.length + 1) + '.';
+    if (!at || at.kind === 'archive' || (entriesOnly && at.kind !== 'entry'))
+      return 'Choose a published ' + (entriesOnly ? 'entry' : 'page or entry') + ' for item ' + (items.length + 1) + '.';
     const { id, route, title } = at;
     if (seen.has(id)) return 'Give each document only once.';
     seen.add(id);
@@ -406,7 +405,7 @@ async function copyPlan(state: ProjectState, input: Request) {
   // Validate the entire explicit list above, including duplicate addresses
   // across windows. A collection or repeated list was sliced at its source.
   const { offset = 0 } = input;
-  const named = input.task === 'rewrite' || ('pages' in input && input.pages !== undefined);
+  const named = input.task === 'rewrite' || (!rewriting && !!(input.pages || input.entries));
   const { selected, nextOffset } = named
     ? slice(plan.items, { offset, limit: input.limit ?? plan.items.length })
     : { selected: plan.items, nextOffset: plan.nextOffset };

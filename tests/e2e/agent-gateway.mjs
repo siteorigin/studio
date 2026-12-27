@@ -412,6 +412,21 @@ async function publication(projectId) {
   const read = async (proposal) => (await ok('studio_read', { operation: 'read_collection_entry', input: article, proposal })).body;
   const original = await read();
   assert.equal(original.blocks.length, 3);
+  step('keep the named articles in order and reject a page or a draft even outside this window');
+  const namedArticles = { task: 'search_descriptions', entries: ['en_courtyard', article.entryId], limit: 1 };
+  for (const [offset, entryId] of namedArticles.entries.entries()) {
+    const input = { request: { ...namedArticles, offset } };
+    const result = (await ok('studio_read', { operation: 'inspect_copy_batch', input })).body;
+    assert.deepEqual(
+      result.items.map((item) => item.entryId),
+      [entryId]
+    );
+    assert.equal(result.nextOffset, offset === 0 ? 1 : undefined);
+  }
+  for (const ref of ['/', 'en_unannounced', article.entryId]) {
+    const input = { request: { ...namedArticles, entries: [article.entryId, ref] } };
+    assert.equal((await call('studio_read', { operation: 'inspect_copy_batch', input })).isError, true);
+  }
   step('find a single eligible sentence locally and preview its use as an excerpt without a model');
   const request = { task: 'excerpts', pages: [article.entryId], verbatim: true, contains: 'GARDEN' };
   const inspect = async (input) => (await ok('studio_read', { operation: 'inspect_copy_batch', input: { request, ...input } })).body;

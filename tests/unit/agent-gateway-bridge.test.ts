@@ -1997,6 +1997,92 @@ describe('preparing guidance on the open project', () => {
     expect(r.asked).toEqual([]);
   });
 
+  it('keeps numbered choices with the original documents, order, offset and filter', async () => {
+    const { r, a, fetch } = await prepare();
+    const collectionId = 'guides';
+    const entries = ['en_market', 'en_garden', 'en_farm'];
+    const lines = ['Meet by the market gates.', 'Meet beside the greenhouse.', 'Meet outside the milking shed.'];
+    await r.call('studio_edit', {
+      changes: [
+        { operation: 'collection.create', input: { collectionId, name: 'Guides', kind: 'editorial' } },
+        ...entries.map((entryId, i) => ({
+          operation: 'entry.create',
+          input: { collectionId, entryId, slug: 'visit-' + i, title: 'Visit ' + i, draft: false, body: lines[i] }
+        }))
+      ]
+    });
+    const before = r.session.state;
+    const { projectId, revision } = (await a.call('studio_context')).body;
+    const task = 'Find excerpts for selected articles';
+    const reply = (scope: object) =>
+      Response.json({
+        status: 'guide',
+        goal: task,
+        verify: 'Check each source.',
+        steps: [
+          { tool: 'studio_read', operation: 'inspect_copy_batch', input: { request: { task: 'excerpts', verbatim: true, ...scope } } }
+        ]
+      });
+    const request = async (values: object, reuse: unknown = true) =>
+      (await a.call('studio_runbook', { task, prepare: { projectId, revision, values, reuse } })).body;
+    const selected = [entries[2], entries[0]];
+    for (const other of [{ collectionId }, { entries }, { pages: selected }, {}]) {
+      fetch.mockImplementationOnce(async () => reply(other));
+      expect((await request({ entries: selected })).status, JSON.stringify(other)).toBe('unavailable');
+    }
+    fetch.mockImplementation(async () => reply({ entries: '$entries' }));
+    expect((await request({})).fields).toEqual(['entries']);
+    const pick = await request({ entries: selected });
+    expect(pick).toMatchObject({
+      status: 'needs_input',
+      fields: ['replacements'],
+      prepared: expect.any(String),
+      batch: {
+        items: [
+          { item: 1, entryId: entries[2], sentences: [lines[2]] },
+          { item: 2, entryId: entries[0], sentences: [lines[0]] }
+        ]
+      }
+    });
+    const replacements = [
+      { item: 1, sentence: 1 },
+      { item: 2, skip: true }
+    ];
+    for (const other of [
+      { entries: [...selected].reverse() },
+      { offset: 1 },
+      { contains: 'Meet' },
+      { collection: collectionId },
+      { onlyMatch: true }
+    ]) {
+      expect((await request({ ...other, replacements }, pick.prepared)).status, JSON.stringify(other)).toBe('unavailable');
+    }
+    const partial = await request({ replacements }, pick.prepared);
+    expect(partial).toMatchObject({
+      status: 'review',
+      batch: { omitted: [2] },
+      saved: false,
+      changes: [{ operation: 'entry.update', input: { entryId: entries[2], excerpt: lines[2] } }]
+    });
+    const ready = await request(
+      {
+        replacements: [
+          { item: 1, sentence: 1 },
+          { item: 2, sentence: 1 }
+        ]
+      },
+      partial.prepared
+    );
+    expect(ready).toMatchObject({
+      status: 'ready',
+      saved: false,
+      changes: selected.map((entryId) => ({ operation: 'entry.update', input: { entryId, excerpt: lines[entries.indexOf(entryId)] } }))
+    });
+    for (const [, init] of fetch.mock.calls) expect(JSON.parse(String(init.body))).toEqual({ task, local: false });
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.session.state).toBe(before);
+  });
+
   it('limits sentence choices to the caller’s local phrase and never lets the service choose the filter', async () => {
     const { r, a, fetch } = await prepare();
     const target = { collectionId: 'trips', entryId: 'en_hill' };

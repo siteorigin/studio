@@ -1414,6 +1414,37 @@ async function quotedPosts(r: Awaited<ReturnType<typeof rig>>, posts: string[][]
   return { task: 'excerpts', pages, verbatim: true };
 }
 
+it('scopes copy inspection to the named entries, including every later window', async () => {
+  const { r, inputs } = await connected();
+  const { pages } = await quotedPosts(r, [['The river opens in June.'], ['The museum is closed.'], ['The ferry departs at noon.']]);
+  const before = r.session.state;
+  const entries = [pages[2], pages[0]];
+  for (const task of ['excerpts', 'search_descriptions']) {
+    const request = { task, verbatim: true, entries };
+    const inspect = (extra: object) =>
+      r.call('studio_read', { operation: 'inspect_copy_batch', input: { request: { ...request, ...extra }, sources: true } });
+    expect((await inspect({})).body).toMatchObject({
+      items: [
+        { item: 1, entryId: pages[2], sentences: ['The ferry departs at noon.'] },
+        { item: 2, entryId: pages[0], sentences: ['The river opens in June.'] }
+      ]
+    });
+    expect((await inspect({ limit: 1 })).body).toMatchObject({ items: [{ entryId: pages[2] }], nextOffset: 1 });
+    expect((await inspect({ offset: 1 })).body).toMatchObject({ items: [{ item: 1, entryId: pages[0] }] });
+    for (const invalid of [
+      { entries: [] },
+      { collectionId: 'reports' },
+      { pages },
+      { limit: 1, entries: [pages[2], '/'] },
+      { limit: 1, entries: [pages[2], '/reports/report-2/'] },
+      { offset: 1, entries: [pages[1], pages[1]] }
+    ])
+      expect((await inspect(invalid)).isError, JSON.stringify(invalid)).toBe(true);
+  }
+  expect(inputs).toEqual([]);
+  expect(r.session.state).toBe(before);
+});
+
 it('flags all repeated answers for review instead of accepting whichever article came first', async () => {
   const { r, attach, inputs } = await connected(async function* () {
     yield done('YES');
