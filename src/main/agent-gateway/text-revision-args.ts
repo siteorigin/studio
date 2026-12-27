@@ -13,7 +13,7 @@ const item = z.strictObject({
     .min(1)
     .max(200)
     .optional()
-    .describe('Exact words in a different field of the same list item, such as the class name beside a price.'),
+    .describe('The full text of another field in that list item, such as the entire class name beside a price.'),
   noteId: z
     .string()
     .regex(NOTE_ID_RE)

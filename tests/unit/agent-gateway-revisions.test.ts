@@ -357,3 +357,110 @@ describe('client text revisions', () => {
     expect(r.session.state).toEqual(before);
   });
 });
+
+it.each(['R120', 'R140'])('resolves the full label Yoga before looking for the old price (%s)', async (price) => {
+  const r = await rig();
+  const owner = { kind: 'page' as const, id: r.session.state.site.homePageId };
+  const items = [
+    { question: 'Yoga', answer: price },
+    { question: 'Hot Yoga', answer: 'R120' },
+    { question: 'Stretch and balance', answer: 'R140' }
+  ];
+  const nodeId = 'n_schedule';
+  const made = await r.call('studio_edit', {
+    changes: [{ operation: 'node.insert', input: { owner, componentId: 'faq.list', newNodeId: nodeId, props: { items } } }]
+  });
+  expect(made.body.status).toBe('applied');
+  const before = structuredClone(r.session.state);
+  const node = before.pages[owner.id].nodes[nodeId];
+  if (node.kind !== 'instance') throw Error('Expected FAQ');
+  const values = node.props.items as { id: string; question: string; answer: ReturnType<typeof toRichText> }[];
+  const item = { from: 'R120', to: 'R130', beside: 'Yoga' };
+  const reply = await revise(r, [item]);
+  if (price === 'R140') {
+    expect(reply.body.status, JSON.stringify(reply.body)).toBe('needs_input');
+    expect((await r.call('studio_context')).body.proposals).toEqual([]);
+  } else {
+    expect(reply.body).toMatchObject({ status: 'proposed', revisions: [{ itemId: values[0].id }] });
+    const saved = await r.call('studio_finish', {
+      proposal: reply.body.proposal,
+      proposalVersion: reply.body.proposalVersion,
+      action: 'apply'
+    });
+    expect(saved.body.status).toBe('applied');
+    values[0].answer = toRichText('R130');
+  }
+  expect(r.session.state).toEqual(before);
+  const partial = await revise(r, [{ from: 'R120', to: 'R130', beside: 'Hot' }]);
+  expect(partial.body.status).toBe('needs_input');
+  expect(JSON.stringify(partial.body)).toMatch(/label/);
+});
+it('keeps contractions and prices with apostrophes intact', async () => {
+  const state = createStarterState('business', 'Film', false);
+  const page = state.pages[state.site.homePageId];
+  const cases = [
+    ["You can't enter.", 'You can', 'You will'],
+    ['Guests don’t pay.', 'don', 'did'],
+    ["Fees CHF 10'000 per year", 'CHF 10', 'CHF 8'],
+    ['CHF 12’345 on credit', '345', '200'],
+    ['L’atelier reste ouvert.', 'atelier', 'école']
+  ];
+  cases.forEach(([text], i) => {
+    const id = 'n_line' + i;
+    page.nodes[id] = { kind: 'text', id, tag: 'p', text };
+    page.rootIds.push(id);
+  });
+  const r = await rig({ state });
+  const results = await revise(
+    r,
+    cases.map(([, from, to]) => ({ from, to }))
+  );
+  expect(results.body).toMatchObject({ status: 'needs_input', unresolved: cases.map((_, i) => ({ row: i + 1, reason: 'partial' })) });
+  expect((await r.call('studio_context')).body.proposals).toEqual([]);
+  const whole = await revise(r, [
+    { from: "You can't", to: 'You may' },
+    { from: "CHF 10'000", to: "CHF 12'000" }
+  ]);
+  expect(whole.body.status).toBe('proposed');
+});
+it('never leaves a displayed web address pointing elsewhere, even in a styled link', async () => {
+  const state = createStarterState('business', 'Film', false);
+  const page = state.pages[state.site.homePageId];
+  page.nodes.n_booking = {
+    kind: 'link',
+    id: 'n_booking',
+    appearance: 'primary',
+    label: 'Visit example.org/book',
+    link: { type: 'url', target: 'https://example.org/book' }
+  };
+  const link = { type: 'url' as const, target: 'https://gallery.example/info' };
+  page.nodes.n_gallery = {
+    kind: 'text',
+    id: 'n_gallery',
+    rich: true,
+    tag: 'p',
+    text: [{ type: 'p', spans: [{ text: 'Brochure at ' }, { text: 'https://gallery.example/info', link }] }]
+  };
+  page.rootIds.push('n_booking', 'n_gallery');
+  const r = await rig({ state });
+  for (const [from, to] of [
+    ['example.org/book', 'reserve.example.org/book'],
+    ['https://gallery.example/info', 'https://museum.example/program'],
+    ['info', 'prices']
+  ]) {
+    const blocked = await revise(r, [{ from, to }]);
+    expect(blocked.body, JSON.stringify(blocked.body)).toMatchObject({
+      status: 'needs_input',
+      unresolved: [{ row: 1, reason: 'contact' }]
+    });
+  }
+  expect((await r.call('studio_context')).body.proposals).toEqual([]);
+  expect(
+    (
+      await revise(r, [
+        { from: 'Visit', to: 'Book through' },
+        { from: 'Brochure', to: 'Guide' }
+      ])
+    ).body.status
+  ).toBe('proposed');
+});

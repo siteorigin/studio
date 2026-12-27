@@ -2998,23 +2998,64 @@ export function contentRun(state: ProjectState, field: ContentField, path: strin
   return partsOf(state, field).find((p) => p.kind === 'text' && p.path === path)?.text;
 }
 
-/** Would changing these words leave their own link dialling or emailing
- * somewhere else? Only compare a label we can pair with a destination.
+/** A disambiguating label is the entire field. A rich paragraph that
+ * happens to match among other lines is only part of a label. */
+export function isWholeLabel(state: ProjectState, field: ContentField, label: string) {
+  const runs = partsOf(state, field).filter((part) => part.kind === 'text' && part.text.trim());
+  return runs.length === 1 && runs[0].text.trim() === label;
+}
+
+/** Addresses can appear alone, in a sentence, or split over several
+ * styled spans. Keep surrounding words editable. A new address must
+ * describe the actual destination, including its path if shown. */
+function webLabelMismatch(before: string, after: string, target: string) {
+  const addresses = (text: string) =>
+    text
+      .split(/[\s<>"“”‘’()]+/u)
+      .map((part) => part.replace(/[.,;!?]+$/u, ''))
+      .filter((word) => /^(?:https?:\/\/|www\.)/iu.test(word) || /^(?:[\p{L}\p{N}-]+\.)+[\p{L}]{2,}(?:[:/#?]|$)/iu.test(word));
+  const was = addresses(before);
+  return addresses(after).some((address) => {
+    if (was.includes(address)) return false;
+    try {
+      const destination = new URL(target);
+      const explicit = /^https?:\/\//i.test(address);
+      const shown = new URL(explicit ? address : destination.protocol + '//' + address);
+      return (
+        shown.origin !== destination.origin ||
+        !!shown.username ||
+        !!shown.password ||
+        (shown.pathname !== '/' && shown.pathname !== destination.pathname) ||
+        (!!shown.search && shown.search !== destination.search) ||
+        (!!shown.hash && shown.hash !== destination.hash)
+      );
+    } catch {
+      return true;
+    }
+  });
+}
+
+/** Would changing these words leave their own link going somewhere
+ * else? Only compare a label we can pair with a destination.
  * An unrelated address in the same section is not a reason to stop. */
 export function changesContactLabel(state: ProjectState, fields: ContentField[], m: ContentMatch, replacement: string): boolean {
   const word = partsOf(state, m.field).find((p) => p.kind === 'text' && p.path === m.part);
-  if (!word || !/[@\d]/.test(word.text + replacement)) return false;
+  if (!word || !/[@.\d]/.test(word.text + replacement)) return false;
   const key = labelledWith(m.field);
   for (const f of fields) {
     if ((f.kind !== 'link' && f !== m.field) || f.nodeId !== m.field.nodeId || labelledWith(f) !== key) continue;
     for (const part of partsOf(state, f)) {
       if (part.kind !== 'link') continue;
       const link = part.span !== undefined ? part.spans?.[part.span]?.link : f.value;
-      if (!isLink(link) || (link.type !== 'tel' && link.type !== 'email')) continue;
+      if (!isLink(link) || (link.type !== 'tel' && link.type !== 'email' && link.type !== 'url' && link.type !== 'payment')) continue;
       const { its, labels, run } = labelsOf(state, f, part, [{ field: m.field, part: word }]);
       if (!its || !labels.some((l) => l.key === m.field.key && l.path === m.part)) continue;
       if (run && (m.start < run.start || m.end > run.end)) continue;
       const after = word.text.slice(run?.start ?? 0, m.start) + replacement + word.text.slice(m.end, run?.end);
+      if (link.type === 'url' || link.type === 'payment') {
+        if (webLabelMismatch(word.text.slice(run?.start ?? 0, run?.end), after, link.target)) return true;
+        continue;
+      }
       if (contactMismatch(after, link)) return true;
       const opens = contactInLink(link);
       // contactMismatch accepts an email on its own. The linked words

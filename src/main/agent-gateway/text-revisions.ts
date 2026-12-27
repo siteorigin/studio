@@ -4,6 +4,7 @@ import { textRevisions, type TextRevision } from './text-revision-args';
 import {
   changesContactLabel,
   contentFields,
+  isWholeLabel,
   contentRun,
   contentTarget,
   findContent,
@@ -61,6 +62,10 @@ function exactRun(state: ProjectState, m: ContentMatch, phrase: string, to?: str
   if (text === undefined || text.slice(m.start, m.end) !== phrase) return;
   const before = text.slice(0, m.start);
   const after = text.slice(m.end);
+  // A search word can end inside a contraction, an elision, or a Swiss
+  // price. A free-standing quotation mark still bounds a whole word.
+  if (/[\p{L}\p{N}\p{M}]$/u.test(phrase) && /^['’ʼ＇][\p{L}\p{N}]/u.test(after)) return;
+  if (/^[\p{L}\p{N}]/u.test(phrase) && /[\p{L}\p{N}\p{M}]['’ʼ＇]$/u.test(before)) return;
   if (/\p{Nd}$/u.test(phrase) && /^(?:[.,:/\u066b\u066c\u2010\u2011–-]\p{Nd}|[ \u00a0\u2009\u202f]\p{Nd}{3}(?!\p{Nd}))/u.test(after))
     return;
   if (/^\p{Nd}/u.test(phrase) && /\p{Nd}[.,:/\u066b\u066c\u2010\u2011–\u00a0\u2009\u202f-]$/u.test(before)) return;
@@ -151,13 +156,20 @@ async function resolve(
     const context = findContent(state, beside, options, scope);
     if (context.length > 1000) return { reason: 'common', message: 'Use a more specific list item label.' };
     const siblings = new Map<string, Set<string>>();
+    let partial = false;
     for (const m of context) {
       const key = itemKeyOf(m.field);
       if (!key || m.kind !== 'text' || !exactRun(state, m, beside)) continue;
+      if (!isWholeLabel(state, m.field, beside)) {
+        partial = true;
+        continue;
+      }
       const set = siblings.get(key) ?? new Set<string>();
       set.add(m.field.key);
       siblings.set(key, set);
     }
+    if (!siblings.size && partial)
+      return { reason: 'partial', message: 'Use the complete label of the list item. Those words are only part of a label.' };
     hits = hits.filter((m) => {
       const keys = siblings.get(itemKeyOf(m.field) ?? '');
       return keys && (keys.size > 1 || !keys.has(m.field.key));
@@ -183,7 +195,7 @@ async function resolve(
   if (changesContactLabel(state, scope, target, to))
     return {
       reason: 'contact',
-      message: 'The displayed contact would disagree with its link. Review the text and destination together in a separate edit.'
+      message: 'The displayed address or number would disagree with its link. Review the text and destination together in a separate edit.'
     };
   const plan = planReplace(state, [target], to);
   const [op] = plan.operations;
