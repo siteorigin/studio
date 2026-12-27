@@ -572,7 +572,8 @@ describe('agent benchmark', () => {
     };
 
     it('adds eight component cases in a new suite, played by both a cloud and a constrained local model', () => {
-      expect(SUITE_VERSION).toBe(5);
+      expect(SUITE_VERSION).toBe(6);
+      expect(byId('mobile-spacing-override').version).toBe(2);
       expect(byId('edit-list-items').version).toBe(2);
       const cases = COMPONENT_CASES.map(byId);
       expect(cases.map((c) => `${c?.id}@${c?.version}:${c?.category}`)).toEqual(COMPONENT_CASES.map((id) => `${id}@1:component`));

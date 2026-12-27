@@ -15,11 +15,13 @@ import { richTextToPlain, type RichText } from '@shared/richtext';
 import { axesOf, designStyles, selectedVariants } from '@shared/variants';
 import { renderedContent, type RenderedContent } from '@generator/checks';
 import { childLists, findParent } from '@engine/tree';
-import { measureComponent } from './component-diagnostics';
+import { effectiveTokens } from '@engine/effective-tokens';
+import { followToken, SPACING_PAIRS } from '@shared/styles';
+import { cssPx, measureComponent } from './component-diagnostics';
 import type { Check, EvalCase, ReplayProfile, ScriptTurn } from './harness';
 
 /** Bump when cases are added, removed or re-graded. */
-export const SUITE_VERSION = 5;
+export const SUITE_VERSION = 6;
 
 let nextCall = 0;
 const call = (name: string, args: unknown): ModelEvent => ({
@@ -1026,20 +1028,46 @@ export const EVAL_CASES: EvalCase[] = [
   },
   {
     id: 'mobile-spacing-override',
-    version: 1,
+    version: 2,
     category: 'style',
     prompt: 'This section has too much space above and below it on phones. Reduce it on phones only.',
     selection: selectRoot(2, 'Features'),
     grade: ({ before, after }) => {
       const n = instance(home(after), 2);
       const was = instance(home(before), 2);
-      const phone = n?.overrides?.root?.phone;
+      const phone = n?.overrides?.root?.phone ?? {};
+      // The Business fixture's Features section starts at the section token.
+      // Check both rendered declarations at representative widths. A side set
+      // separately wins over the pair. An unknown length is inconclusive.
+      const tokens = effectiveTokens(before);
+      const baseline = followToken(tokens, 'space.section');
+      const sides = SPACING_PAIRS.paddingBlock;
+      const reduced = sides.every((side) => {
+        const value = phone[side] ?? phone.paddingBlock;
+        const token = tokenOf(value);
+        const css = token ? followToken(tokens, token) : value;
+        if (typeof css !== 'string' || typeof baseline !== 'string') return false;
+        return [320, 390, 767].every((width) => {
+          const px = cssPx(css, width, width);
+          const prior = cssPx(baseline, width, width);
+          return px !== null && prior !== null && px > 0 && px < prior;
+        });
+      });
+      // Reproduce only the permitted edits and compare the entire project.
+      const edits: EditOperation[] = Object.entries(phone)
+        .filter(([property]) => property === 'paddingBlock' || sides.includes(property))
+        .map(([property, value]) => ({
+          type: 'node.setStyle',
+          owner: { kind: 'page', id: before.site.homePageId },
+          nodeId: home(before).rootIds[2],
+          partId: 'root',
+          scope: 'phone',
+          property,
+          value
+        }));
       return [
-        check('phone-padding-set', !!phone && ('paddingBlock' in phone || 'paddingBlockStart' in phone)),
-        check(
-          'desktop-unchanged',
-          same(n?.overrides?.root?.base, was?.overrides?.root?.base) && same(n?.overrides?.root?.desktop, was?.overrides?.root?.desktop)
-        ),
+        check('phone-padding-reduced', reduced, JSON.stringify(phone)),
+        check('only-phone-padding', !!was && same(after, applyOperations(before, edits).state)),
         check('content-unchanged', same(n?.props, was?.props)),
         check('other-sections-untouched', otherSectionsUntouched(before, after, 2))
       ];
