@@ -44,6 +44,10 @@ export async function rig(opts: { answers?: Answering; patience?: number; askFor
   const asked: Question[] = [];
   const author: Rig['author'] = { answer: () => null };
   const prepared = new Map<string, ProjectState>();
+  // Give each distinct set of pages a stable, well-separated colour in this
+  // session. Random IDs in a hash could trigger the camera's faint-change
+  // retries, or even make two different documents look identical.
+  const colours = new Map<string, number>();
   let keys = 0;
   const studio: Studio = {
     version: '0.0.0-test',
@@ -73,8 +77,11 @@ export async function rig(opts: { answers?: Answering; patience?: number; askFor
     // A page's picture stands for its documents: the same site gives the same picture.
     shoot: async (url, width) => {
       const state = prepared.get(url.split('/').at(-1)!)!;
-      const shade = [...JSON.stringify(state.pages)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 251, 7);
-      const png = await sharp({ create: { width, height: 1000, channels: 3, background: { r: shade, g: shade, b: shade } } })
+      const pages = JSON.stringify(state.pages);
+      const colour = colours.get(pages) ?? colours.size;
+      colours.set(pages, colour);
+      const background = { r: (colour & 15) * 17, g: ((colour >> 4) & 15) * 17, b: ((colour >> 8) & 15) * 17 };
+      const png = await sharp({ create: { width, height: 1000, channels: 3, background } })
         .png()
         .toBuffer();
       return { ok: true, png, height: 1000, copy: null };
