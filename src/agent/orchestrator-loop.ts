@@ -3,7 +3,7 @@ import { newId } from '@shared/ids';
 import { answerQuestion, judgeEdit } from './orchestrator-answers';
 import type { RunAttempt } from './orchestrator-attempt';
 import { runCalls } from './orchestrator-calls';
-import { chooseGroupedText } from './orchestrator-edits';
+import { chooseGroupedText, chooseComponentText } from './orchestrator-edits';
 import { hearSteers, readSteerBranches } from './orchestrator-context';
 import { type Round, concludeAfterSteers, ended, endUnusedRun, leave, nextStep, revertAndFinish, stopAsAsked } from './orchestrator-ending';
 import { routeFirstStep } from './orchestrator-groups';
@@ -44,6 +44,12 @@ async function runSteps(attempt: RunAttempt): Promise<void> {
   }
 }
 
+function finishChoice(attempt: RunAttempt, chosen: { status: 'completed' | 'no-changes' | 'failed'; summary: string }) {
+  return chosen.status === 'completed'
+    ? concludeReply(attempt, chosen.summary)
+    : ended(endUnusedRun(attempt, chosen.status, chosen.summary));
+}
+
 /** One step: hear the author, fit the request to the window, send it, and act on the reply. */
 async function runStep(attempt: RunAttempt): Promise<Round> {
   const { signal, deps } = attempt;
@@ -54,14 +60,15 @@ async function runStep(attempt: RunAttempt): Promise<Round> {
   hearSteers(attempt);
   if (attempt.turns === 1 && attempt.authority.kind === 'selection' && attempt.authority.part?.partId) {
     const chosen = await chooseGroupedText(attempt);
-    if (chosen)
-      return chosen.status === 'completed'
-        ? concludeReply(attempt, chosen.summary)
-        : ended(endUnusedRun(attempt, chosen.status, chosen.summary));
+    if (chosen) return finishChoice(attempt, chosen);
   }
 
   const fitted = fitStep(attempt);
   if (!fitted) return nextStep(attempt);
+  if (attempt.turns === 1 && attempt.current.mode === 'definition') {
+    const chosen = await chooseComponentText(attempt);
+    if (chosen) return finishChoice(attempt, chosen);
+  }
   if (attempt.turns === 1 && !attempt.routerAsked) {
     attempt.routerAsked = true;
     // The pre-turn tool router (#5501), once, on the first request as it would go out: what it reads is what the

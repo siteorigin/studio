@@ -342,7 +342,7 @@ const SCALAR: JsonSchema = { anyOf: [{ type: 'string' }, { type: 'number' }, { t
  * the site). A part picked inside a placement in the design gets its style tool alone, and a pick deeper inside that
  * placement gets none: anything more needs the author's approval.
  */
-export function definitionTools(state: ProjectState, target: DefinitionTarget): ToolDefinition[] | null {
+export function definitionTools(state: ProjectState, target: DefinitionTarget, minimal = false): ToolDefinition[] | null {
   const s = resolveScope(state, target);
   if (!s) return null;
   const { def, tree } = s;
@@ -412,6 +412,14 @@ export function definitionTools(state: ProjectState, target: DefinitionTarget): 
   const editable = nodes.filter(
     (id) => Object.keys(fieldsOf(id)).length || exposable.includes(id) || DATA_ATTRIBUTE_KINDS.has(tree.nodes[id].kind)
   );
+  // Only list text targets in the brief when the same menu includes
+  // containers. Keep every editable node available for other changes.
+  const textNodes = minimal ? editable.filter((id) => tree.nodes[id].kind === 'text') : [];
+  const textIds =
+    textNodes.length && textNodes.length < editable.length && textNodes.length <= 6
+      ? textNodes.map((id) => JSON.stringify(id)).join(' or ')
+      : '';
+  if (textIds) editable.sort((a, b) => Number(textNodes.includes(b)) - Number(textNodes.includes(a)));
   const contentSchema = propsJsonSchema({ properties: content }) as { properties: Record<string, JsonSchema> };
   // New alt text alone keeps the picture (see runDefinitionTool), so an image needs only its alt.
   if (contentSchema.properties.image)
@@ -425,6 +433,7 @@ export function definitionTools(state: ProjectState, target: DefinitionTarget): 
   if (editable.length)
     tools.push({
       ...describe('edit_definition_node'),
+      ...(textIds ? { brief: 'To change words, set content.text on nodeId ' + textIds + '. Bindings keep their placement values.' } : {}),
       parameters: closed(
         {
           nodeId: idSchema(editable, 'The node to change.'),

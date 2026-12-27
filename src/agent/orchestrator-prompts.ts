@@ -54,6 +54,7 @@ import { hasBrief, withBrief } from './brief';
 import { hasOpenTasks, withTasks } from './task-tools';
 import { PROVIDER_LABELS } from '@shared/turn-model';
 import { MAX_CHAT_IMAGES as MAX_ATTACHED_IMAGES } from '@shared/page-folder';
+import { componentTextNodes } from './component-text';
 import { consultInstructions } from './frontier-consult';
 import { deviceAdviceInstructions } from './device-advice';
 import { checkLocalBaseURL } from '@shared/local';
@@ -92,7 +93,7 @@ export const codeDesignIn = (state: ProjectState, id: string) =>
 
 /** A request's selection: none, or an element reference whose parts can be read. */
 /** What the model is told about the component the author is editing everywhere. */
-export function editingComponent(state: ProjectState, component: { id: string; name: string }) {
+export function editingComponent(state: ProjectState, component: { id: string; name: string }, showText = false) {
   const def = state.components[component.id];
   // A code component is its Svelte source and its properties (#1410).
   if (def?.kind === 'code')
@@ -102,7 +103,22 @@ export function editingComponent(state: ProjectState, component: { id: string; n
       kind: 'code',
       note: 'Edit everywhere: this is a code component, and every placement shows a change to it. Its design is its Svelte source and its properties.'
     };
+  // A compact list gives a small model the actual text node IDs together
+  // with their defaults. Longer or richer fields still need a full read.
+  const lines = showText && def?.tree ? componentTextNodes(def, def.tree).filter((r) => r.field === 'text') : [];
+  const textNodes =
+    lines.length >= 2 && lines.length <= 6
+      ? lines.map((row, i) => ({
+          line: i + 1,
+          nodeId: row.nodeId,
+          tag: row.tag,
+          ...(row.text !== undefined && row.text.length <= 96 ? { text: row.text } : {}),
+          ...(row.binding ? { binding: row.binding } : {}),
+          ...(row.uses ? { uses: row.uses } : {})
+        }))
+      : undefined;
   return {
+    ...(textNodes ? { textNodes } : {}),
     id: component.id,
     name: def?.name ?? component.name,
     // Its top-level node, the component's root, which new content goes inside (a design from an older version may

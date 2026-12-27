@@ -865,7 +865,7 @@ export function toolHost(attempt: RunAttempt): ToolHost {
     tasksReadable: () => !delegation,
 
     apply: (operations, expectedRevision, label, key, grants, requested) =>
-      applyChange(attempt, operations, expectedRevision, label, key, grants, requested),
+      applyChange(attempt, operations, expectedRevision, label, key, { grants, requested }),
     compileAll: () => runHost.compileAll(),
     // Stop never waits for a page the preview is still measuring: its answer, when it comes, goes unused.
     inspectLayout: (pageId, width, opts) =>

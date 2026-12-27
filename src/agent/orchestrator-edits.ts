@@ -26,6 +26,7 @@ import { measureLive } from './orchestrator-checks';
 import { readRevision, refused, restoredNothingMore } from './orchestrator-project';
 import { READ_ONLY_REFUSAL, batchChecks } from './orchestrator-prompts';
 import { approveRouting, askUser } from './orchestrator-questions';
+import { componentLineChoices, misplacedComponentText } from './local-component-text';
 import { groupedChoices } from './item-choice';
 import { NO_SPAN } from './orchestrator-shared';
 
@@ -131,20 +132,115 @@ export async function chooseGroupedText(attempt: RunAttempt) {
       if (!choice) return { status: 'no-changes' as const, summary: 'No item changed.' };
     }
   }
+  return applyChosenText(
+    attempt,
+    choice.operation,
+    revision,
+    'Change one ' + field,
+    'Changed the ' + field + ' on item ' + choice.position + ' from “' + choice.previous + '” to “' + value + '”.',
+    { itemChoice: { request, choice } }
+  );
+}
+
+async function applyChosenText(
+  attempt: RunAttempt,
+  operation: EditOperation,
+  revision: number,
+  label: string,
+  summary: string,
+  grants?: AuthorityGrants
+) {
   attempt.callRevision = revision;
-  const result = await applyChange(attempt, [choice.operation], revision, 'Change one ' + field, 'chosen-item', {
-    itemChoice: { request, choice }
-  });
-  attempt.callRevision = null;
+  let result;
+  try {
+    result = await applyChange(attempt, [operation], revision, label, 'chosen-text', { grants, requireOriginalRequest: true });
+  } finally {
+    attempt.callRevision = null;
+  }
   if (attempt.signal.aborted || attempt.keepAsked) throw new Error('Canceled');
+  if (!result.ok && turnSteers(attempt.msg).length)
+    return { status: 'no-changes' as const, summary: 'The request changed before the edit was saved. Nothing changed.' };
   if (!result.ok)
     return { status: 'failed' as const, summary: result.error?.author ?? 'Studio could not save that change. Select the item again.' };
-  attempt.executedOps.push(choice.operation);
+  attempt.executedOps.push(operation);
   attempt.opResults.push(result.results?.[0] ?? {});
-  return {
-    status: 'completed' as const,
-    summary: 'Changed the ' + field + ' on item ' + choice.position + ' from “' + choice.previous + '” to “' + value + '”.'
-  };
+  return { status: 'completed' as const, summary };
+}
+
+/** The owner named the entire replacement. Match it against the current
+ * component, never the page behind it. A duplicate needs a visible choice. */
+export async function chooseComponentText(attempt: RunAttempt) {
+  const { run, session, authority, msg, current, userMsg } = attempt;
+  const ctx = userMsg.context;
+  if (
+    !attempt.ad.onDevice ||
+    !attempt.minimal ||
+    attempt.ask ||
+    attempt.teacher ||
+    attempt.delegation ||
+    attempt.rebuild ||
+    attempt.ctl.carried ||
+    attempt.mutated ||
+    session.readOnly ||
+    run.learn ||
+    run.deviceAdvice ||
+    run.target === 'draft' ||
+    authority.kind !== 'component' ||
+    ctx?.component?.id !== authority.definitionId ||
+    ctx.selection ||
+    ctx.additionalSelections?.length ||
+    ctx.task ||
+    ctx.copiedComponent ||
+    ctx.assetIds?.length ||
+    ctx.textFiles?.length ||
+    ctx.screenshots?.length ||
+    ctx.pins?.length ||
+    ctx.mentions?.length ||
+    msg.questions?.length ||
+    turnSteers(msg).length ||
+    current.mode !== 'definition' ||
+    !current.tools.some((t) => t.name === 'edit_definition_node')
+  )
+    return;
+  const { definitionId } = authority;
+  const def = session.state.components[definitionId];
+  const plan = def && componentLineChoices(def, userMsg.text);
+  if (!plan) return;
+  const unchanged = (summary: string) => ({ status: 'no-changes' as const, summary });
+  if (!plan.choices) return unchanged(plan.notice + ' Nothing changed.');
+  const { choices, value } = plan;
+  const revision = session.revision;
+  let choice = choices[0];
+  if (choices.length > 1) {
+    const answer = await askUser(
+      attempt,
+      'Which line should read “' + value + '”? This changes the component wherever it is used. Placements with their own text keep it.',
+      [...choices.map((c) => c.label), 'Keep the original'],
+      false,
+      undefined,
+      'running',
+      undefined,
+      {},
+      [...choices.map((c) => (c.bound ? 'Default' : 'Shared text') + ' from “' + c.previous + '” to “' + value + '”'), null]
+    );
+    if (attempt.signal.aborted || attempt.keepAsked) throw new Error('Canceled');
+    if (revision !== session.revision || turnSteers(msg).length)
+      return unchanged('The request or component changed. Select the line again. Nothing changed.');
+    const selected = choices.find((c) => c.label === answer);
+    if (!selected) return unchanged('No text changed.');
+    choice = selected;
+  }
+  if (value === choice.previous) return unchanged('That line already reads “' + value + '”. Nothing changed.');
+  const summary = choice.bound
+    ? 'Changed the default from “' + choice.previous + '” to “' + value + '”. Placements with their own text kept it.'
+    : 'Changed the shared text from “' + choice.previous + '” to “' + value + '”.';
+  return applyChosenText(
+    attempt,
+    { type: 'node.setContent', owner: { kind: 'component', id: definitionId }, nodeId: choice.nodeId, field: 'text', value },
+    revision,
+    'Change component text',
+    summary
+  );
 }
 
 /** Apply a batch of the model's to the project, once everything that holds the run back has passed it. */
@@ -154,8 +250,11 @@ export async function applyChange(
   expectedRevision: number,
   label: string,
   key: string,
-  grants?: AuthorityGrants,
-  requested?: RequestedScope
+  {
+    grants,
+    requested,
+    requireOriginalRequest
+  }: { grants?: AuthorityGrants; requested?: RequestedScope; requireOriginalRequest?: boolean } = {}
 ): ReturnType<ToolHost['apply']> {
   const { runId, signal, session, ask, applyKey, perf, delegation, codeEnabled, described, assetRemovals, owner } = attempt;
   // A question is offered no tool that changes the site; anything that tries anyway is refused here.
@@ -347,6 +446,20 @@ export async function applyChange(
       true
     );
   if (
+    attempt.ad.onDevice &&
+    attempt.authority.kind === 'component' &&
+    !turnSteers(attempt.msg).length &&
+    !attempt.msg.questions?.length &&
+    expectedRevision === session.revision &&
+    misplacedComponentText(session.state.components[attempt.authority.definitionId], maskCode(attempt.userMsg.text), operations)
+  )
+    return refused(
+      attempt,
+      'INVALID_ARGUMENT',
+      'Nothing changed. The original words belong to a different layer. Read the component and use the nodeId with that exact text.',
+      true
+    );
+  if (
     attempt.toolCaps.sectionEdits &&
     !delegation &&
     !attempt.selected &&
@@ -439,10 +552,10 @@ export async function applyChange(
   // its turn to save. The old offer then has no authority to write.
   const phone = attempt.current?.phoneStyles;
   const guard =
-    kept || described.size || phone
+    kept || described.size || phone || requireOriginalRequest
       ? (next: ProjectState | null): ToolError | null => {
-          if (phone && currentPhoneReview(attempt)?.offer !== phone)
-            return { code: 'SCOPE_MISMATCH', message: 'The request changed. Check the component again before editing.', recoverable: true };
+          if ((phone && currentPhoneReview(attempt)?.offer !== phone) || (requireOriginalRequest && turnSteers(attempt.msg).length))
+            return { code: 'SCOPE_MISMATCH', message: 'The request changed. Check it again before editing.', recoverable: true };
           return kept?.(next) ?? decorativeOffered(next);
         }
       : undefined;

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
+import { readFields } from '@shared/held';
 import { staticInspector } from '../../scripts/eval/component-diagnostics';
 import { effectiveTokens } from '@engine/effective-tokens';
 import { findContent } from '@shared/find-content';
@@ -579,7 +580,8 @@ describe('SiteOrigin Studio’s own model loader', () => {
       calls: Array<ScriptedCall | ScriptedCall[] | { response: string; progress?: number[] } | { malformed: true } | { cutOff: true }>,
       status: 'completed' | 'no-changes' | 'failed' | 'partial' = 'completed',
       finalText: string = reply.text,
-      answer?: (choices: string[], detail?: string) => string
+      answer?: (choices: string[], detail?: string) => string,
+      beforeAnswer?: (agent: Orchestrator) => void | Promise<void>
     ) => {
       const bodies: DeviceInput[] = [];
       const windowTokens = windowSize();
@@ -640,7 +642,11 @@ describe('SiteOrigin Studio’s own model loader', () => {
           events.push(event);
           const q = event.kind === 'message' ? event.message?.questions?.at(-1) : undefined;
           if (answer && q?.id && q.answered === undefined)
-            queueMicrotask(() => orch.answer(event.runId, q.id!, answer(q.choices ?? [], q.detail)));
+            queueMicrotask(() => {
+              const respond = () => orch.answer(event.runId, q.id!, answer(q.choices ?? [], q.detail));
+              if (beforeAnswer) void Promise.resolve(beforeAnswer(orch)).then(respond);
+              else respond();
+            });
         },
         compileAll: async () => [],
         inspectLayout: async () => ({ issues: [] }),
@@ -677,7 +683,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
     return { session, id, send };
   }
 
-  async function studioCard() {
+  async function studioCard(duplicate: boolean | 'other' = false) {
     const { session, send } = await offlineEditor('local-2b', false, false, true, true, { measureComponents: true });
     const name = 'Venue details';
     const made = await session.apply(
@@ -692,7 +698,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
                 kind: 'element',
                 id: 'panel',
                 tag: 'aside',
-                children: ['time'],
+                children: duplicate ? ['time', 'again'] : ['time'],
                 styles: { base: { background: '#ffffff', width: '725px' } }
               },
               {
@@ -701,7 +707,17 @@ describe('SiteOrigin Studio’s own model loader', () => {
                 tag: 'p',
                 text: { $prop: 'caption' },
                 styles: { base: { color: '#171717' }, phone: { color: '#eeeeee' } }
-              }
+              },
+              ...(duplicate
+                ? [
+                    {
+                      kind: 'text' as const,
+                      id: 'again',
+                      tag: 'p' as const,
+                      text: duplicate === 'other' ? 'Queue outside' : 'Doors at six'
+                    }
+                  ]
+                : [])
             ]
           }
         ]
@@ -719,6 +735,214 @@ describe('SiteOrigin Studio’s own model loader', () => {
     const before = structuredClone(session.state);
     return { session, send, definitionId, context, inspect, check, width, color, call, before };
   }
+
+  describe('on-device edits to a component’s own words', () => {
+    it.each(['Set the text to “Doors at seven”.', 'Replace "Doors at six" with "Doors at seven". Keep its styling.'])(
+      'changes one default and keeps the words chosen on a page without inference for %s',
+      async (text) => {
+        const { session, send, definitionId, context } = await studioCard();
+        const owner = { kind: 'page' as const, id: session.state.site.homePageId };
+        const added = await session.apply(
+          { operations: [{ type: 'node.insert', definitionId, owner, parentId: null, props: { caption: 'Members at five' } }] },
+          { source: 'user', label: 'Show private hours' }
+        );
+        expect(added.ok).toBe(true);
+        const before = structuredClone(session.state);
+        const turn = await send(text, context, []);
+        try {
+          expect(turn.bodies).toEqual([]);
+          const expected = structuredClone(before);
+          expected.components[definitionId].properties.caption.default = 'Doors at seven';
+          expect(session.state).toEqual(expected);
+          expect(turn.message?.text).toContain('default');
+          expect(turn.message?.text).toContain('Doors at seven');
+          expect(turn.message?.result?.canUndo).toBe(true);
+          await turn.undo();
+          expect(session.state).toEqual(before);
+        } finally {
+          await turn.close();
+        }
+      }
+    );
+
+    it.each(['Set the heading to “Break at noon”.', 'Replace “Doors at five” with “Doors at seven”.', 'Set the text to “Doors at six”.'])(
+      'keeps the project intact when there is no matching change for %s',
+      async (text) => {
+        const { session, send, context, before } = await studioCard();
+        const turn = await send(text, context, [], 'no-changes');
+        try {
+          expect(turn.bodies).toEqual([]);
+          expect(turn.message?.result?.canUndo).toBe(false);
+          expect(session.state).toEqual(before);
+        } finally {
+          await turn.close();
+        }
+      }
+    );
+
+    it('discards the proposed line if the project changed while the choices were open', async () => {
+      const { session, send, definitionId, context, before } = await studioCard(true);
+      const later = {
+        type: 'node.setContent' as const,
+        owner: { kind: 'component' as const, id: definitionId },
+        nodeId: 'again',
+        field: 'text' as const,
+        value: 'The gate stays open until nine'
+      };
+      let edited = false;
+      const turn = await send(
+        'Replace “Doors at six” with “Doors at seven”.',
+        context,
+        [],
+        'no-changes',
+        undefined,
+        (choices) => choices[1],
+        async (agent) => {
+          const base = readFields(before, [later])!.map((r) => (r.found ? r.value : undefined));
+          const result = await session.apply(
+            { operations: [later] },
+            { source: 'user', label: 'Change the gate hours', asking: { runId: agent.runId!, base } }
+          );
+          edited = result.ok;
+        }
+      );
+      try {
+        expect(edited).toBe(true);
+        expect(turn.bodies).toEqual([]);
+        expect(turn.message?.result?.summary).toBe('The request or component changed. Select the line again. Nothing changed.');
+        expect(turn.message?.result?.canUndo).toBe(false);
+        expect(session.state).toEqual(applyOperations(before, [later]).state);
+      } finally {
+        await turn.close();
+      }
+    });
+
+    it('does not apply the chosen text after the author withdraws it while the write is queued', async () => {
+      const { session, send, context, before } = await studioCard(true);
+      const original = session.apply.bind(session);
+      let accepted = false;
+      const turn = await send(
+        'Replace “Doors at six” with “Doors at seven”.',
+        context,
+        [],
+        'no-changes',
+        undefined,
+        (choices) => choices[1],
+        (agent) => {
+          vi.spyOn(session, 'apply').mockImplementationOnce((...args) => {
+            accepted = agent.steer(agent.runId!, 'Cancel that edit.').ok;
+            return original(...args);
+          });
+        }
+      );
+      try {
+        expect(accepted).toBe(true);
+        expect(turn.message?.result?.summary).toBe('The request changed before the edit was saved. Nothing changed.');
+        expect(turn.bodies).toEqual([]);
+        expect(turn.message?.result?.canUndo).toBe(false);
+        expect(session.state).toEqual(before);
+      } finally {
+        await turn.close();
+      }
+    });
+
+    it('shows the model the actual text layers when a change needs judgement', async () => {
+      const { session, send, context, before } = await studioCard(true);
+      const turn = await send(
+        'Suggest a warmer last line, I will choose the wording.',
+        context,
+        [{ response: 'What time should doors open?' }],
+        'no-changes'
+      );
+      try {
+        expect(turn.bodies).toHaveLength(1);
+        const edit = turn.bodies[0].tools.find((t) => t.function.name === 'edit_definition_node');
+        expect(edit?.function.description).toContain('content.text');
+        expect(edit?.function.description).toContain('"time" or "again"');
+        const message = turn.bodies[0].messages.at(-1)!.content;
+        expect(message).toContain('"textNodes"');
+        expect(message).toContain('Doors at six');
+        expect(session.state).toEqual(before);
+      } finally {
+        await turn.close();
+      }
+    });
+
+    it.each([
+      'Change “Doors at six” to “Members at five” but keep everything else exactly the same.',
+      'Change just “Doors at six” to “Members at five” everywhere this design appears.'
+    ])('changes only the complete matching line and leaves other fields alone for %s', async (text) => {
+      const { session, send, definitionId, context, before } = await studioCard('other');
+      const turn = await send(text, context, []);
+      try {
+        expect(turn.bodies).toEqual([]);
+        expect(turn.message?.text).toContain('Placements with their own text kept it.');
+        const expected = structuredClone(before);
+        expected.components[definitionId].properties.caption.default = 'Members at five';
+        expect(session.state).toEqual(expected);
+        await turn.undo();
+        expect(session.state).toEqual(before);
+      } finally {
+        await turn.close();
+      }
+    });
+
+    it('blocks a model writing a quoted replacement into a different layer and allows the correct retry', async () => {
+      const { session, send, definitionId, context, before } = await studioCard('other');
+      const edit = (id: string, nodeId: string) => ({
+        id,
+        name: 'edit_definition_node',
+        args: { nodeId, content: { text: 'Doors at seven' } }
+      });
+      const turn = await send('In the event details, replace “Doors at six” with “Doors at seven”.', context, [
+        edit('wrong', 'again'),
+        edit('fixed', 'time')
+      ]);
+      try {
+        expect(JSON.parse(turn.receipts.get('wrong')!)).toMatchObject({
+          ok: false,
+          error: { code: 'INVALID_ARGUMENT', recoverable: true }
+        });
+        expect(JSON.parse(turn.receipts.get('fixed')!)).toMatchObject({ ok: true });
+        const expected = structuredClone(before);
+        expected.components[definitionId].properties.caption.default = 'Doors at seven';
+        expect(session.state).toEqual(expected);
+        await turn.undo();
+        expect(session.state).toEqual(before);
+      } finally {
+        await turn.close();
+      }
+    });
+
+    it('compares duplicate lines before replacing just the one chosen in document order', async () => {
+      const { session, send, definitionId, context, before } = await studioCard(true);
+      const request = 'Replace “Doors at six” with “Gates open at 18:30”.';
+      for (const choice of ['Keep the original', '2', 'Text 3']) {
+        const turn = await send(request, context, [], 'no-changes', undefined, () => choice);
+        await turn.close();
+        expect(turn.bodies).toEqual([]);
+        expect(turn.message?.questions).toHaveLength(1);
+        expect(session.state).toEqual(before);
+      }
+      const turn = await send(request, context, [], 'completed', undefined, (choices) => choices[1]);
+      try {
+        expect(turn.bodies).toEqual([]);
+        expect(turn.message?.questions?.[0]).toMatchObject({
+          choices: ['Paragraph 1, Doors at six', 'Paragraph 2, Doors at six', 'Keep the original']
+        });
+        const expected = structuredClone(before);
+        const n = expected.components[definitionId].tree!.nodes.again;
+        if (n.kind !== 'text') throw new Error('missing second line');
+        n.text = 'Gates open at 18:30';
+        expect(session.state).toEqual(expected);
+        expect(turn.message?.text).not.toContain('default');
+        await turn.undo();
+        expect(session.state).toEqual(before);
+      } finally {
+        await turn.close();
+      }
+    });
+  });
 
   describe('on-device component checks', () => {
     it.each([

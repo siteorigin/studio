@@ -782,7 +782,7 @@ function runTools(opts: {
         };
   }
   if (focused && opts.definitionTarget) {
-    const micro = definitionTools(state, opts.definitionTarget) ?? [];
+    const micro = definitionTools(state, opts.definitionTarget, capabilities.prompt === 'minimal') ?? [];
     // Text too long to show whole can still be read whole, a part at a time, before it is rewritten. Images are always
     // looked up: any design can take an image property, whose default is an assetId.
     const reads = definitionAbridged(state, opts.definitionTarget) ? [plainTool('inspect_element')] : [];

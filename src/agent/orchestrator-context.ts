@@ -464,7 +464,20 @@ export function requestMessage(attempt: RunAttempt) {
       // What the author told the startup chat before the project was made (#5341): background, with the first request alone.
       ...(run.startupBrief ? { startupBrief: { note: STARTUP_BRIEF_NOTE, ...run.startupBrief } } : {}),
       // Edit everywhere: the request is about this component's design, shown through a placement on currentPage.
-      ...(ctx?.component ? { editingComponent: editingComponent(readState(attempt), ctx.component) } : {}),
+      ...(ctx?.component
+        ? {
+            editingComponent: editingComponent(
+              readState(attempt),
+              ctx.component,
+              !!attempt.ad?.onDevice &&
+                attempt.minimal &&
+                !attempt.teacher &&
+                !attempt.phoneReview &&
+                attempt.authority.kind === 'component' &&
+                attempt.authority.definitionId === ctx.component.id
+            )
+          }
+        : {}),
       selection: attempt.selection ? { label: ctx?.selectionLabel, ...attempt.selection } : null,
       // The layers selected together with it in Layers (#2064): the request is about every one of them.
       ...(attempt.selection && ctx?.additionalSelections?.length
