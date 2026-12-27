@@ -1294,6 +1294,145 @@ describe('preparing guidance on the open project', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('asks which repeated section to use alongside the other missing fields and checks the choice locally', async () => {
+    const { a, r, fetch } = await prepare();
+    const sections = ['Open wheel', 'Glazing', 'Kiln hire'].map((heading) => ({ componentId: 'hero.split', props: { heading } }));
+    const built = await r.call('studio_edit', {
+      changes: [{ operation: 'upsert_page_with_sections', input: { slug: 'classes', title: 'Classes', sections } }]
+    });
+    expect(built.body.status).toBe('applied');
+    const { projectId, revision } = (await a.call('studio_context')).body;
+    const before = r.session.state;
+    const page = Object.values(before.pages).find((p) => p.route === '/classes/')!;
+    expect(page.rootIds).toHaveLength(3);
+    fetch.mockImplementation(async () => Response.json(rows(heading, metadata)));
+    const task = [heading.goal, metadata.goal];
+    const prepareList = {
+      projectId,
+      revision,
+      reuse: true,
+      targets: [{ page: '/classes/' }, { page: '/' }]
+    };
+    const ask = async () => (await a.call('studio_runbook', { task, prepare: prepareList })).body;
+    const first = await ask();
+    const matches = page.rootIds.map((node, i) => ({ node, heading: sections[i].props.heading }));
+    expect(first).toMatchObject({
+      status: 'needs_input',
+      missing: [
+        { row: 1, fields: ['node', 'text'], sections: matches },
+        { row: 2, fields: ['title'] }
+      ],
+      prepared: expect.any(String)
+    });
+    expect(first.preview).toBeUndefined();
+    const complete = async (prepared: unknown, node: string) =>
+      (
+        await a.call('studio_runbook', {
+          fill: {
+            prepared,
+            rows: {
+              '1': { node, text: 'Glazes this Saturday' },
+              '2': { title: 'The old dairy' }
+            }
+          }
+        })
+      ).body;
+    const home = before.pages[before.site.homePageId];
+    const wrongPage = await complete(first.prepared, home.rootIds[0]);
+    expect(wrongPage).toMatchObject({ status: 'unavailable', row: 1 });
+    expect(wrongPage.preview).toBeUndefined();
+    const second = await ask();
+    const right = await complete(second.prepared, page.rootIds[1]);
+    // All three heroes include H1s. Keep the warning for the author's review.
+    expect(right).toMatchObject({
+      status: 'review',
+      saved: false,
+      checked: {
+        structure: 'passed',
+        newProblems: [{ severity: 'warning', message: expect.stringContaining('3 headings'), route: '/classes/' }]
+      },
+      changes: [
+        {
+          operation: 'set_content',
+          input: { target: { pageId: page.id, nodeId: page.rootIds[1] }, props: { heading: 'Glazes this Saturday' } }
+        },
+        { operation: 'update_page_seo', input: { pageId: home.id, seoTitle: 'The old dairy' } }
+      ]
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const [, request] of fetch.mock.calls) expect(JSON.parse(String(request.body))).toEqual({ task, local: false, list: true });
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+    expect(r.session.state).toBe(before);
+  });
+
+  it('bounds repeated section choices and checks the full value even for a section beyond the suggestions', async () => {
+    const { a, r, fetch } = await prepare();
+    const current = 'The ferry from Rose Quay. '.repeat(10).trim();
+    const sections = Array.from({ length: 10 }, (_, i) => ({
+      componentId: 'hero.split',
+      props: { heading: i === 9 ? current : 'Harbour ' + i }
+    }));
+    const built = await r.call('studio_edit', {
+      changes: [
+        {
+          operation: 'upsert_page_with_sections',
+          input: {
+            slug: 'departures',
+            title: 'Departures',
+            sections
+          }
+        }
+      ]
+    });
+    expect(built.body.status).toBe('applied');
+    const before = r.session.state;
+    const page = Object.values(before.pages).find((p) => p.route === '/departures/')!;
+    const { projectId, revision } = (await a.call('studio_context')).body;
+    const exact = {
+      ...guide,
+      focus: { componentId: 'hero.split', equals: { field: 'heading', value: 'current' } },
+      steps: [{ tool: 'studio_edit', operation: 'set_text', input: { target: '$heading', field: 'heading', text: '$text' } }]
+    };
+    fetch.mockImplementation(async () => Response.json(exact));
+    const start = async () =>
+      (
+        await a.call('studio_runbook', {
+          task,
+          prepare: {
+            projectId,
+            revision,
+            page: page.id,
+            reuse: true,
+            values: { text: 'This morning’s sailings', current }
+          }
+        })
+      ).body;
+    const resume = async (reuse: unknown, node: string) =>
+      (
+        await a.call('studio_runbook', {
+          task,
+          prepare: {
+            projectId,
+            revision,
+            page: page.id,
+            reuse,
+            values: { node }
+          }
+        })
+      ).body;
+    const result = await start();
+    expect(result).toMatchObject({ status: 'needs_input', fields: ['node'], moreSections: 2, prepared: expect.any(String) });
+    expect(result.sections).toEqual(page.rootIds.slice(0, 8).map((node, i) => ({ node, heading: 'Harbour ' + i })));
+    expect((await resume(result.prepared, page.rootIds[1])).status).toBe('unavailable');
+    const chosen = await resume((await start()).prepared, page.rootIds[9]);
+    expect(chosen).toMatchObject({
+      saved: false,
+      changes: [{ operation: 'set_text', input: { target: { nodeId: page.rootIds[9] }, text: 'This morning’s sailings' } }]
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(r.session.state).toBe(before);
+  });
+
   it('fills exactly the missing values of a client change list locally on the original connection', async () => {
     const { a, r, fetch, context } = await prepare();
     const { projectId, revision } = context;

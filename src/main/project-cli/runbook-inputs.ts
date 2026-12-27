@@ -286,12 +286,36 @@ export async function bindGuide(
       if (!current.success || current.data.projectId !== projectId || current.data.revision !== revision || current.data.id !== id)
         return stale();
       const { equals: match } = focus;
-      if (match && !Object.hasOwn(values, match.value)) return missing([match.value]);
       const candidates = current.data.sections.filter(
         (s) => s.componentId === focus.componentId && (!Object.hasOwn(values, 'node') || s.id === values.node)
       );
       const sections =
-        match && candidates.length > 1 ? candidates.filter((s) => s.props?.[match.field] === values[match.value]) : candidates;
+        match && Object.hasOwn(values, match.value) && candidates.length > 1
+          ? candidates.filter((s) => s.props?.[match.field] === values[match.value])
+          : candidates;
+      // A repeated section needs an explicit choice. Offer local identifiers
+      // in page order. A shortened heading is a clue, never a selector.
+      if (sections.length !== 1 && candidates.length > 1 && !Object.hasOwn(values, 'node')) {
+        // The requested full text may match none of the short headings.
+        // Still require it to match the chosen node in inspect_element below.
+        const options = sections.length ? sections : candidates;
+        const choices = options.slice(0, 8).map(({ id: node, props }) => {
+          const heading = props?.heading;
+          if (typeof heading !== 'string' || !heading) return { node };
+          const words = Array.from(heading);
+          return { node, heading: words.length > 100 ? words.slice(0, 99).join('') + '…' : heading };
+        });
+        const rest = options.length - choices.length;
+        return {
+          body: {
+            ...missing(['node']).body,
+            sections: choices,
+            ...(rest ? { moreSections: rest } : {}),
+            hints: { node: 'Choose a section ID. Check read_page for all sections. Ask the author if uncertain.' }
+          }
+        };
+      }
+      if (match && !Object.hasOwn(values, match.value)) return missing([match.value]);
       if (sections.length !== 1) return unavailable('Choose a single matching section with read_page and supply its ID as values.node.');
       const section = sections[0];
       const nodeId = section.id;
