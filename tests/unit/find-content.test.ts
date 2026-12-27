@@ -414,8 +414,7 @@ describe('finding content', () => {
     expect(shown).toEqual([]);
   });
 
-  // Release gap: SiteOrigin Studio reads inside only the header, table, video and form code sections (shippedCode in src/generator/checks.ts), so the rest of the release's text counts as custom code.
-  it.fails('does not list the release’s styled button the site leaves out for having no destination', () => {
+  it('does not list the release’s styled button the site leaves out for having no destination', () => {
     const s = fresh();
     const contact = pageAt(s, '/contact/');
     const details = instanceOf(s, 'contact.details', contact.id);

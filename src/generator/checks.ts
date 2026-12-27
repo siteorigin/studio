@@ -3188,23 +3188,15 @@ export function footerColumnHeadings(links: unknown): Array<(typeof FOOTER_COLUM
 function shippedCodeShows(state: ProjectState, which: string, props: Record<string, unknown>): Set<string> {
   // These packed Foundation sections render their words directly; heading level and image choice are settings.
   if (which === 'content.text') return new Set(['eyebrow', 'heading', 'body']);
-  // Its points, and its two actions, both buttons: each shows only with words and somewhere to go.
-  if (which === 'content.media') {
-    const button = (label: string, link: string) =>
-      words(props[label]) && resolveLink(props[link] as LinkValue | undefined, { state }) ? [label, link] : [];
+  // The editor shows unlinked buttons as placeholders. The exported Link
+  // helper renders a styled button only when it has a destination.
+  const button = (label: string, link: string) =>
+    words(props[label]) && resolveLink(props[link] as LinkValue | undefined, { state }) ? [label, link] : [];
+  if (which === 'content.media')
     return new Set(['eyebrow', 'heading', 'body', 'points.text', ...button('actionLabel', 'actionLink'), ...button('linkLabel', 'link')]);
-  }
   if (which === 'intro.page') return new Set(['eyebrow', 'heading', 'lead']);
   if (which === 'contact.details')
-    return new Set([
-      'eyebrow',
-      'heading',
-      'lead',
-      'items.label',
-      'items.value',
-      'items.link',
-      ...(words(props.actionLabel) ? ['actionLabel', 'actionLink'] : [])
-    ]);
+    return new Set(['eyebrow', 'heading', 'lead', 'items.label', 'items.value', 'items.link', ...button('actionLabel', 'actionLink')]);
   // The first column's heading always names the footer's navigation (its one-row layout's too); the others show over
   // their columns' links.
   if (which === 'shell.footer')
