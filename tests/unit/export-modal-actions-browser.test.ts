@@ -4519,9 +4519,15 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
     );
   });
 
-  it.each(['light', 'dark'])('shows a new site’s Export files without scrolling, in %s (#7073)', async (appearance) => {
+  // 800 high leaves no room for a second line on each note; 900 is the common laptop size in the report.
+  it.each([
+    ['light', 900],
+    ['dark', 900],
+    ['light', 800],
+    ['dark', 800]
+  ])('shows a new site’s Export files without scrolling, in %s at 1440×%i (#7073)', async (appearance, height) => {
     await open({ state: createStarterState('business', 'Test Studio', false) });
-    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.setViewportSize({ width: 1440, height });
     await page.evaluate(`document.documentElement.dataset.appearance = '${appearance}'`);
     await tab('Export files').click();
     await page.locator('.export-files-after .publish-checks-toggle').waitFor();
@@ -4536,7 +4542,7 @@ describe.skipIf(!browserInstalled)('Publish dialog tabs and Publish to web (#249
       };
     })()`);
     expect(seen.over).toBeLessThanOrEqual(0);
-    expect(seen.foot).toBeLessThanOrEqual(900);
+    expect(seen.foot).toBeLessThanOrEqual(height);
     for (const bottom of seen.bottoms) expect(bottom).toBeLessThanOrEqual(seen.body);
   });
 
