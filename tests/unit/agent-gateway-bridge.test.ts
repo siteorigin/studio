@@ -518,7 +518,7 @@ describe('preparing guidance on the open project', () => {
     const a = await agent();
     const { projectId, revision } = (await a.call('studio_context')).body;
     const context = { projectId, revision, page: '/' };
-    return { r, a, fetch, context };
+    return { r, a, fetch, context, server };
   }
 
   const pins = {
@@ -563,6 +563,59 @@ describe('preparing guidance on the open project', () => {
       env.a.call('studio_runbook', { task: pins.goal, local: true, prepare: { projectId, revision, reuse: true, values, ...opts } });
     return { ...env, home, other, node, title, notes, pin, ask };
   }
+
+  it('keeps a complete local review and preview when the underlying Studio operation becomes a job', async () => {
+    const { a, r, ask, title, pin, fetch, server } = await feedback();
+    pin('Change “' + title + '” to “Shore studio”.');
+    const state = structuredClone(r.session.state);
+    const call = Gateway.prototype.call;
+    const delayed = new Map<string, Awaited<ReturnType<Gateway['call']>>>();
+    let edits = 0;
+    const slow = vi.spyOn(Gateway.prototype, 'call').mockImplementation(async function (this: Gateway, name, args, signal) {
+      const { operation, input } = args as { operation?: string; input?: { job?: string } };
+      if (operation === 'check_job' && input?.job && delayed.has(input.job)) return delayed.get(input.job)!;
+      const reply = await call.call(this, name, args, signal);
+      if (name !== 'studio_edit') return reply;
+      const job = 'j_slow' + ++edits;
+      delayed.set(job, reply);
+      return { body: { status: 'running', job } };
+    });
+    try {
+      const check = (job: unknown) => a.call('studio_read', { operation: 'check_job', input: { job } });
+      const prepare = await ask({ feedback: 'open', briefReview: true });
+      expect(prepare.body.status).toBe('running');
+      const job = prepare.body.job;
+      const review = await check(job);
+      expect(review.body).toMatchObject({
+        status: 'review',
+        briefReview: true,
+        saved: false,
+        feedback: { proposed: 1 },
+        preview: { mode: 'preview' }
+      });
+      expect((await check(job)).body).toEqual(review.body);
+      const preview = await a.call('studio_edit', review.body.preview as Record<string, unknown>);
+      expect(preview.body.status).toBe('running');
+      const [draft, again] = await Promise.all([check(preview.body.job), check(preview.body.job)]);
+      expect(draft.body).toMatchObject({ status: 'proposed', saved: false, confirmedRows: 1 });
+      expect(again.body).toEqual(draft.body);
+      expect((await a.call('studio_context')).body.proposals).toHaveLength(1);
+      expect(r.session.state).toEqual(state);
+      expect(edits).toBe(2);
+      expect(fetch).toHaveBeenCalledOnce();
+      expect((await a.call('studio_read', { operation: 'check_job', input: { job, extra: true } })).isError).toBe(true);
+      expect((await a.call('studio_read', { operation: 'check_job', input: { job }, proposal: 'p_elsewhere' })).isError).toBe(true);
+      expect((await check(job)).body).toEqual(review.body);
+      await server.allow(false);
+      expect((await a.call('studio_context')).isError).toBe(true);
+      expect((await check(job)).body.status).toBe('unavailable');
+      await server.allow(true);
+      expect((await a.call('studio_context')).isError).toBeUndefined();
+      expect((await check(preview.body.job)).body.status).toBe('unavailable');
+    } finally {
+      slow.mockRestore();
+    }
+  });
 
   it('reviews literal client notes together and shows the ones needing a decision without sending them to the service', async () => {
     const { r, a, home, other, node, title, notes, pin, ask, fetch } = await feedback();

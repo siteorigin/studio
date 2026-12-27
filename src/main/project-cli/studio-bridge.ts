@@ -1,6 +1,6 @@
 /**
  * `siteorigin mcp --studio`: SiteOrigin Studio itself as a local MCP server, for an agent to work on whatever project its
- * user has open. This end speaks MCP over stdio. Only explicitly reusable plans stay briefly in memory.
+ * user has open. This end speaks MCP over stdio. Reusable plans and deferred results stay briefly in memory.
  * Each local operation goes to the running app over a local socket
  * (src/main/agent-gateway/protocol.ts), found afresh whenever there is no connection, so the app can be started,
  * restarted or given another project while the agent stays connected.
@@ -14,6 +14,7 @@ import { GATEWAY_FILE, GATEWAY_FILE_SCHEMA, GATEWAY_PROTOCOL, MAX_LINE } from '.
 import { INSTRUCTIONS, SURFACE } from '../agent-gateway/surface';
 import type { Reply } from '../agent-gateway/gateway';
 import { runbookService, runbookTool } from './runbook';
+import { RunbookJobs } from './runbook-jobs';
 import { guidedEdit } from './runbook-memory';
 import {
   fail,
@@ -63,6 +64,7 @@ interface Link {
 
 export class StudioBridge extends McpConnection<StudioBridgeOptions> {
   private readonly runbook = runbookService(process.env);
+  private readonly jobs = new RunbookJobs();
   protected readonly about: ServerAbout = {
     name: 'siteorigin-studio',
     title: 'SiteOrigin Studio',
@@ -89,11 +91,20 @@ export class StudioBridge extends McpConnection<StudioBridgeOptions> {
     this.calls.set(idKey(id), call);
     try {
       const read = (tool: string, input: Record<string, unknown>) => this.send(tool, input, call);
-      const reply = lookup
-        ? await lookup.run(args, call, read)
-        : this.runbook && name === 'studio_edit' && typeof args.changes === 'string'
-          ? await this.runbook.preview(args, read)
-          : await read(name, args);
+      const job =
+        name === 'studio_read' &&
+        args.operation === 'check_job' &&
+        isRecord(args.input) &&
+        Object.keys(args).length === 2 &&
+        Object.keys(args.input).length === 1
+          ? args.input.job
+          : undefined;
+      const preview = name === 'studio_edit' && typeof args.changes === 'string' && this.runbook;
+      let reply: Reply;
+      if (lookup) reply = await this.jobs.run(call, read, (next) => lookup.run(args, call, next));
+      else if (preview) reply = await this.jobs.run(call, read, (next) => preview.preview(args, next));
+      else if (this.runbook && typeof job === 'string' && job.startsWith('rj_')) reply = await this.jobs.check(job);
+      else reply = await read(name, args);
       return call.cancelled ? null : ok(id, result(reply));
     } finally {
       this.calls.delete(idKey(id));
@@ -136,7 +147,11 @@ export class StudioBridge extends McpConnection<StudioBridgeOptions> {
     const over = () => {
       if (this.link === made) this.link = null;
     };
-    made.then(({ socket }) => (socket.destroyed ? over() : socket.once('close', over)), over);
+    const disconnected = () => {
+      if (this.link === made) this.jobs.disconnected();
+      over();
+    };
+    made.then(({ socket }) => (socket.destroyed ? disconnected() : socket.once('close', disconnected)), over);
     return made;
   }
 
@@ -200,6 +215,7 @@ export class StudioBridge extends McpConnection<StudioBridgeOptions> {
   }
 
   override async end(reason: string): Promise<void> {
+    this.jobs.close();
     await super.end(reason);
     const link = await this.link?.catch(() => null);
     link?.socket.destroy();

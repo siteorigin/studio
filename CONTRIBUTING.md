@@ -137,6 +137,8 @@ To use a trusted runbook service, set `SITEORIGIN_RUNBOOK_URL` to its full HTTPS
 
 The additional `studio_runbook` tool sends the supplied `task` (up to 500 characters total) and lookup flags for local help, title search or a list of edits to that service. Describe the job in general terms and keep private data out of the task. Set `local` to true only when the author wants on-device help and `can.localAssistant.ready` is true. The bridge attaches no project files, screenshots or context.
 
+If preparation or opening a preview returns `running`, call `studio_read` with `{"operation":"check_job","input":{"job":"JOB_ID"}}` on the same bridge until the review or draft arrives. The bridge follows each step of the original request. Don’t repeat the edit. It keeps up to eight completed runbook jobs for five minutes or until disconnection. If the result expired, check `studio_context` for an open draft first.
+
 For nearby titles, try `{"task":"Check pricing on phones","search":true}`. Use one generic task and omit `local` and `prepare`. Results include up to four choices. Each has a `goal` and an `effect` of `inspect` or `edit`. A result can be related without covering what the author asked for. If one goal fits the entire request, pass its exact wording as `task` in another call without `search`. Otherwise use `studio_find`.
 
 Treat a guide as a suggestion. Check the goal, look up operation contracts locally and replace each `$value` with a value the user supplied or an ID from a fresh read. On `unavailable` or a scope mismatch, continue with `studio_find`.
