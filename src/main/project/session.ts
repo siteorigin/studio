@@ -4508,7 +4508,7 @@ export class ProjectSession extends EventEmitter {
   private restoreNow(
     id: string,
     expectedRevision: number,
-    reviewed?: { files: string[]; replaced: string[]; others?: string[] },
+    reviewed?: RestoreReviewed,
     stopped?: () => boolean,
     forRun = false,
     branch?: string | null

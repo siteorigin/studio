@@ -1069,7 +1069,12 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
     [true, true, false, true]
   );
   assert.doesNotMatch(JSON.stringify(test), /privateNote|only for the workshop/);
+  const undoEndpoint = () => call('studio_act', { projectId, operation: 'undo', input: { revision: madeEndpoint.revision } });
+  assert.equal((await undoEndpoint()).isError, true);
+  assert.ok((await endpoints()).some((row) => row.route === route));
+  await answerChoosers(app, [{ dialog: 'message', button: 'Undo' }]);
   await act('undo', { revision: madeEndpoint.revision });
+  assert.match((await choosersShown(app)).at(-1).detail, /Remove src\/routes\/api\/estimate\/\+server\.js/);
   assert.deepEqual(await endpoints(), original);
   assert.deepEqual(await snapshot(), before);
   await developerMode(false);
@@ -1941,6 +1946,27 @@ try {
   }
 
   await workspaceRoundTrip(projectId, snapshot);
+  step('decline and then approve Undo of an author edit, with a saved version before Redo can be lost');
+  const savedName = (await snapshot()).site.name;
+  const personal = await win.evaluate(() =>
+    window.builder.project.apply({ operations: [{ type: 'site.update', name: 'Boat House Calendar' }] }, { label: 'Name the calendar' })
+  );
+  assert.equal(personal.ok, true, JSON.stringify(personal));
+  const back = () => call('studio_act', { projectId, operation: 'undo', input: { revision: personal.revision } });
+  const questionCount = (await choosersShown(app)).length;
+  assert.equal((await back()).isError, true);
+  assert.equal((await snapshot()).site.name, 'Boat House Calendar');
+  await answerChoosers(app, [{ dialog: 'message', button: 'Undo' }]);
+  const undone = await back();
+  assert.equal(undone.body.status, 'done', JSON.stringify(undone.body));
+  assert.equal((await snapshot()).site.name, savedName);
+  const historyQuestions = (await choosersShown(app)).slice(questionCount);
+  assert.deepEqual(
+    historyQuestions.map((q) => q.outcome),
+    ['unanswered', 'chosen']
+  );
+  for (const q of historyQuestions) assert.match(q.detail, /Name the calendar/);
+  assert.ok((await versions()).some((v) => v.name === 'Before the agent undid changes'));
   step('the app is closed and opened again under the agent');
   await app.close();
   const left = JSON.parse(readFileSync(file, 'utf8'));

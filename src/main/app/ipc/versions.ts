@@ -63,7 +63,7 @@ export function registerVersionRequests() {
   });
   const paths = (v: unknown): v is string[] => Array.isArray(v) && v.every((f) => typeof f === 'string');
   handle('project:restoreVersion', (id: unknown, revision: unknown, reviewed: unknown, key: unknown) => {
-    const r = reviewed as { files?: unknown; replaced?: unknown; others?: unknown; designOwner?: unknown; keepLocks?: unknown } | null;
+    const r = reviewed as { files?: unknown; replaced?: unknown; others?: unknown; designOwner?: unknown; agent?: unknown } | null;
     return typeof id === 'string' &&
       Number.isInteger(revision) &&
       r &&
@@ -80,7 +80,7 @@ export function registerVersionRequests() {
             replaced: r.replaced,
             ...(r.others ? { others: r.others } : {}),
             ...(r.designOwner !== undefined ? { designOwner: r.designOwner as string | null } : {}),
-            ...(r.keepLocks === true ? { keepLocks: true } : {})
+            ...(r.agent === 'editor' || r.agent === 'developer' ? { agent: r.agent } : {})
           },
           key
         )

@@ -40,6 +40,8 @@ export interface RequestContext<C extends IpcChannel = IpcChannel> {
   revision: () => number;
   /** Its History, oldest first. */
   history: () => ReturnType<ProjectSession['historyInfo']>['entries'];
+  /** Entry IDs saved by this connection in the current opening. */
+  ownSteps: ReadonlySet<string>;
   /** Its saved versions. */
   versions: () => SavedVersionInfo[];
   /** What each package change worked out would do, by its token. */
@@ -95,7 +97,7 @@ const assetOf = (state: ProjectState, id: string) => (Object.hasOwn(state.assets
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 /** Step History as the editor does from its list: to the entry `steps` away, never through what the author locked. */
-const step = (
+const step = async (
   c: RequestContext<'project:stepHistory'>,
   direction: 'undo' | 'redo',
   { steps, revision }: { steps: number; revision: number }
@@ -111,7 +113,37 @@ const step = (
       message: left ? `Only ${left} can be taken. Nothing was done.` : `There is nothing to ${direction}.`
     });
   }
-  return c.request('project:stepHistory', entry.id, direction, { revision, count: steps, keepLocks: true }, c.opening);
+  const expected = { revision, count: steps, agent: c.code ? ('developer' as const) : ('editor' as const) };
+  const range = direction === 'undo' ? all.slice(cursor - steps, cursor).reverse() : all.slice(cursor, cursor + steps);
+  const others = range.some((e) => !c.ownSteps.has(e.id));
+  // Check under the session's write queue before asking. A general
+  // confirmation cannot take the place of a decision about a form or consent.
+  const check =
+    others || c.code ? await c.request('project:stepHistory', entry.id, direction, { ...expected, agentReview: 'check' }, c.opening) : null;
+  if (check && !check.ok) return check;
+  const files = check?.results?.map((f) => String(f.review)) ?? [];
+  if (!others && !files.length) return c.request('project:stepHistory', entry.id, direction, expected, c.opening);
+  const action = direction === 'undo' ? 'Undo' : 'Redo';
+  const lines = [
+    ...(others ? ['This includes work made outside this connection.'] : []),
+    ...(files.length ? ['This changes files that can run on your computer or on the server.'] : []),
+    direction === 'undo'
+      ? 'A new edit replaces Redo. Studio will save the current site as a version first.' +
+        (files.length ? ' Restoring that version will not restore the server files.' : '')
+      : 'This puts those changes back on the site.',
+    '',
+    ...range.map((e, i) => `${i + 1}. ${e.label}`),
+    ...files
+  ];
+  const no = await confirmed(
+    c.answers,
+    `${action} ${steps === 1 ? 'a change' : steps + ' changes'} in History?`,
+    action,
+    lines.join('\n'),
+    JSON.stringify([c.opening, revision, range.map((e) => e.id)])
+  );
+  if (no) return no;
+  return c.request('project:stepHistory', entry.id, direction, { ...expected, agentReview: 'approved' }, c.opening);
 };
 
 /** Why an agent isn't shown a project file, or null: the user's private words, and code while Developer mode is off. */
@@ -300,7 +332,7 @@ export const REQUESTS: RequestEntry[] = [
   request({
     id: 'undo',
     title: 'Undo',
-    summary: 'Take back the latest History steps of the open project, the user’s own included: read list_history first.',
+    summary: 'Take back the latest History steps. Read list_history first. Steps made outside this connection need the author’s approval.',
     effect: 'act',
     area: 'version',
     channels: ['project:stepHistory'],
@@ -317,7 +349,7 @@ export const REQUESTS: RequestEntry[] = [
   request({
     id: 'redo',
     title: 'Redo',
-    summary: 'Put back the latest History steps that were undone.',
+    summary: 'Put back the latest undone steps. Steps made outside this connection need the author’s approval.',
     effect: 'act',
     area: 'version',
     channels: ['project:stepHistory'],
@@ -381,7 +413,8 @@ export const REQUESTS: RequestEntry[] = [
         reviewed: z.object({ files: z.array(z.string()), replaced: z.array(z.string()), others: z.array(z.string()).optional() }).strict()
       })
       .strict(),
-    run: (c, i) => c.request('project:restoreVersion', i.id, i.revision, { ...i.reviewed, keepLocks: true }, c.opening)
+    run: (c, i) =>
+      c.request('project:restoreVersion', i.id, i.revision, { ...i.reviewed, agent: c.code ? 'developer' : 'editor' }, c.opening)
   }),
   request({
     id: 'rename_version',

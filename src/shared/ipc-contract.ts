@@ -756,7 +756,7 @@ export const IPC = {
     'project.stepHistory',
     str,
     oneOf('undo', 'redo'),
-    shape({ revision: opt(int), count: opt(int), keepLocks: opt(bool) }),
+    shape({ revision: opt(int), count: opt(int), agent: opt(oneOf('editor', 'developer')), agentReview: opt(oneOf('check', 'approved')) }),
     str
   ),
   'project:reviewImport': ch('project.reviewImport', opt(strings), opt(oneOf('image', 'font', 'document', 'video', 'audio')), opt(bool)),

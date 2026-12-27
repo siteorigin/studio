@@ -344,8 +344,12 @@ export interface HistoryStepExpectation {
   revision?: number;
   /** How many changes the step takes. */
   count?: number;
-  /** RestoreReviewed.keepLocks. */
-  keepLocks?: boolean;
+  /** RestoreReviewed.agent. */
+  agent?: RestoreReviewed['agent'];
+  /** For work from outside this connection or a change to project files.
+   * Check without moving first, then
+   * recheck the approved range and back up the site before Undo. */
+  agentReview?: 'check' | 'approved';
 }
 
 /** What a saved version's review saw, which a restore of the whole version holds to. */
@@ -358,8 +362,8 @@ export interface RestoreReviewed {
    * none), as Restore was pressed (#5438): another taking the site since, even with the same documents, is `stale`.
    */
   designOwner?: string | null;
-  /** Asked for by a connected agent, not the author: refused when it would change what they locked (#2404). */
-  keepLocks?: boolean;
+  /** Connected agents respect locks and author-only decisions in both modes. */
+  agent?: 'editor' | 'developer';
 }
 
 export interface RestoreVersionItemResult {

@@ -141,6 +141,9 @@ export class Gateway {
   private readonly proposals = new Map<string, Proposal>();
   private readonly copyReviews = new CopyReviews();
   private readonly seen = new Map<number, ProjectState>();
+  // History's "ai" also includes the built-in assistant and other agents.
+  // Remember only receipts for changes this connection actually saved.
+  private readonly ownSteps = new Set<string>();
   private seenIn: string | null = null;
   /** Revisions and document IDs can recur in a different project or after restarting Studio. */
   private projectId: string | null = null;
@@ -335,12 +338,19 @@ export class Gateway {
     return turn;
   }
 
+  private ownStep(id?: string): void {
+    if (!id) return;
+    this.ownSteps.add(id);
+    if (this.ownSteps.size > 512) this.ownSteps.delete(this.ownSteps.values().next().value!);
+  }
+
   /** Keep the project as it is now, for an edit made from it later. Another project forgets the one before. */
   private remember(): void {
     const session = this.studio.session();
     const opening = this.studio.opening();
     if (opening !== this.seenIn) {
       this.seen.clear();
+      this.ownSteps.clear();
       this.proposals.clear();
       this.macros = newMacroMemory();
       this.packageReviews.clear();
@@ -661,6 +671,12 @@ export class Gateway {
       const answer = await e.run(
         {
           request: async (channel, ...sent) => {
+            if (
+              ctx.code &&
+              (e.code || channel === 'project:stepHistory' || channel === 'project:restoreVersion') &&
+              !(await studio.developerMode())
+            )
+              throw new Error('Developer mode was turned off. Review the project before trying again.');
             due();
             const result = await studio.request(channel, ...sent);
             // The editor can show the original at once. Agents need the revision with its responsive images.
@@ -674,6 +690,7 @@ export class Gateway {
           revision: () => this.open(ctx).session.revision,
           state: () => this.open(ctx).session.state,
           history: () => this.open(ctx).session.historyInfo().entries,
+          ownSteps: this.ownSteps,
           versions: () => this.open(ctx).session.versionsInfo().list,
           packageReviews: this.packageReviews,
           files: studio.files,
@@ -701,7 +718,9 @@ export class Gateway {
         }
         return { body: { status: 'refused', ...fields, message: said(answer) }, isError: true };
       }
-      return { body: this.fit(plain(answer)) };
+      const body = plain(answer);
+      if (e.id === 'import_component' && ctx.opening === studio.opening() && typeof body.entryId === 'string') this.ownStep(body.entryId);
+      return { body: this.fit(body) };
     } catch (err) {
       return refused(text(err));
     }
@@ -1115,6 +1134,7 @@ export class Gateway {
         isError: true
       };
     this.remember();
+    this.ownStep(r.entryId);
     if (r.unchanged)
       return { body: { status: 'unchanged', projectId, message: 'The project already is as this asks.', revision: r.revision } };
     return {
@@ -1174,6 +1194,7 @@ export class Gateway {
     }
     this.remember();
     const { outcome } = r;
+    this.ownStep(outcome.entryId);
     return {
       body: this.fit(
         {
