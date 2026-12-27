@@ -343,28 +343,50 @@ function documents(site: ProjectState, input: Exclude<Request, Rewrite>): Plan |
   return { items, nextOffset };
 }
 
-/** A merge can keep both an author's new heading and a description of the old one.
- * Check the same visitor text and language as the preview, including inherited and collection content. */
-export function changedCopySource(sources: readonly CopySource[], preview: ProjectState, merged: ProjectState) {
-  if (!sources.length || preview === merged) return null;
+/** An extension or merge can keep both a new heading and a description of the old one.
+ * Check each retained draft against the same published text and language as its preview. */
+export function reviewCopySources(
+  sources: readonly CopySource[],
+  preview: ProjectState,
+  next: ProjectState,
+  extension?: { previous: readonly CopySource[]; manual: boolean }
+) {
+  if (!sources.length || preview === next) return sources;
   const before = publishedState(preview);
-  const after = publishedState(merged);
-  for (const { id, task, verbatim } of sources) {
+  const after = publishedState(next);
+  const retained: CopySource[] = [];
+  const previous = extension && new Set(extension.previous);
+  for (const source of sources) {
+    // A fresh draft has no earlier review to invalidate.
+    if (previous && !previous.has(source)) {
+      retained.push(source);
+      continue;
+    }
+    const { id, task, verbatim } = source;
     const read = (site: ProjectState) => {
       const plan = documents(site, { task, verbatim, pages: [id], replaceExisting: true });
       if (typeof plan === 'string') return null;
       const item = plan.items[0];
       return item && !item.skip && 'language' in item.prompt
-        ? { text: item.source, language: item.prompt.language, title: item.prompt.quoteTitle }
+        ? { text: item.source, language: item.prompt.language, title: item.prompt.quoteTitle, draft: item.before }
         : null;
     };
     const expected = read(before);
     const actual = read(after);
+    // A normal edit can explicitly replace both an article and its excerpt.
+    // A correction by number still depends on its original sentence list.
+    if (extension?.manual && expected && actual && expected.draft !== actual.draft) continue;
     if (!expected || !actual || actual.text !== expected.text || actual.language !== expected.language || actual.title !== expected.title) {
+      if (extension) {
+        const field = task === 'excerpts' ? 'excerpt' : 'search description';
+        const next = actual ? 'Replace both together or start a fresh preview.' : 'Start a fresh preview without this draft.';
+        return `The proposed ${field} for ${id} relies on the previous source. The proposal is unchanged. ${next}`;
+      }
       return `The source for ${id} changed since the copy preview. Nothing was applied. Read the document again and draft from the current revision.`;
     }
+    retained.push(source);
   }
-  return null;
+  return retained;
 }
 
 /** Inspect and draft from the very same snapshot, skip rules and complete sentences. */

@@ -303,6 +303,16 @@ async function publication(projectId) {
   assert.equal(selected.review.requests, 0);
   assert.equal(selected.review.selected, true);
   assert.deepEqual(selected.review.drafts, [{ item: 1, entryId: article.entryId, text: 'Enter through the garden.', verbatim: true }]);
+  step('reject an extension that would keep directions to a different entrance');
+  const staleQuote = await call('studio_edit', {
+    proposal: selected.proposal,
+    proposalVersion: selected.proposalVersion,
+    changes: [{ operation: 'edit_entry_text', input: { ...article, action: 'replace', block: 2, text: 'Enter through the side gate.' } }]
+  });
+  assert.equal(staleQuote.body.status, 'refused');
+  assert.equal(staleQuote.body.changed, false);
+  assert.match(staleQuote.body.message, /source/);
+  assert.equal((await read(selected.proposal)).text, original.text);
   assert.equal((await read(selected.proposal)).excerpt, 'Enter through the garden.');
   assert.equal((await read()).excerpt, original.excerpt);
   assert.equal(

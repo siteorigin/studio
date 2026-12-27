@@ -48,7 +48,9 @@ export class CopyReviews {
 
   private track(p: Proposal, batch: Batch) {
     this.batches.set(p, batch);
-    p.copySources = [...batch.before.copySources, ...[...batch.changes.values()].flatMap((c) => c.document ?? [])];
+    const fresh = [...batch.changes.values()].flatMap((c) => c.document ?? []);
+    const kept = batch.before.copySources.filter((old) => !fresh.some((s) => s.id === old.id && s.task === old.task));
+    p.copySources = kept.concat(fresh);
   }
 
   remember(p: Proposal, prepared: Prepared) {

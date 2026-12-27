@@ -31,7 +31,7 @@ import { QUERIES, type Query } from './queries';
 import { renderEdit } from './responsive-report';
 import { selectedNow } from './targets';
 import { localStatus } from './local-assistant';
-import { changedCopySource, copyDrafts, prepareCopy } from './copy-drafts';
+import { copyDrafts, prepareCopy, reviewCopySources } from './copy-drafts';
 import { CopyReviews, reviseDrafts } from './copy-review';
 import { Answers, Declined, NeedsLive, type Question } from './signals';
 import type { Studio } from './studio';
@@ -883,6 +883,11 @@ export class Gateway {
 
     if (mode === 'preview') {
       if (signal.aborted) return refused('The call was canceled.', { changed: false });
+      if (base?.copySources.length) {
+        const sources = reviewCopySources(p.copySources, base.state, p.state, { previous: base.copySources, manual: !drafting });
+        if (typeof sources === 'string') return refused(sources, { changed: false });
+        p.copySources = sources;
+      }
       const impact = impactOf(session, p.base, p.state, p.operations, p.results);
       const beyond = impact.beyond(p.onlyPages);
       if (beyond) return refused(beyond, { changed: false });
@@ -988,8 +993,10 @@ export class Gateway {
     let report: Record<string, unknown> = {};
     const r = await p.session.landProposal(p.base, p.state, p.label, {
       review: (live, after) => {
-        const stale = live !== p.base && changedCopySource(p.copySources, p.state, after);
-        if (stale) return stale;
+        if (live !== p.base) {
+          const sources = reviewCopySources(p.copySources, p.state, after);
+          if (typeof sources === 'string') return sources;
+        }
         const impact = impactOf(p.session, live, after, p.operations, p.results);
         const beyond = impact.beyond(p.onlyPages);
         if (beyond) return beyond;

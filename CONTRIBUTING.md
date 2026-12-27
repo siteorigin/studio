@@ -171,7 +171,7 @@ For exact quotations without a model, use `draft_site_copy` with `task: "quotes"
 { "task": "quotes", "field": "excerpt", "picks": [{ "id": "en_open_day", "sentence": 2 }] }
 ```
 
-Studio refuses the entire selection if a document or sentence is unavailable. Check the exact words before saving. This preview numbers items in the order of `picks`. Use those new item numbers for corrections on its proposal. Studio checks the source again if the author has edited the site before you save.
+Studio refuses the entire selection if a document or sentence is unavailable. Check the exact words before saving. This preview numbers items in the order of `picks`. Use those new item numbers for corrections on its proposal. Studio checks the source again if you extend the proposal or the author edits the site before you save. An extension that invalidates a draft leaves the last reviewed version intact. Replace both the source and the dependent text together, or start again with the new source.
 
 To supply your own wording, repeat the inspection with `replacements` containing one `{ item, text }` per eligible item, or `{ item, sentence }` for verbatim choices. Both numbers start at one and refer only to this request, window and revision. Review the returned changes, then pass them to `studio_edit` in preview mode. If the revision changed, start again. For a prepared runbook put the answers under `prepare.values.replacements` and continue a longer batch with `prepare.values.offset`.
 

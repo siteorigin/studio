@@ -1832,3 +1832,155 @@ it('explains the wider reach of a numbered page description and checks the exact
   expected.pages[pageId].seo = { ...expected.pages[pageId].seo, description: item.sentences[0] };
   expect(r.session.state).toEqual(expected);
 });
+
+it.each([{ body: 'The walk now leaves from Park Lane.' }, { draft: true }, { title: 'Another event' }])(
+  'refuses a proposal extension that invalidates a chosen excerpt with %j and retains its original choices',
+  async (update) => {
+    const { r, inputs } = await connected();
+    const sentences = ['Meet us at the south gate.', 'We leave at sunrise.'];
+    const {
+      pages: [entryId]
+    } = await quotedPosts(r, [sentences]);
+    const { state } = r.session;
+    const selected = await r.call('studio_edit', {
+      changes: batch({ task: 'quotes', field: 'excerpt', picks: [{ id: entryId, sentence: 1 }] })
+    });
+    const { proposal, proposalVersion } = selected.body;
+    expect(proposalVersion).toBe(1);
+    const stale = await r.call('studio_edit', {
+      proposal,
+      proposalVersion,
+      changes: [{ operation: 'entry.update', input: { collectionId: 'reports', entryId, ...update } }]
+    });
+    expect(stale.body).toMatchObject({ status: 'refused', changed: false, message: expect.stringContaining(entryId) });
+    expect(stale.body.message).toMatch(/source/i);
+    const review = await r.call('studio_read', { operation: 'inspect_copy_choices', input: { items: [1] }, proposal });
+    expect(review.body).toMatchObject({ proposalVersion, choices: [{ id: entryId, sentences }] });
+    const corrected = await r.call('studio_edit', { proposal, proposalVersion, changes: correct({ item: 1, sentence: 2 }) });
+    expect(corrected.body).toMatchObject({ proposalVersion: 2, review: { corrected: [{ item: 1, text: sentences[1] }] } });
+    expect(r.session.state).toBe(state);
+    expect((await r.call('studio_finish', { proposal, proposalVersion: 2, action: 'apply' })).body.status).toBe('applied');
+    const expected = structuredClone(state);
+    expected.collections.reports.entries[entryId].excerpt = sentences[1];
+    expect(r.session.state).toEqual(expected);
+    expect(inputs).toEqual([]);
+  }
+);
+
+it('retains dependencies for the remaining drafts when one article and its excerpt are replaced together', async () => {
+  const { r } = await connected();
+  const { pages } = await quotedPosts(r, [['Meet at the boathouse.'], ['We leave at five.'], ['The ferry leaves at six.']]);
+  const { state } = r.session;
+  const { body } = await r.call('studio_edit', {
+    changes: batch({ task: 'quotes', field: 'excerpt', picks: pages.slice(0, 2).map((id) => ({ id, sentence: 1 })) })
+  });
+  const { proposal } = body;
+  const edit = (proposalVersion: number, i: number, input: object) =>
+    r.call('studio_edit', {
+      proposal,
+      proposalVersion,
+      changes: [{ operation: 'entry.update', input: { collectionId: 'reports', entryId: pages[i], ...input } }]
+    });
+  expect((await edit(1, 0, { body: 'Meet at the jetty.', excerpt: 'Jetty departure.' })).body.proposalVersion).toBe(2);
+  expect((await edit(2, 1, { body: 'We now leave at seven.' })).body).toMatchObject({
+    status: 'refused',
+    changed: false,
+    message: expect.stringContaining(pages[1])
+  });
+  expect((await edit(2, 2, { body: 'The ferry runs twice.' })).body.proposalVersion).toBe(3);
+  expect((await edit(3, 0, { body: 'Meet at the new jetty.' })).body.proposalVersion).toBe(4);
+  expect(r.session.state).toBe(state);
+  expect((await r.call('studio_finish', { proposal, proposalVersion: 4, action: 'apply' })).body.status).toBe('applied');
+  const entries = r.session.state.collections.reports.entries;
+  expect(entries[pages[0]].excerpt).toBe('Jetty departure.');
+  expect(entries[pages[1]]).toEqual({ ...state.collections.reports.entries[pages[1]], excerpt: 'We leave at five.' });
+  expect(entries[pages[2]].excerpt).toBeFalsy();
+  await r.call('studio_act', { operation: 'undo', input: { revision: r.session.revision } });
+  expect(r.session.state).toEqual(state);
+});
+
+it('rechecks a model description when a later draft would change its source excerpt', async () => {
+  const { r, attach, inputs } = await connected(async function* () {
+    yield done('{"text":"Meet at the pier for a walk."}');
+  });
+  attach();
+  const { pages } = await quotedPosts(r, [['Meet at the pier.', 'We walk to the old fort.']]);
+  const [entryId] = pages;
+  const updated = await r.call('studio_edit', {
+    changes: [{ operation: 'entry.update', input: { collectionId: 'reports', entryId, excerpt: 'Meet at the pier.' } }]
+  });
+  expect(updated.body.status).toBe('applied');
+  const { state } = r.session;
+  const { body } = await r.call('studio_edit', { changes: batch({ task: 'search_descriptions', pages }) });
+  expect(body.status).toBe('proposed');
+  const { proposal, proposalVersion } = body;
+  const stale = await r.call('studio_edit', {
+    proposal,
+    proposalVersion,
+    changes: batch({ task: 'quotes', field: 'excerpt', picks: [{ id: entryId, sentence: 1 }], replaceExisting: true })
+  });
+  expect(stale.body).toMatchObject({ status: 'refused', changed: false, message: expect.stringContaining(entryId) });
+  expect(r.session.state).toBe(state);
+  expect(inputs).toHaveLength(1);
+  expect((await r.call('studio_finish', { proposal, proposalVersion, action: 'discard' })).body.status).toBe('discarded');
+});
+
+it('guards a corrected page quote against changes to the words on the page', async () => {
+  const { r, target } = await connected();
+  const pageId = target.owner.id;
+  const input = { task: 'quotes', field: 'description', replaceExisting: true, picks: [{ id: pageId, sentence: 1 }] };
+  const { body } = await r.call('studio_edit', { changes: batch(input) });
+  const { proposal, proposalVersion } = body;
+  expect(body.status).toBe('proposed');
+  const edit = await r.call('studio_edit', {
+    proposal,
+    proposalVersion,
+    changes: correct({ item: 1, sentence: 1 })
+  });
+  expect(edit.body.proposalVersion).toBe(2);
+  const changed = await r.call('studio_edit', {
+    proposal,
+    proposalVersion: 2,
+    changes: [{ operation: 'set_text', input: { target, field: 'heading', text: 'A different venue for the exhibition' } }]
+  });
+  expect(changed.body).toMatchObject({ status: 'refused', changed: false, message: expect.stringContaining(pageId) });
+  expect((await r.call('studio_finish', { proposal, proposalVersion: 2, action: 'discard' })).body.status).toBe('discarded');
+});
+
+it('keeps the latest source when a new kind of draft replaces a description in the same proposal', async () => {
+  const { r, attach } = await connected(async function* () {
+    yield done('{"text":"We walk to the harbour."}');
+  });
+  attach();
+  const route = 'Walk across the hill to reach the seafront.';
+  const { pages } = await quotedPosts(r, [[route]]);
+  const [entryId] = pages;
+  const address = { collectionId: 'reports', entryId };
+  const swap = (excerpt: string) => [{ operation: 'entry.update', input: { ...address, excerpt } }];
+  expect((await r.call('studio_edit', { changes: swap('We meet near the harbour.') })).body.status).toBe('applied');
+  const { state } = r.session;
+  const first = await r.call('studio_edit', { changes: batch({ task: 'search_descriptions', pages }) });
+  const { proposal, proposalVersion } = first.body;
+  expect(first.body.status).toBe('proposed');
+  const replacement = await r.call('studio_edit', {
+    proposal,
+    proposalVersion,
+    changes: batch({ task: 'quotes', field: 'description', picks: [{ id: entryId, sentence: 1 }], replaceExisting: true })
+  });
+  expect(replacement.body).toMatchObject({ proposalVersion: 2, review: { drafts: [{ text: route }] } });
+  const updated = 'The walk follows the coast.';
+  const changed = await r.call('studio_edit', { proposal, proposalVersion: 2, changes: swap(updated) });
+  expect(changed.body).toMatchObject({ status: 'proposed', proposalVersion: 3 });
+  const stale = await r.call('studio_edit', {
+    proposal,
+    proposalVersion: 3,
+    changes: [{ operation: 'entry.update', input: { ...address, body: 'This route is closed.' } }]
+  });
+  expect(stale.body).toMatchObject({ status: 'refused', changed: false });
+  expect((await r.call('studio_finish', { proposal, proposalVersion: 3, action: 'apply' })).body.status).toBe('applied');
+  const expected = structuredClone(state);
+  const entry = expected.collections.reports.entries[entryId];
+  entry.seo = { ...entry.seo, description: route };
+  entry.excerpt = updated;
+  expect(r.session.state).toEqual(expected);
+});
