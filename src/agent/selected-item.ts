@@ -7,7 +7,7 @@ import { stemHelpWord } from '@shared/help-docs/tokenize';
 import { placementItems } from '@shared/item-styles';
 import type { ListItem, ListProp, ProjectState } from '@shared/types';
 import { draftText } from './device-recovery';
-import { itemWords, mentionedItems } from './local-items';
+import { itemWords, listInReadingOrder, mentionedItems } from './local-items';
 import { fieldQuotes } from './quoted-text';
 import type { SelectionTarget } from './selection';
 
@@ -74,7 +74,7 @@ export function selectedItemReply(
   if (list?.type !== 'list' || list.feed || !Object.hasOwn(list.fields, path.field)) return;
 
   const { field: selected } = path;
-  const rows = placementItems(def, node, path.prop);
+  const rows = listInReadingOrder(def, node, path.prop, placementItems(def, node, path.prop));
   const index = rows.findIndex((r) => r.id === itemId);
   if (index < 0) return;
   const quotes = fieldQuotes(request);
@@ -138,6 +138,9 @@ export function selectedItemReply(
   const multiple = /^(?:all |both |every |each )(?:(?:the|two|three|four|five|\d+) )?([a-z]+)$/.exec(subject)?.[1];
   if (multiple && nouns.some((key) => multiple === key || multiple === key + 's' || multiple === key + 'es'))
     return { summary: 'Only one field of one item is selected. Select the whole section to change several items. Nothing changed.' };
+  // A person's first and last name are parts of their own name.
+  // “First item name” and “last item name” still locate another row.
+  if (selected === 'name' && /^(?:first|last) name$/.test(subject) && /^(?:person|member|team member)$/i.test(list.itemLabel)) return;
   const ordinal = /\b(first|second|third|fourth|fifth|last) (?:\w+ )?(\w+)$/.exec(subject);
   if (ordinal && nouns.includes(ordinal[2])) {
     const wanted = ordinal[1] === 'last' ? rows.length - 1 : ['first', 'second', 'third', 'fourth', 'fifth'].indexOf(ordinal[1]);

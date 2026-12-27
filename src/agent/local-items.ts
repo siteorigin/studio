@@ -4,7 +4,9 @@
 import { contentModeOn } from '@pipeline/content-mode';
 import { maskCode } from '@shared/chat-mentions';
 import { placementItems } from '@shared/item-styles';
-import type { ListItem, ListProp, ProjectState } from '@shared/types';
+import { isMenuSection, menuSection } from '@generator/menu-section';
+import { isScheduleSection, scheduleSection } from '@generator/schedule-section';
+import type { ComponentDefinition, InstanceNode, ListItem, ListProp, ProjectState } from '@shared/types';
 import { fieldQuotes } from './quoted-text';
 import type { SectionRead } from './section-edit';
 
@@ -14,6 +16,16 @@ export const itemWords = (s: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ')
     .trim();
+
+/** Resolve ordinals using the same groups and omissions as the published
+ * section. Keep the row ID even when two items show the same words. */
+export function listInReadingOrder(def: ComponentDefinition, node: InstanceNode, prop: string, rows: ListItem[]) {
+  if (prop !== 'items') return rows;
+  const props = { ...node.props, items: rows };
+  if (isMenuSection(def)) return menuSection(def, props, node).groups.flatMap((g) => g.items.map((it) => rows[it.sourceIndex]));
+  if (isScheduleSection(def)) return scheduleSection(def, props, node).days.flatMap((d) => d.items.map((it) => rows[it.sourceIndex]));
+  return rows;
+}
 
 interface Entry {
   item: number;

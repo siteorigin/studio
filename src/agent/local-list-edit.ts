@@ -7,7 +7,10 @@ import type { EditOperation } from '@shared/ops';
 import type { ListProp, ProjectState } from '@shared/types';
 import type { Authority } from './scope';
 import { fieldQuotes, withoutQuotedText } from './quoted-text';
-import { itemWords } from './local-items';
+import { codePartsHidden } from '@generator/checks';
+import { isMenuSection } from '@generator/menu-section';
+import { isScheduleSection } from '@generator/schedule-section';
+import { itemWords, listInReadingOrder } from './local-items';
 
 /** An open-ended request still benefits from the list editor in the first
  * reply. Use the list's own vocabulary, including on a custom component. */
@@ -65,7 +68,7 @@ function instruction(request: string) {
   const topic = /^about (\p{L}[\p{L}\p{M}-]*(?: \p{L}[\p{L}\p{M}-]*){0,3})$/iu.exec(next[3])?.[1];
   if (!topic && !explicit) return;
   const title = topic ? topic.replace(/^\p{Ll}/u, (c) => c.toUpperCase()) : quotes[1].value;
-  return { ...rename, insert: { position, title, description: quotes[2]?.value, suggest: !!topic } };
+  return { ...rename, insert: { position, title, description: quotes[2]?.value, suggest: !!topic, append: /^append /i.test(add) } };
 }
 
 // Don't fill a plan's price, a person's details or a form control from
@@ -111,9 +114,12 @@ export function listTitleEdit(state: ProjectState, authority: Authority, request
     new Set(rows.map((r) => r.id)).size !== rows.length
   )
     return;
-  const index = ordinal === 'last' ? rows.length - 1 : ordinals.indexOf(ordinal);
-  const row = rows[index];
+  const visible = listInReadingOrder(def, node, prop, rows);
+  const index = ordinal === 'last' ? visible.length - 1 : ordinals.indexOf(ordinal);
+  const row = visible[index];
   if (!row) return { notice: 'There is no ' + ordinal + ' ' + noun + ' here.' };
+  if ((isMenuSection(def) || isScheduleSection(def)) && codePartsHidden(def, node, ['item', field], row.id))
+    return { notice: 'That item’s title is hidden. Show it before renaming it.' };
   const previous = row[field];
   if (!plain(previous)) return;
   const operations: EditOperation[] = [];
@@ -128,15 +134,18 @@ export function listTitleEdit(state: ProjectState, authority: Authority, request
   }
   if (insert) {
     if (!plain(insert.title) || field === 'description') return;
-    if (insert.position && insert.position !== 'new' && ordinals.indexOf(insert.position) !== rows.length)
+    const at = insert.position && insert.position !== 'new' ? ordinals.indexOf(insert.position) : rows.length;
+    if (at > rows.length || (insert.append && at !== rows.length))
       return { notice: 'The next position in this list is ' + (rows.length + 1) + '.' };
+    if (visible.length !== rows.length || isMenuSection(def))
+      return { notice: 'This list groups or hides some items. Select where the new item belongs first.' };
     if (list.max !== undefined && rows.length >= list.max) return { notice: 'This list is full.' };
     const item = newItem(list, field, insert.title, insert.description);
     if (!item) return;
-    operations.push({ type: 'instance.listInsert', ...base, index: rows.length, item });
+    operations.push({ type: 'instance.listInsert', ...base, index: at, item });
     details.push(
       'Item ' +
-        (rows.length + 1) +
+        (at + 1) +
         ' is “' +
         insert.title +
         '”' +

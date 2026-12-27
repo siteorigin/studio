@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
 import type { InstanceNode, ListItem, ProjectState } from '@shared/types';
+import { applyOperations } from '@pipeline/apply';
+import { selectedItemReply } from '@agent/selected-item';
 import { listTitleEdit, wantsSelectedList } from '@agent/local-list-edit';
 import { deviceProject, deviceRun } from './helpers/device-run';
 
@@ -199,5 +201,101 @@ describe('matching one complete instruction to a current list', () => {
       if (issue === 'wrong default') list.fields.price = { type: 'string', label: 'Price', default: '$3' };
       expect(listTitleEdit(copy, authority, request + ' and add a new card called “Wheels”.'), issue).toBeUndefined();
     }
+  });
+});
+
+describe('matching the positions the author sees', () => {
+  const base = createStarterState('blank', 'The Ferry', false);
+  const owner = { kind: 'page' as const, id: base.site.homePageId };
+  const inserted = (componentId: string, props: Record<string, unknown>) => {
+    const nodeId = 'n_list';
+    const { state } = applyOperations(base, [{ type: 'node.insert', owner, componentId, props, newNodeId: nodeId, parentId: null }]);
+    const node = state.pages[owner.id].nodes[nodeId] as InstanceNode;
+    const authority = { kind: 'selection' as const, owner, nodeId, label: 'Selection' };
+    return { state, node, authority, nodeId };
+  };
+  const food = () =>
+    inserted('pricing.menu', {
+      items: [
+        { name: 'Soup', category: 'Starters', price: '£9' },
+        { name: 'Pie', category: 'Mains', price: '£18' },
+        { name: 'Olives', category: 'starters', price: '£6' },
+        { name: 'Bread', category: '', price: '£4' }
+      ]
+    });
+  it.each([
+    ['first', 3],
+    ['second', 0],
+    ['third', 2],
+    ['last', 1]
+  ] as const)('renames only the %s menu item in reading order', async (ordinal, idx) => {
+    const { state, node, nodeId } = food();
+    const session = await deviceProject(state);
+    const original = structuredClone(session.state);
+    const rows = node.props.items as ListItem[];
+    const run = await deviceRun(
+      session,
+      'Rename the ' + ordinal + ' item to “Beef stew”.',
+      { selection: { owner, nodeId, instancePath: [] }, selectionLabel: 'Menu' },
+      wrong
+    );
+    expect(run.inputs).toHaveLength(0);
+    expect(run.result).toMatchObject({ status: 'completed', canUndo: true });
+    const saved = session.state.pages[owner.id].nodes[nodeId] as InstanceNode;
+    expect(saved.props.items).toEqual(rows.map((r, i) => (i === idx ? { ...r, name: 'Beef stew' } : r)));
+    expect((await run.undo()).ok).toBe(true);
+    expect(session.state).toEqual(original);
+  });
+  it('applies the same order when checking a price clicked in a group', () => {
+    const { state, node, nodeId } = food();
+    const itemId = (node.props.items as ListItem[])[0].id;
+    const target = { owner, nodeId, itemId, texts: { sourceHash: 'test', paths: ['items.price'], pickedItem: itemId } };
+    expect(selectedItemReply(state, target, 'Set the second price to “£10”.')).toBeUndefined();
+    expect(selectedItemReply(state, target, 'Set the first price to “£10”.')?.summary).toContain('different item');
+  });
+  it('finds a session by position only when its title is visible', () => {
+    const { state, node, authority } = inserted('content.schedule', {
+      items: [
+        { time: '09:00', title: 'Breakfast' },
+        { time: '10:00', title: 'Workshop' }
+      ]
+    });
+    const rows = node.props.items as ListItem[];
+    expect(listTitleEdit(state, authority, 'Rename the second item to “Planning”.')?.operations).toMatchObject([
+      { itemId: rows[1].id, value: { title: 'Planning' } }
+    ]);
+    const hidden = applyOperations(state, [
+      { type: 'node.setStyle', owner, nodeId: node.id, partId: 'title', scope: 'base', property: 'hidden', value: true }
+    ]).state;
+    expect(listTitleEdit(hidden, authority, 'Rename the second item to “Planning”.')?.notice).toContain('hidden');
+  });
+  it.each(['first', 'last'])('leaves a selected team member’s %s name for the assistant', (part) => {
+    const { state, node, nodeId } = inserted('team.grid', { people: [{ name: 'Adèle Page' }, { name: 'Jo Lucas' }, { name: 'Kim Park' }] });
+    const itemId = (node.props.people as ListItem[])[1].id;
+    const target = { owner, nodeId, itemId, texts: { sourceHash: 'test', paths: ['people.name'], pickedItem: itemId } };
+    expect(selectedItemReply(state, target, 'Change the ' + part + ' name to “Pieters”.')).toBeUndefined();
+    expect(selectedItemReply(state, target, 'Change the ' + part + ' item name to “Pieters”.')?.summary).toContain('different item');
+  });
+  it.each([
+    ['first', 0],
+    ['second', 1],
+    ['third', 2]
+  ] as const)('can insert a %s card and still rename the original first one', async (ordinal, position) => {
+    const session = await deviceProject(start());
+    const before = structuredClone(session.state);
+    const { rows, context } = cards(before);
+    const run = await deviceRun(
+      session,
+      'Rename the first card to “Repairs” and add a ' + ordinal + ' card called “Paint”.',
+      context,
+      wrong
+    );
+    expect(run.inputs).toHaveLength(0);
+    expect(run.result).toMatchObject({ status: 'completed', canUndo: true });
+    const after = cards(session.state).rows;
+    expect(after[position]).toMatchObject({ title: 'Paint' });
+    expect(after.filter((_, i) => i !== position)).toEqual([{ ...rows[0], title: 'Repairs' }, ...rows.slice(1)]);
+    expect((await run.undo()).ok).toBe(true);
+    expect(session.state).toEqual(before);
   });
 });
