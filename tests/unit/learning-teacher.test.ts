@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { staticInspector } from '../../scripts/eval/component-diagnostics';
+import type { LocalStudent } from '@shared/ai-students';
 import type { Recipient } from '@shared/turn-model';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -132,6 +134,8 @@ async function runOn(
     context?: Partial<ChatContext>;
     describer?: boolean;
     before?: (session: ProjectSession) => void;
+    device?: LocalStudent;
+    measure?: boolean;
   } = {}
 ) {
   const session = await ProjectSession.create(scratch('so-teacher-project'), structuredClone(state));
@@ -143,11 +147,17 @@ async function runOn(
     adapter: async () =>
       provider === 'teacher'
         ? { adapter, ...TEACHER_RECIPIENT, teacher: TEACHER_ID }
-        : { adapter, model: provider === 'siteorigin' ? SITEORIGIN_AI_MODEL.id : 'fake-model', provider },
+        : {
+            adapter,
+            model: provider === 'siteorigin' ? SITEORIGIN_AI_MODEL.id : opts.device ? studentModel(opts.device) : 'fake-model',
+            provider,
+            ...(opts.device ? { onDevice: opts.device } : {})
+          },
     ...(provider === 'teacher' ? { teacher: () => TEACHER_RECIPIENT } : {}),
     emit: () => undefined,
     compileAll: async () => [],
     inspectLayout: async () => ({ issues: [] }),
+    ...(opts.measure ? { inspectComponent: staticInspector(() => session.state) } : {}),
     onBusyChange: (b) => (busy = b),
     learning: () => opts.learning ?? null,
     ...(opts.describer
@@ -204,6 +214,71 @@ const MINIMAL_START = "You are SiteOrigin Studio's assistant. <editor_context> s
 
 describe('teacher mode on an open model (#4919)', () => {
   const localTargets = ['local-0.8b', 'local-2b', 'local-4b'] as const;
+
+  it.each(localTargets)(
+    'records the %s phone inspection, measured repair and recheck with the same tools as the student',
+    async (target) => {
+      const made = applyOperations(createStarterState('blank', 'Door times', false), [
+        {
+          type: 'component.upsert',
+          name: 'Door times',
+          properties: {},
+          nodes: [
+            { kind: 'element', id: 'panel', tag: 'aside', children: ['time'], styles: { base: { width: '760px', background: '#ffffff' } } },
+            {
+              kind: 'text',
+              id: 'time',
+              tag: 'p',
+              text: 'Gates open at six',
+              styles: { base: { color: '#191919' }, phone: { color: '#eeeeee' } }
+            }
+          ]
+        }
+      ]);
+      const definitionId = made.results[0].definitionId as string;
+      const context = { component: { id: definitionId, name: 'Door times' } };
+      const request = 'Fix both phone issues, then check the design again.';
+      const script = (): Turn[] => [
+        () => call('read', 'inspect_component', { definitionId }),
+        () =>
+          call('write', 'style_definition_element', {
+            scope: 'phone',
+            styles: [
+              { nodeId: 'panel', property: 'width', value: 'fill' },
+              { nodeId: 'time', property: 'color', value: null }
+            ]
+          }),
+        () => call('check', 'inspect_component', { definitionId }),
+        () => finish('Rechecked the design on phones and desktop.')
+      ];
+      const dir = scratch('teach-phones');
+      const student = await runOn(made.state, 'local', teacherCapabilities(target), script(), request, {
+        context,
+        measure: true,
+        device: target
+      });
+      const taught = await runOn(made.state, 'teacher', FRONTIER, script(), request, {
+        context,
+        measure: true,
+        learning: recorder(dir, target)
+      });
+      expect(student.outcome?.status).toBe('completed');
+      expect(names(student.requests[0])).toContain('inspect_component');
+      expect(names(student.requests[0])).not.toContain('style_definition_element');
+      expect(names(student.requests[1])).toContain('style_definition_element');
+      expect(names(student.requests[2])).not.toContain('style_definition_element');
+      for (const [i, req] of student.requests.entries()) {
+        expect(names(taught.requests[i])).toEqual(names(req));
+        expect(asStudent(taught.requests[i].tools).map((t) => t.parameters)).toEqual(asStudent(req.tools).map((t) => t.parameters));
+      }
+      expect(taught.outcome?.status).toBe('completed');
+      const recording = { file: 'phones.jsonl', jsonl: readFileSync(join(dir, readdirSync(dir)[0]), 'utf8') };
+      const { examples, report } = exportTeacher([recording], target);
+      expect(report.totals).toMatchObject({ rejected: 0, exported: taught.requests.length });
+      expect(JSON.stringify(examples[1].messages)).toContain('possibleChanges');
+      for (const [i, req] of student.requests.entries()) expect(examples[i].meta.toolsDigest).toBe(toolsDigest(req.tools));
+    }
+  );
 
   it.each(['local-2b', 'siteorigin'] as const)('every %s menu choice opens something in the current view on its own', async (target) => {
     const base = createStarterState('business', 'Studio', false);

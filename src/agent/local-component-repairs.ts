@@ -1,5 +1,6 @@
 /** Evidence for one Studio One component check. Keep it in the run, independently of
  * the model's text, tool arguments, and any trimming of the conversation. */
+import { isLocalStudent } from '@shared/ai-students';
 import { turnSteers } from '@shared/api';
 import { hasDarkPalette } from '@shared/color-scheme';
 import type { EditOperation } from '@shared/ops';
@@ -20,10 +21,9 @@ export interface PhoneReview {
 
 export function startPhoneReview(a: RunAttempt): PhoneReview | undefined {
   if (
-    !a.ad?.onDevice ||
+    !(a.teacher ? isLocalStudent(a.teacher) : a.ad?.onDevice) ||
     !a.minimal ||
     !a.runHost.inspectComponent ||
-    a.teacher ||
     a.delegation ||
     a.rebuild ||
     a.ask ||

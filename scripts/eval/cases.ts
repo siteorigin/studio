@@ -3,6 +3,7 @@
  * only at the resulting project, so any model may get there its own way; the scripts exist for the free fake run.
  */
 import type { ComponentDefinition, EntryDoc, InstanceNode, LinkValue, ListItem, PageDoc, ProjectState, PropSchema } from '@shared/types';
+import { isLocalStudent } from '@shared/ai-students';
 import type { EditOperation } from '@shared/ops';
 import type { CanonicalModelRequest, ModelEvent } from '@agent/types';
 import { offeredGroups, type ToolGroup } from '@agent/tool-groups';
@@ -2174,6 +2175,20 @@ export const EVAL_CASES: EvalCase[] = [
           // The fix follows what the inspection found: without the findings nothing is changed, and the case fails.
           if (!found(r, 'element-overflow', 'panel') || !found(r, 'low-contrast', 'line'))
             return finish('The inspection found nothing to fix.')(req);
+          if (isLocalStudent(profile)) {
+            // This menu offers one measured batch, never two independent
+            // writes. Its presence and the original findings are both required.
+            const edit = {
+              scope: 'phone',
+              styles: [
+                { nodeId: 'panel', property: 'width', value: 'fill' },
+                { nodeId: 'line', property: 'color', value: null }
+              ]
+            };
+            if (!req.tools.some((t) => t.name === 'style_definition_element') || !same(lastResult(req)?.possibleChanges, [edit]))
+              return finish('The phone change could not be verified.')(req);
+            return [call('style_definition_element', edit)];
+          }
           if (compact(profile))
             return [call('style_definition_element', { nodeId: 'panel', scope: 'phone', styles: [{ property: 'width', value: 'fill' }] })];
           const owner = { kind: 'component', id: id() };
@@ -2187,7 +2202,7 @@ export const EVAL_CASES: EvalCase[] = [
             })
           ];
         },
-        ...(compact(profile)
+        ...(compact(profile) && !isLocalStudent(profile)
           ? [() => [call('style_definition_element', { nodeId: 'line', scope: 'phone', styles: [{ property: 'color', value: null }] })]]
           : []),
         () => [call('inspect_component', { definitionId: id() })],

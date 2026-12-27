@@ -72,6 +72,23 @@ describe('agent benchmark', () => {
     expect(trace.reviews?.map((r) => r.answer)).toEqual(choices);
   });
 
+  it('replays a phone repair as the single batch the editor actually measured', async () => {
+    const { options } = scriptedRun('local-2b');
+    const { result, trace } = await runCase(byId('repair-component-on-phones'), options);
+    expect(result).toMatchObject({ pass: true, scopeViolations: 0, invalidOps: 0, validateClean: true, compileClean: true });
+    const calls = trace.turns.flatMap((t) => t.toolCalls);
+    expect(calls.map((c) => c.name)).toEqual(['inspect_component', 'style_definition_element', 'inspect_component']);
+    expect(JSON.parse(calls[1].arguments)).toEqual({
+      scope: 'phone',
+      styles: [
+        { nodeId: 'panel', property: 'width', value: 'fill' },
+        { nodeId: 'line', property: 'color', value: null }
+      ]
+    });
+    expect(JSON.parse(calls[0].result!).possibleChanges).toEqual([JSON.parse(calls[1].arguments)]);
+    expect(JSON.parse(calls[2].result!)).not.toHaveProperty('findings');
+  });
+
   it('leaves a mismatched or unplanned local review unconfirmed', async () => {
     const { options } = scriptedRun('local-2b');
     const c = byId('paste-copy-onto-intro-page');
