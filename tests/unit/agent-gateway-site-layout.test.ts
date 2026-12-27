@@ -331,3 +331,73 @@ it('restarts when a scheduled entry joins the published site without a project e
     readMomentsFrom(null);
   }
 });
+it('can include full measurements from the same render, including exact proposal changes and all their widths', async () => {
+  const r = await rig();
+  const base = r.session.state;
+  const id = base.site.homePageId;
+  const proposal = await preview(r);
+  const first = base.site.pageOrder.indexOf(id);
+  const calls = vi.fn();
+  r.studio.inspectPage = async ({ width, pageId }, _s, target) => {
+    calls(width, pageId);
+    if (pageId !== id) return clean;
+    const prior = target.state() === base;
+    const issue = {
+      kind: 'text-overflow',
+      ref: { ...ref, owner: { kind: 'page', id } },
+      message: 'Label extends by ' + (width === 834 && !prior ? 43 : 22) + ' pixels'
+    };
+    return { ...clean, issues: [issue] };
+  };
+  for (const compare of [undefined, 'saved']) {
+    calls.mockClear();
+    const { body } = await read(r, { details: true, compare }, proposal);
+    expect(calls).toHaveBeenCalledTimes(compare ? 18 : 9);
+    expect(body.examples).toBeUndefined();
+    expect(body.batchComplete).toBe(true);
+    const page = (body.pages as { details?: object[] }[])[first];
+    const single = await r.call('studio_read', { operation: 'check_responsive', proposal, input: { pageId: id, compare } });
+    expect(page.details).toHaveLength(1);
+    expect(page.details).toEqual(compare ? single.body.changes : single.body.findings);
+    expect(page).not.toHaveProperty('nextOffset');
+  }
+});
+
+it('fits whole rows in a bounded reply, and nextOffset recovers the rest for each affected page', async () => {
+  const r = await rig();
+  const long = Array.from({ length: 19 }, (_, i) => ({
+    kind: 'text-overflow',
+    ref: { ...ref, nodeId: 'ref' + i },
+    message: 'Long heading ' + i + ' ' + 'a'.repeat(240)
+  }));
+  r.studio.inspectPage = async ({ width }) => (width === 390 ? { checks, issues: long } : clean);
+  const { body } = await read(r, { details: true, limit: 2 });
+  expect(body.leftOut).toBeUndefined();
+  expect(body.next).toMatchObject({ details: true, limit: 2 });
+  expect((await read(r, { ...(body.next as object), details: false })).isError).toBe(true);
+  expect((await read(r, body.next)).body).toMatchObject({ remaining: 0, batchComplete: true });
+  for (const p of body.pages as { pageId: string; details: object[]; more: number; nextOffset: number }[]) {
+    expect(p.details.length).toBeGreaterThan(0);
+    expect(p.details.length).toBeLessThan(19);
+    expect(p.nextOffset).toBe(p.details.length);
+    expect(p.more).toBe(19 - p.details.length);
+    const rows = [...p.details];
+    let offset: number | undefined = p.nextOffset;
+    while (offset !== undefined) {
+      const { body } = await r.call('studio_read', { operation: 'check_responsive', input: { pageId: p.pageId, offset } });
+      expect(body.offset).toBe(rows.length);
+      rows.push(...(body.findings as object[]));
+      offset = body.nextOffset as number | undefined;
+    }
+    expect(rows).toMatchObject(long);
+  }
+});
+
+it('does not skip a large first finding to show a later one', async () => {
+  const r = await rig();
+  r.studio.inspectPage = async ({ width }) =>
+    width === 390 ? { ...phone, issues: [{ kind: 'text-overflow', message: 'x'.repeat(25_000) }, warning] } : clean;
+  const { body } = await read(r, { details: true });
+  expect(body.leftOut).toBeUndefined();
+  expect(body.pages).toMatchObject(Array(3).fill({ findings: 2, more: 2, nextOffset: 0 }));
+});

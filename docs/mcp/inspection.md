@@ -16,16 +16,17 @@ Use `review_site_layout` to check every published page, archive and entry on pho
 
 Read up to six pages per call. Use `limit` in the first call for smaller batches. For a runbook, omit `prepare.page`. For just one page, use `check_responsive` instead. While `remaining` is positive, send the whole `next` object as `input` with the same operation and proposal. Start over if the version or publication changes. Choose `scheme` for a specific palette on a site with two.
 
-For an open proposal, replace `PROPOSAL_ID` with its ID. Compare with the version the proposal started from.
+For an open proposal, replace `PROPOSAL_ID` with its ID. Compare with the version the proposal started from. With `details: true`, Studio includes the measured changes on each page in the same call.
 
 **Arguments for `studio_read`**
 
 ```json
-{ "operation": "review_site_layout", "proposal": "PROPOSAL_ID", "input": { "compare": "saved" } }
+{ "operation": "review_site_layout", "proposal": "PROPOSAL_ID", "input": { "compare": "saved", "details": true } }
 ```
 
 - Check `batchComplete` and `review` in **every** reply. Read `error` and `gaps` for missing evidence. A complete measurement can still have findings.
-- The numbers in each example’s `pages` start at one in this batch. An identical warning on a shared element can point to several pages. `at` identifies the sample width. Use `studio_look` with the page ID and `target` to see it. A `match` such as `container` names a surrounding element.
+- With `details: true`, read `details` on each page with findings. If the page has `nextOffset` (even zero), call `check_responsive` with that `pageId` and `offset`, keeping the same scheme, proposal and comparison. For a page that entered publication, omit `compare`. Finish following the batch’s `next` separately.
+- Without `details`, the numbers in each example’s `pages` start at one in this batch. An identical warning on a shared element can point to several pages. `at` identifies the sample width. Use `studio_look` with the page ID and `target` to see it. A `match` such as `container` names a surrounding element.
 - For more than the examples, call `check_responsive` with the same `pageId`, `scheme` and proposal. Use the same `compare` to see changes. Omit it to see all current findings, including those counted in `unchanged`. `more` counts findings or changes left out of the examples for that page.
 - `was` identifies the previous address. `publication` marks a document that entered or left the published set. A different page at an old address is a new document. Check `removed` and `fewerChecks` by eye. A control may be hidden or gone.
 - Check [keyboard navigation](#visitor-routes-and-keyboard-navigation) and review content separately. The tour checks clipping, overlap, overflow, image loading, text contrast and phone tap targets.

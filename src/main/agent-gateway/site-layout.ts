@@ -120,6 +120,25 @@ function examples(results: Result[], room: number) {
   return [...shown.values()];
 }
 
+// Keep a contiguous prefix for each page. When a page runs out of room,
+// check_responsive can supply the next row at exactly the returned offset.
+function fullFindings(results: Result[], room: number) {
+  const rows = results.map(() => [] as Finding[]);
+  const depth = Math.max(...results.map((r) => r.rows.length), 0);
+  for (let i = 0; i < depth; i++)
+    for (const [n, r] of results.entries()) {
+      if (!r.rows[i] || rows[n].length !== i) continue;
+      const size = JSON.stringify(r.rows[i]).length + 1;
+      if (size > room) continue;
+      room -= size;
+      rows[n].push(r.rows[i]);
+    }
+  return results.map(({ page, total }, n) => {
+    const count = rows[n].length;
+    return { ...page, ...(count ? { details: rows[n] } : {}), ...(count < total ? { more: total - count, nextOffset: count } : {}) };
+  });
+}
+
 async function visit(
   { route, publication, was }: Visit,
   state: ProjectState,
@@ -163,7 +182,7 @@ async function visit(
 
 async function read(
   state: ProjectState,
-  { scheme: requested, compare, limit, cursor }: z.infer<typeof SITE_LAYOUT_ARGS>,
+  { scheme: requested, compare, limit, cursor, details }: z.infer<typeof SITE_LAYOUT_ARGS>,
   ctx: QueryContext
 ) {
   const base = compare && ctx.proposalBase;
@@ -178,6 +197,7 @@ async function read(
       scheme,
       compare,
       limit,
+      details,
       generationDay(state),
       scheduleClock(state),
       ...(base ? [generationDay(base.state), scheduleClock(base.state)] : [])
@@ -208,12 +228,14 @@ async function read(
     total: routes.length,
     offset,
     remaining: routes.length - end,
-    ...(end < routes.length ? { next: { cursor: cursorAt(end), scheme, compare, limit } } : {}),
+    ...(end < routes.length ? { next: { cursor: cursorAt(end), scheme, compare, limit, details } } : {}),
     batchComplete: results.every((r) => r.complete),
     review: results.some((r) => r.review),
     pages: results.map((r) => r.page)
   };
-  return { ...body, examples: examples(results, Math.min(7200, MAX_RESULT_CHARS - 1800 - JSON.stringify(body).length)) };
+  const room = MAX_RESULT_CHARS - 1200 - JSON.stringify(ctx.current()).length - JSON.stringify(body).length;
+  if (details) return { ...body, pages: fullFindings(results, room) };
+  return { ...body, examples: examples(results, Math.min(7200, room)) };
 }
 
 export const siteLayout = {
@@ -222,7 +244,7 @@ export const siteLayout = {
   summary:
     'Check every published page, entry and archive for clipping, overflow, tap targets and contrast in batches. Follow next until remaining is zero. With a proposal, compare against its starting revision.',
   detail:
-    'Each batch covers phone, tablet and desktop. Pass next as input on the same connection and proposal. Check batchComplete, review and gaps in each reply. Examples use page numbers starting at one in this batch. When warnings span several widths, at identifies the sample width. A missing message at that width means it disappeared. For more, use check_responsive with pageId. With compare, unchanged counts existing findings, entered marks new public documents and left marks those no longer published. A removed finding or fewer checks can mean an element was hidden. Verify those changes with studio_look. Check keyboard access separately with inspect_outline.',
+    'Each batch covers phone, tablet and desktop. Pass next as input on the same connection and proposal. Check batchComplete, review and gaps in each reply. With details, read each page’s full findings or changes under details. For any nextOffset continue check_responsive on that page at that offset, with the same scheme, proposal and compare unless the page entered publication. Examples use page numbers starting at one in this batch. When warnings span several widths, at identifies the sample width. A missing message at that width means it disappeared. For more, use check_responsive with pageId. With compare, unchanged counts existing findings, entered marks new public documents and left marks those no longer published. A removed finding or fewer checks can mean an element was hidden. Verify those changes with studio_look. Check keyboard access separately with inspect_outline.',
   area: 'check' as const,
   keywords: [
     'whole',

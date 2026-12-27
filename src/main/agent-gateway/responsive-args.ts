@@ -14,6 +14,12 @@ export const SITE_LAYOUT_ARGS = z.strictObject({
     .literal('saved')
     .optional()
     .describe('On a proposal, compare with its starting revision and include routes that left publication.'),
+  details: z
+    .literal(true)
+    .optional()
+    .describe(
+      'Include complete check_responsive rows instead of grouped examples. Follow each page’s nextOffset with check_responsive, including zero.'
+    ),
   limit: z.number().int().min(1).max(6).default(6).describe('Maximum pages in this batch.'),
   cursor: z
     .string()

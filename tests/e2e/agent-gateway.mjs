@@ -1032,9 +1032,9 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
     );
   }
   step('track the new phone problems across the published site and compare every page again after repairs');
-  async function reviewLayout(single) {
+  async function reviewLayout(single, details = false) {
     const pages = [];
-    let input = { compare: 'saved', limit: 2 };
+    let input = { compare: 'saved', limit: 2, ...(details ? { details: true } : {}) };
     let total;
     while (input) {
       const { body } = await ok('studio_read', { operation: 'review_site_layout', proposal: combined.proposal, input });
@@ -1050,7 +1050,11 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
       if (index !== -1) {
         const summary = body.pages[index];
         for (const key of ['added', 'changed', 'unchanged', 'removed']) assert.equal(summary[key], single[key], JSON.stringify(body));
-        if (single.proposalVersion === 1)
+        if (details) {
+          assert.equal(body.examples, undefined);
+          assert.equal(summary.nextOffset, undefined);
+          assert.deepEqual(summary.details ?? [], single.changes);
+        } else if (single.proposalVersion === 1)
           for (const kind of ['horizontal-overflow', 'low-contrast']) {
             const found = body.examples.find((e) => e.pages.includes(index + 1) && e.kind === kind && e.op === 'added');
             assert.deepEqual(found?.widths, [390], JSON.stringify(body));
@@ -1070,6 +1074,7 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
     );
   }
   await reviewLayout(introduced);
+  await reviewLayout(introduced, true);
   const revised = (
     await ok('studio_edit', { proposal: combined.proposal, proposalVersion: trial.proposalVersion, changes: trial.repair.changes })
   ).body;
