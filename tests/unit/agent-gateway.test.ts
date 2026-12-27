@@ -347,6 +347,35 @@ describe('the first encounter', () => {
     expect(edit).toMatchObject({ isError: true, body: { message: expect.stringMatching(/No project is open/) } });
   });
 
+  it('distinguishes a style rule from computed CSS, a responsive comparison or a picture', async () => {
+    const r = await rig();
+    for (const [query, id] of [
+      ['which CSS rule gives this heading its color', 'inspect_styles'],
+      ['which rule sets the font size on this page', 'inspect_styles'],
+      ['why does this button look different on my phone', 'inspect_styles'],
+      ['show style rules for this heading', 'inspect_styles'],
+      ['compare computed heading color across breakpoints', 'compare_layout'],
+      ['compare line height and letter spacing at four widths', 'compare_layout'],
+      ['measure the font size of a heading on mobile and desktop', 'compare_layout'],
+      ['compare font weight on phone and tablet', 'compare_layout'],
+      ['compare the grid tracks before and after the edit', 'compare_layout'],
+      ['what is the font family in the browser', 'inspect_layout'],
+      ['read the generated stylesheet', 'read_generated_css'],
+      ['compare the colours of these two screenshots', 'studio_look'],
+      ['compare screenshots of this heading on mobile and desktop', 'studio_look'],
+      ['compare the open menu on desktop and mobile', 'studio_look'],
+      ['measure heading sizes at 390px and 1280px', 'compare_layout'],
+      ['will this affect contrast on mobile and desktop?', 'check_responsive'],
+      ['change the font size of a heading on mobile and desktop', 'style_element'],
+      ['set the letter spacing on phones and tablets', 'style_element'],
+      ['why did the font size change on mobile and desktop', 'inspect_styles'],
+      ['what is the gap between cards on mobile and desktop', 'compare_layout']
+    ]) {
+      const { body } = await r.call('studio_find', { query, limit: 1 });
+      expect.soft(body.found, query).toMatchObject([{ id }]);
+    }
+  });
+
   it('finds the direct visual tool by outcome even with other suggested operations', async () => {
     const r = await rig();
     for (const query of [

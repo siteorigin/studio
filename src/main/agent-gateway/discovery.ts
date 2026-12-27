@@ -97,6 +97,9 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   [/\b(?:what|which) (\w+) can (?:i|we) add\b/g, ' available $1 '],
   [/\blook for\b/g, ' search '],
   [/\blook inside\b/g, ' inspect inside '],
+  // "Look different" asks about styling. "Look at" can still request a picture.
+  [/\blooks? different\b/g, ' style difference '],
+  [/\bscreenshots?\b/g, ' visual screenshot '],
   [/\bwire[- ]frames?\b/g, ' wireframe '],
   [/\bsearch engines?\b/g, ' seo visibility '],
   [/\bcall to action\b/g, ' cta '],
@@ -217,6 +220,20 @@ export class Discovery {
     // Prefer edits for requests to change something and reads for questions about the current site.
     const first = [...words][0];
     const changing = ['change', 'create', 'remove', 'move', 'duplicate', 'undo'].includes(first);
+    // Mentioning two widths distinguishes a layout check from a request for
+    // one value. Leave edits, rules and screenshots with their own tools.
+    if (
+      !changing &&
+      !social &&
+      /\b(?:fonts?|typography|line[- ]height|letter[- ]spacing|sizes?|gaps?|grid tracks?|computed|text colou?rs?)\b/i.test(intent) &&
+      !/\b(?:rules?|screenshots?|wireframes?|why|override)\b/i.test(intent) &&
+      /\b(?:phones?|mobile|tablets?|desktops?|\d{3,4}(?:px)?) (?:and|vs\.?|versus) (?:phones?|mobile|tablets?|desktops?|\d{3,4}(?:px)?)\b/i.test(
+        intent
+      )
+    ) {
+      words.add('compare');
+      words.add('width');
+    }
     const inspecting =
       !changing &&
       (/^(?:is|are|what|when|where|which|who|why|how (?:many|much))\b/.test(exact) ||

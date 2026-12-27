@@ -57,6 +57,9 @@ const styles = query({
   area: 'design',
   keywords: [
     'inherited',
+    'css',
+    'rule',
+    'rules',
     'why',
     'explain',
     'comes',

@@ -281,7 +281,7 @@ const TOOLS: Partial<Record<ToolName, Row>> = {
     area: 'design',
     targeted: true,
     keywords:
-      'phone tablet desktop responsive size spacing background border shadow hover hide grid columns stack cards focal point objectPosition',
+      'phone tablet desktop responsive size font weight line height letter spacing color background border shadow hover hide grid columns stack cards focal point objectPosition',
     summary:
       'Style a placement or one of its parts locally. To stack cards inside a component, use its grid part from inspect_element with scope "phone" and columns 1. Use stack_grid to reorder children of a plain grid.',
     related: ['stack_grid', 'inspect_element', 'node.setStyle']
