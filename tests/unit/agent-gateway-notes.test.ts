@@ -103,7 +103,15 @@ describe('feedback the agent can review', () => {
     expect(reply.body).toMatchObject({ status: 'done', note: draft, notesVersion: expect.any(String) });
     expect(r.requests.find((q) => q.channel === 'notes:add')?.args[1]).toEqual(draft);
     const id = notes[0].id;
+    expect((await act('edit_note', { id: hidden.id, text: 'Not the guest’s words.' })).isError).toBe(true);
+    expect(r.asked).toHaveLength(0);
+    expect((await act('edit_note', { id, text: 'Check the phone layout.' })).isError).toBe(true);
+    expect(r.requests.some((q) => q.channel === 'notes:edit')).toBe(false);
+    expect(r.asked[0].detail).toContain(draft.text);
+    expect(r.asked[0].detail).toContain('Check the phone layout.');
+    r.author.answer = (q) => q.choices[0];
     const edit = await act('edit_note', { id, text: 'Check the phone layout.' });
+    expect(r.requests.at(-1)?.args).toEqual([r.settings.opening, id, 'Check the phone layout.', draft.text]);
     expect(edit.body).toMatchObject({ status: 'done', note: { id, text: 'Check the phone layout.' } });
     const resolve = await act('resolve_note', { id });
     expect(resolve.body).toMatchObject({ status: 'done', note: { id, resolved: true }, notesVersion: (await list(r)).body.notesVersion });

@@ -1140,6 +1140,7 @@ it('returns the final revision after an import finishes its image copies', async
     expect(r.requests.at(-1)?.channel).toBe('project:importAssets');
     await lock(r);
   });
+  r.author.answer = () => 'Import files';
   const imported = await r.call('studio_act', { operation: 'import_files', input: { paths: [join(r.session.dir, 'courtyard.png')] } });
   expect(r.studio.copiesMade).toHaveBeenCalledOnce();
   expect(r.session.revision).toBeGreaterThan(initial);

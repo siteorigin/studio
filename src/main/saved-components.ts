@@ -225,8 +225,9 @@ export interface SaveInput {
   /**
    * Update in library (#2205): the generation the panel listed, which this save replaces. Refused (SaveStale) when the
    * component was removed or saved again since, so a stale menu never brings back a removed one or replaces a newer one.
+   * null means create only, with no permission to replace any existing copy.
    */
-  replaces?: string;
+  replaces?: string | null;
 }
 
 /** Changes to the library, one at a time: two saves of one component never interleave their files. */
@@ -324,7 +325,7 @@ export function saveToLibrary(
     const id = savedIdFor(input.origin.projectId, input.origin.definitionId);
     const before = await cardOf(root, id);
     const replaced = !!before;
-    if (input.replaces !== undefined && before?.digest !== input.replaces) throw new SaveStale();
+    if (input.replaces !== undefined && (before?.digest ?? null) !== input.replaces) throw new SaveStale();
     // A name given in the library stays: the package is saved under it.
     const name = before?.renamed ? before.name : input.name;
     const tags = (Array.isArray(input.tags) ? input.tags : [])

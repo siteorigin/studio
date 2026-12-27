@@ -115,8 +115,16 @@ async function reviewPin(projectId, hero, owner) {
     mkdirSync(SHOTS, { recursive: true });
     writeFileSync(join(SHOTS, 'home-proposal.html'), html);
   }
+  await answerChoosers(app, [{ dialog: 'message', button: 'Change note' }]);
   const changed = await act('edit_note', { id, text: 'Keep the heading until we confirm the new name.' });
   assert.notEqual(changed.notesVersion, rows.notesVersion);
+  const noteQuestions = (await choosersShown(app)).slice(answers);
+  assert.deepEqual(
+    noteQuestions.map(({ message, outcome }) => ({ message, outcome })),
+    [{ message: 'Replace the words in your note?', outcome: 'chosen' }]
+  );
+  assert.ok(noteQuestions[0].detail.includes(added.note.text));
+  assert.ok(noteQuestions[0].detail.includes(changed.note.text));
   const stalePath = join(WORK, 'withdrawn.html');
   const withdrawn = await show(stalePath);
   assert.equal(withdrawn.isError, true);
@@ -147,7 +155,7 @@ async function reviewPin(projectId, hero, owner) {
   assert.ok(page.includes(editionId) && page.includes('data:image/png;base64,'));
   assert.equal((await call('studio_act', { projectId, operation: 'export_review_sheet', input: request })).isError, true);
   assert.equal(readFileSync(editionPath, 'utf8'), page);
-  assert.equal((await choosersShown(app)).length, answers);
+  assert.deepEqual((await choosersShown(app)).slice(answers), noteQuestions);
 
   assert.deepEqual(await win.evaluate(async () => (await window.builder.project.snapshot()).state), saved);
 }
@@ -1869,6 +1877,7 @@ try {
     .withMetadata()
     .png()
     .toFile(path);
+  await answerChoosers(app, [{ dialog: 'message', button: 'Import files' }]);
   const imported = await ok('studio_act', { projectId, operation: 'import_files', input: { paths: [path] }, key: 'import-courtyard' });
   const files = await ok('studio_read', { operation: 'search_assets', input: { query: 'courtyard' } });
   assert.equal(files.body.assets.length, 1, JSON.stringify(imported.body));

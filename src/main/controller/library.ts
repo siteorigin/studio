@@ -1233,7 +1233,7 @@ export class LibraryCoordinator {
     definitionId: string,
     opening: string,
     stillWanted?: () => boolean,
-    replaces?: string
+    replaces?: string | null
   ): Promise<SaveToLibraryResult> {
     const s = this.peers.lifecycle.openedAs(opening);
     if (!s) return { ok: false, message: 'That project is no longer open.' };

@@ -233,7 +233,7 @@ export function registerEditingRequests() {
   );
   handle('project:removeSavedStyle', (id: unknown) => controller.removeSavedStyle(String(id ?? '')));
   handle('project:saveComponentToLibrary', (id: unknown, opening: unknown, replaces?: unknown) =>
-    typeof id === 'string' && typeof opening === 'string' && (replaces === undefined || typeof replaces === 'string')
+    typeof id === 'string' && typeof opening === 'string' && (replaces === undefined || replaces === null || typeof replaces === 'string')
       ? controller.saveComponentToLibrary(id, opening, undefined, replaces)
       : { ok: false, message: 'That component is no longer in this project.' }
   );

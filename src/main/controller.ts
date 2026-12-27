@@ -1092,8 +1092,8 @@ export class Controller {
     return this.notes.resolveNote(key, id, resolved);
   }
 
-  editNote(key: unknown, id: unknown, text: unknown): Promise<LiveNoteResult> {
-    return this.notes.editNote(key, id, text);
+  editNote(key: unknown, id: unknown, text: unknown, previous?: string): Promise<LiveNoteResult> {
+    return this.notes.editNote(key, id, text, previous);
   }
 
   deleteNote(key: unknown, id: unknown, onlyResolved?: unknown): Promise<LiveNoteResult> {
@@ -1851,7 +1851,7 @@ export class Controller {
     definitionId: string,
     opening: string,
     stillWanted?: () => boolean,
-    replaces?: string
+    replaces?: string | null
   ): Promise<SaveToLibraryResult> {
     return this.library.saveComponentToLibrary(definitionId, opening, stillWanted, replaces);
   }

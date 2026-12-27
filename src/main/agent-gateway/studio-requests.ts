@@ -13,6 +13,7 @@ import type { IpcArgs, IpcChannel, IpcResult } from '@shared/ipc-contract';
 import { editSourceOf } from '@shared/image-edit';
 import { isSharedBranch } from '@shared/git-publish';
 import type { ProjectState } from '@shared/types';
+import { normalizeNoteText } from '@shared/live/note-text';
 import { NOTE_DRAFT_SCHEMA } from '@shared/live/notes';
 import { listNotesArgs, notePage, noteReceipt } from './notes';
 import { HANDOVER_FILE } from '@shared/handover-note';
@@ -229,7 +230,7 @@ export const REQUESTS: RequestEntry[] = [
     schema: z
       .object({
         name: z.string().min(1).describe('The site’s name; its folder is named after it.'),
-        parentDir: z.string().optional().describe('The folder to make it in. Left out: the usual projects folder.'),
+        parentDir: path.optional().describe('The absolute path of the folder to make it in. Left out: the usual projects folder.'),
         starter: z.string().default('blank').describe('A starter ID from list_themes, or "blank".'),
         themeId: z.string().optional(),
         variation: z.string().nullable().optional().describe('One of the theme’s style variations.'),
@@ -520,14 +521,21 @@ export const REQUESTS: RequestEntry[] = [
     id: 'import_files',
     title: 'Import files to Assets',
     summary:
-      'Copy images, documents, video, audio or fonts from this computer into the project’s library, as one Undo step. Answers with each file’s asset ID to use in content.',
+      'After approval, copy images, documents, video, audio or fonts from this computer to Assets as one Undo step. Answers with each file’s asset ID to use in content.',
     effect: 'act',
     area: 'media',
     channels: ['project:importAssets'],
     keywords: 'upload photo picture logo pdf local add image',
     related: ['import_remote_image', 'asset.update', 'set_content'],
     schema: z.object({ paths: z.array(path).min(1).max(100) }).strict(),
-    run: (c, i) => c.request('project:importAssets', i.paths)
+    run: async (c, i) =>
+      (await confirmed(
+        c.answers,
+        'Add these files to the site?',
+        'Import files',
+        'These files will be copied to Assets. They can be published with the site.\n\n' + i.paths.join('\n'),
+        JSON.stringify(i.paths)
+      )) ?? (await c.request('project:importAssets', i.paths))
   }),
   request({
     id: 'search_stock_photos',
@@ -633,7 +641,14 @@ export const REQUESTS: RequestEntry[] = [
     channels: ['project:locateAsset'],
     keywords: 'reconnect moved folder photo',
     schema: z.object({ assetId: z.string(), path }).strict(),
-    run: (c, i) => c.request('project:locateAsset', i.assetId, i.path)
+    run: async (c, i) =>
+      (await confirmed(
+        c.answers,
+        'Use this file for a missing image?',
+        'Use file',
+        'The file can be published with the site.\n\n' + i.path,
+        JSON.stringify(i)
+      )) ?? (await c.request('project:locateAsset', i.assetId, i.path))
   }),
 
   // Importing content
@@ -641,7 +656,7 @@ export const REQUESTS: RequestEntry[] = [
     id: 'review_content_import',
     title: 'Read content to import',
     summary:
-      'Read a WordPress export, a folder of Markdown posts, a website folder, a spreadsheet of records or a web page, and say what importing it would bring. Writes nothing.',
+      'Read a WordPress export, a folder of Markdown posts, a website folder, a spreadsheet of records or a web page, and say what importing it would bring. Local files need the user’s approval. Writes nothing.',
     effect: 'read',
     area: 'content',
     channels: ['project:reviewContentImport'],
@@ -654,13 +669,24 @@ export const REQUESTS: RequestEntry[] = [
         pages: z.boolean().optional().describe('For the site’s pages rather than a collection.')
       })
       .strict(),
-    run: (c, i) =>
-      c.request(
+    run: async (c, i) => {
+      if ('path' in i.source) {
+        const no = await confirmed(
+          c.answers,
+          'Let the agent read this file or folder?',
+          'Allow reading',
+          'The agent can read its contents before anything is imported and may send them to its AI provider.\n\n' + i.source.path,
+          JSON.stringify(i)
+        );
+        if (no) return no;
+      }
+      return c.request(
         'project:reviewContentImport',
         c.opening,
         { collectionId: i.collectionId, ...(i.pages ? { pages: true } : {}) } as never,
         i.source as never
-      )
+      );
+    }
   }),
   request({
     id: 'commit_content_import',
@@ -710,13 +736,29 @@ export const REQUESTS: RequestEntry[] = [
   request({
     id: 'save_component_to_library',
     title: 'Save a component to the personal library',
-    summary: 'Keep a component of this project for the user’s other projects, in place of its earlier copy.',
+    summary: 'Save a component for use in other projects. Replacing an existing copy needs approval and cannot be undone.',
     effect: 'act',
     area: 'component',
-    channels: ['project:saveComponentToLibrary'],
+    channels: ['project:savedComponents', 'project:saveComponentToLibrary'],
     keywords: 'reuse section another website',
     schema: z.object({ definitionId: z.string() }).strict(),
-    run: (c, i) => c.request('project:saveComponentToLibrary', i.definitionId, c.opening)
+    run: async (c, i) => {
+      const saved = (await c.request('project:savedComponents', c.opening)).find((item) => item.source === i.definitionId);
+      if (saved) {
+        const revision = c.revision();
+        const no = await confirmed(
+          c.answers,
+          `Replace “${saved.name}” in your library?`,
+          'Replace copy',
+          'This changes the copy available to all your projects. Undo cannot put the previous copy back.',
+          JSON.stringify([i.definitionId, revision, saved.digest])
+        );
+        if (no) return no;
+        if (revision !== c.revision())
+          return { ok: false, message: 'The project changed while you were reviewing the component. Check it before saving it again.' };
+      }
+      return c.request('project:saveComponentToLibrary', i.definitionId, c.opening, saved?.digest ?? null);
+    }
   }),
   request({
     id: 'rename_saved_component',
@@ -846,12 +888,29 @@ export const REQUESTS: RequestEntry[] = [
   request({
     id: 'edit_note',
     title: 'Edit a note',
-    summary: 'Change a pinned note’s words.',
+    summary: 'Change the author’s pinned note after they approve the exact wording. A guest’s note cannot be edited.',
     effect: 'act',
     area: 'project',
-    channels: ['notes:edit'],
+    channels: ['notes:list', 'notes:edit'],
     schema: z.object({ id: z.string(), text: z.string().min(1) }).strict(),
-    run: async (c, i) => noteReceipt(await c.request('notes:edit', c.opening, i.id, i.text), i.id)
+    run: async (c, i) => {
+      const text = normalizeNoteText(i.text);
+      if (!text) return { ok: false, message: 'Write a short note of up to 280 characters.' };
+      const note = (await c.request('notes:list', c.opening))?.notes.find((n) => n.id === i.id);
+      if (!note) return { ok: false, message: 'That note is no longer available.' };
+      if (note.authorRole !== 'host') return { ok: false, message: 'A note a guest wrote can’t be edited.' };
+      if (note.text !== text) {
+        const no = await confirmed(
+          c.answers,
+          'Replace the words in your note?',
+          'Change note',
+          `Original\n${note.text}\n\nProposed\n${text}\n\nUndo cannot restore a note.`,
+          i.id
+        );
+        if (no) return no;
+      }
+      return noteReceipt(await c.request('notes:edit', c.opening, i.id, text, note.text), i.id);
+    }
   }),
   request({
     id: 'list_review_editions',

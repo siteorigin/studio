@@ -94,9 +94,9 @@ export class PinnedNotes {
   }
 
   /** Edit the text of a note the host wrote (#4036); a guest's note is never rewritten. */
-  editNote(key: unknown, id: unknown, text: unknown): Promise<LiveNoteResult> {
+  editNote(key: unknown, id: unknown, text: unknown, previous?: string): Promise<LiveNoteResult> {
     if (typeof id !== 'string' || !NOTE_ID_RE.test(id)) return Promise.resolve({ ok: false, message: 'That note cannot be found.' });
-    return this.hostNoteChange(key, (_s, store) => store.edit(id, text));
+    return this.hostNoteChange(key, (_s, store) => store.edit(id, text, undefined, previous));
   }
 
   /** Delete a note; `onlyResolved`, only while it is still resolved as the delete is made (Clear resolved, #4033). */
