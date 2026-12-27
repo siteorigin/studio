@@ -8,15 +8,23 @@ export const maxDraftSource = 3000;
 // A fictional example can leak its business name or opening hours into a small model's answer.
 const example = '...';
 const format = ' Reply with one JSON object containing only the new text, like ' + JSON.stringify({ text: example }) + '.';
-const wording = z.object({ text: z.string().trim().min(1).max(2000) }).strict();
+const maxFieldCharacters = 2000;
+const wording = z.object({ text: z.string().trim().min(1).max(maxFieldCharacters) }).strict();
+
+// Model the structure of a specific line without supplying fictional facts.
+const pattern = 'We [service] for [audience] in [place].';
+export const visitorCopy =
+  'Say what the business does and for whom or where, using only the supplied facts. For example, “' +
+  pattern +
+  '” Fill only the parts the author supplied.';
 
 /** Neighbouring fields can lead a small model to rewrite the wrong one. Send only this value. */
-export function rewritePrompt(field: string, current: string, instruction: string) {
+export function rewritePrompt(field: string, current: string, instruction: string, language: string, limit = maxFieldCharacters) {
   return {
     system:
       'You are an editor. Make only the requested change to the wording. Keep the original meaning, names, quantities and facts. Use as much of the original as you can.' +
       format,
-    prompt: `Here is the current ${field}: ${JSON.stringify({ text: current })}\nRewrite it as requested: ${instruction}`
+    prompt: `Here is the current ${field}: ${JSON.stringify({ text: current })}\nLanguage: ${language} unless a translation is requested.\nRewrite it as requested: ${instruction}\nUse one plain line of at most ${limit} characters.`
   };
 }
 
@@ -206,12 +214,19 @@ export function summaryPrompt(
   limit: number
 ) {
   if (task === 'search_descriptions') {
-    const words = Math.min(15, Math.max(1, Math.floor(limit / 7)));
     return {
       system:
-        `You write search result snippets. Put the main subject first and give the reader one concrete detail from the page. Use one simple sentence of ${words} words or less.` +
+        'You write search result snippets. Give one simple sentence with the main subject and one concrete detail from the page. For a business, use this pattern. ' +
+        visitorCopy +
         format,
-      prompt: [`Language: ${language}`, `Source: ${JSON.stringify(source)}`, instruction, 'Write the snippet.'].filter(Boolean).join('\n')
+      prompt: [
+        `Language: ${language}`,
+        `Source: ${JSON.stringify(source)}`,
+        instruction,
+        `Write the snippet in at most ${limit} characters.`
+      ]
+        .filter(Boolean)
+        .join('\n')
     };
   }
   return {
@@ -234,7 +249,10 @@ export function summaryPrompt(
 export function draftText(reply: string) {
   try {
     const parsed = wording.safeParse(JSON.parse(reply));
-    if (parsed.success && /[\p{L}\p{N}]/u.test(parsed.data.text)) return parsed.data.text;
+    if (parsed.success) {
+      const { text } = parsed.data;
+      if (singleLine(text) && /[\p{L}\p{N}]/u.test(text) && !/\[(?:service|audience|place)\]/i.test(text)) return text;
+    }
   } catch {
     // Only a single string in an exact object can be offered as a suggested replacement.
   }

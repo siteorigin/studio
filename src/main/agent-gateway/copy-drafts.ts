@@ -35,12 +35,13 @@ import { passwordProtected } from '@shared/site-visibility';
 import type { ProjectState } from '@shared/types';
 import { clipText } from '@shared/visitor-text';
 import { selectionOf } from './agent-tools';
-import { localModel, localSession } from './local-assistant';
+import { copyLanguage, localModel, localSession } from './local-assistant';
 import { TARGET } from './surface';
 import { textAt } from './targets';
 import type { CallContext } from './work';
 
 export const maxCopyItems = 12;
+export const maxCopyCharacters = 320;
 const reviewCharacters = 190;
 const size = z.number().int().min(1).max(maxCopyItems);
 const instruction = z.string().trim().min(1).max(500);
@@ -59,9 +60,11 @@ const common = {
     .number()
     .int()
     .min(10)
-    .max(320)
+    .max(maxCopyCharacters)
     .optional()
-    .describe('A hard limit for each draft. Defaults to 160 for search, 220 for excerpts and 300 for rewrites.')
+    .describe(
+      `A hard limit for each draft. Defaults to 160 for search, 220 for excerpts and 300 for rewrites. Set this explicitly to shorten a field longer than ${maxCopyCharacters} characters.`
+    )
 };
 const phrase = z.string().trim().min(1).max(160).optional();
 const replaceExisting = z.boolean().default(false).describe('Include fields that already have their own text.');
@@ -146,7 +149,7 @@ export const copyDrafts = {
   summary:
     'Preview search descriptions, post excerpts or rewritten fields with the local model. Without a model, use quotes to choose by sentence number or onlyMatch for a unique literal phrase. Send alone and review before studio_finish.',
   detail:
-    'Check can.localAssistant in studio_context. No tools, downloads or online fallback. Keeps existing descriptions and excerpts unless replaceExisting is true. Use verbatim to choose a sentence without rewording it. Review each draft against its sourceQuote, verbatim match or previous wording. Check relevance, facts and language. Correct individual changes with revise_copy_drafts on the proposal.',
+    'Check can.localAssistant in studio_context. No tools, downloads or online fallback. Keeps existing descriptions and excerpts unless replaceExisting is true. Use verbatim to choose a sentence without rewording it. Drafts fit 320 characters at most. Set maxCharacters to shorten a longer field. Review each draft against its sourceQuote, verbatim match or previous wording. Check relevance, facts and language. Correct individual changes with revise_copy_drafts on the proposal.',
   kind: 'draft',
   effect: 'edit',
   area: 'content',
@@ -204,7 +207,9 @@ type Change = { operation: 'page.update' | 'entry.update' | 'set_text'; input: R
 interface Item {
   source: string;
   address: { itemId?: string } | { route: string; pageId: string } | { route: string; collectionId: string; entryId: string };
-  prompt: { language: string; task: 'search_descriptions' | 'excerpts'; quoteTitle?: string } | { field: string; instruction: string };
+  prompt:
+    | { language: string; task: 'search_descriptions' | 'excerpts'; quoteTitle?: string }
+    | { field: string; instruction: string; language: string };
   before?: string;
   skip?: string;
   change: (text: string) => Change;
@@ -264,7 +269,7 @@ async function rewrites(state: ProjectState, input: Rewrite): Promise<Plan | str
     items.push({
       address: target.itemId ? { itemId: target.itemId } : {},
       source,
-      prompt: { field, instruction: input.instruction },
+      prompt: { field, instruction: input.instruction, language: copyLanguage(state, target.owner) },
       before: source,
       change: (text) => ({ operation: 'set_text', input: { target, field, text } })
     });
@@ -370,7 +375,7 @@ export function reviewCopySources(
       const plan = documents(site, { task, verbatim, pages: [id], replaceExisting: true });
       if (typeof plan === 'string') return null;
       const item = plan.items[0];
-      return item && !item.skip && 'language' in item.prompt
+      return item && !item.skip && 'task' in item.prompt
         ? { text: item.source, language: item.prompt.language, title: item.prompt.quoteTitle, draft: item.before }
         : null;
     };
@@ -418,6 +423,8 @@ async function copyPlan(state: ProjectState, input: Request) {
     if (!skip && !rewriting && !input.replaceExisting && item.before?.trim()) skip = 'already written';
     if (!skip && !item.source.trim()) skip = 'no source text';
     if (!skip && rewriting && item.source.length > maxDraftSource) skip = 'choose a shorter field';
+    if (!skip && rewriting && item.source.length > maxCopyCharacters && input.maxCharacters === undefined)
+      skip = `over ${maxCopyCharacters} characters. Set maxCharacters to shorten it or use set_text for a longer rewrite`;
     const window =
       !skip && 'quoteTitle' in item.prompt && item.prompt.quoteTitle !== undefined
         ? sourceSentences(item.source, limit, item.before, contains)
@@ -460,7 +467,7 @@ async function copyPlan(state: ProjectState, input: Request) {
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('base64url').slice(0, 16);
 function copyOrigin(row: Item) {
   const { operation, input, document } = row.change('');
-  const context = 'language' in row.prompt ? [row.prompt.language, row.prompt.quoteTitle] : undefined;
+  const context = [row.prompt.language, 'task' in row.prompt ? row.prompt.quoteTitle : undefined];
   return (document?.verbatim ? 'v' : 'w') + digest([operation, input, row.before, row.source, context]);
 }
 
@@ -524,7 +531,7 @@ export const batchSchema = z.strictObject({
   replacements: z
     .array(
       z.union([
-        z.strictObject({ item: answerItem, text: z.string().trim().min(1).max(320) }),
+        z.strictObject({ item: answerItem, text: z.string().trim().min(1).max(maxCopyCharacters) }),
         z.strictObject({ item: answerItem, sentence: z.number().int().positive() }),
         z.strictObject({ item: answerItem, skip: z.literal(true) })
       ])
@@ -663,7 +670,7 @@ export async function prepareCopy(
     else if (instruction && choices?.length === 1) text = choices[0];
     else {
       let request;
-      if ('field' in item.prompt) request = rewritePrompt(item.prompt.field, source, item.prompt.instruction);
+      if ('field' in item.prompt) request = rewritePrompt(item.prompt.field, source, item.prompt.instruction, item.prompt.language, limit);
       else if (choices && title !== undefined) {
         request = instruction ? answerPrompt(instruction, choices, title) : sentencePrompt(title, choices);
       } else request = summaryPrompt(item.prompt.task, source, item.prompt.language, instruction, limit);

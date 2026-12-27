@@ -2207,3 +2207,62 @@ it('does not propose a fragment of a condition as an exact excerpt', async () =>
   expect(inputs).toHaveLength(1);
   expect((await r.call('studio_context')).body.proposals).toEqual([]);
 });
+
+it.each(['<em>Hand-thrown mugs</em>', 'Kitchenware\nTableware', 'Pots\u2028and vases', 'Pots\u2029and vases'])(
+  'keeps formatted answers out of a one-field suggestion for %s',
+  async (text) => {
+    const { ask, attach, r } = await connected(async function* () {
+      yield done(JSON.stringify({ text }));
+    });
+    attach();
+    const result = await ask();
+    expect(result.isError).toBe(true);
+    expect(result.body).not.toHaveProperty('suggestion');
+    expect(r.requests).toEqual([]);
+  }
+);
+
+it('checks the page language, limit and current words on each kind of local rewrite', async () => {
+  const { ask, attach, inputs, r, target } = await connected();
+  attach();
+  const initial = await r.call('studio_edit', {
+    changes: [
+      { operation: 'page.update', input: { pageId: target.owner.id, language: 'fr-CA' } },
+      { operation: 'set_text', input: { target, field: 'heading', text: 'Cours de poterie' } }
+    ]
+  });
+  expect(initial.body.status, JSON.stringify(initial.body)).toBe('applied');
+  expect((await ask()).body.kind).toBe('draft');
+  const request = { task: 'rewrite', fields: [{ target, field: 'heading' }], instruction: 'Shorten.', maxCharacters: 59 };
+  const preview = await r.call('studio_edit', { changes: batch(request) });
+  expect(preview.body.status).toBe('proposed');
+  for (const [index, max] of [2000, 59].entries()) {
+    const asked = JSON.stringify(inputs[index].messages);
+    expect(asked).toContain('Cours de poterie');
+    expect(asked).toContain('fr-CA');
+    expect(asked).toContain(max + ' characters');
+    expect(asked).not.toContain('Station Road');
+  }
+  await ask({ question: 'Which heading works best?' });
+  expect(JSON.stringify(inputs.at(-1)?.messages)).not.toContain('Station Road');
+});
+
+it('skips a long field unless the request gives the model a shortening budget', async () => {
+  const { attach, inputs, r, target } = await connected();
+  attach();
+  const bodyTarget = { ...target, partId: 'lead' };
+  const text = 'Learn to throw clay on a Saturday. '.repeat(10).trim();
+  const initial = await r.call('studio_edit', { changes: [{ operation: 'set_text', input: { target: bodyTarget, field: 'lead', text } }] });
+  expect(initial.body.status, JSON.stringify(initial.body)).toBe('applied');
+  const request = { task: 'rewrite', fields: [{ target: bodyTarget, field: 'lead' }], instruction: 'Make it friendlier.' };
+  const check = await r.call('studio_read', { operation: 'inspect_copy_batch', input: { request } });
+  expect(check.body).toMatchObject({ items: [], skipped: [{ reason: expect.stringMatching(/320.*maxCharacters/) }] });
+  const skipped = await r.call('studio_edit', { changes: batch(request) });
+  expect(skipped.body).toMatchObject({ status: 'unchanged', review: { requests: 0, skipped: check.body.skipped } });
+  expect(inputs).toHaveLength(0);
+  const preview = await r.call('studio_edit', {
+    changes: batch({ ...request, maxCharacters: 60, instruction: 'Shorten for a small screen.' })
+  });
+  expect(preview.body).toMatchObject({ status: 'proposed', review: { requests: 1, drafts: [{ text: draft }] } });
+  expect(JSON.stringify(inputs[0].messages)).toContain('60 characters');
+});

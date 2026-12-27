@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { draftText, sameFigures, searchOpening, selectSentence, sourceEvidence, sourceSentences } from '@agent/copy-draft';
+import { draftText, sameFigures, searchOpening, selectSentence, sourceEvidence, sourceSentences, summaryPrompt } from '@agent/copy-draft';
 
 it('offers complete source sentences without clipping them or copying a nearby question', () => {
   const price = 'R650 per person covers the clay, tools and firing.';
@@ -37,6 +37,15 @@ it('keeps local phrase matches literal, ordered and within both the scan and pro
   expect(list('x'.repeat(60_000) + '\n' + lines[0])).toEqual({ sentences: [], shortened: true });
 });
 
+it('sets a character budget and gives a fact-based pattern even for a compact search snippet', () => {
+  const { system, prompt } = summaryPrompt('search_descriptions', 'Atelier de reliure du quartier.', 'fr', undefined, 72);
+  expect(system).toMatch(/example/i);
+  expect(system).not.toContain('Station Road');
+  expect(prompt).toContain('72 characters');
+  expect(prompt).toContain('fr');
+  expect(prompt).toContain('Atelier de reliure');
+});
+
 it('copies only the numbered sentence and accepts an explicit abstention', () => {
   const choices = ['The walk takes ten minutes.', 'The shop opens at 10 am.'];
   expect(selectSentence(choices, '{"pick":2}')).toBe(choices[1]);
@@ -50,6 +59,8 @@ it('only accepts one non-empty field and discards an echo of the formatting exam
   for (const reply of [
     '{"text":" "}',
     '{"text":"..."}',
+    '{"text":"We [service] for [audience] in [place]."}',
+    '{"text":"Pottery for [audience]."}',
     '{"text":"Workshops","target":"other"}',
     '[{"text":"Tea"}]',
     '{"text":"Tea"} {"text":"More tea"}',

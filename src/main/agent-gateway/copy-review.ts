@@ -1,7 +1,7 @@
 /** Review one numbered batch without paying for another generation or sending the accepted words back. */
 import { z } from 'zod';
 import { singleLine } from '@agent/copy-draft';
-import { keepCopySources, maxCopyItems, type prepareCopy } from './copy-drafts';
+import { keepCopySources, maxCopyCharacters, maxCopyItems, type prepareCopy } from './copy-drafts';
 import type { Proposal } from './work';
 
 const item = z.number().int().min(1).max(maxCopyItems).describe('A number in review.drafts or a skipped item marked canRevise.');
@@ -9,7 +9,13 @@ export const choicesSchema = z.strictObject({ items: z.array(item).min(1).max(ma
 const correction = z.union([
   z.strictObject({
     item,
-    text: z.string().trim().min(1).max(320).nullable().describe('Replacement text, or null to leave the original field untouched.')
+    text: z
+      .string()
+      .trim()
+      .min(1)
+      .max(maxCopyCharacters)
+      .nullable()
+      .describe('Replacement text, or null to leave the original field untouched.')
   }),
   z.strictObject({ item, sentence: z.number().int().positive().describe('One-based number from inspect_copy_choices on this proposal.') })
 ]);
