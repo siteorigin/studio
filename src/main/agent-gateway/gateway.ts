@@ -784,6 +784,7 @@ export class Gateway {
     const base = a.proposal ? this.proposal(a.proposal, a.proposalVersion) : undefined;
     let p = base ? base.extend() : new Proposal(session, opening, from!, at, checking ? newMacroMemory() : this.macros);
     let review: Record<string, unknown> | undefined;
+    let withChoices: Record<string, unknown> | undefined;
     if (drafting) {
       if (mode !== 'preview' || a.changes.length !== 1)
         return refused('Send one copy draft or correction alone in preview mode. Review before applying it with studio_finish.');
@@ -826,6 +827,7 @@ export class Gateway {
           };
         this.copyReviews.remember(p, prepared);
         review = prepared.review;
+        withChoices = prepared.withChoices;
         a = { ...a, changes: prepared.changes };
       }
     }
@@ -891,18 +893,23 @@ export class Gateway {
       const report = { ...impact.report(checking), ...(rendered ? { rendered } : {}) };
       if (checking) return { body: this.fit({ status: 'checked', projectId, revision: at, saved: false, ...report }) };
       this.proposals.set(p.id, p);
-      return {
-        body: this.fit({
-          status: 'proposed',
-          ...this.proposalInfo(p),
-          label: p.label,
-          ...report,
-          ...(review ? { review } : { results: outcomes }),
-          next: review
-            ? 'Check wording and facts. Use revise_copy_drafts on this version for exceptions, or studio_finish to apply or discard.'
-            : 'Nothing is saved. studio_look with this proposal shows it; studio_finish applies or discards it.'
-        })
+      const preview = {
+        status: 'proposed',
+        ...this.proposalInfo(p),
+        label: p.label,
+        ...report,
+        ...(review ? { review } : { results: outcomes }),
+        next: review
+          ? 'Check wording and facts. Use revise_copy_drafts on this version for exceptions, or studio_finish to apply or discard.'
+          : 'Nothing is saved. studio_look with this proposal shows it; studio_finish applies or discards it.'
       };
+      // Optional lists must never displace the edit receipt or item numbers.
+      // A large render can occupy the space we left for the sources.
+      if (withChoices) {
+        const body = this.fit({ ...preview, review: withChoices });
+        if (!body.truncated) return { body };
+      }
+      return { body: this.fit(preview) };
     }
     const landed = await this.land(p, signal);
     // A proposal that could not land stays open for another look.

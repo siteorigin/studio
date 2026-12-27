@@ -78,6 +78,12 @@ const schema = z.discriminatedUnion('task', [
         .describe(
           'Choose an exact sentence from the body. With an instruction, check the fact in isolation and require the same answer with the list reversed. Review relevance before saving.'
         ),
+      includeChoices: z
+        .boolean()
+        .optional()
+        .describe(
+          'With a verbatim model draft, include the original sentences for skipped items marked canRevise when they fit. Choose by number starting at 1.'
+        ),
       contains: z
         .string()
         .trim()
@@ -355,6 +361,8 @@ async function copyPlan(state: ProjectState, input: Request) {
   const rewriting = input.task === 'rewrite' || input.task === 'rewrite_list';
   const contains = rewriting ? undefined : input.contains;
   const exact = !rewriting && input.onlyMatch;
+  if (!rewriting && input.includeChoices && (!input.verbatim || exact))
+    return 'Use includeChoices with a verbatim model draft. Omit onlyMatch.';
   if (exact && (!input.verbatim || !contains || input.instruction || input.model || input.replaceExisting))
     return 'Use onlyMatch with verbatim true and contains. Omit instruction, model and replaceExisting.';
   if (!rewriting && contains && !input.verbatim) return 'Use contains with verbatim true to filter complete sentences.';
@@ -614,5 +622,13 @@ export async function prepareCopy(state: ProjectState, input: Request, ctx: Call
         : {}),
     ...(plan.nextOffset !== undefined ? { nextOffset: plan.nextOffset } : {})
   };
-  return { changes, review, limit, gaps, sentences };
+  const withChoices =
+    'includeChoices' in input && input.includeChoices && changes.length && gaps.size
+      ? {
+          ...review,
+          skipped: skipped.map((row) => (row.canRevise ? { ...row, sentences: sentences.get(row.item) } : row)),
+          next: 'Use {item, sentence} in revise_copy_drafts to fill gaps. Sentence numbers start at 1.'
+        }
+      : undefined;
+  return { changes, review, limit, gaps, sentences, withChoices };
 }

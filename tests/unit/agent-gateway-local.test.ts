@@ -1568,3 +1568,109 @@ it('can rank by a named subject from the body but checks its chosen sentence alo
   expect(prompts[1]).toEqual({ question: 'Choose the sentence giving the starting address.', evidence: found });
   expect(prompts[3]).not.toHaveProperty('title');
 });
+
+it('can include just the original choices for skipped items and use those numbers without another generation', async () => {
+  const replies = ['{"pick":1}', 'YES', '{"pick":2}', '{"pick":0}', '{"pick":1}', 'NO'];
+  const { r, inputs, attach } = await connected(async function* () {
+    yield done(replies.shift()!);
+  });
+  attach();
+  const posts = [
+    ['Admission costs twelve pounds.', 'The gallery has three floors.'],
+    ['We have a map for sale.', 'Admission costs seven pounds.'],
+    ['A guidebook costs three pounds.', 'The bookshop opens at nine.'],
+    ['Do you have to buy a ticket?']
+  ];
+  const request = await quotedPosts(r, posts);
+  const before = r.session.state;
+  const instruction = 'What does admission cost?';
+  const { body, isError } = await r.call('studio_edit', { changes: batch({ ...request, instruction, includeChoices: true }) });
+  expect(isError, JSON.stringify(body)).not.toBe(true);
+  expect(body).toMatchObject({
+    status: 'proposed',
+    review: {
+      requests: 6,
+      drafts: [{ item: 1, text: posts[0][0] }],
+      skipped: [
+        { item: 2, canRevise: true, sentences: posts[1] },
+        { item: 3, canRevise: true, sentences: posts[2] },
+        { item: 4, reason: 'no suitable sentence' }
+      ],
+      next: expect.stringContaining('sentence')
+    }
+  });
+  expect(JSON.stringify(body)).not.toContain(posts[0][1]);
+  expect(JSON.stringify(body)).not.toContain(posts[3][0]);
+  expect(JSON.stringify(body)).not.toContain('inspect_copy_choices');
+  const { proposal, proposalVersion } = body;
+  const revised = await r.call('studio_edit', { proposal, proposalVersion, changes: correct({ item: 2, sentence: 2 }) });
+  expect(revised.body.review).toMatchObject({ requests: 0, corrected: [{ item: 2, text: posts[1][1] }] });
+  expect(inputs).toHaveLength(6);
+  expect(r.session.state).toBe(before);
+  const saved = await r.call('studio_finish', { proposal, proposalVersion: revised.body.proposalVersion, action: 'apply' });
+  expect(saved.body.status).toBe('applied');
+  const expected = structuredClone(before);
+  expected.collections.reports.entries.en_report0.excerpt = posts[0][0];
+  expected.collections.reports.entries.en_report1.excerpt = posts[1][1];
+  expect(r.session.state).toEqual(expected);
+});
+
+it('requires a verbatim model task for inline choices and keeps a fully skipped batch small', async () => {
+  const { r, inputs, attach } = await connected(async function* () {
+    yield done('{"pick":0}');
+  });
+  attach();
+  const posts = [['We leave at four.', 'Bring your walking boots.']];
+  const request = { ...(await quotedPosts(r, posts)), includeChoices: true };
+  for (const invalid of [
+    { ...request, verbatim: false },
+    { ...request, contains: 'leave', onlyMatch: true }
+  ]) {
+    const preflight = await r.call('studio_read', { operation: 'inspect_copy_batch', input: { request: invalid } });
+    expect(preflight.isError).toBe(true);
+    expect(preflight.body.message).toMatch(/includeChoices/);
+    expect((await r.call('studio_edit', { changes: batch(invalid) })).isError).toBe(true);
+  }
+  expect(inputs).toEqual([]);
+  const { body } = await r.call('studio_edit', { changes: batch({ ...request, instruction: 'What is the price?' }) });
+  expect(body).toMatchObject({ status: 'unchanged', review: { requests: 1, next: expect.stringContaining('inspect_copy_batch') } });
+  expect(JSON.stringify(body)).not.toContain(posts[0][0]);
+  expect((await r.call('studio_context')).body.proposals).toEqual([]);
+});
+
+it('keeps the proposal and all gap numbers when the render report leaves no room for optional sources', async () => {
+  let i = 0;
+  const { r, attach, inputs } = await connected(async function* () {
+    yield done(i++ ? '{"pick":0}' : '{"pick":1}');
+  });
+  attach();
+  const posts = Array.from({ length: 6 }, (_, row) =>
+    Array.from(
+      { length: 16 },
+      (_, n) => 'The route ' + row + ' guide to room ' + n + ' describes ' + 'a tall house near '.repeat(7) + 'the sea.'
+    )
+  );
+  const request = await quotedPosts(r, posts);
+  const error = 'Preview unavailable. ' + 'No space for this file. '.repeat(550);
+  r.studio.preparePage = async () => ({ ok: false, message: error });
+  const { body } = await r.call('studio_edit', {
+    mode: 'preview',
+    render: ['/'],
+    changes: batch({ ...request, includeChoices: true })
+  });
+  const items = [2, 3, 4, 5, 6];
+  expect(body).toMatchObject({
+    status: 'proposed',
+    rendered: { complete: false, pages: [{ page: '/', error }] },
+    review: {
+      drafts: [{ item: 1, text: posts[0][0] }],
+      skipped: items.map((item) => ({ item, canRevise: true })),
+      next: expect.stringContaining('inspect_copy_choices')
+    }
+  });
+  expect(body.truncated).toBeUndefined();
+  expect(JSON.stringify(body)).not.toContain(posts[1][0]);
+  const read = await r.call('studio_read', { operation: 'inspect_copy_choices', proposal: body.proposal, input: { items } });
+  expect(read.body.choices).toMatchObject(items.map((item) => ({ item, sentences: posts[item - 1] })));
+  expect(inputs).toHaveLength(6);
+});

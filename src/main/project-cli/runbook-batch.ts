@@ -28,7 +28,11 @@ export async function prepareBatch(
   const refuse = (message: string) => ({ reply: { body: { status: 'unavailable', message } } });
   const check = request.safeParse(input);
   if (!check.success || (draft && !isDeepStrictEqual(draft, check.data.request))) return refuse('Check the batch with inspect_copy_batch.');
-  const { offset, replacements, contains, onlyMatch, instruction } = values;
+  const { offset, replacements, contains, onlyMatch, instruction, includeChoices } = values;
+  if ('includeChoices' in check.data.request || (includeChoices !== undefined && typeof includeChoices !== 'boolean'))
+    return refuse('Only the caller may request skipped sentences with prepare.values.includeChoices set to true.');
+  if (includeChoices && (!check.data.request.verbatim || onlyMatch))
+    return refuse('Use includeChoices with a verbatim model draft. Omit onlyMatch.');
   // A general quotation needs no subject test. With a fact to find, the
   // device checks it a second time. Only the caller can choose that fact.
   const criterion = draft?.verbatim === true ? instruction : undefined;
@@ -52,6 +56,7 @@ export async function prepareBatch(
   if (draft && replacements !== undefined) return refuse('Set local to false to use your own answers.');
   const target = {
     ...check.data.request,
+    ...(draft && includeChoices ? { includeChoices: true } : {}),
     ...(criterion === undefined ? {} : { instruction: criterion }),
     ...(offset === undefined ? {} : { offset }),
     ...(contains === undefined ? {} : { contains }),

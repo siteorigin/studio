@@ -1250,12 +1250,12 @@ describe('preparing guidance on the open project', () => {
       });
     };
     fetch.mockImplementation(async () => respond());
-    const plan = async (instruction?: unknown) =>
+    const plan = async (instruction?: unknown, includeChoices?: unknown) =>
       (
         await a.call('studio_runbook', {
           task: goal,
           local: true,
-          prepare: { projectId, revision, values: { collection: collectionId, instruction } }
+          prepare: { projectId, revision, values: { collection: collectionId, instruction, includeChoices } }
         })
       ).body;
     const general = await plan();
@@ -1267,6 +1267,13 @@ describe('preparing guidance on the open project', () => {
       status: 'ready',
       preview: { changes: [{ operation: 'draft_site_copy', input: { verbatim: true, collectionId, instruction } }] }
     });
+    expect(await plan(instruction, true)).toMatchObject({
+      status: 'ready',
+      preview: { changes: [{ operation: 'draft_site_copy', input: { instruction, includeChoices: true } }] }
+    });
+    expect(await plan(instruction, 'yes')).toMatchObject({ status: 'unavailable' });
+    fetch.mockImplementation(async () => respond({ includeChoices: true }));
+    expect(await plan(instruction)).toMatchObject({ status: 'unavailable' });
     fetch.mockImplementation(async () => respond({ instruction: 'Choose a different fact.' }));
     expect(await plan(instruction)).toMatchObject({ status: 'unavailable' });
     expect(await plan()).toMatchObject({ status: 'unavailable' });

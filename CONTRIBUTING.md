@@ -171,7 +171,9 @@ If no answer fits a field, supply `{ item, skip: true }` for it. Studio leaves i
 
 For verbatim excerpts or search descriptions, omit `prepare.values.instruction` to have the device propose a complete sentence from each source. If a specific fact matters, set it to a question such as “Where is the class held?” Studio asks the device to check each selected sentence on its own. When there are several choices it also reverses the list and requires the same words. The question stays on the device. If the helper is unavailable, choose the sentences from the returned sources yourself.
 
-With local drafting enabled, review the batch size before sending the request to `draft_site_copy`. The same eligibility rules apply. Check each answer against its source before saving. A correct quotation may still answer the wrong question. A correction to a verbatim draft must be an exact sentence offered for that item. Use `inspect_copy_batch` with the same request and `sources: true` to see the choices. You can fill a skipped item when its review says `canRevise`.
+To see the options for skipped items in the same preview, set `includeChoices: true` on a verbatim device draft or in `prepare.values`. Only skipped items marked `canRevise` can include `sentences`. If the preview has too little room, use `inspect_copy_choices` with that proposal. When every item was skipped there is no new proposal. Use `inspect_copy_batch` with `sources: true` for a direct edit.
+
+With local drafting enabled, review the batch size before sending the request to `draft_site_copy`. The same eligibility rules apply. Check each answer against its source before saving. A correct quotation may still answer the wrong question. A correction to a verbatim draft must be an exact sentence offered for that item. Read `inspect_copy_choices` on the proposal to keep its original numbers. Fill a skipped item only when its review says `canRevise`.
 
 ### Start with the selection
 
