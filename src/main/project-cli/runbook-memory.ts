@@ -174,11 +174,22 @@ export class RunbookMemory {
     if (this.entries.size >= 8) this.forget(this.entries.keys().next().value!);
     const timer = setTimeout(() => this.forget(id), 5 * 60_000).unref();
     this.entries.set(id, { plan, timer });
-    // The client can review the full batch. Only its return trip is shorter.
+    // The full inputs remain visible in changes. For a clean wording
+    // check, send the field-by-field receipt once, on the actual preview.
+    // A warning still needs its locations now, before taking another step.
+    const { revisions, ...details } = body;
+    const summary =
+      plan.preview?.changes[0]?.operation === 'revise_site_text' && body.status === 'ready' && Array.isArray(revisions)
+        ? {
+            ...details,
+            resolved: revisions.length,
+            next: 'Review changes. Send preview to studio_edit once to check each location and replacement.'
+          }
+        : body;
     return {
       ...result,
       body: {
-        ...body,
+        ...summary,
         prepared: id,
         ...(plan.choices
           ? {

@@ -550,11 +550,9 @@ describe('preparing guidance on the open project', () => {
     expect((await fill({ ...choice, to: 'unapproved' })).body.status).toBe('unavailable');
     const plan = (await fill({ matchId: choice.matchId })).body;
     expect((await fill({ matchId: choice.matchId })).body.status).toBe('unavailable');
-    expect(plan).toMatchObject({
-      status: 'ready',
-      revisions: [{ row: 1, pageId: home.id, nodeId: heading.id, from: 'Open', to: 'Gather' }],
-      saved: false
-    });
+    const resolved = [{ row: 1, pageId: home.id, nodeId: heading.id, from: 'Open', to: 'Gather', after: ' early. Open until late.' }];
+    expect(plan).toMatchObject({ status: 'ready', resolved: 1, saved: false });
+    expect(plan.revisions).toBeUndefined();
     expect(plan.changes).toEqual([
       { operation: 'revise_site_text', input: { items: [{ ...items[0], page: home.id, matchId: choice.matchId }] } }
     ]);
@@ -564,7 +562,12 @@ describe('preparing guidance on the open project', () => {
     const preview = plan.preview as Record<string, unknown>;
     expect(preview.changes).toBe(plan.prepared);
     const { body } = await a.call('studio_edit', preview);
-    expect(body).toMatchObject({ status: 'proposed', revisions: plan.revisions, saved: false });
+    expect(body).toMatchObject({ status: 'proposed', revisions: resolved, saved: false });
+    const choiceItems = [{ ...items[0], matchId: choice.matchId }];
+    const once = await a.call('studio_runbook', { task: goal, local: true, prepare: { ...context, values: { items: choiceItems } } });
+    expect(once.body).toMatchObject({ status: 'ready', revisions: resolved, saved: false });
+    expect(once.body.revisions).toEqual(body.revisions);
+    expect(once.body.resolved).toBeUndefined();
     expect((await a.call('studio_edit', preview)).isError).toBe(true);
     expect(r.session.state).toBe(before);
     for (const steps of [

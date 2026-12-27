@@ -183,12 +183,12 @@ For approved changes to page content, use `revise_site_text`. It searches each p
 }
 ```
 
-- Use one to twelve exact, case-sensitive replacements in different fields. Each must match once. A page ID or route limits the search. `beside` must match another field of the same list item. Include a complete price, date or time. Use `replace_site_text` for a single rename everywhere.
+- Use one to twelve exact, case-sensitive replacements in different fields. Each must match once. A page ID or route limits the search. `beside` must match another field of the same list item. Include a complete price, date or time. Keep spacing exactly as written. If a new email address or phone number would disagree with its link, review the words and destination together in a separate edit. Use `replace_site_text` for a single rename everywhere.
 - Match the client's request against the actual site. Keep questions, instructions about the layout and anything still awaiting approval separate. Report them alongside the edits. Shared layouts, metadata, image descriptions and link destinations need their own review.
 - With `needs_input`, nothing in the list has changed. Check `unresolved` for each row number starting at 1. Use a more specific phrase or add the chosen `matchId` to that row and retry the list on the same revision. Ask the author when uncertain. A conflict needs a single replacement for that field.
 - Check `revisions` against the request. Review the rendered pages, open any changed disclosures and verify the links. Use `studio_finish` after review. To try changes on an existing proposal, pass its ID and version in place of the project ID and revision. To test a new list without opening a proposal use `mode: "check"`.
 
-With a runbook service, ask for a generic list of exact text replacements. Keep all wording in `prepare.values.items` and use `prepare.reuse: true`. When the only missing information is which matches to use, send `fill` with the prepared ID and a `rows` entry containing only `matchId` for each unresolved row. Review the returned changes and send the exact `preview` once. The site search, choices and preview stay local.
+With a runbook service, ask for a generic list of exact text replacements. Keep all wording in `prepare.values.items` and use `prepare.reuse: true`. When the only missing information is which matches to use, send `fill` with the prepared ID and a `rows` entry containing only `matchId` for each unresolved row. A clean reusable plan shows `resolved` and the full `changes`. Check that the count and inputs match the request. Send the exact `preview` once for the location and surrounding words of each change. The site search, choices and preview stay local.
 
 ### Review a client change list
 
