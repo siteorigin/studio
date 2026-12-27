@@ -40,6 +40,7 @@ Ask for a screenshot of the whole page, one section or a single item. On a menu 
 - “Show the same section as a wireframe at 767 and 768 pixels wide.”
 - “Before saving this component, try long and empty headings on phone and desktop. Fix any overflow and check again.”
 - “The ticket panel is too wide and the text looks faint on my phone. Test fixes on a copy and show me how they look on the booking page before saving.”
+- “Which warnings were already there? Show me any new problems on phones, tablets or desktops before you save.”
 - “Did the font size and line height change only on phones? Check the heading at 390, 768 and 1280 pixels wide.”
 - “Does the new heading leave a word on its own on the last line? Compare it with the saved heading on a phone and a desktop.”
 - “Show me just the session title beside the 10 am slot, with enough space to see the time.”
@@ -54,6 +55,8 @@ Ask for a screenshot of the whole page, one section or a single item. On a menu 
 Your agent can open a menu or FAQ built with the browser’s disclosure control in a temporary preview. If two sections ask the same question, ask for a close-up of the question and answer in the second section. The agent can also show hover and focus styles without activating a link or button. Ask it to compare the two states and zoom in on what changed. For a Tab check Studio pauses the page’s scripts and follows the browser’s built-in keyboard navigation. A disabled button can be skipped by design. Test the full site in a browser before publishing, including any keyboard shortcuts you added.
 
 When your agent opens Studio’s assistant, you choose what to ask. Opening the panel leaves your draft in place and sends no message.
+
+When comparing an edit with the saved page, Studio tells your agent which warnings appeared, changed or disappeared. It flags screen sizes it couldn’t compare and checks that covered fewer elements. If a warning went away, make sure the text, links and buttons you need are still there.
 
 Before you publish, ask the agent to check the site and list what it couldn't check. Studio samples pages, articles and archives at phone and desktop widths. Name any pages you particularly want checked. A website export gives Studio the files it needs to measure page size. Neither check puts your site online.
 

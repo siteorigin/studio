@@ -353,6 +353,12 @@ it('does not use a new page as evidence of its own earlier layout', async () => 
   expect(opened.body.status, JSON.stringify(opened.body)).toBe('proposed');
   const options = { pageId: '/open/', refs: [{ owner, nodeId: 'n_plans' }], widths: [390] };
   expect((await inspect({ ...options, compare: 'saved' }, opened.body.proposal)).body.message).toMatch(/starting revision/);
+  const check = await r.call('studio_read', {
+    operation: 'check_responsive',
+    proposal: opened.body.proposal,
+    input: { pageId: options.pageId, compare: 'saved' }
+  });
+  expect(check.body.message).toMatch(/starting revision/);
   expect(mount).not.toHaveBeenCalled();
   r.studio.inspectPage = async ({ width }) => report(width);
   const current = await inspect(options, opened.body.proposal);

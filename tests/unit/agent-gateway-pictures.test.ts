@@ -84,6 +84,248 @@ it('checks all three widths on one isolated proposal and reports unavailable wid
 const count = { checked: 10, failed: 0, unverified: 0 };
 const checks = { contrast: count, overlaps: count, clippedText: count, tapTargets: count };
 
+it('compares grouped responsive findings before and after a proposal without saving it', async () => {
+  const { r, home, target, propose } = await camera();
+  const state = r.session.state;
+  const revision = r.session.revision;
+  const { proposal } = await propose();
+  const visits = vi.spyOn(r.studio, 'preparePage');
+  const releases = vi.spyOn(r.studio, 'releasePage');
+  const input = { pageId: home.route, compare: 'saved' };
+  const read = (props: Record<string, unknown> = {}) => r.call('studio_read', { operation: 'check_responsive', input, ...props });
+  expect((await read()).body.message).toContain('proposal');
+  expect((await read({ proposal, input: { ...input, compare: 'unknown' } })).isError).toBe(true);
+  expect(visits).not.toHaveBeenCalled();
+  r.studio.inspectPage = async ({ width }, _, view) => {
+    const before = view.state() === state;
+    const issues: unknown[] = [{ kind: 'text-overflow', ref: target, message: 'Both' }];
+    if (width === 390 || (width === 834 && before))
+      issues.push({ kind: 'element-overflow', ref: target, message: before ? '25px' : '8px' });
+    if (width === 1280)
+      issues.push(
+        before ? { kind: 'broken-image', ref: target, message: 'Old image' } : { kind: 'horizontal-overflow', message: 'Page scrolls' }
+      );
+    return { issues, checks };
+  };
+  const { body } = await read({ proposal });
+  expect(body, JSON.stringify(body)).toMatchObject({
+    proposal,
+    proposalVersion: 1,
+    pageId: home.id,
+    comparedWithRevision: revision,
+    complete: true,
+    review: true,
+    added: 1,
+    removed: 1,
+    changed: 1,
+    unchanged: 1,
+    total: 3,
+    offset: 0,
+    widths: [
+      { width: 390, compared: true },
+      { width: 834, compared: true },
+      { width: 1280, compared: true }
+    ]
+  });
+  expect(body.changes).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ op: 'added', kind: 'horizontal-overflow', measures: [{ viewport: 'desktop', message: 'Page scrolls' }] }),
+      expect.objectContaining({
+        op: 'removed',
+        kind: 'broken-image',
+        ref: target,
+        measures: [{ viewport: 'desktop', message: 'Old image' }]
+      }),
+      expect.objectContaining({
+        op: 'changed',
+        kind: 'element-overflow',
+        ref: target,
+        measures: [{ viewport: 'phone', message: '8px' }],
+        before: {
+          measures: [
+            { viewport: 'phone', message: '25px' },
+            { viewport: 'tablet', message: '25px' }
+          ]
+        }
+      })
+    ])
+  );
+  expect(JSON.stringify(body.changes)).not.toContain('Both');
+  expect(visits).toHaveBeenCalledTimes(2);
+  expect(releases).toHaveBeenCalledTimes(2);
+  expect(r.session.state).toBe(state);
+  expect(r.requests).toEqual([]);
+});
+
+it('compares only complete widths and reports the missing evidence on the right side of the comparison', async () => {
+  const { r, home, propose } = await camera();
+  const state = r.session.state;
+  const { proposal } = await propose();
+  const warning = { kind: 'text-overflow', message: 'Long heading' };
+  r.studio.inspectPage = async ({ width }, _, view) => {
+    if (view.state() === state) {
+      if (width === 834) return { checks, issues: [], issueCount: 43 };
+      return { checks, issues: [warning] };
+    }
+    if (width === 390) throw new Error('No phone');
+    return { checks, issues: width === 834 ? [warning] : [] };
+  };
+  const input = { pageId: home.id, compare: 'saved' };
+  const read = () => r.call('studio_read', { operation: 'check_responsive', proposal, input });
+  expect((await read()).body).toMatchObject({
+    complete: false,
+    review: true,
+    added: 0,
+    removed: 1,
+    changed: 0,
+    unchanged: 0,
+    total: 1,
+    widths: [
+      { width: 390, compared: false, after: { error: 'No phone' } },
+      { width: 834, compared: false, before: { omittedIssues: 43 } },
+      { width: 1280, compared: true }
+    ],
+    changes: [{ op: 'removed', kind: 'text-overflow', measures: [{ viewport: 'desktop', message: 'Long heading' }] }]
+  });
+  r.studio.inspectPage = async ({ width }, _, view) => {
+    if (view.state() === state) return { checks, issues: [warning] };
+    if (width === 390) return { issues: [], checks: { ...checks, contrast: { ...count, unverified: 2 } } };
+    if (width === 834) return { issues: [], checks: { ...checks, clippedText: { ...count, incomplete: true } } };
+    return { issues: [], checks, runtimeErrorCount: 1 };
+  };
+  expect((await read()).body).toMatchObject({
+    complete: false,
+    review: true,
+    total: 0,
+    changes: [],
+    widths: [
+      { compared: false, after: { unlistedContrast: 2 } },
+      { compared: false, after: { incompleteChecks: ['clippedText'] } },
+      { compared: false, after: { runtimeErrors: 1 } }
+    ]
+  });
+});
+
+it('pages changes after comparing every reported finding and keeps repeated contrast counts', async () => {
+  const { r, home, propose } = await camera();
+  const state = r.session.state;
+  const { proposal } = await propose();
+  r.studio.inspectPage = async ({ width }, _, view) => {
+    if (width !== 390) return { checks, issues: [] };
+    const before = view.state() === state;
+    const issues = Array.from({ length: before ? 2 : 13 }, (_, i) => ({
+      kind: 'contrast-unverified',
+      message: 'Check text',
+      text: 'Copy ' + i,
+      count: i === 0 && !before ? 3 : 1
+    }));
+    return { checks: { ...checks, contrast: { ...count, unverified: before ? 2 : 15 } }, issues };
+  };
+  const read = async (offset: number) =>
+    (await r.call('studio_read', { operation: 'check_responsive', proposal, input: { pageId: home.id, compare: 'saved', offset } })).body;
+  const a = await read(0);
+  const b = await read(10);
+  expect(a).toMatchObject({ complete: true, review: true, added: 11, removed: 0, unchanged: 1, changed: 1, total: 12, nextOffset: 10 });
+  expect(b).toMatchObject({ total: 12, offset: 10 });
+  expect(b).not.toHaveProperty('nextOffset');
+  const rows = [a, b].flatMap((x) => x.changes as { text: string }[]);
+  expect(new Set(rows.map((x) => x.text)).size).toBe(12);
+  expect(rows.find((r) => r.text === 'Copy 0')).toMatchObject({ op: 'changed', measures: [{ viewport: 'phone', count: 3 }] });
+});
+
+it('pins the shared palette and calls out a smaller set of checked elements when a finding disappears', async () => {
+  const { r, home } = await camera();
+  const state = r.session.state;
+  const preview = await r.call('studio_edit', {
+    mode: 'preview',
+    changes: [{ operation: 'token.setColorScheme', input: { mode: 'system' } }]
+  });
+  expect(preview.body.status).toBe('proposed');
+  const read = (extra = {}) =>
+    r.call('studio_read', {
+      proposal: preview.body.proposal,
+      operation: 'check_responsive',
+      input: { pageId: home.id, compare: 'saved', ...extra }
+    });
+  r.studio.previewScheme = () => 'dark';
+  const palettes: unknown[] = [];
+  r.studio.inspectPage = async ({ width, scheme }, _, view) => {
+    palettes.push(scheme);
+    if (width !== 390) return { checks, issues: [] };
+    if (view.state() === state)
+      return {
+        checks: { ...checks, tapTargets: { ...count, checked: 11, failed: 1 } },
+        issues: [{ kind: 'small-tap-target', text: 'Chat', message: '12 px' }]
+      };
+    return { checks, issues: [] };
+  };
+  expect((await read({ scheme: 'dark' })).body.message).toContain('one palette');
+  expect(palettes).toEqual([]);
+  expect((await read()).body).toMatchObject({
+    complete: true,
+    scheme: 'light',
+    removed: 1,
+    added: 0,
+    review: true,
+    widths: [{ width: 390, compared: true, fewerChecks: { tapTargets: { before: 11, after: 10 } } }, { width: 834 }, { width: 1280 }]
+  });
+  expect(palettes).toEqual(Array(6).fill('light'));
+});
+
+it('refuses to infer a clean comparison from the wrong screen size, a skipped check or missing failure details', async () => {
+  const { r, home, propose } = await camera();
+  const { proposal } = await propose();
+  const state = r.session.state;
+  r.studio.inspectPage = async ({ width }, _, view) => {
+    if (view.state() === state) return { checks, issues: [] };
+    if (width === 390) return { checks, viewportWidth: 1280, issues: [] };
+    if (width === 834) return { checks: { ...checks, overlaps: { ...count, skipped: 'Layout unavailable' } }, issues: [] };
+    return { checks: { ...checks, contrast: { ...count, failed: 4 } }, issues: [{ kind: 'low-contrast', message: 'Faint', count: 3 }] };
+  };
+  const read = await r.call('studio_read', { proposal, operation: 'check_responsive', input: { pageId: home.id, compare: 'saved' } });
+  expect(read.body).toMatchObject({
+    complete: false,
+    review: true,
+    total: 0,
+    widths: [
+      { compared: false, after: { error: expect.stringContaining('390') } },
+      { compared: false, after: { incompleteChecks: ['overlaps'] } },
+      { compared: false, after: { unlistedFailures: 1 } }
+    ]
+  });
+});
+
+it('flags capped reports and runtime errors even outside a comparison', async () => {
+  const { r, home, target } = await camera();
+  r.studio.inspectPage = async ({ width }) => ({
+    checks,
+    issues: [],
+    ...(width === 390 ? { issueCount: 4 } : width === 834 ? { runtimeErrors: ['Oops'] } : {})
+  });
+  const { body } = await r.call('studio_read', { operation: 'check_responsive', input: { pageId: home.id } });
+  expect(body).toMatchObject({ complete: false, widths: [{ omittedIssues: 4 }, { runtimeErrors: 1 }, { width: 1280 }] });
+  const preview = await r.call('studio_edit', {
+    mode: 'check',
+    changes: [{ operation: 'set_text', input: { target, field: 'heading', text: 'The new showroom' } }],
+    render: ['/']
+  });
+  expect(preview.body).toMatchObject({
+    rendered: {
+      complete: false,
+      review: true,
+      pages: [
+        {
+          incomplete: [
+            { width: 390, omittedIssues: 4 },
+            { width: 834, runtimeErrors: 1 }
+          ]
+        }
+      ]
+    }
+  });
+  expect(JSON.stringify(preview.body.rendered)).not.toContain('Oops');
+});
+
 it('renders a disposable edit and a real preview without saving, and refuses to render and apply in one step', async () => {
   const { r, home, target } = await camera();
   const before = r.session.state;

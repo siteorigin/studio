@@ -16,6 +16,7 @@ import { READ_SOURCE_ARGS, sourceReadProblem } from '@agent/source-args';
 import { normalizeRoute, validateRoute } from '@shared/routes';
 import type { Reply } from '../agent-gateway/gateway';
 import { OUTLINE_ARGS, outlineProblem } from '../agent-gateway/outline-args';
+import { RESPONSIVE_ARGS } from '../agent-gateway/responsive-args';
 import { lookProblem, SURFACE } from '../agent-gateway/surface';
 import { prepareBatch } from './runbook-batch';
 
@@ -30,7 +31,7 @@ const step = z.union([
   }),
   z.strictObject({
     tool: z.literal('studio_read'),
-    operation: z.enum(['inspect_outline', 'inspect_layout', 'compare_layout', 'inspect_component', 'read_source']),
+    operation: z.enum(['inspect_outline', 'inspect_layout', 'compare_layout', 'inspect_component', 'read_source', 'check_responsive']),
     proposal: z.literal('$proposal'),
     input
   }),
@@ -417,6 +418,11 @@ export async function bindGuide(
       }
       if (step.operation === 'inspect_layout' && !PREVIEW_LAYOUT_ARGS.strict().safeParse(step.input).success)
         return unavailable('Check the inspect_layout inputs and supplied values for this step.');
+      if (step.operation === 'check_responsive') {
+        const args = RESPONSIVE_ARGS.safeParse(step.input);
+        if (!args.success || (args.data.compare && id === undefined))
+          return unavailable('Check the check_responsive inputs. Comparing with the starting revision needs a proposal.');
+      }
       if (step.operation === 'compare_layout') {
         const args = COMPARE_LAYOUT_ARGS.safeParse(step.input);
         if (!args.success) return unavailable('Check the compare_layout inputs and supplied values for this step.');

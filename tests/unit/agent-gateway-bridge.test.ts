@@ -725,6 +725,17 @@ describe('preparing guidance on the open project', () => {
       proposalVersion,
       steps: [{ ...boxes, proposal, input: { ...boxes.input, pageId: home.id, refs } }]
     });
+    const responsive = { ...boxes, operation: 'check_responsive', input: { pageId: '$page', compare: 'saved' } };
+    expect(await check([responsive])).toMatchObject({
+      status: 'ready',
+      proposal,
+      proposalVersion,
+      steps: [{ ...responsive, proposal, input: { ...responsive.input, pageId: home.id } }]
+    });
+    expect(await check([{ ...responsive, proposal: undefined }], {})).toMatchObject({ status: 'unavailable' });
+    for (const invalid of [{ compare: 'rest' }, { offset: -1 }, { scheme: 'unknown' }, { width: 390 }]) {
+      expect(await check([{ ...responsive, input: { ...responsive.input, ...invalid } }])).toMatchObject({ status: 'unavailable' });
+    }
     const typography = { ...boxes, input: { ...boxes.input, text: true } };
     expect(await check([typography], { proposal, refs })).toMatchObject({
       status: 'ready',

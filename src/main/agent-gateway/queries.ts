@@ -16,6 +16,7 @@ import { familyUses } from '@shared/fonts';
 import { partVariable } from '@shared/part-variables';
 import { scopeForWidth } from '@shared/responsive-scopes';
 import { responsiveReport } from './responsive-report';
+import { RESPONSIVE_ARGS } from './responsive-args';
 import { ruleToken } from '@shared/start-styles';
 import { styleProvenance, type ProvenanceEntry } from '@shared/style-provenance';
 import { followToken, STYLE_PROP_MAP, VIEWPORT_PRESETS, type StyleLayer } from '@shared/styles';
@@ -298,15 +299,11 @@ const responsive = query({
   id: 'check_responsive',
   title: 'Check a page on phone, tablet and desktop',
   summary:
-    'Measure overflow, clipping, contrast and tap targets on a saved page or a proposal. Check complete, findings and unlistedContrast. Each width lists its totals and any error or incompleteChecks.',
+    'Measure overflow, clipping, contrast and tap targets. Check complete, findings and unlistedContrast. With compare, changes lists added, removed and changed groups at fully measured widths only. A removed finding may belong to a hidden or removed element. Review unchanged findings on the proposal without compare.',
   area: 'check',
-  keywords: ['mobile', 'responsive', 'launch', 'overflow', 'contrast', 'clipping', 'tap'],
+  keywords: ['mobile', 'responsive', 'launch', 'overflow', 'contrast', 'clipping', 'tap', 'regressions'],
   related: ['inspect_layout', 'studio_look', 'inspect_outline'],
-  schema: z.strictObject({
-    pageId: z.string().min(1).describe('Page ID, entry ID or route.'),
-    scheme: z.enum(['light', 'dark']).optional().describe('Choose a palette on a site with two. Defaults to the canvas palette.'),
-    offset: z.number().int().nonnegative().default(0).describe('Continue at nextOffset on the same version.')
-  }),
+  schema: RESPONSIVE_ARGS,
   read: responsiveReport
 });
 

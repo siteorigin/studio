@@ -635,7 +635,8 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
         style(rootNodeId, 'base', 'background', '#ffffff'),
         style(textId, 'base', 'color', '#121212'),
         style(textId, 'phone', 'color', '#dddddd'),
-        width('725px')
+        width('725px'),
+        { operation: 'node.insert', input: { owner: { kind: 'page', id: pageId }, definitionId, index: 0 } }
       ]
     })
   ).body;
@@ -643,12 +644,36 @@ async function componentRoundTrip(projectId, pageId, snapshot) {
   assert.deepEqual(trial.repair?.changes, [width('fill'), style(textId, 'phone', 'color', null)], JSON.stringify(trial));
   assert.equal(trial.repair.remaining, 0);
   assert.equal(trial.proposalVersion, 1);
+  const responsiveChanges = async () => {
+    const { body } = await ok('studio_read', {
+      operation: 'check_responsive',
+      proposal: combined.proposal,
+      input: { pageId, compare: 'saved' }
+    });
+    assert.ok(body.complete && body.widths.every((w) => w.compared), JSON.stringify(body));
+    assert.equal(body.comparedWithRevision, revision);
+    return body;
+  };
+  const introduced = await responsiveChanges();
+  assert.equal(introduced.proposalVersion, 1);
+  for (const kind of ['horizontal-overflow', 'low-contrast']) {
+    const change = introduced.changes.find((c) => c.op === 'added' && c.kind === kind);
+    assert.deepEqual(
+      change?.measures.map((m) => m.viewport),
+      ['phone'],
+      JSON.stringify(introduced)
+    );
+  }
   const revised = (
     await ok('studio_edit', { proposal: combined.proposal, proposalVersion: trial.proposalVersion, changes: trial.repair.changes })
   ).body;
   const afterRepair = await measure(combined.proposal);
   assert.equal(afterRepair.proposalVersion, 2);
   assert.ok(!afterRepair.incomplete && !afterRepair.findings && !afterRepair.unverifiedContrast, JSON.stringify(afterRepair));
+  const corrected = await responsiveChanges();
+  assert.equal(corrected.proposalVersion, 2);
+  assert.equal(corrected.added, 0, JSON.stringify(corrected));
+  assert.equal(corrected.changed, 0, JSON.stringify(corrected));
   await ok('studio_finish', { proposal: combined.proposal, proposalVersion: revised.proposalVersion, action: 'discard' });
   assert.equal((await ok('studio_context')).body.revision, revision);
   assert.deepEqual(await snapshot(), before);

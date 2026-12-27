@@ -69,6 +69,10 @@ export interface ResponsiveWidthResult {
   findings: ResponsiveFinding[];
   /** The readability checks' totals; a check skipped at this width says why (tap targets above phone width). */
   checks?: InspectionChecks;
+  /** The preview caps all kinds of issue together. Omitted issues may include responsive findings. */
+  omittedIssues?: number;
+  /** A failed page script can leave part of the page missing. */
+  runtimeErrors?: number;
   /** Set when the page could not be measured at this width. */
   error?: string;
   /** The project revision the preview served for this width's measurement. */
@@ -100,10 +104,27 @@ export interface CompletedResponsiveCheck {
 export function responsiveWidthResult(viewport: ResponsiveViewport, report: unknown): ResponsiveWidthResult {
   const width = responsiveWidth(viewport);
   if (!report || typeof report !== 'object') return { viewport, width, findings: [], error: 'The page could not be measured.' };
-  const r = report as { error?: unknown; issues?: unknown; checks?: unknown; previewRevision?: unknown };
+  const r = report as {
+    error?: unknown;
+    issues?: unknown;
+    issueCount?: unknown;
+    runtimeErrors?: unknown;
+    runtimeErrorCount?: unknown;
+    viewportWidth?: unknown;
+    checks?: unknown;
+    previewRevision?: unknown;
+  };
   if (r.error) return { viewport, width, findings: [], error: typeof r.error === 'string' ? r.error : 'The page could not be measured.' };
+  if (r.viewportWidth !== undefined && r.viewportWidth !== width)
+    return { viewport, width, findings: [], error: `The preview did not load at ${width} px.` };
+  const issues = Array.isArray(r.issues) ? (r.issues as InspectionIssue[]) : [];
+  const omitted = typeof r.issueCount === 'number' ? r.issueCount - issues.length : 0;
+  const errors = Math.max(
+    typeof r.runtimeErrorCount === 'number' ? r.runtimeErrorCount : 0,
+    Array.isArray(r.runtimeErrors) ? r.runtimeErrors.length : 0
+  );
   const findings: ResponsiveFinding[] = [];
-  for (const i of Array.isArray(r.issues) ? (r.issues as InspectionIssue[]) : []) {
+  for (const i of issues) {
     if (!i || typeof i !== 'object' || !isResponsiveKind(i.kind)) continue;
     findings.push({
       kind: i.kind,
@@ -118,6 +139,8 @@ export function responsiveWidthResult(viewport: ResponsiveViewport, report: unkn
     viewport,
     width,
     findings,
+    ...(omitted > 0 ? { omittedIssues: omitted } : {}),
+    ...(errors > 0 ? { runtimeErrors: errors } : {}),
     ...(r.checks && typeof r.checks === 'object' ? { checks: r.checks as InspectionChecks } : {}),
     ...(typeof r.previewRevision === 'number' ? { previewRevision: r.previewRevision } : {})
   };
