@@ -181,7 +181,7 @@ async function read(state: ProjectState, input: z.infer<typeof COMPARE_LAYOUT_AR
       const views: View[] = [];
       // One measurement per hidden window. Keep the snapshot mounted until every started
       // measurement settles, even if a different width failed or the caller canceled.
-      const options = { targets, scheme, ...(input.text || sets ? { computed: true } : {}) };
+      const options = { targets, scheme, ...(input.text || sets ? { computed: true, styleFields: input.styles ?? [] } : {}) };
       for (let start = 0; start < widths.length; start += MEASURE_AT_ONCE) {
         const batch = widths.slice(start, start + MEASURE_AT_ONCE);
         const measuredWidths = await Promise.allSettled(
@@ -236,7 +236,7 @@ export const layoutBoxes = {
   summary:
     'Measure boxes, selected CSS values and text wrapping across breakpoints without images. Check card positions, phone stacking, hidden elements or what moved in a proposal.',
   detail:
-    'Give the same refs as inspect_layout. Each view lists boxes in DOM order. Use itemId to follow a row through a reorder. Add field instead of partId for one marked text field in that row. With compare saved, changedRefs lists changed boxes. With text, target a heading or paragraph. The first three matches can report occupied lines in one horizontal flow. textChanged compares line widths and the last line word count, separately from boxes. With styles, request up to eight computed properties. styleIds refer to styleSets across all widths. stylesChanged compares these values in the first three matches. Null means incomplete. Use studio_look to check appearance and inspect_layout for spacing.',
+    'Give the same refs as inspect_layout. Each view lists boxes in DOM order. Use itemId to follow a row through a reorder. Add field instead of partId for one marked text field in that row. With compare saved, changedRefs lists changed boxes. With text, target a heading or paragraph. The first three matches can report occupied lines in one horizontal flow. textChanged compares line widths and the last line word count, separately from boxes. With styles, request up to eight computed properties. Compare paddingBlockStart and marginBlockStart to separate inner and outer space. styleIds refer to styleSets across all widths. stylesChanged compares these values in the first three matches. Null means incomplete. Use studio_look to check appearance and inspect_layout for spacing.',
   area: 'check',
   keywords: [
     'breakpoint',
@@ -272,7 +272,8 @@ export const layoutBoxes = {
     'line height',
     'typography',
     'color',
-    'geometry',
+    'padding',
+    'margins',
     'grid tracks'
   ],
   related: ['inspect_layout', 'inspect_styles', 'check_responsive', 'inspect_outline', 'studio_look'],

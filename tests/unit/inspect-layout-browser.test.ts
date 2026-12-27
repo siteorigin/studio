@@ -847,6 +847,64 @@ describe('layout inspection of chosen elements (#743)', () => {
     expect(await read(768, 'display:none')).not.toHaveProperty('picture');
   });
 
+  it.skipIf(!browserInstalled)('compares a code placement on its styled section instead of its invisible editor wrapper', async () => {
+    const wrapper = (name: string, inner: string) => `<div ${so(name)} data-so-code="true" style="display:contents">${inner}</div>`;
+    const body =
+      `<style>
+      .plans { padding-block:48px;display:grid;row-gap:12px; }
+      @media (width < 768px) { .plans { padding-block:17px } }
+    </style>` +
+      wrapper('saved', '<style>.other{color:red}</style><section class="plans">Pricing</section>') +
+      wrapper('quoted', '<span>Auxiliary content</span><section class="plans so-o-quoted-root so-code-root">Member rates</section>') +
+      wrapper('ambiguous', '<section class="plans">One</section><section>Two</section>');
+    const targets = ['saved', 'quoted', 'ambiguous'].map((id) => at(id));
+    const read = async (width: number, styleFields?: string[]) =>
+      (await inspect(body, width, { targets, computed: true, styleFields })).targets!.map((t) => t.elements[0]);
+    const fields = ['display', 'paddingBlockStart', 'rowGap'];
+    for (const width of [767, 768]) {
+      const [saved, quoted, many] = await read(width, fields);
+      for (const section of [saved, quoted])
+        expect(section).toHaveProperty('computed', { display: 'grid', paddingBlockStart: width === 767 ? '17px' : '48px', rowGap: '12px' });
+      expect(many).not.toHaveProperty('computed');
+      expect(many).toMatchObject({ visible: true, box: { width } });
+    }
+    expect((await read(390))[0]).toHaveProperty('computed.rowGap', '12px');
+  });
+
+  it.skipIf(!browserInstalled)('reads only requested logical sides for comparisons, including RTL and vertical flows', async () => {
+    const body = `<style>
+      section { direction:rtl; padding:1px 2px 3px 4px; margin:5px 6px 7px 8px; --local:private-value; box-sizing:border-box }
+      @media (width < 768px) { section { writing-mode:vertical-rl; padding-block:17px 19px; } }
+    </style><section ${so('box')}>Two</section>`;
+    const read = async (width: number, styleFields?: string[], computed = true) =>
+      (await inspect(body, width, { targets: [at('box')], computed, styleFields })).targets![0].elements[0];
+    const fields = [
+      'paddingBlockStart',
+      'paddingBlockEnd',
+      'paddingInlineStart',
+      'paddingInlineEnd',
+      'marginBlockStart',
+      'marginBlockEnd',
+      'marginInlineStart',
+      'marginInlineEnd'
+    ];
+    expect(await read(768, fields)).toHaveProperty(
+      'computed',
+      Object.fromEntries(fields.map((field, i) => [field, [1, 3, 2, 4, 5, 7, 6, 8][i] + 'px']))
+    );
+    expect(await read(767, fields)).toHaveProperty(
+      'computed',
+      Object.fromEntries(fields.map((field, i) => [field, [17, 19, 3, 1, 6, 8, 7, 5][i] + 'px']))
+    );
+    expect(await read(767, ['direction', 'writingMode', 'boxSizing', '--local', 'backgroundImage', 'rowGap'])).toHaveProperty('computed', {
+      direction: 'rtl',
+      writingMode: 'vertical-rl',
+      boxSizing: 'border-box'
+    });
+    expect(await read(768)).not.toHaveProperty('computed.paddingBlockStart');
+    expect(await read(768, fields, false)).not.toHaveProperty('computed');
+  });
+
   it.skipIf(!browserInstalled)('measures the resolved type, colors and grid at the requested width only on demand', async () => {
     const body = `<style>
       .plans { --local:private-copy; color:#135; display:grid; gap:12px; grid-template-columns:1fr 1fr; font:600 18px/24px serif; }

@@ -5,6 +5,7 @@
  * behind, and its findings named as operations address them. Only structural and geometric evidence is collected; no
  * pixels leave the app. Pure but for what `deps` gives, so it is tested without Electron.
  */
+import type { INSPECT_STYLES } from '@shared/inspect-styles';
 import type { InspectLayoutOptions } from '@shared/api';
 import type { ElementRef, ProjectState } from '@shared/types';
 import type { ListTarget } from './capture-area';
@@ -25,7 +26,10 @@ import {
  * `pageId`: a page's or an entry's ID, or a published entry's or a collection index's address (see measuredTree).
  * `targets`: only these elements are measured; `focus`: only findings on these elements are listed.
  */
-export type LayoutOptions = Omit<InspectLayoutOptions, 'targets'> & { targets?: Array<ElementRef | ListTarget> };
+export type LayoutOptions = Omit<InspectLayoutOptions, 'targets'> & {
+  targets?: Array<ElementRef | ListTarget>;
+  styleFields?: readonly (typeof INSPECT_STYLES)[number][];
+};
 export type LayoutRequest = { requestId: string; pageId: string; width: number } & LayoutOptions;
 
 /**
@@ -262,7 +266,7 @@ function measure(req: LayoutRequest, attempt: number, deps: LayoutDeps, at?: (ro
           ...(deps.timing ? { timing: true } : {}),
           ...(targets ? { targets } : {}),
           ...(req.markup && targets ? { markup: true } : {}),
-          ...(req.computed && targets ? { computed: true } : {}),
+          ...(req.computed && targets ? { computed: true, ...(req.styleFields ? { styleFields: req.styleFields } : {}) } : {}),
           ...(focus ? { focus } : {})
         };
       }

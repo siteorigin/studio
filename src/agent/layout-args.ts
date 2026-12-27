@@ -1,7 +1,7 @@
 /** Shared inspection contracts for chat, the Studio gateway and the plain Node bridge.
  * Keep this file independent of the renderer and the implementation of the tools. */
 import { z } from 'zod';
-import { INSPECT_STYLES } from '@shared/inspect-styles';
+import { INSPECT_STYLES, MAX_STYLE_FIELDS } from '@shared/inspect-styles';
 
 /** How many elements one call measures at most. */
 const MAX_LAYOUT_TARGETS = 10;
@@ -100,9 +100,11 @@ export const COMPARE_LAYOUT_ARGS = z.strictObject({
   styles: z
     .array(z.enum(INSPECT_STYLES))
     .min(1)
-    .max(8)
+    .max(MAX_STYLE_FIELDS)
     .optional()
-    .describe('Include these computed CSS values for up to three matches per ref. Request grid and flex properties on their containers.'),
+    .describe(
+      'Compare computed CSS values for up to three matches per ref. Use logical sides for padding and margins. Request grid and flex properties on their containers.'
+    ),
   compare: z.literal('saved').optional().describe('With a proposal, include changed bounds from its starting revision.')
 });
 

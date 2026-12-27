@@ -149,6 +149,46 @@ it('compares the requested computed styles across contexts even when the boxes a
   expect(plain.body.views).toEqual([expect.objectContaining({ targets: [{ ref: 1, boxes }] })]);
 });
 
+it('compares requested logical spacing independently of a fixed box and only asks the preview for those values', async () => {
+  const { r, inspect, preview } = await project();
+  const proposal = await preview();
+  const styles = ['paddingBlockStart', 'paddingBlockEnd', 'marginBlockStart', 'marginBlockEnd'];
+  const requested: unknown[] = [];
+  r.studio.inspectPage = async ({ width, computed, styleFields }, _signal, target) => {
+    requested.push({ computed, styleFields });
+    const padding = target.state() !== r.session.state && width < 768 ? '17px' : '48px';
+    return report(width, [
+      {
+        ...element(),
+        computed: {
+          paddingBlockStart: padding,
+          paddingBlockEnd: padding,
+          marginBlockStart: '8px',
+          marginBlockEnd: '0px',
+          boxSizing: 'border-box'
+        }
+      }
+    ]);
+  };
+  const { body } = await inspect({ widths: [767, 768], styles, compare: 'saved' }, proposal);
+  expect(requested).toEqual(Array(4).fill({ computed: true, styleFields: styles }));
+  expect(body.styleSets).toEqual(
+    ['17px', '48px'].map((padding, i) => ({
+      id: i + 1,
+      paddingBlockStart: padding,
+      paddingBlockEnd: padding,
+      marginBlockStart: '8px',
+      marginBlockEnd: '0px'
+    }))
+  );
+  expect(body.views).toMatchObject([
+    { width: 767, changedRefs: [], targets: [{ styleIds: [1], beforeStyleIds: [2], stylesChanged: true }] },
+    { width: 768, changedRefs: [], targets: [{ styleIds: [2], stylesChanged: false }] }
+  ]);
+  await inspect({ widths: [390], text: true });
+  expect(requested.at(-1)).toEqual({ computed: true, styleFields: [] });
+});
+
 it('keeps incomplete style evidence distinct from an unchanged property and from text wrapping', async () => {
   const { r, inspect, preview } = await project();
   const proposal = await preview();

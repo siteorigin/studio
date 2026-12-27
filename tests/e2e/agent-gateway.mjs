@@ -1671,7 +1671,8 @@ try {
   const row = { pageId: '/pricing', componentId: 'pricing.plans' };
   const rows = [
     { ...row, props: { heading: 'Class fees for the spring term' } },
-    { ...row, partId: 'grid', scope: 'phone', styles: { columns: 1 } }
+    { ...row, partId: 'grid', scope: 'phone', styles: { columns: 1 } },
+    { ...row, partId: 'root', scope: 'phone', styles: { paddingBlock: '17px' } }
   ];
   const operation = 'edit_page_fields';
   const batch = await ok('studio_edit', {
@@ -1683,6 +1684,43 @@ try {
   assert.equal(batch.body.status, 'proposed');
   assert.deepEqual(batch.body.onlyPages, [pricing.id]);
   assert.equal(batch.body.rendered.complete, true);
+  const widths = [390, 767, 768, 1280];
+  const spacing = (
+    await ok('studio_read', {
+      operation: 'compare_layout',
+      proposal: batch.body.proposal,
+      input: {
+        pageId: pricing.id,
+        refs: [{ ...placement, partId: 'root' }],
+        widths,
+        styles: ['paddingBlockStart', 'paddingBlockEnd', 'marginBlockStart', 'marginBlockEnd'],
+        compare: 'saved'
+      }
+    })
+  ).body;
+  assert.deepEqual(
+    spacing.views.map((v) => v.width),
+    widths
+  );
+  for (const {
+    width,
+    targets: [target]
+  } of spacing.views) {
+    const values = (id) => spacing.styleSets.find((row) => row.id === id);
+    const current = values(target.styleIds[0]);
+    assert.equal(target.stylesChanged, width < 768, JSON.stringify(spacing));
+    if (width < 768) {
+      const prior = values(target.beforeStyleIds[0]);
+      for (const side of ['Start', 'End']) {
+        assert.equal(current['paddingBlock' + side], '17px');
+        assert.notEqual(prior['paddingBlock' + side], '17px');
+        assert.equal(current['marginBlock' + side], prior['marginBlock' + side]);
+      }
+    } else {
+      assert.notEqual(current.paddingBlockStart, '17px');
+      assert.equal(target.beforeStyleIds, undefined);
+    }
+  }
   assert.deepEqual((await trace(batch.body.proposal)).styles.columns.winning, [
     { source: 'placement', property: 'columns', scope: 'phone', value: 1 }
   ]);

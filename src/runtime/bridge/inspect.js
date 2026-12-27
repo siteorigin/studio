@@ -2,10 +2,17 @@
 // An inspection the editor asks for: layout, readability, rhythm and the elements it names, in one report
 // ---------------------------------------------------------------------------
 
-import { CONTAINER_STYLES, ELEMENT_STYLES, FLEX_STYLES, GRID_STYLES, MAX_COMPUTED_STYLE_LENGTH } from '../../shared/inspect-styles.ts';
+import {
+  BOX_STYLES,
+  CONTAINER_STYLES,
+  ELEMENT_STYLES,
+  FLEX_STYLES,
+  GRID_STYLES,
+  MAX_COMPUTED_STYLE_LENGTH
+} from '../../shared/inspect-styles.ts';
 import { bridge } from './state.js';
 import { shownPath } from './navigation.js';
-import { descOf, findAll, rectOf, textPreview } from './dom.js';
+import { CODE_ROOT_CLASS, descOf, findAll, ownBoxOf, rectOf, textPreview } from './dom.js';
 import { imagePath, imageReport, previewState } from './layout.js';
 import { pictureOf } from './picture.js';
 import { textFlowOf } from './text-flow.js';
@@ -280,16 +287,30 @@ function withoutLayouts(targets) {
   }
 }
 
+// A code placement is wrapped for the editor. Its root takes the styles, while rectOf
+// measures the whole placement. Without a marked root, only trust a single box.
+function styleTarget(el, contents) {
+  if (!contents || !Element.prototype.hasAttribute.call(el, 'data-so-code')) return el;
+  const root = ownBoxOf(el);
+  if (root === el) return null;
+  if (root.classList.contains(CODE_ROOT_CLASS)) return root;
+  for (const child of childrenOf(el)) if (child !== root && getComputedStyle(child).display !== 'none') return null;
+  return getComputedStyle(root).display === 'contents' ? null : root;
+}
+
 // A fixed selection of resolved properties. Never copy the entire declaration, image URLs or custom
 // properties. A font stack or resolved grid can be long even on an otherwise small page.
-function computedStyles(s) {
+function computedStyles(s, requested) {
   const fields = [...ELEMENT_STYLES];
+  if (requested) fields.push(...BOX_STYLES);
   if (/grid|flex/.test(s.display)) fields.push(...CONTAINER_STYLES);
   if (s.display.includes('grid')) fields.push(...GRID_STYLES);
   if (s.display.includes('flex')) fields.push(...FLEX_STYLES);
   const result = {};
   for (const field of fields) {
+    if (requested && !requested.includes(field)) continue;
     const value = s[field];
+    if (typeof value !== 'string') continue;
     result[field] = value.length > MAX_COMPUTED_STYLE_LENGTH ? value.slice(0, MAX_COMPUTED_STYLE_LENGTH - 1) + '…' : value;
   }
   return result;
@@ -309,7 +330,7 @@ const boxPixel = (n) => Math.round(Math.round(n * 1024) / 1024);
  */
 const SCROLL_WIDTH = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollWidth').get;
 const SCROLL_HEIGHT = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight').get;
-function targetReport(els, { markup, computed }, spacing) {
+function targetReport(els, { markup, computed, styleFields }, spacing) {
   let omittedLayouts = 0;
   const layoutOf = (el, i) => {
     if (i >= MAX_TARGET_LAYOUTS || Date.now() > spacing.deadline) {
@@ -347,15 +368,16 @@ function targetReport(els, { markup, computed }, spacing) {
       const style = getComputedStyle(el);
       const contents = style.display === 'contents';
       const visible = shows(el, r);
-      const styles = computed && i < MAX_TARGET_LAYOUTS;
-      const picture = styles && visible && pictureOf(el, style);
-      const textFlow = styles && visible && !picture && textFlowOf(el, spacing.deadline);
+      const target = computed && i < MAX_TARGET_LAYOUTS && styleTarget(el, contents);
+      const resolved = target && (target === el ? style : getComputedStyle(target));
+      const picture = target && visible && pictureOf(target, resolved);
+      const textFlow = target && visible && !picture && textFlowOf(target, spacing.deadline);
       // Through the prototype: a form's control named "scrollWidth" would hide the form's own.
       return {
         box,
         scrollWidth: contents ? (box ? box.width : 0) : SCROLL_WIDTH.call(el),
         scrollHeight: contents ? (box ? box.height : 0) : SCROLL_HEIGHT.call(el),
-        ...(styles ? { computed: computedStyles(style) } : {}),
+        ...(resolved && styleFields?.length !== 0 ? { computed: computedStyles(resolved, styleFields) } : {}),
         ...(picture ? { picture } : {}),
         ...(textFlow ? { textFlow } : {}),
         // A question about the page's content takes no spacing.
