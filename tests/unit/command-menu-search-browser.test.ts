@@ -43,8 +43,8 @@ const ENTRY = [
   // Site settings, built once the menu opens it, so where a row lands can be read.
   "function Centre() { const on = useStore((s) => s.workspace === 'site'); return on ? h('div', { style: { height: '600px', display: 'flex' } }, h(SiteSettingsView, { shown: true })) : null; }",
   "function Modals() { const modal = useStore((s) => s.modal); const kind = modal?.kind; return kind === 'client-review' ? h(ClientReviewDialog, { opening: modal.opening, opener: modal.opener }) : kind === 'export' ? h(ExportModal) : kind === 'cmdk' ? h(CommandMenu) : kind === 'help' ? h(HelpReader) : null; }",
-  // The toolbar's Share button, at its compact size, with the popover it opens.
-  "flushSync(() => createRoot(document.getElementById('root')).render(h('div', null, h(ShareControl, { compact: true }), h(Modals), h(Centre))));"
+  // The toolbar's Share button, at its compact size, with the popover it opens, and another control to open the menu from.
+  "flushSync(() => createRoot(document.getElementById('root')).render(h('div', null, h(ShareControl, { compact: true }), h('button', null, 'Elsewhere'), h(Modals), h(Centre))));"
 ].join('\n');
 
 /**
@@ -422,26 +422,26 @@ describe.skipIf(!browserInstalled)('Command menu search (#1809)', { timeout: 60_
     expect(errors).toEqual([]);
   });
 
-  it.each(['the command menu', 'Share'])(
-    'Client review opened from %s gives focus back to the Share button on closing (#7074)',
-    async (from) => {
-      await page.evaluate('window.__reopen()');
-      await page.keyboard.press('Escape');
-      const share = page.getByRole('button', { name: /Share/ });
-      await share.focus();
-      if (from === 'Share') {
-        await share.click();
-        await page.locator('.share-popover').getByRole('tab', { name: 'Client review' }).click();
-        await page.getByRole('button', { name: 'Choose review pages…' }).click();
-      } else await pick('Client review');
-      const dialog = page.getByRole('dialog', { name: 'Client review' });
-      await dialog.waitFor();
-      await page.keyboard.press('Escape');
-      await dialog.waitFor({ state: 'detached' });
-      await expect.poll(() => share.evaluate((b) => b === document.activeElement)).toBe(true);
-      expect(errors).toEqual([]);
+  it.each(['the command menu', 'Share'])('Client review opened from %s gives focus back to what opened it (#7074)', async (from) => {
+    await page.evaluate('window.__reopen()');
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
+    const opener = page.getByRole('button', { name: from === 'Share' ? /Share/ : 'Elsewhere' });
+    if (from === 'Share') {
+      await opener.click();
+      await page.locator('.share-popover').getByRole('tab', { name: 'Client review' }).click();
+      await page.getByRole('button', { name: 'Choose review pages…' }).click();
+    } else {
+      await opener.focus();
+      await pick('Client review');
     }
-  );
+    const dialog = page.getByRole('dialog', { name: 'Client review' });
+    await dialog.waitFor();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    await expect.poll(() => opener.and(page.locator(':focus')).count()).toBe(1);
+    expect(errors).toEqual([]);
+  });
 
   it('opens Desktop for the desktop width, and Wide desktop by its own name (#4730)', async () => {
     const box = page.getByRole('combobox', { name: 'Search pages, sections, content and commands' });
