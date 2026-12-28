@@ -957,18 +957,18 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
 
   // The smallest window the app allows (src/main/app/window.ts), and the common laptop size in the report.
   it.each([
-    [1100, 640],
-    [1440, 760]
-  ])('keeps both exports in reach at %i×%i while the warnings scroll', async (width, height) => {
-    // The smallest window overflows with the notes choice, a taller one with an export listed (#7073).
+    [1100, 640, false],
+    [1440, 760, true]
+  ])('keeps both exports in reach at %i×%i while the warnings scroll', async (width, height, scrolls) => {
+    // The smallest window holds the notes choice too, a taller one has an export listed (#7073).
     await open(width, height, height < 700 ? { state: withNotes('business') } : { recent: earlier(1) });
     await openReviews();
     // The case is the real one: both kinds of warning are listed, and both exports can be started.
     expect(await page.locator('[data-testid="export-sample-contacts"], [data-testid^="export-sample-email"]').count()).toBeGreaterThan(1);
     expect(await page.locator('.export-card:not([aria-disabled="true"])').count()).toBe(2);
     expect(await inReach()).toEqual([true, true]);
-    // The case is the real one: there is more above the exports than the dialog has room for.
-    expect(await scrollWarnings('bottom')).toBe(true);
+    // Side by side in the smallest window, the exports leave room for everything on the tab (#7073, #7074); stacked, it scrolls.
+    expect(await scrollWarnings('bottom')).toBe(scrolls);
     expect(await inReach()).toEqual([true, true]);
     await scrollWarnings('top');
     expect(await inReach()).toEqual([true, true]);
@@ -1866,17 +1866,17 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
   });
 
   it.each([
-    [1100, 640],
-    [1100, 700]
-  ])('keeps both exports and the notes choice in reach at %i×%i (#2194)', async (width, height) => {
-    // The taller window overflows only with an export listed (#7073).
+    [1100, 640, false],
+    [1100, 700, true]
+  ])('keeps both exports and the notes choice in reach at %i×%i (#2194)', async (width, height, scrolls) => {
+    // The smallest window holds all of it; the taller one overflows with an export listed (#7073, #7074).
     await open(width, height, { state: withNotes('business'), recent: height < 700 ? [] : earlier(1) });
     await openReviews();
     expect(await inReach()).toEqual([true, true]);
     const box = (await page.locator('.export-private-notes').boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(height);
     expect(await page.evaluate<number>(`document.querySelector('.modal-body').clientHeight`)).toBeGreaterThanOrEqual(100);
-    expect(await scrollWarnings('bottom')).toBe(true);
+    expect(await scrollWarnings('bottom')).toBe(scrolls);
     expect(await inReach()).toEqual([true, true]);
   });
 
