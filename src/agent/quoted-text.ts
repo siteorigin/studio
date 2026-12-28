@@ -65,6 +65,27 @@ export function fieldQuotes(request: string) {
   return [...request.matchAll(fieldPattern)].map(position);
 }
 
+/** The opening heading named for a new page. When the author specifies a
+ * level, offers alternatives or describes another heading, leave it alone. */
+export function quotedPageHeading(request: string) {
+  if (request.length > 1200 || request !== maskCode(request)) return;
+  const [title] = fieldQuotes(request);
+  if (!title?.value) return;
+  const words = withoutQuotedText(request);
+  if (words.match(/\bpages?\b/giu)?.length !== 1 || !/\bpage\b/iu.test(request.slice(0, title.start))) return;
+  if (
+    /\b(?:h[1-6]|level|heading +(?:[1-6]|one|two|three|four|five|six)|or|instead|without|not|never|don['’]t|only|example|reference|secondary|subheading)\b/iu.test(
+      words
+    )
+  )
+    return;
+  if (words.match(/\b(?:headings?|headlines?|headed)\b/giu)?.length !== 1) return;
+  if (
+    /\b(?:headed|(?:use|with) (?:the |a )?(?:(?:main|page|opening) )?(?:heading|headline))\s*:?\s*$/iu.test(request.slice(0, title.start))
+  )
+    return title.value;
+}
+
 /** Both lines have explicit new text. A subtitle or a line below a heading
  * is not the eyebrow. Never infer the second value from the current page. */
 export function quotedHeroCopy(request: string, title: string) {

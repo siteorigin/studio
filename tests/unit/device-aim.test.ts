@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyOperations } from '@pipeline/apply';
 import { createStarterState } from '@catalogue/starters';
+import { pageHeadings } from '@generator/checks';
 import { manualRoute } from '@agent/device-recovery';
 import { localReviewDetails } from '@agent/local-review';
 import { repeatedStyleWrites } from '@agent/read-guard';
@@ -455,6 +456,95 @@ describe('building a new page on this computer', () => {
         { componentId: 'content.text', props: { heading: 'Times', body: 'Our garden opens at noon on Saturdays.' } }
       ]
     }
+  });
+
+  it.each([
+    ['Create a Visits page with the heading “Saturday visits”.', true],
+    ['Create a Visits page. Use the main heading "Saturday visits".', true],
+    ['Make a page headed ‘Saturday visits’ and add the opening hours.', true],
+    ['Create a Visits page with the heading "Saturday visits". Use H2.', false],
+    ['Create a Visits page with the heading "Saturday visits" as Heading 2.', false],
+    ['Create a Visits page with the subheading "Saturday visits".', false],
+    ['Create a Visits page with the heading "Evening visits".', false],
+    ['Create a Visits page, using "Saturday visits" for reference.', false],
+    ['Create a Visits page and create a second page with the heading “Saturday visits”.', false],
+    ['Create a Visits page. Do not use the heading “Saturday visits”.', false],
+    ['Create a Visits page with the heading “Saturday visits” or “Sunday visits”.', false]
+  ] as const)('uses just an explicit new page heading as the title for “%s”', async (prompt, promote) => {
+    const session = await deviceProject(start());
+    const before = session.state;
+    const page = create('visits');
+    const section = {
+      componentId: 'content.text',
+      props: { heading: 'Saturday visits', headingLevel: 'h2', body: 'We open at noon on Saturdays.' }
+    };
+    const run = await deviceRun(session, prompt, {}, [
+      [{ ...page, args: { ...page.args, sections: [section] } }],
+      { say: 'I added Visits.' }
+    ]);
+    expect(run.result.status).toBe('completed');
+    const target = Object.values(session.state.pages).find((p) => p.route === '/visits/')!;
+    const { outline, review } = pageHeadings(session.state, target.id, { shell: false });
+    expect(outline.map((h) => [h.level, h.text])).toEqual([[promote ? 1 : 2, 'Saturday visits']]);
+    expect(review.missingTitle).toBe(!promote);
+    if (promote) expect(JSON.stringify(run.inputs[1].messages)).toContain('Heading 1');
+    for (const [id, p] of Object.entries(before.pages)) expect(session.state.pages[id]).toEqual(p);
+    await run.undo();
+    expect(session.state).toEqual(before);
+  });
+
+  it('follows a changed level instruction after a reference read', async () => {
+    const session = await deviceProject(start());
+    const before = session.state;
+    const page = create('visits');
+    const section = {
+      componentId: 'content.text',
+      props: { heading: 'Saturday visits', headingLevel: 'h2', body: 'Open at noon on Saturdays.' }
+    };
+    const run = await deviceRun(
+      session,
+      'Make a Visits page headed “Saturday visits”.',
+      {},
+      [
+        [{ name: 'read_page', args: { pageId: before.site.homePageId } }],
+        [{ ...page, args: { ...page.args, sections: [section] } }],
+        { say: 'Visits uses a Heading 2.' }
+      ],
+      {
+        onStep: (step, orch, id) => {
+          if (step === 0) expect(orch.steer(id, 'Make that heading a Heading 2.').ok).toBe(true);
+        }
+      }
+    );
+    expect(run.result.status).toBe('completed');
+    expect(JSON.stringify(run.inputs[1].messages)).toContain('Make that heading a Heading 2.');
+    const target = Object.values(session.state.pages).find((p) => p.route === '/visits/')!;
+    expect(pageHeadings(session.state, target.id, { shell: false }).outline.map((h) => [h.level, h.text])).toEqual([
+      [2, 'Saturday visits']
+    ]);
+    await run.undo();
+    expect(session.state).toEqual(before);
+  });
+
+  it('keeps a different primary heading and the section levels chosen around it', async () => {
+    const session = await deviceProject(start());
+    const before = session.state;
+    const page = create('visits');
+    const sections = page.args.sections.map((section, i) => ({
+      ...section,
+      props: { ...section.props, headingLevel: i === 0 ? 'h2' : 'h1' }
+    }));
+    const run = await deviceRun(session, 'Create a Visits page with the heading “Saturday visits”.', {}, [
+      [{ ...page, args: { ...page.args, sections } }],
+      { say: 'Visits is ready.' }
+    ]);
+    const added = Object.values(session.state.pages).find((p) => p.route === '/visits/')!;
+    expect(pageHeadings(session.state, added.id, { shell: false }).outline.map((h) => [h.level, h.text])).toEqual([
+      [2, 'Saturday visits'],
+      [1, 'Times']
+    ]);
+    await run.undo();
+    expect(session.state).toEqual(before);
   });
 
   it('keeps the address the author gave, including after a reference lookup', async () => {

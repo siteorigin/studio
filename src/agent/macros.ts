@@ -4,6 +4,7 @@
  * model never has to carry page IDs or revisions from one turn to the next.
  */
 import { pageIds } from '@generator/checks';
+import { headingLevelOps, pageOutline } from '@shared/outline';
 import { axesOf, findVariant, variantOptions } from '@shared/variants';
 import { propBindingValue } from '@shared/bindings';
 import { z } from 'zod';
@@ -1244,6 +1245,26 @@ export async function runUpsert(
   return outcome;
 }
 
+// The local model can copy the level of an existing section. Use only the
+// editor's title fix on the exact opening words the author has named. A
+// shared level, a hidden heading or an H1 elsewhere is not a single fix.
+function openingLevel(state: ProjectState, pageId: string, words: string) {
+  const { titleFix, uninspected } = pageOutline(state, pageId);
+  const first = titleFix?.heading;
+  if (
+    !first ||
+    uninspected ||
+    first.sizes ||
+    first.sizesUnsure ||
+    first.level !== 2 ||
+    first.text !== words ||
+    first.nodeId !== state.pages[pageId].rootIds[0]
+  )
+    return;
+  const [level] = headingLevelOps(first, 1) ?? [];
+  return level?.type === 'instance.setProp' && level.prop === 'headingLevel' && !level.itemId && !level.field ? level : undefined;
+}
+
 async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: string, memory: MacroMemory): Promise<ToolOutcome> {
   const state = host.state();
   const found = findPage(state, rawArgs.slug);
@@ -2009,6 +2030,17 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
       opField.splice(at, 1);
     }
   }
+  const namedHeading = createOp && host.newPageHeading?.();
+  const promoted = namedHeading && openingLevel(scratch, pageId, namedHeading);
+  if (promoted) {
+    try {
+      applyOperation(scratch, promoted);
+      push(promoted);
+    } catch (e) {
+      keepDraft();
+      return fieldError([{ field: 'sections[0].props.headingLevel', message: (e as Error).message }], repairNote);
+    }
+  }
   const label = args.navLabel || page?.navLabel || title;
   const nav: Record<string, string> = {};
   /** The menu links this call asked for: a run limited to the page may add these to the shared menus, and no more. */
@@ -2227,6 +2259,7 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
     pageId,
     route,
     created: !page,
+    ...(promoted ? { pageHeading: 'Studio set the requested opening heading to Heading 1.' } : {}),
     ...(blocked ? { exportBlocked: blocked } : {}),
     revision: res.revision,
     sections: placed(saved),

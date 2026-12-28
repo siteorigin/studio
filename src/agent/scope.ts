@@ -1679,7 +1679,7 @@ const PART_OF_PAGE =
 
 /** What follows “page” when it is the thing made: nothing, or words saying what it is for. “Add a page banner” makes a banner. */
 const WHOLE_PAGE =
-  /^\s*(?:$|[,:"“”'’()]|(?:for|with|without|about|called|named|titled|to|that|where|which|and|but|in|at|on|using|like|so|please|under|inside|too|as well|\p{L}+ing)\b)/iu;
+  /^\s*(?:$|[,:"“”'’()]|(?:for|with|without|about|called|named|titled|headed|to|that|where|which|and|but|in|at|on|using|like|so|please|under|inside|too|as well|\p{L}+ing)\b)/iu;
 
 export interface NewPageRequest {
   route?: string;

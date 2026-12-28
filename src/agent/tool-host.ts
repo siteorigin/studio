@@ -199,6 +199,8 @@ export interface ToolHost extends DescribeToolHost, VariationToolHost, CodeWrite
   componentLimited?(): boolean;
   /** The page the run is still limited to, and how it is named, or null once it may change more. */
   pageLimit?(): { pageId: string; label: string } | null;
+  /** The opening heading named by the author while building one new page on this computer. */
+  newPageHeading?(): string | undefined;
   /** The post the run is limited to (sent from the Posts workspace), and how it is named, or null once it may change
    *  more: it then reads and writes that post alone. */
   entryLimit?(): { collectionId: string; entryId: string; label: string } | null;

@@ -1,7 +1,7 @@
 /** The host an attempt's tools run against (ToolHost): each tool's reach into the project, as the request allows it. */
 import { isLocalStudent } from '@shared/ai-students';
 import { ASTRA } from '@shared/frontier-endpoint';
-import type { ProviderId, RestoreVersionResult, VersionReview } from '@shared/api';
+import { turnSteers, type ProviderId, type RestoreVersionResult, type VersionReview } from '@shared/api';
 import type { TeacherEndpointId } from '@shared/teacher-endpoints';
 import type { DownloadFormat } from '@shared/chat-downloads';
 import { maskCode, maskMentions } from '@shared/chat-mentions';
@@ -18,7 +18,7 @@ import { noteDescription } from './alt-text';
 import { type CodeWriterAnswer, askCodeWriter, codeWriterName } from './code-writer';
 import { type ConsultAnswer, type ConsultFile, CONSULT_TIMEOUT_MS, MAX_CONSULTS, askConsultant, consultText } from './frontier-consult';
 import { adviceRefusal } from './device-advice';
-import { quotedLabels } from './quoted-text';
+import { quotedLabels, quotedPageHeading } from './quoted-text';
 import { definitionTarget } from './definition';
 import { currentPhoneReview } from './local-component-repairs';
 import { describedBy } from './describe-tool';
@@ -343,6 +343,10 @@ function scopeHost(attempt: RunAttempt) {
     selectionNarrow: () =>
       attempt.authority.kind === 'selection' && (!!attempt.authority.part || attempt.authority.owner.kind === 'component'),
     componentLimited: () => attempt.authority.kind === 'component',
+    newPageHeading: () =>
+      attempt.current.buildingPage && !attempt.current.buildingPage.finish && !turnSteers(attempt.msg).length
+        ? quotedPageHeading(userMsg.text)
+        : undefined,
     pageLimit: () =>
       attempt.authority.kind === 'page'
         ? { pageId: attempt.authority.pageId, label: attempt.authority.label }
