@@ -705,7 +705,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
       expect(inspectLayout).toHaveBeenCalledWith(id, 390, {
         targets: [selection],
         computed: true,
-        styleFields: ['paddingBlockStart', 'paddingBlockEnd', 'writingMode']
+        styleFields: ['paddingBlockStart', 'paddingBlockEnd', 'marginBlockStart', 'marginBlockEnd', 'writingMode']
       });
       expect(turn.message?.text).toContain('48px');
       expect(session.state).toEqual(
@@ -714,6 +714,74 @@ describe('SiteOrigin Studio’s own model loader', () => {
         ]).state
       );
       await turn.undo();
+      expect(session.state).toEqual(before);
+    } finally {
+      await turn.close();
+    }
+  });
+
+  it.each(['ask', 'edit'] as const)('answers a question about phone whitespace in %s from the rendered section only', async (mode) => {
+    const inspectLayout = vi.fn(async (_pageId: string, width: number) => ({
+      viewportWidth: width,
+      targets: [
+        {
+          visible: true,
+          elements: [
+            {
+              visible: true,
+              computed: {
+                paddingBlockStart: '64.3px',
+                paddingBlockEnd: '64.3px',
+                marginBlockStart: '0px',
+                marginBlockEnd: '0px',
+                writingMode: 'horizontal-tb'
+              },
+              layout: { above: { space: 6, paddingBottom: 48 }, below: { space: 0, paddingTop: 27 } }
+            }
+          ]
+        }
+      ]
+    }));
+    const { session, id, send } = await offlineEditor('local-2b', false, false, true, true, { inspectLayout });
+    const before = structuredClone(session.state);
+    const selection = { owner: { kind: 'page' as const, id }, nodeId: before.pages[id].rootIds[2], instancePath: [] };
+    const turn = await send(
+      'What is causing all the space above and below this section on mobile? Only explain. Do not edit the site.',
+      { mode, scope: mode === 'ask' ? undefined : 'selection', selection, selectionLabel: 'Features' },
+      [{ response: 'There is no padding.' }],
+      'no-changes'
+    );
+    try {
+      expect(turn.bodies).toHaveLength(0);
+      expect(inspectLayout).toHaveBeenCalledTimes(1);
+      expect(inspectLayout).toHaveBeenCalledWith(id, 390, {
+        targets: [selection],
+        computed: true,
+        styleFields: ['paddingBlockStart', 'paddingBlockEnd', 'marginBlockStart', 'marginBlockEnd', 'writingMode']
+      });
+      const text = turn.message?.text;
+      for (const fact of ['390px', '64.3px', 'padding', '0px', 'margin', '48px', '27px', '6px']) expect(text).toContain(fact);
+      expect(turn.message?.activities).toContainEqual(expect.objectContaining({ tool: 'inspect_layout', status: 'done' }));
+      expect(turn.message?.result?.canUndo).toBe(false);
+      expect(session.state).toEqual(before);
+    } finally {
+      await turn.close();
+    }
+  });
+  it('gives no invented measurements when the selected section has no preview', async () => {
+    const { session, id, send } = await offlineEditor('local-4b');
+    const before = structuredClone(session.state);
+    const selection = { owner: { kind: 'page' as const, id }, nodeId: before.pages[id].rootIds[2], instancePath: [] };
+    const turn = await send(
+      'How much horizontal padding does this section have on tablets?',
+      { mode: 'ask', scope: undefined, selection, selectionLabel: 'Services' },
+      [{ response: 'It has 16px of padding.' }],
+      'no-changes'
+    );
+    try {
+      expect(turn.bodies).toHaveLength(0);
+      expect(turn.message?.text).toMatch(/could not measure/i);
+      expect(turn.message?.text).not.toMatch(/\d+px/);
       expect(session.state).toEqual(before);
     } finally {
       await turn.close();

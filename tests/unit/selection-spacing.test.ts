@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
 import { runSelectionTool, type SelectionTarget } from '@agent/selection';
 import type { ToolHost } from '@agent/tool-host';
-import { selectionSpacing, spacingStep } from '@agent/selection-spacing';
+import { selectionSpacing, spacingStep, spacingQuestion, spacingAnswer } from '@agent/selection-spacing';
 import type { InstanceNode, ResponsiveStyles } from '@shared/types';
 
 function site(styles?: ResponsiveStyles) {
@@ -13,6 +13,61 @@ function site(styles?: ResponsiveStyles) {
   const target = { owner: { kind: 'page' as const, id: page.id }, nodeId: node.id };
   return { state, node, target, read: (text: string) => selectionSpacing(state, target, text, 7) };
 }
+describe('questions about section spacing', () => {
+  it.each([
+    ['How much space is there above and below this section on my phone?', 'vertical', 390],
+    ['What’s causing all the space above and below this section on mobile? Only explain. Do not edit the site.', 'vertical', 390],
+    ['What is the horizontal padding on tablets?', 'horizontal', 834],
+    ['Why is there so much whitespace on the sides of this section on desktop?', 'horizontal', 1280],
+    ['How much vertical padding does this section have on mobile? Leave it unchanged.', 'vertical', 390]
+  ] as const)('identifies a single axis and width for %s', (text, axis, width) => {
+    expect(spacingQuestion(text)).toEqual({ axis, width });
+  });
+  it.each([
+    'How much space does this section have on phones?',
+    'What is causing all the space above and below this section on mobile? Also change the title.',
+    'How much vertical padding does this button have on mobile?',
+    'What is the horizontal padding on tablets and desktop?',
+    'How much vertical padding on the sides of this section on mobile?',
+    'How much vertical padding is on desktop? Only explain the background.'
+  ])('leaves broader questions to the model, %s', (text) => expect(spacingQuestion(text)).toBeUndefined());
+  it('reports physical sides for a pending entrance and avoids adding margins to the measured overlap', async () => {
+    const { target } = site();
+    const host = {
+      revision: () => 7,
+      inspectLayout: async () => ({
+        viewportWidth: 834,
+        previewRevision: 7,
+        targets: [
+          {
+            elements: [
+              {
+                visible: false,
+                waitingForEntrance: true,
+                computed: {
+                  direction: 'rtl',
+                  writingMode: 'horizontal-tb',
+                  marginInlineStart: '5px',
+                  marginInlineEnd: '-8px',
+                  paddingInlineStart: '36px',
+                  paddingInlineEnd: '12px'
+                },
+                layout: { left: { space: -8 }, right: { space: 12, paddingLeft: 6 } }
+              }
+            ]
+          }
+        ]
+      })
+    } as unknown as ToolHost;
+    const result = await spacingAnswer(host, target, { axis: 'horizontal', width: 834 });
+    expect(result).toContain('12px of padding at the left and 36px at the right');
+    expect(result).toContain('overlaps by 8px');
+    expect(result).toContain('12px away');
+    expect(result).toContain('6px of padding');
+    expect(result).toMatch(/entrance/i);
+  });
+});
+
 describe('one responsive spacing edit', () => {
   it.each([
     ['Tighten the vertical padding on phones.', 'phone', 'paddingBlock', 'smaller'],
@@ -175,6 +230,7 @@ describe('verified section spacing', () => {
     'no step',
     'error',
     'edge',
+    'listed error',
     'runtime'
   ] as const)('declines an inconclusive sample, %s', async (why) => {
     const { inspectLayout, run, apply, report } = editor();
@@ -191,6 +247,7 @@ describe('verified section spacing', () => {
       if (why === 'unresolved') first.computed.paddingBlockEnd = first.computed.paddingBlockStart = 'inherit';
       if (why === 'no step' || (why === 'edge' && width === 320)) first.computed.paddingBlockStart = first.computed.paddingBlockEnd = '1px';
       if (why === 'error' && width === 767) return { error: 'Preview did not load.' };
+      if (why === 'listed error') Object.assign(r, { runtimeErrors: ['Missing content'] });
       if (why === 'runtime') Object.assign(r, { runtimeErrorCount: 1 });
       return r;
     });

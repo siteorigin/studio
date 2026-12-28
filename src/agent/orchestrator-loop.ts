@@ -3,7 +3,7 @@ import { newId } from '@shared/ids';
 import { answerQuestion, judgeEdit } from './orchestrator-answers';
 import type { RunAttempt } from './orchestrator-attempt';
 import { runCalls } from './orchestrator-calls';
-import { chooseGroupedText, chooseComponentText, chooseListText } from './orchestrator-edits';
+import { answerSelectedSpacing, chooseGroupedText, chooseComponentText, chooseListText } from './orchestrator-edits';
 import { hearSteers, readSteerBranches } from './orchestrator-context';
 import { type Round, concludeAfterSteers, ended, endUnusedRun, leave, nextStep, revertAndFinish, stopAsAsked } from './orchestrator-ending';
 import { routeFirstStep } from './orchestrator-groups';
@@ -58,6 +58,16 @@ async function runStep(attempt: RunAttempt): Promise<Round> {
   if (signal.aborted) throw new Error('Canceled');
   if (attempt.keepAsked) return ended(stopAsAsked(attempt));
   hearSteers(attempt);
+  if (attempt.turns === 1 && attempt.ad.onDevice && attempt.selected) {
+    const response = await answerSelectedSpacing(attempt);
+    if (signal.aborted) throw new Error('Canceled');
+    if (attempt.keepAsked) return ended(stopAsAsked(attempt));
+    if (response)
+      return concludeAfterSteers(attempt, response, () => {
+        attempt.msg.text = response;
+        return ended(endUnusedRun(attempt, 'no-changes', response));
+      });
+  }
   if (attempt.turns === 1 && attempt.authority.kind === 'selection' && attempt.authority.part?.partId) {
     const chosen = await chooseGroupedText(attempt);
     if (chosen) return finishChoice(attempt, chosen);

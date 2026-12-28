@@ -7,7 +7,10 @@ afterEach(closeRigs);
 const operation = 'compare_layout';
 const element = (x = 0, y = 0) => ({ visible: true, box: { x, y, width: 220, height: 80 } });
 const hidden = { visible: false, box: null };
-const report = (width: number, elements: Array<ReturnType<typeof element> & { textFlow?: unknown; computed?: unknown }> = [element()]) => ({
+const report = (
+  width: number,
+  elements: Array<ReturnType<typeof element> & { textFlow?: unknown; computed?: unknown; layout?: unknown }> = [element()]
+) => ({
   viewportWidth: width,
   documentWidth: width,
   documentHeight: 1600,
@@ -462,3 +465,154 @@ it('follows a specific timetable entry by the same markers as its screenshot', a
   expect(measured).toHaveBeenCalledTimes(2);
   expect(capture).toHaveBeenCalledTimes(2);
 });
+
+it('compares the causes of vertical space and offers site tokens that work across all requested widths', async () => {
+  const { r, preview, inspect, mount, release } = await project();
+  const state = r.session.state;
+  const proposal = await preview();
+  const widths = [320, 390, 767];
+  let calls = 0;
+  r.studio.inspectPage = async ({ width, computed, styleFields }, _signal, target) => {
+    calls++;
+    expect(computed).toBe(true);
+    expect(styleFields).toEqual(['paddingBlockStart', 'paddingBlockEnd', 'marginBlockStart', 'marginBlockEnd', 'writingMode', 'display']);
+    const px = target.state() === state ? 80 : width === 320 ? 47 : 64.3;
+    return report(width, [
+      {
+        ...element(),
+        computed: {
+          writingMode: 'horizontal-tb',
+          paddingBlockStart: px + 'px',
+          paddingBlockEnd: px + 'px',
+          marginBlockStart: '6px',
+          marginBlockEnd: '-2px',
+          display: 'grid'
+        },
+        layout: { above: { element: 'not for the agent', space: 7, paddingBottom: 48 }, below: { space: -2, paddingTop: 32 } }
+      }
+    ]);
+  };
+  const { body } = await inspect({ widths, spacing: 'vertical', styles: ['display', 'writingMode'], compare: 'saved' }, proposal);
+  expect(body).toMatchObject({
+    spacingAxis: 'vertical',
+    paddingSteps: [{ ref: 1, smaller: { token: 'space.xl', css: '32px' }, larger: { token: 'space.3xl', css: '72px' } }]
+  });
+  expect(body.styleSets).toEqual([{ id: 1, display: 'grid', writingMode: 'horizontal-tb' }]);
+  expect(body.views).toMatchObject(
+    widths.map((width, i) => {
+      const size = i === 0 ? 47 : 64.3;
+      const rest = { margin: [6, -2], separation: [7, -2], facingPadding: [48, 32] };
+      return {
+        width,
+        targets: [
+          {
+            spacing: [{ padding: [size, size], ...rest }],
+            beforeSpacing: [{ padding: [80, 80], ...rest }],
+            spacingChanged: true,
+            stylesChanged: false
+          }
+        ],
+        changedRefs: []
+      };
+    })
+  );
+  expect(JSON.stringify(body)).not.toContain('not for the agent');
+  expect(calls).toBe(6);
+  expect(mount).toHaveBeenCalledTimes(2);
+  expect(release).toHaveBeenCalledTimes(2);
+});
+
+it('reads left and right in physical order for RTL, leaves unmatched boxes unknown and keeps asymmetric padding', async () => {
+  const { r, inspect } = await project();
+  r.studio.inspectPage = async ({ width }) => {
+    const pending = width === 390;
+    const styles = {
+      direction: 'rtl',
+      writingMode: 'horizontal-tb',
+      paddingInlineStart: '22px',
+      paddingInlineEnd: '12px',
+      marginInlineStart: '1px',
+      marginInlineEnd: '2px'
+    };
+    const item = {
+      ...element(),
+      visible: !pending,
+      waitingForEntrance: pending ? true : undefined,
+      computed: styles,
+      layout: { left: { space: 0, paddingRight: 9 }, right: { space: 10 } }
+    };
+    return {
+      ...report(width),
+      targets: [
+        {
+          visible: !pending,
+          elements: pending ? [item] : [item, { ...element(), computed: { ...styles, writingMode: 'vertical-rl' } }, hidden]
+        }
+      ]
+    };
+  };
+  const { body } = await inspect({ widths: [390, 834], spacing: 'horizontal' });
+  const values = { padding: [12, 22], margin: [2, 1], separation: [0, 10], facingPadding: [9, 0] };
+  expect(body.views).toEqual([
+    expect.objectContaining({ targets: [{ ref: 1, boxes: [null], spacing: [{ ...values, waitingForEntrance: true }] }] }),
+    expect.objectContaining({ targets: [expect.objectContaining({ spacing: [values, null, null] })] })
+  ]);
+  expect(body).not.toHaveProperty('paddingSteps');
+  expect(body).not.toHaveProperty('styleSets');
+});
+
+it('leaves spacing out by default, marks missing evidence and rejects an overfull measurement before opening the preview', async () => {
+  const { r, inspect, preview, mount } = await project();
+  const proposal = await preview();
+  expect((await inspect({ spacing: 'horizontal', styles: ['display', 'alignItems', 'rowGap', 'fontSize'] })).isError).toBe(true);
+  expect((await inspect({ spacing: 'horizontal', styles: ['display', 'alignItems', 'rowGap'] })).isError).toBe(true);
+  expect(mount).not.toHaveBeenCalled();
+  r.studio.inspectPage = async ({ width }) => report(width);
+  const { body } = await inspect({ widths: [390], spacing: 'vertical', compare: 'saved' }, proposal);
+  expect(body.views).toMatchObject([{ targets: [{ spacing: [null], spacingChanged: null }] }]);
+  expect(body).not.toHaveProperty('paddingSteps');
+  const plain = await inspect({ widths: [390] });
+  expect(plain.body.views).toEqual([expect.objectContaining({ targets: [{ ref: 1, boxes: [[0, 0, 220, 80]] }] })]);
+  expect(plain.body).not.toHaveProperty('spacingUnits');
+});
+
+it('separates incomplete neighbour evidence from unchanged values and animation state', async () => {
+  const { r, inspect, preview } = await project();
+  const proposal = await preview(),
+    state = r.session.state;
+  r.studio.inspectPage = async ({ width }, _signal, target) => {
+    const before = target.state() === state;
+    const pending = before && width === 767;
+    const computed = {
+      writingMode: 'horizontal-tb',
+      paddingBlockStart: '24px',
+      paddingBlockEnd: '24px',
+      marginBlockStart: '0px',
+      marginBlockEnd: '0px'
+    };
+    const layout = { below: { space: width === 768 && before ? 12 : 0 }, incomplete: width === 390 };
+    const row = { ...element(), visible: !pending, waitingForEntrance: pending ? true : undefined, computed, layout };
+    return { ...report(width), targets: [{ visible: !pending, elements: [row] }] };
+  };
+  const { body } = await inspect({ widths: [390, 767, 768], spacing: 'vertical', compare: 'saved' }, proposal);
+  expect(body.views).toMatchObject([
+    { targets: [{ spacingChanged: null, spacing: [{ separation: null, facingPadding: null, padding: [24, 24] }] }] },
+    { targets: [{ spacingChanged: false }], changedRefs: [1] },
+    {
+      targets: [{ spacingChanged: true, spacing: [{ separation: [null, 0] }], beforeSpacing: [{ separation: [null, 12] }] }],
+      changedRefs: []
+    }
+  ]);
+});
+
+it.each([{ runtimeErrorCount: 1 }, { runtimeErrors: ['Unrendered block'] }])(
+  'does not infer reliable spacing from a broken preview, %o',
+  async (errors) => {
+    const { r, inspect } = await project();
+    r.studio.inspectPage = async ({ width }) => ({ ...report(width), ...errors });
+    const result = await inspect({ widths: [390], spacing: 'vertical' });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.body)).toContain('inspect_layout');
+    expect(JSON.stringify(result.body)).not.toContain('Unrendered block');
+  }
+);

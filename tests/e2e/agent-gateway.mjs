@@ -1693,6 +1693,7 @@ try {
         pageId: pricing.id,
         refs: [{ ...placement, partId: 'root' }],
         widths,
+        spacing: 'vertical',
         styles: ['paddingBlockStart', 'paddingBlockEnd', 'marginBlockStart', 'marginBlockEnd'],
         compare: 'saved'
       }
@@ -1702,6 +1703,9 @@ try {
     spacing.views.map((v) => v.width),
     widths
   );
+  assert.equal(spacing.spacingAxis, 'vertical');
+  assert.equal(spacing.paddingSteps[0].ref, 1);
+  assert.equal(spacing.paddingSteps[0].smaller.css, '16px');
   for (const {
     width,
     targets: [target]
@@ -1709,8 +1713,15 @@ try {
     const values = (id) => spacing.styleSets.find((row) => row.id === id);
     const current = values(target.styleIds[0]);
     assert.equal(target.stylesChanged, width < 768, JSON.stringify(spacing));
+    assert.equal(target.spacingChanged, width < 768, JSON.stringify(spacing));
+    assert.deepEqual(target.spacing[0].padding, [parseFloat(current.paddingBlockStart), parseFloat(current.paddingBlockEnd)]);
+    assert.deepEqual(target.spacing[0].margin, [parseFloat(current.marginBlockStart), parseFloat(current.marginBlockEnd)]);
+    assert.equal(target.spacing[0].separation.length, 2);
+    assert.equal(target.spacing[0].facingPadding.length, 2);
     if (width < 768) {
       const prior = values(target.beforeStyleIds[0]);
+      assert.deepEqual(target.spacing[0].padding, [17, 17]);
+      assert.deepEqual(target.beforeSpacing[0].padding, [parseFloat(prior.paddingBlockStart), parseFloat(prior.paddingBlockEnd)]);
       for (const side of ['Start', 'End']) {
         assert.equal(current['paddingBlock' + side], '17px');
         assert.notEqual(prior['paddingBlock' + side], '17px');
@@ -1718,6 +1729,7 @@ try {
       }
     } else {
       assert.notEqual(current.paddingBlockStart, '17px');
+      assert.equal(target.beforeSpacing, undefined);
       assert.equal(target.beforeStyleIds, undefined);
     }
   }

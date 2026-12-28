@@ -3,7 +3,8 @@ import { z } from 'zod';
 import type { ToolHost } from './tool-host';
 import { inTurns } from './preview-check';
 import { MEASURE_AT_ONCE } from '@shared/measuring-frame';
-import { SPACING_STEPS } from '@catalogue/pack';
+import { spacingFields, type SpacingAxis } from '@shared/inspect-styles';
+import { renderedPage, spacingReading, spacingSteps, type SpacingReading } from './spacing-readings';
 import { effectiveTokens } from '@engine/effective-tokens';
 import { codePlacesClass } from '@engine/tree';
 import { cssPx } from '@shared/css-pixels';
@@ -140,40 +141,89 @@ export function spacingStep(state: ProjectState, focus: SpacingFocus, measured?:
       current.push(px);
     }
   }
-  if (!current.length || current.some((x) => !Number.isFinite(x) || x < 0)) return;
-  const smaller = value === 'smaller';
-  let best: { css: string; token: string; distance: number } | undefined;
-  for (const token of SPACING_STEPS) {
-    const css = followToken(tokens, token);
-    if (typeof css !== 'string' || !/^\d+(?:\.\d+)?(?:px|rem)$/.test(css)) continue;
-    const px = cssPx(css, 1, 1);
-    if (!px || !Number.isFinite(px) || !current.every((at) => (smaller ? at - px >= 0.5 : px - at >= 0.5))) continue;
-    const distance = Math.abs(current[0] - px);
-    if (!best || distance < best.distance) best = { css, token, distance };
-  }
-  return best;
+  return spacingSteps(state, current)[value];
 }
 
-const gap = z.object({ space: z.number() });
-const sample = z.object({
+const sample = renderedPage.extend({
   viewportWidth: z.number(),
   previewRevision: z.number().optional(),
-  runtimeErrorCount: z.literal(0).optional(),
-  error: z.never().optional(),
-  targets: z.tuple([
-    z.object({
-      omittedElements: z.literal(0).optional(),
-      elements: z.tuple([
-        z.object({
-          visible: z.boolean(),
-          waitingForEntrance: z.literal(true).optional(),
-          computed: z.record(z.string(), z.string()),
-          layout: z.object({ above: gap.optional(), below: gap.optional(), incomplete: z.boolean().optional() }).optional()
-        })
-      ])
-    })
-  ])
+  targets: z.tuple([z.object({ omittedElements: z.literal(0).optional(), elements: z.tuple([z.unknown()]) })])
 });
+
+function readSample(report: unknown, axis: SpacingAxis, width: number, revision: number) {
+  const result = sample.safeParse(report);
+  if (!result.success) return;
+  const { viewportWidth, previewRevision, targets } = result.data;
+  if (viewportWidth !== width || (previewRevision !== undefined && previewRevision !== revision)) return;
+  return spacingReading(targets[0].elements[0], axis);
+}
+function inspect(host: ToolHost, target: SelectionTarget, axis: SpacingAxis, width: number) {
+  const { owner, nodeId } = target;
+  return host.inspectLayout(owner.id, width, {
+    targets: [{ owner, nodeId, instancePath: [] }],
+    computed: true,
+    styleFields: spacingFields(axis)
+  });
+}
+
+// Only direct requests for one measurement. Retain every clause of a
+// combined question for the assistant, even after a question mark.
+export function spacingQuestion(text: string) {
+  if (text.length > 260) return;
+  const [first, ...rest] = text
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .split(/[?.!] */);
+  if (rest.some((s) => s && !/^(?:only explain|explain only|do not edit(?: the site)?|leave (?:the site|it) unchanged)$/.test(s))) return;
+  const device = / (?:on|at|for) (?:(?:a|my|the) )?(mobile|phones?|tablets?|desktop)$/.exec(first);
+  if (!device) return;
+  const lead = /^(?:what(?: is|’s|'s) (?:(?:causing|creating) (?:all |so much )?)?(?:the )?|why is there (?:so much )?|how much )/;
+  if (!lead.test(first)) return;
+  const subject = first
+    .slice(0, device.index)
+    .replace(lead, '')
+    .replace(/ (?:(?:does )?this section(?: have)?|(?:in|on|around|of) this section)$/, '')
+    .replace(/ is there /, ' ');
+  const ask =
+    /^(?:(vertical|horizontal) )?(?:white ?space|space|padding|room)(?: (above and below|on (?:the )?sides|left and right))?$/.exec(
+      subject
+    );
+  if (!ask || !!ask[1] === !!ask[2]) return;
+  const axis: SpacingAxis = ask[1] === 'horizontal' || (ask[2] && ask[2] !== 'above and below') ? 'horizontal' : 'vertical';
+  const size = device[1].startsWith('tablet') ? 'tablet' : device[1] === 'desktop' ? 'desktop' : 'phone';
+  return { axis, width: VIEWPORT_PRESETS[size] };
+}
+
+/** Answer a dimensional question with the preview's numbers. A measured distance
+ * can already include a margin, so don't total the two as separate contributions. */
+export async function spacingAnswer(host: ToolHost, target: SelectionTarget, { axis, width }: { axis: SpacingAxis; width: number }) {
+  const revision = host.revision();
+  const report = await inspect(host, target, axis, width);
+  if (host.revision() !== revision || host.signal?.aborted) return;
+  const seen = readSample(report, axis, width, revision);
+  if (!seen) return;
+  const [a, b] = axis === 'vertical' ? ['top', 'bottom'] : ['left', 'right'];
+  const [first, second] = axis === 'vertical' ? ['above', 'below'] : ['on the left', 'on the right'];
+  function pair(values: SpacingReading['margin'], name: string) {
+    const [start, end] = values;
+    if (start === null || end === null) return;
+    return start === end
+      ? start + 'px of ' + name + ' at the ' + a + ' and ' + b
+      : start + 'px of ' + name + ' at the ' + a + ' and ' + end + 'px at the ' + b;
+  }
+  const margin = pair(seen.margin, 'margin');
+  const parts = ['At ' + width + 'px, this section has ' + pair(seen.padding, 'padding') + (margin ? ' and ' + margin : '') + '.'];
+  if (seen.waitingForEntrance) parts.push('Its entrance animation has yet to start.');
+  for (const [index, side] of [first, second].entries()) {
+    const gap = seen.separation?.[index];
+    const facing = seen.facingPadding?.[index];
+    if (gap && gap > 0) parts.push('The next box ' + side + ' is ' + gap + 'px away.');
+    if (gap && gap < 0) parts.push('The box ' + side + ' overlaps by ' + -gap + 'px.');
+    if (facing) parts.push('The box ' + side + ' has ' + facing + 'px of padding on the side facing this section.');
+  }
+  return parts.join(' ');
+}
 
 export function sameSection(focus: SpacingFocus, target: SelectionTarget | null | undefined) {
   return (
@@ -190,26 +240,13 @@ export function sameSection(focus: SpacingFocus, target: SelectionTarget | null 
 // The preview has the final word on a code component's own CSS.
 // Only accept two equal sides in the expected writing mode at the requested widths.
 export async function measuredStep(host: ToolHost, focus: SpacingFocus) {
-  const {
-    scope,
-    target: { owner, nodeId },
-    property,
-    checkGaps
-  } = focus;
+  const { scope, target, property, checkGaps } = focus;
   if (property !== 'paddingBlock' && property !== 'paddingInline') return;
-  const sides =
-    property === 'paddingBlock'
-      ? (['paddingBlockStart', 'paddingBlockEnd'] as const)
-      : (['paddingInlineStart', 'paddingInlineEnd'] as const);
-  const margins = checkGaps ? (['marginBlockStart', 'marginBlockEnd'] as const) : [];
+  const axis = property === 'paddingBlock' ? 'vertical' : 'horizontal';
   const sizes = widths(scope);
   const reports = await inTurns(sizes, MEASURE_AT_ONCE, async (width) => {
     if (host.signal?.aborted || host.revision() !== focus.revision) return;
-    return host.inspectLayout(owner.id, width, {
-      targets: [{ owner, nodeId, instancePath: [] }],
-      computed: true,
-      styleFields: [...sides, ...margins, 'writingMode']
-    });
+    return inspect(host, target, axis, width);
   });
   // A host without a preview may still have an explicit padding value. Never
   // combine measured and inferred values or infer margins from absent CSS.
@@ -217,20 +254,10 @@ export async function measuredStep(host: ToolHost, focus: SpacingFocus) {
     return spacingStep(host.state(), focus);
   const measured: number[] = [];
   for (const [i, report] of reports.entries()) {
-    const parsed = sample.safeParse(report);
-    if (!parsed.success) return;
-    const { viewportWidth, previewRevision, targets } = parsed.data;
-    if (viewportWidth !== sizes[i] || (previewRevision !== undefined && previewRevision !== focus.revision)) return;
-    const { computed, visible, waitingForEntrance, layout } = targets[0].elements[0];
-    if (!visible && !waitingForEntrance) return;
-    if (
-      checkGaps &&
-      (!layout || layout.incomplete || layout.above?.space || layout.below?.space || margins.some((key) => computed[key] !== '0px'))
-    )
-      return;
-    const css = computed[sides[0]];
-    if (computed.writingMode !== 'horizontal-tb' || !/^\d+(?:\.\d+)?px$/.test(css) || css !== computed[sides[1]]) return;
-    measured.push(parseFloat(css));
+    const seen = readSample(report, axis, sizes[i], focus.revision);
+    if (!seen || seen.padding[0] !== seen.padding[1]) return;
+    if (checkGaps && (!seen.separation || seen.separation.some(Boolean) || seen.margin.some((m) => m !== 0))) return;
+    measured.push(seen.padding[0]);
   }
   return spacingStep(host.state(), focus, measured);
 }

@@ -208,6 +208,14 @@ try {
   assert.deepEqual(saved, { ...services, props: { ...services.props, items: saved.props.items } });
   await win.locator('.msg-ai').last().getByRole('button', { name: 'Undo all', exact: true }).click();
   await eventually(async () => assert.deepEqual(await snapshot(), renamed));
+  step('answer a spacing question from actual theme measurements without asking the model to guess');
+  await install('local-2b', 'set_selected_style', { property: 'paddingBlock', value: '0px' });
+  const dimensions = await send('How much vertical padding does this section have on phones?');
+  assert.equal(dimensions.status, 'no-changes', dimensions.summary);
+  assert.equal(dimensions.canUndo, false);
+  assert.deepEqual(await app.evaluate(() => globalThis.studentRequests), []);
+  assert.match((await messages()).at(-1).text, /390px.*64\.3px.*padding/);
+  assert.deepEqual(await snapshot(), renamed);
   step('measure default section spacing in the phone preview and step it down without changing other screen sizes');
   await install('local-2b', 'set_selected_style', { scope: 'phone', property: 'paddingBlock', value: 'smaller' });
   const spaced = await send('This section has too much space above and below it on phones. Reduce it on phones only.');

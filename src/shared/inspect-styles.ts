@@ -42,3 +42,10 @@ export const BOX_STYLES = [
 export const MAX_STYLE_FIELDS = 8;
 export const INSPECT_STYLES = [...BOX_STYLES, ...ELEMENT_STYLES, ...CONTAINER_STYLES, ...GRID_STYLES, ...FLEX_STYLES] as const;
 export const MAX_COMPUTED_STYLE_LENGTH = 240;
+
+export type SpacingAxis = 'vertical' | 'horizontal';
+export function spacingFields(axis: SpacingAxis) {
+  return axis === 'vertical'
+    ? (['paddingBlockStart', 'paddingBlockEnd', 'marginBlockStart', 'marginBlockEnd', 'writingMode'] as const)
+    : (['paddingInlineStart', 'paddingInlineEnd', 'marginInlineStart', 'marginInlineEnd', 'writingMode', 'direction'] as const);
+}

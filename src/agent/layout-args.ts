@@ -1,7 +1,7 @@
 /** Shared inspection contracts for chat, the Studio gateway and the plain Node bridge.
  * Keep this file independent of the renderer and the implementation of the tools. */
 import { z } from 'zod';
-import { INSPECT_STYLES, MAX_STYLE_FIELDS } from '@shared/inspect-styles';
+import { INSPECT_STYLES, MAX_STYLE_FIELDS, spacingFields } from '@shared/inspect-styles';
 
 /** How many elements one call measures at most. */
 const MAX_LAYOUT_TARGETS = 10;
@@ -96,6 +96,10 @@ export const COMPARE_LAYOUT_ARGS = z.strictObject({
     .max(4)
     .describe('Distinct widths in CSS pixels, for example [390,767,768,1280].'),
   scheme: LAYOUT_ARGS.shape.scheme,
+  spacing: z
+    .enum(['vertical', 'horizontal'])
+    .optional()
+    .describe('Measure padding, margins and nearby boxes. Vertical uses five of the eight CSS properties and horizontal uses six.'),
   text: z.boolean().optional().describe('Include text line widths and the word count on the last line for short text elements.'),
   styles: z
     .array(z.enum(INSPECT_STYLES))
@@ -108,11 +112,18 @@ export const COMPARE_LAYOUT_ARGS = z.strictObject({
   compare: z.literal('saved').optional().describe('With a proposal, include changed bounds from its starting revision.')
 });
 
-export function compareLayoutProblem({ widths, refs, compare, styles }: z.infer<typeof COMPARE_LAYOUT_ARGS>, proposal: boolean) {
+export function comparisonFields({ spacing, styles }: z.infer<typeof COMPARE_LAYOUT_ARGS>) {
+  return spacing ? [...new Set([...spacingFields(spacing), ...(styles ?? [])])] : styles;
+}
+
+export function compareLayoutProblem(input: z.infer<typeof COMPARE_LAYOUT_ARGS>, proposal: boolean) {
+  const { widths, refs, compare, styles } = input;
   if (refs.some((ref) => ref.field !== undefined && (!ref.itemId || ref.partId !== undefined)))
     return 'A text field needs an itemId and no partId.';
   if (new Set(widths).size !== widths.length || new Set(refs.map((ref) => JSON.stringify(ref))).size !== refs.length)
     return 'Give each ref and each width only once.';
   if (styles && new Set(styles).size !== styles.length) return 'Give each style property only once.';
+  if ((comparisonFields(input)?.length ?? 0) > MAX_STYLE_FIELDS)
+    return 'Together spacing and styles need more than ' + MAX_STYLE_FIELDS + ' CSS properties. Ask for fewer styles or omit spacing.';
   if (compare && !proposal) return 'Give a proposal to compare it with its starting revision.';
 }

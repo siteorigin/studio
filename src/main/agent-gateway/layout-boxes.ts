@@ -1,11 +1,12 @@
 /** Compare rounded element bounds, line breaks and selected computed styles. */
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { COMPARE_LAYOUT_ARGS, compareLayoutProblem } from '@agent/layout-args';
+import { COMPARE_LAYOUT_ARGS, compareLayoutProblem, comparisonFields } from '@agent/layout-args';
 import { resolveLayoutTargets } from '@agent/layout-targets';
 import { MAX_RESULT_CHARS } from '@agent/result';
 import { viewScheme } from './view-scheme';
-import { MAX_COMPUTED_STYLE_LENGTH } from '@shared/inspect-styles';
+import { renderedPage, spacingReading, spacingSteps, type SpacingReading } from '@agent/spacing-readings';
+import { MAX_COMPUTED_STYLE_LENGTH, type SpacingAxis } from '@shared/inspect-styles';
 import { previewPage } from '@shared/inspect-target';
 import { MEASURE_AT_ONCE } from '@shared/measuring-frame';
 import { scopeForWidth } from '@shared/responsive-scopes';
@@ -34,6 +35,8 @@ const measurement = z.object({
           visible: z.boolean(),
           box: box.nullable(),
           textFlow: flow.optional(),
+          layout: z.unknown().optional(),
+          waitingForEntrance: z.unknown().optional(),
           computed: z.record(z.string(), z.unknown()).optional()
         })
       )
@@ -79,8 +82,17 @@ class StyleSets {
   }
 }
 
+type Distances = Array<SpacingReading | null>;
 type Boxes = Array<[number, number, number, number] | null>;
-type View = { width: number; documentWidth: number; documentHeight: number; targets: Boxes[]; text?: TextLines[]; styles?: StyleIds[] };
+type View = {
+  width: number;
+  documentWidth: number;
+  documentHeight: number;
+  targets: Boxes[];
+  text?: TextLines[];
+  styles?: StyleIds[];
+  spacing?: Distances[];
+};
 
 type Target = ElementRef | ListTarget;
 function resolve(state: ProjectState, pageId: string, refs: z.infer<typeof COMPARE_LAYOUT_ARGS>['refs']): Target[] | string {
@@ -100,8 +112,17 @@ function resolve(state: ProjectState, pageId: string, refs: z.infer<typeof COMPA
   return targets;
 }
 
-function measured(report: unknown, width: number, expected: number, includeText?: boolean, sets?: StyleSets): View | string {
+function measured(
+  report: unknown,
+  width: number,
+  expected: number,
+  includeText?: boolean,
+  sets?: StyleSets,
+  axis?: SpacingAxis
+): View | string {
   if (report && typeof report === 'object' && 'error' in report && typeof report.error === 'string') return report.error;
+  if (axis && !renderedPage.safeParse(report).success)
+    return 'The page did not render cleanly. Check inspect_layout at this width before comparing spacing.';
   const result = measurement.safeParse(report);
   if (!result.success || result.data.viewportWidth !== width || result.data.targets.length !== expected)
     return 'The layout measurement is incomplete. Retry with inspect_layout at this width.';
@@ -109,15 +130,17 @@ function measured(report: unknown, width: number, expected: number, includeText?
   const targets: Boxes[] = [];
   const text: TextLines[] | undefined = includeText ? [] : undefined;
   const styles: StyleIds[] | undefined = sets ? [] : undefined;
+  const spacing: Distances[] | undefined = axis ? [] : undefined;
   for (const [i, t] of result.data.targets.entries()) {
     if (t.omittedElements) return 'Ref ' + (i + 1) + ' has too many matches. Include an itemId or inspect that width with inspect_layout.';
     if (t.visible !== t.elements.some((e) => e.visible) || t.elements.some((e) => e.visible && !e.box))
       return 'The preview could not measure every visible element for ref ' + (i + 1) + '.';
     targets.push(t.elements.map(({ visible, box: b }) => (visible && b ? [b.x, b.y, b.width, b.height] : null)));
     text?.push(t.elements.map((e) => (e.visible && e.textFlow ? e.textFlow : null)));
+    if (axis) spacing?.push(t.elements.map((e) => (e.box?.width && e.box.height ? spacingReading(e, axis) : null)));
     if (sets) styles?.push(t.elements.map((e) => sets.id(e.computed)));
   }
-  return { width, documentWidth, documentHeight, targets, text, styles };
+  return { width, documentWidth, documentHeight, targets, text, styles, spacing };
 }
 
 function wrapping(text?: TextLines, before?: TextLines) {
@@ -128,7 +151,32 @@ function wrapping(text?: TextLines, before?: TextLines) {
   return { text, ...(changed ? { beforeText: before } : {}), textChanged: complete ? changed : null };
 }
 
-function view({ width, documentWidth, documentHeight, targets, text, styles }: View, before?: View, sets?: StyleSets) {
+function distances(readings: Distances | undefined, before?: Distances) {
+  if (!readings) return {};
+  if (!before) return { spacing: readings };
+  const complete = (r: SpacingReading | null) => r?.separation && r.margin.every((n) => n !== null);
+  const measured = readings.length > 0 && readings.length === before.length && readings.every(complete) && before.every(complete);
+  // Animation state affects visibility, but does not itself change a distance.
+  const values = (r: SpacingReading | null) => r && [r.padding, r.margin, r.separation, r.facingPadding];
+  const changed = !isDeepStrictEqual(readings.map(values), before.map(values));
+  return { spacing: readings, ...(changed ? { beforeSpacing: before } : {}), spacingChanged: measured ? changed : null };
+}
+
+function paddingSteps(state: ProjectState, views: View[]) {
+  const steps = views[0].targets.flatMap((_, i) => {
+    const sizes: number[] = [];
+    for (const v of views) {
+      const row = v.spacing?.[i];
+      if (row?.length !== 1 || !row[0] || row[0].padding[0] !== row[0].padding[1]) return [];
+      sizes.push(row[0].padding[0]);
+    }
+    const pair = spacingSteps(state, sizes);
+    return pair.smaller || pair.larger ? [{ ref: i + 1, ...pair }] : [];
+  });
+  return steps.length ? { paddingSteps: steps } : {};
+}
+
+function view({ width, documentWidth, documentHeight, targets, text, styles, spacing }: View, before?: View, sets?: StyleSets) {
   const changedRefs: number[] = [];
   const positions = targets.map((boxes, i) => {
     const ref = i + 1;
@@ -139,6 +187,7 @@ function view({ width, documentWidth, documentHeight, targets, text, styles }: V
       ref,
       boxes,
       ...(moved ? { before: was } : {}),
+      ...distances(spacing?.[i], before?.spacing?.[i]),
       ...wrapping(text?.[i], before?.text?.[i]),
       ...(sets && styles ? sets.comparison(styles[i], before?.styles?.[i]) : {})
     };
@@ -181,7 +230,11 @@ async function read(state: ProjectState, input: z.infer<typeof COMPARE_LAYOUT_AR
       const views: View[] = [];
       // One measurement per hidden window. Keep the snapshot mounted until every started
       // measurement settles, even if a different width failed or the caller canceled.
-      const options = { targets, scheme, ...(input.text || sets ? { computed: true, styleFields: input.styles ?? [] } : {}) };
+      const options = {
+        targets,
+        scheme,
+        ...(input.text || sets || input.spacing ? { computed: true, styleFields: comparisonFields(input) ?? [] } : {})
+      };
       for (let start = 0; start < widths.length; start += MEASURE_AT_ONCE) {
         const batch = widths.slice(start, start + MEASURE_AT_ONCE);
         const measuredWidths = await Promise.allSettled(
@@ -193,7 +246,7 @@ async function read(state: ProjectState, input: z.infer<typeof COMPARE_LAYOUT_AR
         ctx.signal.throwIfAborted();
         for (const [i, result] of measuredWidths.entries()) {
           if (result.status === 'rejected') throw result.reason;
-          const row = measured(result.value, batch[i], targets.length, input.text, sets);
+          const row = measured(result.value, batch[i], targets.length, input.text, sets, input.spacing);
           if (typeof row === 'string') return batch[i] + ' px. ' + row;
           views.push(row);
         }
@@ -211,6 +264,16 @@ async function read(state: ProjectState, input: z.infer<typeof COMPARE_LAYOUT_AR
     ...(base ? { comparedWithRevision: base.revision } : {}),
     units:
       'Refs start at 1. Boxes in DOM order are [x, y, width, height] in rounded CSS pixels from the page top left. A hidden match is null. An empty list means no matches. Geometry only.',
+    ...(input.spacing
+      ? {
+          spacingAxis: input.spacing,
+          spacingUnits:
+            'CSS pixels in ' +
+            (input.spacing === 'vertical' ? 'top, bottom' : 'left, right') +
+            ' order. Separation to nearby boxes can include margins. facingPadding is on those boxes. Null means no reading. spacingChanged compares complete distances. paddingSteps suggests site tokens for equal sides across these widths. changedRefs compares boxes only.',
+          ...paddingSteps(state, now)
+        }
+      : {}),
     ...(input.text
       ? {
           textUnits:
@@ -234,9 +297,9 @@ export const layoutBoxes = {
   id: 'compare_layout',
   title: 'Compare element positions and sizes across widths',
   summary:
-    'Measure boxes, selected CSS values and text wrapping across breakpoints without images. Check card positions, phone stacking, hidden elements or what moved in a proposal.',
+    'Measure boxes, spacing, selected CSS values and text wrapping across breakpoints without images. Check card positions, phone stacking, hidden elements or what moved in a proposal.',
   detail:
-    'Give the same refs as inspect_layout. Each view lists boxes in DOM order. Use itemId to follow a row through a reorder. Add field instead of partId for one marked text field in that row. With compare saved, changedRefs lists changed boxes. With text, target a heading or paragraph. The first three matches can report occupied lines in one horizontal flow. textChanged compares line widths and the last line word count, separately from boxes. With styles, request up to eight computed properties. Compare paddingBlockStart and marginBlockStart to separate inner and outer space. styleIds refer to styleSets across all widths. stylesChanged compares these values in the first three matches. Null means incomplete. Use studio_look to check appearance and inspect_layout for spacing.',
+    'Give the same refs as inspect_layout. Each view lists boxes in DOM order. Use itemId to follow a row through a reorder. Add field instead of partId for one marked text field in that row. With compare saved, changedRefs lists changed boxes. With text, target a heading or paragraph. The first three matches can report occupied lines in one horizontal flow. textChanged compares line widths and the last line word count, separately from boxes. Use spacing to separate padding, margins and the space to nearby boxes. With styles, request up to eight computed properties including those used for spacing. styleIds refer to styleSets across all widths. stylesChanged compares these values in the first three matches. Null means incomplete. Use studio_look to check appearance and inspect_layout to trace gaps and collapsed margins.',
   area: 'check',
   keywords: [
     'breakpoint',
@@ -272,6 +335,7 @@ export const layoutBoxes = {
     'line height',
     'typography',
     'color',
+    'spacing',
     'padding',
     'margins',
     'grid tracks'

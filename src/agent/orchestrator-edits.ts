@@ -23,7 +23,8 @@ import { type AuthorityGrants, type RequestedScope, authorityCheck, authorityLab
 import { CODE_OPERATIONS, CONTENT_MODE_DETAILS, type ToolHost, contentModeBatchRefusal } from './tools';
 import type { RunAttempt } from './orchestrator-attempt';
 import { measureLive } from './orchestrator-checks';
-import { readRevision, refused, restoredNothingMore } from './orchestrator-project';
+import { spacingAnswer, spacingQuestion } from './selection-spacing';
+import { addActivity, readRevision, refused, restoredNothingMore } from './orchestrator-project';
 import { READ_ONLY_REFUSAL, batchChecks } from './orchestrator-prompts';
 import { approveRouting, askUser } from './orchestrator-questions';
 import { componentLineChoices, misplacedComponentText } from './local-component-text';
@@ -192,20 +193,18 @@ async function applyChosenText(
 }
 
 /** A local shortcut can use the author's message alone only on a fresh
- * direct edit with no extra instructions, files or outstanding questions. */
-function directLocalText(attempt: RunAttempt) {
-  const { run, session, msg, userMsg } = attempt;
+ * direct request with no extra instructions, files or outstanding questions. */
+function directLocalRequest(attempt: RunAttempt) {
+  const { run, msg, userMsg } = attempt;
   const ctx = userMsg.context;
   return !!(
     attempt.ad.onDevice &&
     attempt.minimal &&
-    !attempt.ask &&
     !attempt.teacher &&
     !attempt.delegation &&
     !attempt.rebuild &&
     !attempt.ctl.carried &&
     !attempt.mutated &&
-    !session.readOnly &&
     !run.learn &&
     !run.deviceAdvice &&
     run.target !== 'draft' &&
@@ -221,6 +220,45 @@ function directLocalText(attempt: RunAttempt) {
     !msg.questions?.length &&
     !turnSteers(msg).length
   );
+}
+
+function directLocalText(attempt: RunAttempt) {
+  return !attempt.ask && !attempt.session.readOnly && directLocalRequest(attempt);
+}
+
+// An explicit measurement question in Edit is still read-only. Do not make the
+// local model guess the defaults of a theme, or restate a number from memory.
+export async function answerSelectedSpacing(attempt: RunAttempt) {
+  const { userMsg, selected, session, host } = attempt;
+  const ctx = userMsg.context;
+  if (
+    !directLocalRequest(attempt) ||
+    !ctx?.selection ||
+    ctx.selection.instancePath.length ||
+    ctx.selection.itemPath?.length ||
+    ctx.selectionText ||
+    !selected ||
+    selected.owner.kind !== 'page' ||
+    selected.owner.id !== ctx.pageId ||
+    selected.partId !== undefined ||
+    selected.itemId !== undefined ||
+    selected.nested ||
+    !session.state.pages[selected.owner.id]?.rootIds.includes(selected.nodeId) ||
+    (!attempt.ask && attempt.authority.kind !== 'selection')
+  )
+    return;
+  const question = spacingQuestion(userMsg.text);
+  if (!question) return;
+  const activity = addActivity(attempt, 'Measuring section spacing', 'inspect_layout');
+  let answer: string | undefined;
+  try {
+    answer = await spacingAnswer(host, selected, question);
+  } catch {
+    /* A closed preview cannot establish a measurement. */
+  }
+  if (session.revision !== attempt.startRevision || attempt.signal.aborted) answer = undefined;
+  activity.status = answer ? 'done' : 'error';
+  return answer ?? 'I could not measure this section. Check that the page is visible in Preview and ask again.';
 }
 
 /** A request for one row can also name a new row. Hold both until
