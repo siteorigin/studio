@@ -642,6 +642,19 @@ describe('building a new page on this computer', () => {
     expect(session.state).toEqual(before);
   });
 
+  it('keeps the read tool during a repeated batch of several references until the normal cycle limit', async () => {
+    const session = await deviceProject(start());
+    const before = session.state;
+    const pageId = before.site.homePageId;
+    const pair = () => before.pages[pageId].rootIds.slice(0, 2).map((nodeId) => ({ name: 'read_page', args: { pageId, nodeId } }));
+    const run = await deviceRun(session, 'Build a Visits page.', {}, [pair(), pair(), [create('visits')], { say: 'Visits is ready.' }]);
+    expect(names(run.inputs[2])).toContain('read_page');
+    expect(names(run.inputs[2])).toContain('upsert_page_with_sections');
+    expect(run.result.status).toBe('completed');
+    expect(Object.values(session.state.pages).find((p) => p.route === '/visits/')?.rootIds).toHaveLength(2);
+    for (const [id, page] of Object.entries(before.pages)) expect(session.state.pages[id]).toEqual(page);
+  });
+
   it.each([{ indices: [0, 0] }, { indices: [0, 1, 0, 1] }])(
     'breaks a repeated reference lookup before creating a page, $indices',
     async ({ indices }) => {

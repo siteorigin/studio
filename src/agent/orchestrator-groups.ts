@@ -972,9 +972,10 @@ export function runTools(attempt: RunAttempt): RunTools {
     const reads = projectReadWindow(attempt.items, new Map(attempt.recentReadResults), attempt.recentReadResults.size);
     const repeated = repeatedProjectReads(reads) >= 2 || repeatsProjectReadCycle(reads, 2);
     if (repeated || (attempt.ad.onDevice && !attempt.teacher && revisitedProjectReads(reads, 2))) actual.repeatedRead = true;
-    // Pause identical reference lookups for one step while creating a page.
-    // Keep the read available on a wider tour with a different order.
-    if (actual.buildingPage && repeated && last.name === 'read_page') actual.tools = actual.tools.filter((t) => t.name !== 'read_page');
+    // Pause a single repeated lookup for one step while creating a page.
+    // Keep a batch of references available until the normal cycle limit.
+    if (actual.buildingPage && repeated && last.name === 'read_page' && reads.at(-2)?.kind === 'assistant')
+      actual.tools = actual.tools.filter((t) => t.name !== 'read_page');
   }
   if (
     attempt.toolCaps.pageEvidence &&
