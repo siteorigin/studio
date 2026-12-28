@@ -4,6 +4,60 @@
 
 Test a change on a draft, inspect the affected widths, then check the other places that share the component. Use [visual inspection](inspection.md) for close-ups and measurements.
 
+## Build a page and retry a section
+
+Check the address first. The page list in `studio_context` may be incomplete. Use `studio_read` with `read_project` and `{"sections":["pageIndex"],"pageQuery":"/saturdays/"}`. If the address already belongs to a page, `upsert_page_with_sections` updates that page. Ask the author before using an occupied address for different content.
+
+Use `search_components` and `read_component` to confirm what the active theme offers. This Foundation example puts copy under each section’s `props`. Replace the project ID and revision with the ones Studio returned.
+
+**Arguments for `studio_edit`**
+
+```json
+{
+  "projectId": "<projectId>",
+  "revision": 3,
+  "mode": "preview",
+  "changes": [
+    {
+      "operation": "upsert_page_with_sections",
+      "input": {
+        "slug": "saturdays",
+        "title": "Weekend groups",
+        "sections": [
+          { "componentId": "intro.page", "props": { "heading": "A visit to the print room" } },
+          {
+            "componentId": "content.text",
+            "props": { "heading": "Saturday tours", "body": "Meet your guide at the press at 10:30." }
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+If Studio rejects a preview and offers `repair: true`, send the corrected sections on the same connection. Indexes start at zero. For a problem in `sections[1]`, replace the operation input with the following object. Include all the fields you want in that section. Studio keeps the first section and page title from the rejected draft.
+
+**Input for `upsert_page_with_sections`**
+
+```json
+{
+  "slug": "saturdays",
+  "repair": true,
+  "sections": [
+    {
+      "index": 1,
+      "componentId": "content.text",
+      "props": { "heading": "Saturday tours", "body": "Meet your guide at the press at 10:30." }
+    }
+  ]
+}
+```
+
+A check with `mode: "check"` discards its draft. Send the complete corrected page or component after a failed check. If the author has changed the page since a rejected preview, reread it and prepare a fresh edit that preserves their work.
+
+On success, inspect the proposed page with `studio_look` at phone and desktop widths. Confirm its address, text, links and navigation. Use `studio_finish` with the current proposal ID and version to apply or discard it.
+
 ## Preview a phone layout
 
 For a quick structural check without keeping a proposal, send `studio_edit` with `mode: "check"` at the current revision. A successful check reports affected pages and new problems. It runs on a disposable copy, declines changes that need a live project or a decision, and leaves Undo untouched. Use `mode: "preview"` to inspect the result visually or work with a copy draft.
