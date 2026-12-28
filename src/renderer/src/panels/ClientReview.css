@@ -1,7 +1,7 @@
 @layer components {
   /* Client review (#5931): a dialog of its own, as Share's other ways are. The rounds on the left (New round, then each
      captured round, newest first) and the view chosen on the right, as the Review Inbox lays out its threads. Each side
-     scrolls on its own, and the round being prepared puts its pages and the round's pictures side by side, so nothing
+     scrolls on its own, and the round being prepared puts its pages and the round's own fields side by side, so nothing
      scrolls inside something else that scrolls. Type follows the dialogs': titles 13px, secondary lines 12/16. */
   .modal:has(> .modal-body > .client-review) {
     width: min(1080px, calc(100vw - 48px));
@@ -85,12 +85,12 @@
     font-weight: 600;
     overflow-wrap: anywhere;
   }
-  .client-review-rail-item > :is(time, .client-review-rail-holds) {
+  .client-review-rail-item > .client-review-rail-holds {
     font-size: 12px;
     line-height: 16px;
     color: var(--text-2);
   }
-  .client-review-rail-item[aria-disabled='true']:not([aria-current='true']) > :is(time, .client-review-rail-holds) {
+  .client-review-rail-item[aria-disabled='true']:not([aria-current='true']) > .client-review-rail-holds {
     color: var(--disabled-ink);
   }
   .client-review-rail-item > .client-review-rail-holds {
@@ -102,24 +102,8 @@
   .client-review-rail-item .badge {
     height: 18px;
   }
-  /* Said before the note, shown after it, so the rows' names line up. */
   .client-review-rail-item > .client-review-rail-missing {
-    order: 1;
     margin-top: 2px;
-  }
-  /* The start of the round's note, on one line: two rounds of the same pages tell apart by what was asked. */
-  .client-review-rail-note {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 12px;
-    line-height: 16px;
-    color: var(--text-2);
-    font-style: italic;
-  }
-  .client-review-rail-item[aria-disabled='true']:not([aria-current='true']) > .client-review-rail-note {
-    color: var(--disabled-ink);
   }
   .client-review-rail-count {
     margin-inline-start: 6px;
@@ -242,12 +226,20 @@
   /* The bulk choices on the Pages line, so the count (which grows while searching) and the search keep a line each. */
   .client-review-bulk {
     position: absolute;
-    inset-block-start: -3px;
+    inset-block-start: 0;
     inset-inline-end: 0;
     display: flex;
-    gap: 2px;
+    gap: 12px;
+  }
+  /* The search, with Show chosen beside it. */
+  .client-review-find {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
   .client-review-search {
+    flex: 1;
+    min-width: 0;
     position: relative;
     display: flex;
     align-items: center;
@@ -360,9 +352,9 @@
     color: var(--text-2);
   }
 
-  /* The round itself: its widths, its pictures, and its words for the reviewer, with room around for a field's focus
-     ring. A long round's table gives way first, scrolling under its held headings, so the name and note stay in view;
-     only a side too short for even that scrolls as a whole. */
+  /* The round itself: its widths and its words for the reviewer (while it is captured, its pictures), with room around
+     for a field's focus ring. A long round's table gives way first, scrolling under its held headings; only a side too
+     short for even that scrolls as a whole. */
   .client-review-scope {
     display: flex;
     flex-direction: column;
@@ -375,18 +367,6 @@
   }
   .client-review-scope > * {
     flex: none;
-  }
-  .client-review-widths {
-    container: widths / inline-size;
-  }
-  /* A narrow round keeps its widths on one line: the chips drop their pixels, which the table's headings still give. */
-  @container widths (max-width: 380px) {
-    .client-review-width .client-review-px {
-      display: none;
-    }
-    .client-review-custom > .input {
-      width: 68px;
-    }
   }
   /* It gives way down to its own height or 150px, whichever is less: a short round keeps no gap under its table. */
   .client-review-scope > .client-review-section {
@@ -409,28 +389,20 @@
     padding: 0;
     border: 0;
   }
-  /* The round's words for the reviewer, under both columns and lined up with them: its name (and what the file can't
-     do) under the pages, its note under the round. */
+  /* The round's words for the reviewer: its name, and a note with room for a few sentences. */
   .client-review-words {
-    flex: none;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(300px, 1.1fr);
-    gap: 8px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
     min-width: 0;
     margin: 0;
     padding: 0;
     border: 0;
   }
-  .client-review-words-start {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    min-width: 0;
-  }
   .client-review-words .textarea {
-    height: 72px;
+    height: 136px;
     min-height: 72px;
-    max-height: 22vh;
+    max-height: 40vh;
     resize: vertical;
   }
   .client-review-widths > legend {
@@ -448,8 +420,8 @@
     align-items: center;
     gap: 6px;
   }
-  /* A width is a filter toggle: on, it takes the accent's tint, edge and ink. */
-  .client-review-width[aria-pressed='true']:not(:disabled) {
+  /* A width, and Show chosen, is a filter toggle: on, it takes the accent's tint, edge and ink. */
+  :is(.client-review-width, .client-review-only-chosen)[aria-pressed='true']:not(:disabled) {
     background: var(--accent-soft);
     border-color: var(--accent);
     color: var(--accent-text);
@@ -489,28 +461,6 @@
     height: 14px;
     margin-top: 1px;
   }
-  .client-review-aside {
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    margin: 0;
-    font-size: 12px;
-    line-height: 16px;
-    color: var(--text-2);
-    text-wrap: pretty;
-  }
-  .client-review-aside > svg {
-    flex: none;
-    width: 14px;
-    height: 14px;
-    margin-top: 1px;
-  }
-  .client-review-scope-empty {
-    padding: 16px;
-    border: 1px dashed var(--border-strong);
-    border-radius: var(--r-md);
-    text-align: center;
-  }
 
   /* The pictures: a row for each page, a column for each width. */
   .client-review-table-wrap {
@@ -522,9 +472,6 @@
     border-collapse: separate;
     border-spacing: 0;
     font-size: 13px;
-  }
-  .client-review-table :is(th, td):last-child {
-    padding-inline-end: 12px;
   }
   .client-review-table :is(th, td):first-child {
     padding-inline-start: 10px;
@@ -566,10 +513,10 @@
   .client-review-table-width {
     text-align: center;
   }
-  .client-review-table :is(th, td):not(:first-child):not(.client-review-table-remove) {
+  .client-review-table :is(th, td):not(:first-child) {
     padding-inline: 4px;
   }
-  .client-review-table :is(th, td):last-child:not(.client-review-table-remove) {
+  .client-review-table :is(th, td):last-child {
     padding-inline-end: 12px;
   }
   .client-review-table thead .client-review-table-width {
@@ -584,16 +531,6 @@
   }
   .client-review-table td {
     text-align: center;
-  }
-  .client-review-table :is(th, td).client-review-table-remove {
-    width: 40px;
-    padding-inline: 4px 8px;
-  }
-  .client-review-remove-slot {
-    display: inline-block;
-    width: 24px;
-    height: 24px;
-    vertical-align: middle;
   }
   .client-review-cell {
     display: inline-flex;
@@ -612,10 +549,7 @@
     width: 14px;
     height: 14px;
   }
-  /* A picture to take is drawn as a picture; one waiting its turn while the round is captured, fainter. */
-  .client-review-cell.is-planned {
-    color: var(--text-2);
-  }
+  /* A picture waiting its turn while the round is captured is drawn as a picture, fainter. */
   .client-review-cell.is-pending {
     color: var(--text-3);
   }
@@ -881,7 +815,11 @@
     color: var(--text);
     font-size: 13px;
   }
-  /* While a round is captured: how far it has got, where its name and note were. */
+  .client-review-draft-line {
+    color: var(--text-2);
+    font-size: 12px;
+  }
+  /* While a round is captured: how far it has got. */
   .client-review-progress-block {
     flex: none;
     display: flex;
@@ -919,8 +857,8 @@
   }
 
   /* A narrow dialog: the round's side goes under the pages. */
-  /* A short window (1024×640): the composer's table goes compact, so a small round's pages all show. Its addresses are
-     left to the page list beside it, where every chosen page shows its own; the bulk choices take less room. */
+  /* A short window (1024×640): the table of a round being captured goes compact, so a small round's pages all show. Its
+     addresses are left to the page list beside it. */
   @media (max-height: 720px) {
     .client-review-scope .client-review-table :is(th, td) {
       padding-block: 3px;
@@ -938,21 +876,12 @@
     .client-review-scope .client-review-table-wrap {
       scroll-padding-block-start: 40px;
     }
-    .client-review-bulk .btn-sm {
-      padding-inline: 6px;
-    }
-    /* The round given a little more of the width than the list beside it, and a shorter note box (it still grows when
-       dragged). */
+    /* The round given a little more of the width than the list beside it. */
     .client-review {
       grid-template-columns: minmax(176px, 200px) minmax(0, 1fr);
     }
-    .client-review-compose-grid,
-    .client-review-words {
+    .client-review-compose-grid {
       grid-template-columns: minmax(0, 0.9fr) minmax(300px, 1.2fr);
-    }
-    .client-review-words .textarea {
-      height: 56px;
-      min-height: 56px;
     }
   }
 
@@ -971,9 +900,6 @@
     }
     .client-review-scope {
       overflow: visible;
-    }
-    .client-review-words {
-      grid-template-columns: minmax(0, 1fr);
     }
   }
 }

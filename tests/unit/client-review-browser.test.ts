@@ -223,7 +223,8 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
   const active = (script: string) => page.evaluate(`(() => { const el = document.activeElement; return ${script}; })()`);
   const announced = () => page.locator('.modal-body > span.sr-only[role="status"]').innerText();
   const calls = () => page.evaluate<unknown[][]>(`window.__calls`);
-  /** The pictures table's cells, row by row, by what each holds (planned, pending, current, taken, missing). */
+  /** The pictures table's cells, row by row, by what each holds (pending, current, taken, missing). */
+  const table = () => page.locator('.client-review-compose .client-review-table');
   const cells = () =>
     page.evaluate<string[][]>(
       `[...document.querySelectorAll('.client-review-compose .client-review-table tbody tr')].map((tr) => [...tr.querySelectorAll('.client-review-cell')].map((c) => [...c.classList].find((k) => k.startsWith('is-')).slice(3)))`
@@ -305,9 +306,6 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     await pageBox('/').uncheck();
     expect(await capture().getAttribute('aria-disabled')).toBe('true');
     expect(await statusText()).toBe('Choose at least one page.');
-    expect(await page.locator('.client-review-scope-empty').innerText()).toBe(
-      'Choose pages on the left to see the pictures this round makes.'
-    );
     await capture().click({ force: true });
     expect((await calls()).length).toBe(2);
     await pageBox('/').check();
@@ -397,7 +395,6 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     // No width at all is said by Capture, not as an error under the widths.
     expect(await error.count()).toBe(0);
     expect(await statusText()).toBe('Choose at least one width.');
-    expect(await page.locator('.client-review-scope-empty').innerText()).toBe('Choose a width to see the pictures this round makes.');
     expect(await capture().getAttribute('aria-disabled')).toBe('true');
     await width('Tablet').click();
     expect(await capture().getAttribute('aria-disabled')).toBeNull();
@@ -408,12 +405,8 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     expect(await error.count()).toBe(0);
     expect(await capture().getAttribute('aria-disabled')).toBe('true');
     expect(await statusText()).toBe('Finish the custom width, or clear it, to capture.');
-    // The widths already on stay in the table meanwhile.
-    expect(await page.locator('.client-review-compose .client-review-table thead th').allInnerTexts()).toEqual([
-      'Page',
-      'Tablet\n834 px',
-      'Remove'
-    ]);
+    // The widths already on are still counted meanwhile.
+    expect(await capture().innerText()).toBe(`Capture ${total} pictures`);
     await custom.blur();
     expect(await error.innerText()).toBe('The custom width must be a whole number of pixels from 320 to 2560.');
     expect(await statusText()).toBe('Fix the custom width, or clear it, to capture.');
@@ -470,7 +463,8 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     await expect.poll(() => rows().count()).toBe(2);
     const row = rows().first();
     expect(await row.locator('strong').innerText()).toBe('Round 2: Pricing');
-    expect(await row.locator('.client-review-rail-note').innerText()).toBe('Check the new prices.');
+    // A named round is its name and its time, with the picture not taken; its pages, widths and note are in the round.
+    expect((await row.innerText()).replace(/[\s,]+/g, ' ')).toMatch(/^Round 2: Pricing Today \d.* 1 picture not taken$/);
     expect(await page.locator('.client-review-detail h3').innerText()).toBe('Round 2: Pricing');
     expect(await page.locator('.client-review-detail .client-review-note').innerText()).toBe('Check the new prices.');
     await page.locator('.client-review-new').click();
@@ -554,19 +548,17 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     );
     await capture().click({ force: true });
     expect(await calls()).toEqual([]);
-    // Chosen from the reason Capture waits, the round shows it, said as a draft in the table and by Capture.
+    // Chosen from the reason Capture waits, the round shows it, said as a draft by Capture, with what that means for it.
     await hold.getByRole('button', { name: 'Choose it' }).click();
     expect(await draft.getByRole('checkbox').isChecked()).toBe(true);
     expect(await capture().getAttribute('aria-disabled')).toBeNull();
-    expect(await statusText()).toBe('2 pages at 2 widths Includes a draft');
+    expect(await statusText()).toBe('2 pages at 2 widths Includes a draft Including a draft here doesn’t publish it.');
     expect(await status().locator('.badge').innerText()).toBe('Includes a draft');
-    expect(await page.locator('.client-review-compose .client-review-table tbody tr').nth(1).locator('th .badge').innerText()).toBe(
-      'Draft'
-    );
-    expect(await page.locator('.client-review-scope .client-review-aside').innerText()).toBe(
-      'A draft is shown in this review only. It stays out of the website until it is published.'
-    );
+    await draft.getByRole('checkbox').uncheck();
+    expect(await statusText()).not.toContain('Including a draft');
+    await draft.getByRole('checkbox').check();
     await capture().click();
+    expect(await table().locator('tbody tr').nth(1).locator('th .badge').innerText()).toBe('Draft');
     await expect
       .poll(() => page.evaluate(`window.__calls.at(-1)`))
       .toEqual(['capture', { routes: ['/', '/bridge-plan/'], widths: DEFAULT_WIDTHS, id: expect.any(String), drafts: ['pg_plan'] }]);
@@ -796,10 +788,9 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     expect(await rows().count()).toBe(1);
     expect(await rows().first().getAttribute('data-round')).toBe(EARLIER);
     expect(await closeButton().isDisabled()).toBe(false);
-    expect(await cells()).toEqual([
-      ['planned', 'planned'],
-      ['planned', 'planned']
-    ]);
+    // The table was the capture's: the round being prepared has its name and note back in its place.
+    expect(await table().count()).toBe(0);
+    expect(await page.getByRole('textbox', { name: 'Round name (optional)' }).count()).toBe(1);
     // A late word from the capture that ended changes nothing, then or in the capture after it.
     await emit({ phase: 'capture', done: 3, total: 4, missed: [1], route: '/about/', title: 'About', label: 'Phone' });
     expect(await block.count()).toBe(0);
@@ -823,6 +814,114 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     // The build itself is stopped (#1891), so the capture says it is stopping, not that it waits for the build.
     await page.getByRole('button', { name: 'Stop capture' }).click();
     await expect.poll(statusText).toBe('Stopping the capture…');
+  });
+
+  it('prepares a round without repeating its pages and widths, its page actions said as links (#7079)', async () => {
+    await open({ state: business });
+    await pageBox('/about/').check();
+    await pageBox('/contact/').check();
+    await page.locator('.client-review-width', { hasText: 'Tablet' }).click();
+    expect(await table().count()).toBe(0);
+    expect(await statusText()).toBe('3 pages at 3 widths');
+    expect(await capture().innerText()).toBe('Capture 9 pictures');
+    expect(await dialog().locator('.modal-head').innerText()).toContain(
+      'Pictures of chosen pages in one file your client can open offline, without SiteOrigin Studio. Links, menus and forms need a live preview.'
+    );
+    // Name and note follow the widths, in the round's column.
+    const box = async (name: string) => (await page.getByRole('textbox', { name }).boundingBox())!;
+    const [name, note] = [await box('Round name (optional)'), await box('Note for the reviewer (optional)')];
+    const widths = (await page.locator('.client-review-widths').boundingBox())!;
+    expect(name.x).toBeCloseTo(widths.x, 0);
+    expect(name.y).toBeGreaterThan(widths.y + widths.height);
+    expect(note.x).toBeCloseTo(widths.x, 0);
+    expect(note.height).toBeGreaterThan(120);
+    // The two bulk actions are links in the accent's ink, 12px apart; one with nothing left to do is grey.
+    const [add, clear] = ['Add all published', 'Clear selection'].map((n) => page.getByRole('button', { name: n }));
+    const ink = (l: typeof add) => l.evaluate((el) => (globalThis as any).getComputedStyle(el).color as string);
+    expect(await add.getAttribute('class')).toBe('link-btn');
+    expect(await clear.getAttribute('class')).toBe('link-btn');
+    await pageBox('/contact/').uncheck();
+    const accent = await ink(clear);
+    expect(await ink(add)).toBe(accent);
+    expect(await ink(page.locator('.client-review-scope > h3') as typeof add)).not.toBe(accent);
+    const [a, c] = [(await add.boundingBox())!, (await clear.boundingBox())!];
+    expect(c.x - a.x - a.width).toBeCloseTo(12, 0);
+    await add.click();
+    expect(await ink(add)).not.toBe(accent);
+    expect(await ink(clear)).toBe(accent);
+    // A few pages need neither a search nor a way to list the chosen.
+    expect(await page.getByRole('button', { name: 'Show chosen' }).count()).toBe(0);
+  });
+
+  it('lists only the chosen pages, one a search hides included, to let go of there (#7079)', async () => {
+    const many = applyOperations(
+      business,
+      Array.from({ length: 9 }, (_, i) => ({
+        type: 'page.create',
+        pageId: `pg_more${i}`,
+        title: `Service ${i}`,
+        route: `/service-${i}/`
+      })) as EditOperation[]
+    ).state;
+    await open({ state: many });
+    const total = await page.locator('.client-review-page-list li').count();
+    const listed = () => page.locator('.client-review-page-list .client-review-route').allInnerTexts();
+    const search = page.getByRole('searchbox', { name: 'Find a page' });
+    const only = page.getByRole('button', { name: 'Show chosen' });
+    const focused = () => active(`el?.closest('li')?.querySelector('.client-review-route')?.textContent`);
+    await pageBox('/about/').check();
+    await search.fill('service 3');
+    await pageBox('/service-3/').check();
+    expect(await listed()).toEqual(['/service-3/']);
+    // Turned on, it lists every chosen page whatever was searched for; the search then looks among them.
+    await only.click();
+    expect(await only.getAttribute('aria-pressed')).toBe('true');
+    expect(await search.inputValue()).toBe('');
+    expect(await listed()).toEqual(['/', '/about/', '/service-3/']);
+    await search.fill('service');
+    expect(await listed()).toEqual(['/service-3/']);
+    expect(await page.locator('.client-review-count').innerText()).toBe('1 page found, 3 chosen');
+    await search.fill('contact');
+    expect(await page.locator('.client-review-pages .client-review-empty').innerText()).toBe(
+      'No chosen page matches “contact”. Show every page'
+    );
+    await search.fill('');
+    // Unchecked there, a page leaves the list, and focus goes to the one in its place, or before it.
+    await pageBox('/about/').focus();
+    await page.keyboard.press('Space');
+    await expect.poll(listed).toEqual(['/', '/service-3/']);
+    await expect.poll(focused).toBe('/service-3/');
+    await page.keyboard.press('Space');
+    await expect.poll(focused).toBe('/');
+    await page.keyboard.press('Space');
+    // None left: said so, with the way back to every page.
+    await expect.poll(() => active(`el?.textContent`)).toBe('Show every page');
+    expect(await page.locator('.client-review-pages .client-review-empty').innerText()).toBe('No page is chosen. Show every page');
+    await page.keyboard.press('Enter');
+    expect(await listed()).toHaveLength(total);
+    expect(await only.getAttribute('aria-pressed')).toBe('false');
+    // With none chosen there is nothing to show.
+    expect(await only.getAttribute('aria-disabled')).toBe('true');
+    await only.click({ force: true });
+    expect(await listed()).toHaveLength(total);
+    // Clearing the selection starts the choice again from every page.
+    await pageBox('/about/').check();
+    await only.click();
+    expect(await listed()).toEqual(['/about/']);
+    // One let go of while a search hides another chosen page: that one stays chosen, though none is listed.
+    await only.click();
+    await pageBox('/service-3/').check();
+    await only.click();
+    await search.fill('service');
+    await pageBox('/service-3/').focus();
+    await page.keyboard.press('Space');
+    await expect.poll(() => active(`el?.textContent`)).toBe('Show every page');
+    expect(await page.locator('.client-review-count').innerText()).toBe('No page found, 1 chosen');
+    expect(await statusText()).toBe('1 page at 2 widths');
+    await page.getByRole('button', { name: 'Clear selection' }).click();
+    expect(await search.inputValue()).toBe('');
+    expect(await checked()).toBe(0);
+    expect(await listed()).toHaveLength(total);
   });
 
   /**

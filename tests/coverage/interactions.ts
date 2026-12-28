@@ -5437,6 +5437,7 @@ export const INTERACTIONS: Interaction[] = [
       'dialog:Share › Client review › Choose review pages…',
       'dialog:Client review › Add all published',
       'dialog:Client review › Clear selection',
+      'dialog:Client review › Show chosen',
       'dialog:Client review › Capture pictures',
       'dialog:Client review › Save as one file',
       'dialog:Client review › Use for a new round',
