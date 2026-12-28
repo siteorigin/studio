@@ -364,7 +364,12 @@ await openReview();
 await choosePages(ROUND_1);
 await chooseWidths(['Desktop', 'Tablet', 'Phone']);
 await nameRound('Round 1, winter feature', NOTE_1);
-await shot('compose-round', '.modal .client-review-table tbody tr');
+await shot('compose-round', '.modal .client-review-words textarea');
+// A search that hides chosen pages, then only the chosen.
+await dialog().getByLabel('Find a page').fill('colour');
+await dialog().getByRole('button', { name: 'Show chosen' }).click();
+await shot('compose-chosen', '.modal .client-review-only-chosen[aria-pressed="true"]');
+await dialog().getByRole('button', { name: 'Show chosen' }).click();
 // A capture held part way through: four of nine pictures taken.
 await nextCapture({ hold: 4, minutesAgo: 3 });
 await captureButton().click();
@@ -426,11 +431,11 @@ await choosePages(ROUND_1);
 await chooseWidths(['Desktop', 'Tablet', 'Phone']);
 await nameRound('Round 3, after the cover change', NOTE_1);
 await pause(300);
-await shot('small-window', '.modal .client-review-table tbody tr');
-// Every published page at once: the table scrolls under its headings, and the name and note stay in view.
+await shot('small-window', '.modal .client-review-words textarea');
+// Every published page at once: Add all published has nothing left to do, and is grey.
 await dialog().locator('.client-review-pages').getByRole('button', { name: 'Add all published', exact: true }).click();
 await pause(300);
-await shot('small-window-all', '.modal .client-review-table tbody tr', LIGHT);
+await shot('small-window-all', '.modal .client-review-bulk .link-btn:first-child[aria-disabled="true"]');
 await closeReview();
 
 await app.close();
