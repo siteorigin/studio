@@ -662,6 +662,9 @@ export async function shootReviewPage(
     await race(page.send('Network.setCacheDisabled', { cacheDisabled: true }));
     await race(page.send('Emulation.setDeviceMetricsOverride', { width, height: VIEW_HEIGHT, deviceScaleFactor: 1, mobile: false }));
     await race(page.send('Emulation.setScrollbarsHidden', { hidden: true }));
+    // As the page scrolls, Chromium on Linux places a pointer of its own at its top left corner, and whatever is there
+    // is pictured hovered. No input reaches the page but the Tab check's own keys.
+    if (outline?.order !== 'tab') await race(page.send('Input.setIgnoreInputEvents', { ignore: true }));
     const media = opts.scheme ? { features: [...AT_REST.features, { name: 'prefers-color-scheme', value: opts.scheme }] } : AT_REST;
     await race(page.send('Emulation.setEmulatedMedia', media));
     const tree = (await race(page.send('Page.getFrameTree'))) as { frameTree: { frame: { id: string } } };
