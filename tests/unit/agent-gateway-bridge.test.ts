@@ -3701,8 +3701,9 @@ describe('preparing guidance on the open project', () => {
     const ref = { owner, nodeId: hero.id, partId: 'heading' };
     const initial = await r.studio.editor({ report: true });
     if (!('now' in initial)) throw Error('Expected an editor');
-    let active = true;
-    r.studio.editor = async () => ({ ...initial, now: { ...initial.now, selection: active ? selection : null } });
+    const second = { ...selection, nodeId: state.components[hero.definitionId].parts.lead.nodeId, partId: 'lead' };
+    let active: typeof selection | null = selection;
+    r.studio.editor = async () => ({ ...initial, now: { ...initial.now, selection: active } });
     const task = 'Check the selected item on phone and desktop';
     const inputs = { pageId: '$page', refs: ['$selection'], widths: [390, 1280], spacing: 'vertical' };
     const reply = (input: unknown = inputs) =>
@@ -3731,12 +3732,15 @@ describe('preparing guidance on the open project', () => {
     expect(needed).not.toHaveProperty('prepared');
     fetch.mockImplementationOnce(async () => reply({ ...inputs, pageId: '/about/' }));
     expect(await ask()).toMatchObject({ status: 'unavailable' });
-    fetch.mockImplementationOnce(async () => {
-      active = false;
-      return reply();
-    });
-    expect(await ask()).toMatchObject({ status: 'unavailable' });
-    expect(await ask()).toMatchObject({ status: 'unavailable' });
+    for (const next of [second, null, selection]) {
+      fetch.mockImplementationOnce(async () => {
+        active = next;
+        return reply();
+      });
+      expect(await ask()).toMatchObject({ status: 'unavailable', message: expect.stringContaining('selection changed') });
+      if (!next) expect(await ask()).toMatchObject({ status: 'unavailable' });
+      else expect(await ask()).toMatchObject({ status: 'ready', steps: [{ input: { refs: [{ ...ref, partId: next.partId }] } }] });
+    }
     for (const [, init] of fetch.mock.calls) expect(JSON.parse(String(init.body))).toEqual({ task, local: false });
     expect(r.session.state).toBe(state);
     expect((await a.call('studio_context')).body.proposals).toEqual([]);

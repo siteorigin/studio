@@ -5,7 +5,17 @@
 import { z } from 'zod';
 import { lookupTimeout, postRunbook, responseLimit as limit, runbookSettings, statusMessage } from './runbook-http';
 import type { Read } from '../agent-gateway/preparation/bind';
-import { guide, prepare, changeList, fillList, lookupTask, guideContext, helperAdvice, useDevice } from '../agent-gateway/preparation/args';
+import {
+  guide,
+  prepare,
+  changeList,
+  fillList,
+  lookupTask,
+  guideContext,
+  helperAdvice,
+  useDevice,
+  usesSelection
+} from '../agent-gateway/preparation/args';
 import { jsonSchema } from '../agent-gateway/catalogue';
 import type { Reply } from '../agent-gateway/gateway';
 import type { Call } from './mcp-connection';
@@ -195,7 +205,7 @@ export function runbookService(env: NodeJS.ProcessEnv, warn: (message: string) =
       ...(requested.values?.proposal !== undefined
         ? { proposalVersion: prior?.proposals.find((p) => p.id === requested.values?.proposal)?.proposalVersion ?? null }
         : {}),
-      ...(found.steps.some((s) => s.input.target === '$selection') ? { selection: prior?.editor?.selected?.target ?? null } : {})
+      ...(found.steps.some(usesSelection) ? { selection: prior?.editor?.selected?.target ?? null } : {})
     };
     const result = await check({ task, prepare: requested, template: found, local, model, expected });
     if (!ready || result.body.status !== 'retry_direct') return result;
