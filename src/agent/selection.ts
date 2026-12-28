@@ -150,7 +150,7 @@ const SIMPLE_STYLES = [
   'hidden'
 ] as const;
 const SIMPLE_STYLE_HELP =
-  'Change appearance, such as color or font size. Use a CSS color name or a length including its unit. To hide the selection set hidden to true, which leaves no gap. For other styles or a specific screen size, request advanced_styles.';
+  'Change one property. Use a CSS color name or a length with a unit. Use scope phone for phones only. paddingBlock is inner space above and below. Set hidden to true to hide without a gap. Request advanced_styles for more properties.';
 
 export const SELECTION_ARGS = {
   set_selected_style: z
@@ -1285,9 +1285,11 @@ export function selectionTools(
         properties: {
           ...(!reach && parts.length ? { partId: { type: 'string', enum: parts } } : {}),
           ...(layers.length ? { child: { type: 'string', enum: layers, description: 'Omit for the selected container itself.' } } : {}),
-          ...(layout
-            ? { scope: { type: 'string', enum: [...RESPONSIVE_SCOPES], description: 'Default base. Use phone for phones only.' } }
-            : {}),
+          scope: {
+            type: 'string',
+            enum: [...RESPONSIVE_SCOPES],
+            description: 'Default base affects all sizes. Desktop also reaches wide unless overridden.'
+          },
           property: {
             type: 'string',
             enum: layout ? [...SIMPLE_STYLES, 'gridTemplate', 'order'] : [...SIMPLE_STYLES],
@@ -1572,8 +1574,8 @@ export async function runSelectionTool(
 
   if (name === 'set_selected_style') {
     const { property, value, partId, child: layer, scope = 'base' } = args as z.infer<typeof SELECTION_ARGS.set_selected_style>;
-    if (r.node.kind !== 'element' && (layer !== undefined || scope !== 'base' || property === 'order' || property === 'gridTemplate'))
-      return fieldError([{ field: 'property', message: 'For responsive or layout styles here, request advanced_styles.' }], note);
+    if (r.node.kind !== 'element' && (layer !== undefined || property === 'order' || property === 'gridTemplate'))
+      return fieldError([{ field: 'property', message: 'For layout styles here, request advanced_styles.' }], note);
     if (property === 'hidden' && value !== 'true' && value !== 'false')
       return fieldError([{ field: 'value', message: 'hidden is true or false' }], note);
     const inside = layer === undefined || partId !== undefined ? undefined : namedLayers(r).get(layer);

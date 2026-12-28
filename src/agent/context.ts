@@ -2287,7 +2287,10 @@ export function describeSelection(
   // for long values so it can still request the rest before rewriting them.
   if (opts.textFields && JSON.stringify(opts.textFields).length <= SELECTED_FULL_CHARS) {
     const node = tree.nodes[ref.instancePath[0] ?? ref.nodeId];
-    const part = ref.partId;
+    // A section's own overrides belong to its root, not the first named child.
+    const part =
+      ref.partId ??
+      (!ref.instancePath.length && !ref.itemPath?.length && node?.kind === 'instance' && node.overrides?.root ? 'root' : undefined);
     const styles = node?.kind === 'instance' ? node.overrides?.[part ?? 'root'] : node && 'styles' in node ? node.styles : null;
     return {
       ...(part ? { partId: part } : {}),
