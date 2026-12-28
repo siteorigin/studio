@@ -17,6 +17,7 @@ describe('the client review’s IPC', () => {
     ['captureReviewEdition', 'controller.captureReviewEdition('],
     ['stopReviewCapture', 'controller.stopReviewCapture(id)'],
     ['exportReviewSheet', 'controller.exportReviewSheet('],
+    ['reviewPicture', 'controller.reviewPicture(editionId, capture, size)'],
     ['deleteReviewEdition', 'unlessReadOnly({}, () => controller.deleteReviewEdition(editionId, opening))']
   ])('project.%s invokes project:%s, which the main process hands to the controller', (method, call) => {
     expect(IPC[`project:${method}` as keyof typeof IPC]?.api).toBe(`project.${method}`);
@@ -26,6 +27,19 @@ describe('the client review’s IPC', () => {
     // The handler's own body calls the controller method of the same name.
     const body = main.slice(at, main.indexOf('handle(', at + 1));
     expect(body).toContain(call);
+  });
+
+  it('asks for a picture by its round and place, never by a file, in a read-only project too (#7077)', () => {
+    const { accepts } = {
+      accepts: (args: unknown[]) => IPC['project:reviewPicture'].args.every((a, i) => a.is(args[i]))
+    };
+    expect(accepts(['2026-11-27T10-00-00Z-1badc0de', 0, 'thumbnail'])).toBe(true);
+    expect(accepts(['2026-11-27T10-00-00Z-1badc0de', 3, 'full'])).toBe(true);
+    expect(accepts(['2026-11-27T10-00-00Z-1badc0de', 'images/001-1440.png', 'full'])).toBe(false);
+    expect(accepts(['2026-11-27T10-00-00Z-1badc0de', 0, 'huge'])).toBe(false);
+    const at = main.indexOf(`handle('project:reviewPicture'`);
+    const body = main.slice(at, main.indexOf('handle(', at + 1));
+    expect(body).not.toMatch(/unlessReadOnly|readOnlyReason/);
   });
 
   it('lets the editor hear how far a capture has got, and asks for each capture by its ID (#1413)', () => {

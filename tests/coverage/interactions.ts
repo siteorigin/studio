@@ -5433,10 +5433,8 @@ export const INTERACTIONS: Interaction[] = [
       'Show a client chosen pages as pictures at desktop and phone widths, in one file they can open from Downloads without SiteOrigin Studio, a server or the internet',
     start: 'Business site open, the Client review dialog opened',
     routes: [
-      'menu:File > Export…',
       'command:client-review',
       'dialog:Share › Client review › Choose review pages…',
-      'dialog:Export › Open Client review',
       'dialog:Client review › Add all published',
       'dialog:Client review › Clear selection',
       'dialog:Client review › Capture pictures',

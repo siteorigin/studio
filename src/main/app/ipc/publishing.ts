@@ -128,7 +128,7 @@ export function registerExportRequests() {
     typeof id === 'string' ? controller.recheckExportPages(id) : { ok: false, message: 'No export was named.' }
   );
   // Client review (#1133, #1134): capturing an edition builds the site as an export does, so it needs the writer lock;
-  // saving one as its offline sheet only reads the project.
+  // saving one as its offline sheet, and showing its pictures (#7077), only read the project.
   handle('project:reviewEditions', () => controller.reviewEditions());
   handle('project:captureReviewEdition', (request: unknown) => {
     const reason = readOnlyReason();
@@ -159,6 +159,9 @@ export function registerExportRequests() {
   });
   handle('project:stopReviewCapture', (id: unknown) => controller.stopReviewCapture(id));
   handle('project:exportReviewSheet', (editionId: unknown) => controller.exportReviewSheet(editionId));
+  handle('project:reviewPicture', (editionId: unknown, capture: unknown, size: unknown) =>
+    controller.reviewPicture(editionId, capture, size)
+  );
   handle('project:deleteReviewEdition', (editionId: unknown, opening: unknown) =>
     unlessReadOnly({}, () => controller.deleteReviewEdition(editionId, opening))
   );

@@ -70,6 +70,9 @@ const ENTRY = [
   'draw(true);',
   // The dialog closed and opened again, as a button that leads to a setting and Publish do.
   'window.__reopen = () => { draw(false); flushSync(() => useStore.setState({ modal: { kind: "export" } })); draw(true); };',
+  // The dialog handed over to from another (Settings › Hosting), with what opened that one; and closed.
+  'window.__reopenFrom = (opener) => { draw(false); flushSync(() => useStore.setState({ modal: { kind: "export", opener } })); draw(true); };',
+  'window.__shut = () => draw(false);',
   // Whether Get started has ticked its last step, for a test that gives the project a list.
   'window.__online = () => !!useStore.getState().firstSteps?.online;',
   // What the dialog hands over to, for a test to read: the dialog itself stays drawn.
@@ -943,17 +946,17 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
 
   // The smallest window the app allows (src/main/app/window.ts), and the common laptop size in the report.
   it.each([
-    [1100, 640],
-    [1440, 760]
-  ])('keeps both exports in reach at %i×%i while the warnings scroll', async (width, height) => {
+    [1100, 640, false],
+    [1440, 760, true]
+  ])('keeps both exports in reach at %i×%i while the warnings scroll', async (width, height, scrolls) => {
     await open(width, height);
     await openReviews();
     // The case is the real one: both kinds of warning are listed, and both exports can be started.
     expect(await page.locator('[data-testid="export-sample-contacts"], [data-testid^="export-sample-email"]').count()).toBeGreaterThan(1);
     expect(await page.locator('.export-card:not([aria-disabled="true"])').count()).toBe(2);
     expect(await inReach()).toEqual([true, true]);
-    // The case is the real one: there is more above the exports than the dialog has room for.
-    expect(await scrollWarnings('bottom')).toBe(true);
+    // Side by side in the smallest window, the exports leave room for everything on the tab (#7074); stacked, it scrolls.
+    expect(await scrollWarnings('bottom')).toBe(scrolls);
     expect(await inReach()).toEqual([true, true]);
     await scrollWarnings('top');
     expect(await inReach()).toEqual([true, true]);
@@ -1787,16 +1790,16 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
   });
 
   it.each([
-    [1100, 640],
-    [1100, 700]
-  ])('keeps both exports and the notes choice in reach at %i×%i (#2194)', async (width, height) => {
+    [1100, 640, true],
+    [1100, 700, false]
+  ])('keeps both exports and the notes choice in reach at %i×%i (#2194)', async (width, height, scrolls) => {
     await open(width, height, { state: withNotes('business') });
     await openReviews();
     expect(await inReach()).toEqual([true, true]);
     const box = (await page.locator('.export-private-notes').boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(height);
     expect(await page.evaluate<number>(`document.querySelector('.modal-body').clientHeight`)).toBeGreaterThanOrEqual(100);
-    expect(await scrollWarnings('bottom')).toBe(true);
+    expect(await scrollWarnings('bottom')).toBe(scrolls);
     expect(await inReach()).toEqual([true, true]);
   });
 
@@ -3216,17 +3219,29 @@ describe.skipIf(!browserInstalled)('Export dialog actions (#1112)', { timeout: 6
     expect(await page.evaluate<number>(`document.querySelector('.modal-body').scrollTop`)).toBe(0);
   });
 
-  it('points Export files to Client review, which opens as a dialog of its own for the project open (#5931)', async () => {
+  it('ends Export files at Website checks, with no row for Client review (#7074)', async () => {
+    await open(1100, 900);
+    const dialog = page.getByRole('dialog', { name: 'Publish your website' });
+    expect(await dialog.getByText('Client review').count()).toBe(0);
+    const last = page.locator('.export-files-panel > :last-child');
+    expect(await last.getAttribute('class')).toContain('export-files-after');
+    expect(await last.innerText()).toContain('Website checks');
+  });
+
+  it('gives focus back on closing to what opened it, or to what opened the dialog that handed over to it (#5249)', async () => {
     await open(1100, 900, { quiet: true });
-    const row = page.locator('.export-client-review');
-    expect(await row.count()).toBe(1);
-    expect(await row.locator('strong').innerText()).toBe('Client review');
-    // The section it replaced is gone: nothing of a round is chosen or captured here.
-    expect(await page.locator('.client-review, .client-review-pages').count()).toBe(0);
-    await row.getByRole('button', { name: 'Open Client review' }).click();
-    await expect
-      .poll(() => page.evaluate(`window.__modal && { kind: window.__modal.kind, opening: window.__modal.opening }`))
-      .toEqual({ kind: 'client-review', opening: 'w1' });
+    await page.evaluate(`window.__shut();
+      for (const id of ['first', 'second']) document.body.prepend(Object.assign(document.createElement('button'), { id, textContent: id }));`);
+    for (const [opener, back] of [
+      ['undefined', 'second'],
+      [`document.getElementById('first')`, 'first']
+    ]) {
+      await page.locator('#second').focus();
+      await page.evaluate(`window.__reopenFrom(${opener})`);
+      await expect.poll(() => page.locator('.modal :focus').count()).toBe(1);
+      await page.evaluate('window.__shut()');
+      await expect.poll(() => page.evaluate('document.activeElement.id')).toBe(back);
+    }
   });
 
   it('says each stage of a website export and calls it off with Escape or Cancel export, back on the options as they were (#1891)', async () => {

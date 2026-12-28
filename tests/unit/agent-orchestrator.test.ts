@@ -1591,6 +1591,10 @@ describe('opening entries, sections and editor views, and saving versions, from 
         { kind: 'view', view: 'client_review' }
       ]);
       expect(JSON.stringify(adapter.requests[1].items)).toMatch(/Nothing was replaced/);
+      expect(JSON.stringify(adapter.requests[1].items)).toContain('Client review pages, in Share › Client review');
+      expect(adapter.requests[0].tools.find((t) => t.name === 'open_in_editor')?.description).toContain(
+        'Client review pages, in Share › Client review'
+      );
     });
 
     it('opens the code workspace only with Developer mode on', async () => {

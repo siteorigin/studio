@@ -53,10 +53,6 @@
     .export-dialog .export-files-after .publish-checks-toggle {
       padding-block: 8px;
     }
-    .export-dialog .client-review {
-      margin-top: 0;
-      padding-top: 10px;
-    }
   }
   @media (max-height: 720px) and (min-width: 880px) {
     .modal:has(> .modal-body > .export-dialog) {
@@ -1598,35 +1594,6 @@
   }
   .export-review-toggle[aria-expanded='true'] > svg {
     transform: rotate(90deg);
-  }
-  /* Client review (#5931) is a dialog of its own: the Export files tab points to it in one row, under the recent exports. */
-  .export-client-review {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding-top: 8px;
-    border-top: 1px solid var(--border);
-  }
-  .export-client-review > svg {
-    flex: none;
-    width: 16px;
-    height: 16px;
-    color: var(--text-2);
-  }
-  /* One line, as the other rows of Export files: its name, then what it makes, cut short in a narrow dialog. */
-  .export-client-review > .grow {
-    min-width: 0;
-    overflow: hidden;
-    font-size: 12px;
-    line-height: 18px;
-    color: var(--text-2);
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .export-client-review strong {
-    margin-inline-end: 8px;
-    font-size: 13px;
-    color: var(--text);
   }
 
   /* The Publish dialog's tabs (#2497): what stops the website, and one folded line of what to check before it goes out,

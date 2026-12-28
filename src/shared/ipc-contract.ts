@@ -1055,6 +1055,7 @@ export const IPC = {
   ),
   'project:stopReviewCapture': ch('project.stopReviewCapture', str),
   'project:exportReviewSheet': ch('project.exportReviewSheet', str),
+  'project:reviewPicture': ch('project.reviewPicture', str, num, oneOf('thumbnail', 'full')),
   'project:deleteReviewEdition': ch('project.deleteReviewEdition', str, str),
   'project:retryPreview': ch('project.retryPreview', opt(num)),
   'project:prepareComponentPreview': ch('project.prepareComponentPreview', anything),
