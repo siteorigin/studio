@@ -43,7 +43,19 @@ vi.mock('electron', () => ({
   },
   BrowserWindow: class {},
   shell: { showItemInFolder: (p: string) => void env.revealed.push(p) },
-  nativeImage: { createFromPath: () => ({ isEmpty: () => true }) },
+  nativeImage: {
+    createFromPath: () => ({ isEmpty: () => true }),
+    // The thumbnail of a picture says which picture it was made of; one marked undecodable comes out empty.
+    createFromBuffer: (png: Buffer) => {
+      const image = {
+        isEmpty: () => png.includes('undecodable'),
+        crop: () => image,
+        resize: () => image,
+        toJPEG: () => Buffer.from(`small ${createHash('sha256').update(png).digest('hex')}`)
+      };
+      return image;
+    }
+  },
   dialog: {
     showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
     showSaveDialog: async (_win: unknown, opts: { defaultPath?: string }) => {
@@ -1175,6 +1187,94 @@ describe('saving a review edition as its offline sheet (#1134)', () => {
     // The saved file can be shown in its folder, as an export's can.
     c.revealInFinder(env.saveAs);
     await vi.waitFor(() => expect(env.revealed).toEqual([realpathSync(env.saveAs!)]));
+  });
+
+  it('shows each picture of a round, small and whole, as the saved file holds it, in a read-only project too (#7077)', async () => {
+    const { c, dir, edition, path } = await captured();
+    const records = recordFiles(dir);
+    c.session!.readOnly = { reason: 'Open in another window.' } as NonNullable<typeof c.session>['readOnly'];
+    const sheet = join(temp('out'), 'sheet.html');
+    expect((await c.exportReviewSheet(edition.editionId, sheet)).ok).toBe(true);
+    const html = readFileSync(sheet, 'utf8');
+    const small = new Set<string>();
+    const sheetPictures = [...html.matchAll(/data:image\/png;base64,([\w+/=]+)/g)].map((m) => m[1]);
+    expect(sheetPictures).toHaveLength(3);
+    for (const [i, cap] of edition.captures.entries()) {
+      const thumb = await c.reviewPicture(edition.editionId, i, 'thumbnail');
+      const full = await c.reviewPicture(edition.editionId, i, 'full');
+      if (cap.status !== 'captured') {
+        expect([thumb, full]).toEqual(Array(2).fill({ ok: false, message: 'This picture was not taken.' }));
+        continue;
+      }
+      if (!full.ok || full.size !== 'full') throw new Error('No picture');
+      const png = Buffer.from(full.png);
+      expect(png.equals(readFileSync(join(path, cap.file)))).toBe(true);
+      // The sheet's figures are in the round's order: this picture is the one in this one's place.
+      expect(sheetPictures[small.size]).toBe(png.toString('base64'));
+      expect(thumb).toEqual({
+        ok: true,
+        size: 'thumbnail',
+        url: `data:image/jpeg;base64,${Buffer.from(`small ${sha(png)}`).toString('base64')}`
+      });
+      small.add(JSON.stringify(thumb));
+    }
+    expect(small.size).toBe(3);
+    // Only read, by a place in the round: no other name for a picture is taken.
+    expect(recordFiles(dir)).toEqual(records);
+    for (const at of [-1, 4, 0.5, Number.NaN, 'images/001-1440.png'])
+      expect((await c.reviewPicture(edition.editionId, at, 'full')).ok).toBe(false);
+    for (const id of ['2026-11-27T07-00-00Z-3badc0de', '../reviews', 7]) expect((await c.reviewPicture(id, 0, 'full')).ok).toBe(false);
+    expect((await c.reviewPicture(edition.editionId, 0, 'huge')).ok).toBe(false);
+  });
+
+  it('never shows a picture that changed, went missing, is a link or cannot be decoded, and still shows the others (#7077)', async () => {
+    const { c, edition, path } = await captured();
+    const unreadable = { ok: false, message: 'This picture has changed or gone missing since it was captured.' };
+    const both = async (at: number) => [
+      await c.reviewPicture(edition.editionId, at, 'thumbnail'),
+      await c.reviewPicture(edition.editionId, at, 'full')
+    ];
+    const first = join(path, (edition.captures[0] as { file: string }).file);
+    const png = readFileSync(first);
+    // Changed after it was shown small: read again as it is opened.
+    expect((await both(0)).map((r) => r.ok)).toEqual([true, true]);
+    writeFileSync(first, Buffer.concat([png, Buffer.from('x')]));
+    expect(await both(0)).toEqual([unreadable, unreadable]);
+    rmSync(first);
+    expect(await both(0)).toEqual([unreadable, unreadable]);
+    const elsewhere = join(temp('elsewhere'), 'picture.png');
+    writeFileSync(elsewhere, png);
+    symlinkSync(elsewhere, first);
+    expect(await both(0)).toEqual([unreadable, unreadable]);
+    // The others are shown all the same, their own bytes, without the words read from the pages too.
+    rmSync(join(path, 'text'), { recursive: true });
+    const [, other] = await both(1);
+    expect(other.ok && other.size === 'full' && Buffer.from(other.png)).toEqual(
+      readFileSync(join(path, (edition.captures[1] as { file: string }).file))
+    );
+    rmSync(first);
+    // Bytes the manifest vouches for: another size than it says is never decoded, nor is one the decoder refuses shown.
+    const manifest = join(path, 'manifest.json');
+    const whole = JSON.parse(readFileSync(manifest, 'utf8')) as Manifest;
+    const vouched = (bytes: Buffer, height = 1000) => {
+      writeFileSync(first, bytes);
+      const m = { ...whole, captures: whole.captures.map((x, i) => (i ? x : { ...x, height, sha256: sha(bytes) })) } as Manifest;
+      writeFileSync(manifest, JSON.stringify({ ...m, contentDigest: sha(reviewDigestInput(m)) }));
+    };
+    vouched(fakePng(1440, 60_000, 'enormous'), 60_000);
+    expect(await both(0)).toEqual([unreadable, unreadable]);
+    vouched(fakePng(1440, 1200, 'another height'));
+    expect(await both(0)).toEqual([unreadable, unreadable]);
+    vouched(fakePng(1440, 1000, 'undecodable'));
+    expect((await both(0))[0]).toEqual(unreadable);
+  });
+
+  it('shows nothing of a project closed while its picture was read (#7077)', async () => {
+    const { c, edition } = await captured();
+    const asked = c.reviewPicture(edition.editionId, 0, 'full');
+    await c.close();
+    expect((await asked).ok).toBe(false);
+    expect(await c.reviewPicture(edition.editionId, 0, 'full')).toEqual({ ok: false, message: 'Open a project to see its review pages.' });
   });
 
   it('adds .html to a name typed without it, never replacing a file of that name the chooser did not ask about', async () => {

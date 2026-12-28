@@ -142,6 +142,7 @@ const HOST_ONLY_METHODS = [
   'project.captureReviewEdition',
   'project.stopReviewCapture',
   'project.exportReviewSheet',
+  'project.reviewPicture',
   'project.deleteReviewEdition',
   'project.exportComponent',
   'project.importComponent',

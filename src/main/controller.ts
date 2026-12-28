@@ -88,7 +88,13 @@ import { sourceHash } from '@pipeline/apply';
 import type { Diagnostic } from '@pipeline/validate';
 import { generateManagedComponent, generatePage } from '@generator/index';
 import { defFile } from '@shared/component-paths';
-import type { ReviewDeleteResult, ReviewEditionManifest, ReviewEditionResult, ReviewSheetResult } from '@shared/review-edition';
+import type {
+  ReviewDeleteResult,
+  ReviewEditionManifest,
+  ReviewEditionResult,
+  ReviewPictureResult,
+  ReviewSheetResult
+} from '@shared/review-edition';
 import { ProjectSession } from './project/session';
 import { MANIFEST_FILE } from './project/documents';
 import type { ImageEdit } from '@shared/image-edit';
@@ -2482,6 +2488,10 @@ export class Controller {
 
   exportReviewSheet(editionId: unknown, dest?: string): Promise<ReviewSheetResult> {
     return this.exports.exportReviewSheet(editionId, dest);
+  }
+
+  reviewPicture(editionId: unknown, capture: unknown, size: unknown): Promise<ReviewPictureResult> {
+    return this.exports.reviewPicture(editionId, capture, size);
   }
 
   recheckExportPages(id: string): Promise<RecheckExportResult> {
