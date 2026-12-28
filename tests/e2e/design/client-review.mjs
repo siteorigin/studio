@@ -435,7 +435,7 @@ await shot('small-window', '.modal .client-review-words textarea');
 // Every published page at once: Add all published has nothing left to do, and is grey.
 await dialog().locator('.client-review-pages').getByRole('button', { name: 'Add all published', exact: true }).click();
 await pause(300);
-await shot('small-window-all', '.modal .client-review-bulk .link-btn[aria-disabled="true"]');
+await shot('small-window-all', '.modal .client-review-bulk .link-btn:first-child[aria-disabled="true"]');
 await closeReview();
 
 await app.close();

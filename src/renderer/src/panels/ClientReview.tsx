@@ -942,6 +942,12 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
   const findable = pages.length > 8;
   const q = findable ? query.trim().toLowerCase() : '';
   const onlyChosen = findable && chosenOnly;
+  // A list grown short lets go of both, so neither comes back unasked when it grows again.
+  useEffect(() => {
+    if (findable) return;
+    setQuery('');
+    setChosenOnly(false);
+  }, [findable]);
   const listed = pages.filter(
     (p) => (!onlyChosen || picked.includes(choiceKey(p))) && (!q || `${p.title} ${p.route}`.toLowerCase().includes(q))
   );
@@ -1020,6 +1026,7 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
                   className="link-btn"
                   aria-disabled={!picked.length || undefined}
                   onClick={() => {
+                    if (!picked.length) return;
                     setChosen([]);
                     // Nothing is left to list: back to every page, to choose afresh.
                     if (onlyChosen) setQuery('');

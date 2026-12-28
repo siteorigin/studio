@@ -901,5 +901,9 @@
     .client-review-scope {
       overflow: visible;
     }
+    /* A long round's table scrolls on its own, so how far the capture has got stays by the widths. */
+    .client-review-scope .client-review-table-wrap {
+      max-height: 240px;
+    }
   }
 }

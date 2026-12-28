@@ -230,6 +230,13 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
       `[...document.querySelectorAll('.client-review-compose .client-review-table tbody tr')].map((tr) => [...tr.querySelectorAll('.client-review-cell')].map((c) => [...c.classList].find((k) => k.startsWith('is-')).slice(3)))`
     );
 
+  /** All a round's row says, as a screen reader has it, the time it was made (which is the machine's) as TIME. */
+  const rowSays = async (row: ReturnType<typeof rows>) => {
+    const time = row.locator('time');
+    const at = (await time.count()) ? await time.innerText() : await row.locator('strong').innerText();
+    return ((await row.textContent()) ?? '').replace(at, 'TIME').replace(/\s+/g, ' ').trim();
+  };
+
   it('captures chosen pages and saves an earlier round as one file (#1134)', async () => {
     await open();
     // It opens on the round being prepared, at New round, with the home page chosen.
@@ -243,16 +250,14 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     const earlier = rows().first();
     expect(await earlier.getAttribute('data-round')).toBe(EARLIER);
     expect(await earlier.locator('time').count()).toBe(0);
-    const said = await earlier.innerText();
-    expect(said).toContain('1 page');
-    expect(said).toContain('Desktop and Phone');
-    expect(said).toContain('1 picture not taken');
+    expect(await rowSays(earlier)).toBe('TIME, 1 page, Desktop and Phone, 1 picture not taken');
 
     // Opened, it names when it was made and the reference a client quotes (#5827), and the picture it is missing
     // with its width and why, before it is saved.
     await earlier.click();
     expect(await earlier.getAttribute('aria-current')).toBe('true');
     const detail = page.locator('.client-review-detail');
+    expect(await detail.innerText()).not.toMatch(/Saved as one file|live session/);
     expect(await detail.locator('time').getAttribute('datetime')).toBe('2026-11-20T09:00:00.000Z');
     expect(await detail.locator('.client-review-ref').innerText()).toBe(EARLIER);
     expect(await detail.locator('header').innerText()).not.toContain(EARLIER);
@@ -405,7 +410,9 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     expect(await error.count()).toBe(0);
     expect(await capture().getAttribute('aria-disabled')).toBe('true');
     expect(await statusText()).toBe('Finish the custom width, or clear it, to capture.');
-    // The widths already on are still counted meanwhile.
+    // The widths already on stay on, and are still counted, meanwhile.
+    for (const [name, on] of Object.entries({ Desktop: 'false', Tablet: 'true', Phone: 'false' }))
+      expect(await width(name).getAttribute('aria-pressed')).toBe(on);
     expect(await capture().innerText()).toBe(`Capture ${total} pictures`);
     await custom.blur();
     expect(await error.innerText()).toBe('The custom width must be a whole number of pixels from 320 to 2560.');
@@ -464,7 +471,7 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     const row = rows().first();
     expect(await row.locator('strong').innerText()).toBe('Round 2: Pricing');
     // A named round is its name and its time, with the picture not taken; its pages, widths and note are in the round.
-    expect((await row.innerText()).replace(/[\s,]+/g, ' ')).toMatch(/^Round 2: Pricing Today \d.* 1 picture not taken$/);
+    expect(await rowSays(row)).toBe('Round 2: Pricing, TIME, 1 picture not taken');
     expect(await page.locator('.client-review-detail h3').innerText()).toBe('Round 2: Pricing');
     expect(await page.locator('.client-review-detail .client-review-note').innerText()).toBe('Check the new prices.');
     await page.locator('.client-review-new').click();
@@ -554,6 +561,9 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     expect(await capture().getAttribute('aria-disabled')).toBeNull();
     expect(await statusText()).toBe('2 pages at 2 widths Includes a draft Including a draft here doesn’t publish it.');
     expect(await status().locator('.badge').innerText()).toBe('Includes a draft');
+    // Said there only: no note of it, or of what the file can't do, beside the round.
+    const composer = await page.locator('.client-review-compose').innerText();
+    expect(composer).not.toMatch(/this review only|live session|holds pictures/);
     await draft.getByRole('checkbox').uncheck();
     expect(await statusText()).not.toContain('Including a draft');
     await draft.getByRole('checkbox').check();
@@ -824,7 +834,7 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     expect(await table().count()).toBe(0);
     expect(await statusText()).toBe('3 pages at 3 widths');
     expect(await capture().innerText()).toBe('Capture 9 pictures');
-    expect(await dialog().locator('.modal-head').innerText()).toContain(
+    expect(await dialog().locator('.modal-subtitle').innerText()).toBe(
       'Pictures of chosen pages in one file your client can open offline, without SiteOrigin Studio. Links, menus and forms need a live preview.'
     );
     // Name and note follow the widths, in the round's column.
@@ -837,18 +847,36 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     expect(note.height).toBeGreaterThan(120);
     // The two bulk actions are links in the accent's ink, 12px apart; one with nothing left to do is grey.
     const [add, clear] = ['Add all published', 'Clear selection'].map((n) => page.getByRole('button', { name: n }));
-    const ink = (l: typeof add) => l.evaluate((el) => (globalThis as any).getComputedStyle(el).color as string);
     expect(await add.getAttribute('class')).toBe('link-btn');
     expect(await clear.getAttribute('class')).toBe('link-btn');
-    await pageBox('/contact/').uncheck();
-    const accent = await ink(clear);
-    expect(await ink(add)).toBe(accent);
-    expect(await ink(page.locator('.client-review-scope > h3') as typeof add)).not.toBe(accent);
     const [a, c] = [(await add.boundingBox())!, (await clear.boundingBox())!];
     expect(c.x - a.x - a.width).toBeCloseTo(12, 0);
-    await add.click();
-    expect(await ink(add)).not.toBe(accent);
-    expect(await ink(clear)).toBe(accent);
+    const heads = [page.locator('.client-review-pages > legend'), page.locator('.client-review-scope > h3')];
+    /** The inks of Add all published, Clear selection and the two headings, by the token each is drawn in. */
+    const inks = async () =>
+      Promise.all(
+        [add, clear, ...heads].map((l) =>
+          l.evaluate((el) => {
+            const g = globalThis as any;
+            const probe = g.document.body.appendChild(g.document.createElement('i'));
+            const token = ['--accent-text', '--text-3', '--text'].find((t) => {
+              probe.style.color = `var(${t})`;
+              return g.getComputedStyle(probe).color === g.getComputedStyle(el).color;
+            });
+            probe.remove();
+            return token;
+          })
+        )
+      );
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.evaluate(`document.documentElement.dataset.appearance = ${JSON.stringify(colorScheme)}`);
+      expect(await inks()).toEqual(['--text-3', '--accent-text', '--text', '--text']);
+      await pageBox('/contact/').uncheck();
+      expect(await inks()).toEqual(['--accent-text', '--accent-text', '--text', '--text']);
+      await pageBox('/contact/').check();
+    }
+    await clear.click();
+    expect(await inks()).toEqual(['--accent-text', '--text-3', '--text', '--text']);
     // A few pages need neither a search nor a way to list the chosen.
     expect(await page.getByRole('button', { name: 'Show chosen' }).count()).toBe(0);
   });
@@ -922,6 +950,37 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     expect(await search.inputValue()).toBe('');
     expect(await checked()).toBe(0);
     expect(await listed()).toHaveLength(total);
+
+    // A site cut to a few pages lets go of the filter: it does not come back by itself when the site grows again.
+    await pageBox('/about/').check();
+    await only.click();
+    const send = (state: ProjectState) => page.evaluate(`window.__setProject(${JSON.stringify(state).replace(/</g, '\\u003c')})`);
+    await send(business);
+    await expect.poll(() => only.count()).toBe(0);
+    await send(many);
+    await expect.poll(() => only.getAttribute('aria-pressed')).toBe('false');
+    expect(await listed()).toHaveLength(total);
+  });
+
+  it('keeps how far a capture has got in view in a narrow window, however many pages it takes (#7079)', async () => {
+    const many = applyOperations(
+      business,
+      Array.from({ length: 20 }, (_, i) => ({
+        type: 'page.create',
+        pageId: `pg_more${i}`,
+        title: `Service ${i}`,
+        route: `/service-${i}/`
+      })) as EditOperation[]
+    ).state;
+    await open({ state: many });
+    await page.getByRole('button', { name: 'Add all published' }).click();
+    await page.setViewportSize({ width: 800, height: 900 });
+    await capture().click();
+    await table().waitFor();
+    const [scope, block] = await Promise.all(
+      ['.client-review-widths', '.client-review-progress-block'].map(async (q) => (await page.locator(q).boundingBox())!)
+    );
+    expect(block.y - scope.y).toBeLessThan(400);
   });
 
   /**
@@ -1209,6 +1268,7 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
       editions: `[${at('2026-11-21T10-00-00Z-0000aaaa', 'pg_plan', 'Same draft', `[{ label: 'Desktop', width: 1440 }, { label: 'Tablet', width: 834 }]`)}, ${at('2026-11-21T09-00-00Z-0000bbbb', 'pg_gone', 'Another draft', `[{ label: 'Phone', width: 390 }, { label: 'Custom', width: 1100 }]`)}]`
     });
     expect(await rows().count()).toBe(2);
+    expect(await rowSays(rows().first())).toBe('Same draft, TIME, 1 draft');
     const width = (name: string) => page.locator('.client-review-width', { hasText: name });
     const custom = page.getByRole('textbox', { name: /^Custom width in pixels/ });
     const reuse = page.getByRole('button', { name: 'Use for a new round' });
