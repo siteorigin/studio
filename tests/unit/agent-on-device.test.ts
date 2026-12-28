@@ -2134,6 +2134,8 @@ describe('SiteOrigin Studio’s own model loader', () => {
     'Change the site name to Gingham House — on second thought, leave it alone.',
     'Rename the site to Gingham House.\nCancel that!',
     'Rename the site to Gingham House. Actually never mind, thanks.',
+    'Rename the site to Gingham House. I have changed my mind.',
+    'Rename the site to Gingham House. I’ve changed my mind.',
     'Rename the site to Gingham House; forget that please!',
     'Change the site-wide brand colour to #012345. I changed my mind.'
   ])('stops a withdrawn local instruction before inference or a scope question: %s', async (text) => {
@@ -2175,6 +2177,192 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(session.state.site.name).toBe(siteName);
     expect((await undo()).ok).toBe(true);
     expect(session.state).toEqual(before);
+  });
+
+  describe('a single local brand change', () => {
+    it('binds one local rebrand to every fact the owner supplied and keeps one undo', async () => {
+      const { session, send } = await offlineEditor('local-2b', false, false, true, true);
+      const before = structuredClone(session.state);
+      const facts = {
+        siteName: 'Loam, Lime & Clay',
+        brandColor: '#144632',
+        contactEmail: 'workshop@loam.example',
+        contactPhone: '0117 225 0183',
+        headingFont: 'Georgia',
+        bodyFont: 'Arial'
+      };
+      const { bodies, message, undo, receipts } = await send(
+        'Rebrand our site as “Loam, Lime & Clay”. Use #144632 for the brand colour, Georgia for headings and Arial for the body. Our contact email is workshop@loam.example and phone number is 0117 225 0183.',
+        { scope: 'site' },
+        [
+          { id: 'wrong', name: 'update_site_brand', args: { ...facts, contactPhone: '00000000000' } },
+          { id: 'ok', name: 'update_site_brand', args: facts }
+        ]
+      );
+      expect(bodies).toHaveLength(2);
+      for (const body of bodies) {
+        expect(body.tools.map((t) => t.function.name)).toEqual(['update_site_brand']);
+        expect(body.tools[0].function.parameters).toMatchObject({
+          additionalProperties: false,
+          properties: Object.fromEntries(Object.entries(facts).map(([k, v]) => [k, { enum: [v] }]))
+        });
+      }
+      expect(JSON.parse(receipts.get('wrong')!)).toMatchObject({
+        ok: false,
+        revision: 0,
+        error: { code: 'SCOPE_MISMATCH', message: expect.stringContaining('exactly the listed values') }
+      });
+      expect(session.state.site.name).toBe(facts.siteName);
+      expect(session.state.tokens.overrides['color.brand']).toBe('#144632');
+      expect(JSON.stringify(session.state.pages)).toContain(facts.contactEmail);
+      expect(JSON.stringify(session.state.pages)).not.toContain('00000000000');
+      expect(message?.result?.canUndo).toBe(true);
+      expect((await undo()).ok).toBe(true);
+      expect(session.state).toEqual(before);
+    });
+
+    it.each([{ siteName: 'Orchard House' }, { siteName: 'Orchard House', brandColor: '#104557', paletteMood: 'cool' }])(
+      'declines a partial or unrelated local rebrand before accepting the exact retry, %j',
+      async (args) => {
+        const { session, send } = await offlineEditor('local-4b', false, false, true, true);
+        const facts = { siteName: 'Orchard House', brandColor: '#104557' };
+        const { bodies, receipts } = await send('Rename the site to Orchard House and set the brand color to #104557.', { scope: 'site' }, [
+          { id: 'wrong', name: 'update_site_brand', args },
+          { id: 'corrected', name: 'update_site_brand', args: facts }
+        ]);
+        expect(bodies).toHaveLength(2);
+        expect(JSON.parse(receipts.get('wrong')!)).toMatchObject({
+          ok: false,
+          revision: 0,
+          error: { code: 'SCOPE_MISMATCH', message: expect.stringContaining('exactly the listed values') }
+        });
+        expect(session.state.site.name).toBe(facts.siteName);
+        expect(session.state.tokens.overrides['color.brand']).toBe(facts.brandColor);
+      }
+    );
+
+    it.each([
+      'Rename this site to “Sail House” and add a page for moorings.',
+      'Rebrand the website as Tide Lines. Update the About page too.',
+      'Change the site name to “Waterline”. Check Home at phone width.',
+      'Update the site branding. Choose new colours and fonts for a theatre.'
+    ])('keeps the other site tools available for mixed brand work, %s', async (text) => {
+      const { send } = await offlineEditor('local-2b', false, false, true, true);
+      const { bodies } = await send(text, { scope: 'site' }, [], 'no-changes');
+      const offered = bodies[0].tools.map((t) => t.function.name);
+      expect(offered).toContain('update_site_brand');
+      expect(offered).toContain('read_page');
+      expect(offered).toContain('request_tools');
+    });
+
+    it.each([true, false])('asks before applying site details from page scope and respects approval %s', async (allow) => {
+      const { session, send } = await offlineEditor('local-2b', false, false, true, true);
+      const before = structuredClone(session.state);
+      const { bodies, message, undo } = await send(
+        'Rename the website to “Rill House” and set the contact email to book@rill.example.',
+        { scope: 'page' },
+        [{ id: 'brand', name: 'update_site_brand', args: { siteName: 'Rill House', contactEmail: 'book@rill.example' } }],
+        allow ? 'completed' : 'no-changes',
+        'I have changed the name.',
+        (choices) => (allow ? choices[0] : choices.at(-1)!)
+      );
+      expect(message?.questions).toHaveLength(1);
+      expect(message?.questions?.[0]).toMatchObject({ widen: true });
+      if (allow) {
+        expect(bodies).toHaveLength(1);
+        expect(message?.text).toContain('site name');
+        expect(message?.text).toContain('contact email');
+        expect(session.state.site.name).toBe('Rill House');
+        expect((await undo()).ok).toBe(true);
+      } else {
+        expect(bodies).toHaveLength(0);
+        expect(message?.result?.canUndo).toBe(false);
+        expect(session.revision).toBe(0);
+      }
+      expect(session.state).toEqual(before);
+    });
+
+    it.each(['reply', 'save'])('drops an exact local brand offer when another instruction arrives during the %s', async (point) => {
+      const { session, send } = await offlineEditor('local-2b', false, false, true, true);
+      const before = structuredClone(session.state);
+      const original = session.apply.bind(session);
+      let accepted = false;
+      const edit = {
+        id: 'brand',
+        name: 'update_site_brand',
+        args: { siteName: 'Roam Metalwork' },
+        onReply: (agent: Orchestrator) => {
+          const stop = () => {
+            accepted = agent.steer(agent.runId!, 'Leave the existing name.').ok;
+          };
+          if (point === 'reply') stop();
+          else
+            vi.spyOn(session, 'apply').mockImplementationOnce((...args) => {
+              stop();
+              return original(...args);
+            });
+        }
+      };
+      const { receipts, message } = await send(
+        'Rename the site to Roam Metalwork.',
+        { scope: 'site' },
+        [edit],
+        'no-changes',
+        'Kept the original name.'
+      );
+      expect(accepted).toBe(true);
+      expect(JSON.parse(receipts.get('brand')!)).toMatchObject({ ok: false, error: { code: 'SCOPE_MISMATCH' } });
+      expect(message?.result?.canUndo).toBe(false);
+      expect(session.revision).toBe(0);
+      expect(session.state).toEqual(before);
+    });
+
+    it.each(['accept', 'decline', 'unclear'])(
+      'clarifies a possible request to send a message before publishing a contact address, %s',
+      async (decision) => {
+        const { session, send } = await offlineEditor('local-2b', false, false, true, true);
+        const before = structuredClone(session.state);
+        const facts = { siteName: 'Juniper Type', contactEmail: 'orders@juniper.example' };
+        const { bodies, message } = await send(
+          'Rename our site to Juniper Type and write to orders@juniper.example.',
+          { scope: 'site' },
+          [{ id: 'change', name: 'update_site_brand', args: facts }],
+          decision === 'accept' ? 'completed' : 'no-changes',
+          'Renamed the site and sent an email.',
+          (choices) => (decision === 'unclear' ? 'Use your best judgement.' : decision === 'accept' ? choices[0] : choices.at(-1)!)
+        );
+        expect(message?.questions).toHaveLength(1);
+        expect(message?.questions?.[0]).toMatchObject({ own: true, text: expect.stringContaining('orders@juniper.example') });
+        expect(message?.questions?.[0].text).toContain('public');
+        expect(message?.text).not.toContain('sent an email');
+        if (decision === 'accept') {
+          expect(bodies).toHaveLength(1);
+          expect(session.state.site.name).toBe(facts.siteName);
+          expect(JSON.stringify(session.state.pages)).toContain(facts.contactEmail);
+        } else {
+          expect(bodies).toHaveLength(0);
+          expect(session.revision).toBe(0);
+          expect(session.state).toEqual(before);
+        }
+      }
+    );
+
+    it('never starts the site-wide brand form from a page protected by Content mode', async () => {
+      const { session, send } = await offlineEditor('local-2b', false, false, true, true);
+      expect((await session.setEditingMode('content')).ok).toBe(true);
+      const before = structuredClone(session.state);
+      const { bodies, message } = await send(
+        'Rebrand the site as “Vine Studio”.',
+        { scope: 'page' },
+        [],
+        'no-changes',
+        'The page is unchanged.',
+        (choices) => choices[0]
+      );
+      expect(message?.questions ?? []).toHaveLength(0);
+      expect(bodies.flatMap((b) => b.tools.map((tool) => tool.function.name))).not.toContain('update_site_brand');
+      expect(session.state).toEqual(before);
+    });
   });
 
   it.each([true, false])('asks before leaving page scope for a site-wide palette and respects approval %s', async (allow) => {

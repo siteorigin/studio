@@ -705,7 +705,10 @@ export async function applyChange(
   const phone = attempt.current?.phoneStyles;
   // A request that mentions two fields is the only reason the click
   // reaches both. Its permission cannot outlive the instruction.
-  const originalOnly = requireOriginalRequest || (attempt.authority.kind === 'selection' && !!attempt.authority.part?.texts?.pairedEdit);
+  const originalOnly =
+    requireOriginalRequest ||
+    !!attempt.current?.localBrand ||
+    (attempt.authority.kind === 'selection' && !!attempt.authority.part?.texts?.pairedEdit);
   const guard =
     kept || described.size || phone || originalOnly
       ? (next: ProjectState | null): ToolError | null => {

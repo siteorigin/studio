@@ -328,7 +328,7 @@ export class RunAttempt {
   /** The groups the model opened with request_tools in this run, with those they bring: never carried to the next request. */
   readonly requested = new Set<ToolGroup>();
   /** One precise brand change the local editor may offer after the author grants site scope. */
-  localBrandColor?: string;
+  localBrand?: import('./local-brand').BrandOffer;
   /** The local editor's isolated check, valid for this component and this request only. */
   phoneReview?: PhoneReview;
   /**

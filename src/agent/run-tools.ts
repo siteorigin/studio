@@ -112,6 +112,8 @@ export interface RunTools {
   freshDraft?: boolean;
   /** Only one verified quoted replacement is available on this page. */
   literal?: true;
+  /** The exact values supplied in one self-contained branding request. */
+  localBrand?: import('./local-brand').BrandOffer;
   /** The full editor in on-demand groups. Operations use the same tool name in several groups. */
   progressive?: boolean;
   /** A question using compact or progressive tool selection. */

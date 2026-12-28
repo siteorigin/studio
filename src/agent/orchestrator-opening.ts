@@ -26,7 +26,8 @@ import { teacherFor } from './teacher';
 import { designReferenceScale } from './theme-design-reference';
 import { rebuildBrief } from './theme-rebuild';
 import type { RunAttempt } from './orchestrator-attempt';
-import { askUser } from './orchestrator-questions';
+import { askUser, confirmWrite } from './orchestrator-questions';
+import { localBrand } from './local-brand';
 import { quotedItem } from './local-items';
 import { selectedItemReply } from './selected-item';
 import { withoutQuotedText } from './quoted-text';
@@ -338,14 +339,14 @@ function preservedPaletteBrand(words: string) {
 function withdrawnEdit(request: string) {
   const last = withoutQuotedText(request, ' @ ')
     .trim()
+    .replace(/[^\S\n]+/g, ' ')
     .replace(/[.!…]+$/, '')
-    .replace(/(?:,\s*|\s+)(?:please|thanks|thank you)$/i, '')
+    .replace(/(?:, ?| )(?:please|thanks|thank you)$/i, '')
     .split(/[.!?;,\n—–]|\s-\s/)
     .at(-1)!
     .trim()
-    .replace(/\s+/g, ' ')
     .replace(/^(?:actually|please|on second thought|no) /i, '');
-  return /^(?:never ?mind|i changed my mind|cancel (?:that|this)|forget that|ignore my (?:last|previous) request|(?:leave|keep) (?:it|this|everything) (?:alone|untouched|unchanged|as it (?:is|was)))$/i.test(
+  return /^(?:never ?mind|i(?: have|['’]ve)? changed my mind|cancel (?:that|this)|forget that|ignore my (?:last|previous) request|(?:leave|keep) (?:it|this|everything) (?:alone|untouched|unchanged|as it (?:is|was)))$/i.test(
     last
   );
 }
@@ -387,23 +388,56 @@ async function prepareLocalScope(attempt: RunAttempt) {
     ) &&
     /\b(?:palette|brand|accent)\b/i.test(words) &&
     /\bcolou?rs?\b|#[\da-f]{6}\b/i.test(words);
+  const brand =
+    !contentModeOn(session.state) &&
+    !attempt.run.learn &&
+    !turnSteers(attempt.msg).length &&
+    !attempt.userMsg.context?.mentions?.length &&
+    !attempt.userMsg.images?.length
+      ? localBrand(gateText)
+      : undefined;
+  const details = brand && brand !== 'general' ? brand : undefined;
   // Whether the author has already let this run reach the whole site.
   let allowed = false;
-  if (palette && (authority.kind === 'page' || authority.kind === 'site')) {
+  if ((palette || details) && (authority.kind === 'page' || authority.kind === 'site')) {
     if (authority.kind === 'page') {
-      await askUser(attempt, 'Changing the theme palette affects the whole site. Allow this change beyond the current page?', [], true);
+      const subject = details ? 'the site details' : 'the theme palette';
+      await askUser(attempt, `Changing ${subject} affects the whole site. Allow this change beyond the current page?`, [], true);
       if (attempt.work.aborted) return true;
       if (attempt.authority.kind !== 'site') {
-        await endUnusedRun(attempt, 'no-changes', 'The palette is unchanged. Changing it requires access to the whole site.');
+        const summary = details
+          ? 'The site details are unchanged. Changing them requires access to the whole site.'
+          : 'The palette is unchanged. Changing it requires access to the whole site.';
+        await endUnusedRun(attempt, 'no-changes', summary);
         return false;
       }
       allowed = true;
     }
+    // “Write to” could mean sending a message. Only the owner can decide
+    // whether the address belongs in the site's public contact details.
+    if (details?.confirmEmail) {
+      const declined = await confirmWrite(
+        attempt,
+        'brand',
+        `Apply these changes and use “${details.confirmEmail}” as the site's public contact email? Studio won't send a message.`,
+        'Use on site',
+        'showing that email on the site',
+        true
+      );
+      if (attempt.work.aborted) return true;
+      if (declined) {
+        await endUnusedRun(attempt, 'no-changes', UNCHANGED);
+        return false;
+      }
+    }
     attempt.requested.add('brand');
-    attempt.localBrandColor = preservedPaletteBrand(words);
-    // The narrow form has no request_tools menu. Keep preview checks available.
-    if (attempt.localBrandColor) attempt.requested.add('checks');
-  }
+    const brandColor = palette && preservedPaletteBrand(words);
+    if (brandColor) {
+      attempt.localBrand = { values: { brandColor }, palette: true };
+      // The narrow form has no request_tools menu. Keep preview checks available.
+      attempt.requested.add('checks');
+    } else if (details) attempt.localBrand = { values: details.values };
+  } else if (authority.kind === 'site' && brand) attempt.requested.add('brand');
   // No tool of a page's own makes another page: without this the model looks for one until it is stopped.
   if (authority.kind === 'page' && !allowed && !contentModeOn(session.state) && asksForNewPage(words)) {
     const here = Object.hasOwn(session.state.pages, authority.pageId) ? session.state.pages[authority.pageId].title : '';

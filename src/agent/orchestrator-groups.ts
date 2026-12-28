@@ -875,14 +875,18 @@ export function runTools(attempt: RunAttempt): RunTools {
   }
   const limited = focusedSelection(attempt, actual);
   if (limited) return limited;
-  if (attempt.localBrandColor && actual.mode === 'site' && !turnSteers(attempt.msg).length) {
+  const offer = attempt.localBrand;
+  if (offer && actual.mode === 'site' && !turnSteers(attempt.msg).length) {
     const brand = actual.tools.find((t) => t.name === 'update_site_brand');
     if (brand) {
-      const description = 'Change the brand color and its derived shades. Keep the existing light backgrounds and other colors.';
-      const parameters = requiredFields({ brandColor: { type: 'string', enum: [attempt.localBrandColor] } });
-      const tools = actual.tools.filter((t) => ASK_TOOLS.includes(t.name as ToolName));
-      if (!attempt.mutated) tools.unshift({ ...brand, description, brief: description, parameters });
-      return { ...actual, tools };
+      const description = offer.palette
+        ? 'Change the brand color and its derived shades. Keep the existing light backgrounds and other colors.'
+        : 'Apply the supplied site details together in one call.';
+      const fields = Object.entries(offer.values).map(([name, value]) => [name, { type: 'string', enum: [value] }]);
+      const tools = offer.palette ? actual.tools.filter((t) => ASK_TOOLS.includes(t.name as ToolName)) : [];
+      if (!attempt.mutated)
+        tools.unshift({ ...brand, description, brief: description, parameters: requiredFields(Object.fromEntries(fields)) });
+      return { ...actual, tools, localBrand: offer };
     }
   }
   // The guard keeps the original read receipts even when the prompt budget

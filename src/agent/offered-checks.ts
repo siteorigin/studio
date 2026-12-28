@@ -7,20 +7,27 @@ import { offeredOperationTypes } from './tool-disclosure';
 import { decodeToolArgs } from './tool-args';
 import type { RunTools } from './run-tools';
 
-/** Enforce the single color offered in this step, including for a model that sends extra palette fields. */
-export function brandOutside(tools: readonly ToolDefinition[], rawArgs: string): string | null {
-  const fields = tools.find((t) => t.name === 'update_site_brand')?.parameters.properties as
-    { brandColor?: { enum?: string[] } } | undefined;
-  const color = fields?.brandColor?.enum?.[0];
-  if (!color) return null;
+/** A local call can only use the exact values in its current offer. */
+export function brandOutside(offer: RunTools['localBrand'], rawArgs: string): string | null {
+  if (!offer) return null;
+  const entries = Object.entries(offer.values);
   try {
     const input = JSON.parse(rawArgs);
-    if (typeof input?.brandColor === 'string' && input.brandColor.toLowerCase() === color.toLowerCase() && Object.keys(input).length === 1)
+    if (
+      Object.keys(input).length === entries.length &&
+      entries.every(([field, value]) =>
+        field === 'brandColor'
+          ? typeof input[field] === 'string' && input[field].toLowerCase() === value.toLowerCase()
+          : input[field] === value
+      )
+    )
       return null;
   } catch {
-    // Report the same single allowed value for malformed input.
+    // The same correction covers malformed arguments.
   }
-  return `Nothing was applied. Send only brandColor with the value ${color}. Keep the rest of the palette unchanged.`;
+  if (offer.palette)
+    return `Nothing was applied. Send only brandColor with the value ${offer.values.brandColor}. Keep the rest of the palette unchanged.`;
+  return 'Nothing was applied. Send exactly the listed values together for ' + Object.keys(offer.values).join(', ') + '.';
 }
 
 /** Native callers can guess a page setting that the current step has not offered. Check this step's

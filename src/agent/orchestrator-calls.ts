@@ -6,6 +6,7 @@ import { openingInSite } from '@shared/editor-opening';
 import { MEASURE_AT_ONCE } from '@shared/measuring-frame';
 import type { ProjectState } from '@shared/types';
 import { activityLabel } from './activity-label';
+import { savedBrand } from './local-brand';
 import { codeWriterOutside } from './code-writer';
 import { pageCreatesIn, upsertCreatesIn } from './completeness';
 import { replacementDraft, retryEdit } from './device-recovery';
@@ -410,7 +411,7 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
 function refusedByOffer(attempt: RunAttempt, batch: CallBatch, asked: AskedCall, offered: boolean): string | null {
   const { tools } = batch;
   const { call, args } = asked;
-  if (offered && call.name === 'update_site_brand') return brandOutside(tools, args);
+  if (offered && call.name === 'update_site_brand') return brandOutside(attempt.current.localBrand, args);
   // A component the update tool does not offer this run is refused, even from a model that ignored its choices.
   const outside =
     offered && call.name === 'upsert_page_with_sections'
@@ -883,6 +884,11 @@ export async function runCalls(
     // the same steering, validation, preview and undo path as a final reply.
     const focus = attempt.current.selectionFocus;
     if (offered && done.toolCalls.length === 1 && outcome.ok && outcome.mutated && outcome.content.ok) {
+      const brand = attempt.current.localBrand;
+      if (call.name === 'update_site_brand' && brand && !brand.palette && !outcome.content.warnings) {
+        endTurn();
+        return conclude(savedBrand(brand.values));
+      }
       const repair = attempt.buttonRepair;
       const receipt = literalEdit
         ? repair && repair.revision === attempt.callRevision
