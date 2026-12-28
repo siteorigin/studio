@@ -263,6 +263,7 @@ const PROJECT_OPEN: ReadonlySet<string> = new Set([
   'gitRemoteCancel',
   'gitPublicationAuthor',
   'reviewEditions',
+  'reviewPicture',
   'stopReviewCapture',
   'prepareComponentPreview',
   'releaseComponentPreview',

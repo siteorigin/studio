@@ -5,7 +5,7 @@
  */
 import { isGitHubRepository } from '@shared/scheduled-publish';
 import { designMoved, DESIGN_MOVED, designSeen, onDesignAsked } from '../design-asked';
-import { app, dialog } from 'electron';
+import { app, dialog, nativeImage } from 'electron';
 import { hostRuleMessages } from '@generator/host-redirects';
 import { markdownMirrorRoute } from '@shared/llms';
 import { forgetOwnIntegrations, rememberOwnIntegrations } from '@shared/integrations';
@@ -125,6 +125,7 @@ import {
 } from '../review-edition';
 import { reviewSheet, reviewSheetName, writeReviewSheet } from '../review-sheet';
 import type { ReviewShot } from '../review-shot';
+import { isReviewPicture, reviewThumbnail } from '../review-thumb';
 import type { PageCheck, PageCheckCookie } from '../page-check';
 import {
   pickReviewPages,
@@ -141,6 +142,7 @@ import {
   type ReviewEditionManifest,
   type ReviewEditionResult,
   type ReviewPage,
+  type ReviewPictureResult,
   type ReviewSheetResult,
   type ReviewShown
 } from '@shared/review-edition';
@@ -2111,6 +2113,34 @@ export class ExportCoordinator {
     } catch (e) {
       if (e instanceof ReviewEditionChanged) return { ok: false, message: e.message };
       return { ok: false, message: `The review pages were not saved: ${e instanceof Error ? e.message : String(e)}` };
+    }
+  }
+
+  /**
+   * One picture of review edition `editionId` of the open project (#7077), by its place in the edition's captures: a small
+   * JPEG of the top of the page (`thumbnail`), or the PNG as it was taken (`full`). The file is found from the edition's
+   * own manifest and read as its sheet reads it (openReviewEdition), so one changed, gone or a link is never shown.
+   * Only reads the project, so it works read-only too.
+   */
+  async reviewPicture(editionId: unknown, capture: unknown, size: unknown): Promise<ReviewPictureResult> {
+    const s = this.context.session;
+    if (!s) return { ok: false, message: 'Open a project to see its review pages.' };
+    const unreadable = { ok: false as const, message: 'This picture has changed or gone missing since it was captured.' };
+    if (typeof editionId !== 'string' || typeof capture !== 'number' || (size !== 'thumbnail' && size !== 'full')) return unreadable;
+    try {
+      const edition = await openReviewEdition(s.dir, editionId);
+      if (!edition.ok) return { ok: false, message: edition.message };
+      const c = edition.manifest.captures[capture];
+      if (c?.status !== 'captured') return { ok: false, message: 'This picture was not taken.' };
+      const png = await edition.picture(c);
+      if (this.context.session !== s || this.context.closing)
+        return { ok: false, message: 'The project was closed before the picture was read.' };
+      if (!isReviewPicture(png, c)) return unreadable;
+      if (size === 'full') return { ok: true, size, png };
+      const url = reviewThumbnail(png, (bytes) => nativeImage.createFromBuffer(bytes));
+      return url ? { ok: true, size, url } : unreadable;
+    } catch {
+      return unreadable;
     }
   }
 

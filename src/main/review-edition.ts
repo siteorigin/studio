@@ -329,7 +329,7 @@ export class ReviewEditionChanged extends Error {
 /** A captured picture of an edition. */
 type Captured = Extract<ReviewCapture, { status: 'captured' }>;
 
-/** An edition opened for its sheet: its manifest, and each captured picture, and its text, read when it is needed. */
+/** An edition opened for its sheet, or to show its pictures (#7077): its manifest, and each captured picture, and its text, read when it is needed. */
 export type OpenEdition =
   | {
       ok: true;

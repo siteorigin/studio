@@ -48,7 +48,7 @@ export interface ShotOptions {
 /** The tallest page pictured, in CSS pixels; a taller one is unavailable rather than cut short. */
 export const MAX_SHOT_HEIGHT = 16384;
 /** The viewport's height while the page is laid out (vh units and the first screen), as a laptop's. */
-const VIEW_HEIGHT = 900;
+export const VIEW_HEIGHT = 900;
 const SHOT_MS = 30000;
 const FONT_MS = 10000;
 /** How long the page is left quiet after its last request, so a request one starts in response is seen. */

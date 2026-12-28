@@ -12,6 +12,7 @@ import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
 import type { EditOperation } from '@shared/ops';
 import type { ProjectState } from '@shared/types';
+import sharp from 'sharp';
 import { controlHeights } from './control-heights';
 
 const DEFAULT_WIDTHS = [
@@ -74,11 +75,14 @@ const REVIEW_BRIDGE = `
   window.__editions = [edition('2026-11-20T09-00-00Z-0badc0de', '2026-11-20T09:00:00.000Z')];
   window.__calls = [];
   window.__settle = null;
+  // A round's pictures (#7077), asked for apart from the calls above: none can be read unless a test gives them.
+  window.__picture = async () => ({ ok: false, message: 'No picture.' });
   const held = (name, args) => new Promise((resolve) => { window.__calls.push([name, ...args]); window.__settle = resolve; });
   const project = new Proxy({}, { get: (_, key) =>
     key === 'reviewEditions' ? async () => window.__editions
     : key === 'captureReviewEdition' ? (...a) => held('capture', a).then((r) => { if (r.ok) window.__editions = [r.edition, ...window.__editions]; return r; })
     : key === 'exportReviewSheet' ? (...a) => held('save', a)
+    : key === 'reviewPicture' ? (...a) => window.__picture(...a)
     : key === 'stopReviewCapture' ? async (...a) => void window.__calls.push(['stop', ...a])
     : key === 'deleteReviewEdition' ? (...a) => held('delete', a).then((r) => { if (r.ok) window.__editions = window.__editions.filter((e) => e.editionId !== a[0]); return r; })
     : any('project.' + String(key)) });
@@ -249,6 +253,7 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     const detail = page.locator('.client-review-detail');
     expect(await detail.locator('time').getAttribute('datetime')).toBe('2026-11-20T09:00:00.000Z');
     expect(await detail.locator('.client-review-ref').innerText()).toBe(EARLIER);
+    expect(await detail.locator('header').innerText()).not.toContain(EARLIER);
     expect(await detail.locator('h4').first().innerText()).toBe('1 of 2 pictures taken, 1 page at 2 widths');
     expect(await detail.getByRole('list', { name: 'The picture not taken' }).innerText()).toBe(
       'Home (/) at Phone (390 px): Some fonts failed to load: Inter.'
@@ -817,6 +822,220 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     // The build itself is stopped (#1891), so the capture says it is stopping, not that it waits for the build.
     await page.getByRole('button', { name: 'Stop capture' }).click();
     await expect.poll(statusText).toBe('Stopping the capture…');
+  });
+
+  /**
+   * A round of `pages` pages at `widths` whose pictures are a page `height` tall, its colour its own, given as the main
+   * process gives them. What is asked for is kept on window.__asked, and how many at once at most on window.__most.
+   */
+  const pictured = async ({ pages = 3, widths = [1440, 834, 390], height = 3000 } = {}) => {
+    const label = (w: number) => ({ 1440: 'Desktop', 834: 'Tablet', 390: 'Phone' })[w] ?? 'Custom';
+    const routes = Array.from({ length: pages }, (_, i) => ({ route: i ? `/page-${i}/` : '/', title: i ? `Page ${i}` : 'Home' }));
+    const captures = routes.flatMap((p, i) =>
+      widths.map((width) => ({ route: p.route, width, status: 'captured', file: `images/00${i + 1}-${width}.png`, height, sha256: 'a' }))
+    );
+    const image = (width: number, h: number, i: number) =>
+      sharp({ create: { width, height: h, channels: 3, background: { r: 40 + i * 20, g: 120, b: 200 } } });
+    // A few distinct pictures are enough for a long round.
+    const shots = captures.slice(0, 9);
+    const small = await Promise.all(
+      shots.map((c, i) =>
+        image(Math.round(c.width / 5), 180, i)
+          .jpeg()
+          .toBuffer()
+      )
+    );
+    const full = await Promise.all(shots.map((c, i) => image(c.width, height, i).png().toBuffer()));
+    const round = JSON.stringify({ routes, widths: widths.map((width) => ({ label: label(width), width })), captures });
+    return `(() => {
+      const small = ${JSON.stringify(small.map((b) => `data:image/jpeg;base64,${b.toString('base64')}`))};
+      const full = ${JSON.stringify(full.map((b) => b.toString('base64')))};
+      window.__asked = []; window.__most = 0; let running = 0;
+      window.__picture = async (id, at, size) => {
+        window.__asked.push([id, at, size]);
+        window.__most = Math.max(window.__most, ++running);
+        await window.__held;
+        await new Promise((r) => setTimeout(r, 5));
+        running--;
+        if (window.__gone === at) return { ok: false, message: 'This picture has changed or gone missing since it was captured.' };
+        return size === 'full' ? { ok: true, size, png: Uint8Array.from(atob(full[at % 9]), (c) => c.charCodeAt(0)) } : { ok: true, size, url: small[at % 9] };
+      };
+      const round = ${round};
+      return [{ ...window.__edition('${EARLIER}', '2026-11-20T09:00:00.000Z'), ...round }, { ...window.__edition('2026-11-19T09-00-00Z-0badc0de', '2026-11-19T09:00:00.000Z'), ...round }];
+    })()`;
+  };
+  const thumbs = () => page.locator('.client-review-detail button.client-review-shot');
+  /** The thumbnails that have loaded and drawn. */
+  const drawn = () =>
+    page.evaluate<number>(
+      `[...document.querySelectorAll('.client-review-shot > img')].filter((i) => i.complete && i.naturalWidth > 0).length`
+    );
+  const viewer = () => page.locator('.client-review-viewer');
+
+  it('shows a captured round’s pictures at one scale, with its reference below them to copy (#7077)', async () => {
+    await open({ editions: await pictured() });
+    await rows().first().click();
+    await expect.poll(drawn).toBe(9);
+    expect(await page.evaluate(`window.__asked.map((a) => a[2]).join()`)).toBe(Array(9).fill('thumbnail').join());
+    expect(await page.evaluate(`new Set([...document.querySelectorAll('.client-review-shot > img')].map((i) => i.src)).size`)).toBe(9);
+    expect(await page.evaluate<number>(`window.__most`)).toBeLessThanOrEqual(2);
+    expect(await thumbs().evaluateAll((all) => all.slice(0, 4).map((b) => (b as unknown as { ariaLabel: string }).ariaLabel))).toEqual([
+      'Home at Desktop, 1440 px wide',
+      'Home at Tablet, 834 px wide',
+      'Home at Phone, 390 px wide',
+      'Page 1 at Desktop, 1440 px wide'
+    ]);
+    const sizes = await Promise.all([0, 1, 2].map((i) => thumbs().nth(i).boundingBox()));
+    expect(sizes.map((b) => [Math.round(b!.width), Math.round(b!.height)])).toEqual([
+      [144, 90],
+      [83, 90],
+      [39, 90]
+    ]);
+
+    // The header names the round and when it was made; its reference is under the table, to select or copy.
+    const detail = page.locator('.client-review-detail');
+    expect(await detail.locator('header').innerText()).not.toContain('Reference');
+    const table = (await detail.locator('.client-review-table').boundingBox())!;
+    const reference = detail.locator('.client-review-reference');
+    expect((await reference.boundingBox())!.y).toBeGreaterThanOrEqual(table.y + table.height);
+    expect(await reference.innerText()).toContain('The saved file asks your client to include it with their notes');
+    expect(await reference.locator('code').evaluate((el) => (globalThis as any).getComputedStyle(el).userSelect)).toBe('text');
+    await page.evaluate(
+      `Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => void (window.__copied = t) } })`
+    );
+    await reference.getByRole('button', { name: 'Copy reference' }).click();
+    await expect.poll(() => reference.getByRole('button').innerText()).toBe('Copied');
+    expect(await page.evaluate(`window.__copied`)).toBe(EARLIER);
+  });
+
+  it('opens a picture whole and goes back to it with Escape, which then closes the dialog (#7077)', async () => {
+    await open({ editions: await pictured({ pages: 8 }) });
+    await rows().first().click();
+    const at = 5 * 3 + 2;
+    const thumb = page.locator(`[data-capture="${at}"]`);
+    await thumb.scrollIntoViewIfNeeded();
+    const scrolled = () => page.evaluate<number>(`document.querySelector('.client-review-detail').scrollTop`);
+    const before = await scrolled();
+    expect(before).toBeGreaterThan(0);
+    await expect.poll(() => thumb.locator('img').count()).toBe(1);
+    await thumb.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => viewer().locator('img').count()).toBe(1);
+    expect(await viewer().getByRole('heading').innerText()).toBe('Page 5 at Phone, 390 px wide');
+    expect(await page.evaluate(`window.__asked.at(-1)`)).toEqual([EARLIER, at, 'full']);
+    // As it was taken: never enlarged, and the keys scroll it to the bottom of the page.
+    await expect
+      .poll(() =>
+        viewer()
+          .locator('img')
+          .evaluate((i) => (i as any).complete && (i as any).naturalHeight)
+      )
+      .toBe(3000);
+    expect((await viewer().locator('img').boundingBox())!.width).toBe(390);
+    expect(await rows().first().isVisible()).toBe(false);
+    await page.keyboard.press('End');
+    await expect
+      .poll(() =>
+        page.evaluate(
+          `(() => { const s = document.querySelector('.client-review-viewer-page'); return s.scrollTop > 0 && Math.abs(s.scrollTop + s.clientHeight - s.scrollHeight) <= 1; })()`
+        )
+      )
+      .toBe(true);
+    const asked = await page.evaluate<number>(`window.__asked.length`);
+
+    await page.keyboard.press('Escape');
+    await expect.poll(() => active(`el?.dataset.capture`)).toBe(String(at));
+    expect(await viewer().count()).toBe(0);
+    expect(await dialog().count()).toBe(1);
+    expect(await scrolled()).toBe(before);
+    // The round's pictures are still there, not asked for again.
+    expect(await thumb.locator('img').count()).toBe(1);
+    expect(
+      await page.evaluate(`new Set(window.__asked.filter((a) => a[2] === 'thumbnail').map((a) => a[1])).size === window.__asked.length - 1`)
+    ).toBe(true);
+    expect(asked).toBeGreaterThan(0);
+
+    // A picture wider than the dialog is fitted to it; the button goes back as Escape does, even with focus let go of.
+    await page.locator('[data-capture="15"]').click();
+    await expect.poll(() => viewer().locator('img').count()).toBe(1);
+    const [img, dialogBox] = [(await viewer().locator('img').boundingBox())!, (await dialog().boundingBox())!];
+    expect(img.width).toBeGreaterThan(900);
+    expect(img.width).toBeLessThan(dialogBox.width);
+    await page.getByRole('button', { name: 'Back to round' }).click();
+    await expect.poll(() => active(`el?.dataset.capture`)).toBe('15');
+    await page.keyboard.press('Enter');
+    await viewer().waitFor();
+    await page.evaluate(`document.activeElement.blur()`);
+    await page.keyboard.press('Escape');
+    await expect.poll(() => viewer().count()).toBe(0);
+    expect(await dialog().count()).toBe(1);
+    await expect.poll(() => active(`el?.dataset.capture`)).toBe('15');
+    await page.keyboard.press('Escape');
+    await expect.poll(() => dialog().count()).toBe(0);
+  });
+
+  it('asks only for the pictures in view, and for none of a round left (#7077)', async () => {
+    await open({ editions: await pictured({ pages: 40 }) });
+    await page.evaluate(`void (window.__held = new Promise((r) => (window.__release = r)))`);
+    await rows().first().click();
+    await expect.poll(() => page.evaluate(`window.__asked.length`)).toBe(2);
+    // Left while its first pictures are still being made: the rest are never asked for.
+    await rows().nth(1).click();
+    await expect.poll(() => page.evaluate(`window.__asked.length`)).toBe(4);
+    await page.evaluate(`window.__release()`);
+    await expect.poll(drawn).toBeGreaterThan(9);
+    await page.waitForTimeout(200);
+    const asked = await page.evaluate<Array<[string, number, string]>>(`window.__asked`);
+    expect(asked.filter(([id]) => id === EARLIER)).toHaveLength(2);
+    expect(Math.max(...asked.map(([, at]) => at))).toBeLessThan(60);
+    // Scrolled to the end, the last page's pictures load.
+    await page.evaluate(`document.querySelector('[data-capture="119"]').scrollIntoView()`);
+    await expect.poll(() => page.locator('[data-capture="119"] img').count()).toBe(1);
+  });
+
+  it('says which pictures can no longer be read, and never counts one the round lacks as taken (#7077)', async () => {
+    const editions = await pictured({ pages: 2 });
+    await open({ editions: `${editions}.map((e, i) => (i ? e : { ...e, captures: e.captures.slice(0, 5) }))` });
+    await page.evaluate(`window.__gone = 1`);
+    await rows().first().click();
+    const lost = page.locator('.client-review-shot.is-unreadable');
+    await expect.poll(() => lost.count()).toBe(1);
+    expect(await lost.getAttribute('aria-label')).toBe(
+      'Home at Tablet, 834 px wide: This picture has changed or gone missing since it was captured.'
+    );
+    expect(await page.locator('.client-review-detail h4').first().innerText()).toBe('5 of 6 pictures taken, 2 pages at 3 widths');
+    expect(
+      await page.locator('.client-review-detail .client-review-cell').evaluateAll((all) => all.map((c) => (c as any).className))
+    ).toEqual(['client-review-cell is-missing']);
+    // One gone since its thumbnail loaded is found as it is opened, and said in the round after that too.
+    await expect.poll(() => page.locator('[data-capture="3"] img').count()).toBe(1);
+    await page.evaluate(`window.__gone = 3`);
+    await page.locator('[data-capture="3"]').click();
+    await expect.poll(() => viewer().getByRole('alert').count()).toBe(1);
+    expect(await viewer().innerText()).toContain('This picture has changed or gone missing since it was captured.');
+    await page.keyboard.press('Escape');
+    await expect.poll(() => lost.count()).toBe(2);
+    await expect.poll(() => active(`el?.dataset.capture`)).toBe('3');
+  });
+
+  it('fits a round of eight widths beside its pages’ names, at one scale (#7077)', async () => {
+    await open({ editions: await pictured({ pages: 2, widths: [2560, 1920, 1440, 1280, 1024, 834, 390, 320] }) });
+    for (const viewport of [
+      { width: 1280, height: 900 },
+      { width: 1024, height: 640 }
+    ]) {
+      await page.setViewportSize(viewport);
+      await rows().first().click();
+      await expect.poll(drawn).toBe(16);
+      const fit = await page.evaluate<{ over: number; name: number; scales: number[] }>(
+        `(() => { const d = document.querySelector('.client-review-detail'); const shots = [...d.querySelectorAll('tbody tr:first-child .client-review-shot')];
+          return { over: d.scrollWidth - d.clientWidth, name: d.querySelector('tbody th').getBoundingClientRect().width,
+            scales: shots.map((s) => s.getBoundingClientRect().width / Number(s.style.getPropertyValue('--w'))) }; })()`
+      );
+      expect(fit.over).toBeLessThanOrEqual(0);
+      expect(fit.name).toBeGreaterThan(100);
+      expect(Math.max(...fit.scales) - Math.min(...fit.scales)).toBeLessThan(0.002);
+    }
   });
 
   it('uses a round for a new round, choosing a draft it showed again only when it is the same draft (#5931)', async () => {

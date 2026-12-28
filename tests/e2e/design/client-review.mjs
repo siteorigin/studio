@@ -8,7 +8,7 @@
 // stood in for: the main process's review handlers are replaced (as export-dialog.mjs replaces the website export), so
 // a capture holds at a known picture for its progress, and the two rounds the author makes (three pages at three
 // widths, then two pages at two widths, the second with a picture that could not be taken) are kept as editions the
-// editor reads through its own IPC. Writes `{state}--{theme}.png`, cropped to the dialog. Every capture checks its
+// editor reads through its own IPC. Writes `{state}--{theme}.png`, cropped to the dialog. The rounds' pictures are drawn by the stand-in. Every capture checks its
 // state on screen after it settles and throws rather than writing a wrong image.
 import { mkdirSync, readdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -71,7 +71,7 @@ async function apply(operations, label) {
 }
 
 // ---- The main process's review handlers, replaced: editions kept in memory, a capture held at a known picture ----
-await app.evaluate(({ ipcMain }) => {
+await app.evaluate(({ ipcMain, nativeImage }) => {
   const review = { editions: [], titles: {}, hold: null, release: null, missing: null, minutesAgo: 0 };
   globalThis.__review = review;
   const stamp = (d) =>
@@ -80,8 +80,45 @@ await app.evaluate(({ ipcMain }) => {
       .replace(/\.\d+Z$/, 'Z')
       .replace(/:/g, '-');
   const hex = () => Math.random().toString(16).slice(2, 10).padEnd(8, '0');
-  for (const ch of ['project:reviewEditions', 'project:captureReviewEdition', 'project:stopReviewCapture', 'project:exportReviewSheet'])
+  for (const ch of [
+    'project:reviewEditions',
+    'project:captureReviewEdition',
+    'project:stopReviewCapture',
+    'project:exportReviewSheet',
+    'project:reviewPicture'
+  ])
     ipcMain.removeHandler(ch);
+  // A made-up picture of a page at a width (#7077): a header, a coloured first screen of the page's own and lines of text,
+  // drawn at `scale` pixels to the page's, `height` of the page tall.
+  const draw = (page, width, height, scale) => {
+    const [w, h] = [Math.round(width * scale), Math.round(height * scale)];
+    const bitmap = Buffer.alloc(w * h * 4, 255);
+    const fill = (x, y, wide, tall, [r, g, b]) => {
+      for (let j = Math.round(y * scale); j < Math.min(h, Math.round((y + tall) * scale)); j++)
+        for (let i = Math.round(x * scale); i < Math.min(w, Math.round((x + wide) * scale)); i++) bitmap.set([b, g, r], (j * w + i) * 4);
+    };
+    const edge = Math.round(width * 0.06);
+    const tint = [
+      [196, 164, 132],
+      [120, 150, 134],
+      [128, 140, 176]
+    ][page % 3];
+    fill(edge, 28, 180, 24, [40, 44, 52]);
+    fill(0, 80, width, 420, tint);
+    fill(edge, 180, width * 0.5, 48, [255, 255, 255]);
+    fill(edge, 250, width * 0.34, 48, [255, 255, 255]);
+    for (let y = 560; y < height - 60; y += 44) fill(edge, y, (width - edge * 2) * (0.6 + ((y / 44) % 4) / 10), 16, [206, 209, 214]);
+    return nativeImage.createFromBitmap(bitmap, { width: w, height: h });
+  };
+  ipcMain.handle('project:reviewPicture', (_e, id, at, size) => {
+    const m = review.editions.find((x) => x.editionId === id);
+    const c = m?.captures[at];
+    if (c?.status !== 'captured') return { ok: false, message: 'This picture was not taken.' };
+    const page = Math.floor(at / m.widths.length);
+    return size === 'full'
+      ? { ok: true, size, png: draw(page, c.width, c.height, 1).toPNG() }
+      : { ok: true, size, url: `data:image/jpeg;base64,${draw(page, c.width, 900, 0.2).toJPEG(82).toString('base64')}` };
+  });
   ipcMain.handle('project:reviewEditions', () => review.editions);
   ipcMain.handle('project:stopReviewCapture', () => {
     review.stopped = true;
@@ -336,8 +373,22 @@ await pause(600);
 await shot('capturing', '.modal .client-review-progress-block');
 await releaseCapture();
 await dialog().locator('.client-review-detail .client-review-outcome').waitFor({ timeout: 30000 });
+/** Every picture of the round shown has loaded. */
+const picturesIn = () =>
+  win.waitForFunction(() => {
+    const shots = [...document.querySelectorAll('.client-review-detail .client-review-shot')];
+    return shots.length > 0 && shots.every((s) => s.querySelector('img')?.complete);
+  });
+await picturesIn();
 await pause(400);
 await shot('captured', '.modal .client-review-detail .client-review-outcome');
+// One picture opened large, and back.
+await dialog().locator('[data-capture="0"]').click();
+await dialog().locator('.client-review-viewer img').waitFor();
+await pause(300);
+await shot('picture', '.modal .client-review-viewer img');
+await win.keyboard.press('Escape');
+await dialog().locator('.client-review-viewer').waitFor({ state: 'detached' });
 
 // ---- The second round: two pages at two widths, a name like the first's, and a picture that could not be taken ----
 await newRound();
@@ -350,6 +401,7 @@ await nameRound(
 await nextCapture({ missing: { route: '/', width: 390 } });
 await captureButton().click();
 await dialog().locator('.client-review-detail .client-review-outcome').waitFor({ timeout: 30000 });
+await picturesIn();
 await pause(600);
 await shot('second-captured', '.modal .client-review-detail .client-review-outcome');
 await closeReview();
@@ -357,6 +409,7 @@ await closeReview();
 // ---- Coming back later: the dialog opened again, to send the first round once more ----
 await openReview();
 await dialog().locator('.client-review-rail li').last().getByRole('button').click();
+await picturesIn();
 await shot('revisit', '.modal .client-review-detail .client-review-table');
 await dialog().locator('.modal-foot').getByRole('button', { name: 'Save as one file' }).click();
 await dialog().locator('.client-review-outcome .export-path').waitFor({ timeout: 30000 });
