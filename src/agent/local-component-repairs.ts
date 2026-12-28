@@ -242,6 +242,10 @@ export function phoneSummary(a: RunAttempt) {
   }
   if (!measured || measured.revision !== a.session.revision) {
     if (edited) return parts[0] + ' Check the result at phone and desktop widths in Preview.';
+    // A model can answer from the surrounding page or an earlier request
+    // without checking this component. A review needs its own evidence.
+    if (typeof review.request === 'string')
+      return 'I could not verify the component at both phone and desktop widths. Nothing was changed.';
     return;
   }
   const labels = issueLabels(measured.problems);

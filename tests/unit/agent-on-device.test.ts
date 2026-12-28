@@ -1453,6 +1453,30 @@ describe('SiteOrigin Studio’s own model loader', () => {
     });
 
     it.each([
+      'Please fix the mobile contrast. On second thought, leave it alone.',
+      'What would you fix in the mobile layout? Advice only.'
+    ])('keeps unsupported findings out of an unmeasured component review for %s', async (text) => {
+      const { session, send, context, before } = await studioCard();
+      const turn = await send(
+        text,
+        context,
+        [{ response: 'At 390 px the Home page has no Heading 1. Text contrast is 6.2:1.' }],
+        'no-changes'
+      );
+      try {
+        expect(turn.bodies).toHaveLength(1);
+        expect(turn.receipts.has('measure')).toBe(false);
+        expect(turn.message?.text).toContain('Nothing was changed.');
+        expect(turn.message?.text).toMatch(/could not verify|could not check/i);
+        expect(turn.message?.text).not.toMatch(/Home page|Heading 1|6\.2/);
+        expect(turn.message?.result?.canUndo).toBe(false);
+        expect(session.state).toEqual(before);
+      } finally {
+        await turn.close();
+      }
+    });
+
+    it.each([
       'Fix the mobile width. On second thought, leave it alone.',
       'The phone notice does not fit. Please repair it tomorrow.',
       'How would you fix the phone contrast?',
