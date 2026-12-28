@@ -442,7 +442,7 @@
     gap: 12px;
   }
   .settings-agents-config {
-    text-align: left;
+    text-align: left; /* physical: a command or JSON reads left to right in every language */
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     max-height: 180px;
