@@ -1593,13 +1593,15 @@ export async function runSelectionTool(
         );
       if (relative && !step)
         return fieldError([{ field: 'value', message: 'I could not confirm a suitable spacing step. Ask for an exact length.' }], note);
+      const next = step && 'token' in step ? { token: step.token } : (step?.css ?? value);
       const result = await runSelectionTool(
         'style_selected_element',
-        { partId: 'root', scope, styles: [{ property, value: step ? { token: step.token } : value }] },
+        { partId: 'root', scope, styles: [{ property, value: next }] },
         host,
         callId
       );
-      return result.ok ? { ...result, content: { ...result.content, scope, property, spacing: step?.css ?? value } } : result;
+      const amount = step && 'by' in step ? { spacing: step.by, adjust: value } : { spacing: step?.css ?? value };
+      return result.ok ? { ...result, content: { ...result.content, scope, property, ...amount } } : result;
     }
     if (r.node.kind !== 'element' && (layer !== undefined || property === 'order' || property === 'gridTemplate'))
       return fieldError([{ field: 'property', message: 'For layout styles here, request advanced_styles.' }], note);

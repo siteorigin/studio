@@ -162,7 +162,8 @@ function distances(readings: Distances | undefined, before?: Distances) {
   return { spacing: readings, ...(changed ? { beforeSpacing: before } : {}), spacingChanged: measured ? changed : null };
 }
 
-function paddingSteps(state: ProjectState, views: View[]) {
+function paddingSteps(state: ProjectState, views: View[], axis: SpacingAxis) {
+  const widths = views.map((v) => v.width);
   const steps = views[0].targets.flatMap((_, i) => {
     const sizes: number[] = [];
     for (const v of views) {
@@ -170,7 +171,7 @@ function paddingSteps(state: ProjectState, views: View[]) {
       if (row?.length !== 1 || !row[0] || row[0].padding[0] !== row[0].padding[1]) return [];
       sizes.push(row[0].padding[0]);
     }
-    const pair = spacingSteps(state, sizes);
+    const pair = spacingSteps(state, sizes, widths, axis);
     return pair.smaller || pair.larger ? [{ ref: i + 1, ...pair }] : [];
   });
   return steps.length ? { paddingSteps: steps } : {};
@@ -270,8 +271,8 @@ async function read(state: ProjectState, input: z.infer<typeof COMPARE_LAYOUT_AR
           spacingUnits:
             'CSS pixels in ' +
             (input.spacing === 'vertical' ? 'top, bottom' : 'left, right') +
-            ' order. Separation to nearby boxes can include margins. facingPadding is on those boxes. Null means no reading. spacingChanged compares complete distances. paddingSteps suggests site tokens for equal sides across these widths. changedRefs compares boxes only.',
-          ...paddingSteps(state, now)
+            ' order. Separation to nearby boxes can include margins. facingPadding is on those boxes. Null means no reading. spacingChanged compares complete distances. paddingSteps suggests {token} for equal sides across these widths. For a responsive step with by, use css as written. changedRefs compares boxes only.',
+          ...paddingSteps(state, now, input.spacing)
         }
       : {}),
     ...(input.text

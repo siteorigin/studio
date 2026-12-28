@@ -152,6 +152,11 @@ export function savedSelection(focus: SelectionFocus, receipt: Record<string, un
       marginBlockEnd: 'bottom margin'
     }[focus.property];
     const size = { phone: 'on phones', tablet: 'on tablets', base: 'at all sizes' }[focus.scope];
+    if (receipt.adjust !== undefined) {
+      if (receipt.adjust !== focus.value || (focus.value !== 'larger' && focus.value !== 'smaller')) return;
+      const direction = focus.value === 'larger' ? 'Increased' : 'Reduced';
+      return direction + ' the section’s responsive ' + label + ' by ' + receipt.spacing + ' ' + size + '. Check the spacing in Preview.';
+    }
     return 'Set the section’s ' + label + ' to ' + receipt.spacing + ' ' + size + '. Check the spacing in Preview.';
   }
   const order = receipt.visualOrder;

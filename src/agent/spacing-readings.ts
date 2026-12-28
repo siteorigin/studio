@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { SPACING_STEPS } from '@catalogue/pack';
 import { effectiveTokens } from '@engine/effective-tokens';
-import { followToken } from '@shared/styles';
+import { followToken, tokenVar } from '@shared/styles';
 import { cssPx } from '@shared/css-pixels';
 import { spacingFields, type SpacingAxis } from '@shared/inspect-styles';
 import type { ProjectState } from '@shared/types';
@@ -80,7 +80,13 @@ export function spacingReading(element: unknown, axis: SpacingAxis): SpacingRead
 
 // Return only neighbours that hold in the same direction at every width.
 // Compare authored tokens by their current value, even after a theme change.
-export function spacingSteps(state: ProjectState, current: readonly number[]) {
+type SpacingStep = { css: string; token: string } | { css: string; by: string };
+export function spacingSteps(
+  state: ProjectState,
+  current: readonly number[],
+  widths: readonly number[],
+  axis: SpacingAxis
+): { smaller?: SpacingStep; larger?: SpacingStep } {
   if (!current.length || current.some((x) => !Number.isFinite(x) || x < 0)) return {};
   const tokens = effectiveTokens(state);
   const values = SPACING_STEPS.flatMap((token) => {
@@ -91,10 +97,43 @@ export function spacingSteps(state: ProjectState, current: readonly number[]) {
   }).sort((a, b) => a.px - b.px);
   const min = Math.min(...current),
     max = Math.max(...current);
-  const smaller = values.findLast((v) => v.px <= min - 0.5);
-  const larger = values.find((v) => v.px >= max + 0.5);
-  return {
-    ...(smaller ? { smaller: { css: smaller.css, token: smaller.token } } : {}),
-    ...(larger ? { larger: { css: larger.css, token: larger.token } } : {})
-  };
+  // Moving to the next fixed token can double a narrow gutter, flatten a
+  // responsive section, or be impossible at the top of the scale. Adjust a
+  // matching site rule by a small step in that case. Derive no formula from
+  // a single reading, a percentage of a container, or an arbitrary curve.
+  const base = axis === 'vertical' ? 'space.section' : 'container.gutter';
+  const rule = followToken(tokens, base);
+  const followsRule =
+    min >= 18 &&
+    max - min >= 1 &&
+    current.length === widths.length &&
+    new Set(widths).size >= 3 &&
+    typeof rule === 'string' &&
+    rule.length <= 160 &&
+    !rule.includes('%') &&
+    widths.every((w, i) => {
+      const px = cssPx(rule, w, w);
+      return px !== null && Math.abs(px - current[i]) <= 0.02;
+    });
+  const offset =
+    followsRule &&
+    values
+      .filter((v) => v.px >= 2 && v.px <= Math.min(12, min / 5))
+      .sort((a, b) => Math.abs(a.px - min / 10) - Math.abs(b.px - min / 10))[0];
+  function step(value: (typeof values)[number] | undefined, sign: '+' | '-') {
+    if (offset && (!value || value.px < max / 2 || value.px > 1.5 * min)) {
+      const css = 'calc(var(' + tokenVar(base) + ') ' + sign + ' var(' + tokenVar(offset.token) + '))';
+      return { css, by: offset.css };
+    }
+    if (value) return { token: value.token, css: value.css };
+  }
+  const smaller = step(
+    values.findLast((v) => v.px <= min - 0.5),
+    '-'
+  );
+  const larger = step(
+    values.find((v) => v.px >= max + 0.5),
+    '+'
+  );
+  return { ...(smaller ? { smaller } : {}), ...(larger ? { larger } : {}) };
 }

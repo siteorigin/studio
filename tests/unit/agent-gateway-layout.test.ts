@@ -466,6 +466,35 @@ it('follows a specific timetable entry by the same markers as its screenshot', a
   expect(capture).toHaveBeenCalledTimes(2);
 });
 
+it('suggests a responsive padding adjustment only for a matching site rule at three or more widths', async () => {
+  const { r, inspect } = await project();
+  const widths = [768, 834, 1023];
+  let discrepancy = 0;
+  r.studio.inspectPage = async ({ width }) => {
+    const px = 44.8 + width / 20 + (width === 834 ? discrepancy : 0) + 'px';
+    return report(width, [
+      {
+        ...element(),
+        computed: {
+          writingMode: 'horizontal-tb',
+          paddingBlockStart: px,
+          paddingBlockEnd: px,
+          marginBlockStart: '0px',
+          marginBlockEnd: '0px'
+        }
+      }
+    ]);
+  };
+  const values = async (sizes: number[]) => (await inspect({ widths: sizes, spacing: 'vertical' })).body.paddingSteps;
+  const smaller = { token: 'space.3xl', css: '72px' };
+  expect(await values(widths)).toEqual([
+    { ref: 1, smaller, larger: { css: 'calc(var(--so-space-section) + var(--so-space-xs))', by: '8px' } }
+  ]);
+  expect(await values(widths.slice(0, 2))).toEqual([{ ref: 1, smaller }]);
+  discrepancy = 0.1;
+  expect(await values(widths)).toEqual([{ ref: 1, smaller }]);
+});
+
 it('compares the causes of vertical space and offers site tokens that work across all requested widths', async () => {
   const { r, preview, inspect, mount, release } = await project();
   const state = r.session.state;

@@ -27,41 +27,81 @@ export type SpacingFocus = {
   checkGaps?: true;
 };
 
-// Only precise requests for one axis or one edge. Leave adjustments to child
-// parts, questions, multiple actions and exact changes by an amount to the wider menu.
-function requestFor(text: string) {
-  if (text.length > 320 || !/^[a-z\d.,’' \t-]+$/i.test(text)) return;
+// Keep a promise to leave other screens alone only if it names screens
+// outside the requested scope. Never drop a second edit or a contradiction.
+function preserves(scope: Scope, phrase: string) {
+  if (scope === 'base') return false;
+  if (phrase === 'larger screens') return true;
+  return phrase.split(' and ').every((s) => s === 'desktop' || (scope === 'tablet' ? /^(?:mobile|phones?)$/ : /^tablets?$/).test(s));
+}
+
+function scopedRequest(text: string) {
+  if (text.length > 320 || !/^[a-z\d.,:?’' \t-]+$/i.test(text)) return;
+  const original = text.trim().toLowerCase().replace(/\s+/g, ' ').replace(/\.$/, '');
+  const keep = /[?.] (?:leave|keep) (.+) (?:alone|unchanged|the same|as is)$/.exec(original);
+  const except = / without changing (.+)$/.exec(original);
   const scopes = new Set<Scope>();
-  const phrase = text
-    .trim()
-    .toLowerCase()
-    .replace(/[.]$/, '')
+  const command = original
+    .slice(0, keep ? keep.index + 1 : except?.index)
+    .replace(/\.$/, '')
+    .replace(/^when (?:i read|someone reads|people read|viewed) (?=on )/, '')
+    .replace(/^(phones?|mobile|tablets?) (?=[a-z ]+: )/, 'on $1 ')
+    .replace(/\b(?:every|each|all) screen sizes?\b/g, 'all sizes')
+    .replace(/\b(mobile|tablet|phone) size\b/g, '$1')
     .replace(
-      /\b(?:on|for|at|across) (?:a |the )?(phones?|mobile|tablets?|all (?:sizes|screens|widths))(?: only)?\b,?/g,
+      /\b(?:on|for|at|across) (?:(?:a|my|the) )?(phones?|mobile|tablets?|all (?:sizes|screens|widths))(?: only)?\b[,:]?/g,
       (_, which: string) => {
         scopes.add(which.startsWith('all') ? 'base' : which.startsWith('tablet') ? 'tablet' : 'phone');
         return ' ';
       }
     )
+    .replace(/,? please$/, '')
     .replace(/\b(?:please|the|this section['’]s)\b/g, ' ')
-    .replace(/^remove all\b/, 'remove')
-    .replace(/\s+/g, ' ')
-    .replace(
-      /\b(?:vertical padding|top and bottom padding|padding (?:on )?top and bottom|(?:padding|space|(?:breathing )?room) above and below(?: (?:it|content|this section))?)\b/g,
-      '@block'
-    )
-    .replace(/\b(?:horizontal padding|left and right padding|padding (?:on )?left and right)\b/g, '@inline')
-    .replace(/\b(top|bottom) margin\b/g, '@$1')
-    .replace(/\s+\./g, '.')
     .replace(/\s+/g, ' ')
     .trim();
   if (scopes.size !== 1) return;
   const [scope] = scopes;
-  const explicit = /^(?:set|make|change) @(block|inline|top|bottom) (?:to )?(\d{1,3}(?:\.\d{1,3})?(?:px|rem))$/.exec(phrase);
+  if ((keep && !preserves(scope, keep[1])) || (except && !preserves(scope, except[1]))) return;
+  const polite = /^(?:can|could|would) you /;
+  if (command.endsWith('?') && !polite.test(command)) return;
+  const request = command
+    .replace(polite, '')
+    .replace(/ ?\?$/, '')
+    .replace(/^cut down (?:on )?/, 'reduce ')
+    .replace(/^get rid of /, 'remove ')
+    .replace(/^remove all\b/, 'remove')
+    .replace(/^padding: (\S+) (above and below(?: content)?|left and right)$/, 'padding $2: $1')
+    .replace(
+      /\b(?:white ?space|space|(?:breathing )?room) inside (top and bottom|left and right)(?: edges?)?(?: of (?:this )?section)?\b/g,
+      '$1 padding'
+    );
+  return { scope, request };
+}
+
+// Only precise requests for one axis or one edge. Leave adjustments to child
+// parts, questions, multiple actions and exact changes by an amount to the wider menu.
+function requestFor(text: string) {
+  const scoped = scopedRequest(text);
+  if (!scoped) return;
+  const { scope, request } = scoped;
+  const phrase = request
+    .replace(
+      /\b(?:vertical padding|top and bottom padding|padding (?:on )?top and bottom|(?:padding|space|(?:breathing )?room) above and below(?: (?:it|content|this section))?)\b/g,
+      '@block'
+    )
+    .replace(/\b(?:horizontal padding|side padding|left and right padding|padding (?:on )?(?:both sides|left and right))\b/g, '@inline')
+    .replace(
+      /^put (?:a )?(\S+) margin (above|below) (?:this )?section$/,
+      (_, size, edge) => 'set @' + (edge === 'above' ? 'top' : 'bottom') + ' ' + size
+    )
+    .replace(/\b(top|bottom) margin\b/g, '@$1')
+    .replace(/^(@\w+): /, 'set $1 ')
+    .replace(/\s+\./g, '.');
+  const explicit = /^(?:set|make|change|give) @(block|inline|top|bottom) (?:to )?(\d{1,3}(?:\.\d{1,3})?(?:px|rem))$/.exec(phrase);
   const put = /^put (\d{1,3}(?:\.\d{1,3})?(?:px|rem)) of @(block|inline)$/.exec(phrase);
   const adjust =
-    /^(reduce|tighten|decrease|increase|remove) @(block|inline)$/.exec(phrase) ??
-    /^give (?:this )?section (more|less) @(block|inline)$/.exec(phrase);
+    /^(reduce|tighten|trim|decrease|increase|remove) @(block|inline)$/.exec(phrase) ??
+    /^(?:give (?:this )?section|i want) (?:a (?:little|bit) )?(more|less) @(block|inline)$/.exec(phrase);
   const relative =
     /^(?:this section has|there is) (?:a little )?too much @(block|inline)\. (reduce|tighten) it(?: up)?$/.exec(phrase) ??
     /^make @(block|inline) (smaller|larger)$/.exec(phrase);
@@ -72,7 +112,7 @@ function requestFor(text: string) {
     explicit?.[2] ?? put?.[1] ?? (direction === 'remove' ? '0px' : /^(?:increase|more|larger)$/.test(direction) ? 'larger' : 'smaller');
   const property: Property =
     axis === 'block' ? 'paddingBlock' : axis === 'inline' ? 'paddingInline' : axis === 'top' ? 'marginBlockStart' : 'marginBlockEnd';
-  const checkGaps = /\b(?:space|room)\b/i.test(text);
+  const checkGaps = /\b(?:space|room)\b/.test(request);
   if (checkGaps && value !== 'smaller' && value !== 'larger') return;
   return { scope, property, value, ...(checkGaps ? { checkGaps: true as const } : {}) };
 }
@@ -141,7 +181,7 @@ export function spacingStep(state: ProjectState, focus: SpacingFocus, measured?:
       current.push(px);
     }
   }
-  return spacingSteps(state, current)[value];
+  return spacingSteps(state, current, widths(scope), property === 'paddingBlock' ? 'vertical' : 'horizontal')[value];
 }
 
 const sample = renderedPage.extend({
@@ -183,8 +223,12 @@ export function spacingQuestion(text: string) {
   const subject = first
     .slice(0, device.index)
     .replace(lead, '')
-    .replace(/ (?:(?:does )?this section(?: have)?|(?:in|on|around|of) this section)$/, '')
-    .replace(/ is there /, ' ');
+    .replace(/ (?:does this section have|is there)\b/, '')
+    .replace(/ (?:(?:in|on|around|of) )?this section$/, '')
+    .replace(/\b(?:is )?(?:at|on) (?:the )?(top and bottom|left and right|both sides)$/, '$1')
+    .replace(/^(top and bottom|left and right|side) padding$/, 'padding $1')
+    .replace(/ (?:side|both sides)$/, ' on the sides')
+    .replace(/ top and bottom$/, ' above and below');
   const ask =
     /^(?:(vertical|horizontal) )?(?:white ?space|space|padding|room)(?: (above and below|on (?:the )?sides|left and right))?$/.exec(
       subject
