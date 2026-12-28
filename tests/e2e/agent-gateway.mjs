@@ -645,6 +645,10 @@ async function publication(projectId) {
   step('measure the second archive page and export two articles while a draft stays private');
   const collectionId = 'news';
   const stories = ['Workshop', 'Courtyard', 'Unannounced'];
+  const last = 'The courtyard opens for its first ceramics market on Saturday.';
+  const history = Array.from({ length: 58 }, (_, i) => 'Meeting ' + (i + 1) + ' recorded the number of tables available to exhibitors.')
+    .concat(last)
+    .join('\n\n');
   await ok('studio_edit', {
     projectId,
     revision: (await ok('studio_context')).body.revision,
@@ -660,7 +664,7 @@ async function publication(projectId) {
           slug: title.toLowerCase(),
           publishedAt: '2025-03-0' + (3 - i),
           draft: i === 2,
-          body: 'Visiting the ' + title + (i === 0 ? '\n\nWe meet at noon.\n\nEnter through the garden.' : '')
+          body: 'Visiting the ' + title + (i === 0 ? '\n\nWe meet at noon.\n\nEnter through the garden.' : i === 1 ? '\n\n' + history : '')
         }
       }))
     ]
@@ -685,6 +689,34 @@ async function publication(projectId) {
     const input = { request: { ...namedArticles, entries: [article.entryId, ref] } };
     assert.equal((await call('studio_read', { operation: 'inspect_copy_batch', input })).isError, true);
   }
+  step('preview the last sentence from a sample across the longer article without a local model');
+  const across = { task: 'excerpts', entries: ['en_courtyard'], verbatim: true, acrossArticle: true };
+  const {
+    items: [options],
+    revision: sampleRevision
+  } = (await ok('studio_read', { operation: 'inspect_copy_batch', input: { request: across, sources: true } })).body;
+  assert.equal(options.shortenedSource, true);
+  assert.equal(options.sentences.length, 8);
+  assert.equal(options.sentences.at(-1), last);
+  const picked = { id: options.entryId, sentence: 8, sample: options.sample };
+  const sampled = (
+    await ok('studio_edit', {
+      projectId,
+      revision: sampleRevision,
+      changes: [{ operation: 'draft_site_copy', input: { task: 'quotes', field: 'excerpt', acrossArticle: true, picks: [picked] } }]
+    })
+  ).body;
+  assert.equal(sampled.status, 'proposed');
+  assert.equal(sampled.review.requests, 0);
+  assert.equal(sampled.review.drafts[0].text, last);
+  const courtyard = async (proposal) =>
+    (await ok('studio_read', { operation: 'read_collection_entry', input: { collectionId, entryId: picked.id }, proposal })).body;
+  assert.equal((await courtyard(sampled.proposal)).excerpt, last);
+  assert.ok(!(await courtyard()).excerpt);
+  assert.equal(
+    (await ok('studio_finish', { proposal: sampled.proposal, proposalVersion: sampled.proposalVersion, action: 'discard' })).body.status,
+    'discarded'
+  );
   step('find a single eligible sentence locally and preview its use as an excerpt without a model');
   const request = { task: 'excerpts', pages: [article.entryId], verbatim: true, contains: 'GARDEN' };
   const inspect = async (input) => (await ok('studio_read', { operation: 'inspect_copy_batch', input: { request, ...input } })).body;

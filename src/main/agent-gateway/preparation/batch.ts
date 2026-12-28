@@ -39,7 +39,19 @@ export async function prepareBatch(
     if (Object.hasOwn(values, field) && !isDeepStrictEqual(values[field], check.data.request[key]))
       return refuse('Check the requested scope. Use the same pages, entries or collection for this batch.');
   }
-  const { offset, replacements, contains, onlyMatch, instruction, includeChoices } = values;
+  const { offset, replacements, contains, onlyMatch, instruction, includeChoices, acrossArticle } = values;
+  if (
+    'acrossArticle' in check.data.request ||
+    (acrossArticle !== undefined &&
+      (acrossArticle !== true ||
+        check.data.request.task !== 'excerpts' ||
+        check.data.request.verbatim !== true ||
+        contains !== undefined ||
+        onlyMatch !== undefined))
+  )
+    return refuse(
+      'Only the caller can sample verbatim excerpts with prepare.values.acrossArticle set to true. Omit contains and onlyMatch.'
+    );
   if ('includeChoices' in check.data.request || (includeChoices !== undefined && typeof includeChoices !== 'boolean'))
     return refuse('Only the caller may request skipped sentences with prepare.values.includeChoices set to true.');
   if (includeChoices && (!check.data.request.verbatim || onlyMatch))
@@ -67,6 +79,7 @@ export async function prepareBatch(
   if (draft && replacements !== undefined) return refuse('Set local to false to use your own answers.');
   const target = {
     ...check.data.request,
+    ...(acrossArticle ? { acrossArticle: true } : {}),
     ...(draft && includeChoices ? { includeChoices: true } : {}),
     ...(criterion === undefined ? {} : { instruction: criterion }),
     ...(offset === undefined ? {} : { offset }),
@@ -86,6 +99,7 @@ export async function prepareBatch(
   const shortened = items.filter((item) => item.shortenedSource === true).map((item) => item.item);
   const summary = {
     eligible: items.length,
+    ...(acrossArticle ? { acrossArticle: true } : {}),
     skipped,
     ...(shortened.length ? { shortenedItems: shortened } : {}),
     ...(omitted?.length ? { omitted } : {}),

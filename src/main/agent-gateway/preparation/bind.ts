@@ -456,6 +456,7 @@ export async function bindGuide(
   }
   const checks = bound.filter((s) => s.tool !== 'studio_edit');
   const batch = checks.find((s) => s.tool === 'studio_read' && s.operation === 'inspect_copy_batch');
+  if (values.acrossArticle !== undefined && !batch) return unavailable('Use acrossArticle with a verbatim excerpt batch.');
   if (exact && !batch) return unavailable('Use onlyMatch with a verbatim copy batch.');
   let summary;
   if (batch) {

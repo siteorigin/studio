@@ -24,6 +24,22 @@ Use `studio_read` with operation `inspect_copy_batch` and put a `draft_site_copy
 
 Verbatim selection normally checks the first 3,000 characters. To find a phrase later in an article, include `contains` in the request, or `prepare.values.contains` for a runbook. Studio looks for the literal phrase locally, ignoring case, in the first 60,000 characters. Both paths offer up to 18 complete statements and 3,000 characters per item. If `shortenedSource` is true, narrow the phrase or read the original. A missing answer can mean the search stopped early. Keep the same filter when supplying sentence numbers.
 
+For an overview, use `acrossArticle: true` with verbatim excerpts. Studio takes up to eight distinct statements spread across the article in reading order, including the first and last eligible statements. It skips articles over 60,000 characters. Omit `contains` and `onlyMatch`. When `shortenedSource` is true, other eligible sentences were left out. Read the original for context before choosing a quotation.
+
+**Arguments for `studio_read`**
+
+```json
+{
+  "operation": "inspect_copy_batch",
+  "input": {
+    "request": { "task": "excerpts", "entries": ["en_open_day"], "verbatim": true, "acrossArticle": true },
+    "sources": true
+  }
+}
+```
+
+For `task: "quotes"`, repeat `acrossArticle: true` and copy the `sample` string from each returned item into its pick alongside `id` and `sentence`. Studio checks that the same choices are still available. Alternatively send `replacements` to `inspect_copy_batch` with the same request and item IDs. A runbook for verbatim excerpts takes `prepare.values.acrossArticle: true` whether the client or the optional device model chooses. The model receives only the sampled choices and the title for a general quotation.
+
 `overLimit.count` tells you how many matching statements were too long. `overLimit.shortest` gives the length of the shortest one. If the field permits, raise `maxCharacters` to at least that value and inspect again. Use the new sentence numbers.
 
 For exact quotations without a model, use `draft_site_copy` with `task: "quotes"` and `field: "excerpt"` or `"description"`. Choose by document ID and sentence number from the verbatim inspection. Include only documents to change. Keep the same project, revision, field, filter, length limit and existing-text setting.
@@ -67,7 +83,7 @@ When `can.localAssistant.ready` is true, send `draft_site_copy` as the only chan
 ```
 
 - Use `search_descriptions` for pages and articles or `excerpts` for articles. Give `pages` a list of up to twelve IDs or routes, or browse in site order. The batch leaves drafts, protected pages and synced collections out. It keeps existing descriptions and excerpts unless you request `replaceExisting`.
-- Add `verbatim: true` to select a sentence without rewriting it. Studio offers up to 18 statements from the first 3,000 characters of the page text or article body. Each must fit the limit. Include an `instruction` such as “What is included in the class price?” to ask for a particular detail. The model selects a number or declines. Studio checks that sentence alone, then repeats a choice between multiple candidates in reverse order. It skips a failed check or an inconsistent selection. If several documents suggest the same answer to a question, Studio leaves all of them for you to review. An explicit `onlyMatch` rule applies independently to each document. The preview includes the original words. `review.requests` includes the initial selections, `review.checks` for relevance and `review.orderChecks` for agreement. Counts of zero for either check are omitted. Check that each answer still makes sense out of context.
+- Add `verbatim: true` to select a sentence without rewriting it. By default Studio offers up to 18 statements from the first 3,000 characters of the page text or article body. Each must fit the limit. Include an `instruction` such as “What is included in the class price?” to ask for a particular detail. The model selects a number or declines. Studio checks that sentence alone, then repeats a choice between multiple candidates in reverse order. It skips a failed check or an inconsistent selection. If several documents suggest the same answer to a question, Studio leaves all of them for you to review. An explicit `onlyMatch` rule applies independently to each document. The preview includes the original words. `review.requests` includes the initial selections, `review.checks` for relevance and `review.orderChecks` for agreement. Counts of zero for either check are omitted. Check that each answer still makes sense out of context.
 - Use `rewrite` with an `instruction` and up to twelve `fields`, each a `target` and `field` from `set_text`. For a whole list, use `rewrite_list` with one repeated part as the `target`, its `field` and an `instruction`. For example, use the question part of an FAQ, omit `itemId` and set `field` to `items.question`. Each request sees only its own words and the instruction.
 - Studio skips rewrites that change figures it recognizes, including common currencies, times, ranges and units. Summaries can leave figures out. Check which figure belongs to each offer. For a deliberate price change, use `set_text` with the author's new price.
 - Read `review.drafts` and `review.skipped`. A source quote is a passage with words in common. A verbatim match says the same words occur in the source. Check the meaning, prices, names and language yourself. If all items are skipped, the reply says `unchanged`. For more results, pass `review.nextOffset` as `offset` with the same task on the proposal.

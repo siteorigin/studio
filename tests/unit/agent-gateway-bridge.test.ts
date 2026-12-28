@@ -3937,6 +3937,7 @@ describe('preparing guidance on the open project', () => {
       { entries: [...selected].reverse() },
       { offset: 1 },
       { contains: 'Meet' },
+      { acrossArticle: true },
       { collection: collectionId },
       { onlyMatch: true }
     ]) {
@@ -4010,6 +4011,20 @@ describe('preparing guidance on the open project', () => {
       prepare: { projectId, revision, values: { replacements: [{ item: whole.item, sentence: 1 }] } }
     });
     expect(incomplete.body).toMatchObject({ status: 'review', saved: false, batch: { shortenedItems: [whole.item] } });
+    const sample = (extra: object = {}) =>
+      a.call('studio_runbook', { task, prepare: { projectId, revision, values: { acrossArticle: true, ...extra } } });
+    const middle = await sample();
+    expect(middle.body).toMatchObject({
+      status: 'needs_input',
+      batch: { acrossArticle: true, items: [{ sentences: ['Bring some water.', sentence] }] }
+    });
+    const [option] = (middle.body.batch as { items: { item: string }[] }).items;
+    expect((await sample({ replacements: [{ item: option.item, sentence: 2 }] })).body).toMatchObject({
+      status: 'ready',
+      preview: { changes: [{ operation: 'entry.update', input: { ...target, excerpt: sentence } }] }
+    });
+    for (const extra of [{ acrossArticle: 'yes' }, { contains: 'stone bridge' }, { onlyMatch: true }])
+      expect((await sample(extra)).body.status).toBe('unavailable');
     const filtered = await ask();
     const [{ item }] = (filtered.body.batch as { items: { item: string }[] }).items;
     expect(item).not.toBe(whole.item);
@@ -4094,12 +4109,12 @@ describe('preparing guidance on the open project', () => {
       });
     };
     fetch.mockImplementation(async () => respond());
-    const plan = async (instruction?: unknown, includeChoices?: unknown) =>
+    const plan = async (instruction?: unknown, includeChoices?: unknown, acrossArticle?: unknown) =>
       (
         await a.call('studio_runbook', {
           task: goal,
           local: true,
-          prepare: { projectId, revision, values: { collection: collectionId, instruction, includeChoices } }
+          prepare: { projectId, revision, values: { collection: collectionId, instruction, includeChoices, acrossArticle } }
         })
       ).body;
     const general = await plan();
@@ -4116,6 +4131,12 @@ describe('preparing guidance on the open project', () => {
       preview: { changes: [{ operation: 'draft_site_copy', input: { instruction, includeChoices: true } }] }
     });
     expect(await plan(instruction, 'yes')).toMatchObject({ status: 'unavailable' });
+    expect(await plan(instruction, true, true)).toMatchObject({
+      status: 'ready',
+      preview: { changes: [{ operation: 'draft_site_copy', input: { instruction, includeChoices: true, acrossArticle: true } }] }
+    });
+    fetch.mockImplementation(async () => respond({ acrossArticle: true }));
+    expect(await plan(instruction)).toMatchObject({ status: 'unavailable' });
     fetch.mockImplementation(async () => respond({ includeChoices: true }));
     expect(await plan(instruction)).toMatchObject({ status: 'unavailable' });
     fetch.mockImplementation(async () => respond({ instruction: 'Choose a different fact.' }));

@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
   answerPrompt,
+  articleScanLimit,
   clipSource,
   dropsCondition,
   draftText,
@@ -68,6 +69,12 @@ const common = {
 };
 const matchScope = 'Each published source is searched separately. Excludes drafts and layers hidden at every screen size.';
 const phrase = z.string().trim().min(1).max(160).optional();
+const acrossArticle = z
+  .literal(true)
+  .optional()
+  .describe(
+    'Sample up to eight exact statements across each published article of at most 60,000 characters. Use with verbatim excerpts. Omit contains and onlyMatch. Repeat acrossArticle and the returned sample for numbered quotes.'
+  );
 const replaceExisting = z.boolean().default(false).describe('Include fields that already have their own text.');
 const references = z.array(z.string().trim().min(1)).min(1).max(maxCopyItems).optional();
 const schema = z.discriminatedUnion('task', [
@@ -91,8 +98,9 @@ const schema = z.discriminatedUnion('task', [
         .describe(
           'With a verbatim model draft, include the original sentences for skipped items marked canRevise when they fit. Choose by number starting at 1.'
         ),
+      acrossArticle,
       contains: phrase.describe(
-        'With verbatim true, scan up to 60,000 characters for this literal phrase, ignoring case. Otherwise scan 3,000. Offer up to 18 sentences and 3,000 characters. Check shortenedSource and overLimit. Increase maxCharacters to fit the shortest omitted sentence if it fits the draft limit.'
+        'With verbatim true, scan up to 60,000 characters for this literal phrase, ignoring case. The default opening covers 3,000 characters. With either, offer up to 18 sentences and 3,000 characters. Check shortenedSource and overLimit. Increase maxCharacters to fit the shortest omitted sentence if it fits the draft limit.'
       ),
       onlyMatch: z
         .literal(true)
@@ -133,12 +141,15 @@ const quotes = z.strictObject({
   task: z.literal('quotes'),
   field: z.enum(['excerpt', 'description']),
   picks: z
-    .array(z.strictObject({ id: z.string().trim().min(1), sentence: z.number().int().positive() }))
+    .array(
+      z.strictObject({ id: z.string().trim().min(1), sentence: z.number().int().positive(), sample: z.string().length(16).optional() })
+    )
     .min(1)
     .max(maxCopyItems)
     .describe(
-      'From a verbatim inspect_copy_batch on this revision, keep the same maxCharacters and contains. Changing them can renumber sentences. Give the entryId or pageId as id and the sentence number starting at 1. Include only documents to change. No model.'
+      'Repeat the verbatim inspection’s maxCharacters and filters. Give entryId or pageId as id, the sentence number starting at 1 and, with acrossArticle, the exact sample string for that entry. Include only documents to change. No model.'
     ),
+  acrossArticle,
   contains: phrase.describe('Repeat the literal phrase from the inspection, if any.'),
   replaceExisting,
   maxCharacters: common.maxCharacters
@@ -403,6 +414,9 @@ async function copyPlan(state: ProjectState, input: Request) {
   const rewriting = input.task === 'rewrite' || input.task === 'rewrite_list';
   const contains = rewriting ? undefined : input.contains;
   const exact = !rewriting && input.onlyMatch;
+  const sample = rewriting ? undefined : input.acrossArticle;
+  if (sample && (input.task !== 'excerpts' || !input.verbatim || contains || exact))
+    return 'Use acrossArticle with verbatim excerpts. Omit contains and onlyMatch.';
   if (!rewriting && input.includeChoices && (!input.verbatim || exact))
     return 'Use includeChoices with a verbatim model draft. Omit onlyMatch.';
   if (exact && (!input.verbatim || !contains || input.instruction || input.model || input.replaceExisting))
@@ -423,12 +437,13 @@ async function copyPlan(state: ProjectState, input: Request) {
     let skip = item.skip;
     if (!skip && !rewriting && !input.replaceExisting && item.before?.trim()) skip = 'already written';
     if (!skip && !item.source.trim()) skip = 'no source text';
+    if (!skip && sample && item.source.length > articleScanLimit) skip = 'article over 60,000 characters';
     if (!skip && rewriting && item.source.length > maxDraftSource) skip = 'choose a shorter field';
     if (!skip && rewriting && item.source.length > maxCopyCharacters && input.maxCharacters === undefined)
       skip = `over ${maxCopyCharacters} characters. Set maxCharacters to shorten it or use set_text for a longer rewrite`;
     const window =
       !skip && 'quoteTitle' in item.prompt && item.prompt.quoteTitle !== undefined
-        ? sourceSentences(item.source, limit, item.before, contains)
+        ? sourceSentences(item.source, limit, item.before, { contains, acrossArticle: sample })
         : undefined;
     const choices = window?.sentences;
     const source = choices ? choices.join('\n') : clipSource(item.source, maxDraftSource);
@@ -565,11 +580,17 @@ export async function inspectCopyBatch(state: ProjectState, { request, sources, 
       continue;
     }
     const fromCopy = copyOrigin(item);
+    // A page of replacements must keep its order. Individual quotes
+    // can be selected in any order, so bind their samples separately.
+    const sample = request.task === 'excerpts' && request.acrossArticle ? digest([fromCopy, plan.limit, choices]) : undefined;
     const ref =
-      where.item + '-' + digest([fromCopy, where.item, request.offset ?? 0, request.limit, plan.limit, request.instruction, choices]);
+      where.item +
+      '-' +
+      digest([fromCopy, where.item, request.offset ?? 0, request.limit, plan.limit, request.instruction, choices, sample]);
     items.push({
       ...where,
       item: ref,
+      ...(sources && sample ? { sample } : {}),
       ...(sources ? (choices ? { sentences: choices } : { source }) : {})
     });
     if (!replacements) continue;
@@ -592,6 +613,7 @@ export async function inspectCopyBatch(state: ProjectState, { request, sources, 
   if (replacements && replacements.length !== items.length) return 'Supply each eligible item exactly once. Leave skipped items out.';
   return {
     task: request.task,
+    ...(request.task === 'excerpts' && request.acrossArticle ? { acrossArticle: true } : {}),
     ...('contains' in request && request.contains ? { matchScope } : {}),
     items,
     skipped,
@@ -608,6 +630,7 @@ function quoteRequest(request: z.infer<typeof quotes>): Request {
     task: request.field === 'excerpt' ? 'excerpts' : 'search_descriptions',
     pages: request.picks.map((p) => p.id),
     verbatim: true,
+    acrossArticle: request.acrossArticle,
     contains: request.contains,
     replaceExisting: request.replaceExisting,
     maxCharacters: request.maxCharacters
@@ -670,6 +693,9 @@ export async function prepareCopy(
       const pick = picks[where.item - 1];
       const { entryId, pageId } = documentAddress(where);
       if (pick.id !== (entryId ?? pageId)) return 'Use the entryId or pageId from inspect_copy_batch for item ' + where.item + '.';
+      const sample = input.task === 'excerpts' && input.acrossArticle ? digest([copyOrigin(item), plan.limit, choices]) : undefined;
+      if (pick.sample !== sample)
+        return 'Use the same acrossArticle setting, maxCharacters and sample from inspect_copy_batch for item ' + where.item + '.';
       text = choices?.[pick.sentence - 1];
       if (!text) return 'Choose a listed sentence for item ' + where.item + ' from inspect_copy_batch.';
     } else if (!device) text = choices?.[0];
@@ -777,6 +803,7 @@ export async function prepareCopy(
   if (changes.length) for (const row of skipped) if (gaps.has(row.item)) row.canRevise = true;
   const review = {
     task,
+    ...(input.task === 'excerpts' && input.acrossArticle ? { acrossArticle: true } : {}),
     ...('contains' in input && input.contains ? { matchScope } : {}),
     ...(plan.rows.some((row) => row.where.overLimit) ? { maxCharacters: limit } : {}),
     ...(device ? { model: device.model } : picks ? { selected: true } : { onlyMatch: true }),

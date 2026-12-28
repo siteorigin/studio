@@ -319,7 +319,7 @@ const copyBatch = query({
   summary:
     'Identify eligible fields and skip reasons before a rewrite, search description or excerpt batch. No model or edits. Request sources to write directly, then supply answers for a studio_edit preview.',
   detail:
-    'Copy each item ID exactly. Sentence numbers start at one. Keep the same filters, length limit and offset. Send the returned changes with fromCopy intact. If nextOffset is present inspect another window. For shortenedSource, narrow verbatim sentences with contains or read the document. A skipped item does not prove a fact is absent. Review all changes and check the revision before using them.',
+    'Copy each item ID exactly. Sentence numbers start at one. Keep the same filters, length limit and offset. Send the returned changes with fromCopy intact. If nextOffset is present inspect another window. For shortenedSource, use contains for a phrase, acrossArticle to sample verbatim excerpts or read the full document. A skipped item does not prove a fact is absent. Review all changes and check the revision before using them.',
   area: 'content',
   keywords: [
     'eligibility',

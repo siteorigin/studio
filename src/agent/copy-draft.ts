@@ -4,6 +4,7 @@ import { CURRENCY_CODES } from '@shared/page-structured-data';
 import { clipText } from '@shared/visitor-text';
 
 export const maxDraftSource = 3000;
+export const articleScanLimit = 60_000;
 
 // A fictional example can leak its business name or opening hours into a small model's answer.
 const example = '...';
@@ -79,11 +80,16 @@ export function searchOpening(text: string) {
   return opening;
 }
 
-/** A literal filter can scan further without sending more text to either model.
- * Questions often look like the best match. Offer complete statements only. */
-export function sourceSentences(source: string, limit: number, before?: string, contains?: string) {
+/** A literal filter or a sample across the article can scan further without
+ * sending more text to either model. Offer complete statements only. */
+export function sourceSentences(
+  source: string,
+  limit: number,
+  before?: string,
+  { contains, acrossArticle }: { contains?: string; acrossArticle?: true } = {}
+) {
   const needle = contains?.normalize().toLowerCase();
-  const scan = needle ? 60_000 : maxDraftSource;
+  const scan = needle || acrossArticle ? articleScanLimit : maxDraftSource;
   const choices = new Set<string>();
   let length = 0;
   let shortened = source.length > scan;
@@ -110,13 +116,21 @@ export function sourceSentences(source: string, limit: number, before?: string, 
       continue;
     }
     length += line.length + (choices.size ? 1 : 0);
-    if (choices.size === 18 || length > maxDraftSource) {
+    if (!acrossArticle && (choices.size === 18 || length > maxDraftSource)) {
       shortened = true;
       break;
     }
     choices.add(line);
   }
-  return { sentences: [...choices], shortened, ...(overLimit ? { overLimit } : {}) };
+  // With a 320-character ceiling even eight long choices fit the same
+  // budget. Count only distinct, eligible statements. Keep both ends.
+  const all = [...choices];
+  const count = 8;
+  const sentences =
+    acrossArticle && all.length > count
+      ? Array.from({ length: count }, (_, i) => all[Math.round((i * (all.length - 1)) / (count - 1))])
+      : all;
+  return { sentences, shortened: shortened || sentences.length < all.length, ...(overLimit ? { overLimit } : {}) };
 }
 
 export function sentencePrompt(title: string, choices: string[]) {

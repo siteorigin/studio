@@ -90,7 +90,9 @@ export const prepare = z.strictObject({
     .optional()
     .describe('One per task in order. Omit outer page and values.'),
   reviewShared: z.literal(true).optional().describe('Review wider effects.'),
-  values: values.describe('Omit $. Give node ID, item ID or exact label. For quotes use instruction or contains with onlyMatch true.')
+  values: values.describe(
+    'Omit $. Give node ID, item ID or exact label. For quotes use instruction, acrossArticle for excerpts, or contains with onlyMatch true.'
+  )
 });
 
 // Keep automatic structural checks to ordinary authoring. In particular,

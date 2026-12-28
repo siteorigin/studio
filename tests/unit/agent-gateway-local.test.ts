@@ -2302,3 +2302,92 @@ it('counts repeated copy before choosing a unique sentence, and explains overlon
   expect(fits.read).toMatchObject({ items: [{ sentences: [long] }] });
   expect(fits.edit).toMatchObject({ status: 'proposed', review: { requests: 0, drafts: [{ text: long }] } });
 });
+
+it('selects from a sample across a published article without a model and binds each number to its original sentences', async () => {
+  const { r, inputs } = await connected();
+  const lead = 'The weather station began collecting readings in May.';
+  const last = 'The North Ridge tram now runs from the harbour every Friday.';
+  const body = [
+    lead,
+    ...Array.from({ length: 70 }, (_, i) => 'Entry ' + i + ' details the board meeting held at the town hall on Saturday.'),
+    last
+  ];
+  const base = await quotedPosts(r, [body, ['Meeting point information?'], ['Timetables are available on the pier.']]);
+  const state = r.session.state;
+  const request = { ...base, acrossArticle: true };
+  const inspect = (extra: object = {}, replacements?: unknown[]) =>
+    r.call('studio_read', { operation: 'inspect_copy_batch', input: { request: { ...request, ...extra }, sources: true, replacements } });
+  const first = await inspect();
+  expect(first.body, JSON.stringify(first.body)).toMatchObject({
+    acrossArticle: true,
+    items: [
+      { entryId: base.pages[0], shortenedSource: true, sample: expect.any(String) },
+      { entryId: base.pages[2], sentences: ['Timetables are available on the pier.'] }
+    ],
+    skipped: [{ item: 2, reason: 'no suitable sentence' }]
+  });
+  const [one, two] = first.body.items as { item: string; entryId: string; sentences: string[]; sample: string }[];
+  expect(one.sentences).toHaveLength(8);
+  expect(one.sentences[0]).toBe(lead);
+  expect(one.sentences.at(-1)).toBe(last);
+  const answers = [
+    { item: one.item, sentence: 8 },
+    { item: two.item, skip: true }
+  ];
+  const direct = await inspect({}, answers);
+  expect(direct.body.changes).toMatchObject([{ operation: 'entry.update', input: { entryId: base.pages[0], excerpt: last } }]);
+  expect((await inspect({ acrossArticle: undefined }, answers)).isError).toBe(true);
+  for (const extra of [{ verbatim: false }, { contains: 'tram' }, { onlyMatch: true }, { task: 'search_descriptions' }])
+    expect((await inspect(extra)).isError, JSON.stringify(extra)).toBe(true);
+  const pick = { id: one.entryId, sentence: 8, sample: one.sample };
+  const quote = (extra: object = {}) =>
+    r.call('studio_edit', { changes: batch({ task: 'quotes', field: 'excerpt', acrossArticle: true, picks: [pick], ...extra }) });
+  for (const extra of [
+    { picks: [{ id: pick.id, sentence: 8 }] },
+    { picks: [{ ...pick, sample: two.sample }] },
+    { picks: [{ ...pick, sentence: 9 }] },
+    { field: 'description' },
+    { contains: 'tram' },
+    { maxCharacters: 30 }
+  ]) {
+    expect((await quote(extra)).isError, JSON.stringify(extra)).toBe(true);
+  }
+  expect((await r.call('studio_context')).body.proposals).toHaveLength(0);
+  const { body: proposed } = await quote();
+  expect(proposed).toMatchObject({
+    status: 'proposed',
+    review: { acrossArticle: true, requests: 0, drafts: [{ text: last, verbatim: true, shortenedSource: true }] }
+  });
+  expect(r.session.state).toBe(state);
+  const applied = await r.call('studio_finish', { proposal: proposed.proposal, proposalVersion: 1, action: 'apply' });
+  expect(applied.body.status).toBe('applied');
+  const expected = structuredClone(state);
+  expected.collections.reports.entries.en_report0.excerpt = last;
+  expect(r.session.state).toEqual(expected);
+  await r.call('studio_act', { operation: 'undo', input: { revision: r.session.revision } });
+  expect(r.session.state).toEqual(state);
+  expect(inputs).toHaveLength(0);
+});
+it('shares the same numbered sample with the optional writer and reports an incomplete scan', async () => {
+  const { r, attach, inputs } = await connected(async function* () {
+    yield done('{"pick":8}');
+  });
+  attach();
+  const last = 'The evening workshops move to Market Lane on Tuesday.';
+  const lines = [
+    ...Array.from({ length: 48 }, (_, i) => 'This is the minutes record for meeting number ' + i + ' at the old premises.'),
+    last
+  ];
+  const base = await quotedPosts(r, [lines, ['x'.repeat(60_000), last]]);
+  const request = { ...base, acrossArticle: true };
+  const { body: read } = await r.call('studio_read', { operation: 'inspect_copy_batch', input: { request, sources: true } });
+  expect(read).toMatchObject({ items: [{ shortenedSource: true }], skipped: [{ item: 2, reason: 'article over 60,000 characters' }] });
+  const result = await r.call('studio_edit', { changes: batch(request) });
+  expect(result.body).toMatchObject({
+    status: 'proposed',
+    review: { acrossArticle: true, requests: 1, drafts: [{ item: 1, text: last, shortenedSource: true }], skipped: [{ item: 2 }] }
+  });
+  expect(inputs).toHaveLength(1);
+  const choices = JSON.parse(String(inputs[0].messages.at(-1)?.content)).sentences;
+  expect(choices).toEqual((read.items as { sentences: string[] }[])[0].sentences.map((text, i) => ({ number: i + 1, text })));
+});

@@ -39,7 +39,7 @@ it('offers complete source sentences without clipping them or copying a nearby q
 
 it('keeps local phrase matches literal, ordered and within both the scan and prompt budgets', () => {
   const lines = Array.from({ length: 18 }, (_, i) => 'Look for sign [' + i + '] on the footpath.');
-  const list = (s: string, word = 'SIGN [') => sourceSentences(s, 320, undefined, word);
+  const list = (s: string, word = 'SIGN [') => sourceSentences(s, 320, undefined, { contains: word });
   expect(list(lines.join('\n') + '\n' + lines[0])).toEqual({ sentences: lines, shortened: false });
   expect(list(lines.join('\n') + '\nLook for sign [20].')).toEqual({ sentences: lines, shortened: true });
   expect(list(lines.join('\n'), 'sign [0]')).toEqual({ sentences: [lines[0]], shortened: false });
@@ -157,8 +157,8 @@ it.each([
   const tail = 'Bookings close at noon.';
   const source = line + ' ' + tail;
   expect(sourceSentences(source, 220)).toEqual({ sentences: [line, tail], shortened: false });
-  expect(sourceSentences(source, 220, undefined, contains).sentences).toEqual([line]);
-  expect(sourceSentences(source, line.length - 1, undefined, contains).sentences).toEqual([]);
+  expect(sourceSentences(source, 220, undefined, { contains }).sentences).toEqual([line]);
+  expect(sourceSentences(source, line.length - 1, undefined, { contains }).sentences).toEqual([]);
   expect(sourceEvidence(source, line)).toEqual({ verbatim: true });
 });
 
@@ -235,4 +235,24 @@ it('does not turn a condition into a positive claim in a summary, or require an 
   expect(sameFigures(source, 'It is suitable for children under 8.', false)).toBe(false);
   expect(sameFigures(source, 'It is not suitable for children under 8.', false)).toBe(true);
   expect(sameFigures('A room is £75 per night.', 'A room is £75 per week.', false)).toBe(false);
+});
+
+it('samples the article in order and reports that it left out eligible sentences', () => {
+  const body = Array.from(
+    { length: 15 },
+    (_, i) => 'Record ' + i + ' in the visitors’ book mentions ' + 'clay '.repeat(52) + 'and a kiln.'
+  );
+  const lines = ['What does it cost?', body[0], ...body, 'A statement too long to quote here ' + 'x'.repeat(300) + '.'];
+  expect(sourceSentences(lines.join('\n'), 320, undefined, { acrossArticle: true })).toEqual({
+    sentences: body.filter((_, i) => i % 2 === 0),
+    shortened: true,
+    overLimit: { count: 1, shortest: lines.at(-1)!.length }
+  });
+  expect(sourceSentences(body.slice(0, 8).join('\n'), 320, body[0], { acrossArticle: true })).toEqual({
+    sentences: body.slice(1, 8),
+    shortened: false
+  });
+  const cut = 'It costs £10.';
+  const crossing = 'x'.repeat(59_999 - cut.length) + '\n' + cut + '95 a day.';
+  expect(sourceSentences(crossing, 220, undefined, { acrossArticle: true })).toEqual({ sentences: [], shortened: true });
 });
